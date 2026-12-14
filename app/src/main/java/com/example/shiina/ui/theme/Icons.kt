@@ -1,0 +1,167 @@
+package com.example.shiina.ui.theme
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+
+/**
+ * Shiina's own outline icon set: 24dp viewport, 1.7 stroke, round caps/joins,
+ * tinted by the call site. Paths are simple geometric constructions written
+ * for Shiina, matching Mika's visual weight at 20-22dp.
+ */
+object ShiinaIcons {
+    private fun stroke(name: String, vararg paths: String, width: Float = 1.7f): ImageVector =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+            paths.forEach {
+                addPath(
+                    addPathNodes(it),
+                    stroke = SolidColor(Color.Black),
+                    strokeLineWidth = width,
+                    strokeLineCap = StrokeCap.Round,
+                    strokeLineJoin = StrokeJoin.Round,
+                )
+            }
+        }.build()
+
+    val MenuLines = stroke("menu-lines", "M4 7h16 M4 12h16 M4 17h10")
+    val Pencil = stroke(
+        "pencil",
+        "M16.7 3.8a2 2 0 0 1 2.9 2.9L8 18.3l-4.3 1.2 1.2-4.3z",
+        "M14.5 6l3.5 3.5",
+        "M13 20.5h7",
+    )
+    val Waveform = stroke("waveform", "M4 10v4 M8 7v10 M12 4v16 M16 7v10 M20 10v4")
+    val MoreDots = stroke("more-dots", "M5 12h.01 M12 12h.01 M19 12h.01", width = 2.6f)
+    val ChevronRight = stroke("chevron-right", "M9 5l7 7-7 7", width = 2f)
+    val ChevronLeft = stroke("chevron-left", "M15 5l-7 7 7 7", width = 2f)
+    val Plus = stroke("plus", "M12 5v14 M5 12h14", width = 1.9f)
+    val UpArrow = stroke("up-arrow", "M12 20V4 M6 10l6-6 6 6", width = 1.9f)
+    val Close = stroke("close", "M6 6l12 12 M18 6L6 18")
+    val Check = stroke("check", "M4.5 12.5l5 5L19.5 7", width = 2f)
+
+    val Sparkles = stroke(
+        "sparkles",
+        "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z",
+        "M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z",
+    )
+    val Phone = stroke(
+        "phone",
+        "M7 2.5h10A1.5 1.5 0 0 1 18.5 4v16A1.5 1.5 0 0 1 17 21.5H7A1.5 1.5 0 0 1 5.5 20V4A1.5 1.5 0 0 1 7 2.5z",
+        "M11 18.5h2",
+    )
+    val Grid = stroke("grid", "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z")
+    val Ripple = stroke(
+        "ripple",
+        "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0",
+        "M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0",
+        "M12 12h.01",
+        width = 1.7f,
+    )
+    val Link = stroke(
+        "link",
+        "M10.5 13.5a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 1 0-5-5l-1.7 1.7",
+        "M13.5 10.5a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 1 0 5 5l1.7-1.7",
+    )
+    val Wrench = stroke(
+        "wrench",
+        "M14 3.8a5.2 5.2 0 1 0 5.2 5.2l-3.1-1.1-1.1-3.1z",
+        "M13.4 8.6L4.9 17.1a2.5 2.5 0 1 0 3.5 3.5l8.5-8.5",
+    )
+    val Moon = stroke("moon", "M20 13.5A8.5 8.5 0 1 1 10.5 4a6.8 6.8 0 0 0 9.5 9.5z")
+    val Monitor = stroke("monitor", "M3.5 5h17v11h-17z M9 20h6 M12 16v4")
+    val Shield = stroke(
+        "shield",
+        "M12 3l7.5 2.8V11c0 4.8-3.2 8.3-7.5 10-4.3-1.7-7.5-5.2-7.5-10V5.8z",
+        "M9 11.8l2.2 2.2 4-4.2",
+    )
+    val Clock = stroke("clock", "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0", "M12 7v5l3 2")
+    val Doc = stroke(
+        "doc",
+        "M7 3h7l4 4v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M14 3v4h4",
+        "M9.5 12h5 M9.5 15.5h5",
+    )
+    val Cube = stroke(
+        "cube",
+        "M12 3l8 4.5v9L12 21l-8-4.5v-9z",
+        "M4 7.5l8 4.5 8-4.5",
+        "M12 12v9",
+    )
+    val Handset = stroke(
+        "handset",
+        "M5 4h4l2 5-2.5 1.5a12 12 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 3 6.2A2 2 0 0 1 5 4z",
+    )
+    val FolderPlus = stroke(
+        "folder-plus",
+        "M4 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z",
+        "M12 11v6 M9 14h6",
+    )
+    val Globe = stroke(
+        "globe",
+        "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0",
+        "M3 12h18",
+        "M12 3a6 9 0 1 0 0 18 6 9 0 0 0 0-18z",
+    )
+    val Star = stroke("star", "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z")
+    val Book = stroke(
+        "book",
+        "M5 4h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2-2H5z",
+        "M19 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6z",
+    )
+    val Person = stroke(
+        "person",
+        "M8 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0",
+        "M4.5 21a7.5 7.5 0 0 1 15 0",
+    )
+    val Gear = stroke(
+        "gear",
+        "M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z",
+        "M12 2.8v2.7 M12 18.5v2.7 M2.8 12h2.7 M18.5 12h2.7 M5.2 5.2l1.9 1.9 M16.9 16.9l1.9 1.9 M18.8 5.2l-1.9 1.9 M7.1 16.9l-1.9 1.9",
+    )
+    val Search = stroke("search", "M5 11a6 6 0 1 0 12 0 6 6 0 0 0-12 0", "M15.5 15.5L20 20")
+    val Info = stroke(
+        "info",
+        "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0",
+        "M12 11v5.5 M12 7.8h.01",
+    )
+    val Exclaim = stroke(
+        "exclaim",
+        "M12 4L21 20H3z",
+        "M12 10v4.5 M12 17.3h.01",
+    )
+    val Ring = stroke(
+        "ring",
+        "M5 12a7 7 0 1 0 14 0 7 7 0 1 0-14 0",
+        "M12 12h.01",
+        width = 1.7f,
+    )
+    val Data = stroke(
+        "data",
+        "M4 6a8 3 0 1 0 16 0 8 3 0 0 0-16 0",
+        "M4 6v12a8 3 0 0 0 16 0V6",
+        "M4 12a8 3 0 0 0 16 0",
+    )
+    val Sliders = stroke(
+        "sliders",
+        "M4 6h6M16 6h4M4 12h2M12 12h8M4 18h10M18 18h2",
+        "M13 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
+        "M9 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
+        "M16 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
+    )
+    val Chats = stroke(
+        "chats",
+        "M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
+        "M8 10h.01 M12 10h.01 M16 10h.01",
+        width = 1.7f,
+    )
+    val List = stroke(
+        "list",
+        "M9.5 6H20 M9.5 12H20 M9.5 18H20",
+        "M4.5 6h.01 M4.5 12h.01 M4.5 18h.01",
+        width = 1.9f,
+    )
+    val Share = stroke("share", "M12 3v11 M7.5 7.5L12 3l4.5 4.5 M5 13v7h14v-7")
+}

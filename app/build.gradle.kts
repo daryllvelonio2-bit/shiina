@@ -10,11 +10,11 @@ val gitHash: String = runCatching {
 }.getOrNull()?.takeIf { it.isNotEmpty() } ?: "dev"
 
 android {
-    namespace = "com.example.mymikaapp"
+    namespace = "com.example.shiina"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.mymikaapp"
+        applicationId = "com.example.shiina"
         minSdk = 29
         targetSdk = 35
         versionCode = 1
@@ -62,6 +62,7 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.graphics)
     implementation(libs.compose.material3)
+    implementation(libs.compose.icons.extended)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)

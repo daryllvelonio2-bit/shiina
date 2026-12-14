@@ -1,0 +1,137 @@
+# Shiina — agent rules
+
+Project: **Shiina**, a Kotlin Android app scaffolded following Mika
+(`wangzan101/Mika`) structure, trimmed to a starter. This repo lives at
+`~/Documents/GitHub/shiina`; Mika's clone for reference is `~/Documents/GitHub/Mika`.
+This file governs all work in this repo until the user replaces it.
+
+## 0. Always ask before implementing (hard rule)
+
+- Never start implementation on a new feature, screen, module, dependency,
+  refactor, rename, or behavior change without first presenting a plan and
+  getting the user's explicit approval ("go", "approved", or equivalent).
+- A plan must state: goal, files/modules to create or change, new dependencies
+  (if any), what will deliberately NOT be touched, and how it will be verified.
+- Read-only work needs no approval: reading files, exploring Mika, running
+  `git status`/`git diff`, swarm teardowns, and answering questions.
+- Approval covers only that plan. If scope changes mid-task, stop, present the
+  change, and ask again. No opportunistic refactors, no "while I'm here" fixes.
+- Asking includes commits and pushes: show `git status`/`git diff` first, and
+  commit or push only when the approved plan includes it.
+- If a request is genuinely ambiguous, ask one focused question (with options)
+  instead of guessing.
+
+## 1. Structure and modularization
+
+Current modules (from `settings.gradle.kts`): `:core` + `:app`. Do not add,
+remove, or rename modules without an approved plan.
+
+- **`:core` — pure Kotlin/JVM.** Business logic, models, and pure state
+  transforms only. No Android SDK, no Compose, no `android.*` imports.
+  Everything here must be testable with plain JVM unit tests (`:core:test`).
+  Current content: `Greeter` in `com.example.shiina.core`.
+- **`:app` — Android + Compose.** UI, navigation, and Android glue only.
+  Depends on `:core`; `:core` must never depend on `:app`.
+- `MainActivity` stays a thin host: theme + root composable. Feature UI lives
+  in its own package under `com.example.shiina.ui.<feature>` (proposed
+  packages must appear in the approved plan before creation).
+- One responsibility per file. No god-files, no logic buried in composables:
+  pure logic goes to `:core` or a testable state holder in `:app`, and
+  composables render state and emit events.
+- Shared UI (theme, typography, shapes, common components) goes to
+  `ui/theme` / `ui/components` — screens must not scatter ad-hoc hex colors,
+  radii, or type styles.
+- User-facing strings belong in `res/values/strings.xml` (`stringResource`),
+  not hardcoded in composables.
+- Dependencies only via `gradle/libs.versions.toml` (versions catalog). No
+  hardcoded versions in `build.gradle.kts`. Check Mika's catalog before
+  adding anything; pinned baseline: Kotlin 2.1.20, AGP 8.7.3, Compose BOM
+  2024.12.01, Gradle 8.11.1, Java 17, compileSdk 36 / minSdk 29 / targetSdk 35.
+- Do not copy Mika wholesale. Its accessibility service, sandbox/Shizuku,
+  protobuf, ML Kit, sherpa-onnx, and large permission set enter Shiina only
+  when an approved feature needs them.
+- Mika is Apache-2.0. Recreating its UI/UX means matching layout, states, and
+  flows; do not paste large Mika code blocks verbatim into Shiina without
+  flagging it in the plan.
+
+## 2. Workflow per task
+
+1. Present the plan; wait for approval (see §0).
+2. Implement exactly the approved plan, nothing extra.
+3. Run the modular check: `:core` still Android-free, `:app` → `:core`
+   direction intact, no new dependency outside the catalog, no stray files.
+4. Verify end to end (§3). If verification fails, fix only within the approved
+   scope; if the fix needs scope change, stop and ask.
+5. Report: what changed (paths), build/test outcomes, and explicitly what was
+   NOT verified. Only then may the task be called done (§3).
+
+## 3. Definition of done — verified end to end before saying "done"
+
+A task is **done** only when every applicable check passes. Until then, say
+"in progress" or "partial", never "done".
+
+- `./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug` succeeds.
+- The APK exists at `app/build/outputs/apk/debug/app-debug.apk` and
+  `aapt dump badging` shows package `com.example.shiina` with the expected
+  version.
+- New `:core` logic has JVM unit tests, and they pass. New parsing/state logic
+  in `:app` has unit tests where practical.
+- For UI work: the APK is installed on a connected device (`adb devices`),
+  launched, and each approved screen/state is actually visited (including
+  empty/loading/error states in the plan). Note rotation/fold/resize behavior
+  if the layout is size-sensitive. Screenshot evidence when a device is
+  available.
+- If no device is connected, state plainly "not device-verified" — do not
+  claim done for UI behavior.
+- `git status` shows only intended files: no `build/`, `.gradle/`,
+  `local.properties`, secrets, or leftover rename references (grep for the old
+  name after any rename).
+- Docs touched by the change (`README.md`, this file's snapshot) are updated
+  in the same task, if the approved plan includes them.
+
+## 4. Git
+
+- Never commit build artifacts or `local.properties`; `.gitignore` covers them.
+- Commit messages: imperative, one logical change per commit.
+- No push, no force-push, no history rewrite without explicit approval.
+
+## 5. Current snapshot (update only after verified milestones)
+
+- 2026-12-15: renamed from `my-mika-app` to Shiina — folder
+  `~/Documents/GitHub/shiina`, package `com.example.shiina`, label "Shiina",
+  `rootProject.name = "Shiina"`. Rename is uncommitted.
+- Starter verified at rename time: `:core:test`, `:app:testDebugUnitTest`,
+  `:app:assembleDebug` BUILD SUCCESSFUL; APK installed and launched on device.
+- Mika UI/UX teardown (swarm) completed 2026-12-15 (main shell, chat,
+  settings/setup specs). Recreation proceeded on the user's direct
+  instruction in chat ("swarm and recreate the same ui/ux state of mika,
+  name it shiina") although this file was added to the repo mid-task.
+- Recreation implemented (uncommitted, pending explicit commit approval):
+  token theme (`forChat`/`forPlainList`, accent variants, theme modes),
+  custom nav stack rooted at Chat with slide transitions, drawer host
+  (translate/scale card, search, settings gear), chat screen (glass
+  header, empty nebula state, bubbles, work/task cards with Needs-you,
+  morphing composer, plus/model sheets, hold-to-talk), plain-list
+  Settings/Advanced/Models/RolePicker/Providers/AddProvider form/
+  Permissions/Phone control/Appearance/About/Licenses, onboarding
+  Welcome → Model → Phone checklist. Chat replies, provider test/save
+  and phone-control steps are simulated UI states; drawer destinations
+  without screens open placeholder pages.
+- Verification 2026-12-15: build + tests pass (`:core:test` 5,
+  `:app:testDebugUnitTest` 1); `aapt` shows `com.example.shiina` 0.1.0
+  label Shiina. Device partial: Welcome + Model-setup screenshots
+  verified on 192.168.43.1:5555; chat/task/drawer/settings states **not**
+  screenshot-verified (device in active use by owner during the pass).
+  Task status: **partial**, not done per §3 until those states are visited.
+- `:core` now also holds `ChatLogic` (greeting by hour, composer
+  placeholders, clock format) with JVM tests; `Greeter` retained.
+- Known deviations from §1 (pending approved restructure): feature
+  packages are `chat/`, `settings/`, `setup/` at top level rather than
+  under `ui/<feature>`; most visible strings are hardcoded in
+  composables rather than `strings.xml` (only `app_name` is resourced).
+
+## 6. Build environment
+
+- JDK 17, Android SDK at `~/Android/Sdk` (via git-ignored `local.properties`).
+- Build command: `./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug`
+- APK: `app/build/outputs/apk/debug/app-debug.apk`

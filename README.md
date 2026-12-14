@@ -1,17 +1,29 @@
-# MyMikaApp
+# Shiina
 
-A new Kotlin Android app scaffolded following Mika (github.com/wangzan101/Mika) structure, trimmed to a starter.
+A Kotlin Android personal-assistant app whose UI/UX is recreated from Mika
+(github.com/wangzan101/Mika, Apache-2.0). Layout, states and flows match
+Mika's; brand, name and content are Shiina's. Mika's backend systems
+(accessibility control, sandbox/Shizuku, protobuf, ML Kit, sherpa-onnx,
+voices/calls/browser engines) are **not** ported — chat replies and provider
+calls in this build are simulated UI states.
+
+Package `com.example.shiina`, label **Shiina**, folder `~/Documents/GitHub/shiina`.
 
 ## Structure (follows Mika)
 
 | Mika | Here |
 |---|---|
 | `settings.gradle.kts`: google + mavenCentral + GCS mirror, `FAIL_ON_PROJECT_REPOS`, `:core` + `:app` | same |
-| `gradle/libs.versions.toml`: Kotlin 2.1.20, AGP 8.7.3, Compose BOM 2024.12.01 | same versions, trimmed deps |
-| `:core` pure Kotlin/JVM module | `:core` (`Greeter`) with JVM unit tests |
-| `:app` Compose Material3, compileSdk 36 / minSdk 29 / targetSdk 35, Java 17, `BuildConfig.GIT_HASH` | same |
+| `gradle/libs.versions.toml`: Kotlin 2.1.20, AGP 8.7.3, Compose BOM 2024.12.01, Gradle 8.11.1 | same versions |
+| `:core` pure Kotlin/JVM | `Greeter`, `ChatLogic` (greeting-by-hour, composer placeholders, clock) + JVM tests |
+| `:app` single-activity Compose, no Scaffold/bottom bar, custom token theme | same: `ShiinaRoot` nav stack rooted at Chat, `ShiinaColors` (accent is a token, not Material primary) |
+| Chat: glass header (Menu/New · wordmark · Wave/More), 16dp bubbles, morphing composer (＋/mic/send-stop), empty state, task cards, drawer | recreated in `chat/` — empty state, user/assistant bubbles, Thinking → running task → Needs-you → Done/Failed/Cancelled flow, ＋ sheet, in-chat model sheet, hold-to-talk Listening card, drawer with search + settings |
+| Plain-list pages: grey `#F2F2F4` bg, white 22dp group cards, 56dp TopBar | Settings home (searchable), Advanced, Models hub, role picker, providers + add-provider form, Permissions, Phone control, Appearance (theme mode + accent), About, Licenses |
+| Onboarding Welcome → Model → Phone control, 3 progress dots | recreated in `setup/`; model step gates Next until a main model is picked; phone step is a 6-step checklist with Not now |
 
-Deliberately not copied from Mika: accessibility service, sandbox/Shizuku, protobuf, ML Kit, sherpa-onnx, and its large permission set. Add them only when a feature needs them.
+Drawer destinations without a full screen yet (Saved tasks, Scheduled tasks,
+Files, Browser, Mini apps, AI calls, Teach Shiina) open plain-list
+placeholder pages so navigation/back behavior matches Mika's shell.
 
 ## Build
 
@@ -20,10 +32,14 @@ Deliberately not copied from Mika: accessibility service, sandbox/Shizuku, proto
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Requires JDK 17 and Android SDK 36 (platforms + build-tools) at `~/Android/Sdk` (`local.properties` is git-ignored).
+Requires JDK 17 and Android SDK 36 at `~/Android/Sdk` (`local.properties`
+is git-ignored).
 
-## Rename to your own app
+## Verification status
 
-1. Change `applicationId`/`namespace` in `app/build.gradle.kts` and move packages under `app/src/main/java/com/example/mymikaapp/` and `core/src/main/kotlin/com/example/mymikaapp/`.
-2. Change `rootProject.name` in `settings.gradle.kts` and `app_name` in `app/src/main/res/values/strings.xml`.
-3. `git init` has already been run; commit the rename separately.
+- Build + unit tests pass (`:core:test` 5 tests, `:app:testDebugUnitTest` 1 test).
+- Device-verified on 192.168.43.1:5555: Welcome and Model-setup screens
+  (screenshots). Chat/task/drawer/settings states were built and compile,
+  but were not screenshot-verified — the device was in active use by its
+  owner during the pass.
+- Uncommitted: commit only after explicit approval (see `agents.md`).

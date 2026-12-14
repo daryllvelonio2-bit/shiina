@@ -1,0 +1,161 @@
+package com.example.shiina.ui.theme
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import com.example.shiina.core.theme.Appearance
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Persisted appearance: theme mode, accent, and the custom background image
+ * file under filesDir/theme/. SharedPreferences keeps mode/accent across
+ * restarts without a new dependency.
+ */
+object ThemeStore {
+    private const val PREFS = "shiina_theme"
+    private const val KEY_MODE = "mode"
+    private const val KEY_ACCENT = "accent"
+    private const val KEY_HAS_IMAGE = "has_image"
+    private const val IMAGE_NAME = "custom_bg.img"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun imageFile(context: Context): File =
+        File(File(context.applicationContext.filesDir, "theme"), IMAGE_NAME)
+
+    fun loadMode(context: Context): ThemeMode = runCatching {
+        ThemeMode.valueOf(prefs(context).getString(KEY_MODE, ThemeMode.System.name) ?: ThemeMode.System.name)
+    }.getOrDefault(ThemeMode.System)
+
+    fun saveMode(context: Context, mode: ThemeMode) {
+        prefs(context).edit().putString(KEY_MODE, mode.name).apply()
+    }
+
+    fun loadAccent(context: Context): ShiinaAccent = runCatching {
+        ShiinaAccent.valueOf(prefs(context).getString(KEY_ACCENT, ShiinaAccent.Blue.name) ?: ShiinaAccent.Blue.name)
+    }.getOrDefault(ShiinaAccent.Blue)
+
+    fun saveAccent(context: Context, accent: ShiinaAccent) {
+        prefs(context).edit().putString(KEY_ACCENT, accent.name).apply()
+    }
+
+    fun hasImage(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_HAS_IMAGE, false) && imageFile(context).let { it.isFile && it.length() > 0L }
+
+    /** Copies a picked image into app storage. Returns false when the copy fails. */
+    fun savePickedImage(context: Context, uri: Uri): Boolean = try {
+        val target = imageFile(context)
+        target.parentFile?.mkdirs()
+        val input = context.contentResolver.openInputStream(uri) ?: return false
+        input.use { stream -> target.outputStream().use { out -> stream.copyTo(out) } }
+        if (target.length() > 0L) {
+            prefs(context).edit().putBoolean(KEY_HAS_IMAGE, true).apply()
+            true
+        } else {
+            false
+        }
+    } catch (_: Exception) {
+        false
+    }
+
+    fun removeImage(context: Context) {
+        runCatching { imageFile(context).delete() }
+        prefs(context).edit().putBoolean(KEY_HAS_IMAGE, false).apply()
+    }
+}
+
+/** Decodes [file] downsampled so its longest side is at most [maxDimension]. Null on failure. */
+fun decodeSampledBitmap(file: File, maxDimension: Int = 1440): Bitmap? {
+    if (!file.isFile || file.length() == 0L) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    var w = bounds.outWidth
+    var h = bounds.outHeight
+    while (maxOf(w, h) / 2 >= maxDimension && maxOf(w, h) / 2 > 0) {
+        w /= 2; h /= 2; sample *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    return runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull()
+}
+
+/** Average Rec.601 luminance (0..1) sampled on a coarse grid; null for an empty bitmap. */
+fun averageImageLuminance(bitmap: Bitmap, grid: Int = 24): Float? {
+    if (bitmap.width <= 0 || bitmap.height <= 0) return null
+    val stepX = maxOf(1, bitmap.width / grid)
+    val stepY = maxOf(1, bitmap.height / grid)
+    val samples = ArrayList<Float>()
+    var y = 0
+    while (y < bitmap.height) {
+        var x = 0
+        while (x < bitmap.width) {
+            val pixel = bitmap.getPixel(x, y)
+            samples.add(
+                Appearance.luminance(
+                    android.graphics.Color.red(pixel),
+                    android.graphics.Color.green(pixel),
+                    android.graphics.Color.blue(pixel),
+                ),
+            )
+            x += stepX
+        }
+        y += stepY
+    }
+    return Appearance.averageLuminance(samples)
+}
+
+/** Decoded custom background plus its average luminance, loaded off the main thread. */
+@Composable
+fun rememberCustomBackground(
+    file: File?,
+    version: Int,
+): State<Pair<ImageBitmap?, Float?>> = produceState<Pair<ImageBitmap?, Float?>>(
+    initialValue = Pair(null, null),
+    key1 = file?.absolutePath,
+    key2 = file?.let { runCatching { it.lastModified() }.getOrDefault(0L) },
+    key3 = version,
+) {
+    val target = file
+    if (target == null) {
+        value = Pair(null, null)
+        return@produceState
+    }
+    val decoded = withContext(Dispatchers.IO) {
+        val bitmap = decodeSampledBitmap(target)
+        if (bitmap == null) null else bitmap to averageImageLuminance(bitmap)
+    }
+    value = if (decoded == null) Pair(null, null) else Pair(decoded.first.asImageBitmap(), decoded.second)
+}
+
+/** Root background: cropped custom image under a readability scrim. Draws nothing without an image. */
+@Composable
+fun AppBackground(bitmap: ImageBitmap?, scrim: Color, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize()) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+            Box(Modifier.fillMaxSize().background(scrim))
+        }
+    }
+}

@@ -14,5 +14,5 @@ dependencyResolutionManagement {
         maven("https://maven-central.storage-download.googleapis.com/maven2/")
     }
 }
-rootProject.name = "MyMikaApp"
+rootProject.name = "Shiina"
 include(":core", ":app")

@@ -1,0 +1,411 @@
+package com.example.shiina.ui.components
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaType
+
+/** PlainList page: 56dp TopBar + scrolling column, 16dp page padding, cards radius 22. */
+@Composable
+fun PlainPage(
+    title: String,
+    onBack: (() -> Unit)? = null,
+    right: @Composable () -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
+        TopBar(title = title, onBack = onBack, right = right)
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .navigationBarsPadding().padding(horizontal = 16.dp),
+        ) {
+            Spacer(Modifier.height(4.dp))
+            content()
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+fun TopBar(title: String, onBack: (() -> Unit)? = null, right: @Composable () -> Unit = {}) {
+    val c = LocalShiinaColors.current
+    Box(
+        modifier = Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 8.dp),
+    ) {
+        Box(Modifier.align(Alignment.CenterStart)) {
+            if (onBack != null) {
+                IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        com.example.shiina.ui.theme.ShiinaIcons.ChevronLeft,
+                        contentDescription = "Back", tint = c.ink, modifier = Modifier.size(22.dp),
+                    )
+                }
+            } else Spacer(Modifier.size(40.dp))
+        }
+        Text(
+            title, style = ShiinaType.Title, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = 52.dp),
+        )
+        Box(Modifier.align(Alignment.CenterEnd)) { right() }
+    }
+}
+
+@Composable
+fun GroupLabel(text: String) {
+    val c = LocalShiinaColors.current
+    Text(
+        text, style = ShiinaType.Label.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+        color = c.ink3, modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 8.dp),
+    )
+}
+
+@Composable
+fun GroupCard(note: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    val c = LocalShiinaColors.current
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            .clip(RoundedCornerShape(22.dp)).background(c.surface),
+    ) {
+        content()
+        if (note != null) {
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.hair))
+            Text(
+                note, style = ShiinaType.Hint, color = c.ink3,
+                modifier = Modifier.fillMaxWidth().background(c.fill).padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+fun FooterNote(text: String) {
+    val c = LocalShiinaColors.current
+    Text(text, style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+}
+
+enum class ValueTone { Plain, Warn, Bad, Ok }
+
+@Composable
+fun RowValue(text: String, tone: ValueTone = ValueTone.Plain) {
+    val c = LocalShiinaColors.current
+    val color = when (tone) {
+        ValueTone.Warn -> c.warn; ValueTone.Bad -> c.bad; else -> c.ink3
+    }
+    Text(text, style = ShiinaType.Value, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+fun ListRow(
+    title: String,
+    subtitle: String? = null,
+    icon: ImageVector? = null,
+    showIcon: Boolean = true,
+    first: Boolean = false,
+    value: String? = null,
+    valueTone: ValueTone = ValueTone.Plain,
+    chevron: Boolean = true,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    valueDot: Boolean = false,
+    trailing: @Composable () -> Unit = {},
+    onClick: (() -> Unit)? = null,
+) {
+    val c = LocalShiinaColors.current
+    Column {
+        if (!first) {
+            Box(
+                Modifier.fillMaxWidth().padding(start = if (icon != null && showIcon) 60.dp else 16.dp)
+                    .height(0.5.dp).background(c.hair),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                .then(if (onClick != null && enabled) Modifier.clickable { onClick() } else Modifier)
+                .padding(horizontal = 16.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null && showIcon) {
+                // Bare outline icon in a 30dp slot (no tile fill in plain lists);
+                // text then starts at 60dp, aligned with the hairline above.
+                Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        icon, contentDescription = null, tint = if (danger) c.bad else c.ink2,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title, style = ShiinaType.Body,
+                    color = if (danger) c.bad else if (enabled) c.ink else c.ink3,
+                )
+                if (subtitle != null) {
+                    Text(subtitle, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.widthIn(max = 180.dp)) {
+                if (value != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (valueDot) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(c.bad))
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        RowValue(value, valueTone)
+                    }
+                } else trailing()
+            }
+            if (chevron) {
+                Spacer(Modifier.width(4.dp))
+                Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = c.ink3.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+/** 44x26 pill switch. ON = ink in plain lists. */
+@Composable
+fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: Boolean = true) {
+    val c = LocalShiinaColors.current
+    val anim by animateFloatAsState(if (checked) 1f else 0f, tween(180), label = "switch")
+    Box(
+        modifier = Modifier.size(width = 44.dp, height = 26.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(if (checked) c.ink else c.fill.copy(alpha = 0.9f))
+            .border(0.5.dp, c.hair, RoundedCornerShape(13.dp))
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(3.dp),
+    ) {
+        Box(
+            Modifier.size(20.dp).align(if (anim > 0.5f) Alignment.CenterEnd else Alignment.CenterStart)
+                .clip(CircleShape).background(c.thumb),
+        )
+    }
+}
+
+/** Primary button: inverted ink (black on white / white on dark). Large 52/r14, Medium 42/r12. */
+@Composable
+fun ShiinaButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    large: Boolean = true,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+) {
+    val c = LocalShiinaColors.current
+    Box(
+        modifier = modifier.height(if (large) 52.dp else 42.dp)
+            .clip(RoundedCornerShape(if (large) 14.dp else 12.dp))
+            .background(if (enabled) c.ink else c.ink.copy(alpha = 0.45f))
+            .clickable(enabled = enabled) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            style = if (large) ShiinaType.Body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) else ShiinaType.Caption.copy(fontSize = androidx.compose.ui.unit.TextUnit.Unspecified),
+            color = c.surface,
+        )
+    }
+}
+
+@Composable
+fun RadioDot(selected: Boolean, plain: Boolean = true) {
+    val c = LocalShiinaColors.current
+    Box(
+        modifier = Modifier.size(22.dp).clip(CircleShape)
+            .border(1.dp, if (selected) (if (plain) c.ink else c.accent) else c.ink3.copy(alpha = 0.5f), CircleShape)
+            .background(if (selected) (if (plain) c.ink else c.accent) else Color.Transparent),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) Box(Modifier.size(10.dp).clip(CircleShape).background(c.surface))
+    }
+}
+
+@Composable
+fun RadioRow(title: String, subtitle: String? = null, selected: Boolean, enabled: Boolean = true, plain: Boolean = true, onClick: () -> Unit) {
+    val c = LocalShiinaColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .then(if (enabled) Modifier.clickable { onClick() } else Modifier)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioDot(selected, plain)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = ShiinaType.Body, color = if (enabled) c.ink else c.ink3)
+            if (subtitle != null) Text(subtitle, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 2.dp))
+        }
+    }
+}
+
+@Composable
+fun SelectChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    val c = LocalShiinaColors.current
+    Box(
+        modifier = Modifier.height(34.dp).clip(RoundedCornerShape(17.dp))
+            .background(if (selected) c.ink else c.fill)
+            .clickable { onClick() }.padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = ShiinaType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = if (selected) c.surface else c.ink)
+    }
+}
+
+@Composable
+fun ProgressDots(current: Int, total: Int = 3) {
+    val c = LocalShiinaColors.current
+    Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        repeat(total) { i ->
+            Box(
+                Modifier.padding(horizontal = 3.dp)
+                    .size(width = if (i == current) 18.dp else 6.dp, height = 6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(if (i == current) c.accent else c.ink3.copy(alpha = 0.4f)),
+            )
+        }
+    }
+}
+
+@Composable
+fun PlainCardSpacer(height: Dp = 12.dp) { Spacer(Modifier.height(height)) }
+
+/** Small status pill used at row tails (e.g. phone control "Not supported"). */
+@Composable
+fun StatusPill(text: String, tone: ValueTone = ValueTone.Plain) {
+    val c = LocalShiinaColors.current
+    val (bg, fg) = when (tone) {
+        ValueTone.Ok -> c.okSoft to c.ok
+        ValueTone.Warn -> c.warnSoft to c.warn
+        ValueTone.Bad -> c.badSoft to c.bad
+        ValueTone.Plain -> c.fill to c.ink2
+    }
+    Box(
+        modifier = Modifier.height(24.dp).clip(RoundedCornerShape(12.dp)).background(bg)
+            .padding(horizontal = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            style = ShiinaType.Micro.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+            color = fg, maxLines = 1,
+        )
+    }
+}
+
+/** 40dp search field: surface fill on plain-list grey, radius 14, clear button when non-empty. */
+@Composable
+fun SearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalShiinaColors.current
+    Row(
+        modifier = modifier.fillMaxWidth().height(40.dp)
+            .clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            com.example.shiina.ui.theme.ShiinaIcons.Search, contentDescription = null,
+            tint = c.ink3, modifier = Modifier.size(18.dp),
+        )
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty()) {
+                Text(placeholder, style = ShiinaType.Body, color = c.ink3, maxLines = 1)
+            }
+            androidx.compose.foundation.text.BasicTextField(
+                value = value, onValueChange = onValueChange,
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                textStyle = ShiinaType.Body.copy(color = c.ink),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
+            )
+        }
+        if (value.isNotEmpty()) {
+            Icon(
+                com.example.shiina.ui.theme.ShiinaIcons.Close, contentDescription = "Clear",
+                tint = c.ink3, modifier = Modifier.size(18.dp).clickable { onValueChange("") },
+            )
+        }
+    }
+}
+
+/** Alert card at the top of a plain-list page: bare exclaim icon, title, detail, tonal pill button. */
+@Composable
+fun AlertCard(title: String, detail: String, buttonText: String, onButton: () -> Unit) {
+    val c = LocalShiinaColors.current
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+            .clip(RoundedCornerShape(22.dp)).background(c.surface),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                com.example.shiina.ui.theme.ShiinaIcons.Exclaim, contentDescription = null,
+                tint = c.bad, modifier = Modifier.size(22.dp),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = ShiinaType.BodyStrong, color = c.ink)
+                Text(detail, style = ShiinaType.Caption, color = c.ink3)
+            }
+            Box(
+                modifier = Modifier.height(34.dp).clip(RoundedCornerShape(12.dp)).background(c.fill)
+                    .clickable { onButton() }.padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    buttonText,
+                    style = ShiinaType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+                    color = c.ink, maxLines = 1,
+                )
+            }
+        }
+    }
+}
