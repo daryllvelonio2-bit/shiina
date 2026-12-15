@@ -1,0 +1,474 @@
+package com.example.shiina.files
+
+import android.content.Context
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructStat
+import com.example.shiina.core.cap.sandbox.CommandResult
+import com.example.shiina.core.cap.sandbox.SANDBOX_WORKSPACE_MAX_BYTES
+import com.example.shiina.core.cap.sandbox.SandboxPort
+import com.example.shiina.core.cap.sandbox.SandboxProcess
+import com.example.shiina.core.cap.sandbox.SandboxShell
+import com.example.shiina.core.cap.sandbox.SandboxStatus
+import com.example.shiina.core.cap.sandbox.ShareRules
+import com.example.shiina.core.learn.knowledge.ScriptEntry
+import com.example.shiina.core.workspace.DirQuota
+import com.example.shiina.core.workspace.FdStat
+import com.example.shiina.core.workspace.FdSys
+import com.example.shiina.core.workspace.FdSysException
+import com.example.shiina.core.workspace.OpenFd
+import com.example.shiina.core.workspace.OpenHow
+import com.example.shiina.core.workspace.SandboxError
+import com.example.shiina.core.workspace.SandboxPaths
+import com.example.shiina.core.workspace.WorkspaceFileGate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+// ---------------------------------------------------------------------------
+// AndroidFdSys: the on-device FdSys behind core's WorkspaceFileGate.
+//
+// Adapted from Mika's AndroidFdSys (app/src/main/java/com/wangzan101/mika/cap/
+// sandbox/AndroidFdSys.kt, Apache-2.0): every step opens O_NOFOLLOW relative
+// to an already-open directory via /proc/self/fd/<dirfd>/<name>, so a symlink
+// swapped in mid-walk cannot redirect a read/write outside the workspace.
+// Shiina's :core ships only NioFdSys (JVM path approximation for tests).
+// ---------------------------------------------------------------------------
+
+object AndroidFdSys : FdSys {
+    /** 手机上唯一的那道关口。 */
+    val gate: WorkspaceFileGate by lazy { WorkspaceFileGate(this) }
+
+    private class Fd(val pfd: ParcelFileDescriptor, private val writable: Boolean) : OpenFd {
+        private var ch: FileChannel? = null
+        val proc: String get() = "/proc/self/fd/${pfd.fd}"
+
+        override fun realPath(): String = errno { Os.readlink(proc) }
+        override fun stat(): FdStat = errno { Os.fstat(pfd.fileDescriptor) }.toFdStat()
+
+        // 从 FileDescriptor 建的流不拥有它,关流不关句柄;句柄由 pfd 关
+        override fun channel(): FileChannel = ch ?: (if (writable) FileOutputStream(pfd.fileDescriptor).channel else FileInputStream(pfd.fileDescriptor).channel).also { ch = it }
+
+        override fun truncate(size: Long) = errno { Os.ftruncate(pfd.fileDescriptor, size) }
+
+        override fun close() {
+            runCatching { ch?.close() }
+            runCatching { pfd.close() }
+        }
+    }
+
+    private fun fd(dir: OpenFd) = dir as Fd
+    private fun at(dir: OpenFd, name: String) = "${fd(dir).proc}/$name"
+
+    private const val DIR_FLAGS = 0 // O_RDONLY
+    private val NOFOLLOW_CLOEXEC get() = OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC
+
+    private fun open(path: String, flags: Int, mode: Int, writable: Boolean): Fd {
+        val raw = errno { Os.open(path, flags, mode) }
+        // 要 int 句柄号拼 /proc 路径:dup 成 ParcelFileDescriptor,原句柄随即关掉
+        return try { Fd(ParcelFileDescriptor.dup(raw), writable) } finally { runCatching { Os.close(raw) } }
+    }
+
+    private fun dir(path: String): Fd {
+        val d = open(path, DIR_FLAGS or OsConstants.O_NONBLOCK or NOFOLLOW_CLOEXEC, 0, writable = false)
+        if (d.stat().kind != FdStat.Kind.DIR) { d.close(); throw FdSysException(FdSysException.Kind.NOT_DIR) }
+        return d
+    }
+
+    override fun openRoot(path: File): OpenFd = dir(path.path)
+
+    override fun openDir(dir: OpenFd, name: String, create: Boolean): OpenFd {
+        val p = at(dir, name)
+        if (create) {
+            try { Os.mkdir(p, 448 /* 0700 */) } catch (e: ErrnoException) { if (e.errno != OsConstants.EEXIST) throw map(e) }
+        }
+        return dir(p)
+    }
+
+    override fun openFile(dir: OpenFd, name: String, how: OpenHow): OpenFd {
+        val p = at(dir, name)
+        // O_NONBLOCK:被换成 FIFO 时打开不会一直等对端;之后按 fstat 拒掉
+        return when (how) {
+            OpenHow.READ -> open(p, OsConstants.O_RDONLY or OsConstants.O_NONBLOCK or NOFOLLOW_CLOEXEC, 0, writable = false)
+            OpenHow.CREATE_NEW -> open(p, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or NOFOLLOW_CLOEXEC, 384 /* 0600 */, writable = true)
+            OpenHow.WRITE -> open(p, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_NONBLOCK or NOFOLLOW_CLOEXEC, 384, writable = true)
+            OpenHow.APPEND -> open(p, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_APPEND or OsConstants.O_NONBLOCK or NOFOLLOW_CLOEXEC, 384, writable = true)
+        }
+    }
+
+    override fun lstat(dir: OpenFd, name: String): FdStat? = try {
+        Os.lstat(at(dir, name)).toFdStat()
+    } catch (e: ErrnoException) {
+        if (e.errno == OsConstants.ENOENT) null else throw map(e)
+    }
+
+    override fun readlink(dir: OpenFd, name: String): String? = try { Os.readlink(at(dir, name)) } catch (e: ErrnoException) { null }
+
+    override fun list(dir: OpenFd): List<String> = File(fd(dir).proc).list()?.toList().orEmpty()
+
+    // bionic 的 remove():unlink,是目录时 rmdir;都不跟随最后一段的链接
+    override fun remove(dir: OpenFd, name: String) = errno { Os.remove(at(dir, name)) }
+
+    override fun rename(dir: OpenFd, from: String, to: String) = errno { Os.rename(at(dir, from), at(dir, to)) }
+
+    override fun symlink(dir: OpenFd, name: String, target: String) = errno { Os.symlink(target, at(dir, name)) }
+
+    override fun chmod(fd: OpenFd, mode: Int) = errno { Os.fchmod(fd(fd).pfd.fileDescriptor, mode) }
+
+    // 公开的 android.system.Os 没有 fchmodat/lchmod;删树前只对 lstat 确认过是目录的项调用,
+    // 且这里改成 0700 是收紧权限,用 chmod（跟随最后一段链接）的风险可接受。
+    override fun chmodAt(dir: OpenFd, name: String, mode: Int) =
+        errno { Os.chmod(at(dir, name), mode) }
+
+    private fun StructStat.toFdStat(): FdStat {
+        val kind = when {
+            OsConstants.S_ISREG(st_mode) -> FdStat.Kind.FILE
+            OsConstants.S_ISDIR(st_mode) -> FdStat.Kind.DIR
+            OsConstants.S_ISLNK(st_mode) -> FdStat.Kind.LINK
+            else -> FdStat.Kind.OTHER
+        }
+        return FdStat(kind, st_nlink, st_size, st_dev, st_ino)
+    }
+
+    private inline fun <T> errno(block: () -> T): T = try { block() } catch (e: ErrnoException) { throw map(e) }
+
+    private fun map(e: ErrnoException): Exception = when (e.errno) {
+        OsConstants.ENOENT -> FdSysException(FdSysException.Kind.NOT_FOUND, e)
+        OsConstants.ENOTDIR -> FdSysException(FdSysException.Kind.NOT_DIR, e)
+        OsConstants.EEXIST -> FdSysException(FdSysException.Kind.EXISTS, e)
+        OsConstants.ELOOP -> FdSysException(FdSysException.Kind.LINK, e)
+        OsConstants.EISDIR, OsConstants.ENXIO -> FdSysException(FdSysException.Kind.NOT_FILE, e)
+        else -> java.io.IOException(e.message, e)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Host layout (all app-private, real directories created with mkdirs):
+//   filesDir/workspaces/<dirName>/   per-conversation sandbox /workspace
+//   filesDir/sandbox/skills/         read-only mirror of /opt/mika/skills
+//   filesDir/sandbox/rootfs/         extracted Linux rootfs (probe target)
+//   filesDir/downloads/              fallback export target
+//   filesDir/shared/<ts>/            incoming shares (ShareInHandler)
+// <dirName> mirrors Mika's SandboxDirs: "c-<conversationId>" for a safe id,
+// "p-<projectId>" for a "p:<projectId>" workspace, "h-<sha256[:32]>" otherwise.
+// ---------------------------------------------------------------------------
+
+object SandboxWorkspaceDirs {
+    const val WORKSPACES_DIR = "workspaces"
+    const val SANDBOX_DIR = "sandbox"
+    const val SKILLS_DIR = "skills"
+    const val ROOTFS_DIR = "rootfs"
+    const val DOWNLOADS_DIR = "downloads"
+    const val SHARED_DIR = "shared"
+    /** Per-workspace terminal log (completed-run record), relative to the workspace dir. */
+    const val TERMINAL_LOG_REL = ".shiina-terminal/log.txt"
+
+    private val SAFE_ID = Regex("^[A-Za-z0-9_-]{1,100}$")
+
+    fun workspacesRoot(context: Context): File = File(context.filesDir, WORKSPACES_DIR)
+    fun skillsDir(context: Context): File = File(File(context.filesDir, SANDBOX_DIR), SKILLS_DIR)
+    fun rootfsDir(context: Context): File = File(File(context.filesDir, SANDBOX_DIR), ROOTFS_DIR)
+    fun downloadsDir(context: Context): File = File(context.filesDir, DOWNLOADS_DIR)
+    fun sharedDir(context: Context): File = File(context.filesDir, SHARED_DIR)
+
+    /** The host directory backing sandbox [workspace] (`/workspace`); created on demand by callers that write. */
+    fun dirFor(context: Context, workspace: String): File =
+        File(workspacesRoot(context), dirNameFor(workspace))
+
+    fun dirNameFor(workspace: String): String = when {
+        workspace.startsWith("p:") -> "p-" + sanitize(workspace.removePrefix("p:"))
+        SAFE_ID.matches(workspace) -> "c-$workspace"
+        else -> "h-" + sha256Hex(workspace.toByteArray(Charsets.UTF_8)).take(32)
+    }
+
+    /** Inverse of [dirNameFor] for the reversible forms; null for hashed names. */
+    fun workspaceForDirName(dirName: String): String? = when {
+        dirName.startsWith("c-") -> dirName.removePrefix("c-")
+        dirName.startsWith("p-") -> "p:" + dirName.removePrefix("p-")
+        else -> null
+    }
+
+    fun terminalLogFile(context: Context, workspace: String): File =
+        File(dirFor(context, workspace), TERMINAL_LOG_REL)
+
+    internal fun sanitize(raw: String): String =
+        raw.replace(Regex("[^A-Za-z0-9_-]"), "_").take(100).ifEmpty { "workspace" }
+
+    internal fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+}
+
+// ---------------------------------------------------------------------------
+// Runtime probe: what :core's SandboxPort contract needs on device.
+//
+// :core is pure Kotlin/JVM and ships NO Linux executor: no proot/mikarun
+// native libraries, no launcher, no rootfs asset, no installer (only the
+// RootfsExtractor tar helper and the FakeSandbox test double). Mika's app
+// side (AndroidSandbox + ProcRunner + RootfsInstaller + BundledRuntime)
+// is what supplies those there; none of it exists in this repo yet. So the
+// probe below checks exactly Mika's readiness inputs — ABI, the three
+// native libraries in nativeLibraryDir, the bundled rootfs asset and the
+// extracted rootfs/bin/sh — and status() reports what it actually finds.
+// ---------------------------------------------------------------------------
+
+object SandboxRuntimeProbe {
+    /** Mika's readiness rule (SandboxState.read): arm64-v8a only. */
+    const val REQUIRED_ABI = "arm64-v8a"
+    /** Native libraries ProcRunner expects in nativeLibraryDir (dirs.lib(...)). */
+    val LIBRARIES = listOf("libmikarun.so", "libproot.so", "libproot_loader.so")
+    /** BundledRuntime.ASSET in Mika. */
+    const val ROOTFS_ASSET = "runtime/rootfs.tar.xz"
+
+    data class Result(
+        val abiSupported: Boolean,
+        val presentLibs: List<String>,
+        val missingLibs: List<String>,
+        val rootfsAssetPresent: Boolean,
+        val rootfsShellPresent: Boolean,
+    ) {
+        /** Every on-disk input the executor needs is really here. */
+        val fullyPresent: Boolean
+            get() = abiSupported && missingLibs.isEmpty() && rootfsAssetPresent && rootfsShellPresent
+
+        /** Nothing usable is bundled at all (the honest Unsupported case). */
+        val nothingPresent: Boolean
+            get() = presentLibs.isEmpty() && !rootfsAssetPresent && !rootfsShellPresent
+
+        fun missingDescription(): String = buildList {
+            if (!abiSupported) add("this device has no $REQUIRED_ABI ABI")
+            if (missingLibs.isNotEmpty()) add("missing native libraries: ${missingLibs.joinToString(", ")}")
+            if (!rootfsAssetPresent) add("missing bundled rootfs asset assets/$ROOTFS_ASSET")
+            if (!rootfsShellPresent) add("no extracted rootfs (files/sandbox/rootfs/bin/sh)")
+        }.joinToString("; ")
+    }
+
+    fun probe(context: Context): Result {
+        val nativeDir = context.applicationInfo.nativeLibraryDir?.let { File(it) }
+        val present = LIBRARIES.filter { nativeDir != null && File(nativeDir, it).isFile }
+        val assetPresent = runCatching {
+            context.assets.open(ROOTFS_ASSET).use { true }
+        }.getOrDefault(false)
+        // Alpine's /bin/sh is a symlink to /bin/busybox; on the host that target
+        // does not resolve, so check the link itself (same rule as Mika).
+        val shellPresent = Files.exists(
+            File(SandboxWorkspaceDirs.rootfsDir(context), "bin/sh").toPath(),
+            LinkOption.NOFOLLOW_LINKS,
+        )
+        return Result(
+            abiSupported = Build.SUPPORTED_ABIS.contains(REQUIRED_ABI),
+            presentLibs = present,
+            missingLibs = LIBRARIES - present.toSet(),
+            rootfsAssetPresent = assetPresent,
+            rootfsShellPresent = shellPresent,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SandboxPortImpl: app-side SandboxPort.
+//
+// File side is REAL: hostPath/hostRoot/files/freeBytes/workspaceBytes/
+// saveOutput/scriptManifest/share all operate on the directories above,
+// through core's WorkspaceFileGate on the Android FdSys, exactly like
+// core's FakeSandbox but on real app-private storage.
+//
+// Execution side: there is no Linux launcher in this build (see probe), so
+// run/openProcess/openShell refuse honestly. status() is the probe mapped
+// through core's own states: Unsupported when the runtime is not bundled,
+// Broken when it is only partially present, Ready when every input the
+// launcher needs is on disk (run() then names the still-unwired launcher).
+// SandboxTools gates all 13 sandbox tools on Ready and turns Unsupported
+// into core's own "sandbox_unavailable / not supported on this device"
+// failure, so nothing here invents its own error dialect.
+// ---------------------------------------------------------------------------
+
+class SandboxPortImpl(
+    context: Context,
+    /** 用户允许沙箱联网(设置拥有此开关;不给时按关处理,绝不默认开)。 */
+    private val allowNetwork: () -> Boolean = { false },
+    /** 单个工作区上限(设置拥有此档位);null 时取 core 默认 [SANDBOX_WORKSPACE_MAX_BYTES]。 */
+    private val workspaceMax: () -> Long = { SANDBOX_WORKSPACE_MAX_BYTES },
+) : SandboxPort {
+
+    private val appContext = context.applicationContext
+
+    /** Real probe result; re-probed only when [refreshProbe] is called (install waves). */
+    @Volatile var runtimeProbe: SandboxRuntimeProbe.Result = SandboxRuntimeProbe.probe(appContext)
+        private set
+
+    fun refreshProbe(): SandboxRuntimeProbe.Result =
+        SandboxRuntimeProbe.probe(appContext).also { runtimeProbe = it }
+
+    override val tree = com.example.shiina.core.workspace.SandboxTree()
+
+    override fun status(): SandboxStatus {
+        val p = runtimeProbe
+        return when {
+            !p.abiSupported -> SandboxStatus.Unsupported(
+                "The Linux sandbox needs a $SandboxRuntimeProbe.REQUIRED_ABI device (this device reports ${Build.SUPPORTED_ABIS.joinToString(", ")}).")
+            p.fullyPresent -> SandboxStatus.Ready(network = allowNetwork())
+            p.nothingPresent -> SandboxStatus.Unsupported(
+                "No Linux runtime is bundled with this build (${p.missingDescription()}).")
+            else -> SandboxStatus.Broken(
+                "The Linux runtime is only partly present on this device (${p.missingDescription()}).")
+        }
+    }
+
+    override fun networkAllowed(): Boolean = allowNetwork()
+
+    override suspend fun run(
+        workspace: String, argv: List<String>, cwd: String?, timeoutMs: Long, onProgress: (String) -> Unit,
+    ): CommandResult {
+        val reason = executionRefusal()
+        appendTerminalLog(workspace, "run ${argv.joinToString(" ")} cwd=${cwd ?: "/workspace"} timeoutMs=$timeoutMs -> $reason")
+        throw SandboxError("sandbox_unavailable", reason, recoverable = runtimeProbe.fullyPresent)
+    }
+
+    override suspend fun openProcess(
+        workspace: String, argv: List<String>, cwd: String?, environment: Map<String, String>,
+    ): SandboxProcess {
+        val reason = executionRefusal()
+        appendTerminalLog(workspace, "openProcess ${argv.joinToString(" ")} -> $reason")
+        throw SandboxError("sandbox_unavailable", reason, recoverable = runtimeProbe.fullyPresent)
+    }
+
+    override suspend fun openShell(workspace: String, cols: Int, rows: Int): SandboxShell {
+        val reason = executionRefusal()
+        appendTerminalLog(workspace, "openShell cols=$cols rows=$rows -> $reason")
+        throw SandboxError("sandbox_unavailable", reason, recoverable = runtimeProbe.fullyPresent)
+    }
+
+    /**
+     * Why a command cannot run right now, from the real probe — never a
+     * hardcoded string. When every runtime file is present the remaining gap
+     * is the launcher itself, which no code in this repo implements yet.
+     */
+    fun executionRefusal(): String = when (val s = status()) {
+        is SandboxStatus.Ready -> "The Linux runtime files are present on this device, but this build has no sandbox launcher wired to them yet, so commands cannot run."
+        is SandboxStatus.Unsupported -> s.reason
+        is SandboxStatus.Broken -> s.reason
+        else -> s.toString()
+    }
+
+    override fun hostPath(workspace: String, sandboxPath: String, forWrite: Boolean): File? {
+        val normalized = SandboxPaths.normalize(sandboxPath) ?: return null
+        val (root, rel) = hostRoot(workspace, normalized, forWrite) ?: return null
+        return SandboxPaths.resolveHost(root, rel)
+    }
+
+    override val files: WorkspaceFileGate get() = AndroidFdSys.gate
+
+    override fun hostRoot(workspace: String, normalized: String, forWrite: Boolean): Pair<File, String>? = when {
+        SandboxPaths.isWritable(normalized) -> workspaceDir(workspace) to
+            normalized.removePrefix(SandboxPaths.WORKSPACE).trimStart('/')
+        forWrite -> null
+        else -> skillsDir() to normalized.removePrefix(SandboxPaths.SKILLS).trimStart('/')
+    }
+
+    override suspend fun share(file: File, name: String): String =
+        ShareFileExporter.exportToDownloads(appContext, file, name).savedAs
+
+    override fun freeBytes(): Long = appContext.filesDir.usableSpace
+
+    private class SizeEntry(val bytes: Long, val at: Long)
+
+    private val sizes = ConcurrentHashMap<String, SizeEntry>()
+
+    override fun workspaceBytes(workspace: String): Long {
+        val now = System.currentTimeMillis()
+        sizes[workspace]?.let { if (now - it.at < SIZE_CACHE_MS) return it.bytes }
+        val bytes = DirQuota.sizeOf(workspaceDir(workspace))
+        sizes[workspace] = SizeEntry(bytes, now)
+        return bytes
+    }
+
+    override fun workspaceMaxBytes(): Long =
+        runCatching { workspaceMax() }.getOrDefault(SANDBOX_WORKSPACE_MAX_BYTES).coerceAtLeast(1L)
+
+    private val outputCounter = AtomicInteger(0)
+
+    override fun saveOutput(workspace: String, text: String): String {
+        val root = workspaceDir(workspace)
+        while (true) {
+            val n = outputCounter.incrementAndGet()
+            val rel = ".mika/out-$n.txt"
+            try {
+                files.createNew(root, rel).use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                return "${SandboxPaths.WORKSPACE}/.mika/out-$n.txt"
+            } catch (e: SandboxError) {
+                if (e.code != WorkspaceFileGate.FILE_EXISTS) throw e
+                // name taken (e.g. by an earlier process): take the next number
+            }
+        }
+    }
+
+    override fun scriptManifest(skillPath: String): List<ScriptEntry> {
+        val manifest = File(File(skillsDir(), skillPath), "scripts/manifest.json")
+        if (!manifest.isFile) return emptyList()
+        return runCatching {
+            Json.parseToJsonElement(manifest.readText()).jsonArray.map { el ->
+                val obj = el.jsonObject
+                fun str(key: String): String? = (obj[key] as? JsonPrimitive)?.contentOrNull
+                ScriptEntry(
+                    file = str("file") ?: throw IllegalStateException("manifest entry has no file"),
+                    runnable = (obj["runnable"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                    needs = (obj["needs"] as? kotlinx.serialization.json.JsonArray)
+                        ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                        .orEmpty(),
+                    network = (obj["network"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                    reason = str("reason"),
+                    interpreter = str("interpreter"),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /** 打开技能目录前建好;技能同步(另一波)负责把打包的那份写进来,这里不放任何假脚本。 */
+    private fun skillsDir(): File = SandboxWorkspaceDirs.skillsDir(appContext).apply { mkdirs() }
+
+    val skillsRoot: File get() = skillsDir()
+
+    fun workspaceDir(workspace: String): File =
+        SandboxWorkspaceDirs.dirFor(appContext, workspace).apply { mkdirs() }
+
+    /** The completed-run terminal log for [workspace], or "" when nothing ran yet. */
+    fun terminalLog(workspace: String): String = withContextLogText(workspace)
+
+    private fun withContextLogText(workspace: String): String {
+        val f = SandboxWorkspaceDirs.terminalLogFile(appContext, workspace)
+        return if (f.isFile) runCatching { f.readText() }.getOrDefault("") else ""
+    }
+
+    /** Records one finished/refused run in the workspace log the terminal screen shows. */
+    internal fun appendTerminalLog(workspace: String, line: String) {
+        runCatching {
+            val root = workspaceDir(workspace)
+            files.openWrite(root, SandboxWorkspaceDirs.TERMINAL_LOG_REL, append = true).use { g ->
+                val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+                    .format(java.util.Date(System.currentTimeMillis()))
+                g.write("[$stamp] $line\n".toByteArray(Charsets.UTF_8))
+            }
+        }
+    }
+
+    companion object {
+        private const val SIZE_CACHE_MS = 60_000L
+    }
+}

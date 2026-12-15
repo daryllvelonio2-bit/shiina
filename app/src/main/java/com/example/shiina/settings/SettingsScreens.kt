@@ -1,6 +1,19 @@
 package com.example.shiina.settings
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.speech.SpeechRecognizer
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,7 +43,6 @@ import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
@@ -42,10 +54,13 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,8 +70,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -82,20 +99,32 @@ import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaAccent
 import com.example.shiina.ui.theme.ShiinaType
 import com.example.shiina.ui.theme.ThemeMode
+import com.example.shiina.core.model.ListFailure
+import com.example.shiina.core.model.ModelListResult
+import com.example.shiina.memory.MemoryRuntime
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class ProviderInfo(
     val name: String,
     val models: List<String>,
-    val canDo: String = "Chat · Images",
     val connected: Boolean = true,
     val isLocal: Boolean = false,
     /** Persisted via ProviderStore when saved from the vendor form. */
     val baseUrl: String = "",
     val apiKey: String = "",
     val kind: String = "",
-)
+) {
+    /**
+     * Capability line shown in the providers list, derived from the provider
+     * kind (inferred from name/URL when the stored kind is blank) instead of a
+     * fixed string.
+     */
+    val canDo: String
+        get() = ProviderModelFactory.canDoFor(ProviderModelFactory.kindOf(kind, name, baseUrl))
+}
 
 data class CatalogModel(val id: String, val provider: String, val tags: String)
 
@@ -105,38 +134,118 @@ val CATALOG = listOf(
     CatalogModel("claude-sonnet-4-5", "Anthropic", "Tools · Vision · Reasoning · 200K"),
     CatalogModel("gemini-2.5-flash", "Google", "Tools · Vision · 1M"),
     CatalogModel("gemini-2.5-pro", "Google", "Tools · Vision · Reasoning · 1M"),
+    CatalogModel("meta/llama-3.3-70b-instruct", "NVIDIA NIM", "Tools · 128K"),
+    CatalogModel("nvidia/llama-3.3-nemotron-super-49b-v1.5", "NVIDIA NIM", "Tools · Reasoning · 128K"),
+    CatalogModel("nvidia/llama-3.1-nemotron-ultra-253b-v1", "NVIDIA NIM", "Tools · Reasoning · 128K"),
+    CatalogModel("deepseek-ai/deepseek-v3.2", "NVIDIA NIM", "Tools · Reasoning · 128K"),
     CatalogModel("llama-3.3-70b", "Local models", "Tools · 128K"),
 )
 
-class SettingsState {
-    val providers = mutableStateListOf(
-        ProviderInfo("OpenAI", listOf("gpt-5-mini", "gpt-5")),
-        ProviderInfo("Anthropic", listOf("claude-sonnet-4-5")),
-    )
-    var mainModel by mutableStateOf<String?>(null)
-    var visionChoice by mutableStateOf("Use main model")
-    var imageModel by mutableStateOf<String?>(null)
-    var videoModel by mutableStateOf<String?>(null)
-    var webSearch by mutableStateOf("Off")
-    var phoneReady by mutableStateOf(false)
-    var readNotifications by mutableStateOf(false)
-    var connectComputer by mutableStateOf(false)
-    var floatingCapsule by mutableStateOf("Off")
-    var language by mutableStateOf("English")
-
-    data class Perm(val title: String, val purpose: String, val on: Boolean, val group: String)
-    val permissions = mutableStateListOf(
-        Perm("Accessibility service", "See the screen and tap to operate this phone", false, "need"),
-        Perm("Notifications", "Show task progress and results", true, "need"),
-        Perm("Unrestricted battery", "Keep working after the screen turns off", false, "need"),
-        Perm("Exact alarms", "Start scheduled tasks on time", true, "need"),
-        Perm("Notification access", "Read notifications", false, "need"),
-        Perm("Phone", "AI calls answer and place calls", false, "feature"),
-        Perm("Contacts", "AI calls recognize who is calling", true, "feature"),
-    )
+/**
+ * Model choices for [RolePickerPage]: the model ids saved on the real
+ * providers (labelled with the provider name, or the catalog's tags when the
+ * id is a known one) first, then the static [catalog]. Ids appear once, first
+ * occurrence wins, and blank ids are dropped. Pure so the JVM tests can cover it.
+ */
+fun rolePickerChoices(providers: List<ProviderInfo>, catalog: List<CatalogModel> = CATALOG): List<CatalogModel> {
+    val catalogById = catalog.associateBy { it.id }
+    return (providers.flatMap { p ->
+        p.models.map { id -> CatalogModel(id, p.name, catalogById[id]?.tags ?: "From ${p.name}") }
+    } + catalog)
+        .filter { it.id.isNotBlank() }
+        .distinctBy { it.id }
 }
 
-enum class SettingsRoute { Advanced, Models, Permissions, PhoneControl, Appearance, About, Proactive, Skills, Backup, Placeholder }
+class SettingsState {
+    /**
+     * Real providers only: empty until ShiinaRoot loads what ProviderStore holds.
+     * There is no placeholder entry, so an empty list is shown as an empty state.
+     */
+    val providers = mutableStateListOf<ProviderInfo>()
+    var mainModel by mutableStateOf<String?>(null)
+    var phoneReady by mutableStateOf(false)
+
+    /** Every user-tunable value lives in one persisted snapshot; writes save through. */
+    private var prefsContext: Context? = null
+    private var _snapshot by mutableStateOf(SettingsSnapshot())
+    val snapshot: SettingsSnapshot get() = _snapshot
+
+    fun bind(context: Context) {
+        prefsContext = context.applicationContext
+        _snapshot = SettingsPrefs.load(context)
+    }
+
+    /** Single write path: updates Compose state and persists the new snapshot. */
+    fun update(edit: (SettingsSnapshot) -> SettingsSnapshot) {
+        val next = edit(_snapshot)
+        _snapshot = next
+        prefsContext?.let { SettingsPrefs.save(it, next) }
+    }
+
+    var visionChoice: String
+        get() = _snapshot.visionChoice
+        set(value) = update { it.copy(visionChoice = value) }
+    var imageModel: String?
+        get() = _snapshot.imageModel
+        set(value) = update { it.copy(imageModel = value) }
+    var videoModel: String?
+        get() = _snapshot.videoModel
+        set(value) = update { it.copy(videoModel = value) }
+    var webSearch: String
+        get() = _snapshot.webSearch
+        set(value) = update { it.copy(webSearch = normalizeWebSearch(value)) }
+    var readNotifications: Boolean
+        get() = _snapshot.readNotifications
+        set(value) = update { it.copy(readNotifications = value) }
+    var connectComputer: Boolean
+        get() = _snapshot.connectComputer
+        set(value) = update { it.copy(connectComputer = value) }
+    var floatingCapsule: String
+        get() = if (_snapshot.floatingCapsule) "On" else "Off"
+        set(value) = update { it.copy(floatingCapsule = value.equals("On", ignoreCase = true)) }
+    var language: String
+        get() = _snapshot.language
+        set(value) = update { it.copy(language = value) }
+    var operatingPace: String
+        get() = _snapshot.operatingPace
+        set(value) = update { it.copy(operatingPace = normalizePace(value)) }
+    var networkProxy: String?
+        get() = _snapshot.networkProxy
+        set(value) = update { it.copy(networkProxy = value?.takeIf { it.isNotBlank() }) }
+    var personaName: String
+        get() = _snapshot.personaName
+        set(value) = update { it.copy(personaName = value) }
+    var personaText: String
+        get() = _snapshot.personaText
+        set(value) = update { it.copy(personaText = value) }
+    var developerOptions: Boolean
+        get() = _snapshot.developerOptions
+        set(value) = update { it.copy(developerOptions = value) }
+    var skipSplashAds: Boolean
+        get() = _snapshot.skipSplashAds
+        set(value) = update { it.copy(skipSplashAds = value) }
+    var animations: Boolean
+        get() = _snapshot.animations
+        set(value) = update { it.copy(animations = value) }
+    var languageTag: String
+        get() = _snapshot.languageTag
+        set(value) = update { it.copy(languageTag = value.trim()) }
+    var ttsEngine: String?
+        get() = _snapshot.ttsEngine
+        set(value) = update { it.copy(ttsEngine = value?.takeIf { it.isNotBlank() }) }
+    var diagnosticsLog: Boolean
+        get() = _snapshot.diagnosticsLog
+        set(value) = update { it.copy(diagnosticsLog = value) }
+}
+
+/** Role pickers show the model search field once there are more choices than fit on one screen. */
+private const val MODEL_SEARCH_THRESHOLD = 8
+
+/** Row value while the real memory count is still being read from disk, and when it cannot be read. */
+private const val MEMORY_READING = "Reading…"
+private const val MEMORY_UNKNOWN = "Unknown"
+
+enum class SettingsRoute { Advanced, Models, Permissions, PhoneControl, Appearance, About, Proactive, Skills, Backup, SavedTasks, Placeholder }
 
 private data class SettingsHomeRow(
     val title: String,
@@ -171,10 +280,32 @@ fun SettingsHome(
     onBack: () -> Unit,
     onOpen: (SettingsRoute) -> Unit,
     onPlaceholder: (String) -> Unit,
+    /** P87 settings entry: opens the saved-tasks (RecommendedTasks) screen. */
+    onOpenSavedTasks: () -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
+    val appContext = LocalContext.current
     var query by remember { mutableStateOf("") }
     BackHandler(enabled = query.isNotEmpty()) { query = "" }
+    // Real on-device counts instead of hard-coded fixtures.
+    val mcpCount = McpServers.count(appContext)
+    val skillPending = SkillsRegistry.pendingCount(appContext)
+    // A25: the Memory page lists MemoryRuntime's core store, so this row counts that same
+    // store (never the unwritten settings MemoryStore) and says "Unknown" if it can't be read.
+    val memoryRuntime = remember(appContext) { MemoryRuntime.of(appContext) }
+    var memoryValue by remember { mutableStateOf(MEMORY_READING) }
+    LaunchedEffect(memoryRuntime) {
+        memoryValue = withContext(Dispatchers.IO) {
+            runCatching {
+                val store = memoryRuntime.store()
+                store.reloadIfNeeded()
+                if (store.available) countLabel(store.items.value.size) else MEMORY_UNKNOWN
+            }.getOrDefault(MEMORY_UNKNOWN)
+        }
+    }
+    // A26: channel state comes from what SettingsPrefs really stores per channel; nothing
+    // writes a connection yet, so this reads "Not connected" because that is the stored state.
+    val channelValue = channelsSummary(SettingsPrefs.channels(appContext))
 
     // Grouped cards with no group labels (Mika settings home): Model, Capabilities,
     // Remote, then preferences cards. Values mirror the reference screenshots.
@@ -189,19 +320,26 @@ fun SettingsHome(
                 pill = if (state.phoneReady) "Ready" else "Not supported",
                 pillTone = if (state.phoneReady) ValueTone.Ok else ValueTone.Plain,
             ) { onOpen(SettingsRoute.PhoneControl) },
-            SettingsHomeRow("App access", "0 blocked", icon = ShiinaIcons.Grid) { onOpen(SettingsRoute.Permissions) },
+            SettingsHomeRow("App access", DeviceExtras.appAccessLabel(DeviceExtras.installedAppCount(appContext)), icon = ShiinaIcons.Grid) { onPlaceholder(Feature.APP_ACCESS) },
+            SettingsHomeRow("Phone operations", icon = ShiinaIcons.Shield) { onPlaceholder("PhoneOps") },
+            SettingsHomeRow("Self-check", icon = ShiinaIcons.Check) { onPlaceholder("SelfCheck") },
             SettingsHomeRow("Read notifications", if (state.readNotifications) "On" else "Off", icon = ShiinaIcons.Ripple) { onOpen(SettingsRoute.Proactive) },
-            SettingsHomeRow("MCP servers", "0 servers", icon = ShiinaIcons.Link) { onPlaceholder("MCP servers") },
-            SettingsHomeRow("Skills", "1 to review", tone = ValueTone.Bad, icon = ShiinaIcons.Wrench, dot = true) { onPlaceholder("Skills") },
+            SettingsHomeRow("MCP servers", McpServers.countLabel(mcpCount), icon = ShiinaIcons.Link) { onPlaceholder(Feature.MCP) },
+            SettingsHomeRow(
+                "Skills", SkillsRegistry.reviewLabel(skillPending),
+                tone = if (skillPending > 0) ValueTone.Bad else ValueTone.Plain,
+                icon = ShiinaIcons.Wrench, dot = skillPending > 0,
+            ) { onPlaceholder(Feature.SKILLS) },
         ),
         listOf(
-            SettingsHomeRow("Messaging channels", "Not connected", icon = ShiinaIcons.Chats) { onPlaceholder("Messaging channels") },
-            SettingsHomeRow("Connect a computer", if (state.connectComputer) "On" else "Off", icon = ShiinaIcons.Monitor) { onPlaceholder("Connect a computer") },
+            SettingsHomeRow("Messaging channels", channelValue, icon = ShiinaIcons.Chats) { onPlaceholder(Feature.MESSAGING) },
+            SettingsHomeRow("Connect a computer", if (state.connectComputer) "On" else "Off", icon = ShiinaIcons.Monitor) { onPlaceholder(Feature.CONNECT) },
         ),
         listOf(
-            SettingsHomeRow("Persona", "Default", icon = ShiinaIcons.Person) { onPlaceholder("Persona") },
-            SettingsHomeRow("Memory", "12 items", icon = ShiinaIcons.Book) { onPlaceholder("Memory") },
-            SettingsHomeRow("Floating capsule", state.floatingCapsule, icon = ShiinaIcons.Ring) { onPlaceholder("Floating capsule") },
+            SettingsHomeRow("Persona", state.personaName, icon = ShiinaIcons.Person) { onPlaceholder(Feature.PERSONA) },
+            SettingsHomeRow("Memory", memoryValue, icon = ShiinaIcons.Book) { onPlaceholder(Feature.MEMORY) },
+            SettingsHomeRow("Floating capsule", state.floatingCapsule, icon = ShiinaIcons.Ring) { onPlaceholder(Feature.FLOATING) },
+            SettingsHomeRow("Saved tasks", icon = ShiinaIcons.Star) { onOpenSavedTasks() },
             SettingsHomeRow("Language & appearance", state.language, icon = ShiinaIcons.Moon) { onOpen(SettingsRoute.Appearance) },
         ),
         listOf(
@@ -247,13 +385,15 @@ fun AdvancedSettings(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
     PlainPage(title = "Advanced", onBack = onBack) {
         GroupLabel("Extensions")
         GroupCard {
-            ListRow("Plugins", icon = Icons.Filled.Build, value = "0 plugins", first = true) { onPlaceholder("Plugins") }
-            ListRow("Runtime", subtitle = "Where Shiina handles files and runs scripts", icon = Icons.Filled.Storage, value = "Ready") { onPlaceholder("Runtime") }
+            // A34: Shiina ships no plugin registry or loader (the Plugins page says the same),
+            // so no count is claimed here — just the honest state.
+            ListRow("Plugins", icon = Icons.Filled.Build, value = "Not available yet", first = true) { onPlaceholder(Feature.PLUGINS) }
+            ListRow("Runtime", subtitle = "Where Shiina handles files and runs scripts", icon = Icons.Filled.Storage, value = "Not included") { onPlaceholder(Feature.RUNTIME) }
         }
         GroupLabel("Other")
         GroupCard(note = "Proxy applies to model and web requests.") {
-            ListRow("Network proxy", icon = Icons.Filled.Language, value = "Not set", first = true) { onPlaceholder("Network proxy") }
-            ListRow("Developer options", icon = Icons.Filled.Tune, value = null) { onPlaceholder("Developer options") }
+            ListRow("Network proxy", icon = Icons.Filled.Language, value = SettingsPrefs.getNetworkProxy(LocalContext.current) ?: "Not set", first = true) { onPlaceholder(Feature.PROXY) }
+            ListRow("Developer options", icon = Icons.Filled.Tune, value = if (SettingsPrefs.getDeveloperOptions(LocalContext.current)) "On" else "Off") { onPlaceholder(Feature.DEV) }
         }
     }
 }
@@ -261,15 +401,20 @@ fun AdvancedSettings(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
 @Composable
 fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> Unit, onProviders: () -> Unit, onPlaceholder: (String) -> Unit) {
     val connectedKeys = state.providers.size
+    val appContext = LocalContext.current
+    val prefs = SettingsPrefs.load(appContext)
     PlainPage(title = "Model", onBack = onBack) {
         GroupCard {
             ListRow("Providers", icon = Icons.Filled.Link, value = "$connectedKeys providers", first = true) { onProviders() }
-            ListRow("Token usage", icon = Icons.Filled.ShowChart, value = null) { onPlaceholder("Token usage") }
+            ListRow("Token usage", icon = Icons.Filled.ShowChart, subtitle = usageLabel(prefs.tokenCalls, prefs.tokenTotal)) { onPlaceholder(Feature.TOKEN) }
         }
         GroupCard {
             if (state.mainModel != null) {
                 val m = CATALOG.firstOrNull { it.id == state.mainModel }
-                ListRow("Main model", subtitle = "${state.mainModel} · ${m?.provider ?: ""}", icon = Icons.Filled.AutoAwesome, first = true, chevron = true) { onOpenRole("Main model") }
+                val providerName = m?.provider
+                    ?: state.providers.firstOrNull { state.mainModel in it.models }?.name
+                    ?: ""
+                ListRow("Main model", subtitle = "${state.mainModel} · $providerName", icon = Icons.Filled.AutoAwesome, first = true, chevron = true) { onOpenRole("Main model") }
             } else {
                 ListRow("Main model", icon = Icons.Filled.AutoAwesome, value = "Not set", first = true) { onOpenRole("Main model") }
             }
@@ -281,15 +426,18 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
         }
         GroupLabel("Generate")
         GroupCard {
-            ListRow("Image model", subtitle = "Makes pictures Shiina can use", icon = Icons.Filled.Image, value = state.imageModel ?: "Not set", first = true) { onPlaceholder("Image model") }
-            ListRow("Video model", icon = Icons.Filled.Videocam, value = state.videoModel ?: "Not set") { onPlaceholder("Video model") }
+            // A38: core image/video generation ports exist, but no app port is wired
+            // in ChatLoopRunner (text-only build), so these roles control nothing yet
+            // and are not offered. Rows return when generation is wired.
+            ListRow("Image model", subtitle = "Not available in this build — image generation is not wired", icon = Icons.Filled.Image, value = "Not available", first = true, chevron = false)
+            ListRow("Video model", subtitle = "Not available in this build — video generation is not wired", icon = Icons.Filled.Videocam, value = "Not available", chevron = false)
         }
         GroupLabel("Web")
         GroupCard {
-            ListRow("Web search", icon = Icons.Filled.Language, value = state.webSearch, first = true) { onPlaceholder("Web search") }
+            ListRow("Web search", icon = Icons.Filled.Language, value = state.webSearch, first = true) { onPlaceholder(Feature.WEB_SEARCH) }
         }
         GroupCard {
-            ListRow("Advanced settings", subtitle = "Light model, thinking effort, backup models and more", icon = Icons.Filled.Tune, first = true) { onPlaceholder("Advanced model settings") }
+            ListRow("Advanced settings", subtitle = "Light model, thinking effort, backup models and more", icon = Icons.Filled.Tune, first = true) { onPlaceholder(Feature.ADVANCED_MODEL) }
         }
         FooterNote("Only the main model is required; the vision model can wait.")
     }
@@ -336,7 +484,10 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
             }
             Spacer(Modifier.height(12.dp))
         }
-        if (CATALOG.size > 8 || true) {
+        // A30: the search field is for a list long enough to need it, so it is keyed on the
+        // real choice count (provider models first, then the catalog) — no always-true condition.
+        val choices = rolePickerChoices(state.providers)
+        if (choices.size > MODEL_SEARCH_THRESHOLD) {
             Surface(color = c.surface, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                 Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Search, contentDescription = null, tint = c.ink3, modifier = Modifier.size(18.dp))
@@ -346,7 +497,8 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
                 }
             }
         }
-        val filtered = CATALOG.filter { query.isBlank() || it.id.contains(query, ignoreCase = true) }
+        // Fetched provider models first (e.g. live NVIDIA NIM list saved by the form), then the static catalog.
+        val filtered = choices.filter { query.isBlank() || it.id.contains(query, ignoreCase = true) }
         GroupLabel("Choose from connected providers")
         GroupCard(note = "Tags come from the provider and are for reference only; the choice is yours.") {
             filtered.forEachIndexed { idx, m ->
@@ -374,15 +526,51 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
 @Composable
 fun ProvidersPage(state: SettingsState, onBack: () -> Unit, onAddProvider: () -> Unit, onPlaceholder: (String) -> Unit) {
     val c = LocalShiinaColors.current
+    val context = LocalContext.current
+    var pendingDelete by remember { mutableStateOf<ProviderInfo?>(null) }
+
+    /** Drops the provider from the screen and from ProviderStore; a main model it owned is cleared too. */
+    fun remove(p: ProviderInfo) {
+        state.providers.removeAll { it.name == p.name }
+        ProviderStore.delete(context, p.name)
+        if (state.mainModel != null && state.mainModel in p.models) {
+            state.mainModel = null
+            ProviderStore.saveMainModel(context, null)
+        }
+    }
+
     PlainPage(title = "Providers", onBack = onBack) {
+        // A27: real device speech capability, read at composition — the echo
+        // recognizer via SpeechRecognizer.isOnDeviceRecognitionAvailable
+        // (VoiceInput.kt's honest check, API 33+; null below) and TTS engines
+        // via PackageManager (DeviceExtras). No static "Listen · Speak" claim.
+        val (listenLabel, speakLabel) = remember(context) {
+            val listen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrNull()
+            } else {
+                null
+            }
+            val engines = DeviceExtras.ttsEngines(context)
+            val listenText = when (listen) {
+                true -> "Listen (on-device)"
+                false -> "Listen (network needed)"
+                null -> "Listen (unknown on this Android version)"
+            }
+            val speakText = when {
+                engines.isEmpty() -> "No speech engine"
+                engines.size == 1 -> "Speak · 1 engine"
+                else -> "Speak · ${engines.size} engines"
+            }
+            listenText to speakText
+        }
         GroupCard {
-            ListRow("This phone · free", subtitle = "Can do: Listen · Speak", icon = Icons.Filled.PhoneAndroid, first = true) { onPlaceholder("Voice catalog") }
+            ListRow("This phone · free", subtitle = "Can do: $listenLabel · $speakLabel", icon = Icons.Filled.PhoneAndroid, first = true) { onPlaceholder(Feature.VOICE) }
             state.providers.forEachIndexed { idx, p ->
                 ListRow(
                     title = p.name,
                     subtitle = "Can do: ${p.canDo}\nConnected · ${p.models.size} models" + if (state.mainModel in p.models) " · used as Main model" else "",
                     icon = null, first = false,
-                    onClick = { onPlaceholder(p.name) },
+                    onClick = { pendingDelete = p },
                     trailing = {
                         Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(c.fetchFill()), contentAlignment = Alignment.Center) {
                             Text(p.name.take(1), style = ShiinaType.Caption.copy(fontWeight = FontWeight.Bold), color = c.ink)
@@ -390,11 +578,45 @@ fun ProvidersPage(state: SettingsState, onBack: () -> Unit, onAddProvider: () ->
                     },
                 )
             }
+            if (state.providers.isEmpty()) {
+                ListRow(
+                    "No providers yet", subtitle = "Add one below, then pick a model to use",
+                    icon = null, first = false, chevron = false,
+                )
+            }
         }
         FooterNote("API keys are stored only on this phone, encrypted.")
         GroupCard {
             ListRow("+ Add provider", icon = Icons.Filled.Link, first = true) { onAddProvider() }
         }
+    }
+
+    val target = pendingDelete
+    if (target != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(target.name, style = ShiinaType.BodyStrong, color = c.ink) },
+            text = {
+                Column {
+                    Text("Can do: ${target.canDo}", style = ShiinaType.Caption, color = c.ink3)
+                    Text("${target.models.size} models saved", style = ShiinaType.Caption, color = c.ink3)
+                    if (target.baseUrl.isNotBlank()) {
+                        Text(target.baseUrl, style = ShiinaType.Caption, color = c.ink3)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Removing it deletes the saved key and its model list from this phone.",
+                        style = ShiinaType.Caption, color = c.ink2,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { remove(target); pendingDelete = null }) {
+                    Text("Remove", color = c.bad)
+                }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Close", color = c.ink) } },
+        )
     }
 }
 
@@ -405,15 +627,11 @@ fun VendorDirectoryPage(state: SettingsState, onBack: () -> Unit, onPickVendor: 
     val c = LocalShiinaColors.current
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("All") }
-    val vendors = listOf(
-        Triple("OpenAI", "Can do: Chat · Images · Voice", "Chat"),
-        Triple("Anthropic", "Can do: Chat", "Chat"),
-        Triple("Google", "Can do: Chat · Images · Video", "Chat"),
-        Triple("xAI", "Can do: Chat · Images", "Chat"),
-        Triple("ElevenLabs", "Can do: Voice", "Voice"),
-        Triple("Perplexity", "Can do: Search", "Search"),
-        Triple("Runway", "Can do: Video", "Video"),
-    )
+    // A32/A33: the directory is driven by VENDOR_CATALOG (settings/VendorCatalog.kt),
+    // built from ProviderModelFactory kinds — no literal list here. There is no
+    // account sign-in flow in :core for chat providers, so no such row is shown
+    // (it used to silently become an OpenAI-compatible endpoint).
+    val vendors = VENDOR_CATALOG
     PlainPage(title = "Add provider", onBack = onBack) {
         Surface(color = c.surface, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -431,75 +649,107 @@ fun VendorDirectoryPage(state: SettingsState, onBack: () -> Unit, onPickVendor: 
         if (query.isBlank() && (filter == "All" || filter == "Chat")) {
             GroupLabel("Other ways")
             GroupCard {
-                ListRow("Sign in with an account", subtitle = "No API key needed", icon = Icons.Filled.Person, first = true) { onPickVendor("Sign in with an account") }
-                ListRow("Local models", subtitle = "Ollama · LM Studio", icon = Icons.Filled.DesktopWindows) { onPickVendor("Local models") }
+                ListRow("Local models", subtitle = "Ollama · LM Studio", icon = Icons.Filled.DesktopWindows, first = true) { onPickVendor("Local models") }
                 ListRow("Custom endpoint", subtitle = "Relay or self-hosted: enter the URL and key", icon = Icons.Filled.Link) { onPickVendor("Custom endpoint") }
             }
         }
         val visible = vendors.filter {
-            (filter == "All" || it.third == filter || (filter == "Images" && it.second.contains("Images"))) &&
-                (query.isBlank() || it.first.contains(query, ignoreCase = true))
+            (filter == "All" || it.filter == filter || (filter == "Images" && it.canDoLine.contains("Images"))) &&
+                (query.isBlank() || it.name.contains(query, ignoreCase = true))
         }
         if (visible.isEmpty()) {
             Text("No matches", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.padding(16.dp))
         } else {
             GroupCard {
                 visible.forEachIndexed { idx, v ->
-                    val added = state.providers.any { it.name == v.first }
-                    ListRow(v.first, subtitle = v.second, first = idx == 0, value = if (added) "Added" else null) { onPickVendor(v.first) }
+                    val added = state.providers.any { it.name == v.name }
+                    ListRow(v.name, subtitle = v.canDoLine, first = idx == 0, value = if (added) "Added" else null) { onPickVendor(v.name) }
                 }
             }
         }
     }
 }
 
-/** Vendor (or "Custom URL" preset) -> ProviderModelFactory kind, Mika preset mapping. */
+/** Core fetch failures are worded for Mika's UI; show English here instead of the raw reason text. */
+private fun listFailureText(reason: ListFailure): String = when (reason) {
+    ListFailure.BadUrl -> "That address is not right — it must start with http:// or https://."
+    ListFailure.Auth -> "API key is invalid or has no permission for this provider."
+    ListFailure.IllegalKey -> "API key contains characters that cannot be sent. Paste only the key itself."
+    ListFailure.Quota -> "This account is out of quota."
+    ListFailure.RateLimited -> "Too many requests — try again in a moment."
+    ListFailure.Network -> "Could not reach this address. Check your network and the base URL."
+    ListFailure.ProxyUnreachable -> "Could not reach via the network proxy. Check Settings › Network proxy."
+    ListFailure.ProxyAuth -> "The network proxy rejected the account or password."
+    ListFailure.NotSupported -> "This provider does not offer a model list, so there is nothing to save. Check the base URL, or add the provider as a Custom URL endpoint."
+    ListFailure.Server -> "The provider had a server error — try again in a moment."
+    ListFailure.BadResponse -> "Could not read the provider's reply. Check the base URL and provider type."
+}
+
+/** Vendor (or "Custom URL" preset) -> ProviderModelFactory kind, via [VENDOR_CATALOG] (A32). */
 private fun vendorKind(vendor: String, preset: String): String {
     if (preset == "Custom") return ProviderModelFactory.KIND_OPENAI_COMPAT
-    val v = vendor.lowercase()
-    return when {
-        "anthropic" in v -> ProviderModelFactory.KIND_ANTHROPIC
-        "google" in v || "gemini" in v -> ProviderModelFactory.KIND_GEMINI
-        "openai" in v -> ProviderModelFactory.KIND_OPENAI_RESPONSES
-        else -> ProviderModelFactory.KIND_OPENAI_COMPAT
-    }
+    return vendorKindFor(vendor)
 }
 
 @Composable
 fun VendorFormPage(vendor: String, onBack: () -> Unit, onSaved: (ProviderInfo) -> Unit, onDone: () -> Unit) {
     val c = LocalShiinaColors.current
     val scope = rememberCoroutineScope()
-    var baseUrl by remember { mutableStateOf("https://api.openai.com/v1") }
+    var preset by remember { mutableStateOf(vendor) }
+    var baseUrl by remember(vendor) { mutableStateOf(ProviderModelFactory.defaultBaseUrlForKind(vendorKind(vendor, vendor))) }
     var apiKey by remember { mutableStateOf("") }
     var nickname by remember { mutableStateOf("") }
     var showKey by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
-    var preset by remember { mutableStateOf(vendor) }
+    var savedModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var saveError by remember { mutableStateOf<String?>(null) }
 
-    fun testSave() {
+    /**
+     * The only save path: ask the provider for its real model list, keep the
+     * usable chat ids, and hand them to the caller (which persists them through
+     * ProviderStore). Both buttons use it — "Don't test, save anyway" cannot
+     * invent a model list. A failure shows the reason and saves nothing.
+     */
+    fun fetchAndSave() {
+        if (testing || apiKey.isBlank()) return
         testing = true
+        saveError = null
         scope.launch {
-            delay(1200)
-            testing = false; saved = true
-            onSaved(
-                ProviderInfo(
-                    name = nickname.ifBlank { vendor },
-                    models = listOf("gpt-5-mini", "gpt-5"),
-                    canDo = "Chat · Images",
-                    baseUrl = baseUrl,
-                    apiKey = apiKey,
-                    kind = vendorKind(vendor, preset),
-                )
-            )
+            val kind = vendorKind(vendor, preset)
+            val result = withContext(Dispatchers.IO) {
+                ProviderModelFactory.fetchModels(baseUrl, apiKey, kind)
+            }
+            testing = false
+            when (result) {
+                is ModelListResult.Ok -> {
+                    val fetched = ProviderModelFactory.usableChatModels(result.models)
+                    if (fetched.isEmpty()) {
+                        saveError = "No chat models returned by this provider."
+                    } else {
+                        savedModels = fetched
+                        saved = true
+                        onSaved(
+                            ProviderInfo(
+                                name = nickname.ifBlank { vendor },
+                                models = fetched,
+                                baseUrl = baseUrl,
+                                apiKey = apiKey,
+                                kind = kind,
+                            )
+                        )
+                    }
+                }
+                is ModelListResult.Failed -> saveError = listFailureText(result.reason)
+            }
         }
     }
 
     PlainPage(title = vendor, onBack = onBack) {
         if (saved) {
             GroupCard {
-                ListRow("Saved · models: 2", subtitle = "Main model: gpt-5-mini", first = true, chevron = false)
-                ListRow("Chat · 2", first = false, chevron = false)
+                ListRow("Saved · models: ${savedModels.size}", subtitle = "First model: ${savedModels.firstOrNull() ?: ""}", first = true, chevron = false)
+                ListRow("${ProviderModelFactory.canDoFor(vendorKind(vendor, preset))} · ${savedModels.size}", first = false, chevron = false)
             }
             Spacer(Modifier.height(12.dp))
             ShiinaButton("Done", onDone)
@@ -549,57 +799,102 @@ fun VendorFormPage(vendor: String, onBack: () -> Unit, onSaved: (ProviderInfo) -
             }
         }
         Text("Get an API key ↗", style = ShiinaType.Caption, color = c.accent, modifier = Modifier.padding(vertical = 8.dp))
+        if (saveError != null) {
+            Text(saveError!!, style = ShiinaType.Caption, color = c.bad, modifier = Modifier.padding(vertical = 6.dp))
+        }
         Spacer(Modifier.height(8.dp))
-        ShiinaButton(if (testing) "Testing…" else "Test and save", onClick = { testSave() }, enabled = !testing && apiKey.isNotBlank())
+        ShiinaButton(if (testing) "Fetching models…" else "Test and save", onClick = { fetchAndSave() }, enabled = !testing && apiKey.isNotBlank())
         Spacer(Modifier.height(8.dp))
         Box(
-            modifier = Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(12.dp)).background(c.fill).clickable(enabled = apiKey.isNotBlank()) {
-                saved = true; onSaved(
-                    ProviderInfo(
-                        name = nickname.ifBlank { vendor },
-                        models = listOf("gpt-5-mini"),
-                        canDo = "Chat",
-                        baseUrl = baseUrl,
-                        apiKey = apiKey,
-                        kind = vendorKind(vendor, preset),
-                    )
-                )
-            },
+            // Same real fetch: a model list can only come from the provider, so
+            // this path saves only what the provider actually returned.
+            modifier = Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(12.dp)).background(c.fill)
+                .clickable(enabled = !testing && apiKey.isNotBlank()) { fetchAndSave() },
             contentAlignment = Alignment.Center,
-        ) { Text("Don't test, save anyway", style = ShiinaType.BodyStrong, color = c.ink) }
+        ) { Text(if (testing) "Fetching models…" else "Don't test, save anyway", style = ShiinaType.BodyStrong, color = c.ink) }
     }
 }
 
 @Composable
 fun PermissionsPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (String) -> Unit) {
     val c = LocalShiinaColors.current
-    fun toggle(idx: Int) {
-        val p = state.permissions[idx]
-        state.permissions[idx] = p.copy(on = !p.on)
+    val context = LocalContext.current
+    // The real system state, re-read while the page is open: granting these happens in
+    // Android settings or an in-app dialog, so the rows must pick the change up on return.
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) { delay(500); tick++ }
     }
+    val rows = remember(tick) { DeviceAccess.rows(context) }
+    val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
+    val needed = rows.filter { it.access in NEEDED_ACCESS }
+    val featureRows = rows.filterNot { it.access in NEEDED_ACCESS }
     PlainPage(title = "Permissions", onBack = onBack) {
         Text(
-            "System permissions Shiina keeps using. While the built-in helper is connected, Shiina turns on what it can by itself.",
+            "These are this phone’s real switches. Tap a row to change it where Android keeps it.",
             style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
         GroupLabel("Shiina needs these to work")
         GroupCard {
-            state.permissions.mapIndexed { i, p -> i to p }.filter { it.second.group == "need" }.forEachIndexed { pos, (idx, p) ->
-                ListRow(p.title, subtitle = p.purpose, first = pos == 0, value = if (p.on) "On" else "Off", valueTone = if (p.on) ValueTone.Plain else ValueTone.Warn) { toggle(idx) }
+            needed.forEachIndexed { i, row ->
+                AccessListRow(row, first = i == 0) { openAccess(context, row) { askPermission.launch(it) } }
             }
         }
         GroupLabel("Used by features")
-        GroupCard(note = "“Not in use” means the feature that needs it is off; it doesn’t count as missing.") {
-            state.permissions.mapIndexed { i, p -> i to p }.filter { it.second.group == "feature" }.forEachIndexed { pos, (idx, p) ->
-                ListRow(p.title, subtitle = p.purpose, first = pos == 0, value = if (p.on) "On" else "Not in use") { toggle(idx) }
+        GroupCard(note = "“Off” means the feature that needs it is off; it doesn’t count as missing.") {
+            featureRows.forEachIndexed { i, row ->
+                AccessListRow(row, first = i == 0) { openAccess(context, row) { askPermission.launch(it) } }
             }
         }
+        if (needed.isEmpty() && featureRows.isEmpty()) {
+            GroupCard { ListRow("Nothing to grant", subtitle = "This phone reports no configurable access", first = true, chevron = false) }
+        }
+        FooterNote("Rows refresh by themselves after you change something in Android settings.")
     }
+}
+
+/** The real permission rows: state and wording come from [DeviceAccess], never from a mock list. */
+private val NEEDED_ACCESS = setOf(
+    PhoneAccess.Notifications,
+    PhoneAccess.AccessibilityService,
+    PhoneAccess.Overlay,
+    PhoneAccess.UnrestrictedBattery,
+)
+
+@Composable
+private fun AccessListRow(row: AccessRow, first: Boolean, onOpen: () -> Unit) {
+    val value = when {
+        !row.supported -> "Not supported"
+        row.granted -> "On"
+        else -> "Off"
+    }
+    ListRow(
+        title = row.label,
+        first = first,
+        value = value,
+        valueTone = if (row.granted || !row.supported) ValueTone.Plain else ValueTone.Warn,
+    ) { if (row.supported) onOpen() }
+}
+
+/**
+ * Sends the user where this access is granted: the in-app runtime dialog when one exists
+ * (POST_NOTIFICATIONS on API 33+), otherwise the system page [DeviceAccess] resolved.
+ */
+private fun openAccess(context: Context, row: AccessRow, ask: (String) -> Unit) {
+    val permission = row.requestPermission
+    if (!row.granted && permission != null) {
+        ask(permission)
+        return
+    }
+    val intent = row.settingsIntent ?: return
+    runCatching { context.startActivity(intent) }
 }
 
 @Composable
 fun PhoneControlPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (String) -> Unit, onOpenSetup: () -> Unit) {
     val c = LocalShiinaColors.current
+    val appContext = LocalContext.current
+    var skipAds by remember { mutableStateOf(SettingsPrefs.getSkipSplashAds(appContext)) }
     PlainPage(title = "Phone control", onBack = onBack) {
         Surface(color = c.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
             Column(Modifier.padding(16.dp)) {
@@ -619,15 +914,15 @@ fun PhoneControlPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
             }
         }
         GroupCard {
-            ListRow("Wireless debugging", icon = Icons.Filled.Link, value = if (state.phoneReady) "Paired" else "Not paired", first = true) { onOpenSetup() }
-            ListRow("Start from a computer (USB)", icon = Icons.Filled.DesktopWindows, value = null) { onPlaceholder("Start from a computer") }
-            ListRow("Shizuku", icon = Icons.Filled.Shield, value = "Not installed") { onPlaceholder("Shizuku") }
+            ListRow("Wireless debugging", icon = Icons.Filled.Link, value = DeviceExtras.wirelessLabel(DeviceExtras.wirelessDebuggingOn(appContext)), first = true) { onOpenSetup() }
+            ListRow("Start from a computer (USB)", icon = Icons.Filled.DesktopWindows, value = null) { onPlaceholder(Feature.COMPUTER) }
+            ListRow("Shizuku", icon = Icons.Filled.Shield, value = DeviceExtras.shizukuLabel(DeviceExtras.shizukuInstalled(appContext))) { onPlaceholder(Feature.SHIZUKU) }
         }
         GroupLabel("While working")
         GroupCard {
-            ListRow("App access", icon = Icons.Filled.PhoneAndroid, value = "0 blocked", first = true) { onPlaceholder("App access") }
-            ListRow("Folder access", icon = Icons.Filled.Storage, value = null) { onPlaceholder("Folder access") }
-            ListRow("Operating pace", icon = Icons.Filled.Tune, value = "Standard") { onPlaceholder("Operating pace") }
+            ListRow("App access", icon = Icons.Filled.PhoneAndroid, value = DeviceExtras.appAccessLabel(DeviceExtras.installedAppCount(appContext)), first = true) { onPlaceholder(Feature.APP_ACCESS) }
+            ListRow("Folder access", icon = Icons.Filled.Storage, value = null) { onPlaceholder(Feature.FOLDER) }
+            ListRow("Operating pace", icon = Icons.Filled.Tune, value = state.operatingPace) { onPlaceholder(Feature.PACE) }
         }
         GroupCard {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -635,7 +930,7 @@ fun PhoneControlPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
                     Text("Skip splash ads", style = ShiinaType.Body, color = c.ink)
                     Text("When you open an app yourself, Shiina taps Skip", style = ShiinaType.Caption, color = c.ink3)
                 }
-                ShiinaSwitch(false, {})
+                ShiinaSwitch(skipAds, { skipAds = it; SettingsPrefs.setSkipSplashAds(appContext, it) })
             }
         }
     }
@@ -656,7 +951,9 @@ fun AppearancePage(
     onRemoveImage: () -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
-    var animations by remember { mutableStateOf(true) }
+    // A29: persisted in the settings snapshot (SettingsPrefs) and mirrored in
+    // SettingsMotion, so every animation reached from these screens obeys it.
+    val animations = state.animations
     PlainPage(title = "Language & appearance", onBack = onBack) {
         GroupLabel("Appearance")
         GroupCard {
@@ -667,7 +964,13 @@ fun AppearancePage(
                 }
             }
         }
-        if (mode == ThemeMode.Custom) {
+        // A29: this group used to pop in with no transition; it now fades/expands, and with
+        // Animations off SettingsMotion.millis() returns 0 so it appears instantly.
+        AnimatedVisibility(
+            visible = mode == ThemeMode.Custom,
+            enter = fadeIn(tween(SettingsMotion.millis(140))) + expandVertically(tween(SettingsMotion.millis(200))),
+            exit = fadeOut(tween(SettingsMotion.millis(100))) + shrinkVertically(tween(SettingsMotion.millis(160))),
+        ) {
             GroupLabel("Background image")
             GroupCard {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -732,7 +1035,9 @@ fun AppearancePage(
                         Modifier.fillMaxWidth().clickable { onAccent(a) }.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.size(22.dp).clip(CircleShape).background(if (c.bg.luminanceDark()) a.light else a.light))
+                        // A31: the swatch sits on the card, so it takes whichever accent variant
+                        // really contrasts with that card (dark mode used to reuse the light one).
+                        Box(Modifier.size(22.dp).clip(CircleShape).background(Color(accentSwatchArgb(c.surface.toArgb(), a.light.toArgb(), a.dark.toArgb()))))
                         Spacer(Modifier.width(12.dp))
                         Text(a.label, style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
                         if (accent == a) Text("✓", style = ShiinaType.Body, color = c.ink)
@@ -742,7 +1047,12 @@ fun AppearancePage(
         }
         GroupLabel("Language")
         GroupCard {
-            ListRow("Language", icon = Icons.Filled.Language, value = state.language, first = true, chevron = false)
+            // A28: real picker page; the value is the persisted choice.
+            var showLanguage by remember { mutableStateOf(false) }
+            ListRow("Language", icon = Icons.Filled.Language, value = state.language, first = true) { showLanguage = true }
+            if (showLanguage) {
+                LanguagePickerPage(state) { showLanguage = false }
+            }
         }
         GroupCard {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -750,21 +1060,60 @@ fun AppearancePage(
                     Text("Animations", style = ShiinaType.Body, color = c.ink)
                     Text("Page transitions and motion", style = ShiinaType.Caption, color = c.ink3)
                 }
-                ShiinaSwitch(animations, { animations = it })
+                ShiinaSwitch(animations, { state.animations = it })
             }
         }
         FooterNote("Changes apply immediately.")
     }
 }
 
-private fun Color.luminanceDark(): Boolean = (0.299f * red + 0.587f * green + 0.114f * blue) < 0.5f
+/**
+ * Which of the two accent variants an Appearance swatch must use: the one whose contrast
+ * against the card it is drawn on is higher, so the swatch stays legible in dark mode too.
+ *
+ * Pure maths on packed `0xAARRGGBB` colours (WCAG 2.x relative luminance + contrast ratio),
+ * which keeps it testable on the JVM without Compose at the call boundary: the composable
+ * does the `toArgb()` conversion. Ties keep the light-mode variant.
+ */
+fun accentSwatchArgb(backgroundArgb: Int, lightArgb: Int, darkArgb: Int): Int =
+    if (contrastRatio(backgroundArgb, darkArgb) > contrastRatio(backgroundArgb, lightArgb)) darkArgb else lightArgb
+
+/** WCAG relative luminance (0..1) of a packed `0xAARRGGBB` sRGB colour. Pure. */
+fun relativeLuminance(argb: Int): Double {
+    fun channel(shift: Int): Double {
+        val v = ((argb shr shift) and 0xFF) / 255.0
+        return if (v <= 0.03928) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
+/** WCAG contrast ratio (1..21) between two packed `0xAARRGGBB` colours. Pure. */
+fun contrastRatio(a: Int, b: Int): Double {
+    val la = relativeLuminance(a)
+    val lb = relativeLuminance(b)
+    val hi = maxOf(la, lb)
+    val lo = minOf(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+}
 
 @Composable
 fun AboutPage(version: String, build: String, onBack: () -> Unit, onLicenses: () -> Unit, onPlaceholder: (String) -> Unit) {
     val c = LocalShiinaColors.current
-    var checking by remember { mutableStateOf(false) }
-    var checked by remember { mutableStateOf(false) }
-    var autoUpdate by remember { mutableStateOf(true) }
+    val context = LocalContext.current
+    // Real values only: version identity from PackageManager, the rest from AppFacts.
+    val versionInfo = remember { AppFacts.appVersion(context, AppFacts.fallbackVersion(version, 1L)) }
+    var updateLabel by remember { mutableStateOf<String?>(null) }
+    // StatFs and a directory walk are not free, so read them off the main thread once per visit.
+    var storage by remember { mutableStateOf<StorageFacts?>(null) }
+    var dataUsage by remember { mutableStateOf<AppDataUsage?>(null) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val s = AppFacts.internalStorage(context)
+            val d = AppFacts.appDataUsage(context)
+            storage = s
+            dataUsage = d
+        }
+    }
     PlainPage(title = "About Shiina", onBack = onBack) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
             com.example.shiina.ui.components.ShiinaLogo(size = 72.dp, radius = 20.dp)
@@ -773,30 +1122,25 @@ fun AboutPage(version: String, build: String, onBack: () -> Unit, onLicenses: ()
             Spacer(Modifier.height(4.dp))
             Text("Your personal assistant on your phone, getting things done for you", style = ShiinaType.Caption, color = c.ink3)
             Spacer(Modifier.height(8.dp))
-            Text("Version $version · Build $build", style = ShiinaType.Hint, color = c.ink3)
+            Text("Version ${AppFacts.versionLabel(versionInfo)} · Build $build", style = ShiinaType.Hint, color = c.ink3)
         }
         GroupCard {
-            ListRow("Check for updates", icon = Icons.Filled.Info, first = true, value = when { checking -> "Checking…"; checked -> "Up to date"; else -> null }) {
-                if (!checking) { checking = true; checked = false }
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Info, contentDescription = null, tint = c.ink2, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Auto-update", style = ShiinaType.Body, color = c.ink)
-                    Text("Downloads in the background on Wi-Fi; asks before installing", style = ShiinaType.Caption, color = c.ink3)
-                }
-                ShiinaSwitch(autoUpdate, { autoUpdate = it })
-            }
-            ListRow("Download sources", icon = Icons.Filled.Language, value = "GitHub only") { onPlaceholder("Download sources") }
-            ListRow("Release notes", icon = Icons.Filled.Book, value = null) { onPlaceholder("Release notes") }
+            ListRow(
+                "Check for updates", icon = Icons.Filled.Info, first = true,
+                subtitle = updateLabel ?: "Tap to check", chevron = true,
+            ) { updateLabel = AppFacts.updateCheckLabel(AppFacts.checkForUpdates()) }
+            ListRow("Device", subtitle = AppFacts.deviceLabel(AppFacts.deviceFacts()), chevron = false)
+            ListRow("Android", subtitle = AppFacts.osLabel(AppFacts.osFacts()), chevron = false)
+            ListRow("Storage", subtitle = storage?.let { AppFacts.storageLabel(it) } ?: "Reading…", chevron = false)
+            ListRow("Shiina data", subtitle = dataUsage?.let { AppFacts.appDataLabel(it) } ?: "Reading…", chevron = false)
+            ListRow("Download sources", icon = Icons.Filled.Language, subtitle = SOURCE_URL) { onPlaceholder(Feature.DOWNLOAD) }
+            ListRow("Release notes", icon = Icons.Filled.Book, subtitle = RELEASES_URL) { onPlaceholder(Feature.RELEASES) }
         }
         GroupCard {
-            ListRow("Send feedback", icon = Icons.Filled.Chat, first = true) { onPlaceholder("Send feedback") }
-            ListRow("Source code", icon = Icons.Filled.Link, value = null) { onPlaceholder("Source code") }
-            ListRow("Guide", icon = Icons.Filled.Book, value = null) { onPlaceholder("Guide") }
+            ListRow("Send feedback", icon = Icons.Filled.Chat, first = true) { onPlaceholder(Feature.FEEDBACK) }
+            ListRow("Source code", icon = Icons.Filled.Link, subtitle = SOURCE_URL) { onPlaceholder(Feature.SOURCE) }
+            ListRow("Guide", icon = Icons.Filled.Book, subtitle = GUIDE_URL) { onPlaceholder(Feature.GUIDE) }
         }
-        LaunchedEffectChecking(checking) { checking = false; checked = true }
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
             Text("Shiina has no servers of its own; what you send goes only to the model provider you set up", style = ShiinaType.Hint, color = c.ink3)
             Spacer(Modifier.height(8.dp))
@@ -807,27 +1151,33 @@ fun AboutPage(version: String, build: String, onBack: () -> Unit, onLicenses: ()
 }
 
 @Composable
-private fun LaunchedEffectChecking(active: Boolean, block: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    androidx.compose.runtime.LaunchedEffect(active) {
-        if (active) { delay(1000); block() }
-    }
-}
-
-@Composable
 fun LicensesPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    // A36: the list is built from the real dependencies (see Licenses.kt for the source of
+    // truth: gradle/libs.versions.toml + the two build.gradle.kts files), grouped by where
+    // each one is used, instead of a hardcoded literal.
     PlainPage(title = "Licenses", onBack = onBack) {
-        GroupCard {
-            listOf(
-                "Kotlin standard library" to "Apache-2.0",
-                "AndroidX (including Jetpack Compose)" to "Apache-2.0",
-                "Material Icons Extended" to "Apache-2.0",
-                "OkHttp" to "Apache-2.0",
-                "Mika UI (recreated for Shiina)" to "Apache-2.0",
-            ).forEachIndexed { idx, (name, lic) ->
-                ListRow(name, subtitle = lic, first = idx == 0, chevron = false)
+        licenseGroups().forEach { (scope, entries) ->
+            GroupLabel(scope.label)
+            GroupCard {
+                entries.forEachIndexed { idx, entry ->
+                    ListRow(entry.name, subtitle = licenseDetail(entry), first = idx == 0, chevron = false)
+                }
             }
         }
-        FooterNote("Licenses apply to their respective libraries.")
+        GroupCard {
+            ListRow(
+                "Apache-2.0 license text", icon = Icons.Filled.Link, first = true, chevron = true,
+                subtitle = SettingsLinks.LICENSE_URL,
+            ) {
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(SettingsLinks.LICENSE_URL))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            }
+        }
+        FooterNote("Shiina itself is released under Apache-2.0. Licenses apply to their respective libraries; open a library's own page for its full text.")
     }
 }

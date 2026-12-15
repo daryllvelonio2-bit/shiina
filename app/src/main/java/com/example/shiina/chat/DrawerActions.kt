@@ -1,0 +1,471 @@
+package com.example.shiina.chat
+
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.shiina.core.chat.ProjectRecord
+import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaIcons
+import com.example.shiina.ui.theme.ShiinaType
+
+// ------------------------------------------------------------------ prefs
+
+/**
+ * Drawer-nav ordering + 'More' expansion, persisted in SharedPreferences.
+ * The order is the drawer keys in display order (main keys plus the MORE
+ * keys, reordered as one list); keys added by a later build slot in at
+ * their default position instead of vanishing.
+ */
+object DrawerNavPrefs {
+    private const val PREFS = "shiina_drawer_nav"
+    private const val KEY_ORDER = "order"
+    private const val KEY_EXPANDED = "more_expanded"
+
+    fun loadExpanded(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_EXPANDED, false)
+
+    fun saveExpanded(context: Context, expanded: Boolean) {
+        prefs(context).edit().putBoolean(KEY_EXPANDED, expanded).apply()
+    }
+
+    fun loadOrder(context: Context): List<String> =
+        prefs(context).getString(KEY_ORDER, null)
+            ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
+            .orEmpty()
+
+    fun saveOrder(context: Context, keys: List<String>) {
+        prefs(context).edit().putString(KEY_ORDER, keys.joinToString(",")).apply()
+    }
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+}
+
+/** Every drawer-nav key, in default order: MAIN first, then the MORE list. */
+val ALL_DRAWER_NAV_KEYS: List<String> =
+    DRAWER_NAV_MAIN.map { it.key } + DRAWER_NAV_MORE.map { it.key }
+
+/**
+ * The persisted order applied to [all]: saved keys that still exist keep
+ * their saved relative order, unknown saved keys drop out, and keys with
+ * no saved position keep their default spot.
+ */
+fun orderedDrawerKeys(saved: List<String>): List<String> {
+    if (saved.isEmpty()) return ALL_DRAWER_NAV_KEYS
+    val known = ALL_DRAWER_NAV_KEYS.toSet()
+    val kept = saved.filter { it in known }.distinct()
+    val missing = ALL_DRAWER_NAV_KEYS.filter { it !in kept }
+    val out = kept.toMutableList()
+    for (key in missing) {
+        val defaultAt = ALL_DRAWER_NAV_KEYS.indexOf(key)
+        var insertAt = out.size
+        for (i in out.indices) {
+            if (ALL_DRAWER_NAV_KEYS.indexOf(out[i]) > defaultAt) { insertAt = i; break }
+        }
+        out.add(insertAt, key)
+    }
+    return out
+}
+
+// ------------------------------------------------------- conversation menu
+
+/** What can be done to one conversation row (long-press menu / batch bar). */
+enum class ConversationAction { Pin, Unpin, Rename, Archive, Unarchive, Delete, Branch, ResendLast, AssignProject }
+
+/**
+ * The long-press menu for one conversation: pin/unpin, rename, archive/
+ * unarchive, delete, branch (copy its turns into a new conversation),
+ * resend its last message, and project membership. Every item is wired
+ * by the caller to the real store; nothing here is decorative.
+ */
+@Composable
+fun ConversationMenu(
+    row: SessionRow,
+    expanded: Boolean,
+    projects: List<ProjectRecord>,
+    onDismiss: () -> Unit,
+    onAction: (ConversationAction) -> Unit,
+    onAssignProject: (String?) -> Unit,
+    onProjectMenu: (ProjectRecord) -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.clip(RoundedCornerShape(16.dp)),
+    ) {
+        if (row.pinned) {
+            MenuItem(Icons.Filled.Bookmark, "Unpin") { onDismiss(); onAction(ConversationAction.Unpin) }
+        } else {
+            MenuItem(Icons.Filled.BookmarkBorder, "Pin") { onDismiss(); onAction(ConversationAction.Pin) }
+        }
+        MenuItem(Icons.Filled.Edit, "Rename") { onDismiss(); onAction(ConversationAction.Rename) }
+        if (row.archived) {
+            MenuItem(Icons.Filled.Inventory2, "Unarchive") { onDismiss(); onAction(ConversationAction.Unarchive) }
+        } else {
+            MenuItem(Icons.Filled.Inventory2, "Archive") { onDismiss(); onAction(ConversationAction.Archive) }
+        }
+        MenuItem(Icons.Filled.ContentCopy, "Branch") { onDismiss(); onAction(ConversationAction.Branch) }
+        MenuItem(Icons.Filled.Refresh, "Resend last message") { onDismiss(); onAction(ConversationAction.ResendLast) }
+        MenuItem(Icons.Filled.Delete, "Delete") { onDismiss(); onAction(ConversationAction.Delete) }
+        if (projects.isNotEmpty()) {
+            DrawerMenuDivider()
+            MenuItem(Icons.Filled.FolderOpen, "Move to project") { onDismiss() }
+            if (row.projectId != null) {
+                MenuItem(ShiinaIcons.Grid, "Remove from project") { onDismiss(); onAssignProject(null) }
+            }
+            projects.forEach { project ->
+                MenuItem(ShiinaIcons.FolderPlus, project.name) { onDismiss(); onAssignProject(project.id) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuItem(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val c = LocalShiinaColors.current
+    DropdownMenuItem(
+        text = { Text(label, style = ShiinaType.Body) },
+        leadingIcon = { Icon(icon, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun DrawerMenuDivider() {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(LocalShiinaColors.current.fill))
+}
+
+// ------------------------------------------------------------ batch bar
+
+/**
+ * Shown while rows are being multi-selected: how many are picked, then
+ * Archive / Delete / Done. Batch delete asks for confirmation in the
+ * caller before anything is removed.
+ */
+@Composable
+fun SelectBar(count: Int, onArchive: () -> Unit, onDelete: () -> Unit, onDone: () -> Unit) {
+    val c = LocalShiinaColors.current
+    Surface(color = c.ink, shape = RoundedCornerShape(24.dp), shadowElevation = 8.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("$count selected", style = ShiinaType.Body.copy(fontWeight = FontWeight.Medium), color = c.surface, modifier = Modifier.weight(1f))
+            Text("Archive", style = ShiinaType.Body, color = c.surface, modifier = Modifier.clickable { onArchive() }.padding(horizontal = 10.dp, vertical = 6.dp))
+            Text("Delete", style = ShiinaType.Body, color = c.surface, modifier = Modifier.clickable { onDelete() }.padding(horizontal = 10.dp, vertical = 6.dp))
+            Text("Done", style = ShiinaType.Body.copy(fontWeight = FontWeight.Medium), color = c.surface, modifier = Modifier.clickable { onDone() }.padding(horizontal = 10.dp, vertical = 6.dp))
+        }
+    }
+}
+
+/** One-line undo bar (the in-drawer Snackbar): what happened, and Undo. */
+@Composable
+fun UndoBar(message: String, onUndo: () -> Unit, onDismiss: () -> Unit) {
+    val c = LocalShiinaColors.current
+    Surface(color = c.ink, shape = RoundedCornerShape(16.dp), shadowElevation = 8.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(message, style = ShiinaType.Body, color = c.surface, modifier = Modifier.weight(1f), maxLines = 2)
+            TextButton(onClick = onUndo) { Text("Undo", color = c.surface, style = ShiinaType.Body.copy(fontWeight = FontWeight.Medium)) }
+            TextButton(onClick = onDismiss) { Text("Dismiss", color = c.surface, style = ShiinaType.Body) }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- dialogs
+
+/** Rename one conversation; a blank name is refused, the saved name is trimmed. */
+@Composable
+fun RenameConversationDialog(initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    val c = LocalShiinaColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename chat") },
+        text = {
+            BasicTextField(
+                value = name, onValueChange = { name = it }, singleLine = true,
+                textStyle = ShiinaType.Body.copy(color = c.ink),
+                decorationBox = { inner ->
+                    Box {
+                        if (name.isEmpty()) Text("Chat name", color = c.ink3, style = ShiinaType.Body)
+                        inner()
+                    }
+                },
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name) }, enabled = name.isNotBlank()) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Confirm deleting one conversation. Running tasks are named when the caller knows them. */
+@Composable
+fun DeleteConversationDialog(title: String, runningNote: String?, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete chat?") },
+        text = {
+            Text(
+                buildString {
+                    append("“").append(title).append("” and its messages will be deleted. This cannot be undone")
+                    append(" — an undo snapshot is kept until you dismiss it.")
+                    if (!runningNote.isNullOrBlank()) append("\n\n").append(runningNote)
+                },
+                style = ShiinaType.Body,
+            )
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Delete") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Confirm a batch delete of [count] chats. */
+@Composable
+fun DeleteSelectedDialog(count: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete $count chats?") },
+        text = { Text("The selected chats and their messages will be deleted. An undo snapshot is kept until you dismiss it.", style = ShiinaType.Body) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Delete") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Create a project, or rename one ([initial] blank = create). Blank names are refused. */
+@Composable
+fun ProjectNameDialog(
+    initial: String = "",
+    title: String = "New project",
+    confirmLabel: String = "Create",
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var name by remember { mutableStateOf(initial) }
+    val c = LocalShiinaColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                Text("Give this project a name. Chats can be grouped under it.", style = ShiinaType.Body, color = c.ink2)
+                Spacer(Modifier.height(12.dp))
+                BasicTextField(
+                    value = name, onValueChange = { name = it }, singleLine = true,
+                    textStyle = ShiinaType.Body.copy(color = c.ink),
+                    decorationBox = { inner ->
+                        Box {
+                            if (name.isEmpty()) Text("Project name", color = c.ink3, style = ShiinaType.Body)
+                            inner()
+                        }
+                    },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name) }, enabled = name.isNotBlank()) { Text(confirmLabel) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/**
+ * Key=value editor for a project's env vars: one "KEY=value" line per
+ * row, Add row / remove row. Blank or malformed lines are dropped on
+ * save; keys are trimmed, values keep their spaces after the first '='.
+ */
+@Composable
+fun ProjectEnvDialog(project: ProjectRecord, onDismiss: () -> Unit, onSave: (Map<String, String>) -> Unit) {
+    val c = LocalShiinaColors.current
+    val rows = remember(project.id) {
+        mutableStateListOf<String>().apply {
+            project.env.forEach { (k, v) -> add("$k=$v") }
+            if (isEmpty()) add("")
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Environment — ${project.name}") },
+        text = {
+            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                Text("One KEY=value per line. Saved with the project.", style = ShiinaType.Hint, color = c.ink3)
+                Spacer(Modifier.height(8.dp))
+                rows.forEachIndexed { index, value ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        BasicTextField(
+                            value = value,
+                            onValueChange = { rows[index] = it },
+                            singleLine = true,
+                            textStyle = ShiinaType.Body.copy(color = c.ink),
+                            modifier = Modifier.weight(1f)
+                                .clip(RoundedCornerShape(10.dp)).background(c.fill)
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Remove", style = ShiinaType.Body, color = c.ink3,
+                            modifier = Modifier.clickable { rows.removeAt(index) }.padding(8.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "+ Add variable", style = ShiinaType.Body.copy(fontWeight = FontWeight.Medium), color = c.ink,
+                    modifier = Modifier.clickable { rows += "" }.padding(8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(parseEnvRows(rows)) }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** "KEY=value" lines -> map; blank lines and lines without '=' or with a blank key are dropped. */
+fun parseEnvRows(rows: List<String>): Map<String, String> {
+    val out = LinkedHashMap<String, String>()
+    for (row in rows) {
+        val at = row.indexOf('=')
+        if (at < 0) continue
+        val key = row.substring(0, at).trim()
+        if (key.isEmpty()) continue
+        out[key] = row.substring(at + 1).trim()
+    }
+    return out
+}
+
+/** Confirm deleting a project, naming how many chats move back to ungrouped. */
+@Composable
+fun DeleteProjectDialog(project: ProjectRecord, conversationCount: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete project?") },
+        text = {
+            Text(
+                if (conversationCount == 0) {
+                    "“${project.name}” will be deleted. It has no chats in it."
+                } else {
+                    "“${project.name}” will be deleted. Its $conversationCount ${if (conversationCount == 1) "chat moves" else "chats move"} to ungrouped — no chat is deleted."
+                },
+                style = ShiinaType.Body,
+            )
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Delete") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** The ⋮ menu on a project header: rename, env vars, delete. */
+@Composable
+fun ProjectMenu(
+    project: ProjectRecord,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onRename: () -> Unit,
+    onEnv: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.clip(RoundedCornerShape(16.dp)),
+    ) {
+        DropdownMenuItem(
+            text = { Text("Rename project", style = ShiinaType.Body) },
+            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
+            onClick = { onDismiss(); onRename() },
+        )
+        DropdownMenuItem(
+            text = { Text("Environment variables", style = ShiinaType.Body) },
+            leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
+            onClick = { onDismiss(); onEnv() },
+        )
+        DropdownMenuItem(
+            text = { Text("Delete project", style = ShiinaType.Body) },
+            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
+            onClick = { onDismiss(); onDelete() },
+        )
+    }
+}
+
+/** The small ⋮ button that opens [ProjectMenu]. */
+@Composable
+fun ProjectMenuButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalShiinaColors.current
+    Box(
+        modifier.size(36.dp).clip(CircleShape).clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.MoreVert, contentDescription = "Project options", tint = c.ink3, modifier = Modifier.size(18.dp))
+    }
+}
+
+/** Up/down reorder buttons for one drawer-nav row (persisted via [DrawerNavPrefs]). */
+@Composable
+fun ReorderButtons(canUp: Boolean, canDown: Boolean, onUp: () -> Unit, onDown: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            Icons.Filled.KeyboardArrowUp, contentDescription = "Move up",
+            tint = if (canUp) LocalShiinaColors.current.ink2 else LocalShiinaColors.current.fill,
+            modifier = Modifier.size(22.dp).clickable(enabled = canUp) { onUp() },
+        )
+        Icon(
+            Icons.Filled.KeyboardArrowDown, contentDescription = "Move down",
+            tint = if (canDown) LocalShiinaColors.current.ink2 else LocalShiinaColors.current.fill,
+            modifier = Modifier.size(22.dp).clickable(enabled = canDown) { onDown() },
+        )
+    }
+}

@@ -1,0 +1,182 @@
+package com.example.shiina.calls
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import android.telecom.Call
+import android.telecom.InCallService
+import android.telecom.VideoProfile
+import androidx.core.content.ContextCompat
+
+/**
+ * In-call service (P161): receives Telecom call callbacks while Shiina is the
+ * default phone app and mirrors them into [CallStateHolder]. It does three
+ * real things and nothing else:
+ *
+ * 1. tracks added/changed/removed calls (state, number, direction, timing);
+ * 2. auto-answers a ringing call only when the pure [shouldAutoAnswer]
+ *    predicate — fed by the saved [AnswerPolicyStore] — says yes, after the
+ *    saved wait; the answer itself is `Call.answer()` with the video-state
+ *    Telecom requires;
+ * 3. hands a finished Telecom call to [CallSummaryRecorder] so P170 history
+ *    gets a real duration — it never invents outcome/transcript text.
+ *
+ * Without the default-dialer role this service never binds, [CallStateHolder]
+ * stays empty, and the settings checklist reports "not default dialer"
+ * honestly instead of pretending calls are being handled.
+ *
+ * BLOCKED (needs host): manifest registration as the default-dialer
+ * InCallService + the `BIND_INCALL_SERVICE` permission (see file report);
+ * answering also needs the runtime `ANSWER_PHONE_CALLS` grant. Audio routing
+ * into the call (mic/speaker swap) is deliberately not done here — that is
+ * the StandardAudioPipeline's job once a transport exists (P165/P166).
+ */
+class ShiinaInCallService : InCallService() {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val pendingAnswers = mutableMapOf<String, Runnable>()
+
+    private val callback = object : Call.Callback() {
+        override fun onStateChanged(call: Call, state: Int) {
+            CallStateHolder.onCallStateChanged(call)
+            maybeAutoAnswer(call)
+        }
+
+        override fun onDetailsChanged(call: Call, details: Call.Details) {
+            CallStateHolder.onCallStateChanged(call)
+            maybeAutoAnswer(call)
+        }
+
+        // No onDisconnectCauseChanged in android.telecom.Call.Callback (that
+        // type is Connection.DisconnectCause on the Connection side). Disconnect
+        // arrives via onStateChanged/onDetailsChanged; duration/outcome are read
+        // from the final Details at removal time in CallSummaryRecorder.
+    }
+
+    override fun onBind(intent: android.content.Intent?): android.os.IBinder? {
+        CallStateHolder.onServiceBound()
+        return super.onBind(intent)
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        cancelPendingAnswers()
+        CallStateHolder.onServiceUnbound()
+        return super.onUnbind(intent)
+    }
+
+    override fun onCallAdded(call: Call) {
+        super.onCallAdded(call)
+        call.registerCallback(callback)
+        CallStateHolder.onCallAdded(call)
+        maybeAutoAnswer(call)
+    }
+
+    override fun onCallRemoved(call: Call) {
+        super.onCallRemoved(call)
+        pendingAnswers.remove(callKey(call))?.let { handler.removeCallbacks(it) }
+        call.unregisterCallback(callback)
+        CallSummaryRecorder.recordFinished(this, call, CallStateHolder.current.value)
+        CallStateHolder.onCallRemoved(call)
+    }
+
+    /** Stable per-call key without deprecated Call.state/Call.id: Details.creationTimeMillis. */
+    private fun callKey(call: Call): String =
+        call.details?.creationTimeMillis?.takeIf { it > 0 }?.toString() ?: "call-${System.identityHashCode(call)}"
+
+    /** Current state via Details (Call.getState() is deprecated since API 31). */
+    private fun callState(call: Call): Int = call.details?.state ?: Call.STATE_NEW
+
+    /**
+     * Auto-answer gate (P163): every input is read fresh from the saved
+     * policy/store at ring time. Withheld number (no handle) → never, which
+     * is also what [shouldAutoAnswer] enforces. Missing runtime grant →
+     * never (Telecom would throw); the checklist surfaces the gap instead.
+     */
+    private fun maybeAutoAnswer(call: Call) {
+        if (callState(call) != Call.STATE_RINGING) return
+        val key = callKey(call)
+        if (pendingAnswers.containsKey(key)) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ANSWER_PHONE_CALLS)
+            != PackageManager.PERMISSION_GRANTED
+        ) return
+        val callerNumber = call.details?.handle?.schemeSpecificPart
+        val allowed = shouldAutoAnswer(
+            enabled = AnswerPolicyStore.getEnabled(this),
+            who = AnswerPolicyStore.getWho(this),
+            callerNumber = callerNumber,
+            alwaysMine = AnswerPolicyStore.getAlwaysMine(this),
+            listedRules = AnswerPolicyStore.getListedRules(this),
+            // No contact lookup is wired in this wave; BLOCKED pieces name it.
+        )
+        if (!allowed) return
+        val waitMs = AnswerPolicyStore.getWaitSeconds(this) * 1000L
+        val answer = Runnable {
+            pendingAnswers.remove(key)
+            if (callState(call) == Call.STATE_RINGING) {
+                runCatching { call.answer(VideoProfile.STATE_AUDIO_ONLY) }
+            }
+        }
+        pendingAnswers[key] = answer
+        if (waitMs > 0) handler.postDelayed(answer, waitMs) else handler.post(answer)
+    }
+
+    private fun cancelPendingAnswers() {
+        pendingAnswers.values.forEach { handler.removeCallbacks(it) }
+        pendingAnswers.clear()
+    }
+}
+
+/**
+ * Writes the P170 record for a finished Telecom call. Called from
+ * [ShiinaInCallService.onCallRemoved] only, with the final Telecom details:
+ * number, direction, connect/disconnect timestamps and the real connected
+ * duration. Summary/transcript stay empty — those come only from a host
+ * callback (see CallHistoryRoot), never from here.
+ */
+internal object CallSummaryRecorder {
+    fun recordFinished(
+        context: android.content.Context,
+        call: Call,
+        snapshotBeforeRemoval: CallStateHolder.LiveCall?,
+    ) {
+        val details = call.details
+        val endedAt = System.currentTimeMillis()
+        val connectedAt = details?.connectTimeMillis?.takeIf { it > 0 }
+            ?: snapshotBeforeRemoval?.connectedAtMillis
+        val startedAt = snapshotBeforeRemoval?.startedAtMillis ?: connectedAt ?: endedAt
+        val durationSeconds = when {
+            details?.connectTimeMillis != null && details.connectTimeMillis > 0 ->
+                ((endedAt - details.connectTimeMillis) / 1000).coerceAtLeast(0)
+            connectedAt != null -> ((endedAt - connectedAt) / 1000).coerceAtLeast(0)
+            else -> 0
+        }
+        val outcome = when {
+            durationSeconds > 0 || connectedAt != null -> "connected"
+            details?.state == Call.STATE_DISCONNECTED || details?.state == Call.STATE_DISCONNECTING -> "ended"
+            else -> "unknown"
+        }
+        val direction = snapshotBeforeRemoval?.direction ?: when (details?.callDirection) {
+            Call.Details.DIRECTION_INCOMING -> "incoming"
+            Call.Details.DIRECTION_OUTGOING -> "outgoing"
+            else -> "unknown"
+        }
+        val record = CallSummaryRecord(
+            // Call.getId() is new/deprecated path; Details.creationTimeMillis is the stable key on all APIs.
+            callId = snapshotBeforeRemoval?.phoneCallId
+                ?: details?.creationTimeMillis?.takeIf { it > 0 }?.toString()
+                ?: "call-$startedAt",
+            number = details?.handle?.schemeSpecificPart ?: snapshotBeforeRemoval?.number.orEmpty(),
+            direction = direction,
+            startedAtMillis = startedAt,
+            endedAtMillis = endedAt,
+            durationSeconds = durationSeconds,
+            outcome = outcome,
+        )
+        // De-dupe: a re-delivered removal for the same telecom call must not
+        // double-write history.
+        val existing = CallSummariesStore.load(context)
+        if (existing.any { it.callId == record.callId }) return
+        CallSummariesStore.append(context, record)
+    }
+}

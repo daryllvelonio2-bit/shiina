@@ -41,6 +41,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        aidl = true
     }
 
     packaging {
@@ -66,6 +67,13 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    // Phone helper transports (P94-P100): Shizuku UserService binder API.
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
     debugImplementation(libs.compose.ui.tooling.preview)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    // Pure JSON helpers in settings stores (Provider/Memory/MCP/Skills) round-trip
+    // through org.json on the JVM: android.jar's stub throws "not mocked" there.
+    testImplementation("org.json:json:20240303")
 }

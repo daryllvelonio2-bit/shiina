@@ -1,4 +1,76 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Shiina</string>
+    <string name="accessibility_service_description">Shiina reads the screen and taps, types and scrolls in apps you asked it to operate, on a background screen. It never operates your main screen.</string>
+    <!-- P232 groundwork (wave 10E): strings for the owned settings2/i18n/
+         diagnostics/permissions2/companion surfaces. The rest of the app
+         (459 hardcoded Text literals, 0 stringResource callers) migrates
+         file-by-file via StringsAudit; do not claim full coverage. -->
+    <string name="ui_locale">en</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_search_hint">Search settings</string>
+    <string name="settings_no_match">No matching settings</string>
+    <string name="settings_models">Models</string>
+    <string name="settings_providers">Providers</string>
+    <string name="settings_web_search">Web search</string>
+    <string name="settings_capabilities">Capabilities</string>
+    <string name="settings_read_notifications">Read notifications</string>
+    <string name="settings_mcp_servers">MCP servers</string>
+    <string name="settings_skills">Skills</string>
+    <string name="settings_reach">Reach</string>
+    <string name="settings_connect_computer">Connect a computer</string>
+    <string name="settings_identity_memory">Identity &amp; memory</string>
+    <string name="settings_memory">Memory</string>
+    <string name="settings_interface">Interface</string>
+    <string name="settings_floating_capsule">Floating capsule</string>
+    <string name="settings_backup">Backup</string>
+    <string name="settings_advanced">Advanced</string>
+    <string name="settings_about">About Shiina</string>
+    <string name="settings_not_set">Not set</string>
+    <string name="settings_on">On</string>
+    <string name="settings_off">Off</string>
+    <string name="settings_all_models">All models</string>
+    <string name="settings_roles">Roles</string>
+    <string name="settings_main_model">Main model</string>
+    <string name="settings_vision_model">Vision model</string>
+    <string name="settings_image_model">Image model</string>
+    <string name="settings_video_model">Video model</string>
+    <string name="settings_light_decision_model">Light / decision model</string>
+    <string name="settings_fallbacks">Fallbacks</string>
+    <string name="settings_groups">Groups</string>
+    <string name="settings_decision">Decision</string>
+    <string name="settings_context_reasoning">Context &amp; reasoning</string>
+    <string name="settings_add_provider">+ Add provider</string>
+    <string name="settings_no_providers">No providers yet</string>
+    <string name="settings_no_models_saved">No models saved</string>
+    <string name="about_check_updates">Check for updates</string>
+    <string name="about_whats_new">What\'s new</string>
+    <string name="about_groups">Groups</string>
+    <string name="about_source_code_upstream">Source code (upstream Mika)</string>
+    <string name="about_release_notes_upstream">Release notes (upstream)</string>
+    <string name="about_guide_upstream">Guide (upstream README)</string>
+    <string name="about_send_feedback">Send feedback</string>
+    <string name="about_diagnostics">Diagnostics</string>
+    <string name="about_licenses">Licenses</string>
+    <string name="about_updates_title">Updates</string>
+    <string name="about_open_releases">Open Releases page</string>
+    <string name="about_no_changelog">No changelog entries are bundled with this build.</string>
+    <string name="about_feedback_hint">What\'s on your mind?</string>
+    <string name="about_send">Send feedback</string>
+    <string name="about_send_not_wired">Send (not wired)</string>
+    <string name="about_report_github">Report on GitHub (upstream)</string>
+    <string name="about_copy_diagnostics_first">Copy diagnostics first</string>
+    <string name="about_release_group">Release group</string>
+    <string name="diagnostics_title">Diagnostics</string>
+    <string name="diagnostics_copy">Copy diagnostics</string>
+    <string name="diagnostics_copied">Copied diagnostics</string>
+    <string name="diagnostics_clear">Clear log</string>
+    <string name="diagnostics_empty">No diagnostics recorded yet</string>
+    <string name="developer_options_title">Developer options</string>
+    <string name="companion_title">CLI + Skill companion</string>
+    <string name="companion_generate_token">Generate token</string>
+    <string name="companion_copy_token">Copy token</string>
+    <string name="companion_rotate">Rotate</string>
+    <string name="companion_probe">Probe loopback API</string>
+    <string name="companion_probing">Probing…</string>
 </resources>

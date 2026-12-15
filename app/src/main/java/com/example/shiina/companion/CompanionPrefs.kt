@@ -1,0 +1,185 @@
+package com.example.shiina.companion
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.SecureRandom
+
+/**
+ * P205 — CLI + Skill companion groundwork (Mika docs/cli.en.md +
+ * computer-install.en.md, companions/mika: pipx package `mika-phone-cli`,
+ * command `mika`, Skill folder with bundled `scripts/mika_cli.py`).
+ *
+ * This wave owns only the phone-side groundwork in new files; it does not
+ * implement the Python CLI/Skill (separate artifact, host-owned) and does
+ * not start a server. What is real here:
+ * - Endpoint/token preference at `filesDir/mcp/companion.json` (org.json,
+ *   same dir as ComputerPrefs/RelayStore). Token generated once, never
+ *   rotated silently; shown masked, copyable only in full by explicit tap.
+ * - Reachability probe (real HTTP GET to `/api/v1`, like RelayProbe):
+ *   reports code/body-line or the real error — never claims a task ran.
+ * - Documented install/update/remove commands as data ([CompanionInstall])
+ *   built from the app version tag, for the companion page to copy.
+ *
+ * BLOCKED (named exactly, host-owned): core `RemoteHost` needs an app-side
+ * `RemoteTasks` implementation (grep: none in `:app` today — only
+ * `RemoteTaskService` wrappers in `:core`). Until the host wires one, no
+ * start/stop server button exists here; the probe + commands are the
+ * honest surface. Shiina's `:core` already serves `/api/v1` discovery
+ * (capabilities incl. tasks/task_steer/task_recovery) once hosted.
+ */
+data class CompanionConfig(
+    val lanEnabled: Boolean = false,
+    val port: Int = DEFAULT_PORT,
+    /** Access token, in memory only after load; persisted plaintext in companion.json (host must seal — see file KDoc blocker). */
+    val token: String? = null,
+    val lastProbeAtMs: Long? = null,
+    val lastProbeResult: String? = null,
+) {
+    companion object {
+        const val DEFAULT_PORT = 8765
+    }
+}
+
+object CompanionPrefs {
+    private const val FILE = "companion.json"
+
+    fun file(context: Context): File =
+        File(File(context.applicationContext.filesDir, "mcp"), FILE)
+
+    fun load(context: Context): CompanionConfig {
+        val f = file(context)
+        if (!f.isFile) return CompanionConfig()
+        val raw = runCatching { f.readText() }.getOrNull() ?: return CompanionConfig()
+        return runCatching {
+            val o = JSONObject(raw)
+            CompanionConfig(
+                lanEnabled = o.optBoolean("lanEnabled", false),
+                port = o.optInt("port", CompanionConfig.DEFAULT_PORT)
+                    .takeIf { it in 1024..65535 } ?: CompanionConfig.DEFAULT_PORT,
+                token = o.optString("token").takeIf { it.isNotBlank() },
+                lastProbeAtMs = if (o.has("lastProbeAtMs")) o.optLong("lastProbeAtMs") else null,
+                lastProbeResult = o.optString("lastProbeResult").takeIf { it.isNotBlank() },
+            )
+        }.getOrDefault(CompanionConfig())
+    }
+
+    /** Fail-closed: a write that cannot persist returns false and writes nothing new. */
+    fun save(context: Context, config: CompanionConfig): Boolean = runCatching {
+        val f = file(context)
+        f.parentFile?.mkdirs()
+        val o = JSONObject()
+            .put("lanEnabled", config.lanEnabled)
+            .put("port", config.port)
+        config.token?.takeIf { it.isNotBlank() }?.let { o.put("token", it) }
+        config.lastProbeAtMs?.let { o.put("lastProbeAtMs", it) }
+        config.lastProbeResult?.let { o.put("lastProbeResult", it) }
+        f.writeText(o.toString())
+        true
+    }.getOrDefault(false)
+
+    fun recordProbe(context: Context, atMs: Long, result: String): Boolean {
+        val cur = load(context)
+        return save(context, cur.copy(lastProbeAtMs = atMs, lastProbeResult = result))
+    }
+
+    /** Generates + persists a token when none exists; returns the stored token. */
+    fun ensureToken(context: Context): String {
+        val cur = load(context)
+        cur.token?.let { return it }
+        val fresh = generateToken()
+        save(context, cur.copy(token = fresh))
+        return load(context).token ?: fresh
+    }
+
+    /** Rotates the token (explicit user action only); old clients stop authing. */
+    fun rotateToken(context: Context): String {
+        val fresh = generateToken()
+        save(context, load(context).copy(token = fresh))
+        return fresh
+    }
+
+    fun generateToken(): String {
+        val bytes = ByteArray(24)
+        SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    /** Masked form for display ("abcd…wxyz"); never reveals the middle. */
+    fun masked(token: String?): String {
+        val t = token?.trim().orEmpty()
+        if (t.length <= 8) return if (t.isEmpty()) "Not generated" else "••••"
+        return "${t.take(4)}…${t.takeLast(4)}"
+    }
+}
+
+/** Real reachability probe: HTTP GET `<origin>/api/v1` (Bearer when a token is given). */
+object CompanionProbe {
+    fun probe(origin: String, token: String? = null): String {
+        val raw = origin.trim().trimEnd('/')
+        if (raw.isBlank()) return "No companion URL configured."
+        val url = try {
+            URL("$raw/api/v1")
+        } catch (e: Exception) {
+            return "Invalid companion URL: ${e.message ?: raw}"
+        }
+        if (url.protocol != "http" && url.protocol != "https") {
+            return "Companion URL must be http:// or https://."
+        }
+        return try {
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+                if (!token.isNullOrBlank()) setRequestProperty("Authorization", "Bearer $token")
+            }
+            val code = conn.responseCode
+            val body = runCatching { conn.inputStream?.bufferedReader()?.readLine() }.getOrNull()
+            conn.disconnect()
+            "GET $raw/api/v1 -> HTTP $code" + (body?.takeIf { it.isNotBlank() }?.let { " · ${it.take(160)}" } ?: "")
+        } catch (e: Exception) {
+            "GET $raw/api/v1 failed: ${e.message ?: e.toString()}"
+        }
+    }
+}
+
+/**
+ * Documented install/update/remove commands (computer-install.en.md),
+ * parameterised by the phone app's version tag so the page never shows a
+ * stale version. Pure string building — JVM-testable.
+ */
+object CompanionInstall {
+    const val PIPX_PACKAGE = "mika-phone-cli"
+    const val REPO_URL = "https://github.com/wangzan101/Mika"
+    const val SUBDIR = "companions/mika"
+
+    fun cliInstall(tag: String): String =
+        "pipx install 'git+$REPO_URL.git@$tag#subdirectory=$SUBDIR'"
+
+    fun cliUpdate(tag: String): String =
+        "pipx install --force 'git+$REPO_URL.git@$tag#subdirectory=$SUBDIR'"
+
+    const val CLI_REMOVE: String = "pipx uninstall mika-phone-cli"
+
+    fun cliVersionCheck(): String = "mika --version"
+
+    fun skillScriptCheck(skillsDir: String): String =
+        "python3 $skillsDir/mika/scripts/mika_cli.py --version"
+
+    fun connectCommands(serial: String? = null): List<String> {
+        val device = serial?.takeIf { it.isNotBlank() }?.let { " --device $it" }.orEmpty()
+        return listOf(
+            "mika devices --json",
+            "mika connect$device --json",
+            "mika doctor$device --json",
+        )
+    }
+
+    /** Skill folder layout the agent must end up with (no nested mika/mika). */
+    fun skillLayout(skillsDir: String): String =
+        "$skillsDir/mika/SKILL.md + $skillsDir/mika/scripts/mika_cli.py"
+}

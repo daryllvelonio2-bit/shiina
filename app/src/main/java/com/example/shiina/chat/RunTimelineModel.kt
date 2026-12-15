@@ -1,0 +1,449 @@
+package com.example.shiina.chat
+
+import com.example.shiina.core.agent.TaskState
+import com.example.shiina.core.model.takeWhole
+import com.example.shiina.core.run.record.RunEvent
+import com.example.shiina.core.run.record.RunMetrics
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.util.Locale
+
+/**
+ * Pure (no Android, no Compose) derivation for the "How it went" page.
+ *
+ * Copied/adapted from Mika's `RunTimelineViewModel` (`steps`, `actionLabel`,
+ * `timingLabel`, `duration`, `resultLabel`, outcome/verdict labelling),
+ * `UsageCopy.tokens` (English K/M/B branch) and `RunMetricsCopy.duration`.
+ * Shiina has no string resources for these, so the English Mika strings are
+ * inlined here; the integrator applies labels via [toolLabel] exactly as
+ * Mika applied its `ToolLabels`.
+ *
+ * Simplifications vs Mika:
+ * - No tags, screenshots, metrics/persona/stepLimit on the header: the
+ *   simplified [TimelineHeader]/[TimelineStep] carry only what the page
+ *   shows. Guard/confirmation/takeover/barrier/verifier tags that Mika
+ *   attached to a step are dropped (verifier still sets [TimelineHeader.verdict]).
+ * - `said` is plain text (Mika rendered it as Markdown in the UI).
+ * - [buildTimeline]'s `resolveMemory` defaults to the identity, so
+ *   [TimelineHeader.usedMemory] holds the recorded ids verbatim unless the
+ *   caller passes a resolver (Mika resolved ids to display text).
+ * - If a run has no [RunEvent.TaskStarted], `RunMetrics.Builder.build()` is
+ *   null (as in Mika) and tokens fall back to summing `ModelReply` /
+ *   last `ModelCalls` directly instead of Mika's 0.
+ * - A step whose action, activities and result are all blank falls back to
+ *   its (clipped) `said` as the title, where Mika left the title empty.
+ * - Running is derived from a live [TaskState] (Mika used an `alive` probe):
+ *   a record with no end event and no live state is treated as finished,
+ *   with its duration taken to the last recorded event.
+ */
+
+/** Outcome tone of a run; the page maps this to Shiina colours/icons. Copy of Mika's `TileTone` cases used by the timeline. */
+enum class TimelineOutcomeTone { Ok, Warn, Bad, Neutral }
+
+data class TimelineHeader(
+    val statusLabel: String,
+    val running: Boolean,
+    val goal: String,
+    val criteria: List<String> = emptyList(),
+    val confirmedIds: Set<Int>? = null,
+    val durationLabel: String? = null,
+    val tokensUsed: Long = 0,
+    val modelCalls: Int = 0,
+    val outcomeTone: TimelineOutcomeTone = TimelineOutcomeTone.Neutral,
+    val usedMemory: List<String> = emptyList(),
+    val verdict: String? = null,
+)
+
+data class TimelineStep(
+    val step: Int,
+    val title: String,
+    val resultLabel: String? = null,
+    val failed: Boolean = false,
+    val timingLabel: String = "",
+    val said: String = "",
+    val activities: List<String> = emptyList(),
+)
+
+/** Recorded timings for one step. Copy of Mika's timeline-local `StepTiming` (not Shiina core's breakdown `StepTiming`). */
+data class TimelineStepTiming(
+    val modelMs: Long? = null,
+    val toolMs: Long? = null,
+    val retryMs: Long = 0,
+) {
+    val totalMs: Long? get() = if (modelMs != null && toolMs != null) modelMs + toolMs else null
+}
+
+fun buildTimeline(
+    events: List<RunEvent>,
+    taskState: TaskState? = null,
+    nowMs: Long = 0L,
+    resolveMemory: (List<String>) -> List<String> = { it },
+    toolLabel: (String) -> String = { it },
+): Pair<TimelineHeader, List<TimelineStep>> {
+    val started = events.filterIsInstance<RunEvent.TaskStarted>().firstOrNull()
+    val ended = events.filterIsInstance<RunEvent.TaskEnded>().lastOrNull()
+    val judged = events.filterIsInstance<RunEvent.OutcomeJudged>().lastOrNull()?.outcome
+    val active = taskState is TaskState.Running || taskState is TaskState.Held ||
+        taskState is TaskState.WaitingInput || taskState is TaskState.WaitingConfirmation ||
+        taskState is TaskState.WaitingTakeover
+    val running = ended == null && active
+    val outcome = ended?.outcome ?: outcomeFromTaskState(taskState)
+
+    val metrics = RunMetrics.Builder().apply { events.forEach(::add) }.build()
+    val tokensUsed = metrics?.let { m ->
+        if (m.allInputTokens != null || m.allOutputTokens != null) {
+            (m.allInputTokens ?: 0) + (m.allOutputTokens ?: 0)
+        } else m.tokens
+    } ?: fallbackTokens(events)
+
+    val criteriaEvents = events.filterIsInstance<RunEvent.Criteria>()
+    val confirmed = criteriaEvents.lastOrNull { it.confirmedIds != null }
+
+    val startMs = started?.atMs ?: events.firstOrNull()?.atMs
+    val effectiveNow = if (nowMs > 0) nowMs else events.lastOrNull()?.atMs ?: 0L
+    val endMs = ended?.atMs ?: if (running) effectiveNow else events.lastOrNull()?.atMs
+    val durationText = if (startMs != null && endMs != null) durationLabel(endMs - startMs) else null
+
+    val header = TimelineHeader(
+        statusLabel = if (running) "Running" else outcomeLabel(outcome, judged),
+        running = running,
+        goal = started?.goal.orEmpty(),
+        criteria = confirmed?.criteria ?: criteriaEvents.lastOrNull()?.criteria.orEmpty(),
+        confirmedIds = confirmed?.confirmedIds,
+        durationLabel = durationText,
+        tokensUsed = tokensUsed,
+        modelCalls = events.count { it is RunEvent.ModelReply },
+        outcomeTone = outcomeTone(outcome, judged, running),
+        usedMemory = resolveMemory(
+            events.filterIsInstance<RunEvent.MemoryUsed>().lastOrNull()?.ids.orEmpty(),
+        ),
+        verdict = events.filterIsInstance<RunEvent.Verifier>().lastOrNull()?.let { verifierLabel(it.verdict) },
+    )
+    return header to buildSteps(events, toolLabel)
+}
+
+/** What a step did, in plain words: tool name plus target/detail when there is one worth showing. Copy of Mika's `actionLabel`. */
+fun actionLabel(tool: String?, target: String?, detail: String?, appName: String? = null): String {
+    val name = target?.takeIf { it.isNotBlank() } ?: appName?.takeIf { it.isNotBlank() }
+    return when {
+        tool != null && name != null -> "$tool · $name"
+        tool != null && detail != null && !detail.startsWith("@") -> "$tool · $detail"
+        tool != null -> tool
+        else -> detail.orEmpty()
+    }
+}
+
+/** "about X · model Y · action Z [· incl. retries W]" — copy of Mika's `timingLabel`. */
+fun timingLabel(modelMs: Long?, toolMs: Long?, retryMs: Long = 0): String {
+    if (modelMs == null && toolMs == null) return "Time not recorded"
+    return buildList {
+        val total = if (modelMs != null && toolMs != null) modelMs + toolMs else null
+        total?.let { add("about ${shortDuration(it)}") }
+        modelMs?.let { add("model ${shortDuration(it)}") }
+        toolMs?.let { add("action ${shortDuration(it)}") }
+        if (retryMs > 0) add("incl. retries ${shortDuration(retryMs)}")
+    }.joinToString(" · ")
+}
+
+fun timingLabel(timing: TimelineStepTiming): String =
+    timingLabel(timing.modelMs, timing.toolMs, timing.retryMs)
+
+/** Copy of Mika `UsageCopy.tokens` (non-Chinese branch): below 10,000 plain, else K/M/B with 3 significant figures, e.g. "21.3K". */
+fun tokensLabel(n: Long): String {
+    val value = n.coerceAtLeast(0)
+    if (value < 10_000) return value.toString()
+    return formatMetricTokens(value)
+}
+
+/** Copy of Mika `RunMetricsCopy.duration`: tenths of a second under a minute, then "M min S s", then "H h M min". */
+fun durationLabel(ms: Long): String {
+    val t = ms.coerceAtLeast(0)
+    if (t < 59_950) {
+        val tenths = Math.round(t / 100.0)
+        return if (tenths % 10 == 0L) "${tenths / 10} s"
+        else String.format(Locale.ROOT, "%.1f", tenths / 10.0) + " s"
+    }
+    val s = Math.round(t / 1000.0)
+    if (s < 3600) return "${s / 60} min ${s % 60} s"
+    return "${s / 3600} h ${(s % 3600) / 60} min"
+}
+
+private fun shortDuration(ms: Long): String = when {
+    ms < 1_000 -> "$ms ms"
+    ms < 60_000 -> String.format(Locale.ROOT, "%.1f", ms / 1_000.0) + " s"
+    else -> durationLabel(ms)
+}
+
+private fun formatMetricTokens(n: Long): String {
+    for ((unit, size) in TOKEN_UNITS) {
+        val v = round3(BigDecimal.valueOf(n).divide(size))
+        if (v < BigDecimal.valueOf(1_000) || unit == "B") return "${v.stripTrailingZeros().toPlainString()}$unit"
+    }
+    return n.toString()
+}
+
+private val TOKEN_UNITS = listOf(
+    "K" to BigDecimal.valueOf(1_000),
+    "M" to BigDecimal.valueOf(1_000_000),
+    "B" to BigDecimal.valueOf(1_000_000_000),
+)
+
+private fun round3(v: BigDecimal): BigDecimal = v.setScale(
+    when {
+        v < BigDecimal.TEN -> 2
+        v < BigDecimal(100) -> 1
+        else -> 0
+    },
+    RoundingMode.HALF_UP,
+)
+
+private fun fallbackTokens(events: List<RunEvent>): Long {
+    events.filterIsInstance<RunEvent.ModelCalls>().lastOrNull()?.let {
+        return it.inputTokens + it.outputTokens
+    }
+    return events.filterIsInstance<RunEvent.ModelReply>()
+        .sumOf { (it.inputTokens ?: 0).toLong() + (it.outputTokens ?: 0).toLong() }
+}
+
+private fun outcomeFromTaskState(s: TaskState?): String? = when (s) {
+    is TaskState.Succeeded -> if (s.reviewed && !s.verified) "unverified" else "succeeded"
+    is TaskState.Failed -> "failed"
+    TaskState.Cancelled -> "cancelled"
+    else -> null
+}
+
+/** Copy of Mika's outcome tone: done green, failed red, partly/not-possible amber, everything else grey. */
+private fun outcomeTone(outcome: String?, judged: String?, running: Boolean): TimelineOutcomeTone = when {
+    running -> TimelineOutcomeTone.Neutral
+    outcome == "failed" || outcome == "error" -> TimelineOutcomeTone.Bad
+    judged == "partial" || judged == "not_possible" -> TimelineOutcomeTone.Warn
+    outcome == "succeeded" -> TimelineOutcomeTone.Ok
+    else -> TimelineOutcomeTone.Neutral
+}
+
+private fun outcomeLabel(outcome: String?, judged: String?) = when {
+    outcome != "succeeded" && outcome != "unverified" -> outcomeLabel(outcome)
+    judged == "partial" -> "Only partly done"
+    judged == "not_possible" -> "Didn’t get it done"
+    else -> outcomeLabel(outcome)
+}
+
+private fun outcomeLabel(outcome: String?) = when (outcome) {
+    "succeeded" -> "Done"
+    "unverified" -> "Done, couldn’t verify"
+    "failed" -> "Not finished"
+    "cancelled" -> "Cancelled"
+    "error" -> "Error"
+    null -> "Didn’t end"
+    else -> outcome
+}
+
+private fun verifierLabel(verdict: String) = when (verdict) {
+    "pass" -> "Check passed"
+    "fail" -> "Check failed"
+    else -> "Couldn’t verify"
+}
+
+// --- step grouping, copied from Mika's RunTimelineViewModel.steps ---
+
+private data class ActivityRow(
+    val kind: String,
+    val label: String,
+    val target: String?,
+    val effect: String?,
+    val count: Int = 1,
+    val obsIds: List<Int> = emptyList(),
+)
+
+private class StepRow(
+    var said: String = "",
+    var tool: String? = null,
+    var detail: String? = null,
+    var resultLabel: String? = null,
+    var targetName: String? = null,
+    val activities: MutableList<ActivityRow> = mutableListOf(),
+    var activityFailed: Boolean = false,
+)
+
+private fun buildSteps(events: List<RunEvent>, toolLabel: (String) -> String): List<TimelineStep> {
+    val rows = LinkedHashMap<Int, StepRow>()
+    val modelTimes = mutableMapOf<Int, Long>()
+    val retryTimes = mutableMapOf<Int, Long>()
+    val toolTimes = mutableMapOf<Int, MutableList<RunEvent.ToolResult>>()
+    fun at(step: Int) = rows.getOrPut(step) { StepRow() }
+    for (e in events) when (e) {
+        // Reassigned light-model replies did not act: no step row, but their time/calls still count.
+        is RunEvent.ModelReply -> {
+            val elapsed = e.latencyMs.coerceAtLeast(0) + e.retryWaitMs.coerceAtLeast(0)
+            if (elapsed > 0) modelTimes[e.step] = modelTimes.getOrDefault(e.step, 0L) + elapsed
+            if (e.retryWaitMs > 0) retryTimes[e.step] = retryTimes.getOrDefault(e.step, 0L) + e.retryWaitMs
+            if (e.acted) {
+                val row = at(e.step)
+                row.said = listOf(row.said, e.text.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+                row.tool = e.tool?.let(toolLabel) ?: row.tool
+                row.detail = e.argsJson?.let(::detailOf) ?: row.detail
+            }
+        }
+        is RunEvent.ToolResult -> {
+            toolTimes.getOrPut(e.step) { mutableListOf() } += e
+            at(e.step).resultLabel = resultText(e.resultJson, e.changed)
+        }
+        is RunEvent.Media -> at(e.step)
+        is RunEvent.ActionTarget -> {
+            val row = at(e.step)
+            val name = e.target?.name?.trim()?.takeIf { it.isNotEmpty() }
+            if (name != null && row.targetName == null) row.targetName = name
+        }
+        is RunEvent.Activity -> {
+            val row = at(e.step)
+            if (e.failed) row.activityFailed = true
+            // Through MCP the row says the connector name, never the raw MCP tool name.
+            val mcp = e.mcpConnector?.let { "Called $it via MCP" }
+            val next = ActivityRow(
+                if (mcp != null) "mcp" else e.kind,
+                mcp ?: toolLabel(e.label),
+                e.target,
+                e.effect,
+                obsIds = e.obsIds,
+            )
+            val last = row.activities.lastOrNull()
+            if (next.kind == "observe" && last?.kind == "observe" && last.target == e.target) {
+                row.activities[row.activities.lastIndex] = last.copy(
+                    count = last.count + 1,
+                    obsIds = (last.obsIds + e.obsIds).distinct(),
+                )
+            } else {
+                row.activities += next
+            }
+        }
+        // Verifier/Confirmation/Takeover/Barrier attached tags in Mika; the simplified step has no tags field.
+        else -> Unit
+    }
+    return rows.entries.map { (step, row) ->
+        val results = toolTimes[step].orEmpty()
+        // do_steps / composite tools also record sub-actions; the outer durationMs already includes them.
+        val outer = results.filter { it.source == "model" && it.durationMs > 0 }
+        val measured = (outer.ifEmpty { results.filter { it.durationMs > 0 } }).sumOf { it.durationMs }
+        val timing = TimelineStepTiming(
+            modelMs = modelTimes[step],
+            toolMs = measured.takeIf { it > 0 },
+            retryMs = retryTimes[step] ?: 0L,
+        )
+        val timingText = timingLabel(timing)
+        val mcpLabels = row.activities.filter { it.kind == "mcp" }.map { it.label }.distinct()
+        val action = if (mcpLabels.isNotEmpty()) {
+            mcpLabels.joinToString(" · ")
+        } else {
+            actionLabel(row.tool, row.targetName, row.detail).ifEmpty {
+                row.activities.firstOrNull()
+                    ?.let { listOfNotNull(it.label, it.target).joinToString(" · ") }
+                    .orEmpty()
+            }
+        }
+        val title = action.ifBlank { row.resultLabel.orEmpty() }.ifBlank { clipSaid(row.said) }
+        TimelineStep(
+            step = step,
+            title = title,
+            resultLabel = row.resultLabel,
+            failed = row.activityFailed || row.resultLabel?.startsWith("Error") == true,
+            timingLabel = timingText,
+            said = row.said,
+            activities = row.activities.map(::formatActivity),
+        )
+    }
+}
+
+private fun formatActivity(a: ActivityRow): String {
+    val action = if (a.count > 1) "Viewed ${a.count} times" else a.label
+    val effect = effectLabel(a.effect)
+    return listOfNotNull(
+        action,
+        a.target?.takeIf(String::isNotBlank),
+        effect.takeIf(String::isNotBlank),
+    ).joinToString(" · ")
+}
+
+/** Copy of Mika `ChatCopy.effectLabel` (English). */
+private fun effectLabel(effect: String?): String = when (effect) {
+    "changed", "done", "place_changed" -> "Worked"
+    "small_change" -> "Changed a little"
+    "unchanged", "no_effect" -> "No change"
+    "completed" -> "Done"
+    null, "" -> ""
+    else -> declinedLabel(effect) ?: "Failed"
+}
+
+/** Copy of Mika `ChatCopy.declinedLabel` (English); Shiina replaces Mika's name with its own. */
+private fun declinedLabel(code: String?): String? = when (code) {
+    "quote_not_from_user", "content_not_from_user" -> "Not written: not your own words"
+    "inference_not_requested" -> "Not written: this message did not ask Shiina to remember"
+    "sensitive" -> "Not written: sensitive information"
+    "edit_not_requested" -> "Not changed: you did not ask for it"
+    else -> null
+}
+
+private const val SAID_MAX = 80
+
+private fun clipSaid(s: String) = if (s.length <= SAID_MAX) s else s.takeWhole(SAID_MAX) + "…"
+
+private val DETAIL_KEYS = listOf("text", "package", "query", "key", "direction", "ref", "answer", "reason")
+
+private fun detailOf(argsJson: String): String? {
+    val o = parseObject(argsJson) ?: return null
+    return DETAIL_KEYS.firstNotNullOfOrNull { k ->
+        (o[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+    }?.let(::clipSaid)
+}
+
+private fun parseObject(s: String): JsonObject? = try {
+    Json.parseToJsonElement(s) as? JsonObject
+} catch (e: Exception) {
+    null
+}
+
+// Results may be truncated into invalid JSON: recognised only by the top-level key spelling.
+private val NOT_OK = Regex(""""ok"\s*:\s*false""")
+private val NOT_COUNTED = Regex(""""counts_as_failure"\s*:\s*false""")
+private val ERROR = Regex(""""error"\s*:\s*"([a-z_]+)"""")
+
+/** Copy of Mika's `resultLabel` (English). */
+private fun resultText(json: String, changed: Boolean?): String = when {
+    NOT_OK.containsMatchIn(json) -> {
+        val code = ERROR.find(json)?.groupValues?.get(1)
+        // Declined-by-rule results that say they do not count as failure are not errors.
+        declinedLabel(code)?.takeIf { NOT_COUNTED.containsMatchIn(json) }
+            ?: ERROR_LABELS[code]?.let { "Error: $it" }
+            ?: "Error"
+    }
+    changed == true -> "Worked"
+    changed == false -> "No change"
+    else -> "Done"
+}
+
+private val ERROR_LABELS = mapOf(
+    "ref_expired" to "Screen changed; needs a fresh look",
+    "no_app_open" to "No app open yet",
+    "invalid_arguments" to "Invalid arguments",
+    "operation_failed" to "Action failed",
+    "unknown_tool" to "No such tool",
+    "protected_content" to "Screen is protected and can’t be seen",
+    "confirmation_required" to "Needs your OK first",
+    "confirmation_mismatch" to "Doesn’t match what you approved",
+    "confirmation_declined" to "You didn’t approve",
+    "action_not_applied" to "Text didn’t go in",
+    "verification_failed" to "Check failed",
+    "parallel_tool_call_skipped" to "Only one action at a time",
+    "screenshot_unavailable" to "Couldn’t take a screenshot",
+    "display_capture_unavailable" to "Couldn’t take a screenshot",
+    "vision_unavailable" to "Couldn’t read the image",
+    "payment_requires_takeover" to "Payment is up to you",
+    "finish_missing_evidence" to "Result has no evidence",
+    "double_click_unsupported" to "Double-tap not supported",
+    "app_blocked" to "App is disabled",
+    "app_access_unverified" to "Couldn’t identify the app",
+    "app_access_protected" to "Protected app can’t be automated",
+)

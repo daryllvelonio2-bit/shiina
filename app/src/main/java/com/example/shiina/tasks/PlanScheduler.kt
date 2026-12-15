@@ -1,0 +1,303 @@
+package com.example.shiina.tasks
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * Due-plan ledger (P185/P186): `filesDir/tasks/due.json`.
+ *
+ * Receivers append due plan ids here and return — they never execute a plan.
+ * The host drains this file on app start / ChatLoopRunner wiring and decides
+ * what "run" means (condition check, goal dispatch, catch-up-once, …).
+ */
+object DueLedger {
+    const val DIR = "tasks"
+    const val FILE = "due.json"
+
+    private val lock = Any()
+
+    fun file(context: Context): File = File(File(context.applicationContext.filesDir, DIR), FILE)
+
+    data class DueEntry(val planId: String, val dueAtMs: Long, val recordedAtMs: Long, val source: String)
+
+    @Synchronized
+    fun load(context: Context): List<DueEntry> = synchronized(lock) { loadLocked(file(context)) }
+
+    /** Append [planId] as due at [dueAtMs]. De-duplicates on (planId, dueAtMs). Never executes. */
+    @Synchronized
+    fun record(context: Context, planId: String, dueAtMs: Long, source: String, nowMs: Long = System.currentTimeMillis()) {
+        synchronized(lock) {
+            val current = loadLocked(file(context)).toMutableList()
+            if (current.any { it.planId == planId && it.dueAtMs == dueAtMs }) return
+            current += DueEntry(planId, dueAtMs, nowMs, source)
+            persistLocked(file(context), current)
+        }
+    }
+
+    /** Host drains after handling: removes entries with these (planId,dueAtMs) pairs. */
+    @Synchronized
+    fun clear(context: Context, entries: List<DueEntry>) {
+        synchronized(lock) {
+            val keys = entries.map { it.planId to it.dueAtMs }.toSet()
+            val kept = loadLocked(file(context)).filterNot { (it.planId to it.dueAtMs) in keys }
+            persistLocked(file(context), kept)
+        }
+    }
+
+    @Synchronized
+    fun clearAll(context: Context) = synchronized(lock) { persistLocked(file(context), emptyList()) }
+
+    private fun loadLocked(target: File): List<DueEntry> = runCatching {
+        if (!target.isFile) return emptyList()
+        val arr = JSONObject(target.readText()).optJSONArray("due") ?: return emptyList()
+        val out = ArrayList<DueEntry>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("planId")
+            if (id.isBlank()) continue
+            out += DueEntry(id, o.optLong("dueAtMs", 0L), o.optLong("recordedAtMs", 0L), o.optString("source"))
+        }
+        out
+    }.getOrDefault(emptyList())
+
+    private fun persistLocked(target: File, entries: List<DueEntry>) {
+        val arr = JSONArray()
+        entries.forEach { e ->
+            arr.put(
+                JSONObject()
+                    .put("planId", e.planId)
+                    .put("dueAtMs", e.dueAtMs)
+                    .put("recordedAtMs", e.recordedAtMs)
+                    .put("source", e.source),
+            )
+        }
+        val text = JSONObject().put("due", arr).toString()
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        tmp.writeText(text)
+        if (!tmp.renameTo(target)) {
+            target.writeText(text)
+            tmp.delete()
+        }
+    }
+}
+
+/** Honest exact-alarm state for the readiness row (P185). */
+data class ExactAlarmState(val exact: Boolean, val supported: Boolean)
+
+/**
+ * Readiness rows for the Plans header (P185): exact alarms, battery
+ * exemption, screen-off/locked. Battery state comes from the settings-side
+ * [com.example.shiina.settings.DeviceAccess] (read-only here); screen state
+ * is a plain PowerManager/Keyguard read. Every row carries the Settings
+ * intent that fixes it. Nothing here fakes readiness.
+ */
+data class PlanReadinessRow(
+    val id: String,
+    val label: String,
+    val good: Boolean,
+    val detail: String,
+    val intent: Intent? = null,
+)
+
+object PlanReadiness {
+    fun canScheduleExactly(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) true
+        else context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() ?: false
+
+    fun exactAlarmState(context: Context): ExactAlarmState = ExactAlarmState(
+        exact = canScheduleExactly(context),
+        supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+    )
+
+    /** 系统的「闹钟和提醒」授权页 (API 31+); below that there is nothing to grant. */
+    fun exactAlarmSettingsIntent(context: Context): Intent? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))
+        } else null
+
+    fun rows(context: Context): List<PlanReadinessRow> {
+        val exact = canScheduleExactly(context)
+        val batteryOk = com.example.shiina.settings.DeviceAccess.ignoringBatteryOptimizations(context)
+        val interactive = runCatching {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            pm?.isInteractive ?: true
+        }.getOrDefault(true)
+        val keyguardLocked = runCatching {
+            val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+            km?.isKeyguardLocked ?: false
+        }.getOrDefault(false)
+        return listOf(
+            PlanReadinessRow(
+                id = "exact_alarms",
+                label = "Exact alarms",
+                good = exact,
+                detail = if (exact) "Plans can run on time" else "Alarms may be late — allow exact alarms for Shiina",
+                intent = exactAlarmSettingsIntent(context),
+            ),
+            PlanReadinessRow(
+                id = "battery",
+                label = "Unrestricted battery",
+                good = batteryOk,
+                detail = if (batteryOk) "Background runs are not throttled" else "Screen-off runs may be delayed",
+                intent = com.example.shiina.settings.DeviceAccess.batteryOptimizationSettingsIntent(context),
+            ),
+            PlanReadinessRow(
+                id = "screen",
+                label = "Screen off / locked",
+                good = true,
+                detail = when {
+                    !interactive -> "Screen is off — plans are recorded as due and run on catch-up"
+                    keyguardLocked -> "Device is locked — plans are recorded as due"
+                    else -> "Screen on and unlocked"
+                },
+                intent = null,
+            ),
+            PlanReadinessRow(
+                id = "notifications",
+                label = "Notifications",
+                good = com.example.shiina.settings.DeviceAccess.notificationsGranted(context),
+                detail = if (com.example.shiina.settings.DeviceAccess.notificationsGranted(context)) {
+                    "Finished/failed runs can notify you"
+                } else "Run results will not appear as notifications",
+                intent = com.example.shiina.settings.DeviceAccess.notificationsSettingsIntent(context),
+            ),
+        )
+    }
+}
+
+/**
+ * Alarm scheduling (P185): a single next-due alarm (earliest enabled plan),
+ * exact only when [AlarmManager.canScheduleExactAlarms] allows it, inexact
+ * (`setAndAllowWhileIdle`) otherwise. State is reported honestly via
+ * [PlanReadiness] — scheduling never claims exactness it does not have.
+ *
+ * Host must add to AndroidManifest.xml (see file footer) and call
+ * [rearm] after any plan create/edit/pause/delete and on app start.
+ */
+object PlanScheduler {
+    const val ACTION_ALARM = "com.example.shiina.tasks.PLAN_ALARM"
+    const val ACTION_BOOT = "com.example.shiina.tasks.PLAN_BOOT"
+    private const val REQUEST_CODE = 87188
+
+    /** Arm (or cancel, when nothing is enabled) the single earliest-due alarm. Returns the armed time or null. */
+    fun rearm(context: Context, nowMs: Long = System.currentTimeMillis()): Long? {
+        val plans = PlanStore.loadPlans(context.applicationContext)
+        val nextAt = plans.filter { it.isEnabled }
+            .minOfOrNull { it.definition.executionAtOrAfter(maxOf(it.nextRunMs, nowMs)) }
+        val intent = alarmIntent(context)
+        val pending = PendingIntent.getBroadcast(
+            context.applicationContext, REQUEST_CODE, intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val alarms = context.applicationContext.getSystemService(AlarmManager::class.java) ?: return null
+        runCatching { alarms.cancel(pending) }
+        if (nextAt == null) return null
+        val exact = PlanReadiness.canScheduleExactly(context)
+        val armed = runCatching {
+            if (exact) {
+                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAt, pending)
+            } else {
+                alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAt, pending)
+            }
+            nextAt
+        }.getOrNull()
+        return armed
+    }
+
+    fun cancel(context: Context) {
+        val pending = PendingIntent.getBroadcast(
+            context.applicationContext, REQUEST_CODE, alarmIntent(context),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        runCatching {
+            context.applicationContext.getSystemService(AlarmManager::class.java)?.cancel(pending)
+        }
+    }
+
+    private fun alarmIntent(context: Context): Intent =
+        Intent(context.applicationContext, PlanAlarmReceiver::class.java)
+            .setAction(ACTION_ALARM)
+            .setComponent(ComponentName(context.applicationContext, PlanAlarmReceiver::class.java))
+
+    /** Record every enabled plan due at/before [nowMs] into the due ledger. Returns the ids recorded. */
+    fun recordDue(context: Context, nowMs: Long = System.currentTimeMillis(), source: String = "alarm"): List<String> {
+        val app = context.applicationContext
+        val due = PlanStore.loadPlans(app).filter { it.isEnabled && it.nextRunMs <= nowMs }
+        due.forEach { DueLedger.record(app, it.id, it.nextRunMs, source, nowMs) }
+        return due.map { it.id }
+    }
+}
+
+/**
+ * Alarm receiver: records due plan ids into `tasks/due.json` and re-arms the
+ * next alarm, then returns. It NEVER executes a plan — execution is the
+ * host's ChatLoopRunner contract (P187), wired separately.
+ *
+ * Manifest (host adds):
+ * ```xml
+ * <receiver android:name=".tasks.PlanAlarmReceiver" android:exported="false">
+ *   <intent-filter><action android:name="com.example.shiina.tasks.PLAN_ALARM"/></intent-filter>
+ * </receiver>
+ * ```
+ * + `<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>`
+ * + `<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>`
+ */
+class PlanAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+        val ctx = context?.applicationContext ?: return
+        if (intent?.action != null && intent.action != PlanScheduler.ACTION_ALARM) return
+        runCatching {
+            PlanScheduler.recordDue(ctx, source = "alarm")
+            PlanScheduler.rearm(ctx)
+        }
+    }
+}
+
+/**
+ * Boot/timezone/package receiver: re-arms alarms and records any plan that
+ * came due while the device was off (catch-up input for the host, P186).
+ * Still never executes.
+ *
+ * Manifest (host adds):
+ * ```xml
+ * <receiver android:name=".tasks.PlanBootReceiver" android:exported="true">
+ *   <intent-filter>
+ *     <action android:name="android.intent.action.BOOT_COMPLETED"/>
+ *     <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+ *     <action android:name="android.intent.action.TIME_SET"/>
+ *     <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+ *   </intent-filter>
+ * </receiver>
+ * ```
+ */
+class PlanBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+        val ctx = context?.applicationContext ?: return
+        val action = intent?.action.orEmpty()
+        if (action.isNotEmpty() && action !in BOOT_ACTIONS) return
+        runCatching {
+            PlanScheduler.recordDue(ctx, source = "boot")
+            PlanScheduler.rearm(ctx)
+        }
+    }
+
+    companion object {
+        val BOOT_ACTIONS = setOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+        )
+    }
+}

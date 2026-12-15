@@ -956,4 +956,29 @@ class AgentLoopTest {
         assertTrue(m.requests.all { omitted(it) == 0 })
         m.requests.zipWithNext().forEach { (a, b) -> assertEquals(a, b.subList(0, a.size)) }
     }
+
+    @Test fun capabilitylessTextChatExecutesMemorySaveAndFinishes() = runTest {
+        val spec = RunSpec(
+            id = RunId("shiina-text"),
+            goal = "Remember my favorite colour is blue",
+            threadId = "shiina-chat",
+            capabilities = emptySet(),
+        )
+        val memory = com.example.shiina.core.learn.memory.memStore()
+        val utterances = com.example.shiina.core.learn.memory.UserUtterances()
+        val dispatcher = toolDispatcher(
+            FakeScreen(),
+            runSpec = spec,
+            memory = memory,
+            utterances = utterances,
+            conversationId = "shiina-chat",
+        )
+        val m = FakeModel(
+            tools(call("memory_save", """{"kind":"preference","content":"My favorite colour is blue","quote":"Remember my favorite colour is blue"}""")),
+            finish("Saved your favorite colour."),
+        )
+        val end = AgentLoop(m, dispatcher, "BASE", memory = memory).run(spec, RunInbox())
+        com.example.shiina.core.testing.assertAnswered("Saved your favorite colour.", end)
+        assertTrue("request_confirmation should not be offered without surfaces", "request_confirmation" !in m.offeredTools.first())
+    }
 }

@@ -1,0 +1,502 @@
+package com.example.shiina.settings
+
+import android.content.Context
+import com.example.shiina.core.secure.SecretEnvelope
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+
+// Defaults live next to the snapshot so both the data class defaults and the
+// defensive deserializer use the exact same values.
+private const val DEFAULT_WEB_SEARCH = "Off"
+private const val DEFAULT_LANGUAGE = "English"
+private const val DEFAULT_PERSONA_NAME = "Default"
+private const val DEFAULT_VISION_CHOICE = "Use main model"
+private const val DEFAULT_PACE = "Standard"
+
+private val WEB_SEARCH_VALUES = setOf("Off", "Built-in", "Provider")
+private val PACE_VALUES = setOf("Standard", "Careful", "Slow")
+
+/** Display labels older snapshots stored in `language` → BCP-47 tag, for [SettingsPrefs.getLanguageTag]. */
+private val LANGUAGE_TAG_BY_LABEL = mapOf(
+    "english" to "en", "filipino" to "fil", "tagalog" to "tl", "spanish" to "es",
+    "chinese" to "zh", "japanese" to "ja", "korean" to "ko", "arabic" to "ar",
+    "hindi" to "hi", "indonesian" to "id", "malay" to "ms", "thai" to "th",
+    "vietnamese" to "vi", "french" to "fr", "german" to "de", "portuguese" to "pt", "russian" to "ru",
+)
+
+/**
+ * One messaging channel the app knows about, with the state that was really stored
+ * for it. Shiina has no channel gateway yet, so [connected] stays false and
+ * [account] null until a real gateway writes a connection.
+ */
+data class ChannelConnection(
+    val id: String,
+    val label: String,
+    val connected: Boolean = false,
+    val account: String? = null,
+)
+
+/**
+ * The channels Shiina can bind, from the channel list this repo already plans for
+ * (`docs/mika-parity-todo.md`, P195–P198: Telegram, Discord, Slack, WeChat). None of
+ * them is implemented in this build, so every channel's default state is disconnected.
+ */
+val SHIINA_CHANNELS: List<ChannelConnection> = listOf(
+    ChannelConnection("telegram", "Telegram"),
+    ChannelConnection("discord", "Discord"),
+    ChannelConnection("slack", "Slack"),
+    ChannelConnection("wechat", "WeChat"),
+)
+
+/** Display name for a known channel id; an unknown id is its own label. Pure. */
+fun knownChannelLabel(id: String): String = SHIINA_CHANNELS.firstOrNull { it.id == id }?.label ?: id
+
+/**
+ * Merges stored connections onto the known channels: the catalogue decides which
+ * channels exist and how they are named, a stored row only supplies the state.
+ * A channel nobody stored, and an id nobody knows, both end up disconnected. Pure.
+ */
+fun withStoredChannels(
+    stored: List<ChannelConnection>,
+    known: List<ChannelConnection> = SHIINA_CHANNELS,
+): List<ChannelConnection> {
+    val byId = stored.associateBy { it.id }
+    return known.filter { it.id.isNotBlank() }.map { channel ->
+        val saved = byId[channel.id] ?: return@map channel.copy(connected = false, account = null)
+        channel.copy(connected = saved.connected, account = saved.account?.takeIf { it.isNotBlank() })
+    }
+}
+
+/**
+ * Compact value for the Settings home row, derived from the stored state only:
+ * "Not available yet" when the app knows of no channel at all, "Not connected" when
+ * every known channel is stored as disconnected, the account label when exactly one
+ * channel is connected, otherwise "N connected". Pure.
+ */
+fun channelsSummary(channels: List<ChannelConnection>): String {
+    if (channels.isEmpty()) return "Not available yet"
+    val connected = channels.filter { it.connected }
+    val account = connected.singleOrNull()?.account?.takeIf { it.isNotBlank() }
+    return when {
+        connected.isEmpty() -> "Not connected"
+        connected.size == 1 -> account ?: "Connected"
+        else -> "${connected.size} connected"
+    }
+}
+
+/**
+ * One persisted snapshot of the user-tunable Settings values that were until
+ * now hard-coded in the screens. All fields are plain JVM types so the
+ * serialization/deserialization and the helpers at the bottom can be covered
+ * by local unit tests without Android.
+ */
+data class SettingsSnapshot(
+    val webSearch: String = DEFAULT_WEB_SEARCH,
+    val floatingCapsule: Boolean = false,
+    val connectComputer: Boolean = false,
+    val readNotifications: Boolean = false,
+    val language: String = DEFAULT_LANGUAGE,
+    val personaName: String = DEFAULT_PERSONA_NAME,
+    val personaText: String = "",
+    val visionChoice: String = DEFAULT_VISION_CHOICE,
+    val imageModel: String? = null,
+    val videoModel: String? = null,
+    val operatingPace: String = DEFAULT_PACE,
+    val networkProxy: String? = null,
+    val developerOptions: Boolean = false,
+    val skipSplashAds: Boolean = false,
+    /** Settings › Language & appearance › Animations. */
+    val animations: Boolean = true,
+    /** Per-channel messaging state; empty = no gateway ever stored a connection. */
+    val channels: List<ChannelConnection> = emptyList(),
+    /** BCP-47 tag behind [language] (A28); blank = follow the device locale. */
+    val languageTag: String = "",
+    /** Package of the picked text-to-speech engine (A39); null = system default engine. */
+    val ttsEngine: String? = null,
+    /** Developer options › Diagnostics log (A40): when on, events append to the on-device log file. */
+    val diagnosticsLog: Boolean = false,
+    val tokenCalls: Int = 0,
+    val tokenTotal: Int = 0,
+)
+
+/**
+ * Persisted Settings in SharedPreferences, same pattern as ProviderStore /
+ * ThemeStore: a small JSON document under one key, written with apply().
+ * Every screen reads through [load] and updates one field through a set*
+ * convenience function (load -> modify -> save), so a restart restores what
+ * the user chose.
+ *
+ * Secret fields (P236 remainder): [SettingsSnapshot.personaText],
+ * [SettingsSnapshot.networkProxy] (may embed credentials) and each channel
+ * [ChannelConnection.account] are sealed on disk with the AndroidKeyStore key
+ * [DEFAULT_KEY_ALIAS] via [SecretEnvelope] — stored only as
+ * `personaTextSealed` / `networkProxySealed` / `accountSealed` in the
+ * `settings_json` document, never plaintext. First [load] of a pre-P236
+ * document carrying the plaintext fields opens them as-is, rewrites the
+ * document once (commit) without those fields, and later loads only see
+ * sealed values — exactly like [ProviderStore]'s A41 migration. Fails
+ * closed: a seal failure writes nothing (previous document stays), a value
+ * that does not open reads back empty/blank rather than as plaintext.
+ * In-memory [SettingsSnapshot] fields stay plaintext so no public API changes.
+ */
+object SettingsPrefs {
+    private const val PREFS = "shiina_settings_prefs"
+    private const val KEY_SETTINGS = "settings_json"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun cipher(): KeyCipher = KeystoreKeyCipher(DEFAULT_KEY_ALIAS)
+
+    /** True when [raw] still carries any pre-P236 plaintext secret field. */
+    private fun hasLegacySecrets(raw: String?): Boolean = !raw.isNullOrBlank() && runCatching {
+        val o = JSONObject(raw)
+        o.has("personaText") || o.has("networkProxy") ||
+            run {
+                val arr = o.optJSONArray("channels") ?: return@run false
+                (0 until arr.length()).any { i ->
+                    val ch = arr.optJSONObject(i)
+                    ch != null && ch.has("account") && !ch.has("accountSealed")
+                }
+            }
+    }.getOrDefault(false)
+
+    fun load(context: Context): SettingsSnapshot {
+        val raw = prefs(context).getString(KEY_SETTINGS, null)
+        val snapshot = runCatching { fromJson(raw, cipher()) }.getOrDefault(SettingsSnapshot())
+        if (hasLegacySecrets(raw)) migrateToSealed(context, snapshot)
+        return snapshot.also { SettingsMotion.sync(it.animations) }
+    }
+
+    fun save(context: Context, s: SettingsSnapshot) {
+        // Fail closed: sealing is done before prefs are touched; a keystore
+        // failure leaves the previous document in place, never plaintext.
+        runCatching { toJson(s, cipher()) }.getOrNull()?.let { sealed ->
+            prefs(context).edit().putString(KEY_SETTINGS, sealed).apply()
+        }
+        SettingsMotion.sync(s.animations)
+    }
+
+    /** One-time P236 migration: rewrite a legacy-plaintext document sealed, via commit. */
+    private fun migrateToSealed(context: Context, snapshot: SettingsSnapshot) {
+        runCatching { toJson(snapshot, cipher()) }.getOrNull()?.let { sealed ->
+            prefs(context).edit().putString(KEY_SETTINGS, sealed).commit()
+        }
+    }
+
+    // --- Per-field convenience accessors (load + modify + save) -----------------
+
+    private fun update(context: Context, edit: (SettingsSnapshot) -> SettingsSnapshot) {
+        save(context, edit(load(context)))
+    }
+
+    fun getWebSearch(context: Context): String = load(context).webSearch
+    fun setWebSearch(context: Context, value: String) =
+        update(context) { it.copy(webSearch = normalizeWebSearch(value)) }
+
+    fun getFloatingCapsule(context: Context): Boolean = load(context).floatingCapsule
+    fun setFloatingCapsule(context: Context, value: Boolean) =
+        update(context) { it.copy(floatingCapsule = value) }
+
+    fun getConnectComputer(context: Context): Boolean = load(context).connectComputer
+    fun setConnectComputer(context: Context, value: Boolean) =
+        update(context) { it.copy(connectComputer = value) }
+
+    fun getReadNotifications(context: Context): Boolean = load(context).readNotifications
+    fun setReadNotifications(context: Context, value: Boolean) =
+        update(context) { it.copy(readNotifications = value) }
+
+    fun getLanguage(context: Context): String = load(context).language
+    fun setLanguage(context: Context, value: String) =
+        update(context) { it.copy(language = value) }
+
+    /** BCP-47 tag for the picked language (A28); older snapshots have none → falls back to [getLanguage]. */
+    fun getLanguageTag(context: Context): String {
+        val s = load(context)
+        return s.languageTag.takeIf { it.isNotBlank() }
+            ?: LANGUAGE_TAG_BY_LABEL[s.language.trim().lowercase()] ?: "en"
+    }
+
+    fun setLanguageTag(context: Context, value: String) =
+        update(context) { it.copy(languageTag = value.trim()) }
+
+    /** Picked text-to-speech engine package (A39); null = system default. */
+    fun getSpeechLanguage(context: Context): String =
+        prefs(context).getString("speech_language", "").orEmpty()
+    fun setSpeechLanguage(context: Context, value: String) {
+        prefs(context).edit().putString("speech_language", value).apply()
+    }
+
+    fun getTtsEngine(context: Context): String? = load(context).ttsEngine?.takeIf { it.isNotBlank() }
+    fun setTtsEngine(context: Context, value: String?) =
+        update(context) { it.copy(ttsEngine = value?.takeIf { v -> v.isNotBlank() }) }
+
+    /** Developer-options diagnostics log switch (A40): gates the append-only log file the page shows. */
+    fun getDiagnosticsLog(context: Context): Boolean = load(context).diagnosticsLog
+    fun setDiagnosticsLog(context: Context, value: Boolean) =
+        update(context) { it.copy(diagnosticsLog = value) }
+
+    fun getPersonaName(context: Context): String = load(context).personaName
+    fun setPersonaName(context: Context, value: String) =
+        update(context) { it.copy(personaName = value) }
+
+    fun getPersonaText(context: Context): String = load(context).personaText
+    fun setPersonaText(context: Context, value: String) =
+        update(context) { it.copy(personaText = value) }
+
+    fun getVisionChoice(context: Context): String = load(context).visionChoice
+    fun setVisionChoice(context: Context, value: String) =
+        update(context) { it.copy(visionChoice = value) }
+
+    fun getImageModel(context: Context): String? = load(context).imageModel
+    fun setImageModel(context: Context, value: String?) =
+        update(context) { it.copy(imageModel = value?.takeIf { v -> v.isNotBlank() }) }
+
+    fun getVideoModel(context: Context): String? = load(context).videoModel
+    fun setVideoModel(context: Context, value: String?) =
+        update(context) { it.copy(videoModel = value?.takeIf { v -> v.isNotBlank() }) }
+
+    fun getOperatingPace(context: Context): String = load(context).operatingPace
+    fun setOperatingPace(context: Context, value: String) =
+        update(context) { it.copy(operatingPace = normalizePace(value)) }
+
+    fun getNetworkProxy(context: Context): String? = load(context).networkProxy
+    fun setNetworkProxy(context: Context, value: String?) =
+        update(context) { it.copy(networkProxy = value?.takeIf { v -> v.isNotBlank() }) }
+
+    fun getDeveloperOptions(context: Context): Boolean = load(context).developerOptions
+    fun setDeveloperOptions(context: Context, value: Boolean) =
+        update(context) { it.copy(developerOptions = value) }
+
+    fun getSkipSplashAds(context: Context): Boolean = load(context).skipSplashAds
+    fun setSkipSplashAds(context: Context, value: Boolean) =
+        update(context) { it.copy(skipSplashAds = value) }
+
+    fun getAnimations(context: Context): Boolean = load(context).animations
+    fun setAnimations(context: Context, value: Boolean) =
+        update(context) { it.copy(animations = value) }
+
+    /** Every known channel with the stored state merged in; disconnected when nothing is stored. */
+    fun channels(context: Context): List<ChannelConnection> = withStoredChannels(load(context).channels)
+
+    /**
+     * The single write path for a channel connection: a real gateway calls this with
+     * the account it just bound. Shiina has no channel gateway yet, so nothing calls
+     * it and every channel is genuinely disconnected.
+     */
+    fun setChannelConnection(context: Context, id: String, connected: Boolean, account: String? = null) =
+        update(context) { s ->
+            val entry = ChannelConnection(id.trim(), knownChannelLabel(id.trim()), connected, account?.takeIf { it.isNotBlank() })
+            s.copy(channels = s.channels.filterNot { it.id == entry.id } + entry)
+        }
+
+    fun getTokenCalls(context: Context): Int = load(context).tokenCalls
+    fun setTokenCalls(context: Context, value: Int) =
+        update(context) { it.copy(tokenCalls = maxOf(0, value)) }
+
+    fun getTokenTotal(context: Context): Int = load(context).tokenTotal
+    fun setTokenTotal(context: Context, value: Int) =
+        update(context) { it.copy(tokenTotal = maxOf(0, value)) }
+
+    /** Adds to the local usage tally in one read-modify-write. */
+    fun addUsage(context: Context, calls: Int, tokens: Int) = update(context) {
+        it.copy(
+            tokenCalls = it.tokenCalls + maxOf(0, calls),
+            tokenTotal = it.tokenTotal + maxOf(0, tokens),
+        )
+    }
+}
+
+/**
+ * Serialization behind [SettingsPrefs.save]: one JSON document holding every
+ * field. Nullable strings are simply left out; a missing key reads back as
+ * null. Pure (no Context) so it can be round-tripped in a JVM test.
+ *
+ * [toJson] with a [cipher] seals the secret fields (persona text, proxy URL,
+ * channel accounts) as `*Sealed` values and never writes their plaintext
+ * names — [SettingsPrefs.save]/migration use this overload. The no-cipher
+ * [toJson] keeps the legacy plaintext document shape for the backup/export
+ * engines (`BackupEngine`/`BackupZipEngine`), which carry the snapshot inside
+ * a user-chosen backup file: hosts must not use it for on-device prefs.
+ */
+fun toJson(s: SettingsSnapshot): String = toJson(s, null)
+
+/** Sealed serialization used for on-device prefs; [cipher] null = legacy plaintext shape (export only). */
+fun toJson(s: SettingsSnapshot, cipher: KeyCipher?): String {
+    val o = JSONObject()
+    o.put("webSearch", s.webSearch)
+    o.put("floatingCapsule", s.floatingCapsule)
+    o.put("connectComputer", s.connectComputer)
+    o.put("readNotifications", s.readNotifications)
+    o.put("language", s.language)
+    o.put("personaName", s.personaName)
+    if (cipher == null) {
+        o.put("personaText", s.personaText)
+    } else if (s.personaText.isNotBlank()) {
+        o.put("personaTextSealed", SecretEnvelope.sealText(cipher, s.personaText))
+    }
+    o.put("visionChoice", s.visionChoice)
+    s.imageModel?.let { o.put("imageModel", it) }
+    s.videoModel?.let { o.put("videoModel", it) }
+    o.put("operatingPace", s.operatingPace)
+    if (cipher == null) {
+        s.networkProxy?.let { o.put("networkProxy", it) }
+    } else if (!s.networkProxy.isNullOrBlank()) {
+        o.put("networkProxySealed", SecretEnvelope.sealText(cipher, s.networkProxy))
+    }
+    o.put("developerOptions", s.developerOptions)
+    o.put("skipSplashAds", s.skipSplashAds)
+    o.put("animations", s.animations)
+    o.put("channels", channelsJson(s.channels, cipher))
+    // A28/A39/A40: blank/null simply absent, like the nullable fields above.
+    if (s.languageTag.isNotBlank()) o.put("languageTag", s.languageTag)
+    s.ttsEngine?.let { o.put("ttsEngine", it) }
+    o.put("diagnosticsLog", s.diagnosticsLog)
+    o.put("tokenCalls", s.tokenCalls)
+    o.put("tokenTotal", s.tokenTotal)
+    return o.toString()
+}
+
+/**
+ * Channels as the JSON array [fromJson] reads back. Pure. With [cipher],
+ * accounts are written only as `accountSealed` (blank when absent); without,
+ * the legacy plaintext `account` (export shape only).
+ */
+fun channelsJson(channels: List<ChannelConnection>, cipher: KeyCipher? = null): JSONArray {
+    val arr = JSONArray()
+    channels.forEach { ch ->
+        val o = JSONObject()
+            .put("id", ch.id)
+            .put("label", ch.label)
+            .put("connected", ch.connected)
+        if (cipher == null) {
+            o.put("account", ch.account ?: "")
+        } else {
+            o.put("accountSealed", ch.account?.takeIf { it.isNotBlank() }?.let { SecretEnvelope.sealText(cipher, it) } ?: "")
+        }
+        arr.put(o)
+    }
+    return arr
+}
+
+/**
+ * Parses the channel array defensively: bad entries are skipped, never thrown on. Pure.
+ * With [cipher], `accountSealed` opens to the account; a legacy plaintext
+ * `account` is read as-is only for the one-time migration (see [SettingsPrefs]).
+ * Without [cipher] (export/JVM round-trip) plaintext `account` is read as before.
+ */
+fun channelsFromJson(raw: Any?, cipher: KeyCipher? = null): List<ChannelConnection> {
+    val arr = raw as? JSONArray ?: return emptyList()
+    return buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id").trim()
+            if (id.isEmpty()) continue
+            val accountRaw = when {
+                cipher != null && o.has("accountSealed") ->
+                    runCatching { SecretEnvelope.openText(cipher, o.optString("accountSealed")) }.getOrNull()
+                cipher != null -> o.optString("account").takeIf { it.isNotBlank() } // legacy, pre-P236
+                else -> o.optString("account").takeIf { it.isNotBlank() }
+            }
+            add(
+                ChannelConnection(
+                    id = id,
+                    label = o.optString("label").trim().ifEmpty { id },
+                    connected = o.optBoolean("connected", false),
+                    account = accountRaw?.takeIf { it.isNotBlank() },
+                )
+            )
+        }
+    }.distinctBy { it.id }
+}
+
+/**
+ * Deserialization behind [SettingsPrefs.load]: defensive on purpose — bad,
+ * missing or malformed values fall back to the defaults and never throw.
+ * With [cipher] (on-device load), `*Sealed` fields open via [SecretEnvelope]
+ * and plaintext legacy fields are the read-once migration source; a sealed
+ * value that does not open reads empty, never as plaintext. Without [cipher]
+ * the legacy plaintext shape is read (backup/export + JVM tests).
+ */
+fun fromJson(raw: String?): SettingsSnapshot = fromJson(raw, null)
+
+fun fromJson(raw: String?, cipher: KeyCipher?): SettingsSnapshot {
+    if (raw.isNullOrBlank()) return SettingsSnapshot()
+    return runCatching {
+        val o = JSONObject(raw)
+        fun str(key: String, default: String): String =
+            o.optString(key).takeIf { it.isNotBlank() } ?: default
+        fun nullableStr(key: String): String? =
+            o.optString(key).takeIf { it.isNotBlank() }
+        fun sealedOrLegacy(sealedKey: String, legacyKey: String): String? = when {
+            cipher == null -> nullableStr(legacyKey)
+            o.has(sealedKey) -> runCatching { SecretEnvelope.openText(cipher, o.optString(sealedKey)) }.getOrNull()?.takeIf { it.isNotBlank() }
+            else -> nullableStr(legacyKey) // legacy plaintext, read once for migration
+        }
+        SettingsSnapshot(
+            webSearch = normalizeWebSearch(str("webSearch", DEFAULT_WEB_SEARCH)),
+            floatingCapsule = o.optBoolean("floatingCapsule", false),
+            connectComputer = o.optBoolean("connectComputer", false),
+            readNotifications = o.optBoolean("readNotifications", false),
+            language = str("language", DEFAULT_LANGUAGE),
+            personaName = str("personaName", DEFAULT_PERSONA_NAME),
+            personaText = sealedOrLegacy("personaTextSealed", "personaText") ?: "",
+            visionChoice = str("visionChoice", DEFAULT_VISION_CHOICE),
+            imageModel = nullableStr("imageModel"),
+            videoModel = nullableStr("videoModel"),
+            operatingPace = normalizePace(str("operatingPace", DEFAULT_PACE)),
+            networkProxy = sealedOrLegacy("networkProxySealed", "networkProxy"),
+            developerOptions = o.optBoolean("developerOptions", false),
+            skipSplashAds = o.optBoolean("skipSplashAds", false),
+            animations = o.optBoolean("animations", true),
+            channels = channelsFromJson(o.opt("channels"), cipher),
+            languageTag = o.optString("languageTag").trim(),
+            ttsEngine = nullableStr("ttsEngine"),
+            diagnosticsLog = o.optBoolean("diagnosticsLog", false),
+            tokenCalls = maxOf(0, o.optInt("tokenCalls", 0)),
+            tokenTotal = maxOf(0, o.optInt("tokenTotal", 0)),
+        )
+    }.getOrDefault(SettingsSnapshot())
+}
+
+/** Allowed web-search values, case-insensitive; anything else becomes "Off". */
+fun normalizeWebSearch(v: String): String {
+    val trimmed = v.trim()
+    return WEB_SEARCH_VALUES.firstOrNull { it.equals(trimmed, ignoreCase = true) } ?: DEFAULT_WEB_SEARCH
+}
+
+/** Allowed operating-pace values, case-insensitive; anything else becomes "Standard". */
+fun normalizePace(v: String): String {
+    val trimmed = v.trim()
+    return PACE_VALUES.firstOrNull { it.equals(trimmed, ignoreCase = true) } ?: DEFAULT_PACE
+}
+
+/** Human label for the local usage tally, e.g. "3 calls · 1,204 tokens". */
+fun usageLabel(calls: Int, tokens: Int): String {
+    val formattedCalls = String.format(Locale.US, "%,d", calls)
+    val formattedTokens = String.format(Locale.US, "%,d", tokens)
+    return "$formattedCalls calls · $formattedTokens tokens"
+}
+
+/**
+ * The Animations switch (Settings › Language & appearance) as the rest of the app
+ * sees it: [SettingsPrefs.load] and [SettingsPrefs.save] keep this mirror current, so
+ * an animation spec can ask for its duration anywhere without carrying a Context.
+ * `millis(base)` returns 0 while the switch is off, which makes AnimatedVisibility /
+ * AnimatedContent render instantly instead of moving.
+ *
+ * Not yet reading this: the nav transitions (the AnimatedContent in ShiinaApp.kt) and
+ * the switch knob (ui/components/Controls.kt) — both are outside this change.
+ */
+object SettingsMotion {
+    @Volatile var enabled: Boolean = true
+        private set
+
+    internal fun sync(enabled: Boolean) {
+        this.enabled = enabled
+    }
+
+    /** [base] milliseconds while Animations is on, 0 ms (instant) while it is off. */
+    fun millis(base: Int): Int = if (enabled) base.coerceAtLeast(0) else 0
+}

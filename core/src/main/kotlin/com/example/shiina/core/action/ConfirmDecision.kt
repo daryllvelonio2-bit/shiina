@@ -7,7 +7,7 @@ import com.example.shiina.core.safety.gate.Irreversible
 import com.example.shiina.core.safety.gate.IrreversibleDetector
 import com.example.shiina.core.safety.gate.Permit
 import com.example.shiina.core.screen.uistate.ScreenSnapshot
-import com.example.shiina.core.screen.uistate.interfaces
+import com.example.shiina.core.screen.uistate.interfacesOrNull
 import com.example.shiina.core.tool.ToolDispatcher
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -65,17 +65,17 @@ class ConfirmDecision(
         if (autonomous || approvals.autonomous()) {
             val target = tools.gateTarget(tool)
             if (IrreversibleDetector.needsCheck(target, args)) {
-                val aim = tools.interfaces.actionTarget(tools.declared(tool), args)
-                outwardSite = outward(IrreversibleDetector.classify(target, aim.args, aim.aimed), aim.aimed)
+                val aim = tools.interfacesOrNull?.actionTarget(tools.declared(tool), args)
+                if (aim != null) outwardSite = outward(IrreversibleDetector.classify(target, aim.args, aim.aimed), aim.aimed)
             }
             return Decision.Clear
         }
         val policy = origin.policy
         val target = tools.gateTarget(tool)
         // 这一步落在哪里由界面一侧给出;点看图找到的 @vN 时参数已换成它登记的坐标和找的文字
-        val aim = tools.interfaces.actionTarget(tools.declared(tool), args)
-        val checked = aim.args
-        if (ownApp(tool, args, aim.aimed)) return Decision.OwnApp
+        val aim = tools.interfacesOrNull?.actionTarget(tools.declared(tool), args)
+        val checked = aim?.args ?: args
+        if (ownApp(tool, args, aim?.aimed)) return Decision.OwnApp
         tools.approvalRisk(tool, checked)?.let { declared ->
             return approve(tool, checked, origin, null, declared, null, null, null) ?: Decision.Clear
         }
@@ -83,7 +83,7 @@ class ConfirmDecision(
         val verb = tools.verb(tool)
         val typing = if (verb == Verb.TypeText) (args["text"] as? JsonPrimitive)?.contentOrNull else null
         // 没有可判的不可逆字样的动作(一般改动、界面间移动)不花钱,不用问
-        if (!IrreversibleDetector.needsCheck(target, args)) return Decision.Clear
+        if (aim == null || !IrreversibleDetector.needsCheck(target, args)) return Decision.Clear
         val snap = aim.aimed
         val fresh = aim.now()
         if (ownApp(tool, args, fresh)) return Decision.OwnApp
@@ -157,7 +157,7 @@ class ConfirmDecision(
         fun mayBeIrreversible(tools: ToolDispatcher, tool: String, args: JsonObject): Boolean {
             val target = tools.gateTarget(tool)
             if (!IrreversibleDetector.needsCheck(target, args)) return false
-            val aim = tools.interfaces.actionTarget(tools.declared(tool), args)
+            val aim = tools.interfacesOrNull?.actionTarget(tools.declared(tool), args) ?: return false
             val checked = aim.args
             val snap = aim.aimed
             return aim.bySight || IrreversibleDetector.classify(target, checked, snap) != null ||

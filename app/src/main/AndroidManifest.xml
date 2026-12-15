@@ -3,9 +3,78 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Settings › Permissions: notification permission (API 33+). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Settings › Permissions: overlay access, so Settings.canDrawOverlays can be granted. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Settings › Permissions: ask to be exempt from battery optimisation. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Phone data port (P123-P127): each is requested at runtime; absence is
+         reported as permission_missing / permission_denied, never faked.
+         READ_SMS/READ_CALL_LOG/READ_CONTACTS/READ_CALENDAR also enable the
+         direct reads; WRITE_CALENDAR enables bulk inserts; SEND_SMS enables
+         sms_send; ACCESS_FINE_LOCATION used only for device_status/location
+         reads (subject to runtime grant). No dangerous permission is granted
+         silently — the setup flow asks. -->
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.WRITE_CALL_LOG" />
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" xmlns:tools="http://schemas.android.com/tools" />
+    <!-- Scheduled plans (P186/P187): exact-alarm arming + boot catch-up.
+         SCHEDULE_EXACT_ALARM is a special-access grant the user gives in
+         Settings; without it PlanScheduler falls back to inexact alarms. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Keep-alive foreground service (P239): typed specialUse service below;
+         the notification is its visible surface. See KeepAliveService. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Self-update install (P230): lets the updater open the system
+         installer for a downloaded APK. The per-app "install unknown apps"
+         grant is still asked in Settings at install time. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Default-dialer InCallService (P161): answering calls the user has
+         made Shiina their phone app needs ANSWER_PHONE_CALLS at runtime;
+         holding the dialer role also needs READ_PHONE_NUMBERS. -->
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
+    <!-- Phone helper (P94-P100): WRITE_SECURE_SETTINGS lets wireless-debugging
+         auto-on + boot restore turn adb_wifi_enabled on (granted via the helper
+         or `adb shell pm grant`, never silently). -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+
+    <!-- Package visibility for pairing helpers: check whether the Developer
+         options page exists, whether Shizuku is installed, and resolve Settings. -->
+    <queries>
+        <intent><action android:name="android.settings.APPLICATION_DEVELOPMENT_SETTINGS" /></intent>
+        <intent><action android:name="android.settings.SETTINGS" /></intent>
+        <intent><action android:name="android.settings.DEVICE_INFO_SETTINGS" /></intent>
+        <package android:name="moe.shizuku.privileged.api" />
+    </queries>
 
     <application
+        android:name=".ShiinaApplication"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -24,7 +93,148 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
         </activity>
+
+        <service
+            android:name=".a11y.AnyAppAccessibilityService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Notification listener (P123): declared so the phone-data port can
+             read active/recent notifications when the user grants access in
+             Settings > Notifications > Device & app notifications. -->
+        <service
+            android:name=".a11y.ShiinaNotificationListener"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Floating capsule overlay (P171): plain started service, not a
+             foreground service; the window is the visible surface and the
+             host restarts it when Shiina returns to the foreground. -->
+        <service
+            android:name=".capsule.CapsuleService"
+            android:exported="false" />
+
+        <!-- Keep-alive foreground service (P239): visible notification keeps
+             the process ranked warm. specialUse type for targetSdk 35. -->
+        <service
+            android:name=".keepalive.KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps Shiina available in the background at the user's request so scheduled tasks and calls can continue." />
+        </service>
+
+        <!-- Default-dialer in-call service (P161): binds only while Shiina
+             holds the default phone app role; otherwise it stays inert. -->
+        <service
+            android:name=".calls.ShiinaInCallService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_INCALL_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.InCallService" />
+            </intent-filter>
+        </service>
+
+        <!-- Scheduled plans (P186/P187): the alarm receiver only records due
+             plans and re-arms; the boot receiver catches up what came due
+             while the device was off. Neither executes a plan itself. -->
+        <receiver
+            android:name=".tasks.PlanAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.shiina.tasks.PLAN_ALARM" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".tasks.PlanBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Restore gate (P220): records that a boot saw a pending zip
+             restore. Record-only; it never applies or clears data. -->
+        <receiver
+            android:name=".backup.BootRestoreReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- FileProvider (P111): shares screenshots/workspace files via
+             content URIs. Authority must match AttachmentPicker + screen port. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- Pairing notification code entry (P95). -->
+        <receiver
+            android:name=".setup.PairingCodeReceiver"
+            android:exported="false" />
+
+        <!-- Phone helper handoff (P94-P100): shell (uid 2000) hands its Binder
+             here; INTERACT_ACROSS_USERS_FULL (shell holds it, ordinary apps
+             do not) gates entry, HelperHub.offer re-checks uid/nonce/APK. -->
+        <provider
+            android:name=".cap.phone.shell.HandoffProvider"
+            android:authorities="${applicationId}.helper"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!-- Boot / update restore (P100): re-open wireless debugging + helper
+             when the user enabled restore-after-reboot and holds the grant. -->
+        <receiver
+            android:name=".setup.BootRestoreReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

@@ -1,7 +1,7 @@
 # Shiina — agent rules
 
 Project: **Shiina**, a Kotlin Android app scaffolded following Mika
-(`wangzan101/Mika`) structure, trimmed to a starter. This repo lives at
+(`wangzan101/Mika`) structure. This repo lives at
 `~/Documents/GitHub/shiina`; Mika's clone for reference is `~/Documents/GitHub/Mika`.
 This file governs all work in this repo until the user replaces it.
 
@@ -100,7 +100,7 @@ A task is **done** only when every applicable check passes. Until then, say
 - 2026-12-15: renamed from `my-mika-app` to Shiina — folder
   `~/Documents/GitHub/shiina`, package `com.example.shiina`, label "Shiina",
   `rootProject.name = "Shiina"`. Rename is uncommitted.
-- Starter verified at rename time: `:core:test`, `:app:testDebugUnitTest`,
+- Rename-time verification: `:core:test`, `:app:testDebugUnitTest`,
   `:app:assembleDebug` BUILD SUCCESSFUL; APK installed and launched on device.
 - Mika UI/UX teardown (swarm) completed 2026-12-15 (main shell, chat,
   settings/setup specs). Recreation proceeded on the user's direct
@@ -114,21 +114,25 @@ A task is **done** only when every applicable check passes. Until then, say
   morphing composer, plus/model sheets, hold-to-talk), plain-list
   Settings/Advanced/Models/RolePicker/Providers/AddProvider form/
   Permissions/Phone control/Appearance/About/Licenses, onboarding
-  Welcome → Model → Phone checklist. Chat replies, provider test/save
-  and phone-control steps are simulated UI states; drawer destinations
-  without screens open placeholder pages.
-- Verification 2026-12-15: build + tests pass (`:core:test` 5,
-  `:app:testDebugUnitTest` 1); `aapt` shows `com.example.shiina` 0.1.0
-  label Shiina. Device partial: Welcome + Model-setup screenshots
+  Welcome → Model → Phone checklist. Provider test/save fetch the real
+  model list (ProviderModelFactory); drawer destinations without a
+  screen say "not built yet" plainly (ShiinaApp.kt PlaceholderRoute).
+- Verification 2026-12-15 (rename-time snapshot, superseded counts): at
+  rename time the build passed (`:core:test` 5,
+  `:app:testDebugUnitTest` 1); `aapt` showed `com.example.shiina` 0.1.0
+  label Shiina. Test counts have grown since — see the test sources
+  under `app/src/test` / `core/src/test` for the current count; do not
+  treat the rename-time numbers as current. Device partial: Welcome + Model-setup screenshots
   verified on 192.168.43.1:5555; chat/task/drawer/settings states **not**
   screenshot-verified (device in active use by owner during the pass).
   Task status: **partial**, not done per §3 until those states are visited.
-- `:core` now also holds `ChatLogic` (greeting by hour, composer
-  placeholders, clock format) with JVM tests; `Greeter` retained.
+- `:core` now also holds `ChatLogic` (greeting by hour, composer hint
+  text, clock format) with JVM tests; `Greeter` retained.
 - Known deviations from §1 (pending approved restructure): feature
   packages are `chat/`, `settings/`, `setup/` at top level rather than
   under `ui/<feature>`; most visible strings are hardcoded in
-  composables rather than `strings.xml` (only `app_name` is resourced).
+  composables rather than `strings.xml` (only `app_name` and the
+  accessibility-service description are resourced).
 
 ## 6. Build environment
 

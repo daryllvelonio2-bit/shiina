@@ -1,0 +1,351 @@
+package com.example.shiina.calls
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.telecom.TelecomManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.example.shiina.ui.components.FooterNote
+import com.example.shiina.ui.components.GroupCard
+import com.example.shiina.ui.components.GroupLabel
+import com.example.shiina.ui.components.ListRow
+import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.ShiinaButton
+import com.example.shiina.ui.components.ShiinaSwitch
+import com.example.shiina.ui.components.ValueTone
+import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaType
+
+/** Call-settings tabs (P162). */
+enum class CallSettingsTab(val label: String) {
+    ANSWER("Answer"), DIAL("Dial"), HISTORY("History"),
+}
+
+/**
+ * Call settings (P162): Answer / Dial / History tabs, a phone-settings gear
+ * row, and a setup checklist recomputed live from Telecom/permission state
+ * ([CallStateHolder.checklist]) — "not default dialer" and
+ * `permission_missing` are shown as-is, never upgraded to a fake ready.
+ *
+ * Navigation to persona/templates/audio-check/history detail screens is the
+ * host's job via [onOpenPersona]/[onOpenTemplates]/[onOpenAudioCheck];
+ * [onOpenHistory] defaults to the in-tab summary instead. [transcriptProvider]
+ * is forwarded to the history tab (host callback, P170) — null = honest
+ * "no transcript source connected".
+ */
+@Composable
+fun CallSettingsRoot(
+    onBack: () -> Unit,
+    onOpenPersona: () -> Unit = {},
+    onOpenTemplates: () -> Unit = {},
+    onOpenAudioCheck: () -> Unit = {},
+    onOpenHistory: (() -> Unit)? = null,
+    transcriptProvider: CallTranscriptProvider? = null,
+) {
+    val context = LocalContext.current
+    val appContext = context.applicationContext
+    var tab by remember { mutableStateOf(CallSettingsTab.ANSWER) }
+
+    PlainPage(
+        title = "Phone calls",
+        onBack = onBack,
+        right = {
+            // Phone settings gear (P162): opens the system phone-app settings
+            // so the user can grant the default-dialer role — no fake toggle.
+            Box(
+                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                    .clickable { openPhoneSettings(appContext) },
+                contentAlignment = androidx.compose.ui.Alignment.Center,
+            ) {
+                Text("⚙", style = ShiinaType.Title, color = LocalShiinaColors.current.ink)
+            }
+        },
+    ) {
+        // Tab strip
+        Row(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+            CallSettingsTab.entries.forEach { t ->
+                val selected = t == tab
+                Box(
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp).height(40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (selected) LocalShiinaColors.current.ink else LocalShiinaColors.current.fill)
+                        .clickable { tab = t },
+                    contentAlignment = androidx.compose.ui.Alignment.Center,
+                ) {
+                    Text(
+                        t.label,
+                        style = ShiinaType.Caption,
+                        color = if (selected) LocalShiinaColors.current.surface else LocalShiinaColors.current.ink2,
+                    )
+                }
+            }
+        }
+
+        when (tab) {
+            CallSettingsTab.ANSWER -> AnswerTab(
+                onOpenPersona = onOpenPersona,
+                onOpenAudioCheck = onOpenAudioCheck,
+            )
+            CallSettingsTab.DIAL -> DialTab(
+                onOpenTemplates = onOpenTemplates,
+                onOpenPersona = onOpenPersona,
+            )
+            CallSettingsTab.HISTORY -> {
+                if (onOpenHistory != null) {
+                    ShiinaButton(text = "Open call history", onClick = onOpenHistory, large = false)
+                    Spacer(Modifier.height(8.dp))
+                    FooterNote("History shows real recorded calls with durations; transcripts appear only when a host source provides them.")
+                } else {
+                    CallHistoryRoot(onBack = { tab = CallSettingsTab.ANSWER }, transcriptProvider = transcriptProvider)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** System phone-account / default-phone-app settings (the gear, P162). */
+fun openPhoneSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }.onFailure {
+        runCatching {
+            context.startActivity(
+                Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME, context.packageName)
+                }
+            )
+        }
+    }
+}
+
+/** Intent that asks the system to make Shiina the default dialer (host may also use TelecomManager directly). */
+fun defaultDialerIntent(context: Context): Intent =
+    Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).apply {
+        putExtra(TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME, context.packageName)
+    }
+
+/** `tel:` dial intent for hosts that delegate dialling to the system dialer. */
+fun telDialIntent(number: String): Intent =
+    Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(number.trim())}"))
+
+@Composable
+private fun AnswerTab(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> Unit) {
+    val context = LocalContext.current
+    val c = LocalShiinaColors.current
+    val appContext = context.applicationContext
+    var tick by remember { mutableStateOf(0) }
+    val checklist = remember(tick) { CallStateHolder.checklist(appContext) }
+    val boundState by CallStateHolder.serviceBound.collectAsState()
+    val liveCall by CallStateHolder.current.collectAsState()
+
+    GroupLabel("Setup checklist")
+    GroupCard(note = checklist.firstBlocker?.let { "Still needed: $it" }
+        ?: "Ready — Shiina is the default phone app with the permissions a call needs.") {
+        ChecklistRow("Default phone app", if (checklist.isDefaultDialer) "Shiina is the default dialer." else "Not default dialer — incoming interception and auto-answer cannot run.", checklist.isDefaultDialer, first = true)
+        ChecklistRow("Answer calls permission", if (checklist.hasAnswerPhoneCalls) "ANSWER_PHONE_CALLS granted." else "permission_missing: ANSWER_PHONE_CALLS", checklist.hasAnswerPhoneCalls)
+        ChecklistRow("Phone state permission", if (checklist.hasReadPhoneState) "READ_PHONE_STATE granted." else "permission_missing: READ_PHONE_STATE", checklist.hasReadPhoneState)
+        ChecklistRow("Call permission", if (checklist.hasCallPhone) "CALL_PHONE granted." else "permission_missing: CALL_PHONE", checklist.hasCallPhone)
+        ChecklistRow("Microphone permission", if (checklist.hasRecordAudio) "RECORD_AUDIO granted." else "permission_missing: RECORD_AUDIO", checklist.hasRecordAudio)
+        ChecklistRow(
+            "In-call service",
+            if (checklist.inCallServiceBound) "Bound — Telecom is delivering call events." else "Not bound. It binds only while Shiina is the default phone app (bound=$boundState).",
+            checklist.inCallServiceBound,
+        )
+        ChecklistRow(
+            "SIMs visible to the phone",
+            checklist.simError ?: if (checklist.simCount >= 0) "${checklist.simCount} active subscription(s) reported."
+            else "Unknown — see the phone-state row above.",
+            checklist.simCount > 0,
+        )
+        ListRow(
+            title = "Re-check now",
+            subtitle = "Recomputes every row from live Telecom and permission state.",
+            showIcon = false,
+            chevron = false,
+            onClick = { tick++ },
+        )
+        if (!checklist.isDefaultDialer) {
+            ListRow(
+                title = "Set Shiina as default phone app",
+                subtitle = "Opens the system default-phone-app chooser.",
+                showIcon = false,
+                chevron = false,
+                onClick = { openPhoneSettings(appContext) },
+            )
+        }
+    }
+
+    if (liveCall != null) {
+        GroupLabel("Current call")
+        GroupCard {
+            Text(
+                "${liveCall!!.number ?: "unknown number"} · ${liveCall!!.direction} · state ${liveCall!!.state}",
+                style = ShiinaType.Body,
+                color = c.ink,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        }
+    }
+
+    GroupLabel("Auto-answer")
+    var enabled by remember { mutableStateOf(AnswerPolicyStore.getEnabled(appContext)) }
+    var who by remember { mutableStateOf(AnswerPolicyStore.getWho(appContext)) }
+    var waitSeconds by remember { mutableStateOf(AnswerPolicyStore.getWaitSeconds(appContext)) }
+    var mineText by remember { mutableStateOf(AnswerPolicyStore.getAlwaysMine(appContext).joinToString("\n")) }
+    var listedText by remember { mutableStateOf(AnswerPolicyStore.getListedRules(appContext).joinToString("\n")) }
+
+    GroupCard {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Auto-answer calls", style = ShiinaType.Body, color = c.ink)
+                Text("Talk to callers with the AI voice instead of ringing.", style = ShiinaType.Caption, color = c.ink3)
+            }
+            ShiinaSwitch(
+                checked = enabled,
+                onCheckedChange = { v -> enabled = v; AnswerPolicyStore.setEnabled(appContext, v) },
+            )
+        }
+        AnswerPolicyStore.AutoAnswerWho.entries.forEachIndexed { index, option ->
+            val selected = who == option
+            ListRow(
+                title = option.label,
+                subtitle = when (option) {
+                    AnswerPolicyStore.AutoAnswerWho.UNKNOWN -> "Numbers that are not on your listed rules."
+                    AnswerPolicyStore.AutoAnswerWho.LISTED -> "Only numbers matching your listed rules below."
+                    AnswerPolicyStore.AutoAnswerWho.ALL -> "Every identified caller (never withheld numbers)."
+                    AnswerPolicyStore.AutoAnswerWho.NONE -> "Never auto-answer; every call rings."
+                },
+                first = index == 0,
+                showIcon = false,
+                value = if (selected) "Selected" else null,
+                chevron = false,
+                onClick = { who = option; AnswerPolicyStore.setWho(appContext, option) },
+            )
+        }
+        ListRow(
+            title = "Wait before answering",
+            subtitle = "Ring for this many seconds first (0 answers immediately).",
+            showIcon = false,
+            value = "${waitSeconds}s",
+            chevron = false,
+        )
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            listOf(0, 3, 5, 10, 20).forEach { s ->
+                Box(
+                    modifier = Modifier.padding(end = 6.dp).height(36.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (waitSeconds == s) c.ink else c.fill)
+                        .clickable { waitSeconds = s; AnswerPolicyStore.setWaitSeconds(appContext, s) }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = androidx.compose.ui.Alignment.Center,
+                ) {
+                    Text("${s}s", style = ShiinaType.Caption, color = if (waitSeconds == s) c.surface else c.ink2)
+                }
+            }
+        }
+        PolicyTextField(
+            label = "Always answer myself (one number per line)",
+            value = mineText,
+            onChange = { mineText = it },
+            hint = "These numbers are never auto-answered, whatever the rule above says.",
+            onCommit = { AnswerPolicyStore.setAlwaysMine(appContext, it.lines()) },
+        )
+        PolicyTextField(
+            label = "Listed numbers (one rule per line)",
+            value = listedText,
+            onChange = { listedText = it },
+            hint = "Prefixes or substrings of the normalised number. Used by “Listed numbers only” and to exclude from “Unknown numbers”.",
+            onCommit = { AnswerPolicyStore.setListedRules(appContext, it.lines()) },
+        )
+    }
+
+    GroupLabel("Call voice")
+    GroupCard {
+        ListRow(title = "Call persona", subtitle = "Name, voice profile and sealed personal details for calls.", first = true, showIcon = false, onClick = onOpenPersona)
+        ListRow(title = "Call audio check", subtitle = "Mic meter, TTS preview and recording playback.", showIcon = false, onClick = onOpenAudioCheck)
+    }
+    FooterNote("Auto-answer runs only while Shiina is the default phone app. Withheld numbers are never auto-answered.")
+}
+
+@Composable
+private fun DialTab(onOpenTemplates: () -> Unit, onOpenPersona: () -> Unit) {
+    val context = LocalContext.current
+    val appContext = context.applicationContext
+    val checklist = remember { CallStateHolder.checklist(appContext) }
+    val templates = remember { CallTemplatesStore.load(appContext) }
+    val personas = remember { CallPersonaStore.load(appContext) }
+
+    GroupLabel("Dial")
+    GroupCard {
+        ListRow(
+            title = "New outgoing AI call",
+            subtitle = checklist.firstBlocker ?: "Ready to dial.",
+            first = true,
+            showIcon = false,
+            value = if (checklist.ready) "Ready" else "Not ready",
+            chevron = false,
+        )
+        ListRow(title = "Call templates", subtitle = if (templates.isEmpty()) "None saved yet." else "${templates.size} saved.", showIcon = false, onClick = onOpenTemplates)
+        ListRow(title = "Call persona", subtitle = personas.firstOrNull()?.name ?: "None saved yet.", showIcon = false, onClick = onOpenPersona)
+    }
+    FooterNote("Dialling goes through the host's call confirmation — this tab only reports readiness honestly.")
+}
+
+@Composable
+private fun ChecklistRow(title: String, subtitle: String, ok: Boolean, first: Boolean = false) {
+    ListRow(
+        title = title,
+        subtitle = subtitle,
+        first = first,
+        showIcon = false,
+        value = if (ok) "OK" else "Missing",
+        valueTone = if (ok) ValueTone.Ok else ValueTone.Bad,
+        chevron = false,
+    )
+}
+
+@Composable
+private fun PolicyTextField(label: String, value: String, onChange: (String) -> Unit, hint: String, onCommit: (String) -> Unit) {
+    val c = LocalShiinaColors.current
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text(label, style = ShiinaType.Caption, color = c.ink3)
+        BasicTextField(
+            value = value,
+            onValueChange = { onChange(it); onCommit(it) },
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            textStyle = ShiinaType.Body.copy(color = c.ink),
+            cursorBrush = SolidColor(c.accent),
+        )
+        Text(hint, style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(top = 4.dp))
+    }
+}

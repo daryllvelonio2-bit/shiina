@@ -1,0 +1,440 @@
+package com.example.shiina.miniapps
+
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.SystemClock
+import android.util.Log
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import com.example.shiina.core.miniapp.ActionResult
+import com.example.shiina.core.miniapp.MiniAppManifest
+import com.example.shiina.core.miniapp.MiniAppPort
+import com.example.shiina.core.miniapp.MiniAppStore
+import com.example.shiina.core.miniapp.PageCaller
+import com.example.shiina.core.miniapp.parseManifest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * P211: page bridge (`MikaBridge.call(id, method, argsJson)` ->
+ * `window.__mikaReply(id, json)`), only over core `MiniAppPort` methods that
+ * exist: `run`, `query`, `undo`, `batchOf`, `file("app.json")` for schema.
+ * `toast/share/openFile/pickFile` go to [Ui]; without a Ui they reply
+ * `unsupported` instead of faking. `source` is fixed `user`, `allowAsk=true`,
+ * page caller carries the native touch (ask_mika gesture gate in core).
+ */
+class MiniAppBridge(
+    private val appId: String,
+    private val port: MiniAppPort,
+    private val scope: CoroutineScope,
+    private val post: (String) -> Unit,
+    private val ui: Ui? = null,
+    private val scriptsAvailable: () -> Boolean = { true },
+    private val page: PageCaller = PageCaller { false },
+) {
+    /** App-side page actions. Paths are relative to the app's `data/files/`. */
+    interface Ui {
+        suspend fun toast(text: String)
+        suspend fun shareText(text: String)
+        suspend fun shareFile(path: String)
+        suspend fun openFile(path: String, asText: Boolean)
+        suspend fun head(path: String): ByteArray
+        suspend fun pickFile(accept: String?): String?
+    }
+
+    @JavascriptInterface
+    fun call(id: String?, method: String?, argsJson: String?) {
+        val callId = id ?: return
+        scope.launch {
+            val reply = try {
+                ok(handle(method.orEmpty(), parseArgs(argsJson)))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: BridgeError) {
+                error(e.code, e.detail)
+            } catch (e: Exception) {
+                error("failed", e.message ?: e.toString())
+            }
+            post(replyScript(callId, reply))
+        }
+    }
+
+    /** Notify the page when this app's data version changes (not the first value). */
+    fun watch(changes: Flow<Map<String, Long>>): Job = scope.launch {
+        changes.map { it[appId] ?: 0L }.distinctUntilChanged().drop(1).collect { post(CHANGED) }
+    }
+
+    private suspend fun handle(method: String, args: JsonObject): JsonElement = when (method) {
+        "run" -> {
+            val action = args.string("action") ?: bad("run needs {\"action\", \"params\"}")
+            val params = when (val p = args["params"]) {
+                null, is JsonNull -> JsonObject(emptyMap())
+                is JsonObject -> p
+                else -> bad("params must be an object")
+            }
+            when (val r = port.run(appId, action, params, SOURCE, allowAsk = true, page = page)) {
+                is ActionResult.Rows -> buildJsonObject {
+                    put("columns", JsonArray(r.columns.map(::JsonPrimitive)))
+                    put("rows", objects(r))
+                    put("total", r.total)
+                }
+                else -> value(r)
+            }
+        }
+        "query" -> {
+            val sql = args.string("sql") ?: bad("query needs {\"sql\", \"args\"}")
+            val sqlArgs = when (val a = args["args"]) {
+                null, is JsonNull -> JsonArray(emptyList())
+                is JsonArray -> a
+                else -> bad("args must be an array")
+            }
+            when (val r = port.query(appId, null, sql, JsonObject(mapOf("args" to sqlArgs)), forModel = false)) {
+                is ActionResult.Rows -> objects(r)
+                else -> value(r)
+            }
+        }
+        "schema" -> {
+            val text = port.file(appId, "app.json") ?: throw BridgeError("no_app", "no mini app \"$appId\"")
+            val manifest = parseManifest(text).getOrElse {
+                throw BridgeError("failed", it.message ?: "bad app.json")
+            }
+            miniAppSchemaJson(manifest, scriptsAvailable())
+        }
+        "undo" -> {
+            val batch = (args["batch"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+            val table = args.string("table")
+            val row = (args["row"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+            val b = when {
+                batch != null -> batch
+                table != null && row != null -> port.batchOf(appId, table, row) ?: run {
+                    if (port.file(appId, "app.json") == null) throw BridgeError("no_app", "no mini app \"$appId\"")
+                    throw BridgeError("no_batch", "no insert of $table #$row in the change log (it keeps 30 days)")
+                }
+                else -> bad("undo needs {\"batch\"} or {\"table\", \"row\"}")
+            }
+            value(port.undo(appId, b, SOURCE))
+        }
+        "toast" -> JsonNull.also { ui().toast(args.string("text") ?: bad("toast needs {\"text\"}")) }
+        "share" -> JsonNull.also {
+            val text = args.string("text")
+            val path = args.string("path")
+            when {
+                text != null -> ui().shareText(text)
+                path != null -> ui().shareFile(filePath(path))
+                else -> bad("share needs {\"text\"} or {\"path\"}")
+            }
+        }
+        "openFile" -> JsonNull.also {
+            val p = filePath(args.string("path") ?: bad("openFile needs {\"path\"}"))
+            ui().openFile(p, asText = activeContent(p, ui().head(p)))
+        }
+        "pickFile" -> ui().pickFile(args.string("accept"))?.let(::JsonPrimitive) ?: JsonNull
+        else -> throw BridgeError("unknown_method", "no method \"$method\"")
+    }
+
+    private fun ui(): Ui = ui ?: throw BridgeError("unsupported", "not available here")
+
+    private fun filePath(path: String): String {
+        MiniAppStore.pathIssue(path)?.let { bad("path \"$path\": $it") }
+        return path
+    }
+
+    private class BridgeError(val code: String, val detail: String) : Exception("$code: $detail")
+
+    private fun bad(detail: String): Nothing = throw BridgeError("bad_args", detail)
+
+    private fun parseArgs(json: String?): JsonObject {
+        if (json.isNullOrBlank()) return JsonObject(emptyMap())
+        return runCatching { Json.parseToJsonElement(json) }.getOrNull() as? JsonObject
+            ?: bad("arguments must be a JSON object")
+    }
+
+    private fun JsonObject.string(key: String): String? =
+        (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private fun value(r: ActionResult): JsonElement = when (r) {
+        is ActionResult.Wrote -> buildJsonObject {
+            put("batch", r.batch)
+            put("op", r.op)
+            put("rows", JsonArray(r.rows.map(::JsonPrimitive)))
+            r.note?.let { put("note", it) }
+        }
+        is ActionResult.Rejected -> throw BridgeError(r.code, r.message)
+        is ActionResult.Rows -> objects(r)
+        is ActionResult.Deferred -> throw BridgeError("failed", "action \"${r.action}\" was not carried out")
+    }
+
+    private fun objects(r: ActionResult.Rows) = JsonArray(r.rows.map { row -> JsonObject(r.columns.zip(row).toMap()) })
+
+    companion object {
+        private const val SOURCE = "user"
+        const val ACTIVE_SNIFF = 512
+        private val ACTIVE_EXT = setOf(
+            "html", "htm", "xhtml", "xht", "shtml", "svg", "svgz", "xml", "xsl", "xslt", "mht", "mhtml", "hta",
+        )
+
+        /** Is a `data/files` file active content (HTML/SVG/… or starts with `<`)? Open as text then. */
+        internal fun activeContent(path: String, head: ByteArray): Boolean {
+            val name = path.substringAfterLast('/')
+            if (name.contains('.') && name.substringAfterLast('.').lowercase() in ACTIVE_EXT) return true
+            val text = String(head.copyOf(minOf(head.size, ACTIVE_SNIFF)), Charsets.ISO_8859_1)
+            val start = text.indexOfFirst { it != '\u0000' && !it.isWhitespace() && it !in "\u00EF\u00BB\u00BF\u00FE\u00FF" }
+            return start >= 0 && text[start] == '<'
+        }
+
+        internal const val CHANGED = "window.__mikaChanged && window.__mikaChanged()"
+        internal const val NO_SANDBOX = "no_sandbox"
+
+        private fun ok(value: JsonElement) = buildJsonObject {
+            put("ok", true)
+            put("value", value)
+        }
+
+        private fun error(code: String, detail: String) = buildJsonObject {
+            put("ok", false)
+            put("error", buildJsonObject {
+                put("code", code)
+                put("detail", detail)
+            })
+        }
+
+        /** `window.__mikaReply(id, "json")` with both args as JS string literals. */
+        internal fun replyScript(id: String, reply: JsonObject): String =
+            "window.__mikaReply(${jsString(id)}, ${jsString(reply.toString())})"
+
+        private fun jsString(s: String): String = JsonPrimitive(s).toString()
+            .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029").replace("</", "<\\/")
+    }
+}
+
+/** Native-only "user just tapped" record for the ask_mika gesture gate. */
+class PageTouch(private val now: () -> Long = SystemClock::uptimeMillis) : PageCaller {
+    private val last = AtomicLong(NONE)
+
+    fun touched() {
+        last.set(now())
+    }
+
+    override fun takeTouch(): Boolean {
+        val at = last.getAndSet(NONE)
+        return at != NONE && now() - at in 0..WINDOW_MS
+    }
+
+    companion object {
+        const val WINDOW_MS = 2_000L
+        private const val NONE = Long.MIN_VALUE
+    }
+}
+
+/**
+ * P211 WebView setup without `androidx.webkit` (Shiina has no webkit dep):
+ * serves the version dir on `https://app.mika.local/` by hand, blocks file
+ * URLs and external loads unless the manifest declares `uses: net` (then
+ * https only), same CSP idea as Mika. `lib.mika.local` has no bundled
+ * component library in Shiina (no assets), so it returns 404 honestly.
+ * Probe mode (`bridge == null`) installs fake `window.mika` at page start.
+ */
+object MiniAppWebSetup {
+    const val APP_HOST = "app.mika.local"
+    const val LIB_HOST = "lib.mika.local"
+    const val BRIDGE_NAME = "MikaBridge"
+
+    fun entryUrl(manifest: MiniAppManifest): String = "https://$APP_HOST/" + manifest.ui.trimStart('/')
+
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    fun install(
+        web: WebView,
+        appId: String,
+        uiDir: File,
+        manifest: MiniAppManifest,
+        bridge: MiniAppBridge?,
+        probeMode: Boolean,
+        onRenderGone: () -> Unit = {},
+    ) {
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = false
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            setGeolocationEnabled(false)
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+        val net = "net" in manifest.uses
+        val csp = contentSecurityPolicy(net)
+        if (bridge != null) web.addJavascriptInterface(bridge, BRIDGE_NAME)
+        val fake = if (bridge == null) fakeMika(manifest) else null
+
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val url = request.url
+                return when (url.host) {
+                    APP_HOST -> if (url.scheme == "https") withCsp(serveFile(uiDir, url.path.orEmpty()), csp) else forbidden()
+                    LIB_HOST -> if (url.scheme == "https") notFound() else forbidden()
+                    else -> if (net && url.scheme == "https") null else forbidden()
+                }
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (navigationAllowed(request.url)) return false
+                if (!probeMode && request.hasGesture()) handOffExternal(view, request.url)
+                return true
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                Log.w(TAG, "render process of $appId gone (crashed=${detail.didCrash()})")
+                onRenderGone()
+                return true
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                // Old WebViews have no document-start scripts: inject before page scripts run where possible.
+                if (fake != null && url != null && Uri.parse(url).host == APP_HOST) {
+                    view.evaluateJavascript(fake, null)
+                }
+            }
+        }
+    }
+
+    private fun navigationAllowed(url: Uri): Boolean = url.scheme == "https" && url.host == APP_HOST
+
+    private fun handOffExternal(web: WebView, url: Uri) {
+        if (url.scheme != "https" && url.scheme != "http") return
+        val intent = Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE)
+        try {
+            web.context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Log.w(TAG, "no browser for an external link")
+        }
+    }
+
+    /** Serves one file from [uiDir]; `..` segments and misses are 404. */
+    private fun serveFile(uiDir: File, rawPath: String): WebResourceResponse {
+        val decoded = runCatching { Uri.decode(rawPath) }.getOrDefault(rawPath)
+        val rel = decoded.trimStart('/')
+        if (rel.isEmpty() || rel.split('/').any { it == ".." || it == "." }) return notFound()
+        val file = uiDir.resolve(rel)
+        val canonicalRoot = uiDir.canonicalFile
+        if (!file.canonicalFile.path.startsWith(canonicalRoot.path + File.separator) &&
+            file.canonicalFile.path != canonicalRoot.path
+        ) return notFound()
+        if (!file.isFile) return notFound()
+        val mime = mimeFor(file.name)
+        return WebResourceResponse(mime, "utf-8", 200, "OK", emptyMap(), file.inputStream())
+    }
+
+    private fun mimeFor(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+        "html", "htm" -> "text/html"
+        "js", "mjs" -> "text/javascript"
+        "css" -> "text/css"
+        "json" -> "application/json"
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        "gif" -> "image/gif"
+        "svg" -> "image/svg+xml"
+        "ico" -> "image/x-icon"
+        "wasm" -> "application/wasm"
+        "txt", "md" -> "text/plain"
+        else -> "application/octet-stream"
+    }
+
+    internal fun contentSecurityPolicy(net: Boolean): String {
+        val own = "https://$APP_HOST https://$LIB_HOST"
+        val remote = if (net) " https:" else ""
+        return listOf(
+            "default-src $own",
+            "script-src $own 'unsafe-inline'",
+            "style-src $own 'unsafe-inline'",
+            "img-src $own data: blob:$remote",
+            "media-src $own data: blob:$remote",
+            "font-src $own data:$remote",
+            "connect-src $own$remote",
+            "worker-src 'none'",
+            "frame-src https://$APP_HOST",
+            "child-src https://$APP_HOST",
+            "object-src 'none'",
+            "base-uri 'none'",
+            "form-action 'none'",
+        ).joinToString("; ")
+    }
+
+    private fun withCsp(r: WebResourceResponse, csp: String) = r.apply {
+        responseHeaders = responseHeaders.orEmpty() + (CSP_HEADER to csp) + (DNS_PREFETCH_HEADER to "off")
+    }
+
+    /** Fake `window.mika` for probe mode: same promise shape, never touches a DB. */
+    internal fun fakeMika(manifest: MiniAppManifest): String {
+        val schema = miniAppSchemaJson(manifest)
+        val kinds = buildJsonObject { manifest.actions.forEach { (name, a) -> put(name, JsonPrimitive(a.kind.name)) } }
+        return """
+            (function () {
+              if (window.mika) return;
+              var SCHEMA = $schema;
+              var KINDS = $kinds;
+              var errors = window.__mikaProbeErrors = [];
+              function fail(code, detail) {
+                errors.push(code + ': ' + detail);
+                var e = new Error(code + ': ' + detail);
+                e.code = code; e.detail = detail;
+                return Promise.reject(e);
+              }
+              function done(v) { return Promise.resolve(v === undefined ? null : v); }
+              window.mika = {
+                run: function (action, params) {
+                  var kind = KINDS[action];
+                  if (!kind) return fail('no_action', String(action));
+                  if (kind === 'query' || kind === 'aggregate') return done({ columns: [], rows: [], total: 0 });
+                  if (kind === 'insert' || kind === 'update' || kind === 'delete') return done({ batch: 0, op: kind, rows: [] });
+                  return done(null);
+                },
+                query: function () { return done([]); },
+                schema: function () { return done(JSON.parse(JSON.stringify(SCHEMA))); },
+                undo: function () { return done({ batch: 0, op: 'undo', rows: [] }); },
+                onChange: function () { return function () {}; },
+                ui: {
+                  toast: function () { return done(null); },
+                  share: function () { return done(null); },
+                  openFile: function () { return done(null); },
+                  pickFile: function () { return done(null); }
+                }
+              };
+            })();
+        """.trimIndent()
+    }
+
+    private fun forbidden() = WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+    private fun notFound() = WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+
+    private const val TAG = "MiniAppWeb"
+    private const val CSP_HEADER = "Content-Security-Policy"
+    private const val DNS_PREFETCH_HEADER = "X-DNS-Prefetch-Control"
+}

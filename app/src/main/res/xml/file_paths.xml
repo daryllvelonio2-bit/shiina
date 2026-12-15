@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider roots for phone share tools (P111). The provider itself is
+     declared in AndroidManifest.xml with authority
+     "<package>.fileprovider" (see AttachmentPicker/CameraCapture).
+     Paths cover: camera cache captures, app files, and the sandbox
+     workspace files the share tools hand to other apps. -->
+<paths>
+    <cache-path name="capture" path="capture/" />
+    <cache-path name="cache" path="." />
+    <files-path name="files" path="." />
+    <external-files-path name="ext_files" path="." />
+    <external-cache-path name="ext_cache" path="." />
+</paths>

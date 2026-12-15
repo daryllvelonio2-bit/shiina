@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  What Android may copy off the device (API 30 and below; API 31+ reads
+  res/xml/data_extraction_rules.xml instead — keep the two in sync).
+
+  Secrets stay: every listed path either holds a keystore-sealed value whose key
+  cannot leave the device, or holds a value a later task will seal.
+
+  - file/memory        memory.bin + profile.bin: AES-256-GCM sealed with the
+                       AndroidKeyStore alias "shiina-memory" (A43).
+  - file/task_memory   task_memory.bin: same cipher and alias (A43).
+  - sharedpref/shiina_providers.xml       provider metadata; each API key inside
+                       is sealed with the keystore alias "shiina-provider-keys"
+                       (A41), so the key must not travel without its key.
+  - sharedpref/shiina_settings_prefs.xml  holds the persona text, the network
+                       proxy URL (may embed credentials) and messaging-channel
+                       account labels (phone numbers / handles).
+  - sharedpref/shiina_mcp.xml             MCP endpoint URLs, which may embed an
+                       access token in the query string.
+
+  Everything else stays backup-eligible, conversations included
+  (file/conversations/shiina-chat.json is the user's own chat history).
+-->
+<full-backup-content>
+    <exclude domain="file" path="memory" />
+    <exclude domain="file" path="task_memory" />
+    <exclude domain="sharedpref" path="shiina_providers.xml" />
+    <exclude domain="sharedpref" path="shiina_settings_prefs.xml" />
+    <exclude domain="sharedpref" path="shiina_mcp.xml" />
+</full-backup-content>

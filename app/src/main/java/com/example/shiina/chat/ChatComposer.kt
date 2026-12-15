@@ -1,9 +1,16 @@
 package com.example.shiina.chat
 
+import android.Manifest
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -13,24 +20,26 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,33 +49,61 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.ChatLogic
+import com.example.shiina.core.chat.AttachmentNames
+import com.example.shiina.settings.SkillsRegistry
+import com.example.shiina.setup.VoiceInputController
 import com.example.shiina.ui.components.RadioRow
+import com.example.shiina.tasks.BlanksEngine
+import com.example.shiina.tasks.SavedTask
+import com.example.shiina.tasks.SavedTaskStore
+import com.example.shiina.tasks.TaskFillDialog
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Composable
 fun DockedComposer(
     state: ChatState,
+    note: String?,
+    onDismissNote: () -> Unit,
     onShowPlus: () -> Unit,
     onShowModel: () -> Unit,
 ) {
     val c = LocalShiinaColors.current
+    val context = LocalContext.current
+    // Real speech recognizer (P151/A20): one controller for this composer's
+    // lifetime, destroyed when the composer leaves the tree.
+    val voice = remember(context) { VoiceInputController(context) }
+    val voiceState by voice.state.collectAsState()
+    DisposableEffect(voice) { onDispose { voice.destroy() } }
     // hold-to-talk elapsed
     LaunchedEffect(state.holding) {
         if (state.holding) {
@@ -74,9 +111,22 @@ fun DockedComposer(
             while (true) { delay(1000); state.holdSeconds++ }
         }
     }
+    // RECORD_AUDIO (P151/A20): ask in-app; a denial surfaces as the honest
+    // denied state in the listening card instead of silence.
+    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) {
+            state.holding = false
+            voice.cancel()
+        } else {
+            state.holding = true
+            voice.start()
+        }
+    }
     Column(
+        // Keep the bar above the keyboard (ime) and above the nav bar, whichever is taller.
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
-            .navigationBarsPadding().padding(top = 10.dp, bottom = 6.dp),
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+            .padding(top = 10.dp, bottom = 6.dp),
     ) {
         if (state.working) {
             DeskPill(state)
@@ -87,21 +137,105 @@ fun DockedComposer(
                 modifier = Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                state.attachments.forEach { att ->
-                    Surface(color = c.fill, shape = RoundedCornerShape(12.dp)) {
-                        Row(modifier = Modifier.padding(8.dp).height(42.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(att.name, style = ShiinaType.Caption, color = c.ink, maxLines = 1)
-                            Spacer(Modifier.width(6.dp))
-                            Icon(Icons.Filled.Close, contentDescription = "Remove", tint = c.ink3, modifier = Modifier.size(16.dp).clickable { state.removeAttachment(att) })
-                        }
+                state.attachments.forEach { att -> AttachmentChip(state, att) }
+            }
+        }
+        if (note != null) {
+            ComposerNote(note, onDismissNote)
+        }
+        AnimatedVisibility(state.holding) {
+            ListeningCard(state, voiceState)
+        }
+        ComposerBar(state, onShowPlus, onShowModel, voice, { micLauncher.launch(Manifest.permission.RECORD_AUDIO) })
+    }
+}
+
+/**
+ * One picked attachment: its real display name, the size and type the content
+ * resolver reported, and — for images — a real thumbnail of the file the user
+ * picked. Nothing is shown that the pick did not report.
+ */
+@Composable
+private fun AttachmentChip(state: ChatState, att: Attachment) {
+    val c = LocalShiinaColors.current
+    val picked = AttachmentMeta.of(att)
+    Surface(color = c.fill, shape = RoundedCornerShape(12.dp)) {
+        Row(modifier = Modifier.padding(8.dp).height(42.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (picked != null && AttachmentNames.isImage(picked.mime)) {
+                AttachmentThumb(picked.uri, 34.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Column {
+                Text(picked?.name ?: att.name, style = ShiinaType.Caption, color = c.ink, maxLines = 1)
+                if (picked != null) {
+                    val detail = AttachmentNames.detailLabel(picked.sizeBytes, picked.mime)
+                    if (detail.isNotEmpty()) {
+                        Text(detail, style = ShiinaType.Micro, color = c.ink3, maxLines = 1)
                     }
                 }
             }
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                Icons.Filled.Close, contentDescription = "Remove", tint = c.ink3,
+                modifier = Modifier.size(16.dp).clickable { AttachmentPicker.forget(att); state.removeAttachment(att) },
+            )
         }
-        AnimatedVisibility(state.holding) {
-            ListeningCard(state)
+    }
+}
+
+/** A real thumbnail of a picked image, decoded off the main thread; an icon stands in when it cannot be decoded. */
+@Composable
+private fun AttachmentThumb(uri: Uri, size: Dp) {
+    val c = LocalShiinaColors.current
+    val context = LocalContext.current
+    val maxPx = with(androidx.compose.ui.platform.LocalDensity.current) { (size * 2).roundToPx() }
+    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, uri) {
+        value = withContext(Dispatchers.IO) { decodeThumbnail(context, uri, maxPx) }
+    }
+    Box(
+        modifier = Modifier.size(size).clip(RoundedCornerShape(8.dp)).background(c.surface),
+        contentAlignment = Alignment.Center,
+    ) {
+        val image = bitmap
+        if (image != null) {
+            Image(
+                bitmap = image, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
+        } else {
+            Icon(ShiinaIcons.Doc, contentDescription = null, tint = c.ink3, modifier = Modifier.size(16.dp))
         }
-        ComposerBar(state, onShowPlus, onShowModel)
+    }
+}
+
+/** Downsampled decode of one picked image; null when the file cannot be decoded. */
+private fun decodeThumbnail(context: Context, uri: Uri, maxPx: Int): androidx.compose.ui.graphics.ImageBitmap? =
+    runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= maxPx && bounds.outHeight / (sample * 2) >= maxPx) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            ?.asImageBitmap()
+    }.getOrNull()
+
+/** What the composer has to say about the last pick: a cancel, a denial or a file it could not read. */
+@Composable
+private fun ComposerNote(note: String, onDismiss: () -> Unit) {
+    val c = LocalShiinaColors.current
+    Surface(color = c.warnSoft, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(note, style = ShiinaType.Hint, color = c.ink, modifier = Modifier.weight(1f))
+            Box(
+                modifier = Modifier.size(28.dp).clip(CircleShape).clickable { onDismiss() },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.Close, contentDescription = "Dismiss", tint = c.ink2, modifier = Modifier.size(14.dp)) }
+        }
     }
 }
 
@@ -124,12 +258,30 @@ private fun DeskPill(state: ChatState) {
     }
 }
 
+/**
+ * P154 listening overlay, above the composer while holding.
+ *
+ * Hold-to-talk gestures (P151/A20, documented here):
+ * - press-and-hold the mic: listening starts; the heard partial text and the
+ *   real recognizer RMS waveform show live;
+ * - plain release: the heard words go into the draft box to edit;
+ * - drag UP >= 80dp before release: send & submit (words go straight out);
+ * - drag DOWN to cancel: the heard words are dropped.
+ * The badge names the recognizer honestly from the device check in
+ * [VoiceInputController]: "On-device" only when this phone really reported
+ * on-device recognition; errors are shown verbatim, never fake text.
+ */
 @Composable
-private fun ListeningCard(state: ChatState) {
+private fun ListeningCard(state: ChatState, voice: com.example.shiina.setup.VoiceUiState) {
     val c = LocalShiinaColors.current
+    val heard = when {
+        voice.finalText.isNotBlank() -> voice.finalText
+        voice.partialText.isNotBlank() -> voice.partialText
+        else -> ""
+    }
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         Surface(color = c.ink, shape = RoundedCornerShape(12.dp), modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            Text("Slide up to send or cancel", style = ShiinaType.Hint, color = c.surface, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+            Text("Slide up to send · slide down to cancel", style = ShiinaType.Hint, color = c.surface, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
         }
         Spacer(Modifier.height(8.dp))
         Surface(color = c.glass, shape = RoundedCornerShape(20.dp), shadowElevation = 8.dp, border = androidx.compose.foundation.BorderStroke(0.5.dp, c.glassEdge)) {
@@ -137,29 +289,51 @@ private fun ListeningCard(state: ChatState) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PulsingDot(c.accent, 10.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("Listening", style = ShiinaType.Title, color = c.ink)
+                    Text(if (voice.listening) "Listening…" else "Listening", style = ShiinaType.Title, color = c.ink)
                     Spacer(Modifier.width(8.dp))
                     Surface(color = c.fill, shape = RoundedCornerShape(8.dp)) {
-                        Text("On-device · offline", style = ShiinaType.Hint, color = c.ink2, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                        // Honest label from the real device check (API 33+):
+                        // "On-device" only when the phone reported it.
+                        val badge = when {
+                            voice.onDevice -> "On-device"
+                            voice.onDeviceAvailable == false -> "Online recognizer"
+                            else -> "Speech recognizer"
+                        }
+                        Text(badge, style = ShiinaType.Hint, color = c.ink2, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                     }
                     Spacer(Modifier.weight(1f))
                     Text(ChatLogic.formatClock(state.holdSeconds), style = ShiinaType.Hint, color = c.ink3)
                 }
                 Spacer(Modifier.height(10.dp))
-                WaveformBars()
+                WaveformBars(voice.amplitude)
                 Spacer(Modifier.height(10.dp))
-                Text("Go ahead, I’m listening…", style = ShiinaType.Title.copy(fontSize = androidx.compose.ui.unit.TextUnit(17f, androidx.compose.ui.unit.TextUnitType.Sp)), color = c.ink)
+                Text(
+                    if (heard.isNotBlank()) heard else "Go ahead, I'm listening…",
+                    style = ShiinaType.Title.copy(fontSize = androidx.compose.ui.unit.TextUnit(17f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                    color = c.ink,
+                )
                 Spacer(Modifier.height(6.dp))
-                Text("Let go · the words go into the box to edit", style = ShiinaType.Hint, color = c.ink3)
+                Text("Let go · the words go into the box", style = ShiinaType.Hint, color = c.ink3)
+                if (voice.error != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(voice.error, style = ShiinaType.Hint, color = c.bad)
+                }
             }
         }
     }
 }
 
+/** Real-amplitude bars (P151/A20): heights come from the recognizer's RMS. */
 @Composable
-private fun WaveformBars() {
+private fun WaveformBars(amplitude: Float) {
     val c = LocalShiinaColors.current
-    val heights = listOf(10, 18, 26, 14, 30, 20, 12, 24, 16, 28, 12, 22, 16, 8)
+    // The literal 14-bar fake list is gone: every bar is driven by the live
+    // RMS level; silence collapses to the floor instead of a canned shape.
+    val level = amplitude.coerceIn(0f, 1f)
+    val heights = IntArray(14) { i ->
+        val centre = 1f - kotlin.math.abs(i - 6.5f) / 7f
+        (4f + 28f * level * (0.55f + 0.45f * centre)).toInt()
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(32.dp)) {
         heights.forEach { h ->
             Box(Modifier.width(3.dp).height(h.dp).clip(RoundedCornerShape(2.dp)).background(c.accent))
@@ -168,7 +342,13 @@ private fun WaveformBars() {
 }
 
 @Composable
-private fun ComposerBar(state: ChatState, onShowPlus: () -> Unit, onShowModel: () -> Unit) {
+private fun ComposerBar(
+    state: ChatState,
+    onShowPlus: () -> Unit,
+    onShowModel: () -> Unit,
+    voice: VoiceInputController,
+    onRequestMic: () -> Unit,
+) {
     val c = LocalShiinaColors.current
     val twoLines = state.focused || state.draft.isNotEmpty() || state.working || state.chatModel != null
     val placeholder = ChatLogic.placeholder(state.hasHistory, state.working, state.needsAnswer, hasVoice = true)
@@ -178,22 +358,23 @@ private fun ComposerBar(state: ChatState, onShowPlus: () -> Unit, onShowModel: (
         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
     ) {
         Column(Modifier.padding(6.dp)) {
+            // The text field must keep the same slot in the composition in both layouts.
+            // Focusing flips `twoLines`, and moving the field from one branch to the other
+            // would recreate it mid-focus, so the keyboard would close as it opened.
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                InlineSlot(visible = !twoLines) { PlusButton(onShowPlus) }
+                ComposerField(state, placeholder, Modifier.weight(1f))
+                InlineSlot(visible = !twoLines) { MicButton(state, voice, onRequestMic) }
+                InlineSlot(visible = !twoLines) { SendOrStop(state) }
+            }
             if (twoLines) {
-                ComposerField(state, placeholder)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
                     PlusButton(onShowPlus)
                     if (state.chatModel != null) {
                         ModelChip(state)
                     }
                     Spacer(Modifier.weight(1f))
-                    MicButton(state)
-                    SendOrStop(state)
-                }
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    PlusButton(onShowPlus)
-                    ComposerField(state, placeholder, Modifier.weight(1f))
-                    MicButton(state)
+                    MicButton(state, voice, onRequestMic)
                     SendOrStop(state)
                 }
             }
@@ -204,10 +385,15 @@ private fun ComposerBar(state: ChatState, onShowPlus: () -> Unit, onShowModel: (
 @Composable
 private fun ComposerField(state: ChatState, placeholder: String, modifier: Modifier = Modifier.fillMaxWidth()) {
     val c = LocalShiinaColors.current
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    Box(modifier) {
+    var pressed by remember { mutableStateOf(false) }
     BasicTextField(
         value = state.draft,
         onValueChange = { state.draft = it },
-        modifier = modifier.padding(horizontal = 8.dp)
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+            .focusRequester(focusRequester)
             .onFocusChanged { state.focused = it.isFocused },
         textStyle = ShiinaType.Body.copy(color = c.ink, fontSize = androidx.compose.ui.unit.TextUnit(15.5f, androidx.compose.ui.unit.TextUnitType.Sp)),
         cursorBrush = SolidColor(c.accent),
@@ -221,6 +407,36 @@ private fun ComposerField(state: ChatState, placeholder: String, modifier: Modif
             }
         },
     )
+    // While the field is unfocused this layer owns the tap. onPress fires at
+    // touch-down, before the field's own tap detection, so focus + IME land
+    // together. The `pressed` gate keeps the field from toggling the IME a
+    // second time for the same touch — on some devices (SwiftKey) the pair of
+    // requests cancels out and the keyboard never appears.
+    if (!state.focused) {
+        Box(
+            Modifier.matchParentSize()
+                .pointerInput(state) {
+                    detectTapGestures(onPress = { _ ->
+                        focusRequester.requestFocus()
+                        keyboard?.show()
+                        pressed = true
+                        tryAwaitRelease()
+                        pressed = false
+                    })
+                },
+        )
+    }
+    }
+}
+
+/**
+ * Holds a stable composition slot for a composer button: when [visible] is false the slot
+ * still exists at zero size, so the sibling text field is never recreated (which would drop
+ * focus and close the keyboard).
+ */
+@Composable
+private fun InlineSlot(visible: Boolean, content: @Composable () -> Unit) {
+    if (visible) content() else Spacer(Modifier.size(0.dp))
 }
 
 @Composable
@@ -232,16 +448,77 @@ private fun PlusButton(onClick: () -> Unit) {
     ) { Icon(ShiinaIcons.Plus, contentDescription = "Add attachment", tint = c.ink, modifier = Modifier.size(20.dp)) }
 }
 
+/**
+ * Hold-to-talk (P151/A20, P154). Press-and-hold starts the real recognizer;
+ * partial text shows live in the listening card.
+ *
+ * Gestures while holding:
+ * - release (no drag): heard words go into the draft box to edit;
+ * - drag up >= 80dp before release: send & submit (draft set, then send());
+ * - drag down: cancel — the heard words are dropped.
+ * RECORD_AUDIO is asked through [onRequestMic] first; a denial just cancels
+ * the hold (the controller surfaces the honest denied state).
+ */
 @Composable
-private fun MicButton(state: ChatState) {
+private fun MicButton(state: ChatState, voice: VoiceInputController, onRequestMic: () -> Unit) {
     val c = LocalShiinaColors.current
+    val currentState by rememberUpdatedState(state)
+    val currentVoice by rememberUpdatedState(voice)
+    val currentRequest by rememberUpdatedState(onRequestMic)
     Box(
         modifier = Modifier.size(40.dp).clip(CircleShape)
-            .pointerInput(state) {
-                detectTapGestures(onPress = {
-                    state.holding = true
-                    try { tryAwaitRelease() } finally { state.holding = false }
-                })
+            .pointerInput(Unit) {
+                val sendThresholdPx = 80.dp.toPx()
+                var dragY = 0f
+                var started = false
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        dragY = 0f
+                        if (currentVoice.needsPermission()) {
+                            currentRequest()
+                        } else {
+                            currentState.holding = true
+                            currentVoice.start()
+                            started = true
+                        }
+                    },
+                    onDragEnd = {
+                        val s = currentState
+                        val v = currentVoice
+                        if (started) {
+                            val heard = (v.state.value.finalText.ifBlank { v.state.value.partialText }).trim()
+                            when {
+                                dragY <= -sendThresholdPx && heard.isNotBlank() -> {
+                                    v.stop()
+                                    s.draft = heard
+                                    s.holding = false
+                                    s.send()
+                                }
+                                dragY > 0f -> {
+                                    v.cancel()
+                                    s.holding = false
+                                }
+                                else -> {
+                                    if (heard.isNotBlank()) s.draft = heard
+                                    v.stop()
+                                    s.holding = false
+                                }
+                            }
+                        }
+                        started = false
+                    },
+                    onDragCancel = {
+                        if (started) {
+                            currentVoice.cancel()
+                            currentState.holding = false
+                        }
+                        started = false
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        dragY += dragAmount.y
+                    },
+                )
             },
         contentAlignment = Alignment.Center,
     ) { Icon(ShiinaIcons.Waveform, contentDescription = "Hold to talk", tint = c.ink, modifier = Modifier.size(22.dp)) }
@@ -287,37 +564,129 @@ private fun ModelChip(state: ChatState) {
     }
 }
 
+/**
+ * The ＋ sheet. Every entry does something real:
+ *
+ * - Camera / Photos / Files hand a real URI back into the chat
+ *   (the launchers themselves live in [ChatScreen], which stays composed while
+ *   the system picker is up, so a pick is never lost to this sheet closing);
+ * - Clipboard pastes the clipboard's own text into the message field;
+ * - "Change model" opens the model sheet for this chat;
+ * - "Skills" shows the real count in the local skills registry and opens the
+ *   real skills page.
+ *
+ * Rows Shiina cannot back with real state (thinking effort, teach, saved tasks,
+ * device files) are gone rather than pointing at a placeholder.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlusSheet(
     state: ChatState,
     onDismiss: () -> Unit,
     onChangeModel: () -> Unit,
-    onInfo: (String) -> Unit,
+    onOpenSkills: () -> Unit,
+    onCamera: () -> Unit,
+    onPhotos: () -> Unit,
+    onFiles: () -> Unit,
+    onClipboard: () -> Unit,
+    /** Fill [text] into the composer for editing (P92 baseline); ChatScreen
+     *  wraps this with the replace-draft confirm and the blanks dialog. */
+    onFillDraft: (String) -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    // P92: the + panel's saved-tasks sub-page. Remembered so returning from a
+    // fill keeps the list; rows come from the real store, enabled only.
+    val savedTasks = remember(context) { SavedTaskStore.load(context).filter { it.enabled } }
+    var showSavedTasks by remember { mutableStateOf(false) }
+    var fillTask by remember { mutableStateOf<SavedTask?>(null) }
+    // The same local registry the Settings › Skills page lists.
+    val skillCount = remember(context) { runCatching { SkillsRegistry.count(context) }.getOrDefault(0) }
+    val skillLabel = when (skillCount) {
+        0 -> "No skills"
+        1 -> "1 skill"
+        else -> "$skillCount skills"
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = c.surface) {
+        if (showSavedTasks) {
+            SavedTasksPlusPage(
+                tasks = savedTasks,
+                onBack = { showSavedTasks = false },
+                onPick = { task ->
+                    if (BlanksEngine.hasBlanks(task.instructions)) fillTask = task
+                    else { onDismiss(); onFillDraft(task.instructions) }
+                },
+            )
+        } else {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                QuickAction(Icons.Filled.CameraAlt, "Camera") { state.addAttachment(Attachment("Photo.jpg", "image")); onDismiss() }
-                QuickAction(Icons.Filled.Photo, "Photos") { state.addAttachment(Attachment("IMG_0001.jpg", "image")); onDismiss() }
-                QuickAction(Icons.Filled.FolderOpen, "Files") { state.addAttachment(Attachment("report.pdf", "file")); onDismiss() }
-                QuickAction(Icons.Filled.ContentPaste, "Clipboard") { state.addAttachment(Attachment("Clipboard text", "text")); onDismiss() }
+                QuickAction(Icons.Filled.CameraAlt, "Camera") { onDismiss(); onCamera() }
+                QuickAction(Icons.Filled.Photo, "Photos") { onDismiss(); onPhotos() }
+                QuickAction(Icons.Filled.FolderOpen, "Files") { onDismiss(); onFiles() }
+                QuickAction(Icons.Filled.ContentPaste, "Clipboard") { onDismiss(); onClipboard() }
             }
             Spacer(Modifier.height(8.dp))
             Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
                 Column {
                     PlusRowImage(Icons.Filled.CameraAlt, "Change model", state.chatModel ?: "Default") { onDismiss(); onChangeModel() }
-                    PlusRowImage(Icons.Filled.ArrowUpward, "Thinking effort", "Standard") { onInfo("Thinking effort") }
-                    PlusRowImage(Icons.Filled.Mic, "Teach Shiina", "Show it once and Shiina learns") { onInfo("Teach Shiina") }
-                    PlusRowImage(Icons.Filled.Photo, "Skills", "3 skills") { onInfo("Skills") }
-                    PlusRowImage(Icons.Filled.FolderOpen, "Saved tasks", null) { onInfo("Saved tasks") }
-                    PlusRowImage(Icons.Filled.FolderOpen, "Device files", null) { onInfo("Device files") }
+                    PlusRowImage(Icons.Filled.Photo, "Skills", skillLabel) { onDismiss(); onOpenSkills() }
+                    PlusRowImage(ShiinaIcons.Star, "Saved tasks", if (savedTasks.isEmpty()) "None yet" else "${savedTasks.size}") { showSavedTasks = true }
                 }
             }
             Spacer(Modifier.height(24.dp))
         }
+        }
+    }
+    fillTask?.let { task ->
+        TaskFillDialog(
+            title = task.title.ifBlank { "Saved task" },
+            template = task.instructions,
+            onDismiss = { fillTask = null },
+            onFill = { text -> fillTask = null; onDismiss(); onFillDraft(text) },
+        )
+    }
+}
+
+/** P92 sub-page: enabled saved tasks only; picking fills the composer for editing (never sends). */
+@Composable
+private fun SavedTasksPlusPage(
+    tasks: List<SavedTask>,
+    onBack: () -> Unit,
+    onPick: (SavedTask) -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    Column(
+        Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            Text("‹", style = ShiinaType.Title, color = c.ink, modifier = Modifier.clickable { onBack() }.padding(end = 8.dp))
+            Text("Saved tasks", style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
+        }
+        if (tasks.isEmpty()) {
+            Text("No saved tasks yet.", style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp))
+        } else {
+            Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
+                Column {
+                    tasks.forEachIndexed { index, task ->
+                        Column(
+                            Modifier.fillMaxWidth().clickable { onPick(task) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            Text(task.title.ifBlank { "Untitled task" }, style = ShiinaType.Body.copy(color = c.ink))
+                            Text(
+                                BlanksEngine.plain(task.instructions).replace(Regex("\\s+"), " ").trim().take(80),
+                                style = ShiinaType.Caption, color = c.ink3, maxLines = 2,
+                            )
+                        }
+                        if (index < tasks.lastIndex) {
+                            Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.hair))
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -346,11 +715,56 @@ private fun PlusRowImage(icon: androidx.compose.ui.graphics.vector.ImageVector, 
     }
 }
 
+/**
+ * The model chosen for one conversation, kept per conversation id so a restart
+ * restores the same override. "Default" means "no override" and clears the
+ * entry, leaving the persisted main model
+ * ([com.example.shiina.settings.ProviderStore.loadMainModel]) to answer.
+ *
+ * The key is the conversation the host routed with; Shiina keeps one
+ * conversation today (the desk and the turn store both call it
+ * "shiina-chat"), so that id is the default until the host passes a session id.
+ */
+object ChatModelChoice {
+    const val SINGLE_CONVERSATION = "shiina-chat"
+    private const val PREFS = "shiina_chat_choices"
+    private const val KEY_PREFIX = "model:"
+
+    fun load(context: Context, conversationId: String): String? =
+        prefs(context).getString(KEY_PREFIX + conversationId, null)?.takeIf { it.isNotBlank() }
+
+    fun save(context: Context, conversationId: String, model: String?) {
+        val key = KEY_PREFIX + conversationId
+        val editor = prefs(context).edit()
+        if (model.isNullOrBlank()) editor.remove(key) else editor.putString(key, model)
+        editor.apply()
+    }
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+}
+
+/** One selectable model: the id the provider really saved, and the provider it came from. */
+data class ModelOption(val model: String, val provider: String)
+
+/**
+ * The in-chat model sheet: "Default" plus the models the saved providers really
+ * hold ([ModelOption]s built from ProviderStore). With no provider saved it says
+ * so and offers the real Settings › Model page instead of a list of invented ids.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainModelSheet(state: ChatState, defaultModel: String?, onDismiss: () -> Unit, onMoreModels: () -> Unit, options: List<Pair<String, String>>) {
+fun MainModelSheet(
+    state: ChatState,
+    defaultModel: String?,
+    options: List<ModelOption>,
+    onDismiss: () -> Unit,
+    onPick: (String?) -> Unit,
+    onMoreModels: () -> Unit,
+) {
     val c = LocalShiinaColors.current
     val sheetState = rememberModalBottomSheetState()
+    val chosenMissing = state.chatModel?.takeIf { chosen -> options.none { it.model == chosen } }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = c.surface) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text("Main model for this chat", style = ShiinaType.Title, color = c.ink)
@@ -359,16 +773,41 @@ fun MainModelSheet(state: ChatState, defaultModel: String?, onDismiss: () -> Uni
             Spacer(Modifier.height(12.dp))
             Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
                 Column {
-                    RadioRow("Default", "Main model: ${defaultModel ?: "No main model selected"}", selected = state.chatModel == null) {
-                        state.chatModel = null; onDismiss()
-                    }
-                    options.forEach { (name, provider) ->
-                        RadioRow(name, provider, selected = state.chatModel == name) {
-                            state.chatModel = name; onDismiss()
+                    if (options.isEmpty()) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            Text("No models configured — add one in Settings", style = ShiinaType.Body, color = c.ink)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Providers and their models are saved in Settings › Model.",
+                                style = ShiinaType.Caption, color = c.ink3,
+                            )
                         }
-                    }
-                    Row(modifier = Modifier.fillMaxWidth().clickable { onDismiss(); onMoreModels() }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("More models", style = ShiinaType.Body, color = c.ink)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { onDismiss(); onMoreModels() }.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Open Settings › Model", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
+                            Text("  ›", style = ShiinaType.Caption, color = c.ink3)
+                        }
+                    } else {
+                        RadioRow("Default", "Main model: ${defaultModel ?: "No main model selected"}", selected = state.chatModel == null) {
+                            onPick(null); onDismiss()
+                        }
+                        if (chosenMissing != null) {
+                            // A saved choice whose provider is gone: say so instead of marking a model that is not offered.
+                            RadioRow(chosenMissing, "Saved choice — no saved provider offers it now", selected = true) { onDismiss() }
+                        }
+                        options.forEach { option ->
+                            RadioRow(option.model, option.provider, selected = state.chatModel == option.model) {
+                                onPick(option.model); onDismiss()
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { onDismiss(); onMoreModels() }.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("More models", style = ShiinaType.Body, color = c.ink)
+                        }
                     }
                 }
             }

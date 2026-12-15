@@ -1,0 +1,372 @@
+package com.example.shiina.files
+
+import android.net.Uri
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaIcons
+import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * P136 file library over real on-disk files (see [LibraryScanner]).
+ * Batch "Add to chat" hands the selected real files to the host via
+ * [onAddToDraft]; the host wires it to ChatState attachments (9 / stream).
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun FileLibraryRoot(
+    onBack: () -> Unit,
+    onAddToDraft: (List<File>) -> Unit,
+    onOpenTerminal: () -> Unit = {},
+) {
+    val c = LocalShiinaColors.current
+    val context = LocalContext.current
+    var refreshTick by remember { mutableStateOf(0) }
+    val files by produceState<List<LibraryFile>>(emptyList(), refreshTick) {
+        value = withContext(Dispatchers.IO) { runCatching { LibraryScanner.scan(context) }.getOrDefault(emptyList()) }
+    }
+    var query by remember { mutableStateOf("") }
+    var sourceFilter by remember { mutableStateOf<LibrarySource?>(null) }
+    var kindFilter by remember { mutableStateOf<ViewerKind?>(null) }
+    val filtered = remember(files, query, sourceFilter, kindFilter) {
+        LibraryScanner.applyFilter(files, LibraryFilter(query, sourceFilter, kindFilter))
+    }
+    val selected = remember(files) { mutableStateOf<Set<String>>(emptySet()) }
+    var selecting by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var openedFile by remember { mutableStateOf<File?>(null) }
+    var browserTree by remember { mutableStateOf<Uri?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var exporting by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val launchTreeFix = scope
+    val launchTree = rememberOpenDocumentTreeLauncher { uri -> browserTree = uri }
+
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            kotlinx.coroutines.delay(4_000)
+            notice = null
+        }
+    }
+
+    if (openedFile != null) {
+        FileViewerRoot(openedFile!!) { openedFile = null }
+        return
+    }
+    if (browserTree != null) {
+        val tree = browserTree!!
+        var tempOpened by remember(tree) { mutableStateOf<File?>(null) }
+        if (tempOpened != null) {
+            FileViewerRoot(tempOpened!!) { tempOpened = null }
+        } else {
+            DeviceFileBrowserRoot(
+                treeUri = tree,
+                onBack = { browserTree = null },
+                onOpenFile = { uri, name ->
+                    scope.launch {
+                        val f = withContext(Dispatchers.IO) { uriToTempFile(context, uri, name) }
+                        if (f != null) tempOpened = f else notice = "That file could not be opened."
+                    }
+                },
+            )
+        }
+        return
+    }
+
+    fun toggleSelect(f: LibraryFile) {
+        val key = f.file.canonicalPath
+        selected.value = if (key in selected.value) selected.value - key else selected.value + key
+        selecting = selected.value.isNotEmpty()
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(modifier = Modifier.size(40.dp).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
+                Icon(ShiinaIcons.ChevronLeft, contentDescription = "Back", tint = c.ink, modifier = Modifier.size(22.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Files", style = ShiinaType.Title, color = c.ink)
+                Text("${filtered.size} files", style = ShiinaType.Caption, color = c.ink3)
+            }
+            Text(
+                "Folder",
+                style = ShiinaType.Label, color = c.accent,
+                modifier = Modifier.clickable(onClick = launchTree).padding(horizontal = 10.dp, vertical = 10.dp),
+            )
+            Text(
+                "Terminal",
+                style = ShiinaType.Label, color = c.accent,
+                modifier = Modifier.clickable(onClick = onOpenTerminal).padding(horizontal = 10.dp, vertical = 10.dp),
+            )
+        }
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                .background(c.surface, RoundedCornerShape(12.dp))
+                .border(1.dp, c.hair, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+        ) {
+            BasicTextField(
+                value = query,
+                onValueChange = { query = it },
+                textStyle = ShiinaType.Value.copy(color = c.ink),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                decorationBox = { inner ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(ShiinaIcons.Search, contentDescription = null, tint = c.ink3, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        if (query.isEmpty()) {
+                            Text("Search files", style = ShiinaType.Value, color = c.ink3)
+                        }
+                        inner()
+                    }
+                },
+            )
+        }
+        // Real filters: sources/types present in the scanned list only.
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val sources = remember(files) { files.map { it.source }.distinct() }
+            sources.forEach { src ->
+                val active = sourceFilter == src
+                Text(
+                    src.label,
+                    style = ShiinaType.Caption.copy(color = if (active) c.onAccent else c.ink2),
+                    modifier = Modifier
+                        .background(if (active) c.accent else c.fill, RoundedCornerShape(999.dp))
+                        .clickable { sourceFilter = if (active) null else src }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val kinds = remember(files) { files.map { it.kind }.distinct() }
+            kinds.forEach { k ->
+                val active = kindFilter == k
+                Text(
+                    k.name.lowercase(),
+                    style = ShiinaType.Caption.copy(color = if (active) c.onAccent else c.ink2),
+                    modifier = Modifier
+                        .background(if (active) c.accent else c.fill, RoundedCornerShape(999.dp))
+                        .clickable { kindFilter = if (active) null else k }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
+        RecentFoldersSection { uri -> browserTree = uri }
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(c.hair))
+        if (notice != null) {
+            Text(
+                notice!!, style = ShiinaType.Caption, color = c.warn,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
+        if (filtered.isEmpty()) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text(
+                    if (files.isEmpty()) "No files yet." else "No files match.",
+                    style = ShiinaType.Body, color = c.ink2,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Conversation files, downloads and shared-in files appear here once they exist on this device.",
+                    style = ShiinaType.Caption, color = c.ink3,
+                )
+            }
+        } else {
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                items(filtered, key = { it.file.canonicalPath }) { f ->
+                    val isSel = f.file.canonicalPath in selected.value
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .background(if (isSel) c.accentSoft else c.bg)
+                            .combinedClickable(
+                                onClick = {
+                                    if (selecting) toggleSelect(f) else openedFile = f.file
+                                },
+                                onLongClick = { toggleSelect(f) },
+                            )
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (selecting) {
+                            Box(
+                                modifier = Modifier.size(22.dp)
+                                    .border(1.5.dp, if (isSel) c.accent else c.ink3, RoundedCornerShape(6.dp))
+                                    .background(if (isSel) c.accent else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(6.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isSel) Icon(ShiinaIcons.Check, contentDescription = "Selected", tint = c.onAccent, modifier = Modifier.size(14.dp))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                        } else {
+                            Icon(
+                                ShiinaIcons.Doc, contentDescription = null, tint = c.ink2, modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(f.name, style = ShiinaType.Value, color = c.ink, maxLines = 1)
+                            val sub = buildList {
+                                add(formatBytes(f.sizeBytes))
+                                add(formatModified(f.modifiedMs))
+                                add(f.source.label)
+                                f.conversationLabel?.let { add(it) }
+                            }.joinToString(" · ")
+                            Text(sub, style = ShiinaType.Caption, color = c.ink3, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+        if (selecting && selected.value.isNotEmpty()) {
+            val chosen = files.filter { it.file.canonicalPath in selected.value }
+            Row(
+                modifier = Modifier.fillMaxWidth().background(c.surface)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "${chosen.size} selected",
+                    style = ShiinaType.Label, color = c.ink2,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "Add to chat",
+                    style = ShiinaType.Label, color = c.accent,
+                    modifier = Modifier.clickable {
+                        if (chosen.size > ShareInHandler.MAX_FILES) {
+                            notice = "Pick at most ${ShareInHandler.MAX_FILES} files to add to a message."
+                        } else {
+                            onAddToDraft(chosen.map { it.file })
+                            selected.value = emptySet()
+                            selecting = false
+                            onBack()
+                        }
+                    }.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+                Text(
+                    if (exporting) "…" else "Export",
+                    style = ShiinaType.Label, color = c.accent,
+                    modifier = Modifier.clickable(enabled = !exporting) {
+                        exporting = true
+                        scope.launch {
+                            val first = chosen.firstOrNull()
+                            val result = if (first == null) null else runCatching {
+                                val exp = if (ShareFileExporter.isImage(first.file.name)) {
+                                    ShareFileExporter.exportToGallery(context, first.file, first.file.name)
+                                } else {
+                                    ShareFileExporter.exportToDownloads(context, first.file, first.file.name)
+                                }
+                                exp
+                            }
+                            exporting = false
+                            notice = when {
+                                chosen.isEmpty() -> "No file selected."
+                                result?.isSuccess == true -> "Saved to ${result.getOrNull()?.savedAs}."
+                                else -> "Export failed: ${result?.exceptionOrNull()?.message ?: "unknown error"}"
+                            }
+                            if (result?.isSuccess == true && chosen.size > 1) {
+                                notice = (notice ?: "") + " (Exports one file at a time; pick one file or export again.)"
+                            }
+                            if (result?.isSuccess == true) refreshTick++
+                        }
+                    }.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+                Text(
+                    "Share",
+                    style = ShiinaType.Label, color = c.accent,
+                    modifier = Modifier.clickable {
+                        val first = chosen.firstOrNull()
+                        val intent = first?.let { ShareFileExporter.shareIntent(context, it.file) }
+                        if (intent != null) context.startActivity(intent)
+                        else notice = "Sharing is not available on this build."
+                    }.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+                Text(
+                    "Delete",
+                    style = ShiinaType.Label, color = c.bad,
+                    modifier = Modifier.clickable { confirmDelete = true }.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        val chosen = files.filter { it.file.canonicalPath in selected.value }
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete ${chosen.size} file(s)?") },
+            text = { Text("These files are deleted from this device. This cannot be undone.") },
+            confirmButton = {
+                Text(
+                    "Delete",
+                    color = c.bad,
+                    modifier = Modifier.clickable {
+                        confirmDelete = false
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                chosen.forEach { runCatching { it.file.delete() } }
+                            }
+                            selected.value = emptySet()
+                            selecting = false
+                            refreshTick++
+                            notice = "Deleted ${chosen.size} file(s)."
+                        }
+                    }.padding(12.dp),
+                )
+            },
+            dismissButton = {
+                Text(
+                    "Cancel", color = c.ink2,
+                    modifier = Modifier.clickable { confirmDelete = false }.padding(12.dp),
+                )
+            },
+        )
+    }
+}

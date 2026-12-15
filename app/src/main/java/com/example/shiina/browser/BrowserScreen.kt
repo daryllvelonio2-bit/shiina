@@ -1,0 +1,508 @@
+package com.example.shiina.browser
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaIcons
+import com.example.shiina.ui.theme.ShiinaType
+
+/**
+ * The browser surface (P128) plus its start page (P129).
+ *
+ * Mount contract for the host (agent 1): call
+ * [BrowserRoot]`(onBack, onOpenInChat?)` from the Browser route; it owns
+ * the [BrowserStore] singleton, registers the file chooser, and mounts
+ * the current tab's WebView. Replace the `FeaturePage("Browser")` call
+ * with `BrowserRoot(onBack = { pop() })`.
+ */
+@Composable
+fun BrowserRoot(
+    onBack: () -> Unit,
+    store: BrowserStore? = null,
+    onOpenInChat: ((url: String, title: String) -> Unit)? = null,
+    onAskPage: ((draft: String) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val browserStore = store ?: remember(context) { BrowserStore.of(context) }
+    BrowserSurface(store = browserStore, onBack = onBack, onOpenInChat = onOpenInChat, onAskPage = onAskPage)
+}
+
+/** Host callbacks the browser surface needs from whoever mounts it. */
+class BrowserHostActions(
+    /** Open [url] (with its page [title]) as context in the Shiina chat. Null = omit the menu item. */
+    val onOpenInChat: ((url: String, title: String) -> Unit)? = null,
+)
+
+@Composable
+fun BrowserSurface(
+    store: BrowserStore,
+    onBack: () -> Unit,
+    onOpenInChat: ((url: String, title: String) -> Unit)? = null,
+    onAskPage: ((draft: String) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val colors = LocalShiinaColors.current
+    val tabs by store.tabs.collectAsState()
+    val currentTabId by store.currentTabId.collectAsState()
+    val tab = tabs.firstOrNull { it.id == currentTabId } ?: tabs.firstOrNull()
+    var sheet by remember { mutableStateOf<BrowserSheet?>(null) }
+    var findVisible by remember { mutableStateOf(false) }
+
+    val fileChooser = RememberBrowserFileChooser()
+    androidx.compose.runtime.DisposableEffect(fileChooser) {
+        BrowserFileChooserRegistry.current = fileChooser
+        onDispose {
+            if (BrowserFileChooserRegistry.current === fileChooser) {
+                BrowserFileChooserRegistry.current = null
+            }
+        }
+    }
+    Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(ShiinaIcons.ChevronLeft, contentDescription = "Back", tint = colors.ink)
+            }
+            Text(
+                "Browser", style = ShiinaType.Title, color = colors.ink,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = {
+                val t = store.newTab()
+                store.switchTab(t.id)
+            }) {
+                Icon(
+                    Icons.Filled.Add,
+                    contentDescription = "New tab", tint = colors.ink,
+                )
+            }
+        }
+
+        BrowserTabStrip(
+            store = store,
+            onOpenTabsSheet = { sheet = BrowserSheet.Tabs },
+        )
+
+        if (tab != null) {
+            val url by tab.url.collectAsState()
+            val progress by tab.progress.collectAsState()
+            val loading by tab.loading.collectAsState()
+            BrowserToolbar(
+                tab = tab,
+                store = store,
+                onOpenMore = { sheet = BrowserSheet.More },
+                onOpenFind = { findVisible = true },
+            )
+            if (loading && progress in 1..99) {
+                LinearProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                    color = colors.accent,
+                    trackColor = colors.fill,
+                )
+            }
+            if (findVisible) {
+                FindBar(
+                    tab = tab,
+                    onClose = {
+                        findVisible = false
+                        tab.webView?.clearMatches()
+                    },
+                )
+            }
+            // P133 ask-about-this-page: paused banner + ask bar + panel.
+            val ask by store.askPage.collectAsState()
+            if (ask.paused) {
+                AskPausedBanner(
+                    title = tab.title.value,
+                    onResume = { store.setAskPaused(false) },
+                    onClose = { store.setAskPaused(false); store.setAskOpen(false) },
+                )
+            }
+            if (ask.panelOpen) {
+                AskPagePanel(
+                    title = tab.title.value,
+                    url = tab.url.value,
+                    draft = ask.draft,
+                    onDraftChange = { store.setAskDraft(it) },
+                    paused = ask.paused,
+                    onTogglePause = { store.setAskPaused(!ask.paused) },
+                    onSubmit = {
+                        val draft = AskPage.askDraft(tab.title.value, tab.url.value, ask.draft)
+                        if (draft.isNotBlank()) {
+                            store.clearAskDraft()
+                            store.setAskPanelOpen(false)
+                            if (onAskPage != null) onAskPage(draft) else onOpenInChat?.invoke(tab.url.value, tab.title.value)
+                        }
+                    },
+                    onDismiss = { store.setAskPanelOpen(false) },
+                )
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (url.isBlank()) {
+                    BrowserStartPage(
+                        store = store,
+                        onSubmit = { input ->
+                            val target = store.urlOrSearch(input)
+                            if (target.isNotBlank()) {
+                                tab.webView?.loadUrl(target)
+                                    ?: ensureWebView(context, store, tab).loadUrl(target)
+                            }
+                        },
+                        onOpenUrl = { openUrl ->
+                            tab.webView?.loadUrl(openUrl)
+                                ?: ensureWebView(context, store, tab).loadUrl(openUrl)
+                        },
+                    )
+                } else {
+                    WebViewHost(store = store, tab = tab, modifier = Modifier.fillMaxSize())
+                }
+            }
+        } else {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                BrowserStartPage(
+                    store = store,
+                    onSubmit = { input ->
+                        val target = store.urlOrSearch(input)
+                        val t = store.newTab(target)
+                        ensureWebView(context, store, t).loadUrl(target)
+                    },
+                    onOpenUrl = { openUrl ->
+                        val t = store.newTab(openUrl)
+                        ensureWebView(context, store, t).loadUrl(openUrl)
+                    },
+                )
+            }
+        }
+    }
+
+    Pendingprompts(store = store)
+
+    when (sheet) {
+        BrowserSheet.More -> MoreMenuSheet(
+            store = store,
+            onDismiss = { sheet = null },
+            onOpenInChat = onOpenInChat?.let { cb ->
+                {
+                    val t = store.currentTab
+                    if (t != null) cb(t.url.value, t.title.value)
+                }
+            },
+            onShowBookmarks = { sheet = BrowserSheet.Bookmarks },
+            onShowTabs = { sheet = BrowserSheet.Tabs },
+            onShowHistory = { sheet = BrowserSheet.History },
+            onShowDownloads = { sheet = BrowserSheet.Downloads },
+            onShowFind = { findVisible = true },
+            onAskPage = {
+                store.setAskOpen(true)
+                store.setAskPanelOpen(true)
+            },
+            onShowSiteSettings = { sheet = BrowserSheet.SiteSettings },
+        )
+        BrowserSheet.Bookmarks -> BookmarksSheet(store = store, onDismiss = { sheet = null })
+        BrowserSheet.Tabs -> TabsSheet(store = store, onDismiss = { sheet = null })
+        BrowserSheet.History -> HistorySheet(store = store, onDismiss = { sheet = null })
+        BrowserSheet.Downloads -> DownloadsSheet(store = store, onDismiss = { sheet = null })
+        BrowserSheet.SiteSettings -> SiteSettingsSheet(store = store, onDismiss = { sheet = null })
+        null -> Unit
+    }
+}
+
+private enum class BrowserSheet { More, Bookmarks, Tabs, History, Downloads, SiteSettings }
+
+@Composable
+private fun BrowserTabStrip(store: BrowserStore, onOpenTabsSheet: () -> Unit) {
+    val colors = LocalShiinaColors.current
+    val tabs by store.tabs.collectAsState()
+    val currentId by store.currentTabId.collectAsState()
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        tabs.forEach { tab ->
+            val isCurrent = tab.id == currentId
+            val title by tab.title.collectAsState()
+            val url by tab.url.collectAsState()
+            Row(
+                modifier = Modifier.clip(RoundedCornerShape(16.dp))
+                    .background(if (isCurrent) colors.accentSoft else colors.fill)
+                    .clickable { store.switchTab(tab.id) }
+                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    title.ifBlank { url.ifBlank { "New tab" } },
+                    style = ShiinaType.Caption, color = if (isCurrent) colors.ink else colors.ink2,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.width(110.dp),
+                )
+                if (tabs.size > 1) {
+                    IconButton(
+                        onClick = { store.closeTab(tab.id) },
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.Close, contentDescription = "Close tab",
+                            tint = colors.ink3, modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+        TextButton(onClick = onOpenTabsSheet) {
+            Text("Tabs", style = ShiinaType.Caption, color = colors.accent)
+        }
+    }
+}
+
+@Composable
+private fun BrowserToolbar(
+    tab: BrowserTab,
+    store: BrowserStore,
+    onOpenMore: () -> Unit,
+    onOpenFind: () -> Unit,
+) {
+    val colors = LocalShiinaColors.current
+    val context = LocalContext.current
+    val url by tab.url.collectAsState()
+    val canBack by tab.canGoBack.collectAsState()
+    val canForward by tab.canGoForward.collectAsState()
+    var editing by remember(tab.id) { mutableStateOf(false) }
+    var draft by remember(tab.id, url) { mutableStateOf(url) }
+    val focusManager = LocalFocusManager.current
+
+    LaunchedEffect(url) {
+        if (!editing) draft = url
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(
+            onClick = { tab.webView?.goBack() },
+            enabled = canBack,
+        ) {
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back",
+                tint = if (canBack) colors.ink else colors.ink3.copy(alpha = 0.4f),
+            )
+        }
+        IconButton(
+            onClick = { tab.webView?.goForward() },
+            enabled = canForward,
+        ) {
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward",
+                tint = if (canForward) colors.ink else colors.ink3.copy(alpha = 0.4f),
+            )
+        }
+        IconButton(onClick = { tab.webView?.reload() }) {
+            Icon(Icons.Filled.Refresh, contentDescription = "Reload", tint = colors.ink)
+        }
+        IconButton(onClick = {
+            val home = store.currentTab
+            home?.webView?.loadUrl("about:blank")
+                ?: ensureWebView(context, store, tab).loadUrl("about:blank")
+        }) {
+            Icon(Icons.Filled.Home, contentDescription = "Home", tint = colors.ink)
+        }
+
+        Box(
+            modifier = Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
+                .background(colors.fill).padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            BasicTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                singleLine = true,
+                textStyle = TextStyle(color = colors.ink, fontSize = ShiinaType.Body.fontSize),
+                cursorBrush = SolidColor(colors.accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(
+                    onGo = {
+                        val target = store.urlOrSearch(draft)
+                        if (target.isNotBlank()) {
+                            tab.webView?.loadUrl(target)
+                                ?: ensureWebView(context, store, tab).loadUrl(target)
+                        }
+                        editing = false
+                        focusManager.clearFocus()
+                    },
+                ),
+                modifier = Modifier.fillMaxWidth(),
+                decorationBox = { inner ->
+                    if (draft.isEmpty() && !editing) {
+                        Text(
+                            "Search or enter address", style = ShiinaType.Body, color = colors.ink3,
+                        )
+                    }
+                    inner()
+                },
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        IconButton(onClick = onOpenMore) {
+            Icon(Icons.Filled.MoreVert, contentDescription = "More", tint = colors.ink)
+        }
+        TextButton(onClick = onOpenFind) {
+            Text("Find", style = ShiinaType.Caption, color = colors.accent)
+        }
+    }
+}
+
+@Composable
+private fun Pendingprompts(store: BrowserStore) {
+    val colors = LocalShiinaColors.current
+    val context = LocalContext.current
+    val permission by store.pendingPermission.collectAsState()
+    val external by store.pendingExternalLink.collectAsState()
+
+    permission?.let { p ->
+        AlertDialog(
+            onDismissRequest = {
+                p.grant(false)
+                store.clearPermission()
+            },
+            title = { Text("Allow site access?", style = ShiinaType.Title, color = colors.ink) },
+            text = {
+                Text(
+                    "${p.host.ifBlank { "This page" }} asked for: ${p.resources.joinToString(", ")}",
+                    style = ShiinaType.Body, color = colors.ink2,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    p.grant(true)
+                    store.clearPermission()
+                }) { Text("Allow", color = colors.accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    p.grant(false)
+                    store.clearPermission()
+                }) { Text("Block", color = colors.ink2) }
+            },
+            containerColor = colors.surface,
+        )
+    }
+
+    external?.let { l ->
+        AlertDialog(
+            onDismissRequest = { store.clearExternalLink() },
+            title = { Text("Open in another app?", style = ShiinaType.Title, color = colors.ink) },
+            text = {
+                Text(
+                    "This page wants to open:\n${l.url}",
+                    style = ShiinaType.Body, color = colors.ink2,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    launchExternalLink(context, l.url)
+                    store.clearExternalLink()
+                }) { Text("Open", color = colors.accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { store.clearExternalLink() }) {
+                    Text("Cancel", color = colors.ink2)
+                }
+            },
+            containerColor = colors.surface,
+        )
+    }
+}
+
+@Composable
+private fun FindBar(tab: BrowserTab, onClose: () -> Unit) {
+    val colors = LocalShiinaColors.current
+    var query by remember { mutableStateOf("") }
+    Row(
+        modifier = Modifier.fillMaxWidth().background(colors.surface)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Search, contentDescription = null, tint = colors.ink3)
+        Spacer(Modifier.width(8.dp))
+        BasicTextField(
+            value = query,
+            onValueChange = { query = it; tab.webView?.findAllAsync(it) },
+            singleLine = true,
+            textStyle = TextStyle(color = colors.ink, fontSize = ShiinaType.Body.fontSize),
+            cursorBrush = SolidColor(colors.accent),
+            modifier = Modifier.weight(1f),
+            decorationBox = { inner ->
+                if (query.isEmpty()) {
+                    Text("Find in page", style = ShiinaType.Body, color = colors.ink3)
+                }
+                inner()
+            },
+        )
+        TextButton(onClick = {
+            tab.webView?.findAllAsync(query)
+            tab.webView?.let { wv ->
+                // No match-count API on WebView; next/prev step through matches.
+                wv.findNext(false)
+            }
+        }) { Text("Next", color = colors.accent) }
+        TextButton(onClick = { tab.webView?.findNext(true) }) {
+            Text("Prev", color = colors.accent)
+        }
+        IconButton(onClick = onClose) {
+            Icon(Icons.Filled.Close, contentDescription = "Close find", tint = colors.ink2)
+        }
+    }
+}

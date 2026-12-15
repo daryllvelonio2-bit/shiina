@@ -1,0 +1,123 @@
+package com.example.shiina.settings
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/**
+ * JVM tests for the pure half of [SettingsPrefs]: JSON round-trip, defensive
+ * defaults, value normalization and the usage label. The SharedPreferences
+ * accessors need Android; everything tested here does not.
+ */
+class SettingsPrefsTest {
+
+    @Test
+    fun roundTripPreservesEveryField() {
+        val s = SettingsSnapshot(
+            webSearch = "Provider",
+            floatingCapsule = true,
+            connectComputer = true,
+            readNotifications = true,
+            language = "Español",
+            personaName = "Mika",
+            personaText = "Be concise and warm",
+            visionChoice = "None",
+            imageModel = "gpt-image-1",
+            videoModel = "runway-gen3",
+            operatingPace = "Careful",
+            networkProxy = "http://proxy.local:8080",
+            developerOptions = true,
+            tokenCalls = 3,
+            tokenTotal = 1204,
+        )
+
+        assertEquals(s, fromJson(toJson(s)))
+    }
+
+    @Test
+    fun roundTripKeepsDefaultsWhenFieldsAreOmitted() {
+        val s = SettingsSnapshot(
+            webSearch = "Off",
+            floatingCapsule = false,
+            connectComputer = false,
+            readNotifications = false,
+            language = "English",
+            personaName = "Default",
+            personaText = "",
+            visionChoice = "Use main model",
+            imageModel = null,
+            videoModel = null,
+            operatingPace = "Standard",
+            networkProxy = null,
+            developerOptions = false,
+            tokenCalls = 0,
+            tokenTotal = 0,
+        )
+
+        assertEquals(s, fromJson(toJson(s)))
+    }
+
+    @Test
+    fun nullBlankAndGarbageJsonFallBackToDefaults() {
+        val defaults = SettingsSnapshot()
+        assertEquals(defaults, fromJson(null))
+        assertEquals(defaults, fromJson(""))
+        assertEquals(defaults, fromJson("   "))
+        assertEquals(defaults, fromJson("not json"))
+        assertEquals(defaults, fromJson("{"))
+    }
+
+    @Test
+    fun badAndMissingFieldValuesFallBackToDefaults() {
+        val raw = """
+            {
+              "webSearch": "bogus",
+              "operatingPace": "weird",
+              "floatingCapsule": "yes",
+              "language": "",
+              "tokenCalls": "oops",
+              "tokenTotal": -9
+            }
+        """.trimIndent()
+        val s = fromJson(raw)
+
+        assertEquals("Off", s.webSearch)
+        assertEquals("Standard", s.operatingPace)
+        assertEquals(false, s.floatingCapsule)
+        assertEquals("English", s.language)
+        assertEquals("Default", s.personaName)
+        assertEquals("", s.personaText)
+        assertEquals("Use main model", s.visionChoice)
+        assertEquals(null, s.imageModel)
+        assertEquals(null, s.videoModel)
+        assertEquals(null, s.networkProxy)
+        assertEquals(0, s.tokenCalls)
+        assertEquals(0, s.tokenTotal)
+    }
+
+    @Test
+    fun normalizeWebSearchAcceptsAllowedValuesAndFallsBack() {
+        assertEquals("Off", normalizeWebSearch("Off"))
+        assertEquals("Built-in", normalizeWebSearch("Built-in"))
+        assertEquals("Provider", normalizeWebSearch("Provider"))
+        assertEquals("Built-in", normalizeWebSearch(" built-in "))
+        assertEquals("Off", normalizeWebSearch(""))
+        assertEquals("Off", normalizeWebSearch("bogus"))
+    }
+
+    @Test
+    fun normalizePaceAcceptsAllowedValuesAndFallsBack() {
+        assertEquals("Standard", normalizePace("Standard"))
+        assertEquals("Careful", normalizePace("Careful"))
+        assertEquals("Slow", normalizePace("Slow"))
+        assertEquals("Slow", normalizePace(" slow "))
+        assertEquals("Standard", normalizePace(""))
+        assertEquals("Standard", normalizePace("bogus"))
+    }
+
+    @Test
+    fun usageLabelFormatsWithThousandsSeparator() {
+        assertEquals("3 calls · 1,204 tokens", usageLabel(3, 1204))
+        assertEquals("0 calls · 0 tokens", usageLabel(0, 0))
+        assertEquals("1,000 calls · 12,345 tokens", usageLabel(1000, 12345))
+    }
+}

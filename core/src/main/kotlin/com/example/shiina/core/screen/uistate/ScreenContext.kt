@@ -33,6 +33,9 @@ internal val ToolContext.interfaces: Interfaces get() = this[INTERFACES] ?: erro
 /** 分发器那个任务的界面状态(执行入口、回放按读屏判定时用)。 */
 internal val ToolDispatcher.interfaces: Interfaces get() = ctx.interfaces
 
+/** 无界面能力(如纯文字对话)时为 null。 */
+internal val ToolDispatcher.interfacesOrNull: Interfaces? get() = ctx[INTERFACES]
+
 /** 每块屏的读屏状态,按能力的 id。 */
 internal val ToolContext.sessions: Map<String, ScreenSession> get() = interfaces.sessions
 

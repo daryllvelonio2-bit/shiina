@@ -20,7 +20,7 @@ import com.example.shiina.core.learn.replay.Anchors
 import com.example.shiina.core.learn.replay.effectiveWrite
 import com.example.shiina.core.screen.uistate.Described
 import com.example.shiina.core.screen.uistate.ScreenSnapshot
-import com.example.shiina.core.screen.uistate.interfaces
+import com.example.shiina.core.screen.uistate.interfacesOrNull
 import com.example.shiina.core.tool.ActionPass
 import com.example.shiina.core.tool.ToolDispatcher
 import com.example.shiina.core.tool.ToolExecution
@@ -127,8 +127,8 @@ class ActionExecutor(
         var call = given
         var args = givenArgs
         var note: JsonObject? = null
-        tools.interfaces.checkAppAccess(tools.declared(call.name))
-        when (val d = tools.interfaces.described(tools.declared(call.name), args)) {
+        tools.interfacesOrNull?.checkAppAccess(tools.declared(call.name))
+        when (val d = tools.interfacesOrNull?.described(tools.declared(call.name), args)) {
             is Described.Failed -> return ran(Step(call, args, origin, emptyList(), writing = false, offScreen, verb, null, followUp, reads, preset = d.result))
             is Described.Resolved -> { args = d.args; call = call.copy(argsJson = d.args.toString()); note = d.note }
             null -> Unit
@@ -267,7 +267,7 @@ class ActionExecutor(
         if (changes && s.preset == null && !failed) recorder.noteChange(mark)
         val durationMs = recorder.now() - started
         val resolved = s.followUp.resolve(raw) ?: return ActionOutcome.Cancelled(s.before)
-        tools.interfaces.checkAppAccess(tools.declared(call.name), after = true)
+        tools.interfacesOrNull?.checkAppAccess(tools.declared(call.name), after = true)
 
         val after = subVerdicts.toMutableList()
         after += if (s.offScreen) offScreen?.result(call.name, s.args, resolved.content).orEmpty() else guards.result(call.name, resolved.content)
@@ -344,7 +344,7 @@ class ActionExecutor(
         val effective = effectiveWrite(verb, exec.content)
         val source = origin.policy.source
         val none = Anchors(null, emptyList())
-        val ui = tools.interfaces
+        val ui = tools.interfacesOrNull ?: return null
         val captured = ui.lastActionTarget()
         if (captured == null) {
             if (effective) recorder.event(RunEvent.ActionTarget(recorder.now(), origin.step, call.name, args, null, none, none, true,

@@ -1,6 +1,8 @@
 package com.example.shiina
 
 import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
@@ -24,12 +26,13 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -47,19 +50,67 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.shiina.chat.ChatScreen
 import com.example.shiina.chat.ChatState
+import com.example.shiina.chat.RunDetailPage
+import com.example.shiina.chat.AndroidSelfPort
+import com.example.shiina.chat.AttachmentPicker
+import com.example.shiina.chat.Picked
+import com.example.shiina.chat.SelfScreenRegistry
+import com.example.shiina.assistant.AssistPanelHolder
+import com.example.shiina.assistant.AssistPanelRoot
+import com.example.shiina.capsule.CapsuleActions
+import com.example.shiina.capsule.CapsuleService
+import com.example.shiina.capsule.CapsuleShortcutsPrefs
+import com.example.shiina.capsule.CapsuleStateHolder
+import com.example.shiina.capsule.CapsuleVisualState
+import com.example.shiina.calls.CallAudioCheckRoot
+import com.example.shiina.calls.CallHistoryRoot
+import com.example.shiina.calls.CallPersonaRoot
+import com.example.shiina.calls.CallSettingsRoot
+import com.example.shiina.calls.CallTemplatesRoot
+import com.example.shiina.files.FileLibraryRoot
+import com.example.shiina.files.FileViewerRoot
+import com.example.shiina.files.SandboxPortImpl
+import com.example.shiina.files.ShareInHandler
+import com.example.shiina.files.ShareInResult
+import com.example.shiina.files.TerminalRoot
+import com.example.shiina.skills.TeachRoot
+import com.example.shiina.browser.BrowserRoot
+import com.example.shiina.tasks.SavedTasksRoot
+import com.example.shiina.tasks.PlansRoot
+import com.example.shiina.tasks.Plan
+import com.example.shiina.tasks.SavedTask
+import com.example.shiina.miniapps.MiniAppsRoot
+import com.example.shiina.miniapps.MiniAppRunRoot
+import com.example.shiina.update.UpdateReadyCapsule
+import com.example.shiina.voice.VoiceCallRoot
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.example.shiina.chat.ConversationStore
 import com.example.shiina.chat.DrawerContent
+import com.example.shiina.chat.ProjectStore
 import com.example.shiina.chat.SessionRow
 import com.example.shiina.settings.AboutPage
 import com.example.shiina.settings.AdvancedSettings
 import com.example.shiina.settings.AppearancePage
+import com.example.shiina.settings.Feature
+import com.example.shiina.settings.FeaturePage
 import com.example.shiina.settings.LicensesPage
+import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.settings.ModelsHub
 import com.example.shiina.settings.PermissionsPage
 import com.example.shiina.settings.PhoneControlPage
+import com.example.shiina.settings.PhoneOpsScreen
+import com.example.shiina.settings.AppAccessScreen
+import com.example.shiina.settings.AppPaceScreen
+import com.example.shiina.selfcheck.SelfCheckRoot
 import com.example.shiina.settings.ProviderInfo
 import com.example.shiina.settings.ProviderStore
 import com.example.shiina.settings.StoredProvider
@@ -71,12 +122,14 @@ import com.example.shiina.settings.SettingsState
 import com.example.shiina.settings.VendorDirectoryPage
 import com.example.shiina.settings.VendorFormPage
 import com.example.shiina.setup.ModelSetupPage
+import com.example.shiina.setup.phoneReadyNow
 import com.example.shiina.setup.PhoneSetupPage
 import com.example.shiina.setup.WelcomePage
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.core.chat.ChatTitles
 import com.example.shiina.core.theme.Appearance
 import com.example.shiina.core.theme.AppearanceMode
 import com.example.shiina.ui.theme.AppBackground
@@ -86,16 +139,28 @@ import com.example.shiina.ui.theme.ShiinaTheme
 import com.example.shiina.ui.theme.ThemeMode
 import com.example.shiina.ui.theme.ThemeStore
 import com.example.shiina.ui.theme.rememberCustomBackground
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorForm, RolePicker, Permissions, PhoneControl, Appearance, About, Licenses, Welcome, ModelSetup, PhoneSetup, Placeholder }
+enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorForm, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, About, Licenses, Welcome, ModelSetup, PhoneSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, Placeholder, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall }
+
+/** Intents MainActivity hands to the root (share-in, self-screen): set in onCreate/onNewIntent, consumed once. */
+object PendingIntents {
+    @Volatile var arrived: Intent? = null
+}
 
 data class NavEntry(val route: Route, val param: String = "")
 
 private val PLAIN_ROUTES = setOf(
     Route.Settings, Route.Advanced, Route.Models, Route.Providers, Route.AddProvider, Route.VendorForm,
-    Route.RolePicker, Route.Permissions, Route.PhoneControl, Route.Appearance, Route.About, Route.Licenses,
-    Route.PhoneSetup, Route.Placeholder,
+    Route.RolePicker, Route.Permissions, Route.PhoneControl, Route.PhoneOps, Route.AppAccess, Route.AppPace,
+    Route.SelfCheck, Route.Appearance, Route.About, Route.Licenses,
+    Route.PhoneSetup, Route.Feature, Route.Placeholder,
+    Route.SavedTasks, Route.Plans, Route.Files, Route.Browser, Route.MiniApps, Route.Calls, Route.Teach,
+    Route.Terminal, Route.RunDetail,
+    Route.MiniAppRun, Route.FileViewer, Route.CallHistory, Route.CallSettings, Route.CallPersona,
+    Route.CallTemplates, Route.CallAudioCheck, Route.VoiceCall,
 )
 
 @Composable
@@ -142,38 +207,78 @@ fun ShiinaRoot() {
     }
 
     val settings = remember { SettingsState() }
-    // Restore persisted providers + main model (ProviderStore) over the mock defaults.
+    // Hydrate from ProviderStore + SettingsPrefs: the list holds only what was
+    // really saved, so an untouched install shows the empty state.
     remember(context) {
+        settings.bind(context)
         val stored = ProviderStore.load(context)
-        if (stored.isNotEmpty()) {
-            settings.providers.clear()
-            settings.providers += stored.map { ProviderInfo(it.name, it.models, baseUrl = it.baseUrl, apiKey = it.apiKey, kind = it.kind) }
-        }
+        settings.providers.clear()
+        settings.providers += stored.map { ProviderInfo(it.name, it.models, baseUrl = it.baseUrl, apiKey = it.apiKey, kind = it.kind) }
         ProviderStore.loadMainModel(context)?.let { settings.mainModel = it }
+        // Hydrate the rest of Settings from real persisted prefs and device state.
+        val p = SettingsPrefs.load(context)
+        settings.webSearch = p.webSearch
+        settings.readNotifications = p.readNotifications
+        settings.connectComputer = p.connectComputer
+        settings.floatingCapsule = if (p.floatingCapsule) "On" else "Off"
+        settings.language = p.language
+        settings.personaName = p.personaName
+        settings.visionChoice = p.visionChoice
+        settings.imageModel = p.imageModel
+        settings.videoModel = p.videoModel
+        settings.operatingPace = p.operatingPace
+        // Phone control readiness uses the single setup definition
+        // (phoneReadyNow: accessibility on + wireless on-or-absent on this
+        // phone) so onboarding, the Settings pill, and PhoneControlSection
+        // agree. Notification access is a separate row, not a readiness gate.
+        settings.phoneReady = phoneReadyNow(context)
         Unit
     }
-    val chat = remember { ChatState(scope, context.applicationContext) }
-    var onboardingDone by rememberSaveable { mutableStateOf(false) }
+    // One shared sandbox port (also mounted by TerminalRoot and forwarded to
+    // ChatLoopRunner via ChatState): terminal state and task runs share it.
+    val sandboxPort = remember(context) { SandboxPortImpl(context.applicationContext) }
+    val chat = remember { ChatState(scope, context.applicationContext, sandbox = sandboxPort) }
+    var onboardingDone by rememberSaveable {
+        mutableStateOf(
+            context.getSharedPreferences("shiina_onboarding", Context.MODE_PRIVATE)
+                .getBoolean("done", false)
+        )
+    }
+    SideEffect {
+        context.getSharedPreferences("shiina_onboarding", Context.MODE_PRIVATE)
+            .edit().putBoolean("done", onboardingDone).apply()
+    }
 
     val stack = remember { mutableStateListOf(if (onboardingDone) NavEntry(Route.Chat) else NavEntry(Route.Welcome)) }
     var drawerOpen by remember { mutableStateOf(false) }
     var reopenDrawerOnBack by remember { mutableStateOf(false) }
-    var hasProjects by remember { mutableStateOf(false) }
-    var showNewProject by remember { mutableStateOf(false) }
+    var createProjectOpen by remember { mutableStateOf(false) }
 
-    val sessions = remember {
-        mutableStateListOf(
-            SessionRow("s1", "Play anime on Anilab2", "12:33", "Recent", current = true),
-            SessionRow("s2", "Watch Tower Climb Survival gameplay", "Yesterday", "Recent", subtitle = "m.youtube.com", chip = "Web"),
-            SessionRow("s3", "Access Anilab2 anime site", "Yesterday", "Recent"),
-            SessionRow("s4", "Summarize my inbox", "Yesterday", "Recent"),
-            SessionRow("s5", "Plan a trip to Manila", "Mon", "Recent"),
-            SessionRow("s6", "Tower Climb Survival tips", "Mon", "Recent"),
-            SessionRow("s7", "Book a flight to Manila", "Last week", "Recent"),
-            SessionRow("s8", "Old project notes", "Last week", "Archived"),
-        )
+    // Drawer rows come from the persisted store only: pinned first, then most
+    // recently changed, each dated from its own updatedAt. Nothing is invented —
+    // a fresh install has no conversations and the drawer lists none. Project
+    // membership lives in ProjectStore (the conversation record has no
+    // project field); run state comes from ChatState for the open chat only.
+    val conversations = remember(context) { ConversationStore.of(context) }
+    val projectStore = remember(context) { ProjectStore.of(context) }
+    var sessionsTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(conversations, projectStore) {
+        val onStoreChange: () -> Unit = { sessionsTick++ }
+        conversations.observe(onStoreChange)
+        projectStore.observe(onStoreChange)
+        onDispose {
+            conversations.unobserve(onStoreChange)
+            projectStore.unobserve(onStoreChange)
+        }
     }
-    var currentSessionId by remember { mutableStateOf("s1") }
+    // Keeps the relative times honest ("Today 12:33" → "Yesterday") while the drawer stays open.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            sessionsTick++
+        }
+    }
+    val currentSessionId = chat.conversationId.orEmpty()
 
     fun push(route: Route, param: String = "") {
         val entry = NavEntry(route, param)
@@ -188,12 +293,15 @@ fun ShiinaRoot() {
         }
     }
     fun resetChat() { stack.clear(); stack += NavEntry(Route.Chat) }
+    fun popToChat() {
+        val idx = stack.indexOfLast { it.route == Route.Chat }
+        if (idx >= 0) { while (stack.size > idx + 1) stack.removeAt(stack.lastIndex) }
+        else resetChat()
+    }
     fun newChat() {
+        // The store creates the row and the page opens it empty; this is the only
+        // action that starts a conversation with no turns.
         chat.newChat()
-        val id = "new-${System.currentTimeMillis()}"
-        currentSessionId = id
-        sessions.add(0, SessionRow(id, "New chat", "now", "Recent", current = true))
-        // mark previous current off is cosmetic via currentSessionId compare in drawer
     }
     fun pushFromDrawer(route: Route, param: String) {
         drawerOpen = false
@@ -204,6 +312,188 @@ fun ShiinaRoot() {
     androidx.compose.runtime.LaunchedEffect(onboardingDone) {
         if (onboardingDone && stack.none { it.route == Route.Chat }) { stack.clear(); stack += NavEntry(Route.Chat) }
         if (!onboardingDone && stack.size == 1 && stack.first().route == Route.Chat) { /* returning user in same process: keep chat */ }
+    }
+
+    // Arriving intents (MainActivity holder): share-in files land in the
+    // draft; self-screen extras (PhoneToolsHost) open their page. Each is
+    // consumed once — cleared before any work so a recomposition or a
+    // resume can never attach the same share twice.
+    //
+    // Host integration: the self-screen registry (PhoneToolsHost contract)
+    // is registered here, once, pointing at this nav stack. A handler
+    // returning true means the page really opened in the foreground, so
+    // AndroidSelfPort.openScreen reports opened+foreground instead of the
+    // detached-intent fallback. Handlers are removed on dispose.
+    DisposableEffect(Unit) {
+        val wires = listOf("chat", "settings", "memory", "plans", "browser", "models", "usage", "about")
+        for (wire in wires) {
+            SelfScreenRegistry.register(wire) { _, _ ->
+                when (wire) {
+                    "chat" -> { popToChat(); true }
+                    "settings" -> { push(Route.Settings); true }
+                    "memory" -> { push(Route.Feature, Feature.MEMORY); true }
+                    "plans" -> { push(Route.Plans); true }
+                    "browser" -> { push(Route.Browser); true }
+                    "models" -> { push(Route.Models); true }
+                    "usage" -> { push(Route.Feature, Feature.TOKEN); true }
+                    "about" -> { push(Route.About); true }
+                    else -> false
+                }
+            }
+        }
+        onDispose { for (wire in wires) SelfScreenRegistry.unregister(wire) }
+    }
+
+    // Host integration (P171–P180 capsule): register the capsule actions
+    // once. Slots: NEW_CHAT / VOICE_CALL / TEACH / OPEN_SHIINA navigate;
+    // SAVED_TASK:<id> fills that task's instructions into the chat draft
+    // (the host picker that assigns ids does not exist yet, so stored ids
+    // are honoured but never invented). Chat send goes through the real
+    // send path; stop stops the live runs. The master switch starts/stops
+    // CapsuleService (overlay gate is re-checked by the service itself).
+    DisposableEffect(Unit) {
+        CapsuleStateHolder.registerActions(
+            CapsuleActions(
+                onSlotAction = { slotId ->
+                    when {
+                        slotId == CapsuleShortcutsPrefs.SLOT_NEW_CHAT -> { newChat(); popToChat() }
+                        slotId == CapsuleShortcutsPrefs.SLOT_VOICE_CALL -> push(Route.VoiceCall)
+                        slotId == CapsuleShortcutsPrefs.SLOT_TEACH -> push(Route.Teach)
+                        slotId == CapsuleShortcutsPrefs.SLOT_OPEN_SHIINA -> popToChat()
+                        slotId.startsWith(CapsuleShortcutsPrefs.SAVED_TASK_PREFIX) -> {
+                            val id = slotId.removePrefix(CapsuleShortcutsPrefs.SAVED_TASK_PREFIX).trim()
+                            val task = runCatching {
+                                com.example.shiina.tasks.SavedTaskStore.load(context).firstOrNull { it.id == id }
+                            }.getOrNull()
+                            if (task != null) {
+                                chat.fillDraft(task.instructions)
+                                popToChat()
+                            } else {
+                                CapsuleStateHolder.publishNote("Saved task not found — nothing opened.")
+                            }
+                        }
+                        else -> CapsuleStateHolder.publishNote("Unknown capsule shortcut — nothing opened.")
+                    }
+                },
+                onSend = { text ->
+                    chat.fillDraft(text)
+                    chat.send()
+                    popToChat()
+                },
+                onStop = { chat.stop() },
+                onOpenFull = { popToChat() },
+                onAnswer = { text ->
+                    chat.fillDraft(text)
+                    chat.send()
+                    popToChat()
+                },
+                onDismissNeedsYou = { CapsuleStateHolder.clearNeedsYou() },
+                onOpenApp = { popToChat() },
+                onSetEnabled = { enabled ->
+                    runCatching {
+                        if (enabled) {
+                            context.startService(Intent(context, CapsuleService::class.java))
+                        } else {
+                            context.stopService(Intent(context, CapsuleService::class.java))
+                            CapsuleStateHolder.publishVisualState(CapsuleVisualState.Closed)
+                        }
+                    }.onFailure {
+                        CapsuleStateHolder.publishNote("Capsule service could not be ${if (enabled) "started" else "stopped"}: ${it.message ?: it.javaClass.simpleName}")
+                    }
+                },
+            ),
+        )
+        onDispose { CapsuleStateHolder.registerActions(null) }
+    }
+
+    // Host integration (P171): the capsule service is a plain started
+    // service the system may kill while backgrounded; when Shiina returns
+    // to the foreground with the master switch on, restart it (the service
+    // re-checks the overlay grant on every start).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME &&
+                CapsuleShortcutsPrefs.isCapsuleEnabled(context)
+            ) {
+                runCatching {
+                    context.startService(Intent(context, CapsuleService::class.java))
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Host integration (P235 assistant): register the panel callbacks.
+    // screenTextProvider stays null — Android gives assistant sessions no
+    // screen capture, and the panel says so honestly. onSendToChat goes
+    // through the real chat send path and returns the honest line that no
+    // synchronous reply exists (the reply lands in the chat itself).
+    DisposableEffect(Unit) {
+        AssistPanelHolder.register(
+            screenTextProvider = null,
+            onSendToChat = { text ->
+                chat.fillDraft(text)
+                chat.send()
+                "Sent to chat — Shiina's reply appears in the chat."
+            },
+            onBack = { pop() },
+        )
+        onDispose { AssistPanelHolder.onBack = null; AssistPanelHolder.onSendToChat = null }
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            val intent = PendingIntents.arrived
+            if (intent == null) { delay(400); continue }
+            PendingIntents.arrived = null
+            val action = intent.action
+            if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
+                val result = ShareInHandler.copyShared(context, intent)
+                if (result is ShareInResult.Ok) {
+                    withContext(Dispatchers.IO) {
+                        var room = AttachmentPicker.MAX_ATTACHMENTS - chat.attachments.size
+                        for (file in result.files) {
+                            if (room <= 0) break
+                            val uri = runCatching {
+                                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                            }.getOrNull() ?: continue
+                            val picked = AttachmentPicker.read(context, uri)
+                            if (picked is Picked.Ok) {
+                                AttachmentPicker.attach(chat, picked.picked)
+                                room--
+                            }
+                        }
+                    }
+                    ShareInHandler.sharedText(intent)?.let { chat.fillDraft(it) }
+                    popToChat()
+                }
+                continue
+            }
+            val selfFile = intent.getStringExtra(AndroidSelfPort.EXTRA_SELF_FILE)?.takeIf { it.isNotBlank() }
+            if (selfFile != null) {
+                // PhoneToolsHost.openFile fallback contract: open the real
+                // file viewer for the requested path (sandbox-workspace
+                // relative paths resolve under filesDir/workspace).
+                val file = java.io.File(selfFile).let { f ->
+                    if (f.isAbsolute) f else java.io.File(context.filesDir, "workspace/$selfFile")
+                }
+                if (file.isFile) push(Route.FileViewer, file.absolutePath)
+                continue
+            }
+            when (intent.getStringExtra(AndroidSelfPort.EXTRA_SELF_SCREEN)) {
+                "chat" -> popToChat()
+                "settings" -> push(Route.Settings)
+                "memory" -> push(Route.Feature, Feature.MEMORY)
+                "plans" -> push(Route.Plans)
+                "browser" -> push(Route.Browser)
+                "models" -> push(Route.Models)
+                "usage" -> push(Route.Feature, Feature.TOKEN)
+                "about" -> push(Route.About)
+                else -> Unit // not a self-screen intent: ignore
+            }
+        }
     }
 
     val current = stack.last()
@@ -224,8 +514,8 @@ fun ShiinaRoot() {
             AnimatedContent(
                 targetState = current,
                 transitionSpec = {
-                    (androidx.compose.animation.slideInHorizontally(tween(220)) { it } + androidx.compose.animation.fadeIn(tween(140))) togetherWith
-                        (androidx.compose.animation.slideOutHorizontally(tween(220)) { -it / 4 } + androidx.compose.animation.fadeOut(tween(200)))
+                    (androidx.compose.animation.slideInHorizontally(tween(com.example.shiina.settings.SettingsMotion.millis(220))) { it } + androidx.compose.animation.fadeIn(tween(com.example.shiina.settings.SettingsMotion.millis(140)))) togetherWith
+                        (androidx.compose.animation.slideOutHorizontally(tween(com.example.shiina.settings.SettingsMotion.millis(220))) { -it / 4 } + androidx.compose.animation.fadeOut(tween(com.example.shiina.settings.SettingsMotion.millis(200))))
                 },
                 label = "nav",
             ) { entry ->
@@ -240,6 +530,7 @@ fun ShiinaRoot() {
                         onNext = { push(Route.PhoneSetup, "onboarding") },
                         onOpenRole = { push(Route.RolePicker, it) },
                         onProviders = { push(Route.Providers) },
+                        onOpenUsage = { push(Route.Feature, Feature.TOKEN) },
                         onSkipSetup = { onboardingDone = true; resetChat() },
                     )
                     Route.PhoneSetup -> {
@@ -259,47 +550,122 @@ fun ShiinaRoot() {
                         drawerOpen = drawerOpen,
                         onDrawerOpenChange = { drawerOpen = it },
                         content = {
+                            Column(Modifier.fillMaxSize()) {
+                                // Downloaded update waiting to install (P230):
+                                // re-read on resume so a download that finished
+                                // in Settings appears here without a relaunch.
+                                var updateTick by remember { mutableIntStateOf(0) }
+                                DisposableEffect(lifecycleOwner) {
+                                    val observer = LifecycleEventObserver { _, event ->
+                                        if (event == Lifecycle.Event.ON_RESUME) updateTick++
+                                    }
+                                    lifecycleOwner.lifecycle.addObserver(observer)
+                                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                                }
+                                key(updateTick) {
+                                    UpdateReadyCapsule(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
+                                }
+                                Box(Modifier.fillMaxSize()) {
                             ChatScreen(
+                                onOpenRunDetail = { taskId -> push(Route.RunDetail, taskId) },
+                                onOpenHowItWent = { taskId -> push(Route.RunDetail, taskId) },
+                                onOpenVoiceHistory = { push(Route.Calls, entry.param) },
+                                onOpenVoiceSettings = { push(Route.Feature, Feature.VOICE_HUB) },
+                                onExportConversation = { push(Route.Feature, Feature.BACKUP) },
                                 state = chat,
-                                hasRunningOtherChats = sessions.any { it.running && it.id != currentSessionId },
+                                // One conversation is live at a time: switching stops the
+                                // previous one, so no other chat can be running.
+                                hasRunningOtherChats = false,
                                 onOpenDrawer = { drawerOpen = true },
                                 onNewChat = { newChat() },
                                 onMenuAction = { action ->
                                     when (action) {
                                         "Models" -> push(Route.Models)
+                                        "Tasks in this chat" -> push(Route.SavedTasks, entry.param)
+                                        "Voice chat history" -> push(Route.Calls, entry.param)
+                                        "Voice chat settings" -> push(Route.Feature, Feature.VOICE_HUB)
+                                        "Export conversation" -> push(Route.Feature, Feature.BACKUP)
                                         else -> push(Route.Placeholder, action)
                                     }
                                 },
                             )
+                                }
+                            }
                         },
                         drawer = {
+                            // Read the real store every time the drawer opens (so it is
+                            // fresh after a resume) and on every store change.
+                            val now = System.currentTimeMillis()
+                            val openId = chat.conversationId.orEmpty()
+                            val working = chat.working
+                            val rows = remember(drawerOpen, sessionsTick, openId, working) {
+                                conversations.list().map { record ->
+                                    val running = working && record.id == openId
+                                    SessionRow(
+                                        id = record.id,
+                                        title = record.title.ifBlank { ChatTitles.NEW_TITLE },
+                                        time = ChatTitles.relativeTime(record.updatedAtMs, now),
+                                        section = when {
+                                            record.archived -> "Archived"
+                                            running -> "Running"
+                                            record.pinned -> "Pinned"
+                                            else -> "Recent"
+                                        },
+                                        current = record.id == openId,
+                                        running = running,
+                                        subtitle = if (running) "Working" else null,
+                                        chip = if (record.archived) "Archived" else null,
+                                        pinned = record.pinned,
+                                        archived = record.archived,
+                                        projectId = projectStore.projectOf(record.id),
+                                    )
+                                }
+                            }
                             DrawerContent(
-                                sessions = sessions.toList(),
-                                currentSessionId = currentSessionId,
-                                hasProjects = hasProjects,
+                                sessions = rows,
+                                currentSessionId = openId,
                                 setupIncomplete = !settings.phoneReady || settings.mainModel == null,
+                                store = conversations,
+                                projectsStore = projectStore,
+                                conversationWorking = working,
                                 onClose = { drawerOpen = false },
                                 onNewChat = { newChat(); drawerOpen = false },
                                 onOpenSession = { row ->
-                                    currentSessionId = row.id
-                                    if (row.id == "s1") chat.seedConversation() else chat.newChat()
+                                    // That conversation's own stored turns, not a fresh chat.
+                                    chat.openConversation(row.id)
                                     drawerOpen = false
                                 },
                                 onNav = { key ->
                                     when (key) {
-                                        "update" -> pushFromDrawer(Route.Placeholder, "Update")
-                                        "saved" -> pushFromDrawer(Route.Placeholder, "Saved tasks")
-                                        "plans" -> pushFromDrawer(Route.Placeholder, "Scheduled tasks")
-                                        "files" -> pushFromDrawer(Route.Placeholder, "Files")
-                                        "browser" -> pushFromDrawer(Route.Placeholder, "Browser")
-                                        "mini" -> pushFromDrawer(Route.Placeholder, "Mini apps")
-                                        "calls" -> pushFromDrawer(Route.Placeholder, "AI calls")
-                                        "teach" -> pushFromDrawer(Route.Placeholder, "Teach Shiina")
+                                        "update" -> pushFromDrawer(Route.Feature, "Update")
+                                        "saved" -> pushFromDrawer(Route.SavedTasks, "")
+                                        "plans" -> pushFromDrawer(Route.Plans, "")
+                                        "files" -> pushFromDrawer(Route.Files, "")
+                                        "browser" -> pushFromDrawer(Route.Browser, "")
+                                        "mini" -> pushFromDrawer(Route.MiniApps, "")
+                                        "calls" -> pushFromDrawer(Route.Calls, "")
+                                        "teach" -> pushFromDrawer(Route.Teach, "")
                                         else -> pushFromDrawer(Route.Placeholder, key)
                                     }
                                 },
-                                onOpenSettings = { pushFromDrawer(Route.Settings, ""); },
-                                onNewProject = { drawerOpen = false; showNewProject = true },
+                                onOpenSettings = { pushFromDrawer(Route.Settings, "") },
+                                onOpenUpdate = { pushFromDrawer(Route.Feature, "Update") },
+                                onResendLast = { row, text ->
+                                    // Resend goes through the real send path: open that
+                                    // chat, put its last user words in the draft, send.
+                                    chat.openConversation(row.id)
+                                    chat.fillDraft(text)
+                                    chat.send()
+                                    drawerOpen = false
+                                },
+                                onConversationDeleted = { id ->
+                                    // The open chat was deleted: leave the page on a
+                                    // fresh chat instead of writing its next turn to a
+                                    // ghost row (ChatState recreates one on send).
+                                    if (id == openId) newChat()
+                                },
                             )
                         },
                     )
@@ -314,28 +680,39 @@ fun ShiinaRoot() {
                                 SettingsRoute.PhoneControl -> push(Route.PhoneControl)
                                 SettingsRoute.Appearance -> push(Route.Appearance)
                                 SettingsRoute.About -> push(Route.About)
-                                SettingsRoute.Backup -> push(Route.Placeholder, "Backup & data")
-                                SettingsRoute.Proactive -> push(Route.Placeholder, "Read notifications")
-                                SettingsRoute.Skills -> push(Route.Placeholder, "Skills")
+                                SettingsRoute.Backup -> push(Route.Feature, Feature.BACKUP)
+                                SettingsRoute.Proactive -> push(Route.Feature, Feature.NOTIFICATIONS)
+                                SettingsRoute.Skills -> push(Route.Feature, Feature.SKILLS)
+                                SettingsRoute.SavedTasks -> push(Route.SavedTasks, "")
                                 SettingsRoute.Placeholder -> push(Route.Placeholder, "Settings")
                             }
                         },
-                        onPlaceholder = { push(Route.Placeholder, it) },
+                        onPlaceholder = { key ->
+                            when (key) {
+                                "PhoneOps" -> push(Route.PhoneOps)
+                                "SelfCheck" -> push(Route.SelfCheck)
+                                "AppPace" -> push(Route.AppPace)
+                                else -> push(Route.Feature, key)
+                            }
+                        },
+                        onOpenSavedTasks = { push(Route.SavedTasks, "") },
                     )
-                    Route.Advanced -> AdvancedSettings(settings, onBack = { pop() }, onPlaceholder = { push(Route.Placeholder, it) })
+                    Route.Advanced -> AdvancedSettings(settings, onBack = { pop() }, onPlaceholder = { push(Route.Feature, it) })
                     Route.Models -> ModelsHub(
                         state = settings, onBack = { pop() },
                         onOpenRole = { push(Route.RolePicker, it) },
                         onProviders = { push(Route.Providers) },
-                        onPlaceholder = { push(Route.Placeholder, it) },
+                        onPlaceholder = { push(Route.Feature, it) },
                     )
-                    Route.Providers -> ProvidersPage(settings, onBack = { pop() }, onAddProvider = { push(Route.AddProvider) }, onPlaceholder = { push(Route.Placeholder, it) })
-                    Route.AddProvider -> VendorDirectoryPage(settings, onBack = { pop() }, onPickVendor = { push(Route.VendorForm, it) }, onPlaceholder = { push(Route.Placeholder, it) })
+                    Route.Providers -> ProvidersPage(settings, onBack = { pop() }, onAddProvider = { push(Route.AddProvider) }, onPlaceholder = { push(Route.Feature, it) })
+                    Route.AddProvider -> VendorDirectoryPage(settings, onBack = { pop() }, onPickVendor = { push(Route.VendorForm, it) }, onPlaceholder = { push(Route.Feature, it) })
                     Route.VendorForm -> VendorFormPage(
                         vendor = entry.param.ifBlank { "OpenAI" },
                         onBack = { pop() },
                         onSaved = { p: ProviderInfo ->
-                            if (settings.providers.none { it.name == p.name }) settings.providers += p
+                            // Upsert in the live list (same display name replaces, like ProviderStore.save).
+                            val at = settings.providers.indexOfFirst { it.name == p.name }
+                            if (at >= 0) settings.providers[at] = p else settings.providers += p
                             ProviderStore.save(
                                 context,
                                 StoredProvider(
@@ -357,8 +734,19 @@ fun ShiinaRoot() {
                         state = settings, role = entry.param.ifBlank { "Main model" },
                         onBack = { pop() }, onAddProvider = { push(Route.AddProvider) },
                     )
-                    Route.Permissions -> PermissionsPage(settings, onBack = { pop() }, onPlaceholder = { push(Route.Placeholder, it) })
-                    Route.PhoneControl -> PhoneControlPage(settings, onBack = { pop() }, onPlaceholder = { push(Route.Placeholder, it) }, onOpenSetup = { push(Route.PhoneSetup, "settings") })
+                    Route.Permissions -> PermissionsPage(settings, onBack = { pop() }, onPlaceholder = { push(Route.Feature, it) })
+                    Route.PhoneControl -> PhoneControlPage(settings, onBack = { pop() }, onPlaceholder = { push(Route.Feature, it) }, onOpenSetup = { push(Route.PhoneSetup, "settings") })
+                    Route.PhoneOps -> PhoneOpsScreen(
+                        state = settings,
+                        onBack = { pop() },
+                        onOpenSetup = { push(Route.PhoneSetup, "settings") },
+                        onOpenFeature = { push(Route.Feature, it) },
+                        onOpenAppAccess = { push(Route.AppAccess) },
+                        onOpenAppPace = { push(Route.AppPace) },
+                    )
+                    Route.AppAccess -> AppAccessScreen(onBack = { pop() })
+                    Route.AppPace -> AppPaceScreen(state = settings, onBack = { pop() })
+                    Route.SelfCheck -> SelfCheckRoot(onBack = { pop() })
                     Route.Appearance -> AppearancePage(
                         state = settings, mode = themeMode, accent = accent,
                         onMode = { updateMode(it) }, onAccent = { updateAccent(it) }, onBack = { pop() },
@@ -374,42 +762,199 @@ fun ShiinaRoot() {
                         },
                         onRemoveImage = { ThemeStore.removeImage(context); bgVersion++ },
                     )
-                    Route.About -> AboutPage(BuildConfig.VERSION_NAME, BuildConfig.GIT_HASH, onBack = { pop() }, onLicenses = { push(Route.Licenses) }, onPlaceholder = { push(Route.Placeholder, it) })
+                    Route.About -> AboutPage(BuildConfig.VERSION_NAME, BuildConfig.GIT_HASH, onBack = { pop() }, onLicenses = { push(Route.Licenses) }, onPlaceholder = { push(Route.Feature, it) })
                     Route.Licenses -> LicensesPage(onBack = { pop() })
+                    Route.Feature -> {
+                        val feature = when (entry.param) {
+                            "Update" -> "Update"
+                            else -> entry.param
+                        }
+                        if (feature in Feature.all || feature == "Update") {
+                            FeaturePage(feature, settings, onBack = { pop() })
+                        } else {
+                            PlaceholderRoute(title = feature.ifBlank { "Shiina" }, onBack = { pop() })
+                        }
+                    }
+                    // Drawer destinations whose screens are built by other
+                    // agents in parallel: the route is real and carries the
+                    // same feature string the page is registered under, so
+                    // each opens its FeaturePage (honest not-built page)
+                    // today and the real screen tomorrow without rewiring.
+                    Route.SavedTasks -> SavedTasksRoot(
+                        onBack = { pop() },
+                        onFillDraft = { text -> chat.fillDraft(text) },
+                        onRunTask = { task: SavedTask ->
+                            // Real run path: instructions become the chat goal.
+                            chat.fillDraft(task.instructions)
+                            popToChat()
+                            chat.send()
+                        },
+                    )
+                    Route.Plans -> PlansRoot(
+                        onBack = { pop() },
+                        threadId = chat.conversationId ?: "local",
+                        onRunNow = { plan: Plan ->
+                            // Real run path: the plan's goal becomes the chat goal.
+                            chat.fillDraft(plan.what)
+                            popToChat()
+                            chat.send()
+                        },
+                        onEditFromChat = { plan: Plan ->
+                            chat.fillDraft(plan.what)
+                            popToChat()
+                        },
+                    )
+                    Route.Files -> FileLibraryRoot(
+                        onBack = { pop() },
+                        onAddToDraft = { files ->
+                            scope.launch(Dispatchers.IO) {
+                                var room = AttachmentPicker.MAX_ATTACHMENTS - chat.attachments.size
+                                for (file in files) {
+                                    if (room <= 0) break
+                                    val uri = runCatching {
+                                        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                    }.getOrNull() ?: continue
+                                    val picked = AttachmentPicker.read(context, uri)
+                                    if (picked is Picked.Ok) {
+                                        AttachmentPicker.attach(chat, picked.picked)
+                                        room--
+                                    }
+                                }
+                            }
+                        },
+                        onOpenTerminal = { push(Route.Terminal) },
+                    )
+                    Route.Browser -> BrowserRoot(
+                        onBack = { pop() },
+                        onOpenInChat = { url, title ->
+                            chat.fillDraft(
+                                listOf(title, url).filter { it.isNotBlank() }.joinToString("\n"),
+                            )
+                            popToChat()
+                        },
+                        onAskPage = { draft ->
+                            chat.fillDraft(draft)
+                            popToChat()
+                        },
+                    )
+                    Route.MiniApps -> MiniAppsRoot(
+                        onBack = { pop() },
+                        onOpenRun = { appId -> push(Route.MiniAppRun, appId) },
+                    )
+                    Route.MiniAppRun -> MiniAppRunRoot(
+                        appId = entry.param,
+                        onBack = { pop() },
+                    )
+                    Route.FileViewer -> {
+                        val file = java.io.File(entry.param)
+                        if (file.isFile) {
+                            FileViewerRoot(file = file, onBack = { pop() })
+                        } else {
+                            PlaceholderRoute(title = "File not found", onBack = { pop() })
+                        }
+                    }
+                    Route.Calls -> CallSettingsRoot(
+                        onBack = { pop() },
+                        onOpenPersona = { push(Route.CallPersona) },
+                        onOpenTemplates = { push(Route.CallTemplates) },
+                        onOpenAudioCheck = { push(Route.CallAudioCheck) },
+                        onOpenHistory = { push(Route.CallHistory) },
+                    )
+                    Route.CallHistory -> CallHistoryRoot(
+                        onBack = { pop() },
+                        transcriptProvider = null,
+                        onDraftFollowUp = { record ->
+                            chat.fillDraft(
+                                "Draft a follow-up message for the call with ${record.number.ifBlank { record.contactName.ifBlank { "this contact" } }} " +
+                                    "on ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(record.startedAtMillis))} " +
+                                    "(${record.durationSeconds}s, ${record.outcome.ifBlank { "unknown outcome" }}).",
+                            )
+                            popToChat()
+                        },
+                    )
+                    Route.CallSettings -> CallSettingsRoot(
+                        onBack = { pop() },
+                        onOpenPersona = { push(Route.CallPersona) },
+                        onOpenTemplates = { push(Route.CallTemplates) },
+                        onOpenAudioCheck = { push(Route.CallAudioCheck) },
+                        onOpenHistory = { push(Route.CallHistory) },
+                    )
+                    Route.CallPersona -> CallPersonaRoot(onBack = { pop() })
+                    Route.CallTemplates -> CallTemplatesRoot(onBack = { pop() })
+                    Route.CallAudioCheck -> CallAudioCheckRoot(onBack = { pop() })
+                    Route.VoiceCall -> VoiceCallRoot(onBack = { pop() })
+                    Route.Teach -> TeachRoot(onBack = { pop() }, onSaved = { pop() })
+                    Route.Terminal -> TerminalRoot(
+                        workspace = chat.conversationId ?: "shiina-chat",
+                        onBack = { pop() },
+                        port = sandboxPort,
+                    )
+                    Route.RunDetail -> RunDetailPage(
+                        state = chat,
+                        taskId = entry.param,
+                        onBack = { pop() },
+                    )
+                    // Kept only while other files still push it (Settings
+                    // home's Placeholder route, the chat menu fallback):
+                    // the page says plainly that it is not built yet.
                     Route.Placeholder -> PlaceholderRoute(title = entry.param.ifBlank { "Shiina" }, onBack = { pop() })
                 }
             }
         }
     }
 
-    if (showNewProject) {
-        var name by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showNewProject = false },
-            title = { Text("New project") },
-            text = {
-                Column {
-                    Text("Give this project a name. Chats can be grouped under it.")
-                    Spacer(Modifier.height(12.dp))
-                    androidx.compose.foundation.text.BasicTextField(
-                        value = name, onValueChange = { name = it }, singleLine = true,
-                        decorationBox = { inner -> Box { if (name.isEmpty()) Text("Project name", color = Color.Gray); inner() } },
-                    )
-                }
+    if (createProjectOpen) {
+        com.example.shiina.chat.ProjectNameDialog(
+            onDismiss = { createProjectOpen = false },
+            onSave = { name ->
+                // Real create: trimmed, non-blank (the dialog disables
+                // blank saves), persisted by ProjectStore. The drawer
+                // refreshes itself from the store's change notification.
+                projectStore.create(name)
+                createProjectOpen = false
             },
-            confirmButton = {
-                TextButton(onClick = { hasProjects = true; showNewProject = false }) { Text("Create") }
-            },
-            dismissButton = { TextButton(onClick = { showNewProject = false }) { Text("Cancel") } },
         )
+    }
+
+    // Host integration (P235 assistant): when the voice-interaction session
+    // shows the panel (long-press power as default assistant), render it
+    // over the current route. AssistPanelRoot reads the holder callbacks
+    // registered above; hardware back hides the panel via onBack.
+    var assistVisible by remember { mutableStateOf(AssistPanelHolder.visible) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            assistVisible = AssistPanelHolder.visible
+            delay(300)
+        }
+    }
+    if (assistVisible) {
+        Box(Modifier.fillMaxSize()) {
+            AssistPanelRoot(
+                onBack = { pop() },
+                onSendToChat = AssistPanelHolder.onSendToChat,
+                screenTextProvider = AssistPanelHolder.screenTextProvider,
+            )
+        }
+    }
+    BackHandler(enabled = assistVisible) {
+        AssistPanelHolder.onBack?.invoke() ?: pop()
     }
 }
 
+/**
+ * The not-built page kept for [Route.Placeholder] and unknown feature
+ * strings: other files still push it, so it says plainly that the screen
+ * is not built yet instead of pretending to be content.
+ */
 @Composable
 private fun PlaceholderRoute(title: String, onBack: () -> Unit) {
     PlainPage(title = title, onBack = onBack) {
         GroupCard {
-            ListRow(title, subtitle = "Recreated shell state — content mounts here in Shiina.", first = true, chevron = false)
+            ListRow(
+                title,
+                subtitle = "Not built yet — this destination has no screen in this build.",
+                first = true, chevron = false,
+            )
         }
         FooterNote("Built with Mika’s plain-list layout: white groups on grey, back-chevron top bar.")
         Spacer(Modifier.height(8.dp))

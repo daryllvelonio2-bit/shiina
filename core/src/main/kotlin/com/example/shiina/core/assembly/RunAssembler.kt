@@ -3,6 +3,7 @@ package com.example.shiina.core.assembly
 import com.example.shiina.core.capability.Capability
 import com.example.shiina.core.agent.CoreSections
 import com.example.shiina.core.general.GeneralGroup
+import com.example.shiina.core.general.SurfaceAware
 import com.example.shiina.core.run.GUEST_VERBS
 import com.example.shiina.core.run.RunSpec
 import com.example.shiina.core.run.Attendance
@@ -30,7 +31,12 @@ internal class RunAssembler(private val providers: List<CapabilityProvider>) {
         // 子任务有哪些能力由 SpawnAgent 写进 capabilities(和主任务一样能操作;并排派的不给手机屏)
         val capabilities = providers.filter { !spec.guest && (spec.capabilities == null || it.id in spec.capabilities) }
             .mapNotNull { it.open(spec) }
-        val general = GeneralGroup.tools.filterNot { (spec.readOnly || child) && it.verb == Verb.MemoryEdit }
+        // No capability in this run provides a screen (Shiina's Phase-1 text chat): drop the general
+        // tools that read one, so they are neither offered nor able to fail for want of a screen.
+        val hasSurfaces = capabilities.any { it.surface != null }
+        val general = GeneralGroup.tools
+            .filterNot { !hasSurfaces && (it.withScreens || it is SurfaceAware) }
+            .filterNot { (spec.readOnly || child) && it.verb == Verb.MemoryEdit }
             .filterNot { spec.provenance.attendance == Attendance.Unattended &&
             it.verb in setOf(Verb.AskUser, Verb.RequestConfirmation, Verb.HandToUser, Verb.ScheduleTask, Verb.ProfileEdit, Verb.SkillSave, Verb.SkillImport, Verb.MemoryEdit) }
             .filterNot { spec.provenance.origin == RunOrigin.Child && it.verb in setOf(Verb.SpawnAgent, Verb.MemorySave, Verb.MemoryEdit, Verb.ProfileEdit, Verb.ScheduleTask, Verb.SkillSave, Verb.SkillImport,

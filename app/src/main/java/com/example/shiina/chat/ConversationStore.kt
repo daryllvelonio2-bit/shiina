@@ -1,0 +1,227 @@
+package com.example.shiina.chat
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import com.example.shiina.core.agent.DeskTurn
+import com.example.shiina.core.agent.Turn
+import com.example.shiina.core.chat.ChatTitles
+import com.example.shiina.core.chat.ConversationCodec
+import com.example.shiina.core.chat.ConversationFile
+import com.example.shiina.core.chat.ConversationIndex
+import com.example.shiina.core.chat.ConversationRecord
+import com.example.shiina.core.learn.memory.MemoryNote
+import com.example.shiina.core.workspace.AtomicFiles
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * Shiina's conversation store: every conversation the drawer lists — id, title,
+ * createdAt, updatedAt, archived, pinned — together with the turns each one
+ * holds, in one app-private file (`conversations/shiina-chat.json`).
+ *
+ * The pure half lives in :core ([ConversationIndex] bookkeeping,
+ * [ConversationCodec] file format, [ChatTitles] naming/times); this class owns
+ * the file, the lock, the change notifications and the process-wide instance
+ * the drawer and the chat state share, so both read the same loaded index.
+ * Writes are atomic (temp file + rename) and happen on IO; reads hit memory.
+ * Nothing is seeded here — a fresh install has no conversations at all.
+ */
+class ConversationStore private constructor(context: Context) {
+    private val app = context.applicationContext
+    private val file = File(File(app.filesDir, DIR), FILE)
+    private val tmp = File(file.parentFile, "$FILE.tmp")
+    private val main = Handler(Looper.getMainLooper())
+
+    private val lock = Any()
+    private var loaded = false
+    private var index = ConversationIndex()
+    private var lastOpenedId: String? = null
+    private val listeners = CopyOnWriteArrayList<() -> Unit>()
+
+    /** Called on the main thread after every change that alters what the drawer lists. */
+    fun observe(listener: () -> Unit) { listeners += listener }
+
+    fun unobserve(listener: () -> Unit) { listeners -= listener }
+
+    /** Reads the file once, then answers from memory. Call off the main thread the first time. */
+    fun load(): List<ConversationRecord> = synchronized(lock) {
+        ensureLoaded()
+        index.list()
+    }
+
+    /** Drawer rows: pinned first, then newest change. */
+    fun list(): List<ConversationRecord> = load()
+
+    /**
+     * Drops the in-memory index and re-reads the on-disk file. Used after a
+     * backup restore replaced the file underneath us, so the next persist
+     * writes the restored data instead of overwriting it.
+     */
+    fun reloadFromDiskForRestore() {
+        synchronized(lock) {
+            loaded = false
+            index = ConversationIndex()
+            lastOpenedId = null
+            ensureLoaded()
+        }
+        notifyChanged()
+    }
+
+    fun find(id: String?): ConversationRecord? = synchronized(lock) {
+        ensureLoaded()
+        index.find(id)
+    }
+
+    fun turns(id: String?): List<Turn> = synchronized(lock) {
+        ensureLoaded()
+        index.turns(id)
+    }
+
+    /** The conversation the page was last in, so a restart opens it again (null before the first one). */
+    fun lastOpened(): String? = synchronized(lock) {
+        ensureLoaded()
+        lastOpenedId
+    }
+
+    fun rememberOpened(id: String?) {
+        val changed = synchronized(lock) {
+            ensureLoaded()
+            if (lastOpenedId == id) false else { lastOpenedId = id; true }
+        }
+        if (changed) persistAsync()
+    }
+
+    /** A new, empty conversation — the only thing that starts one with no turns. */
+    fun create(title: String = ChatTitles.NEW_TITLE, atMs: Long = System.currentTimeMillis()): ConversationRecord {
+        val record = synchronized(lock) {
+            ensureLoaded()
+            index.create(id = UUID.randomUUID().toString(), title = title, atMs = atMs)
+        }
+        persistAsync()
+        notifyChanged()
+        return record
+    }
+
+    fun rename(id: String, title: String): Boolean = mutate { it.rename(id, title) }
+
+    fun delete(id: String): Boolean = mutate { it.delete(id) }
+
+    fun setArchived(id: String, archived: Boolean): Boolean = mutate { it.setArchived(id, archived) }
+
+    fun archive(id: String): Boolean = setArchived(id, true)
+
+    fun unarchive(id: String): Boolean = setArchived(id, false)
+
+    fun setPinned(id: String, pinned: Boolean): Boolean = mutate { it.setPinned(id, pinned) }
+
+    fun pin(id: String): Boolean = setPinned(id, true)
+
+    fun unpin(id: String): Boolean = setPinned(id, false)
+
+    /**
+     * One more stored turn on [id]: it moves the conversation's updatedAt to the
+     * turn's own time and names the conversation from the first user message it
+     * ever held (max [ChatTitles.MAX_TITLE] characters).
+     */
+    fun appendTurn(id: String, turn: Turn, nowMs: Long = System.currentTimeMillis()): Boolean =
+        mutate { it.appendTurn(id, turn, nowMs) }
+
+    /** Re-derives the title from the first user message (no-op once it is named). */
+    fun updateTitle(id: String): Boolean = mutate { it.updateTitle(id) }
+
+    /** Conversations whose title or message text contains [query]; blank returns every row. */
+    fun search(query: String): List<ConversationRecord> = synchronized(lock) {
+        ensureLoaded()
+        index.search(query)
+    }
+
+    /** Attaches post-run memory notes to the report turn of [taskId] (Mika: notes ride the stored turn). */
+    fun updateNotes(taskId: String, notes: List<MemoryNote>) {
+        mutate { index ->
+            var target: Pair<String, Int>? = null
+            for (record in index.all()) {
+                val at = record.turns.indexOfLast { it.status == DeskTurn.REPORT_STATUS && taskId in it.deskTasks }
+                if (at >= 0) target = record.id to at
+            }
+            val (id, at) = target ?: return@mutate false
+            val turn = index.turns(id)[at]
+            if (turn.memoryNotes == notes) return@mutate false
+            index.replaceTurn(id, at, turn.copy(memoryNotes = notes))
+        }
+    }
+
+    private fun mutate(change: (ConversationIndex) -> Boolean): Boolean {
+        val changed = synchronized(lock) {
+            ensureLoaded()
+            change(index)
+        }
+        if (changed) {
+            // Synchronous write: the callers are already off the storage
+            // thread, and an async write would be lost when the process dies
+            // (the exact bug the relaunch check caught — Vivo kills the
+            // process on force-stop before the IO scope drains).
+            persistNow()
+            notifyChanged()
+        }
+        return changed
+    }
+
+    private fun notifyChanged() {
+        // Listeners touch Compose state, so they run on the main thread.
+        main.post { for (listener in listeners) runCatching { listener() } }
+    }
+
+    /** Writes the whole index now. Failures are swallowed: the in-memory copy stays authoritative for this process. */
+    fun persistNow() {
+        val snapshot = synchronized(lock) {
+            ConversationFile(lastOpenedId = lastOpenedId, conversations = index.all())
+        }
+        runCatching {
+            file.parentFile?.mkdirs()
+            AtomicFiles.write(file, ConversationCodec.encode(snapshot).toByteArray(Charsets.UTF_8), durable = true, temp = tmp)
+        }
+    }
+
+    private fun persistAsync() = persistNow()
+
+    private fun ensureLoaded() {
+        if (loaded) return
+        loaded = true
+        val raw = runCatching { file.readText() }.getOrNull() ?: return
+        ConversationCodec.decode(raw)?.let { stored ->
+            index = ConversationIndex(stored.conversations)
+            lastOpenedId = stored.lastOpenedId?.takeIf { index.find(it) != null }
+            return
+        }
+        // An older build kept one conversation as a bare array of turns. Keep
+        // those real turns, give them the row they never had; invent nothing.
+        val legacy = ConversationCodec.decodeLegacyTurns(raw)
+        if (!legacy.isNullOrEmpty()) importLegacy(legacy)
+    }
+
+    private fun importLegacy(turns: List<Turn>) {
+        val stamps = turns.mapNotNull { it.atMs }
+        val at = stamps.maxOrNull() ?: file.lastModified()
+        val title = ChatTitles
+            .autoTitle(turns.firstOrNull { it.userText.isNotBlank() }?.userText.orEmpty())
+            .ifBlank { ChatTitles.NEW_TITLE }
+        val made = index.create(id = UUID.randomUUID().toString(), title = title, atMs = stamps.minOrNull() ?: at)
+        for (turn in turns) index.appendTurn(made.id, turn, at)
+        persistAsync()
+    }
+
+    companion object {
+        private const val DIR = "conversations"
+        private const val FILE = "shiina-chat.json"
+
+        @Volatile private var instance: ConversationStore? = null
+
+        /** The process-wide store: the drawer and the chat state share one loaded index. */
+        fun of(context: Context): ConversationStore =
+            instance ?: synchronized(this) {
+                instance ?: ConversationStore(context).also { instance = it }
+            }
+    }
+}

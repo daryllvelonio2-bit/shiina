@@ -1,0 +1,248 @@
+package com.example.shiina.setup
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.util.Locale
+
+/**
+ * Live voice-input state for hold-to-talk (P151/A20, P154).
+ *
+ * [amplitude] is the real RMS level from the recognizer (0f..1f), [partialText]
+ * the live partial transcript, [finalText] the settled final transcript, [error]
+ * the recognizer's honest error message/code when recognition failed, and
+ * [onDevice] true only when the device really reported on-device recognition
+ * (API 33+). Nothing here is synthesized: when the recognizer produces no words
+ * the text stays empty and the error is shown instead.
+ */
+data class VoiceUiState(
+    val listening: Boolean = false,
+    val partialText: String = "",
+    val finalText: String = "",
+    val amplitude: Float = 0f,
+    val error: String? = null,
+    val onDevice: Boolean = false,
+    /** True once a check showed this device offers no on-device recognizer. */
+    val onDeviceAvailable: Boolean? = null,
+)
+
+/**
+ * Real speech-to-text over [android.speech.SpeechRecognizer] (P151/A20).
+ *
+ * One recognizer is created lazily on first use and reused; [start] begins a
+ * listening session, [stop] ends it keeping the last final transcript in
+ * [state] so the caller decides what to do with it (put it in the draft, or
+ * send it). Errors surface in [VoiceUiState.error] verbatim-ish (code + text);
+ * the controller never invents transcript text.
+ *
+ * Reusable from any Compose host (the chat composer's hold-to-talk and a
+ * future ChatScreen mic): create with a Context, collect [state], call
+ * [start]/[stop], and drive the RECORD_AUDIO permission through
+ * [needsPermission]/[hasPermission] or the host's own launcher.
+ *
+ * The "on-device · offline" label is honest: [VoiceUiState.onDevice] is set
+ * from `SpeechRecognizer.isOnDeviceRecognitionAvailable` (API 33+) and the
+ * network-required extra; on older devices it stays false and the UI must not
+ * claim offline recognition.
+ */
+class VoiceInputController(private val context: Context) {
+
+    private val appContext: Context = context.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+
+    private val _state = MutableStateFlow(VoiceUiState(onDeviceAvailable = onDeviceAvailable()))
+    val state: StateFlow<VoiceUiState> = _state.asStateFlow()
+
+    private var recognizer: SpeechRecognizer? = null
+    private var listening = false
+
+    fun hasPermission(): Boolean =
+        ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun needsPermission(): Boolean = !hasPermission()
+
+    /**
+     * Whether this device reports an on-device recognizer (API 33+:
+     * `SpeechRecognizer.isOnDeviceRecognitionAvailable`). Null below API 33,
+     * where the API does not exist: the UI must then not claim "offline".
+     */
+    fun onDeviceAvailable(): Boolean? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext) }.getOrNull()
+        } else {
+            null
+        }
+
+    /** True when the platform recognizer service resolves at all. */
+    fun isAvailable(): Boolean = runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)
+
+    /**
+     * Begin listening. No-op when already listening, when RECORD_AUDIO is not
+     * granted (the honest denied state is published instead of silently
+     * recording nothing), or when no recognizer service exists.
+     *
+     * Must be called on the main thread (SpeechRecognizer requires it); calls
+     * from elsewhere are posted to the main handler.
+     */
+    fun start(locale: Locale = Locale.getDefault()) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { start(locale) }
+            return
+        }
+        if (listening) return
+        if (needsPermission()) {
+            _state.update { it.copy(listening = false, error = "Microphone permission is off — allow it to talk.") }
+            return
+        }
+        if (!isAvailable()) {
+            _state.update { it.copy(listening = false, error = "No speech recognizer on this device.") }
+            return
+        }
+        val rec = recognizer ?: SpeechRecognizer.createSpeechRecognizer(appContext).also {
+            it.setRecognitionListener(listener)
+            recognizer = it
+        }
+        val onDevice = onDeviceAvailable() == true
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale.toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            // Ask for on-device recognition when the device offers it; when it
+            // does not, leave the default (network) path and label honestly.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && onDevice) {
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            }
+        }
+        listening = true
+        _state.value = VoiceUiState(
+            listening = true,
+            onDevice = onDevice,
+            onDeviceAvailable = onDeviceAvailable(),
+        )
+        runCatching { rec.startListening(intent) }.onFailure { e ->
+            listening = false
+            _state.update { it.copy(listening = false, error = "Could not start listening: ${e.message ?: e.javaClass.simpleName}") }
+        }
+    }
+
+    /**
+     * Stop the current session. The final transcript (possibly empty) stays in
+     * [VoiceUiState.finalText]; [VoiceUiState.partialText] is cleared. The
+     * caller reads [state] and decides: draft it, send it, or drop it (cancel).
+     */
+    fun stop() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { stop() }
+            return
+        }
+        val rec = recognizer ?: return
+        if (!listening) return
+        listening = false
+        runCatching { rec.stopListening() }
+        _state.update { s -> s.copy(listening = false, partialText = "", amplitude = 0f) }
+    }
+
+    /** Cancel and discard: recognizer cancelled, transcript cleared. */
+    fun cancel() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { cancel() }
+            return
+        }
+        listening = false
+        runCatching { recognizer?.cancel() }
+        _state.value = VoiceUiState(onDeviceAvailable = onDeviceAvailable())
+    }
+
+    /** Release the recognizer. Call when the owner (screen/activity) goes away for good. */
+    fun destroy() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { destroy() }
+            return
+        }
+        listening = false
+        runCatching { recognizer?.destroy() }
+        recognizer = null
+    }
+
+    private val listener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) = Unit
+        override fun onBeginningOfSpeech() = Unit
+        override fun onRmsChanged(rmsdB: Float) {
+            // Real recognizer RMS (roughly -2..10 dB). Map to 0..1 honestly:
+            // silence stays near the floor, loud speech near the top. No fake bars.
+            val level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+            _state.update { it.copy(amplitude = level) }
+        }
+        override fun onBufferReceived(buffer: ByteArray?) = Unit
+        override fun onEndOfSpeech() {
+            _state.update { it.copy(amplitude = 0f) }
+        }
+        override fun onError(error: Int) {
+            listening = false
+            val text = errorText(error)
+            _state.update { s ->
+                s.copy(
+                    listening = false,
+                    amplitude = 0f,
+                    partialText = "",
+                    error = text,
+                )
+            }
+        }
+        override fun onResults(results: Bundle?) {
+            listening = false
+            val text = results
+                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()
+                .orEmpty()
+            _state.update { s ->
+                s.copy(
+                    listening = false,
+                    amplitude = 0f,
+                    partialText = "",
+                    finalText = text,
+                    error = if (text.isBlank()) s.error else null,
+                )
+            }
+        }
+        override fun onPartialResults(partialResults: Bundle?) {
+            val text = partialResults
+                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()
+                .orEmpty()
+            if (text.isNotEmpty()) _state.update { it.copy(partialText = text) }
+        }
+        override fun onEvent(eventType: Int, params: Bundle?) = Unit
+    }
+
+    companion object {
+        /** Real recognizer error codes, in the platform's own words. */
+        fun errorText(error: Int): String = when (error) {
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network timed out while recognizing speech."
+            SpeechRecognizer.ERROR_NETWORK -> "No network connection for speech recognition."
+            SpeechRecognizer.ERROR_AUDIO -> "Audio recording error."
+            SpeechRecognizer.ERROR_SERVER -> "Speech recognition server error."
+            SpeechRecognizer.ERROR_CLIENT -> "Speech recognition client error."
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard. Hold the mic and talk."
+            SpeechRecognizer.ERROR_NO_MATCH -> "I didn't catch that. Try again."
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "The recognizer is busy. Try again."
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is missing."
+            else -> "Speech recognition isn't available ($error)."
+        }
+    }
+}

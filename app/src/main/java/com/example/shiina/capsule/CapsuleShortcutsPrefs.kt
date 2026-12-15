@@ -1,0 +1,109 @@
+package com.example.shiina.capsule
+
+import android.content.Context
+
+/**
+ * P173 persisted capsule shortcut slots (SharedPreferences, real order).
+ *
+ * Four slots around the capsule arc. Each slot stores one [CapsuleSlot] id;
+ * duplicate ids are allowed (the user may park Hide in two slots, say).
+ * SAVED_TASK carries a task id after the prefix, e.g. "SAVED_TASK:task-123";
+ * the swap picker below only offers the five fixed actions plus Hide — a
+ * SAVED_TASK id can only be assigned by the future host picker, and until
+ * then the honest label is shown as stored.
+ *
+ * Drag-to-reorder is out (no drag library): CapsuleSettingsRoot offers
+ * up/down buttons + a swap-picker dialog, both persisted immediately.
+ * Hold-to-talk and the master capsule switch live here too, so the arc,
+ * the chat card and the service all read one prefs file.
+ */
+object CapsuleShortcutsPrefs {
+    private const val PREFS = "shiina_capsule_prefs"
+    private const val KEY_SLOTS = "slot_ids"
+    private const val KEY_ENABLED = "capsule_enabled"
+    private const val KEY_HOLD_TO_TALK = "hold_to_talk_enabled"
+
+    const val SLOT_COUNT = 4
+    const val SAVED_TASK_PREFIX = "SAVED_TASK:"
+
+    /** The assignable fixed slot ids (SAVED_TASK(id) is host-assigned, see above). */
+    val FIXED_SLOT_IDS: List<String> = listOf(
+        SLOT_NEW_CHAT,
+        SLOT_VOICE_CALL,
+        SLOT_TEACH,
+        SLOT_OPEN_SHIINA,
+        SLOT_HIDE,
+    )
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** First-run defaults: New chat, Voice call, Teach, Hide. No sample tasks. */
+    private val DEFAULT_SLOTS: List<String> = listOf(SLOT_NEW_CHAT, SLOT_VOICE_CALL, SLOT_TEACH, SLOT_HIDE)
+
+    fun loadSlots(context: Context): List<String> {
+        val raw = prefs(context).getString(KEY_SLOTS, null)
+        if (raw.isNullOrBlank()) return DEFAULT_SLOTS
+        val parsed = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        if (parsed.isEmpty()) return DEFAULT_SLOTS
+        // Always exactly SLOT_COUNT slots: pad with Hide, truncate extras.
+        return (parsed + List(SLOT_COUNT) { SLOT_HIDE }).take(SLOT_COUNT)
+    }
+
+    fun saveSlots(context: Context, slots: List<String>) {
+        val normalised = (slots.map { it.trim() }.filter { it.isNotEmpty() } +
+            List(SLOT_COUNT) { SLOT_HIDE }).take(SLOT_COUNT)
+        prefs(context).edit().putString(KEY_SLOTS, normalised.joinToString(",")).apply()
+    }
+
+    /** Set one slot's id (swap-picker target), persisted immediately. */
+    fun setSlot(context: Context, index: Int, slotId: String) {
+        if (index !in 0 until SLOT_COUNT) return
+        val slots = loadSlots(context).toMutableList()
+        slots[index] = slotId
+        saveSlots(context, slots)
+    }
+
+    /** Move a slot up/down by one (settings reorder buttons), persisted. */
+    fun moveSlot(context: Context, index: Int, delta: Int) {
+        val slots = loadSlots(context).toMutableList()
+        val target = index + delta
+        if (index !in slots.indices || target !in slots.indices) return
+        val tmp = slots[index]
+        slots[index] = slots[target]
+        slots[target] = tmp
+        saveSlots(context, slots)
+    }
+
+    fun isCapsuleEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_ENABLED, false)
+
+    fun setCapsuleEnabled(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_ENABLED, value).apply()
+    }
+
+    fun isHoldToTalkEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_HOLD_TO_TALK, true)
+
+    fun setHoldToTalkEnabled(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HOLD_TO_TALK, value).apply()
+    }
+
+    /** Human label for a stored slot id; SAVED_TASK shows its id honestly. */
+    fun labelFor(slotId: String): String = when {
+        slotId == SLOT_NEW_CHAT -> "New chat"
+        slotId == SLOT_VOICE_CALL -> "Voice call"
+        slotId == SLOT_TEACH -> "Teach"
+        slotId == SLOT_OPEN_SHIINA -> "Open Shiina"
+        slotId == SLOT_HIDE -> "Hide"
+        slotId.startsWith(SAVED_TASK_PREFIX) ->
+            slotId.removePrefix(SAVED_TASK_PREFIX).trim().ifBlank { "Saved task" }
+        else -> slotId
+    }
+
+    const val SLOT_NEW_CHAT = "NEW_CHAT"
+    const val SLOT_VOICE_CALL = "VOICE_CALL"
+    const val SLOT_TEACH = "TEACH"
+    const val SLOT_OPEN_SHIINA = "OPEN_SHIINA"
+    const val SLOT_HIDE = "HIDE"
+}

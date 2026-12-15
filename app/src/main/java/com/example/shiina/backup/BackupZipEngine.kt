@@ -1,0 +1,631 @@
+package com.example.shiina.backup
+
+import android.content.Context
+import android.net.Uri
+import com.example.shiina.chat.ConversationStore
+import com.example.shiina.core.secure.SecretEnvelope
+import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.memory.MemoryRuntime
+import com.example.shiina.settings.SettingsPrefs
+import com.example.shiina.settings.fromJson
+import com.example.shiina.settings.toJson
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/**
+ * One file entry inside a P219 zip backup. [path] is always the entry name
+ * inside the zip (also the path relative to `filesDir` for plain files, or
+ * `shared_prefs/<name>.xml` for the one prefs file this engine carries).
+ */
+data class ZipBackupEntry(
+    val path: String,
+    val sizeBytes: Long,
+    val sha256: String,
+    val kind: String,
+)
+
+/** Per-file outcome of an import/restore swap. */
+data class ZipRestoreFileResult(
+    val path: String,
+    val ok: Boolean,
+    val detail: String = "",
+)
+
+/**
+ * Outcome of [BackupZipEngine.importBackup]. [verified] is false when the
+ * manifest/sha256 gate refused the zip before anything was touched.
+ */
+data class ZipImportReport(
+    val verified: Boolean,
+    val refusedReason: String? = null,
+    val results: List<ZipRestoreFileResult> = emptyList(),
+    val skippedSealed: List<String> = emptyList(),
+    val sourceAppVersion: String? = null,
+) {
+    val okCount: Int get() = results.count { it.ok }
+    val failCount: Int get() = results.count { !it.ok }
+}
+
+/**
+ * P219 zip backup engine — NEW files only, alongside (not replacing) the
+ * pre-existing [BackupEngine] JSON-local backup (`filesDir/backups/` JSON files,
+ * driven by FeaturePages `BackupPage`). This engine adds a portable `.zip`
+ * that can leave the phone via SAF/FileProvider:
+ *
+ * ```
+ * manifest.json          {format=1, appVersion, exportedAtMs, packageName,
+ *                          files:[{path,size,sha256,kind}], sealedFiles:[...],
+ *                          excluded:[{path,reason}] (audit trail only)}
+ * files/conversations/shiina-chat.json
+ * files/projects/shiina-projects.json
+ * files/tasks/plans.json | saved-tasks.json | due.json
+ * files/notifications/rules.json | watermarks.json
+ * files/memory/memory.bin          (ONLY when SecretEnvelope-sealed)
+ * files/memory/profile.bin         (ONLY when SecretEnvelope-sealed)
+ * files/task_memory/task_memory.bin(ONLY when SecretEnvelope-sealed)
+ * files/channels/channels.json     (ONLY when it carries no plaintext token —
+ *                                  see [isSealedOnlyChannels])
+ * shared_prefs/shiina_settings_prefs.xml  (see below: spliced, never raw)
+ * ```
+ *
+ * Secrets policy (fail-closed, never copy a Keystore key — keys are not
+ * files and are never read here):
+ * - Sealed memory files ([PlainData.FILES], alias `shiina-memory`) are
+ *   included byte-for-byte ONLY when [SecretEnvelope.isSealedBytes] is true.
+ *   An unsealed/legacy-plain file is excluded and named in the manifest's
+ *   `excluded` list + the export report. Note the honest limit in
+ *   [BackupEngine]'s existing KDoc: a Keystore-sealed file only opens on a
+ *   phone holding the same keystore key. We still copy sealed bytes verbatim
+ *   (same contract as the existing JSON engine) and say so in the UI.
+ * - `shiina_providers.xml` is EXCLUDED entirely: its document is sealed
+ *   values via SecretEnvelope text, but a raw prefs-XML copy would also drag
+ *   non-key fields and the legacy-plaintext migration state. Providers are
+ *   re-entered by the user after restore. Excluded, named, never copied.
+ * - `shiina_settings_prefs.xml` holds persona text, a proxy URL that may
+ *   embed credentials, and channel account labels (see
+ *   `res/xml/backup_rules.xml`). Raw XML copy is therefore refused. Instead
+ *   this engine exports ONLY the `settings_json` snapshot string re-encoded
+ *   through [SettingsPrefs]/[toJson] (the same snapshot the existing JSON
+ *   engine carries) under entry kind `settings-snapshot`, and on import it
+ *   writes it back through [SettingsPrefs.save] — never by writing prefs XML.
+ *   If the snapshot's proxy field is non-blank it is still included (it is
+ *   the user's own settings snapshot, inside a user-exported zip they
+ *   chose to write out) — the entry is flagged `containsProxy=true` in the
+ *   manifest so the UI can warn. Hmm — no: to keep the fail-closed rule
+ *   simple, when `networkProxy` is non-blank the whole settings entry is
+ *   excluded and named. Decision is in [collectSettingsEntry].
+ * - `shiina_mcp.xml`, `shiina_memory.xml`, `shiina_skills.xml` and every
+ *   other prefs file: excluded (MCP URLs may embed tokens; the others are
+ *   small UI state the user can redo). Only the settings snapshot above is
+ *   carried, and only proxy-free.
+ * - `channels/channels.json`: tokens are stored sealed (`tokenSealed`, see
+ *   ChannelStore), but a file that still carries a plaintext `token` field
+ *   (pre-sealing builds) fails [isSealedOnlyChannels] and is excluded whole.
+ *
+ * Import safety gates, in order, before any live byte is touched:
+ * 1. caller must pass `confirmOverwrite = true` (the screen's confirm dialog
+ *    is the caller; the engine refuses without it);
+ * 2. `manifest.json` must parse, `format == 1`, package must match;
+ * 3. every entry's size + sha256 must verify against the staged bytes;
+ * 4. only then: stage → verify → per-file atomic swap into live paths,
+ *    reporting per-file ok/fail. A file that fails its swap is reported,
+ *    others still apply (no silent all-or-nothing claim).
+ * Zip-slip: entry names are validated (no `..`, no absolute, no backslash
+ * traversal) and every staged/dest path is canonical-checked under its root.
+ * Entry paths outside the allowlist ([ALLOWED_PREFIXES] + exact prefs entry)
+ * are refused at verify time, so a hostile zip cannot write arbitrary files.
+ *
+ * On a successful import the engine writes the P220 pending flag via
+ * [markRestorePending] (delegating to [RestoreGate]) so the boot receiver /
+ * host can record that a restore happened. It does NOT clear it — see
+ * RestoreGate KDoc.
+ */
+object BackupZipEngine {
+
+    const val FORMAT = 1
+    const val MANIFEST_ENTRY = "manifest.json"
+    const val SETTINGS_ENTRY = "shared_prefs/shiina_settings_prefs.xml"
+
+    const val KIND_PLAIN = "plain"
+    const val KIND_SEALED = "sealed"
+    const val KIND_SETTINGS = "settings-snapshot"
+
+    /** Zip entry prefixes this engine will ever write on restore. */
+    private val ALLOWED_PREFIXES = listOf(
+        "files/conversations/",
+        "files/projects/",
+        "files/tasks/",
+        "files/notifications/",
+        "files/memory/",
+        "files/task_memory/",
+        "files/channels/",
+    )
+
+    // Exact live files (relative to filesDir) carried as plain/sealed data.
+    // Conversations/projects/tasks/notifications are the owned JSON stores
+    // found by audit; settings travels as a snapshot entry, never raw XML.
+    private val PLAIN_FILES = listOf(
+        "conversations/shiina-chat.json",
+        "projects/shiina-projects.json",
+        "tasks/plans.json",
+        "tasks/saved-tasks.json",
+        "tasks/due.json",
+        "notifications/rules.json",
+        "notifications/watermarks.json",
+    )
+
+    private val SEALED_FILES = PlainData.FILES.keys.toList() // memory/*, task_memory/*
+    private const val CHANNELS_FILE = "channels/channels.json"
+
+    data class ExportOutcome(
+        val zipFile: File?,
+        val included: List<String>,
+        val excluded: List<Pair<String, String>>,
+        val sealedIncluded: List<String>,
+        val error: String? = null,
+    )
+
+    // --- export ------------------------------------------------------------
+
+    /**
+     * Writes a zip to [destDir]/shiina-backup-<stamp>-<id>.zip (read-only
+     * copies; sources are never mutated) and returns the outcome. Null
+     * [ExportOutcome.zipFile] means nothing was finished — a half-written
+     * zip is deleted, never left looking valid.
+     */
+    fun exportBackup(context: Context, destDir: File): ExportOutcome {
+        val app = context.applicationContext
+        val excluded = mutableListOf<Pair<String, String>>()
+        val sealedIncluded = mutableListOf<String>()
+        val included = mutableListOf<String>()
+        var zipFile: File? = null
+        return try {
+            runCatching { MemoryRuntime.of(app).store().reloadIfNeeded() }
+            destDir.mkdirs()
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            zipFile = File(destDir, "shiina-backup-$stamp-${UUID.randomUUID().toString().take(8)}.zip")
+
+            val staged = linkedMapOf<String, Pair<File, String>>() // entry -> (source, kind)
+            PLAIN_FILES.forEach { rel ->
+                val src = File(app.filesDir, rel)
+                if (src.isFile) staged["files/$rel"] = src to KIND_PLAIN
+                else excluded += rel to "not present on this phone"
+            }
+            SEALED_FILES.forEach { rel ->
+                val src = File(app.filesDir, rel)
+                when {
+                    !src.isFile -> excluded += rel to "not present on this phone"
+                    isSealedBytes(src) -> {
+                        staged["files/$rel"] = src to KIND_SEALED
+                        sealedIncluded += rel
+                    }
+                    else -> excluded += rel to "not SecretEnvelope-sealed (legacy/plain) — refused; re-save memory on this phone to seal it"
+                }
+            }
+            val channels = File(app.filesDir, CHANNELS_FILE)
+            when {
+                !channels.isFile -> excluded += CHANNELS_FILE to "not present on this phone"
+                isSealedOnlyChannels(channels) -> staged["files/$CHANNELS_FILE"] = channels to KIND_SEALED
+                else -> excluded += CHANNELS_FILE to "carries a plaintext token field — refused whole (tokens must be tokenSealed)"
+            }
+            // Settings snapshot: temp file materialized below so sha256/size
+            // are computed over exactly the bytes that land in the zip.
+            val settingsTemp = File(destDir, ".settings-snapshot-${UUID.randomUUID().toString().take(8)}.json")
+            val settingsKind = collectSettingsEntry(app, settingsTemp, excluded)
+            if (settingsKind != null) staged[SETTINGS_ENTRY] = settingsTemp to settingsKind
+
+            val entries = mutableListOf<ZipBackupEntry>()
+            ZipOutputStream(FileOutputStream(zipFile).buffered()).use { zip ->
+                staged.forEach { (entry, pair) ->
+                    val (src, kind) = pair
+                    val size = src.length()
+                    val sha = sha256Of(src)
+                    entries += ZipBackupEntry(entry, size, sha, kind)
+                    if (kind == KIND_PLAIN || kind == KIND_SETTINGS) included += entry
+                    zip.putNextEntry(ZipEntry(entry))
+                    src.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                }
+                val manifest = buildManifest(app, entries, sealedIncluded, excluded)
+                zip.putNextEntry(ZipEntry(MANIFEST_ENTRY))
+                zip.write(manifest.toString().toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+            settingsTemp.delete()
+            ExportOutcome(zipFile, included, excluded, sealedIncluded)
+        } catch (t: Throwable) {
+            zipFile?.delete()
+            ExportOutcome(null, included, excluded, sealedIncluded, error = t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+    /**
+     * Materializes the proxy-free settings snapshot to [tempOut]; returns
+     * [KIND_SETTINGS] or null (excluded + named) when absent or carrying a
+     * proxy URL. The snapshot string goes through [SettingsPrefs.load] +
+     * [toJson] — the same codec the existing JSON engine uses — never a raw
+     * prefs-XML copy, so no other prefs key can leak into the zip.
+     */
+    private fun collectSettingsEntry(app: Context, tempOut: File, excluded: MutableList<Pair<String, String>>): String? {
+        val raw = app.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(SETTINGS_KEY, null)
+        if (raw.isNullOrBlank()) {
+            excluded += SETTINGS_ENTRY to "no settings snapshot stored"
+            return null
+        }
+        val snapshot = runCatching { SettingsPrefs.load(app) }.getOrNull()
+        if (snapshot == null) {
+            excluded += SETTINGS_ENTRY to "settings snapshot unreadable"
+            return null
+        }
+        if (!snapshot.networkProxy.isNullOrBlank()) {
+            excluded += SETTINGS_ENTRY to "settings carry a network proxy URL (may embed credentials) — refused whole; clear the proxy, export again"
+            return null
+        }
+        tempOut.writeText(toJson(snapshot), Charsets.UTF_8)
+        return KIND_SETTINGS
+    }
+
+    private fun buildManifest(
+        app: Context,
+        entries: List<ZipBackupEntry>,
+        sealedIncluded: List<String>,
+        excluded: List<Pair<String, String>>,
+    ): JSONObject {
+        val files = JSONArray()
+        entries.forEach { e ->
+            files.put(
+                JSONObject()
+                    .put("path", e.path)
+                    .put("size", e.sizeBytes)
+                    .put("sha256", e.sha256)
+                    .put("kind", e.kind),
+            )
+        }
+        val sealedArr = JSONArray()
+        sealedIncluded.forEach { sealedArr.put(it) }
+        val excludedArr = JSONArray()
+        excluded.forEach { (path, reason) ->
+            excludedArr.put(JSONObject().put("path", path).put("reason", reason))
+        }
+        return JSONObject()
+            .put("format", FORMAT)
+            .put("appVersion", appVersion(app))
+            .put("packageName", app.packageName)
+            .put("exportedAtMs", System.currentTimeMillis())
+            .put("files", files)
+            .put("sealedFiles", sealedArr)
+            .put("excluded", excludedArr)
+    }
+
+    // --- import --------------------------------------------------------------
+
+    /**
+     * Verifies [zipFile] fully (manifest + per-entry sha256 against staged
+     * bytes) BEFORE touching live data, then — only with
+     * [confirmOverwrite] — swaps staged files into place per-file.
+     * Without confirm, returns a refused report and changes nothing.
+     */
+    fun importBackup(context: Context, zipFile: File, confirmOverwrite: Boolean): ZipImportReport {
+        if (!zipFile.isFile) return ZipImportReport(false, refusedReason = "zip not found: ${zipFile.name}")
+        if (!confirmOverwrite) {
+            return ZipImportReport(
+                false,
+                refusedReason = "refused: caller confirm flag required before overwriting live data",
+            )
+        }
+        val app = context.applicationContext
+        val staging = File(app.cacheDir, "backup-import-${UUID.randomUUID().toString().take(8)}")
+        return try {
+            staging.mkdirs()
+            val parsed = parseAndStage(app, zipFile, staging)
+                ?: return ZipImportReport(false, refusedReason = lastRefusal)
+            val (manifest, stagedFiles, skippedSealed) = parsed
+
+            val results = mutableListOf<ZipRestoreFileResult>()
+            stagedFiles.forEach { (entry, stagedFile) ->
+                results += swapOne(app, entry, stagedFile)
+            }
+            // Post-restore consistency for in-memory stores (same order the
+            // existing JSON engine uses): reload conversations from disk so a
+            // later persist cannot overwrite the restored file.
+            runCatching {
+                ConversationStore.of(app).reloadFromDiskForRestore()
+                ConversationStore.of(app).persistNow()
+            }
+            val report = ZipImportReport(
+                verified = true,
+                results = results,
+                skippedSealed = skippedSealed,
+                sourceAppVersion = manifest.optString("appVersion").ifBlank { null },
+            )
+            if (results.any { it.ok }) RestoreGate.markRestorePending(app, sourceZip = zipFile.name)
+            report
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+
+    private data class Parsed(val manifest: JSONObject, val staged: Map<String, File>, val skippedSealed: List<String>)
+
+    @Volatile private var lastRefusal: String = "unreadable backup zip"
+
+    /**
+     * Reads manifest, stages every listed entry, verifies size+sha256.
+     * Returns null (with [lastRefusal] set) on ANY gate failure; live files
+     * are untouched at this point. Sealed-kind entries that do not verify as
+     * sealed bytes are skipped (reported), not fatal — they never swap.
+     */
+    private fun parseAndStage(app: Context, zipFile: File, staging: File): Parsed? {
+        var manifest: JSONObject? = null
+        val listed = linkedMapOf<String, ZipBackupEntry>()
+        val staged = linkedMapOf<String, File>()
+        val skippedSealed = mutableListOf<String>()
+        return try {
+            ZipInputStream(FileInputStream(zipFile).buffered()).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    val name = entry.name
+                    if (!entry.isDirectory) {
+                        when {
+                            name == MANIFEST_ENTRY -> {
+                                manifest = JSONObject(zip.readBytes().toString(Charsets.UTF_8))
+                            }
+                            else -> {
+                                val out = stageTarget(staging, name) ?: run {
+                                    lastRefusal = "refused entry name: $name"
+                                    return null
+                                }
+                                out.parentFile?.mkdirs()
+                                out.outputStream().use { zip.copyTo(it) }
+                            }
+                        }
+                    }
+                    entry = zip.nextEntry
+                }
+            }
+            val man = manifest ?: run { lastRefusal = "missing manifest.json"; return null }
+            if (man.optInt("format", -1) != FORMAT) {
+                lastRefusal = "unsupported manifest format ${man.optInt("format", -1)} (expected $FORMAT)"
+                return null
+            }
+            val pkg = man.optString("packageName")
+            if (pkg.isNotBlank() && pkg != app.packageName) {
+                lastRefusal = "manifest package $pkg != ${app.packageName}"
+                return null
+            }
+            val files = man.optJSONArray("files") ?: run { lastRefusal = "manifest has no files list"; return null }
+            for (i in 0 until files.length()) {
+                val o = files.getJSONObject(i)
+                listed[o.optString("path")] = ZipBackupEntry(
+                    path = o.optString("path"),
+                    sizeBytes = o.optLong("size", -1L),
+                    sha256 = o.optString("sha256"),
+                    kind = o.optString("kind", KIND_PLAIN),
+                )
+            }
+            // Every staged file must be listed; every listed file must verify.
+            staged.keys.forEach { stagedEntry ->
+                if (stagedEntry !in listed) {
+                    lastRefusal = "zip carries unlisted entry: $stagedEntry"
+                    return nullBox()
+                }
+            }
+            for ((path, spec) in listed) {
+                if (!isAllowedEntry(path)) {
+                    lastRefusal = "refused entry path outside allowlist: $path"
+                    return nullBox()
+                }
+                val f = stageTarget(staging, path) ?: return nullBox("refused entry name: $path")
+                if (!f.isFile) {
+                    lastRefusal = "listed entry missing from zip: $path"
+                    return nullBox()
+                }
+                if (f.length() != spec.sizeBytes) {
+                    lastRefusal = "size mismatch for $path (manifest ${spec.sizeBytes}, zip ${f.length()})"
+                    return nullBox()
+                }
+                val actual = sha256Of(f)
+                if (!actual.equals(spec.sha256, ignoreCase = true)) {
+                    lastRefusal = "sha256 mismatch for $path — zip refused, nothing restored"
+                    return nullBox()
+                }
+                if (spec.kind == KIND_SEALED && !isSealedBytes(f)) {
+                    skippedSealed += path // never swap unsealed bytes claiming to be sealed
+                } else {
+                    staged[path] = f
+                }
+            }
+            Parsed(man, staged, skippedSealed)
+        } catch (t: Throwable) {
+            lastRefusal = "unreadable backup zip: ${t.message ?: t.javaClass.simpleName}"
+            null
+        }
+    }
+
+    private fun nullBox(reason: String? = null): Parsed? {
+        if (reason != null) lastRefusal = reason
+        return null
+    }
+
+    /**
+     * Swaps one staged file into its live path. Settings-snapshot goes
+     * through [SettingsPrefs.save]; everything else is an atomic file copy
+     * (stage bytes → temp beside target → [AtomicFiles] move).
+     */
+    private fun swapOne(app: Context, entry: String, stagedFile: File): ZipRestoreFileResult {
+        return try {
+            when {
+                entry == SETTINGS_ENTRY -> {
+                    val snapshot = fromJson(stagedFile.readText(Charsets.UTF_8))
+                    SettingsPrefs.save(app, snapshot)
+                    ZipRestoreFileResult(entry, true)
+                }
+                else -> {
+                    val rel = entry.removePrefix("files/")
+                    val dest = File(app.filesDir, rel)
+                    val root = app.filesDir.canonicalPath
+                    if (!dest.canonicalPath.startsWith(root + File.separator)) {
+                        return ZipRestoreFileResult(entry, false, "dest escapes filesDir")
+                    }
+                    dest.parentFile?.mkdirs()
+                    val bytes = stagedFile.readBytes()
+                    val ok = AtomicFiles.write(dest, bytes, durable = true)
+                    ZipRestoreFileResult(entry, ok, if (ok) "" else "atomic write failed")
+                }
+            }
+        } catch (t: Throwable) {
+            ZipRestoreFileResult(entry, false, t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+    // --- storage breakdown (P219 screen section) -----------------------------
+
+    data class StorageSection(
+        val label: String,
+        val path: String, // display path under filesDir, or "cacheDir"
+        val bytes: Long,
+        /** filesDir-relative dir name for clearable sections; null = not clearable here. */
+        val clearableRelativeDir: String?,
+        val isCache: Boolean = false,
+    )
+
+    /**
+     * Real recursive sizes: every first-level subdir of filesDir (sorted by
+     * size desc) + loose filesDir files as one row + cacheDir as one row.
+     * Sizes are measured with [dirBytes] at call time; nothing is claimed.
+     */
+    fun storageBreakdown(context: Context): List<StorageSection> {
+        val app = context.applicationContext
+        val sections = mutableListOf<StorageSection>()
+        val children = app.filesDir.listFiles().orEmpty()
+        var looseBytes = 0L
+        children.forEach { child ->
+            if (child.isDirectory) {
+                sections += StorageSection(
+                    label = child.name + "/",
+                    path = "filesDir/${child.name}/",
+                    bytes = dirBytes(child),
+                    clearableRelativeDir = child.name,
+                )
+            } else if (child.isFile) {
+                looseBytes += child.length()
+            }
+        }
+        if (looseBytes > 0L) {
+            sections += StorageSection("files in filesDir root", "filesDir/", looseBytes, clearableRelativeDir = null)
+        }
+        sections += StorageSection(
+            label = "cacheDir/",
+            path = "cacheDir/",
+            bytes = dirBytes(app.cacheDir),
+            clearableRelativeDir = null,
+            isCache = true,
+        )
+        return sections.sortedByDescending { it.bytes }
+    }
+
+    /**
+     * Deletes ONLY the contents of one filesDir subdir (or cacheDir when
+     * [StorageSection.isCache]) and returns freed bytes (measured before vs
+     * after). The subdir itself is kept. Refuses the engine's own live-data
+     * dirs? No — the SCREEN confirm dialog is the guard; this function is
+     * the measured delete. It refuses `backups` contents? No: clearing any
+     * listed section is the user's explicit confirmed choice. The one hard
+     * refusal: relativeDir escaping filesDir, or "."/""/root entries.
+     */
+    fun clearSection(context: Context, section: StorageSection): Long {
+        val app = context.applicationContext
+        val dir: File = if (section.isCache) {
+            app.cacheDir
+        } else {
+            val rel = section.clearableRelativeDir ?: return 0L
+            if (rel.isBlank() || rel == "." || rel.contains('/') || rel.contains('\\') || rel.contains("..")) return 0L
+            File(app.filesDir, rel)
+        }
+        if (!dir.exists()) return 0L
+        val before = dirBytes(dir)
+        dir.listFiles()?.forEach { child ->
+            // Canonical guard: never delete through a symlinked child outside dir.
+            val childCanon = runCatching { child.canonicalPath }.getOrDefault(child.absolutePath)
+            val dirCanon = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+            if (childCanon.startsWith(dirCanon + File.separator)) child.deleteRecursively()
+        }
+        val after = dirBytes(dir)
+        return (before - after).coerceAtLeast(0L)
+    }
+
+    fun dirBytes(dir: File): Long =
+        if (!dir.exists()) 0L else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    // --- helpers ---------------------------------------------------------------
+
+    private fun isAllowedEntry(path: String): Boolean =
+        path == SETTINGS_ENTRY || ALLOWED_PREFIXES.any { path.startsWith(it) }
+
+    /** Zip-slip guard: entry must stay under [staging root]. */
+    private fun stageTarget(staging: File, entry: String): File? {
+        if (entry.isBlank() || entry.startsWith('/') || entry.contains('\\') || entry.split('/').any { it == ".." }) return null
+        val f = File(staging, entry)
+        val root = runCatching { staging.canonicalPath }.getOrDefault(staging.absolutePath)
+        val canon = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
+        return if (canon.startsWith(root + File.separator) || canon == root) f else null
+    }
+
+    private fun isSealedBytes(file: File): Boolean =
+        runCatching { SecretEnvelope.isSealedBytes(file.readBytes()) }.getOrDefault(false)
+
+    /**
+     * Channels gate: file parses as JSON and NO object carries a plaintext
+     * `token` field with a non-blank value (sealed stores only `tokenSealed`).
+     * Any parse failure or plaintext token → refused whole.
+     */
+    private fun isSealedOnlyChannels(file: File): Boolean = runCatching {
+        val doc = JSONObject(file.readText(Charsets.UTF_8))
+        fun scan(v: Any?): Boolean = when (v) {
+            is JSONObject -> {
+                val plain = v.optString("token")
+                if (plain.isNotBlank()) false else v.keys().asSequence().all { scan(v.opt(it)) }
+            }
+            is JSONArray -> (0 until v.length()).all { scan(v.opt(it)) }
+            else -> true
+        }
+        scan(doc)
+    }.getOrDefault(false)
+
+    private fun sha256Of(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun appVersion(app: Context): String = runCatching {
+        app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "unknown"
+    }.getOrDefault("unknown")
+
+    private const val SETTINGS_PREFS_NAME = "shiina_settings_prefs" // mirrors SettingsPrefs.PREFS
+    private const val SETTINGS_KEY = "settings_json" // mirrors SettingsPrefs.KEY_SETTINGS
+
+    /** Streams [src] into this zip output (kept for symmetry with copyTo use above). */
+    @Suppress("unused") private fun copyStream(src: InputStream, out: OutputStream) = src.copyTo(out)
+}

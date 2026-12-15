@@ -1,0 +1,828 @@
+package com.example.shiina.update
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import com.example.shiina.BuildConfig
+import com.example.shiina.settings.SettingsLinks
+import com.example.shiina.ui.components.GroupCard
+import com.example.shiina.ui.components.GroupLabel
+import com.example.shiina.ui.components.ListRow
+import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.RadioRow
+import com.example.shiina.ui.components.ShiinaButton
+import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+// ------------------------------------------------------------------ model
+
+data class ReleaseAsset(
+    val name: String,
+    val browserDownloadUrl: String,
+    /** `sha256:<hex>` from the GitHub API when present, otherwise null. */
+    val digest: String? = null,
+    val sizeBytes: Long = 0L,
+)
+
+data class ReleaseInfo(
+    val tagName: String,
+    val title: String = "",
+    val htmlUrl: String = "",
+    val assets: List<ReleaseAsset> = emptyList(),
+)
+
+/** Typed failures. An unknown/failed check is [UpdateCheckResult.Failed], never "up to date". */
+sealed interface UpdateError {
+    data class Network(val message: String) : UpdateError
+    data class Http(val code: Int, val mirror: String) : UpdateError
+    data class Parse(val detail: String) : UpdateError
+    data class NoApkAsset(val tagName: String) : UpdateError
+    data class ChecksumMismatch(val expected: String, val actual: String) : UpdateError
+    data object FileProviderMissing : UpdateError
+    data class Io(val message: String) : UpdateError
+}
+
+data class MirrorFailure(val mirror: String, val detail: String)
+
+sealed interface UpdateCheckResult {
+    /** Only after a mirror answered with a parseable release whose tag is not newer. */
+    data class UpToDate(val tagName: String, val mirror: String) : UpdateCheckResult
+    data class Available(val release: ReleaseInfo, val mirror: String, val failures: List<MirrorFailure>) : UpdateCheckResult
+    /** No mirror produced a usable answer. This is NOT "up to date". */
+    data class Failed(val failures: List<MirrorFailure>) : UpdateCheckResult
+}
+
+sealed interface DownloadResult {
+    /** [verified] is true only when a SHA-256 digest from the release API matched the file. */
+    data class Done(val file: File, val verified: Boolean, val expectedDigest: String?) : DownloadResult
+    data class Failed(val error: UpdateError) : DownloadResult
+}
+
+sealed interface InstallResult {
+    data object Opened : InstallResult
+    data class Failed(val error: UpdateError) : InstallResult
+}
+
+// ------------------------------------------------------------------ mirrors
+
+/**
+ * Ordered update mirrors, persisted in SharedPreferences. The first entry is
+ * the primary; [Updater.checkForUpdate] consults them in order and the first
+ * reachable mirror that returns a parseable release wins.
+ */
+object UpdateMirrorStore {
+    private const val PREFS = "shiina_update_mirrors"
+    private const val KEY_MIRRORS = "mirrors_json"
+
+    /** Default mirror: the releases page from SettingsLinks (converted to the GitHub API on use). */
+    const val DEFAULT_MIRROR: String = SettingsLinks.RELEASES_URL
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun load(context: Context): List<String> {
+        val raw = prefs(context).getString(KEY_MIRRORS, null)
+        if (raw.isNullOrBlank()) return listOf(DEFAULT_MIRROR)
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val url = arr.optString(i).trim()
+                    if (url.isNotEmpty()) add(url)
+                }
+            }
+        }.getOrDefault(emptyList()).ifEmpty { listOf(DEFAULT_MIRROR) }
+    }
+
+    fun save(context: Context, mirrors: List<String>) {
+        val arr = JSONArray()
+        mirrors.forEach { arr.put(it) }
+        prefs(context).edit().putString(KEY_MIRRORS, arr.toString()).apply()
+    }
+
+    fun add(context: Context, url: String): List<String> {
+        val cleaned = url.trim()
+        if (cleaned.isEmpty()) return load(context)
+        return (load(context) + cleaned).also { save(context, it) }
+    }
+
+    fun replace(context: Context, index: Int, url: String): List<String> {
+        val cleaned = url.trim()
+        if (cleaned.isEmpty() || index !in load(context).indices) return load(context)
+        val next = load(context).toMutableList().also { it[index] = cleaned }
+        save(context, next)
+        return next
+    }
+
+    fun remove(context: Context, index: Int): List<String> {
+        val current = load(context)
+        if (index !in current.indices) return current
+        val next = current.toMutableList().also { it.removeAt(index) }
+        // Removing every mirror falls back to the default on next load.
+        save(context, next)
+        return next.ifEmpty { listOf(DEFAULT_MIRROR) }
+    }
+
+    /** Moves [index] to the front, making it the primary mirror checked first. */
+    fun setPrimary(context: Context, index: Int): List<String> {
+        val current = load(context)
+        if (index !in current.indices || index == 0) return current
+        val next = current.toMutableList().also { val m = it.removeAt(index); it.add(0, m) }
+        save(context, next)
+        return next
+    }
+}
+
+// ------------------------------------------------------------------ ready update
+
+data class ReadyUpdate(val tagName: String, val filePath: String, val verified: Boolean)
+
+/** A downloaded update awaiting install, persisted so the capsule survives restarts. */
+object UpdateReadyStore {
+    private const val PREFS = "shiina_update"
+    private const val KEY_TAG = "ready_tag"
+    private const val KEY_FILE = "ready_file"
+    private const val KEY_VERIFIED = "ready_verified"
+    private const val KEY_DISMISSED = "dismissed_tag"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun markReady(context: Context, tagName: String, file: File, verified: Boolean) {
+        prefs(context).edit()
+            .putString(KEY_TAG, tagName)
+            .putString(KEY_FILE, file.absolutePath)
+            .putBoolean(KEY_VERIFIED, verified)
+            .remove(KEY_DISMISSED)
+            .apply()
+    }
+
+    fun ready(context: Context): ReadyUpdate? {
+        val p = prefs(context)
+        val tag = p.getString(KEY_TAG, null)?.takeIf { it.isNotBlank() } ?: return null
+        if (p.getString(KEY_DISMISSED, null) == tag) return null
+        val path = p.getString(KEY_FILE, null)?.takeIf { it.isNotBlank() } ?: return null
+        if (!File(path).isFile) return null
+        return ReadyUpdate(tag, path, p.getBoolean(KEY_VERIFIED, false))
+    }
+
+    fun dismiss(context: Context, tagName: String) {
+        prefs(context).edit().putString(KEY_DISMISSED, tagName).apply()
+    }
+
+    fun clear(context: Context) {
+        prefs(context).edit().remove(KEY_TAG).remove(KEY_FILE).remove(KEY_VERIFIED).apply()
+    }
+}
+
+// ------------------------------------------------------------------ updater
+
+object Updater {
+    private const val CONNECT_TIMEOUT_MS = 15_000
+    private const val READ_TIMEOUT_MS = 30_000
+    private const val MAX_RELEASE_BYTES = 2L * 1024 * 1024
+
+    fun providerAuthority(context: Context): String = context.packageName + ".fileprovider"
+
+    /** True when the manifest's FileProvider resolves (com.example.shiina.fileprovider). */
+    fun providerAvailable(context: Context): Boolean =
+        runCatching { context.packageManager.resolveContentProvider(providerAuthority(context), 0) }
+            .getOrNull() != null
+
+    /**
+     * Converts a mirror (release page, API URL or custom `/releases/latest`
+     * endpoint) to the JSON endpoint to fetch. Returns null for a mirror that
+     * is none of those, so the caller can report it instead of guessing.
+     */
+    fun apiUrlFor(mirror: String): String? {
+        val trimmed = mirror.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("https://api.github.com/", ignoreCase = true) ||
+            trimmed.startsWith("http://api.github.com/", ignoreCase = true)
+        ) return trimmed
+        val withoutScheme = trimmed.removePrefix("https://").removePrefix("http://")
+            .removePrefix("www.")
+        val parts = withoutScheme.substringBefore('?').substringBefore('#').split('/')
+        if (parts.firstOrNull() == "github.com" && parts.size >= 3 &&
+            parts[1].isNotBlank() && parts[2].isNotBlank()
+        ) return "https://api.github.com/repos/${parts[1]}/${parts[2]}/releases/latest"
+        if (trimmed.endsWith("/releases/latest")) return trimmed
+        return null
+    }
+
+    /** Pure: parses a GitHub "latest release" JSON body. Null when unparseable. */
+    fun parseRelease(json: String): ReleaseInfo? = runCatching {
+        val root = JSONObject(json)
+        val tag = root.optString("tag_name").trim()
+        if (tag.isEmpty()) return null
+        val assets = buildList {
+            val arr = root.optJSONArray("assets") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                val a = arr.optJSONObject(i) ?: continue
+                val name = a.optString("name").trim()
+                val url = a.optString("browser_download_url").trim()
+                if (name.isEmpty() || url.isEmpty()) continue
+                add(
+                    ReleaseAsset(
+                        name = name,
+                        browserDownloadUrl = url,
+                        digest = a.optString("digest").trim().takeIf { it.isNotEmpty() },
+                        sizeBytes = a.optLong("size", 0L),
+                    ),
+                )
+            }
+        }
+        ReleaseInfo(
+            tagName = tag,
+            title = root.optString("name").trim(),
+            htmlUrl = root.optString("html_url").trim(),
+            assets = assets,
+        )
+    }.getOrNull()
+
+    /**
+     * Pure version compare on the leading dotted-numeric prefix (`v1.2.0` > `1.1.9`).
+     * Null when either side has no numeric prefix — callers must not treat that as equal.
+     */
+    fun compareVersionNames(a: String, b: String): Int? {
+        fun numbers(v: String): List<Long>? {
+            val m = Regex("^v?(\\d+(?:\\.\\d+)*)").find(v.trim()) ?: return null
+            return m.groupValues[1].split('.').map { it.toLongOrNull() ?: return null }
+        }
+        val pa = numbers(a) ?: return null
+        val pb = numbers(b) ?: return null
+        val len = maxOf(pa.size, pb.size)
+        for (i in 0 until len) {
+            val x = pa.getOrElse(i) { 0L }
+            val y = pb.getOrElse(i) { 0L }
+            if (x != y) return x.compareTo(y)
+        }
+        return 0
+    }
+
+    /** Pure: shaft label shown next to a download. `verified = true` only after a digest match. */
+    fun verificationLabel(verified: Boolean, hasDigest: Boolean): String = when {
+        verified -> "Verified (SHA-256 matches the release digest)"
+        hasDigest -> "Digest present but not matched"
+        else -> "Checksum unavailable — signature not verified"
+    }
+
+    /**
+     * Checks [mirrors] in order (blocking; call from IO). The first mirror that
+     * returns a parseable release decides the result; failures of earlier
+     * mirrors are kept in the result. If no mirror answers, [UpdateCheckResult.Failed].
+     */
+    fun checkForUpdate(context: Context, mirrors: List<String> = UpdateMirrorStore.load(context)): UpdateCheckResult {
+        val current = BuildConfig.VERSION_NAME
+        val failures = mutableListOf<MirrorFailure>()
+        for (mirror in mirrors) {
+            val apiUrl = apiUrlFor(mirror)
+            if (apiUrl == null) {
+                failures += MirrorFailure(mirror, "Not a recognised release URL (expected a github.com release page or an api.github.com releases/latest URL)")
+                continue
+            }
+            val release = try {
+                fetchText(apiUrl)
+            } catch (e: Exception) {
+                failures += MirrorFailure(mirror, describe(e))
+                continue
+            }
+            val parsed = parseRelease(release)
+            if (parsed == null) {
+                failures += MirrorFailure(mirror, "Response was not a parseable GitHub release")
+                continue
+            }
+            val cmp = compareVersionNames(parsed.tagName, current)
+            if (cmp == null) {
+                failures += MirrorFailure(mirror, "Could not compare release tag '${parsed.tagName}' with $current")
+                continue
+            }
+            return if (cmp > 0) {
+                UpdateCheckResult.Available(parsed, mirror, failures.toList())
+            } else {
+                UpdateCheckResult.UpToDate(parsed.tagName, mirror)
+            }
+        }
+        return UpdateCheckResult.Failed(failures)
+    }
+
+    suspend fun checkForUpdateAsync(
+        context: Context,
+        mirrors: List<String> = UpdateMirrorStore.load(context),
+    ): UpdateCheckResult = withContext(Dispatchers.IO) { checkForUpdate(context, mirrors) }
+
+    /** First `.apk` asset of [release], preferring a name that mentions shiina. */
+    fun preferredApk(release: ReleaseInfo): ReleaseAsset? {
+        val apks = release.assets.filter { it.name.endsWith(".apk", ignoreCase = true) }
+        return apks.firstOrNull { it.name.contains("shiina", ignoreCase = true) } ?: apks.firstOrNull()
+    }
+
+    /**
+     * Downloads [asset] to `cacheDir/updates/` (blocking; call from IO), then
+     * verifies SHA-256 when the release API supplied a digest. A mismatch
+     * deletes the file and fails; no digest means `verified = false`.
+     */
+    fun download(
+        context: Context,
+        release: ReleaseInfo,
+        asset: ReleaseAsset,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): DownloadResult {
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val safeTag = release.tagName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val target = File(dir, "shiina-$safeTag.apk")
+        val conn = try {
+            (URL(asset.browserDownloadUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS * 4
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Shiina/${BuildConfig.VERSION_NAME}")
+                setRequestProperty("Accept", "application/octet-stream")
+            }
+        } catch (e: Exception) {
+            return DownloadResult.Failed(UpdateError.Network(describe(e)))
+        }
+        try {
+            if (conn.responseCode !in 200..299) {
+                return DownloadResult.Failed(UpdateError.Http(conn.responseCode, asset.browserDownloadUrl))
+            }
+            val total = conn.contentLengthLong.takeIf { it > 0 } ?: asset.sizeBytes
+            var downloaded = 0L
+            conn.inputStream.use { input ->
+                target.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        downloaded += n
+                        onProgress(downloaded, total)
+                    }
+                }
+            }
+            if (!target.isFile || target.length() == 0L) {
+                return DownloadResult.Failed(UpdateError.Io("Downloaded file is empty"))
+            }
+            val expected = asset.digest
+                ?.substringAfter(":", missingDelimiterValue = "")
+                ?.trim()?.lowercase()
+                ?.takeIf { it.isNotEmpty() }
+            if (expected == null) {
+                return DownloadResult.Done(target, verified = false, expectedDigest = null)
+            }
+            val actual = sha256Hex(target)
+            if (!actual.equals(expected, ignoreCase = true)) {
+                target.delete()
+                return DownloadResult.Failed(UpdateError.ChecksumMismatch(expected, actual))
+            }
+            UpdateReadyStore.markReady(context, release.tagName, target, verified = true)
+            return DownloadResult.Done(target, verified = true, expectedDigest = expected)
+        } catch (e: Exception) {
+            return DownloadResult.Failed(
+                if (e is IOException) UpdateError.Io(describe(e)) else UpdateError.Network(describe(e)),
+            )
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    suspend fun downloadAsync(
+        context: Context,
+        release: ReleaseInfo,
+        asset: ReleaseAsset,
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+    ): DownloadResult = withContext(Dispatchers.IO) { download(context, release, asset, onProgress) }
+
+    /**
+     * Opens the system installer for [file] via the manifest FileProvider
+     * (`<package>.fileprovider`, roots include cache/). Returns
+     * [UpdateError.FileProviderMissing] when the provider is not declared.
+     */
+    fun install(context: Context, file: File): InstallResult {
+        if (!providerAvailable(context)) return InstallResult.Failed(UpdateError.FileProviderMissing)
+        if (!file.isFile) return InstallResult.Failed(UpdateError.Io("Update file is missing"))
+        val uri = runCatching { FileProvider.getUriForFile(context, providerAuthority(context), file) }
+            .getOrNull() ?: return InstallResult.Failed(UpdateError.FileProviderMissing)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            InstallResult.Opened
+        }.getOrElse { InstallResult.Failed(UpdateError.Io(describe(it))) }
+    }
+
+    fun sha256Hex(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun fetchText(apiUrl: String): String {
+        val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            instanceFollowRedirects = true
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "Shiina/${BuildConfig.VERSION_NAME}")
+        }
+        try {
+            if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
+            val bytes = conn.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_RELEASE_BYTES) throw IOException("release response too large")
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+            return bytes.toString(Charsets.UTF_8)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun describe(e: Throwable): String =
+        (e.message?.takeIf { it.isNotBlank() } ?: e::class.simpleName ?: "error")
+}
+
+// ------------------------------------------------------------------ composables
+
+/** Shows when a downloaded update awaits install. Dismiss persists per version. */
+@Composable
+fun UpdateReadyCapsule(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val c = LocalShiinaColors.current
+    var ready by remember { mutableStateOf(UpdateReadyStore.ready(context)) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val current = ready ?: return
+    Column(
+        modifier = modifier.fillMaxWidth().padding(bottom = 12.dp)
+            .clip(RoundedCornerShape(22.dp)).background(c.surface).padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Text("Update ${current.tagName} downloaded", style = ShiinaType.BodyStrong, color = c.ink)
+        Text(
+            if (current.verified) "Verified against the release SHA-256 digest."
+            else "Checksum unavailable — signature not verified.",
+            style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 2.dp),
+        )
+        if (error != null) {
+            Text(error!!, style = ShiinaType.Caption, color = c.bad, modifier = Modifier.padding(top = 4.dp))
+        }
+        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            ShiinaButton("Install update", {
+                when (val r = Updater.install(context, File(current.filePath))) {
+                    is InstallResult.Opened -> Unit
+                    is InstallResult.Failed -> error = when (r.error) {
+                        is UpdateError.FileProviderMissing ->
+                            "Cannot install: no FileProvider is declared in the manifest."
+                        else -> "Install could not be opened."
+                    }
+                }
+            }, large = false, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            ShiinaButton("Dismiss", {
+                UpdateReadyStore.dismiss(context, current.tagName)
+                ready = null
+            }, large = false, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+/**
+ * Mount contract (agent 1): embed in the About page under "Check for updates"
+ * and/or on the RELEASES feature page. [onOpenMirrors] navigates to
+ * [UpdateMirrorsRoot]; null hides the mirrors row.
+ */
+@Composable
+fun UpdateRootSection(onOpenMirrors: (() -> Unit)? = null, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val c = LocalShiinaColors.current
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var selectedAsset by remember { mutableStateOf<String?>(null) }
+    var downloading by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(0f) }
+    var progressText by remember { mutableStateOf("") }
+    var downloadResult by remember { mutableStateOf<DownloadResult?>(null) }
+
+    Column(modifier) {
+        GroupLabel("App update")
+        GroupCard {
+            ListRow(
+                "Current version", subtitle = BuildConfig.VERSION_NAME,
+                chevron = false, first = true,
+            )
+            ListRow(
+                if (checking) "Checking…" else "Check for updates",
+                subtitle = when (val r = result) {
+                    null -> "Checked against the release mirrors in order"
+                    is UpdateCheckResult.UpToDate -> "Up to date (${r.tagName} via ${r.mirror})"
+                    is UpdateCheckResult.Available -> "Version ${r.release.tagName} is available"
+                    is UpdateCheckResult.Failed ->
+                        "Check failed on every mirror — this does not mean you are up to date"
+                },
+                chevron = false,
+            ) {
+                if (!checking) {
+                    checking = true
+                    scope.launch {
+                        val r = Updater.checkForUpdateAsync(context)
+                        checking = false
+                        result = r
+                        selectedAsset = (r as? UpdateCheckResult.Available)
+                            ?.let { Updater.preferredApk(it.release)?.name }
+                        downloadResult = null
+                    }
+                }
+            }
+            if (onOpenMirrors != null) {
+                ListRow("Update mirrors", subtitle = "Release sources, checked in order") { onOpenMirrors() }
+            }
+        }
+
+        when (val r = result) {
+            null, is UpdateCheckResult.UpToDate -> Unit
+            is UpdateCheckResult.Failed -> {
+                GroupCard {
+                    if (r.failures.isEmpty()) {
+                        ListRow("No mirrors configured", subtitle = "Add one in Update mirrors", chevron = false, first = true)
+                    }
+                    r.failures.forEachIndexed { idx, f ->
+                        ListRow(f.mirror, subtitle = f.detail, chevron = false, first = idx == 0)
+                    }
+                }
+            }
+            is UpdateCheckResult.Available -> {
+                val release = r.release
+                if (r.failures.isNotEmpty()) {
+                    GroupLabel("Mirrors that failed first")
+                    GroupCard {
+                        r.failures.forEachIndexed { idx, f ->
+                            ListRow(f.mirror, subtitle = f.detail, chevron = false, first = idx == 0)
+                        }
+                    }
+                }
+                GroupLabel("Version ${release.tagName}")
+                GroupCard {
+                    val apks = release.assets.filter { it.name.endsWith(".apk", ignoreCase = true) }
+                    if (apks.isEmpty()) {
+                        ListRow(
+                            "No APK asset",
+                            subtitle = "This release has no .apk download on its mirror.",
+                            chevron = false, first = true,
+                        )
+                    }
+                    apks.forEachIndexed { idx, asset ->
+                        RadioRow(
+                            title = asset.name,
+                            subtitle = buildString {
+                                if (asset.sizeBytes > 0) append("${asset.sizeBytes / (1024 * 1024)} MB · ")
+                                append(Updater.verificationLabel(false, asset.digest != null))
+                            },
+                            selected = selectedAsset == asset.name,
+                        ) { selectedAsset = asset.name }
+                        if (idx == apks.lastIndex) Spacer(Modifier.height(4.dp))
+                    }
+                }
+                val chosen = release.assets.firstOrNull { it.name == selectedAsset }
+                    ?: Updater.preferredApk(release)
+                if (chosen != null) {
+                    if (downloading) {
+                        Text(
+                            progressText.ifBlank { "Downloading… ${(progress * 100).toInt()}%" },
+                            style = ShiinaType.Caption, color = c.ink3,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                    ShiinaButton(
+                        if (downloading) "Downloading…" else "Download ${chosen.name}",
+                        {
+                            if (!downloading) {
+                                downloading = true
+                                downloadResult = null
+                                scope.launch {
+                                    val d = Updater.downloadAsync(context, release, chosen) { done, total ->
+                                        progress = if (total > 0) done.toFloat() / total else 0f
+                                        progressText = if (total > 0) {
+                                            "Downloading… $done / $total bytes"
+                                        } else {
+                                            "Downloading… $done bytes"
+                                        }
+                                    }
+                                    downloading = false
+                                    downloadResult = d
+                                    // Even an unverified download is recorded as ready so the
+                                    // capsule can offer install with the honest warning label.
+                                    if (d is DownloadResult.Done && !d.verified) {
+                                        UpdateReadyStore.markReady(context, release.tagName, d.file, verified = false)
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !downloading, large = false,
+                    )
+                }
+                when (val d = downloadResult) {
+                    null -> Unit
+                    is DownloadResult.Done -> {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            Updater.verificationLabel(d.verified, d.expectedDigest != null),
+                            style = ShiinaType.Caption,
+                            color = if (d.verified) c.ok else c.warn,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        ShiinaButton("Install ${release.tagName}", {
+                            when (val ir = Updater.install(context, d.file)) {
+                                is InstallResult.Opened -> Unit
+                                is InstallResult.Failed -> downloadResult = DownloadResult.Failed(ir.error)
+                            }
+                        }, large = false)
+                    }
+                    is DownloadResult.Failed -> {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            when (val e = d.error) {
+                                is UpdateError.ChecksumMismatch ->
+                                    "Checksum mismatch (expected ${e.expected.take(16)}…, got ${e.actual.take(16)}…). The file was deleted; install nothing."
+                                is UpdateError.Http -> "Download failed: HTTP ${e.code}."
+                                is UpdateError.FileProviderMissing ->
+                                    "Cannot install: no FileProvider is declared in the manifest."
+                                is UpdateError.Network -> "Download failed: ${e.message}"
+                                is UpdateError.Io -> "Download failed: ${e.message}"
+                                else -> "Download failed."
+                            },
+                            style = ShiinaType.Caption, color = c.bad,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Mount contract (agent 1): push route for mirrors, e.g. from the RELEASES
+ * page (`Feature.RELEASES`) via [UpdateRootSection]'s `onOpenMirrors`.
+ */
+@Composable
+fun UpdateMirrorsRoot(onBack: () -> Unit) {
+    val context = LocalContext.current
+    var mirrors by remember { mutableStateOf(UpdateMirrorStore.load(context)) }
+    var editing by remember { mutableStateOf<Int?>(null) } // null = closed; -1 = new
+    var draft by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val c = LocalShiinaColors.current
+
+    fun refresh() { mirrors = UpdateMirrorStore.load(context) }
+
+    PlainPage(title = "Update mirrors", onBack = onBack) {
+        GroupLabel("Release sources, checked in order")
+        GroupCard {
+            if (mirrors.isEmpty()) {
+                ListRow("No mirrors", subtitle = "The default mirror will be used", chevron = false, first = true)
+            }
+            mirrors.forEachIndexed { idx, url ->
+                ListRow(
+                    title = if (idx == 0) "Primary · $url" else url,
+                    subtitle = Updater.apiUrlFor(url) ?: "Not recognised as a release URL",
+                    chevron = false, first = idx == 0,
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (idx > 0) {
+                                Text(
+                                    "Primary", style = ShiinaType.Caption, color = c.accent,
+                                    modifier = Modifier.clickable {
+                                        UpdateMirrorStore.setPrimary(context, idx); refresh()
+                                    }.padding(horizontal = 8.dp, vertical = 8.dp),
+                                )
+                            }
+                            Text(
+                                "Edit", style = ShiinaType.Caption, color = c.ink2,
+                                modifier = Modifier.clickable {
+                                    draft = url; editing = idx; error = null
+                                }.padding(horizontal = 8.dp, vertical = 8.dp),
+                            )
+                            Text(
+                                "Delete", style = ShiinaType.Caption, color = c.bad,
+                                modifier = Modifier.clickable {
+                                    UpdateMirrorStore.remove(context, idx); refresh()
+                                }.padding(horizontal = 8.dp, vertical = 8.dp),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        ShiinaButton("Add mirror", {
+            draft = ""; editing = -1; error = null
+        }, large = false)
+        Text(
+            "Mirrors are tried in order; the first that returns a readable release wins, " +
+                "and failures of earlier mirrors are shown. Default: ${UpdateMirrorStore.DEFAULT_MIRROR}",
+            style = ShiinaType.Hint, color = c.ink3,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+
+    if (editing != null) {
+        val isNew = editing == -1
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text(if (isNew) "Add mirror" else "Edit mirror") },
+            text = {
+                Column {
+                    Text(
+                        "github.com/<owner>/<repo>/releases or a releases/latest API URL.",
+                        style = ShiinaType.Caption, color = c.ink3,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    BasicTextField(
+                        value = draft, onValueChange = { draft = it },
+                        singleLine = false,
+                        textStyle = ShiinaType.Body.copy(color = c.ink),
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp)).background(c.fill)
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                    )
+                    if (error != null) {
+                        Text(error!!, style = ShiinaType.Caption, color = c.bad, modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val url = draft.trim()
+                    if (url.isEmpty()) {
+                        error = "Enter a mirror URL."
+                    } else if (Updater.apiUrlFor(url) == null) {
+                        error = "Not recognised: use a github.com releases page or a releases/latest URL."
+                    } else {
+                        if (isNew) UpdateMirrorStore.add(context, url)
+                        else UpdateMirrorStore.replace(context, editing!!, url)
+                        editing = null
+                        refresh()
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editing = null }) { Text("Cancel") }
+            },
+        )
+    }
+}
