@@ -39,3 +39,22 @@ internal suspend fun <T : Any> untilQuiet(quietMs: Long, block: suspend () -> T)
     if (done == null) call.cancel()
     done
 }
+
+/**
+ * Run [block], cutting it off and returning null when [ticks] has not moved for a whole [limitMs] milliseconds.
+ * [untilQuiet]'s twin for one call that must not use the shared [ModelProgress] element: that element counts a whole chain of retries and
+ * failovers in the caller's coroutine, and a nested owner of it (a mini-app host call, say) must keep seeing those ticks, so a per-call
+ * watchdog reads its own counter instead ([HttpSupport]'s bytes received, see `HttpSupport.answered`). The first window starts when the call
+ * does: only a call that has shown nothing at all for the whole window is cut, never one that is still moving however slowly.
+ */
+internal suspend fun <T : Any> untilAnswered(limitMs: Long, ticks: () -> Long, block: suspend () -> T): T? = coroutineScope {
+    val call = async { block() }
+    var seen = ticks()
+    var done: T? = withTimeoutOrNull(limitMs) { call.await() }
+    while (done == null && ticks() != seen) {
+        seen = ticks()
+        done = withTimeoutOrNull(limitMs) { call.await() }
+    }
+    if (done == null) call.cancel()
+    done
+}

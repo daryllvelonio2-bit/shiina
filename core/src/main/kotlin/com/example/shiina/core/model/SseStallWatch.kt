@@ -34,8 +34,12 @@ internal class SseStallWatch(
         )
     }
 
-    private companion object {
-        /** Keep-alive lines may stretch the wait to at most this many read timeouts. */
+    internal companion object {
+        /**
+         * How far keep-alive lines may stretch the wait, as a multiple of the read timeout.
+         * Gateways keep-alive while the model thinks (see the class comment), and the same patience covers a call that has said nothing at
+         * all yet (see `HttpSupport.answered`), so long-thinking reasoning models are never cut by either watch.
+         */
         const val KEEP_ALIVE_PATIENCE = 2L
     }
 }
