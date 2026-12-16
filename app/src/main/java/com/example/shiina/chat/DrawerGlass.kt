@@ -1,6 +1,7 @@
 package com.example.shiina.chat
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,14 +56,21 @@ fun DrawerGlass(
     modifier: Modifier = Modifier,
     pendingUpdate: Boolean = false,
     onSearchFocused: () -> Unit = {},
+    // P77 (Mika DrawerBottomBar.canSearch): with no conversations there is
+    // nothing to search, so only the settings gear shows, right-aligned.
+    canSearch: Boolean = true,
 ) {
     val c = LocalShiinaColors.current
     Row(
-        modifier.fillMaxWidth().testTag("drawer-bottom"),
+        // Mika: while searching the whole bottom row sits on the plain page
+        // background (the keyboard is up); otherwise it floats transparent.
+        modifier.fillMaxWidth()
+            .then(if (searching) Modifier.background(c.bg) else Modifier)
+            .testTag("drawer-bottom"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
     ) {
-        Surface(
+        if (canSearch) Surface(
             color = if (searching) c.fill else c.glass,
             shape = RoundedCornerShape(24.dp),
             shadowElevation = 6.dp,

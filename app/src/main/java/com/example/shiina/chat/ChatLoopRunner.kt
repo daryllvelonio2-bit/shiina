@@ -441,18 +441,21 @@ class ChatLoopRunner(
             // P4 light role: the persisted light pick (SettingsPrefs.lightModel,
             // RolePicker) resolved through the same provider store the main
             // model came from. Null = no separate light pick saved.
-            val lightModel = runCatching {
+            // (model, provider name): the routed-light identity check below
+            // compares the pair, not the bare model id (P4).
+            val lightBuilt: Pair<com.example.shiina.core.model.ChatModel, String>? = runCatching {
                 val app = context.applicationContext
                 val lightId = SettingsPrefs.getLightModel(app)
                 val provider = lightId?.let { id ->
                     ProviderStore.load(app).firstOrNull { id in it.models }
                 }
                 if (provider != null && lightId != null) {
-                    ProviderModelFactory.build(provider, lightId, null, sessionHeaders)
+                    ProviderModelFactory.build(provider, lightId, null, sessionHeaders) to provider.name
                 } else {
                     null
                 }
             }.getOrNull()
+            val lightModel = lightBuilt?.first
             // P4/P39/P37 main resolution (precedence mirrors
             // ProviderModelFactory.resolve + currentModelAllowance): a
             // concrete per-chat override or persisted main pick that a saved
@@ -559,16 +562,21 @@ class ChatLoopRunner(
                 else -> directChain(model.name)
             }
             // Mika routes light steps separately only when light is a different
-            // config from main (`routeLightSeparately`); name is the model id.
-            val routedLight = lightModel?.takeIf { it.name != effectiveMainModelId && it.capabilities.toolCalls }
+            // config from main (`routeLightSeparately`). Identity is the
+            // resolved (provider, model) pair (P4): the same model id served
+            // by two providers is two different configs.
+            val routedLight = lightBuilt?.takeIf { (lm, lp) ->
+                !(lp == effectiveProviderName && lm.name == effectiveMainModelId) && lm.capabilities.toolCalls
+            }?.first
             // Light waterfall (Mika lightFallbackChain): the light role's own
             // fallback chain, built exactly like the main direct chain
             // (ProviderStore.fallbackChain excluding the light model itself),
             // gated to tools-capable models and never the running main model.
             val lightFallbacks = lightModel?.let { lm ->
-                directChain(lm.name).map { it.first }
+                directChain(lm.name)
+                    .distinctBy { it.second to it.first.name }
+                    .map { it.first }
                     .filter { it.name != lm.name && it.name != effectiveMainModelId && it.capabilities.toolCalls }
-                    .distinctBy { it.name }
             }.orEmpty()
             val fallbackModels = fallbackBuilt.map { it.first }
             val fallbackProviderIds = fallbackBuilt.map { it.second }
@@ -630,7 +638,7 @@ class ChatLoopRunner(
             val childHost = ChildAgentRunner(
                 create = { childSpec, _ ->
                     val childTools = toolDispatcher(
-                        PhoneScreenPort(com.example.shiina.a11y.AnyAppScreenPort(context), context),
+                        PhoneScreenPort(com.example.shiina.a11y.AnyAppScreenPort(context), context, muter = runMuter),
                         // P4: children share the main run's vision service (Mika parity).
                         visionEnabled = effectiveModel.capabilities.vision,
                         vision = visionService,
@@ -669,7 +677,7 @@ class ChatLoopRunner(
                 // list/launch/open-link/share/systems/wheel/diagnose/event;
                 // PhoneScreenPort adds honest single-display take/present and
                 // other-user app copies. deepLinks=true opens phone_open_link.
-                PhoneScreenPort(com.example.shiina.a11y.AnyAppScreenPort(context), context),
+                PhoneScreenPort(com.example.shiina.a11y.AnyAppScreenPort(context), context, muter = runMuter),
                 // P4 vision: enabled follows the main model's capability
                 // (Mika RunToolStage); the service is the persisted vision
                 // pick + its vision-capable fallback chain, or null when no

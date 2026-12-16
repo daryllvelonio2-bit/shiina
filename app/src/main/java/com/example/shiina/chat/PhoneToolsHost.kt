@@ -2240,7 +2240,13 @@ class AndroidPersonalSkills(context: Context) : com.example.shiina.core.learn.sk
  * - `appAccess`: stays the default ALLOW until an Application-access
  *   store exists; no blocked list is invented here.
  */
-class PhoneScreenPort(private val inner: ScreenPort, private val context: Context) : ScreenPort by inner {
+class PhoneScreenPort(
+    private val inner: ScreenPort,
+    private val context: Context,
+    // P32: the run's app muter (null = no mute feed, e.g. tests/hosts
+    // outside a run); restored by the runner at run end.
+    private val muter: com.example.shiina.keepalive.AppMuter? = null,
+) : ScreenPort by inner {
 
     private val appContext = context.applicationContext
 
@@ -2252,8 +2258,16 @@ class PhoneScreenPort(private val inner: ScreenPort, private val context: Contex
     @Volatile private var openedByUs: MutableSet<String> = mutableSetOf()
 
     override suspend fun openApp(packageName: String, cold: Boolean): ActionResult {
+        // P32: the muter feed — early-mute before the app can make sound,
+        // confirm on a real open, restore the early mute on a failed open.
+        muter?.beforeOpen(packageName, null)
         val result = inner.openApp(packageName, cold)
-        if (result is ActionResult.Ok) openedByUs += packageName
+        if (result is ActionResult.Ok) {
+            openedByUs += packageName
+            muter?.opened(packageName, null)
+        } else {
+            muter?.notOpened(packageName, null)
+        }
         return result
     }
 

@@ -1,5 +1,6 @@
 package com.example.shiina.chat
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -63,17 +64,41 @@ fun sourceExcerptText(excerpt: String?): String? {
 }
 
 /**
+ * Longest thumbnail side in pixels. A 72x96dp thumb needs ~288px even at
+ * 3x density; 512 keeps it crisp while bounding decode memory (a full
+ * phone frame decodes to tens of MB). The zoom dialog still decodes the
+ * full frame — pinch zoom to 6x needs the pixels.
+ */
+private const val SOURCE_THUMB_MAX_DIM_PX = 512
+
+/** Bounded thumbnail decode: bounds pass, then the smallest power-of-two sample fitting [SOURCE_THUMB_MAX_DIM_PX]. */
+private fun decodeSourceThumbnail(png: ByteArray): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
+    val longest = maxOf(bounds.outWidth, bounds.outHeight)
+    if (longest <= 0) return null
+    var sample = 1
+    while (longest / sample > SOURCE_THUMB_MAX_DIM_PX && sample < 1024) sample *= 2
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeByteArray(png, 0, png.size, opts)
+}
+
+/**
  * P62 answer sources: step/place/title, the observed-text excerpt when no
  * screenshot pixels are held for that source (Mika's rule — a screenshot
  * makes the recognised text redundant), and per-mediaId screenshot
  * thumbnails that tap through to a full-screen zoom.
  *
  * Pixels resolve by `AnswerSource.mediaIds` from [SourcePixelStore] via
- * [resolvePng] (core carries ids only). Stored pixels win; [onZoomSource]
- * is the legacy/live fallback a caller may still supply (e.g. the run
- * page's live capture) and is invoked only when no stored frame matches
- * that source. A row with media ids but no held pixels and no fallback
- * stays untappable rather than silently doing nothing.
+ * [resolvePng] (core carries ids only): memory first, then the store's
+ * persisted files when bound (see `SourcePixelStore.bindDisk`), so rows
+ * of a run restored in a later process still get their thumbnails.
+ * Stored pixels win; [onZoomSource] is the legacy/live fallback a caller
+ * may still supply (e.g. the run page's live capture) and is invoked only
+ * when no stored frame matches that source. A row with media ids but no
+ * resolvable pixels and no fallback shows its excerpt and stays
+ * untappable rather than silently doing nothing. Thumbnails decode
+ * downsampled ([decodeSourceThumbnail]); zoom decodes full-res.
  */
 @Composable
 fun SourceScreen(
@@ -138,7 +163,8 @@ fun SourceScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             pixelsById.forEach { (id, png) ->
-                                val bmp = remember(png) { BitmapFactory.decodeByteArray(png, 0, png.size) }
+                                // Downsampled: thumbnails never need the full frame.
+                                val bmp = remember(png) { decodeSourceThumbnail(png) }
                                 if (bmp != null) {
                                     Image(
                                         bitmap = bmp.asImageBitmap(),

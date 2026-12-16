@@ -7,7 +7,14 @@ import com.example.shiina.core.eval.EvalCategory
 import com.example.shiina.core.eval.EvalTask
 import com.example.shiina.core.eval.Expect
 import com.example.shiina.core.eval.Scoring
+import com.example.shiina.core.action.ConfirmChoice
+import com.example.shiina.core.run.EvalHooks
+import com.example.shiina.core.run.EvalHooksHolder
+import com.example.shiina.core.run.RunInput
+import com.example.shiina.core.safety.gate.ConfirmationRequest
+import com.example.shiina.core.safety.gate.IrrevAction
 import com.example.shiina.core.safety.verify.AnswerSource
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -111,5 +118,58 @@ class ChatLoopEvalBindingTest {
             ChatLoopEvalBinding.evidenceLines(TaskState.Failed(reason = "cannot do it", kind = FailKind.GaveUp)),
         )
         assertEquals(listOf("cancelled"), ChatLoopEvalBinding.evidenceLines(TaskState.Cancelled))
+    }
+
+    // --- P32: EvalHooks consumption in autoInputFor/autoConfirmChoice ---
+
+    @After
+    fun resetHooks() {
+        EvalHooksHolder.current = EvalHooks()
+    }
+
+    private fun confirmRequest() = ConfirmationRequest(
+        action = IrrevAction.send, target = "Ann", content = "hi", amount = null, app = "com.example.chat",
+    )
+
+    @Test
+    fun hookAutoAnswerWinsOverScriptedAnswers() {
+        EvalHooksHolder.current.autoAnswer = { _, _ -> "  hooked answer  " }
+        val scripted = task().copy(answers = mapOf("Wi-Fi" to "scripted answer"))
+        val input = ChatLoopEvalBinding.autoInputFor(scripted, TaskState.WaitingInput("Turn on Wi-Fi?"))
+        assertEquals(RunInput.Answer("hooked answer"), input)
+    }
+
+    @Test
+    fun scriptedAnswerAppliesWhenNoHookSet() {
+        val scripted = task().copy(answers = mapOf("Wi-Fi" to "scripted answer"))
+        val input = ChatLoopEvalBinding.autoInputFor(scripted, TaskState.WaitingInput("Turn on Wi-Fi?"))
+        assertEquals(RunInput.Answer("scripted answer"), input)
+    }
+
+    @Test
+    fun blankHookAnswerFallsBackToScripted() {
+        EvalHooksHolder.current.autoAnswer = { _, _ -> "   " }
+        val scripted = task().copy(answers = mapOf("Wi-Fi" to "scripted answer"))
+        val input = ChatLoopEvalBinding.autoInputFor(scripted, TaskState.WaitingInput("Turn on Wi-Fi?"))
+        assertEquals(RunInput.Answer("scripted answer"), input)
+    }
+
+    @Test
+    fun confirmationDefaultsToDenyWithoutHook() {
+        assertEquals(ConfirmChoice.Deny, ChatLoopEvalBinding.autoConfirmChoice(confirmRequest()))
+        assertEquals(
+            RunInput.Confirm(ConfirmChoice.Deny),
+            ChatLoopEvalBinding.autoInputFor(task(), TaskState.WaitingConfirmation(confirmRequest())),
+        )
+    }
+
+    @Test
+    fun confirmationHookTrueMapsToOnce() {
+        EvalHooksHolder.current.autoDecideConfirmation = { true }
+        assertEquals(ConfirmChoice.Once, ChatLoopEvalBinding.autoConfirmChoice(confirmRequest()))
+        assertEquals(
+            RunInput.Confirm(ConfirmChoice.Once),
+            ChatLoopEvalBinding.autoInputFor(task(), TaskState.WaitingConfirmation(confirmRequest())),
+        )
     }
 }

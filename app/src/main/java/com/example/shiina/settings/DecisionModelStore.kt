@@ -144,12 +144,16 @@ object DecisionModelStore {
     /** The core client for [config], or null when [problem] names a reason not to. */
     fun build(config: StoredDecisionConfig, http: OkHttpClient): DecisionModel? {
         if (problem(config) != null) return null
-        return runCatching {
+        val raw = runCatching {
             when (config.protocol) {
                 DecisionProtocol.Google -> GoogleDecisionModel(config.endpoint, config.apiKey, config.model, http)
                 DecisionProtocol.SystemOne -> SystemOneDecisionModel(config.endpoint, config.apiKey, config.model, http)
             }
-        }.getOrNull()
+        }.getOrNull() ?: return null
+        // P4: decision prompts carry the model's own ids/values (route keys,
+        // knowledge ids); wrap so string values are identifier-rendered
+        // before sending, exactly like Mika's factory (core PageValues).
+        return com.example.shiina.core.miniapp.PageValues.rendering(raw)
     }
 
     fun build(context: Context, http: OkHttpClient): DecisionModel? = build(load(context), http)

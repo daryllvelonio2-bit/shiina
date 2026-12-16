@@ -26,7 +26,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.example.shiina.core.remote.RelayClient
 import com.example.shiina.core.remote.RelayGateway
 import com.example.shiina.core.remote.RelayPairing
 import com.example.shiina.core.remote.RelayState
@@ -59,10 +58,11 @@ import java.util.Locale
  * `RelayGateway.pair(code)` with the gateway origin + code typed here
  * and seals the returned device token via [RelayStore.save] (the
  * pair-token field stays a saved-config view, not a pairing input).
- * While this page is composed and a holder is mounted, a core
- * [RelayClient] forwards relay requests into `remoteHost.handle(...)`
- * and stops on dispose; its real [RelayState] shows in Status. Without
- * a mounted holder the client never starts and both cards say so.
+ * The core relay client forwarding requests into
+ * `remoteHost.handle(...)` is owned by the holder (app lifetime, not
+ * this page's composition); this page re-syncs it on Save/Pair and
+ * shows its real [RelayState] in Status. Without a mounted holder the
+ * client never starts and both cards say so.
  */
 @Composable
 fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
@@ -80,28 +80,11 @@ fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
     var pairCode by remember { mutableStateOf("") }
     var pairingBusy by remember { mutableStateOf(false) }
     var relayState by remember { mutableStateOf(RelayState.Off) }
-    // One forwarding client per mounted holder; it lives with this
-    // composition and stops on dispose (see the effects below).
-    val relayClient = remember(remoteHost, scope) {
-        remoteHost?.let { holder -> RelayClient(scope, handle = { req -> holder.handle(req) }) }
-    }
-    androidx.compose.runtime.LaunchedEffect(relayClient, config.gatewayUrl, config.pairToken) {
-        val client = relayClient ?: return@LaunchedEffect
-        val savedToken = config.pairToken?.takeIf { it.isNotBlank() }
-        if (savedToken == null || config.gatewayUrl.isBlank()) {
-            client.stop()
-        } else {
-            runCatching { client.start(RelayPairing(config.gatewayUrl, savedToken)) }
-                .onFailure {
-                    message = "Relay connection could not start: ${it.message ?: it.javaClass.simpleName}"
-                }
-        }
-    }
-    androidx.compose.runtime.LaunchedEffect(relayClient) {
-        relayClient?.state?.collect { relayState = it }
-    }
-    DisposableEffect(relayClient) {
-        onDispose { relayClient?.stop() }
+    // P203: the forwarding client is holder-owned (app lifetime, started
+    // by ShiinaApp from the saved config and re-synced on Save/Pair
+    // below); this page only observes its state.
+    androidx.compose.runtime.LaunchedEffect(remoteHost) {
+        remoteHost?.relayState?.collect { relayState = it }
     }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner, context) {
@@ -149,6 +132,10 @@ fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
                             )
                             val ok = RelayStore.save(context, next)
                             config = if (ok) next else config
+                            // P203: re-sync the holder-owned relay client.
+                            if (ok) remoteHost?.syncRelay(
+                                next.pairToken?.let { RelayPairing(next.gatewayUrl, it) },
+                            )
                             message = if (ok) "Saved relay config." else "Could not seal the token; nothing was written."
                         },
                         large = false,
@@ -189,6 +176,8 @@ fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
                                             deviceName = config.deviceName
                                             token = config.pairToken.orEmpty()
                                             pairCode = ""
+                                            // P203: start the holder-owned relay client now.
+                                            remoteHost?.syncRelay(RelayPairing(paired.gateway, paired.deviceToken))
                                             message = "Paired with the gateway; the relay connection is starting."
                                         } else {
                                             message = "Paired, but the device token could not be sealed — nothing was saved. Pair again."
@@ -267,7 +256,7 @@ fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
             ListRow(
                 "Relay connection",
                 value = when {
-                    relayClient == null -> "No server holder mounted"
+                    remoteHost == null -> "No server holder mounted"
                     config.pairToken.isNullOrBlank() -> "Not paired"
                     else -> when (relayState) {
                         RelayState.Off -> "Off"

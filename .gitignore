@@ -8,3 +8,5 @@ core/build/
 .kotlin/
 __pycache__/
 *.pyc
+.verify/shots-*/
+.verify/final-dup-*/

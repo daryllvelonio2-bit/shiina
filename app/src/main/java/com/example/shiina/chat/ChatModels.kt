@@ -14,6 +14,9 @@ import com.example.shiina.files.SandboxPortImpl
 import com.example.shiina.core.agent.DeskTurn
 import com.example.shiina.core.agent.FailureCode
 import com.example.shiina.core.agent.FailureTexts
+import com.example.shiina.core.agent.AgentLoop
+import com.example.shiina.core.agent.FailKind
+import com.example.shiina.core.agent.GateReason
 import com.example.shiina.core.agent.RetryingChatModel
 import com.example.shiina.core.agent.RunProgress
 import com.example.shiina.core.agent.TaskState
@@ -66,8 +69,12 @@ import com.example.shiina.core.model.ModelError
 import com.example.shiina.core.prompt.PersonaPrompt
 import com.example.shiina.core.run.InputReceipt
 import com.example.shiina.core.run.ManualControl
+import com.example.shiina.core.run.RunHandle
 import com.example.shiina.core.run.RunInput
 import com.example.shiina.core.run.record.RunEvent
+import com.example.shiina.core.run.record.RunSink
+import com.example.shiina.task.ChatRunSpec
+import com.example.shiina.task.TaskHostPort
 import com.example.shiina.task.TaskService
 import com.example.shiina.core.tool.HandBack
 import com.example.shiina.core.tool.HandBackOutcome
@@ -176,6 +183,8 @@ data class TaskCard(
     val videos: List<GeneratedVideo> = emptyList(),
     /** Screenshot media ids recorded via RunEvent.Media (step/place only; pixels are never stored). */
     val screenshotIds: List<Int> = emptyList(),
+    /** P62: the runner-minted run id, so source screenshots can resolve persisted frames by mediaId after the in-memory pixel store is gone. */
+    val runId: String? = null,
     /** False for cards restored from stored turns: no live run in this process backs them, so no process/how-it-went navigation is offered. */
     val liveRun: Boolean = true,
 )
@@ -215,6 +224,9 @@ class ChatState(
     private companion object {
         /** P68: longest side an attached image is downscaled to on send. */
         const val MAX_ATTACH_IMAGE_DIM = 1568
+
+        /** P24: grace for the service to claim a chat spec before the direct-runner fallback runs. */
+        const val SERVICE_CLAIM_GRACE_MS = 3_000L
     }
 
     val items = mutableStateListOf<ChatItem>()
@@ -287,7 +299,15 @@ class ChatState(
      * applied, so a running task keeps the model/effort it started with (P58/P59).
      */
     private fun resolveForSend(): ProviderModelFactory.Resolved? =
-        ProviderModelFactory.resolve(appContext, chatModel, effectiveEffort())
+        // P4: bake the per-conversation session headers into the concrete
+        // send model too (runner-built group/fallback/vision models already
+        // carry them; this path previously sent with empty headers).
+        ProviderModelFactory.resolve(
+            appContext, chatModel, effectiveEffort(),
+            ProviderModelFactory.headersFor(
+                ProviderModelFactory.sessionFor(activeId), sessionHeader = null,
+            ),
+        )
 
     /**
      * Consumes the next-task effort after a task starts: a per-conversation
@@ -311,6 +331,12 @@ class ChatState(
         val words: String,
     ) {
         var runner: ChatLoopRunner? = null
+        /**
+         * Set by every stop path. A service-created runner claimed after the
+         * stop (session.runner was still null then) is stopped on claim
+         * instead of bridged, and the claim watchdog never falls back direct.
+         */
+        @Volatile var stopRequested = false
         val stateFlow = MutableStateFlow<TaskState>(TaskState.Idle)
         var cardId: String? = null
         var streamId: String? = null
@@ -911,6 +937,7 @@ class ChatState(
 
         override fun cancel(taskId: String): Boolean {
             val s = tasksById[taskId]?.takeIf { !it.finished } ?: return false
+            s.stopRequested = true
             s.runner?.stop()
             return s.runner != null
         }
@@ -1128,6 +1155,9 @@ class ChatState(
 
     /** P61: the currently running task's manual-control handle, or null. */
     fun runningManualControl(): ManualControl? = runningTask()?.runner?.manualControl
+
+    /** P62: the runner-minted run id behind [taskId]'s sources, for persisted-frame resolution. */
+    fun runIdFor(taskId: String): String? = tasksById[taskId]?.runId
 
     /** P203: persisted run id for [taskId] (ChatRunExportSource seam), or null before the runner mints one. */
     fun runIdForTask(taskId: String): String? = tasksById[taskId]?.runId
@@ -1518,7 +1548,61 @@ class ChatState(
         consumeNextTaskEffort()
     }
 
+    /**
+     * P24: every chat send goes through the foreground [TaskService] first
+     * (foreground-service promotion covers chat-originated runs too, like
+     * scheduled/channel work). The complete direct-run spec — metered,
+     * effort-resolved model, exact prior turns, this session's media
+     * callbacks, guest flag/member, this ChatState's sandbox — travels as
+     * a [ChatRunSpec] claimable by the host port in ShiinaApplication, so
+     * the service-created runner is built identically. When the service
+     * refuses the start (background FGS restriction), or accepts the
+     * intent but drops the goal (already running in this conversation /
+     * duplicate — detected by [awaitServiceClaim]), the direct runner
+     * below runs instead, unchanged.
+     */
     private fun startTaskRunner(session: TaskSession, model: ChatModel, goal: String, priorTurns: List<Turn>) {
+        val resolvedNow = resolveForSend()
+        val metered = if (resolvedNow != null) meteredModel(resolvedNow.copy(chatModel = model)) else model
+        val host = TaskService.hostPort
+        // Null activeId falls back to "shiina-chat" inside the runner; use
+        // the same effective id for the service intent and the spec key.
+        val conversationId = activeId ?: "shiina-chat"
+        if (host == null) {
+            startDirectRunner(session, metered, goal, priorTurns)
+            return
+        }
+        val spec = ChatRunSpec(
+            conversationId = conversationId,
+            goal = goal,
+            meteredModel = metered,
+            priorTurns = priorTurns,
+            sandbox = sandbox,
+            // P194: a marked guest conversation's runs are guest runs
+            // (fixed at runner construction, like Mika's execute start).
+            guest = isGuestConversation(activeId),
+            guestMemberId = activeId?.let { guestMemberIds[it] },
+            // P117: generated media lands on this session (stamped at finish).
+            onGeneratedAudio = { a -> session.audios = session.audios + a },
+            onGeneratedPhoto = { p -> session.photos = session.photos + p },
+            onGeneratedVideo = { v -> session.videos = session.videos + v },
+            onRunnerCreated = { runner -> bridgeServiceRunner(session, runner) },
+        )
+        host.registerChatRun(spec)
+        val started = runCatching { TaskService.start(appContext, goal, conversationId) }.getOrDefault(false)
+        if (!started) {
+            host.withdrawChatRun(spec)
+            startDirectRunner(session, metered, goal, priorTurns)
+            return
+        }
+        refreshBusy()
+        scope.launch {
+            awaitServiceClaim(session, spec, host, metered, goal, priorTurns, conversationId)
+        }
+    }
+
+    /** The pre-P24 direct path, verbatim: same runner construction, same callbacks. */
+    private fun startDirectRunner(session: TaskSession, metered: ChatModel, goal: String, priorTurns: List<Turn>) {
         val r = ChatLoopRunner(
             scope, appContext, sandbox = sandbox, conversationId = activeId,
             // P117: generated media lands on this session (stamped at finish).
@@ -1532,9 +1616,8 @@ class ChatState(
         )
         session.runner = r
         refreshBusy()
-        val resolvedNow = resolveForSend()
         r.start(
-            model = if (resolvedNow != null) meteredModel(resolvedNow.copy(chatModel = model)) else model,
+            model = metered,
             goal = goal,
             priorTurns = priorTurns,
             onState = { session.stateFlow.value = it; reduceTask(session, it) },
@@ -1546,6 +1629,136 @@ class ChatState(
             },
             onRunId = { session.runId = it; attachNotes(session) },
         )
+    }
+
+    /**
+     * P24 watchdog for one service-dispatched send. [TaskService.start]
+     * returning true only means the intent was dispatched: the service may
+     * still drop it (AlreadyRunningInConversation / duplicate / no host
+     * port at begin time), queue it behind capacity, or begin it (claim).
+     * While the claim is outstanding, poll the live snapshot: a queued or
+     * running run for this conversation+goal keeps the wait alive (a
+     * queued run claims at promotion; its Held-queued state is published
+     * here once, as the loop's own gate publishes it direct). When the
+     * grace passes with no such run, withdraw the spec — a late begin can
+     * no longer claim it — and run the direct fallback. A stop tapped
+     * before the claim (session.runner still null) suppresses both the
+     * bridge and the fallback; the claimed runner is stopped instead.
+     */
+    private suspend fun awaitServiceClaim(
+        session: TaskSession,
+        spec: ChatRunSpec,
+        host: TaskHostPort,
+        metered: ChatModel,
+        goal: String,
+        priorTurns: List<Turn>,
+        conversationId: String,
+    ) {
+        val deadlineMs = System.currentTimeMillis() + SERVICE_CLAIM_GRACE_MS
+        var queuedAnnounced = false
+        while (true) {
+            if (spec.claimed.isCompleted) return
+            if (session.stopRequested || tasksById[session.taskId] !== session) {
+                host.withdrawChatRun(spec)
+                return
+            }
+            val mine = runCatching { TaskService.liveSnapshot() }.getOrNull()
+                ?.runs?.firstOrNull { it.conversationId == conversationId && it.goal == goal }
+            if (mine != null && mine.queued && !queuedAnnounced) {
+                queuedAnnounced = true
+                val held = TaskState.Held(GateReason.queued("Queued — waiting for a free slot"))
+                session.stateFlow.value = held
+                reduceTask(session, held)
+            }
+            if (mine == null && System.currentTimeMillis() > deadlineMs) break
+            delay(200)
+        }
+        host.withdrawChatRun(spec)
+        if (spec.claimed.isCompleted) return
+        if (session.stopRequested || tasksById[session.taskId] !== session || session.finished) return
+        startDirectRunner(session, metered, goal, priorTurns)
+    }
+
+    /**
+     * P24 — attach a session to its service-created runner. The service's
+     * TaskRunControl wires runner.start callbacks to its notifications /
+     * TaskCenter marks only (onActivity dropped, no onEvent), so the
+     * session's callbacks are re-published from the runner's own loop,
+     * exactly as the direct path received them:
+     * - onState/onFinished: collect `loop.state` into session.stateFlow +
+     *   reduceTask (which also feeds the FrontDesk's state subscription),
+     *   and await the handle for the one terminal reduction (the finish
+     *   handlers are finished-guarded, so the state-collect terminal and
+     *   the await terminal cannot double-finish — same double delivery
+     *   the direct path has);
+     * - onActivity/onEvent: subscribe to the loop's event bus (the
+     *   runner's own sink still records/persists frames and events; this
+     *   subscription is the session's recording + activity steps + Media
+     *   screenshot ids);
+     * - onRunId: the handle id, once the runner publishes its handle.
+     * Media callbacks and guest/sandbox need no bridge: they are runner
+     * construction params the claimed spec already carried. The loop and
+     * handle appear on the runner's IO setup coroutine, so poll briefly
+     * (bounded; setup dying before either leaves the session exactly as
+     * a catastrophic direct setup failure does).
+     */
+    private fun bridgeServiceRunner(session: TaskSession, runner: ChatLoopRunner) {
+        if (session.stopRequested || tasksById[session.taskId] !== session) {
+            runner.stop()
+            return
+        }
+        session.runner = runner
+        refreshBusy()
+        scope.launch {
+            var loop: AgentLoop? = null
+            var handle: RunHandle? = null
+            val waitDeadlineMs = System.currentTimeMillis() + 30_000L
+            while ((loop == null || handle == null) && System.currentTimeMillis() < waitDeadlineMs) {
+                loop = runner.loop ?: loop
+                handle = runner.handle ?: handle
+                if (loop == null || handle == null) delay(10)
+            }
+            val agent = loop
+            val runHandle = handle
+            if (agent == null || runHandle == null) return@launch
+            if (session.stopRequested || tasksById[session.taskId] !== session) {
+                runner.stop()
+                return@launch
+            }
+            session.runId = runHandle.id.value
+            attachNotes(session)
+            val subscription = agent.events.subscribe(object : RunSink {
+                override fun event(e: RunEvent) {
+                    session.recordEvent(e)
+                    if (e is RunEvent.Media) session.screenshotIds = session.screenshotIds + e.mediaId
+                    if (e is RunEvent.Activity) onTaskActivity(session, e)
+                }
+            })
+            val stateJob = launch {
+                agent.state.collect { state ->
+                    session.stateFlow.value = state
+                    reduceTask(session, state)
+                }
+            }
+            try {
+                val terminal = runHandle.await()
+                session.stateFlow.value = terminal
+                reduceTask(session, terminal)
+            } catch (e: CancellationException) {
+                // ChatState scope cancelled: the direct path also never
+                // fires onFinished on this path; propagate as-is.
+                throw e
+            } catch (t: Throwable) {
+                // Handle completed exceptionally == runner.start's
+                // catch-Throwable onFinished(Failed(Model)) in direct runs.
+                val failed = TaskState.Failed(t.message ?: "Model request failed.", FailKind.Model)
+                session.stateFlow.value = failed
+                reduceTask(session, failed)
+            } finally {
+                subscription.close()
+                stateJob.cancel()
+            }
+        }
     }
 
     /**
@@ -1854,6 +2067,7 @@ class ChatState(
                     needBody = needBody ?: card.needBody,
                     needOptions = needOptions.ifEmpty { card.needOptions },
                     needPrimary = needPrimary ?: card.needPrimary,
+                    runId = session.runId,
                     sources = session.sources,
                     sourceExcerpts = sourceExcerptsOf(session),
                     screenshotIds = session.screenshotIds,
@@ -1874,6 +2088,7 @@ class ChatState(
             needOptions = needOptions,
             needPrimary = needPrimary,
             timeMs = System.currentTimeMillis(),
+            runId = session.runId,
             sources = session.sources,
             sourceExcerpts = sourceExcerptsOf(session),
             screenshotIds = session.screenshotIds,
@@ -1899,6 +2114,7 @@ class ChatState(
                     needBody = null,
                     needOptions = emptyList(),
                     needPrimary = null,
+                    runId = session.runId,
                     sources = session.sources,
                     sourceExcerpts = sourceExcerptsOf(session),
                     screenshotIds = session.screenshotIds,
@@ -1955,7 +2171,7 @@ class ChatState(
     /** Mika ChatDesk.stopAll: stop the desk's speech and every task it dispatched. */
     fun stop() {
         stopReplies()
-        tasksById.values.filter { !it.finished }.forEach { it.runner?.stop() }
+        tasksById.values.filter { !it.finished }.forEach { it.stopRequested = true; it.runner?.stop() }
         refreshBusy()
     }
 
@@ -2018,7 +2234,7 @@ class ChatState(
 
     /** Channel stop for one run id (taskId from this state). */
     fun channelStop(runId: String) {
-        tasksById[runId]?.runner?.stop()
+        tasksById[runId]?.let { it.stopRequested = true; it.runner?.stop() }
         refreshBusy()
     }
 
@@ -2074,7 +2290,7 @@ class ChatState(
     /** Stops the desk's speech and every task of this conversation; the store keeps what was said. */
     private fun stopWork() {
         stopReplies()
-        tasksById.values.forEach { it.runner?.stop() }
+        tasksById.values.forEach { it.stopRequested = true; it.runner?.stop() }
         tasksById.clear()
         tickerJob?.cancel()
         tickerJob = null

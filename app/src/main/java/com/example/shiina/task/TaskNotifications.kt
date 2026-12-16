@@ -245,15 +245,11 @@ class TaskNotifications(private val context: Context) {
         context.applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_dialog_info
 
     /**
-     * Display name for a confirmation's app (Mika
-     * ConfirmationNotifier.appLabel): the package's label, else the
-     * package name itself. Root confirmations are worded by core
-     * ConfirmationCopy ("the whole phone") regardless of this value.
+     * P31: confirmation wording delegates to [ConfirmationNotifier]
+     * (Mika parity); root confirmations are worded by core
+     * ConfirmationCopy ("the whole phone") regardless of the app label.
      */
-    private fun appLabel(pkg: String): String = runCatching {
-        val pm = context.packageManager
-        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString().ifBlank { pkg }
-    }.getOrDefault(pkg)
+    private fun appLabel(pkg: String): String = ConfirmationNotifier.appLabel(context, pkg)
 
     /**
      * Expanded confirmation text (core ConfirmationCopy.detail): one
@@ -262,7 +258,7 @@ class TaskNotifications(private val context: Context) {
      * one-line body.
      */
     private fun confirmText(state: TaskState.WaitingConfirmation): String =
-        ConfirmationCopy.detail(state.request, appLabel(state.request.app))
+        ConfirmationNotifier.detail(context, state.request)
 
     /** Body text for a state, from its real fields (ChatModels' progress mapping). */
     private fun describeText(state: TaskState): String = when (state) {

@@ -453,8 +453,21 @@ fun DeskTaskExtras(card: TaskCard, onZoomScreenshot: () -> Unit = {}) {
         KeptPageRow(card)
         if (card.sources.isNotEmpty()) {
             // P62: SourceScreen zooms by mediaId from SourcePixelStore first;
-            // onZoomScreenshot (live capture) is only its fallback.
-            SourceScreen(card.sources, onZoomSource = { onZoomScreenshot() }, excerpts = card.sourceExcerpts)
+            // onZoomScreenshot (live capture) is only its fallback. When the
+            // in-memory pixels are gone (process death), fall back to the
+            // persisted run frames (runs/<runId>/screens/%04d.jpg).
+            val context = androidx.compose.ui.platform.LocalContext.current
+            SourceScreen(
+                card.sources,
+                onZoomSource = { onZoomScreenshot() },
+                excerpts = card.sourceExcerpts,
+                resolvePng = { id ->
+                    SourcePixelStore.get(id)
+                        ?: card.runId?.let { rid ->
+                            com.example.shiina.runrecords.RunEventsStore.screenFile(context, rid, id)?.readBytes()
+                        }
+                },
+            )
         }
         if (card.screenshotIds.isNotEmpty()) {
             Text(

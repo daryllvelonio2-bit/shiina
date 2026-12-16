@@ -132,10 +132,20 @@ fun RunDetailPage(
             .filter { it.id != 0 }
             .associateBy({ it.id }, { it.text })
         if (sources.isNotEmpty()) {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
             SourceList(
                 sources,
                 onZoomSource = if (screenshot != null) { { zoomPng = screenshot } } else null,
                 excerpts = excerpts,
+                // P62: persisted frames back the in-memory pixel store, so
+                // sources still zoom after the process (or its 48-entry
+                // pixel cache) is gone.
+                resolvePng = { id ->
+                    SourcePixelStore.get(id)
+                        ?: state.runIdFor(taskId)?.let { rid ->
+                            com.example.shiina.runrecords.RunEventsStore.screenFile(ctx, rid, id)?.readBytes()
+                        }
+                },
             )
         }
         if (steps.isNotEmpty()) {

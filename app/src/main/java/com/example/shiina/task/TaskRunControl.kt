@@ -116,6 +116,23 @@ class TaskRunControl(
     suspend fun steer(messageId: String, text: String): InputReceipt =
         send(RunInput.Steer(messageId, text))
 
+    /**
+     * P31: steer through the run's published [SteerCoordinator] when one
+     * exists (notes tracked, unconsumed steers handed off at [finish]);
+     * before publication — or when the service has no follow-up glue —
+     * falls back to the runner handle's inbox directly. False only when
+     * there is no live run/handle to take the steer.
+     */
+    fun steerCoordinated(text: String): Boolean {
+        val coordinator = run.steerCoordinator
+        if (coordinator != null) {
+            coordinator.steer(text)
+            return true
+        }
+        val inbox = run.runner?.handle?.inbox ?: return false
+        return inbox.steer("steer-${System.nanoTime()}", text) == InputReceipt.Accepted
+    }
+
     /** Answer a WaitingInput ask, with the ask id read from the runner (ChatModels pattern). */
     suspend fun answer(text: String): Boolean {
         val runner = run.runner ?: return false

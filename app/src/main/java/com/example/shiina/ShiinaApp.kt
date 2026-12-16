@@ -239,6 +239,17 @@ fun ShiinaRoot() {
         com.example.shiina.remoteapp.RemoteHostHolder(context.applicationContext, chat)
     }
     LaunchedEffect(remoteHost) { withContext(Dispatchers.IO) { remoteHost.start() } }
+    // P203: the relay client is holder-owned (app lifetime); start it from
+    // the saved relay config so forwarding survives leaving the Relay page.
+    LaunchedEffect(remoteHost) {
+        withContext(Dispatchers.IO) {
+            val cfg = com.example.shiina.mcpbridge.RelayStore.load(context)
+            remoteHost.syncRelay(
+                cfg.pairToken?.takeIf { it.isNotBlank() }
+                    ?.let { com.example.shiina.core.remote.RelayPairing(cfg.gatewayUrl, it) },
+            )
+        }
+    }
     DisposableEffect(remoteHost) { onDispose { remoteHost.stop() } }
     var onboardingDone by rememberSaveable {
         mutableStateOf(
@@ -309,11 +320,16 @@ fun ShiinaRoot() {
     // P225/A5: route a SettingsDestination hostTarget ("Route.X" or
     // "Route.Feature:<key>") into the same nav stack the settings rows use.
     // The legacy "Route.Placeholder:<title>" form is dead (zero producers).
-    fun openHostTarget(target: String) {
+    fun openHostTarget(target: String, param: String? = null) {
         when {
             target.startsWith("Route.Feature:") -> push(Route.Feature, target.removePrefix("Route.Feature:"))
             target.startsWith("Route.") -> {
-                runCatching { Route.valueOf(target.removePrefix("Route.")) }.getOrNull()?.let { push(it) }
+                // P225: direct routes carry the caller's param (settings
+                // shell passes the page name / search-focus entry id);
+                // Feature routes keep the key as their param, so focus is
+                // not carried there yet.
+                runCatching { Route.valueOf(target.removePrefix("Route.")) }.getOrNull()
+                    ?.let { push(it, param.orEmpty()) }
             }
         }
     }
@@ -613,6 +629,21 @@ fun ShiinaRoot() {
             // destination index; mounted targets route directly, unmounted
             // land on the settings shell filtered to that page (its exact
             // blocker is shown there, never a fake navigation).
+            // P225: ?focus= deep links resolve over the extended search
+            // index first, so a focus entry lands on its page with the
+            // focus id as the nav param; plain page links keep the
+            // page-index path below.
+            val searchEntry = com.example.shiina.settings2.parseSettingsSearchDeepLink(intent.dataString)
+            val searchPage = searchEntry?.destination as?
+                com.example.shiina.settings2.SettingsSearchDestination.Page
+            if (searchEntry != null && searchPage != null) {
+                val indexEntry = com.example.shiina.settings2.SETTINGS_DESTINATION_INDEX
+                    .firstOrNull { it.page == searchPage.page }
+                if (indexEntry != null && indexEntry.mounted) {
+                    openHostTarget(indexEntry.hostTarget, searchPage.item ?: searchEntry.id)
+                    continue
+                }
+            }
             val deepDest = com.example.shiina.settings2.parseSettingsDeepLink(intent.dataString)
             if (deepDest != null) {
                 if (deepDest.mounted) openHostTarget(deepDest.hostTarget)
@@ -850,11 +881,15 @@ fun ShiinaRoot() {
                     )
                     Route.SettingsShell -> com.example.shiina.settings2.SettingsShellRoot(
                         onBack = { pop() },
-                        onOpenDestination = { _, target -> openHostTarget(target) },
+                        onOpenDestination = { pageName, target -> openHostTarget(target, pageName) },
                         initialQuery = entry.param,
                     )
                     Route.DeviceDirectories -> com.example.shiina.settings2.DeviceDirectoriesRoot(
                         onBack = { pop() },
+                        // P225: SAF rows carry a content:// tree URI and app
+                        // rows an absolute path; both open in Files (see the
+                        // Route.Files mount's param handling).
+                        onOpenDirectory = { push(Route.Files, it) },
                     )
                     Route.Companion -> com.example.shiina.companion.CompanionRoot(
                         onBack = { pop() },
@@ -995,6 +1030,12 @@ fun ShiinaRoot() {
                     )
                     Route.Files -> FileLibraryRoot(
                         onBack = { pop() },
+                        // P225: content:// params (DeviceDirectories SAF
+                        // rows) open that tree; absolute-path params
+                        // (app-directory rows) pre-filter the library.
+                        initialTreeUri = entry.param.takeIf { it.startsWith("content://") }
+                            ?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() },
+                        initialPath = entry.param.takeIf { it.startsWith("/") },
                         onAddToDraft = { files ->
                             scope.launch(Dispatchers.IO) {
                                 var room = AttachmentPicker.MAX_ATTACHMENTS - chat.attachments.size

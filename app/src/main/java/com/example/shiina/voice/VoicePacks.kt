@@ -181,6 +181,10 @@ object VoicePacksStore {
         val appContext = context.applicationContext
         val abiDirs = listOfNotNull(appContext.applicationInfo.nativeLibraryDir)
         val candidates = listOf(
+            // The bundled sherpa-onnx 2.0.3 static AAR's only arm64 native
+            // library is the JNI shim; probing only c-api/onnxruntime names
+            // made the enable-gate report "blocked" forever (P152).
+            "libsherpa-onnx-jni.so",
             "libsherpa-onnx-c-api.so",
             "libsherpa-onnx.so",
             "libonnxruntime.so",

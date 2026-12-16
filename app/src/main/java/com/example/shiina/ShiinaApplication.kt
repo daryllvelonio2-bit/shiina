@@ -6,6 +6,7 @@ import com.example.shiina.cap.phone.PhoneServices
 import com.example.shiina.cap.phone.setup.BootRestoreHandler
 import com.example.shiina.cap.phone.setup.RestoreWishSync
 import com.example.shiina.capsule.CapsuleShortcutsPrefs
+import com.example.shiina.chat.SourcePixelStore
 import com.example.shiina.core.device.shell.RecoveryConsent
 import com.example.shiina.core.net.NetProxy
 import com.example.shiina.files.SandboxPortImpl
@@ -18,6 +19,7 @@ import com.example.shiina.settings.PROVIDER_XAI
 import com.example.shiina.settings.ProviderModelFactory
 import com.example.shiina.settings.ProviderStore
 import com.example.shiina.settings.SettingsPrefs
+import com.example.shiina.task.ChatRunSpec
 import com.example.shiina.task.TaskHostPort
 import com.example.shiina.task.TaskService
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +50,7 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
 
     override fun onCreate() {
         super.onCreate()
+        SourcePixelStore.bindDisk(applicationContext)
         // P48: wire the persisted network proxy (SettingsPrefs.networkProxy,
         // sealed at rest) into core NetProxy.shared once at process start;
         // clients built via NetProxy.shared.client(...) then honour it.
@@ -62,17 +65,21 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
         // P24/P31: register the TaskService host port once at process
         // start, before any start intent or notification action can
         // arrive (the system instantiates the Service with no
-        // constructor, so the port is the only way in). Honest limits:
-        // - the model is the persisted main pick via ProviderModelFactory,
-        //   unmetered (ChatState's meteredModel/effort seams are private
-        //   to ChatModels; service runs don't sink usage there);
-        // - generated-media callbacks are absent, so media from a
-        //   service-created run does not stamp onto chat cards;
-        // - starting the service from the background is still rejected
-        //   on API 31+ (TaskService.start returns false and the caller
-        //   persists via FollowUpHostGlue.defer; ShiinaApp drains on
-        //   resume). Chat sends still run through ChatState's direct
-        //   runner until ChatModels routes them via TaskService.start.
+        // constructor, so the port is the only way in).
+        // Chat sends (ChatState.startTaskRunner) register a ChatRunSpec
+        // — metered/effort-resolved model, exact prior turns, session
+        // media callbacks, guest flag + member, ChatState's sandbox —
+        // and createRunner below claims it for the matching service run,
+        // so a chat-originated service run carries the identical spec
+        // the direct runner used (ChatState bridges the service runner's
+        // state/event streams back to its session; see ChatModels).
+        // Scheduled/channel runs register no spec and keep the previous
+        // behaviour below (persisted main pick, unmetered, shared
+        // sandbox, no media stamping). Starting the service from the
+        // background is still rejected on API 31+: TaskService.start
+        // returns false and ChatState falls back to its direct runner
+        // (scheduled callers persist via FollowUpHostGlue.defer and
+        // ShiinaApp drains on resume).
         if (TaskService.hostPort == null) {
             val appScope = scope
             val appContext = applicationContext
@@ -85,18 +92,59 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
                 runCatching { sharedSandbox.awaitReady(5 * 60_000L) }
             }
             TaskService.hostPort = object : TaskHostPort {
+                /**
+                 * Spec claimed by the immediately preceding createRunner call.
+                 * TaskRunControl.begin calls createRunner -> modelFor ->
+                 * priorTurnsFor synchronously on one (main) thread, so this
+                 * stash spans exactly one begin(); priorTurnsFor clears it.
+                 * A claimed spec's model is never null, so begin() cannot
+                 * abort between modelFor and priorTurnsFor and strand it.
+                 */
+                @Volatile private var claimedSpec: ChatRunSpec? = null
+
                 override fun createRunner(
                     context: Context,
                     conversationId: String,
-                ): com.example.shiina.chat.ChatLoopRunner =
-                    com.example.shiina.chat.ChatLoopRunner(
-                        appScope,
-                        context.applicationContext,
-                        sandbox = sharedSandbox,
-                        conversationId = conversationId,
-                    )
+                ): com.example.shiina.chat.ChatLoopRunner {
+                    // Goal-match the claim when the service snapshot knows
+                    // the run being begun (chat specs queue FIFO per
+                    // conversation; a scheduled run for the same
+                    // conversation must not steal a chat spec).
+                    val goal = TaskService.liveSnapshot()?.runForConversation(conversationId)?.goal
+                    val spec = claimChatRun(conversationId, goal)
+                    claimedSpec = spec
+                    val runner = if (spec != null) {
+                        // The identical spec ChatState's direct runner used:
+                        // its sandbox, session media callbacks and guest flag.
+                        com.example.shiina.chat.ChatLoopRunner(
+                            appScope,
+                            context.applicationContext,
+                            sandbox = spec.sandbox,
+                            conversationId = conversationId,
+                            onGeneratedAudio = spec.onGeneratedAudio,
+                            onGeneratedPhoto = spec.onGeneratedPhoto,
+                            onGeneratedVideo = spec.onGeneratedVideo,
+                            guest = spec.guest,
+                            guestMemberId = spec.guestMemberId,
+                        )
+                    } else {
+                        com.example.shiina.chat.ChatLoopRunner(
+                            appScope,
+                            context.applicationContext,
+                            sandbox = sharedSandbox,
+                            conversationId = conversationId,
+                        )
+                    }
+                    // Synchronous: ChatState attaches/bridges its session now,
+                    // before TaskRunControl calls runner.start(...).
+                    spec?.markClaimed(runner)
+                    return runner
+                }
 
                 override fun modelFor(context: Context): com.example.shiina.core.model.ChatModel? {
+                    // Claimed chat spec: ChatState's metered, effort-resolved
+                    // model (usage sinks into ChatState + SettingsPrefs there).
+                    claimedSpec?.let { return it.meteredModel }
                     val app = context.applicationContext
                     ProviderModelFactory.resolve(app, null, null)?.chatModel?.let { return it }
                     // P37 second chance: resolve() already tries this same
@@ -118,9 +166,16 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
                 }
 
                 override fun priorTurnsFor(conversationId: String):
-                    List<com.example.shiina.core.agent.Turn> =
-                    com.example.shiina.chat.ConversationStore
+                    List<com.example.shiina.core.agent.Turn> {
+                    // Claimed chat spec: the exact prior turns ChatState built
+                    // for its send. Cleared here — last port call of begin().
+                    claimedSpec?.let { spec ->
+                        claimedSpec = null
+                        return spec.priorTurns
+                    }
+                    return com.example.shiina.chat.ConversationStore
                         .of(appContext).turns(conversationId).takeLast(10)
+                }
 
                 override fun channelFor(peer: com.example.shiina.core.run.ChannelPeer):
                     com.example.shiina.core.run.Channel? =

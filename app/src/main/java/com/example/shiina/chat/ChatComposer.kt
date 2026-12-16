@@ -377,12 +377,12 @@ private fun ComposerField(state: ChatState, placeholder: String, modifier: Modif
     val c = LocalShiinaColors.current
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(state.focused) { if (state.focused) keyboard?.show() }
     Box(modifier) {
-    var pressed by remember { mutableStateOf(false) }
     BasicTextField(
         value = state.draft,
         onValueChange = { state.draft = it },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 8.dp)
             .focusRequester(focusRequester)
             .onFocusChanged { state.focused = it.isFocused },
         textStyle = ShiinaType.Body.copy(color = c.ink, fontSize = androidx.compose.ui.unit.TextUnit(15.5f, androidx.compose.ui.unit.TextUnitType.Sp)),
@@ -397,21 +397,15 @@ private fun ComposerField(state: ChatState, placeholder: String, modifier: Modif
             }
         },
     )
-    // While the field is unfocused this layer owns the tap. onPress fires at
-    // touch-down, before the field's own tap detection, so focus + IME land
-    // together. The `pressed` gate keeps the field from toggling the IME a
-    // second time for the same touch — on some devices (SwiftKey) the pair of
-    // requests cancels out and the keyboard never appears.
+    // While unfocused this overlay owns the tap and requests focus only;
+    // the IME is shown once by the LaunchedEffect above on focus gain
+    // (requesting both together can toggle-cancel the IME on some devices).
     if (!state.focused) {
         Box(
             Modifier.matchParentSize()
                 .pointerInput(state) {
                     detectTapGestures(onPress = { _ ->
                         focusRequester.requestFocus()
-                        keyboard?.show()
-                        pressed = true
-                        tryAwaitRelease()
-                        pressed = false
                     })
                 },
         )
@@ -531,9 +525,11 @@ private fun SendOrStop(state: ChatState) {
                 .clickable(enabled = enabled) { state.send() },
             contentAlignment = Alignment.Center,
         ) {
+            // c.bg is Transparent under a custom background, so the arrow would
+            // vanish on the ink circle; opaque c.surface contrasts in both modes.
             Icon(
                 ShiinaIcons.UpArrow, contentDescription = "Send",
-                tint = if (enabled) c.bg else c.ink3, modifier = Modifier.size(20.dp),
+                tint = if (enabled) c.surface.copy(alpha = 1f) else c.ink2, modifier = Modifier.size(20.dp),
             )
         }
     }

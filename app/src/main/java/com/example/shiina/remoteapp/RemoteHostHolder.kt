@@ -14,6 +14,13 @@ import com.example.shiina.core.remote.RemoteEndpoints
 import com.example.shiina.core.remote.RemoteHost
 import com.example.shiina.core.remote.RemoteTaskLog
 import com.example.shiina.core.remote.RemoteTasks
+import com.example.shiina.core.remote.RelayClient
+import com.example.shiina.core.remote.RelayPairing
+import com.example.shiina.core.remote.RelayState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.StateFlow
 import com.example.shiina.miniapps.MiniAppTransfer
 import com.example.shiina.miniapps.MiniAppsRuntime
 import java.io.File
@@ -78,6 +85,27 @@ class RemoteHostHolder(context: Context, chat: ChatState) {
 
     @Volatile
     private var hostRef: RemoteHost? = null
+
+    // P203: the relay forwarding client lives as long as this holder (the
+    // app composition), not as long as the Relay page: relay requests keep
+    // forwarding — honest 503s from [handle] while the local host is
+    // stopped — instead of dying with the page. Started/stopped via
+    // [syncRelay] from ShiinaApp (saved config at mount) and RelayRoot
+    // (Save/Pair). The scope is process-lifetime by design (the holder is
+    // the root composition's one instance).
+    private val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val relayClient = RelayClient(relayScope, handle = { req -> handle(req) })
+
+    /** Live relay connection state for the Relay page status card. */
+    val relayState: StateFlow<RelayState> get() = relayClient.state
+
+    /** Start forwarding for [pairing], or stop when it is null or blank. Idempotent. */
+    fun syncRelay(pairing: RelayPairing?) {
+        synchronized(lock) {
+            val p = pairing?.takeIf { it.gateway.isNotBlank() && it.deviceToken.isNotBlank() }
+            if (p == null) relayClient.stop() else runCatching { relayClient.start(p) }
+        }
+    }
 
     /** The one bridge registry the socket, MCP and relay handle all serve. */
     val tasks: RemoteTasks get() = bridge

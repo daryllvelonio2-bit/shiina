@@ -55,6 +55,10 @@ fun FileLibraryRoot(
     onBack: () -> Unit,
     onAddToDraft: (List<File>) -> Unit,
     onOpenTerminal: () -> Unit = {},
+    // P225: deep-entry from DeviceDirectories — a SAF tree to browse
+    // immediately, or an absolute app-directory path to pre-filter by.
+    initialTreeUri: Uri? = null,
+    initialPath: String? = null,
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
@@ -65,14 +69,17 @@ fun FileLibraryRoot(
     var query by remember { mutableStateOf("") }
     var sourceFilter by remember { mutableStateOf<LibrarySource?>(null) }
     var kindFilter by remember { mutableStateOf<ViewerKind?>(null) }
-    val filtered = remember(files, query, sourceFilter, kindFilter) {
-        LibraryScanner.applyFilter(files, LibraryFilter(query, sourceFilter, kindFilter))
+    val filtered = remember(files, query, sourceFilter, kindFilter, initialPath) {
+        val scoped = if (initialPath == null) files else files.filter { f ->
+            runCatching { f.file.canonicalPath.startsWith(initialPath) }.getOrDefault(false)
+        }
+        LibraryScanner.applyFilter(scoped, LibraryFilter(query, sourceFilter, kindFilter))
     }
     val selected = remember(files) { mutableStateOf<Set<String>>(emptySet()) }
     var selecting by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var openedFile by remember { mutableStateOf<File?>(null) }
-    var browserTree by remember { mutableStateOf<Uri?>(null) }
+    var browserTree by remember { mutableStateOf(initialTreeUri) }
     var notice by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()

@@ -1,6 +1,6 @@
 package com.example.shiina.chat
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -42,10 +42,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -69,6 +71,7 @@ import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -83,16 +86,35 @@ fun ChatWithDrawerHost(
     content: @Composable () -> Unit,
     drawer: @Composable () -> Unit,
 ) {
-    val progress by animateFloatAsState(if (drawerOpen) 1f else 0f, tween(256), label = "drawer")
+    // Single source of truth for the drawer fraction. Animatable is stable
+    // across recompositions, so pointerInput(Unit) reads its live value
+    // during a drag instead of a stale composition-time capture.
+    val progress = remember { Animatable(if (drawerOpen) 1f else 0f) }
+    var dragging by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val latestOnDrawerOpenChange by rememberUpdatedState(onDrawerOpenChange)
+    val latestDrawerOpen by rememberUpdatedState(drawerOpen)
+    var drawerWidthPx by remember { mutableIntStateOf(0) }
+    val latestDrawerWidthPx by rememberUpdatedState(drawerWidthPx)
+
+    LaunchedEffect(drawerOpen) {
+        if (!dragging) {
+            progress.animateTo(if (drawerOpen) 1f else 0f, tween(256))
+        }
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val maxW = maxWidth
         val density = LocalDensity.current
         val drawerWidthDp = minOf(360.dp, maxW * 0.85f, maxW - 48.dp)
-        var dragProgress by remember { mutableFloatStateOf(-1f) }
-        val effective = if (dragProgress >= 0f) dragProgress else progress
+        val latestDrawerWidthDp by rememberUpdatedState(drawerWidthDp)
+        val effective = progress.value
 
         if (effective > 0.01f) {
-            Box(Modifier.width(drawerWidthDp).fillMaxSize()) { drawer() }
+            Box(
+                Modifier.width(drawerWidthDp).fillMaxSize()
+                    .onSizeChanged { drawerWidthPx = it.width },
+            ) { drawer() }
         }
         Box(
             modifier = Modifier.fillMaxSize()
@@ -102,21 +124,41 @@ fun ChatWithDrawerHost(
                     shadowElevation = 16.dp.toPx() * effective
                 }
                 .clip(RoundedCornerShape((32 * effective).dp))
-                .pointerInput(drawerOpen) {
-                    var accumulated = 0f
+                .pointerInput(Unit) {
                     detectHorizontalDragGestures(
-                        onDragEnd = {
-                            val w = with(density) { drawerWidthDp.toPx() }
-                            val target = accumulated / w
-                            onDrawerOpenChange(effective + target > 0.4f)
-                            dragProgress = -1f; accumulated = 0f
+                        onDragStart = {
+                            dragging = true
+                            // Cancel any running open/close animation so the
+                            // grab takes over from the current position.
+                            scope.launch { progress.snapTo(progress.value) }
                         },
-                        onDragCancel = { dragProgress = -1f; accumulated = 0f },
+                        onDragEnd = {
+                            dragging = false
+                            val target = progress.value > 0.4f
+                            scope.launch {
+                                progress.animateTo(if (target) 1f else 0f, tween(256))
+                            }
+                            latestOnDrawerOpenChange(target)
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            val targetOpen = latestDrawerOpen
+                            scope.launch {
+                                progress.animateTo(if (targetOpen) 1f else 0f, tween(256))
+                            }
+                        },
                     ) { change, amount ->
                         change.consume()
-                        accumulated += amount
-                        val w = with(density) { drawerWidthDp.toPx() }
-                        dragProgress = (effective + amount / w).coerceIn(0f, 1f)
+                        // Measured drawer width wins; before the drawer is
+                        // first composed (fully closed) fall back to the live
+                        // width rule so an opening drag still tracks.
+                        val w = latestDrawerWidthPx.toFloat().takeIf { it > 0f }
+                            ?: latestDrawerWidthDp.toPx()
+                        if (w > 0f) {
+                            scope.launch {
+                                progress.snapTo((progress.value + amount / w).coerceIn(0f, 1f))
+                            }
+                        }
                     }
                 },
         ) {
@@ -599,6 +641,7 @@ fun DrawerContent(
                         onOpenSettings = onOpenSettings,
                         pendingUpdate = pendingUpdate,
                         onSearchFocused = { searching = true },
+                        canSearch = sessions.isNotEmpty(),
                     )
                 }
             }

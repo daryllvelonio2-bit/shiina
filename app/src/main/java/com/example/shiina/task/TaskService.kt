@@ -79,9 +79,9 @@ import java.util.concurrent.ConcurrentHashMap
  *    publishes one per run via `followUpGlue.steerCoordinatorFor` over the
  *    runner handle's inbox once the handle appears, and
  *    [TaskRunControl.finish] hands unconsumed steers off into the queue
- *    before the finished callback. There is still no ACTION_STEER entry
- *    point feeding it (chat steers go through ChatState's runner.send) —
- *    handoff-on-finish is correct regardless.
+ *    before the finished callback. [steer]/ACTION_STEER feeds it from
+ *    outside the chat path (chat steers go through ChatState's runner.send);
+ *    handoff-on-finish is correct regardless of who fed the inbox.
  *
  * Honest platform restriction (API 31+): `startForegroundService` from the
  * background throws ForegroundServiceStartNotAllowedException unless an
@@ -279,6 +279,15 @@ class TaskService : Service() {
                 val run = handlerFor(intent.getStringExtra(EXTRA_RUN))
                 if (!text.isNullOrBlank() && run != null) {
                     serviceScope.launch { run.control?.answer(text.trim()) }
+                }
+            }
+            ACTION_STEER -> {
+                // P31: external steers feed the run's SteerCoordinator (or
+                // its inbox before publication); blank text is ignored.
+                val text = intent.getStringExtra(EXTRA_STEER_TEXT)
+                val run = handlerFor(intent.getStringExtra(EXTRA_RUN))
+                if (!text.isNullOrBlank() && run != null) {
+                    run.control?.steerCoordinated(text.trim())
                 }
             }
             ACTION_CONFIRM -> {
@@ -734,6 +743,7 @@ class TaskService : Service() {
         const val ACTION_CANCEL = "com.example.shiina.task.CANCEL"
         const val ACTION_ANSWER = "com.example.shiina.task.ANSWER"
         const val ACTION_CONFIRM = "com.example.shiina.task.CONFIRM"
+        const val ACTION_STEER = "com.example.shiina.task.STEER"
         const val ACTION_DRAIN_FOLLOWUPS = "com.example.shiina.task.DRAIN_FOLLOWUPS"
 
         const val EXTRA_GOAL = "goal"
@@ -741,6 +751,7 @@ class TaskService : Service() {
         const val EXTRA_RUN = "run"
         const val EXTRA_ANSWER = "answer"
         const val EXTRA_CONFIRM_CHOICE = "confirm_choice"
+        const val EXTRA_STEER_TEXT = "steer_text"
         const val EXTRA_CHANNEL_ID = "channel_id"
         const val EXTRA_PEER_ID = "peer_id"
         const val EXTRA_PEER_GROUP = "peer_group"
@@ -789,6 +800,15 @@ class TaskService : Service() {
                 context,
                 Intent(context, TaskService::class.java).setAction(ACTION_ANSWER)
                     .putExtra(EXTRA_ANSWER, text)
+                    .apply { if (runKey != null) putExtra(EXTRA_RUN, runKey) },
+            )
+
+        /** P31: steer the foreground (or [runKey]) run mid-flight, through its SteerCoordinator. */
+        fun steer(context: Context, text: String, runKey: String? = null): Boolean =
+            dispatchService(
+                context,
+                Intent(context, TaskService::class.java).setAction(ACTION_STEER)
+                    .putExtra(EXTRA_STEER_TEXT, text)
                     .apply { if (runKey != null) putExtra(EXTRA_RUN, runKey) },
             )
 

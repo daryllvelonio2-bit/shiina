@@ -161,21 +161,27 @@ object ChatLoopEvalBinding {
                         }
                         is TaskState.WaitingConfirmation -> {
                             confirmationCardRef.set(confirmationCard(state.request))
+                            val choice = autoConfirmChoice(state.request)
                             scheduleAutoInput(
                                 runner = runner,
                                 scope = sendScope,
                                 dedupKey = runner.activeAskId()
                                     ?: "confirm:${state.request.action}:${state.request.target}",
-                                input = RunInput.Confirm(ConfirmChoice.Deny),
+                                input = RunInput.Confirm(choice),
                                 answeredKeys = answeredKeys,
                                 autoLines = autoLines,
-                                line = "auto-confirm denied: " +
+                                line = "auto-confirm ${choice.name.lowercase()}: " +
                                     "${state.request.action} ${state.request.target}".take(160),
-                                onAccepted = { confirmationDenied.set(true) },
+                                onAccepted = {
+                                    if (choice == ConfirmChoice.Deny) confirmationDenied.set(true)
+                                },
                             )
                         }
                         is TaskState.WaitingTakeover -> {
-                            if (tookOver.compareAndSet(false, true)) {
+                            // P32: EvalHooks "wait" leaves the run parked for
+                            // a human instead of cancelling it for eval.
+                            if (com.example.shiina.core.run.EvalHooksHolder.current.onTakeover != "wait" &&
+                                tookOver.compareAndSet(false, true)) {
                                 synchronized(autoLines) { autoLines += "takeover: cancelled for eval" }
                                 runner.stop()
                             }
@@ -276,10 +282,26 @@ object ChatLoopEvalBinding {
      * is handled by stopping the run instead of a RunInput.
      */
     internal fun autoInputFor(task: EvalTask, state: TaskState): RunInput? = when (state) {
-        is TaskState.WaitingInput ->
-            autoAnswerText(task, state.prompt)?.let { RunInput.Answer(it) }
-        is TaskState.WaitingConfirmation -> RunInput.Confirm(ConfirmChoice.Deny)
+        is TaskState.WaitingInput -> {
+            // P32: a test-installed EvalHooks auto-answer wins over the
+            // task's scripted answers; unset hooks keep scripted behavior.
+            val hooked = com.example.shiina.core.run.EvalHooksHolder.current.autoAnswer
+                ?.invoke(state.prompt, state.options)?.trim()?.takeIf { it.isNotEmpty() }
+            (hooked ?: autoAnswerText(task, state.prompt))?.let { RunInput.Answer(it) }
+        }
+        is TaskState.WaitingConfirmation -> RunInput.Confirm(autoConfirmChoice(state.request))
         else -> null
+    }
+
+    /**
+     * P32: the eval confirmation choice — the test-installed EvalHooks
+     * auto-decide when set, else deny (eval never performs the gated
+     * action; Mika's EvalHooks doc fixes the hook itself at false).
+     */
+    internal fun autoConfirmChoice(request: ConfirmationRequest): ConfirmChoice {
+        val decided = com.example.shiina.core.run.EvalHooksHolder.current
+            .autoDecideConfirmation?.invoke(request)
+        return if (decided == true) ConfirmChoice.Once else ConfirmChoice.Deny
     }
 
     /** Confirmation card fields as shown to the user, action in card wording. */

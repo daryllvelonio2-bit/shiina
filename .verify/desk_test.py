@@ -12,8 +12,11 @@ of a finished exchange, not on any single word the model happens to say:
      assert it is foreground (resumed activity in `dumpsys`), and skip
      onboarding if it is shown
   3. send one message carrying a unique per-run marker token
-  4. wait (bounded) for the UI to settle, screenshot — every screenshot
-     is asserted non-empty with PNG magic, or the run fails loudly
+  4. wait (bounded) for the UI to settle, screenshot per stage —
+     screenshots are asserted non-empty with PNG magic when the device
+     can capture at all; devices whose screencap returns empty output
+     (verified: Huawei EMUI 12) get a loud warning + UI-text-dump
+     fallback per stage, and the verdict rests on step 5
   5. poll the app-private store file
      (`files/conversations/shiina-chat.json`, written by ConversationStore)
      until a *completed* turn for our marker appears: status "desk",
@@ -23,11 +26,12 @@ of a finished exchange, not on any single word the model happens to say:
   6. screenshot per stage into .verify/shots-<timestamp>/ and print a
      PASS/FAIL verdict; exit 0 only when the persisted record is found.
 
-Why the store file and not `runs/records.json`: RunRecordStore.recordRun
-currently has no host call site (runrecords/RunRecordStore.kt), so that
-file is honestly empty even after a real run. The conversation store is
-the record the app actually writes on every finished exchange
-(ChatModels.answerDesk -> persist -> ConversationStore.appendTurn).
+Why the store file and not `runs/records.json`: the conversation store is
+the record the app writes on every finished exchange
+(ChatModels.answerDesk -> persist -> ConversationStore.appendTurn);
+RunRecordStore.recordRun (runrecords/, P238) is also wired from
+ChatLoopRunner now, but the conversation record is the user-visible
+pipeline truth this check exists for.
 
 Device access to app-private files uses `run-as` (debug builds). If the
 device/build refuses it, the pipeline fails loudly instead of falling
@@ -87,6 +91,7 @@ class Desk:
         self.out_dir = out_dir
         self.deadline = time.time() + deadline_s
         self.deadline_s = deadline_s
+        self.shot_failures = 0
         os.makedirs(out_dir, exist_ok=True)
 
     # -- time ---------------------------------------------------------
@@ -101,25 +106,38 @@ class Desk:
         time.sleep(min(seconds, max(0.0, self.remaining())))
 
     # -- screenshots ----------------------------------------------------
-    def shot(self, stage):
+    def shot(self, stage, required=False):
         """Screenshot to `path`, asserted non-empty with PNG magic.
 
-        Any failure raises PipelineError: a PASS verdict must never rest
-        on a missing or corrupt screenshot (callers that only want a
-        best-effort failure capture catch it themselves).
+        Stage evidence shots are best-effort by default (required=False):
+        some devices (verified 2026-12-16: Huawei EMUI 12 JNY-L21)
+        return 0-byte screencap output on every capture path while
+        uiautomator dumps still work. A failed capture is counted in
+        `shot_failures`, loudly warned, and a flattened UI-text dump is
+        saved as fallback evidence instead of aborting the run; the
+        verdict rests on the persisted-record assertion, never on
+        screenshots. required=True keeps the old fail-loud behavior.
         """
         path = os.path.join(self.out_dir, f"{stage}.png")
         res = self.adb.exec_out("screencap", "-p")
+        problem = None
         if res.returncode != 0 or not res.stdout:
-            raise PipelineError(
-                f"screenshot {stage!r} failed: rc={res.returncode}, "
-                f"{len(res.stdout or b'')} bytes from screencap"
-            )
-        if not res.stdout.startswith(PNG_MAGIC):
-            raise PipelineError(
-                f"screenshot {stage!r} is not a PNG (bad magic): "
-                f"first bytes {res.stdout[:8]!r}"
-            )
+            problem = f"rc={res.returncode}, {len(res.stdout or b'')} bytes from screencap"
+        elif not res.stdout.startswith(PNG_MAGIC):
+            problem = f"not a PNG (bad magic): first bytes {res.stdout[:8]!r}"
+        if problem is not None:
+            if required:
+                raise PipelineError(f"screenshot {stage!r} failed: {problem}")
+            self.shot_failures += 1
+            print(f"  [shot-WARN] {stage}: screencap unavailable ({problem}); "
+                  f"saving UI text dump as fallback evidence")
+            try:
+                texts = self.texts(self.dump())
+                with open(os.path.join(self.out_dir, f"{stage}.txt"), "w") as fh:
+                    fh.write("\n".join(texts))
+            except Exception as dump_exc:
+                print(f"  [shot-WARN] {stage}: fallback UI dump also failed: {dump_exc}")
+            return None
         with open(path, "wb") as fh:
             fh.write(res.stdout)
         size = os.path.getsize(path)
@@ -315,6 +333,12 @@ class Desk:
     # -- pipeline ---------------------------------------------------------
     def launch(self):
         self.assert_installed()
+        # A sleeping/locked device renders taps and captures meaningless:
+        # wake the display and dismiss the keyguard first (bounded).
+        self.adb.shell("input", "keyevent", "WAKEUP")
+        self.bounded_sleep(1.0, "wake-settle")
+        self.adb.shell("input", "keyevent", "82")  # KEYCODE_MENU: dismiss keyguard
+        self.bounded_sleep(1.0, "keyguard-settle")
         self.adb.shell("am", "force-stop", PKG)
         self.adb.shell("am", "start", "-n", ACTIVITY)
         self.bounded_sleep(LAUNCH_SETTLE, "launch-settle")
@@ -408,6 +432,11 @@ def main(argv=None):
             print(f"failure screenshot unavailable: {shot_exc}")
     finally:
         print(f"VERDICT: {verdict} (screenshots: {out_dir})")
+        if desk.shot_failures:
+            print(f"WARNING: {desk.shot_failures} screenshot(s) unavailable "
+                  f"(device screencap returned empty/bad output); UI text dumps "
+                  f"saved as fallback evidence in {out_dir}. The verdict above "
+                  f"rests on the persisted-record assertion.")
     return 0 if verdict == "PASS" else 1
 
 

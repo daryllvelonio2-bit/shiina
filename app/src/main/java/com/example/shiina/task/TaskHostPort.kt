@@ -2,11 +2,16 @@ package com.example.shiina.task
 
 import android.content.Context
 import com.example.shiina.chat.ChatLoopRunner
+import com.example.shiina.core.agent.GeneratedAudio
+import com.example.shiina.core.agent.GeneratedPhoto
+import com.example.shiina.core.agent.GeneratedVideo
 import com.example.shiina.core.agent.Turn
 import com.example.shiina.core.model.ChatModel
 import com.example.shiina.core.run.Channel
 import com.example.shiina.core.run.ChannelPeer
 import com.example.shiina.core.run.Outbox
+import com.example.shiina.files.SandboxPortImpl
+import kotlinx.coroutines.CompletableDeferred
 
 /**
  * P24/P31 host seam: the one place [TaskService] gets everything it cannot
@@ -33,6 +38,120 @@ interface TaskHostPort {
 
     /** The host's one durable outbox (ResultDelivery's ledger). */
     val outbox: Outbox
+
+    /**
+     * P24 chat-send seam: hand the host a chat-originated run's full spec
+     * (metered model, exact prior turns, media callbacks, guest flag,
+     * ChatState sandbox, runner-created bridge) BEFORE calling
+     * [TaskService.start]. The default stores it in [PendingChatRuns];
+     * the registered implementation claims it inside [createRunner] (see
+     * [claimChatRun]). An implementation that never claims simply declines
+     * chat routing — ChatState's watchdog then falls back to its direct
+     * runner, exactly as a refused [TaskService.start] does.
+     */
+    fun registerChatRun(spec: ChatRunSpec) {
+        PendingChatRuns.register(spec)
+    }
+
+    /** Withdraw a spec that will not be claimed (service start refused/dropped). No-op once claimed. */
+    fun withdrawChatRun(spec: ChatRunSpec) {
+        PendingChatRuns.withdraw(spec)
+    }
+
+    /**
+     * Claim the oldest pending chat spec for [conversationId] — [goal] when
+     * the caller knows the goal of the run being begun (the registered
+     * implementation reads it from the service snapshot, so a scheduled
+     * run for the same conversation never steals a chat spec FIFO).
+     *
+     * Ordering contract the registered implementation relies on:
+     * TaskRunControl.begin calls [createRunner], then [modelFor], then
+     * [priorTurnsFor], synchronously on one thread — so an implementation
+     * may stash the claimed spec in createRunner and serve it from the
+     * next two calls (ShiinaApplication does; priorTurnsFor clears it).
+     */
+    fun claimChatRun(conversationId: String, goal: String? = null): ChatRunSpec? =
+        PendingChatRuns.claim(conversationId, goal)
+}
+
+/**
+ * P24 — one chat send's complete runner spec, registered by ChatState
+ * immediately before `TaskService.start(...)` and claimed by the host port
+ * when the service begins that run. Carrying the spec (instead of letting
+ * the service re-resolve from persisted settings) is what keeps a
+ * service-created chat run identical to the old direct run: the metered,
+ * effort-resolved model, the exact prior turns, the session's generated-
+ * media callbacks, the guest flag/member and ChatState's own sandbox.
+ *
+ * Scheduled/channel runs register no spec and keep the host port's
+ * previous behaviour (persisted main pick, shared sandbox).
+ */
+class ChatRunSpec(
+    val conversationId: String,
+    val goal: String,
+    /** ChatState's metered, effort-resolved model for this send — never the raw provider model. */
+    val meteredModel: ChatModel,
+    val priorTurns: List<Turn>,
+    /** ChatState's sandbox instance (may be null = sandbox tools off, as direct). */
+    val sandbox: SandboxPortImpl?,
+    val guest: Boolean = false,
+    val guestMemberId: String? = null,
+    /** P117 media stamping onto the originating chat session, as the direct path wires them. */
+    val onGeneratedAudio: (GeneratedAudio) -> Unit = {},
+    val onGeneratedPhoto: (GeneratedPhoto) -> Unit = {},
+    val onGeneratedVideo: (GeneratedVideo) -> Unit = {},
+    /**
+     * Fired once, synchronously inside the host's createRunner, with the
+     * service-created runner — ChatState attaches its session there (the
+     * service's own start callbacks carry state/activity to its
+     * notifications only, so the bridge re-publishes the runner's
+     * state/event streams to the session).
+     */
+    val onRunnerCreated: (ChatLoopRunner) -> Unit = {},
+) {
+    /** Completed exactly once by [markClaimed]; ChatState's watchdog falls back while this stays incomplete. */
+    val claimed = CompletableDeferred<ChatLoopRunner>()
+
+    fun markClaimed(runner: ChatLoopRunner) {
+        if (claimed.complete(runner)) onRunnerCreated(runner)
+    }
+}
+
+/**
+ * P24 — FIFO pending chat specs, keyed by conversation. ChatState registers
+ * a spec right before its start intent; the host port claims the oldest
+ * spec for the conversation being begun. The service enforces at most one
+ * live run per conversation, and intents/promotions claim in the order
+ * sends were made. Lock-held map; claim/withdraw are identity-based.
+ */
+object PendingChatRuns {
+    private val lock = Any()
+    private val byConversation = LinkedHashMap<String, ArrayDeque<ChatRunSpec>>()
+
+    fun register(spec: ChatRunSpec) {
+        synchronized(lock) {
+            byConversation.getOrPut(spec.conversationId) { ArrayDeque() }.addLast(spec)
+        }
+    }
+
+    fun withdraw(spec: ChatRunSpec) {
+        synchronized(lock) {
+            val queue = byConversation[spec.conversationId] ?: return
+            queue.remove(spec)
+            if (queue.isEmpty()) byConversation.remove(spec.conversationId)
+        }
+    }
+
+    fun claim(conversationId: String, goal: String? = null): ChatRunSpec? {
+        synchronized(lock) {
+            val queue = byConversation[conversationId] ?: return null
+            val next = queue.firstOrNull() ?: return null
+            if (goal != null && next.goal != goal) return null
+            queue.removeFirst()
+            if (queue.isEmpty()) byConversation.remove(conversationId)
+            return next
+        }
+    }
 }
 
 /**
