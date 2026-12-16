@@ -63,7 +63,7 @@ internal suspend fun <T : Any> untilQuiet(quietMs: Long, block: suspend () -> T)
  * The block itself keeps the caller's dispatcher, so its own delays still behave as the caller expects.
  */
 internal suspend fun <T : Any> untilAnswered(limitMs: Long, ticks: () -> Long, block: suspend () -> T): T? {
-    val parent = currentCoroutineContext()[Job]
+    val parent: Job = currentCoroutineContext()[Job] ?: Job()
     val inner = Job(parent)
     val fired = AtomicBoolean(false)
     // Child of the caller, not of inner: withContext(inner) waits for inner's children, so a watchdog under inner would hold
