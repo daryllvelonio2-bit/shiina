@@ -163,7 +163,7 @@ def main():
                 c = center(a["bounds"])
                 m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", a["bounds"])
                 w = int(m.group(3)) - int(m.group(1)) if m else 0
-                # the text field is the WIDE node (the ＋ button is narrow)
+                # the text field is the WIDE node (the + button is narrow)
                 if c and c[1] > 1200 and w > 300:
                     cands.append((w, c, a["bounds"]))
         if cands:

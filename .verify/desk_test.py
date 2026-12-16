@@ -206,7 +206,7 @@ class Desk:
         as android.widget.EditText, on others as a wide focusable View
         whose placeholder text is the only label. Resolution order:
         EditText class -> "Message input" desc -> placeholder text ->
-        widest clickable+focusable node low on screen (the ＋ button is
+        widest clickable+focusable node low on screen (the + button is
         narrow and upper, so width + y separate the field from it).
         """
         def is_field(a):
@@ -277,7 +277,9 @@ class Desk:
         Matches, in conversations[].turns[]:
           status == "desk" AND runId startswith "desk:" (set only when a
           reply lands; the send()-time pending row has runId null)
-          AND outcome non-blank AND marker in userText AND atMs >= since_ms.
+          AND outcome non-blank AND marker in userText (case-insensitive:
+          IMEs such as SwiftKey autocapitalize the sentence-initial letter,
+          so the persisted text may read "Deskcheck12345") AND atMs >= since_ms.
         Returns the turn dict, or None.
         """
         doc = self.read_store()
@@ -289,7 +291,7 @@ class Desk:
                     turn.get("status") == DESK_STATUS
                     and str(turn.get("runId") or "").startswith(DESK_RUN_PREFIX)
                     and (turn.get("outcome") or "").strip()
-                    and marker in (turn.get("userText") or "")
+                    and marker.lower() in (turn.get("userText") or "").lower()
                     and (turn.get("atMs") or 0) >= since_ms
                 ):
                     return turn
@@ -356,7 +358,10 @@ class Desk:
         # Sending with an empty draft is a silent no-op in the app, so
         # prove the text reached the field before tapping Send.
         root = self.dump()
-        if not any(marker in (a.get("text") or "") for a in self.nodes(root)):
+        # Case-insensitive: the IME may autocapitalize the first letter
+        # ("Deskcheck12897") — the text reached the field either way.
+        if not any(marker.lower() in (a.get("text") or "").lower()
+                   for a in self.nodes(root)):
             raise PipelineError(f"marker {marker!r} never reached the composer field")
         sent = self.tap_matching(
             lambda a: a.get("content-desc") in ("Send", "Send message"),
