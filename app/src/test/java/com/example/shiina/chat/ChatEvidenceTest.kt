@@ -12,7 +12,7 @@ class ChatEvidenceTest {
 
     @Test
     fun sourceLabelOmitsUnknownSegments() {
-        assertEquals("Sources", sourceLabel(null))
+        assertEquals("Sources", sourceLabel(null as EvidenceSource?))
         assertEquals("Sources", sourceLabel(EvidenceSource(null, emptyList())))
         assertEquals("Sources · 12306", sourceLabel(EvidenceSource("12306", emptyList())))
         assertEquals(
