@@ -72,7 +72,10 @@ remove, or rename modules without an approved plan.
 A task is **done** only when every applicable check passes. Until then, say
 "in progress" or "partial", never "done".
 
-- `./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug` succeeds.
+- CI green: push to `main` builds/tests on GitHub Actions
+  (`.github/workflows/build.yml`, §6) — local Gradle is forbidden
+  (Kotlin daemon stack-overflow), so this check is the Actions run,
+  never a local `./gradlew` invocation.
 - The APK exists at `app/build/outputs/apk/debug/app-debug.apk` and
   `aapt dump badging` shows package `com.example.shiina` with the expected
   version.
@@ -105,7 +108,8 @@ and are superseded where they conflict with those sources.
 
 - 2026-12-15: renamed from `my-mika-app` to Shiina — folder
   `~/Documents/GitHub/shiina`, package `com.example.shiina`, label "Shiina",
-  `rootProject.name = "Shiina"`. Rename is uncommitted.
+  `rootProject.name = "Shiina"`. (Rename committed long ago; this
+  snapshot is history only.)
 - Rename-time verification: `:core:test`, `:app:testDebugUnitTest`,
   `:app:assembleDebug` BUILD SUCCESSFUL; APK installed and launched on device.
 - Mika UI/UX teardown (swarm) completed 2026-12-15 (main shell, chat,
@@ -129,12 +133,11 @@ and are superseded where they conflict with those sources.
 - Verification (current, 2026-12-16): builds/tests run ONLY on GitHub
   Actions (`.github/workflows/build.yml` on push to main; locally the
   Kotlin daemon stack-overflows on ChatLoopRunner, so never build
-  locally). Latest green runs: `ef36a33` (run 49689627885) and the
-  parity-residuals commit after it — see README "Verification status"
-  for the exact test counts of the latest run; do not quote the
-  rename-time counts (5 + 1) ever again. `@Test` annotations counted
-  2026-12-16: 2,957 (core 2,305 + app 652) in 342 test files before the
-  offline/sandbox/labels test additions — recount before quoting.
+  locally). Latest green run: `93306f7` (Actions run 49730297555,
+  2026-12-16) — see README "Verification status"; do not quote the
+  rename-time counts (5 + 1) ever again. `@Test` annotations recounted
+  2026-12-16: 3,166 unit (core 2,389 in 273 files + app 777 in 94
+  files) + 6 androidTest — recount before quoting.
   Device partial: Welcome + Model-setup screenshots verified on
   192.168.43.1:5555, chat-home launch smoke verified; most
   chat/task/drawer/settings states are code-landed + CI-green but not
@@ -153,9 +156,10 @@ and are superseded where they conflict with those sources.
 ## 6. Build environment
 
 - JDK 17, Android SDK at `~/Android/Sdk` (via git-ignored `local.properties`).
-- Build command: `./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug`
-  — but run it ONLY via GitHub Actions (push to `main` triggers
-  `.github/workflows/build.yml`, which uploads `shiina-debug-apk`).
+- Build/test command (CI only): `./gradlew :core:test
+  :app:testDebugUnitTest :app:assembleDebug` runs exclusively on
+  GitHub Actions — push to `main` triggers
+  `.github/workflows/build.yml`, which uploads `shiina-debug-apk`.
   Local Gradle runs are forbidden (user rule + Kotlin daemon
   stack-overflow on the large ChatLoopRunner.start): push, then read
   failures from `gh run view <id> --log-failed`.

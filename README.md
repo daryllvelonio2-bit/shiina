@@ -41,24 +41,30 @@ and pending the device screenshot pass described below.
 
 ## Build
 
+CI only (agents.md §6 — local Gradle is forbidden; the Kotlin daemon
+stack-overflows on `ChatLoopRunner` locally):
+
 ```bash
-./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
-# APK: app/build/outputs/apk/debug/app-debug.apk
+git push origin main   # triggers .github/workflows/build.yml
+gh run watch           # :core:test :app:testDebugUnitTest :app:assembleDebug
+# APK: shiina-debug-apk artifact in the Actions run
 ```
 
-Requires JDK 17 and Android SDK 36 at `~/Android/Sdk` (`local.properties`
-is git-ignored).
+The workflow installs Android SDK 36 on a JDK 17 runner; no local SDK
+setup is needed to verify a change.
 
 ## Verification status
 
-- Parity waves code-landed 2026-12-16 and verified the same day:
-  `./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug`
-  BUILD SUCCESSFUL (`:core` 2285 tests, 0 failures, 1 skipped; `:app`
-  579 tests, 0 failures). APK (84 MB, `com.example.shiina` 0.1.0)
-  installed on 192.168.43.1:5555, cold-launched to the chat home with
-  the persisted conversation intact (screenshot). See
-  `docs/mika-parity-todo.md` for per-item status (224/240 P-lines
-  checked; remaining items carry exact blockers on their lines).
+- Latest CI run `93306f7` (Actions run 49730297555, 2026-12-16):
+  `:core:test :app:testDebugUnitTest :app:assembleDebug` green.
+  `@Test` annotations recounted: core 2,389 (273 files) + app 777
+  (94 files) + 6 androidTest. An earlier same-day local build
+  (84 MB, `com.example.shiina` 0.1.0) installed on
+  192.168.43.1:5555 and cold-launched to the chat home with the
+  persisted conversation intact (screenshot) — historical, predates
+  the CI-only rule. See `docs/mika-parity-todo.md` for per-item
+  status; remaining unchecked items carry exact blockers (carried
+  to `docs/polish-todo.md`).
 - Previous fully verified build at commit `4fd83ac` (2559 tests green,
   installed on device).
 - Device-verified screens so far: Welcome and Model-setup (at
