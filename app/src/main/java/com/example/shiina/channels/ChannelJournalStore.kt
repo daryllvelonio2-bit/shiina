@@ -56,6 +56,8 @@ class ChannelJournalStore(private val file: File) {
     ): PendingChannelMessage? {
         synchronized(lock) {
             if (message.messageId in pending) return pending.getValue(message.messageId)
+            // Already seen + acked in this process (Mika acknowledgedMessages): never re-pend it.
+            if (message.messageId in seen) return null
             pending[message.messageId] = message
             seen += message.messageId
             if (sourceImages.isNotEmpty()) sourceImagesByMessage[message.messageId] = sourceImages
@@ -68,7 +70,19 @@ class ChannelJournalStore(private val file: File) {
     fun acknowledge(messageId: String, alsoHandled: List<String> = emptyList()) {
         synchronized(lock) {
             pending.remove(messageId)
+            seen += messageId
             alsoHandled.forEach { pending.remove(it); seen += it }
+            persistLocked()
+        }
+    }
+
+    /** Unbind: drop pending + seen + source images in memory and on disk (deleting the file alone resurrects them from memory). */
+    @Synchronized
+    fun dropAll() {
+        synchronized(lock) {
+            pending.clear()
+            seen.clear()
+            sourceImagesByMessage.clear()
             persistLocked()
         }
     }

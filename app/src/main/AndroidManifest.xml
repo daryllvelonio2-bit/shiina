@@ -47,6 +47,9 @@
          the notification is its visible surface. See KeepAliveService. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Messaging channel keep-alives (P199): dataSync FGS type (API 34+). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Self-update install (P230): lets the updater open the system
          installer for a downloaded APK. The per-app "install unknown apps"
          grant is still asked in Settings at install time. -->
@@ -67,6 +70,9 @@
         <intent><action android:name="android.settings.APPLICATION_DEVELOPMENT_SETTINGS" /></intent>
         <intent><action android:name="android.settings.SETTINGS" /></intent>
         <intent><action android:name="android.settings.DEVICE_INFO_SETTINGS" /></intent>
+        <!-- Voice input (P235): on Android 11+ the system only finds the
+             built-in recognizer if this intent is visible in <queries>. -->
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
         <package android:name="moe.shizuku.privileged.api" />
     </queries>
 
@@ -92,6 +98,12 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="shiina" android:host="settings" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -134,6 +146,19 @@
             android:name=".capsule.CapsuleService"
             android:exported="false" />
 
+        <!-- Quick Settings tile (P179): toggles the same persisted capsule
+             switch as Floating capsule settings. -->
+        <service
+            android:name=".capsule.CapsuleTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_notification"
+            android:label="@string/capsule_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- Keep-alive foreground service (P239): visible notification keeps
              the process ranked warm. specialUse type for targetSdk 35. -->
         <service
@@ -143,6 +168,19 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps Shiina available in the background at the user's request so scheduled tasks and calls can continue." />
+        </service>
+
+        <!-- Task foreground service (P24): one service for all task runs;
+             per-run progress/attention/result notifications are posted by
+             task/TaskNotifications. specialUse type for targetSdk 35;
+             FOREGROUND_SERVICE_SPECIAL_USE already declared above. -->
+        <service
+            android:name=".task.TaskService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Runs user-requested background tasks (chat/agent runs) so they continue while Shiina is in the background, with a visible notification per task." />
         </service>
 
         <!-- Default-dialer in-call service (P161): binds only while Shiina
@@ -205,6 +243,82 @@
         <receiver
             android:name=".setup.PairingCodeReceiver"
             android:exported="false" />
+
+        <!-- Assistant activity entry (P235, verbatim Mika shape): systems that
+             launch the assistant by ACTION_ASSIST / VOICE_COMMAND instead of
+             binding the voice-interaction service land here. -->
+        <activity
+            android:name=".assistant.ShiinaAssistActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Assistant role (P235): default-assistant services. Exact classes:
+             ShiinaVoiceInteractionService (VoiceInteractionService entry),
+             ShiinaVoiceInteractionSessionService (session factory named in
+             @xml/voice_interaction), ShiinaRecognitionService (placeholder
+             recognizer, honest ERROR_CLIENT). BIND_VOICE_INTERACTION gates
+             both voice services; system binds them only. -->
+        <service
+            android:name=".assistant.ShiinaVoiceInteractionService"
+            android:exported="true"
+            android:label="@string/assistant_label"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/voice_interaction" />
+        </service>
+        <service
+            android:name=".assistant.ShiinaVoiceInteractionSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service
+            android:name=".assistant.ShiinaRecognitionService"
+            android:exported="true"
+            android:label="@string/assistant_label">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech"
+                android:resource="@xml/recognition_service" />
+        </service>
+
+        <!-- Messaging channel keep-alives (P199): exact classes
+             Telegram/Discord/Slack/WechatKeepAliveService in channels/.
+             dataSync FGS type; FOREGROUND_SERVICE_DATA_SYNC declared above.
+             Without these the runtimes fail into Failed state honestly. -->
+        <service
+            android:name=".channels.TelegramKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".channels.DiscordKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".channels.SlackKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".channels.WechatKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- Phone helper handoff (P94-P100): shell (uid 2000) hands its Binder
              here; INTERACT_ACROSS_USERS_FULL (shell holds it, ordinary apps

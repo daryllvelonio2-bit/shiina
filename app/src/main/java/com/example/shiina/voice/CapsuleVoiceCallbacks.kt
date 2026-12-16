@@ -6,8 +6,7 @@ import com.example.shiina.setup.VoiceUiState
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Callback contract for the floating capsule hold-to-talk (P155 — the capsule
- * UI itself is host-owned and not implemented here).
+ * Callback contract for the floating capsule hold-to-talk (P155).
  *
  * The host (capsule) creates a [CapsuleVoiceCallbacks] once, drives
  * [startListening]/[stopListening] from its press gestures, and renders
@@ -15,7 +14,9 @@ import kotlinx.coroutines.flow.StateFlow
  * on-device capability). [onSend] is the host's send action for a settled
  * final transcript; [onEdit] is the host's "Edit" drop-target action. When
  * the capsule's disabled switch is off, the host must not call
- * [startListening] at all.
+ * [startListening] at all. The host also owns the RECORD_AUDIO permission
+ * surface: [VoiceInputController.start] publishes an honest denied error
+ * state when permission is missing instead of listening.
  */
 data class CapsuleVoiceCallbacks(
     val controller: VoiceInputController,

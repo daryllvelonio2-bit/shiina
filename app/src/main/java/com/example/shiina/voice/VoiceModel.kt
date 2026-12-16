@@ -40,7 +40,10 @@ import com.example.shiina.ui.theme.ShiinaType
  * Engine choice uses the existing [TtsEngine] installed-engine list and the
  * existing [SettingsPrefs] `ttsEngine` key; rate/pitch/voice persist in
  * [VoicePrefs] and are applied through [TtsEngine.setVoiceParams].
- * Preview speaks only through the real engine.
+ * Preview speaks only through the real engine. [SystemTtsRows] and
+ * [VoicePickerSheet] below are the reusable engine rows (P156); the sheet
+ * copy no longer claims per-voice selection is unexposed — the wrapper's
+ * `voices()` list is offered in the Voice picker section on this page.
  */
 @Composable
 fun VoiceModelRoot(onBack: () -> Unit) {
@@ -259,7 +262,7 @@ fun VoicePickerSheet(
             Text("Speech engine", style = ShiinaType.Title, color = c.ink)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Installed text-to-speech engines on this phone. Per-voice selection needs a voice list from the engine, which the shared TTS wrapper does not expose yet.",
+                "Installed text-to-speech engines on this phone. Pick a voice (with rate/pitch) in the Voice picker section of the Voice model page; preview there uses the real engine.",
                 style = ShiinaType.Caption,
                 color = c.ink3,
             )

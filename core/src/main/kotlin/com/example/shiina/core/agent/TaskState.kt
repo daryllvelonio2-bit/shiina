@@ -94,15 +94,30 @@ data class GateReason(val code: String, val why: String = "", val resumable: Boo
     /** 已经开始、等别的任务用完手机(手机座位满了):仍算在干活,不算排队、不要你处理;轮到时自动接着做。 */
     val waitingSeat: Boolean get() = code == WAITING_SEAT
 
+    /** 锁屏或熄屏:解锁后自动继续(运行记录里记成 waiting_unlock)。 */
+    val waitingUnlock: Boolean get() = code == WAITING_UNLOCK
+
     companion object {
         const val QUEUED = "queued"
         const val WAITING_SEAT = "waiting_seat"
+        const val WAITING_UNLOCK = "waiting_unlock"
+        const val WAITING_USER = "waiting_user"
+        const val PAUSED = "paused"
 
         /** 排队等开始;[why] 是给用户看的那句(比如前面还有几个任务)。 */
         fun queued(why: String) = GateReason(QUEUED, why)
 
         /** 等手机座位;[why] 写在等谁,[ref] 是那个对话。 */
         fun waitingSeat(why: String, ref: String?) = GateReason(WAITING_SEAT, why, ref = ref)
+
+        /** 锁屏或熄屏:解锁后自动继续(运行记录里记成 waiting_unlock)。 */
+        fun locked() = GateReason(WAITING_UNLOCK)
+
+        /** 暂停,用户点「继续」后才接着做(运行记录里记成 paused,带上原因)。 */
+        fun paused(why: String) = GateReason(PAUSED, why, resumable = true)
+
+        /** 等用户在手机上动一下手(比如在系统的选择框里选一个),动完自动继续(运行记录里记成 waiting_user)。 */
+        fun userStep(why: String) = GateReason(WAITING_USER, why, needsYou = true)
     }
 }
 

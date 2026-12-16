@@ -55,13 +55,27 @@ import java.util.UUID
 
 /**
  * Host bridge for the voice call (P159). The call screen never invents an
- * assistant: it sends the settled user transcript through [respond] only.
- * A null host (or a host whose [respond] returns null) shows the honest
+ * assistant: it sends the settled user transcript through the host only.
+ * A null host (or a host whose reply comes back null) shows the honest
  * "connect a model" state and records the user's words only.
+ *
+ * [respond] is the original synchronous entry for simple in-process hosts.
+ * Hosts backed by an async chat engine override [respondAsync] instead —
+ * [VoiceCallRoot] calls [respondAsync], whose default delegates to
+ * [respond] so existing synchronous hosts keep working unchanged. The
+ * live-chat implementation is [ChatVoiceCallHost] (`voice/VoiceCallChatBridge.kt`).
  */
 interface VoiceCallHost {
     /** Assistant reply for [userText], or null when no model is connected. */
     fun respond(userText: String): String?
+
+    /**
+     * Assistant reply for [userText], awaiting an async host if needed, or
+     * null when no model is connected / no reply settled (see
+     * [ChatVoiceCallHost] for the live-chat timeout semantics). Defaults to
+     * the synchronous [respond].
+     */
+    suspend fun respondAsync(userText: String): String? = respond(userText)
 }
 
 /** One persisted call record (org.json under filesDir/voice-calls). */
@@ -139,8 +153,21 @@ object VoiceCallStore {
 /**
  * In-app voice conversation (P159): push-to-talk over the real
  * [VoiceInputController], RECORD_AUDIO permission launcher, live
- * partial/final text, and the assistant turn ONLY via [VoiceCallHost.respond].
+ * partial/final text, and the assistant turn ONLY via [VoiceCallHost.respondAsync].
  * With no host connected the screen says so and records the user's text only.
+ *
+ * Host wiring is the caller's job: the app-side bridge exists in this
+ * package — [ChatVoiceCallHost] drives the live `ChatState` through its
+ * public API (`fillDraft` + `send`, mirroring `channels/ChatChannelTaskRoute.kt`)
+ * and awaits the settled assistant bubble via [VoiceCallHost.respondAsync].
+ * WIRED in the app host (verified 2026-12-16): `ShiinaApp.kt` mounts
+ * `Route.VoiceCall -> VoiceCallRoot(onBack = { pop() }, host = ChatVoiceCallHost(chat))`,
+ * so the assistant turn runs through the bridge; with no host supplied the
+ * screen still says so while recording the user's words only. Realtime
+ * streaming voices are blocked (P160: Mika's realtime session client is
+ * not self-contained in Shiina — exact missing files are named in
+ * `RealtimeVoice.kt`) — this page is turn-by-turn push-to-talk, never a
+ * live duplex session.
  */
 @Composable
 fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
@@ -174,7 +201,13 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
         val text = voiceState.finalText
         if (!voiceState.listening && text.isNotBlank() && text != lastFinal) {
             lastFinal = text
-            val reply = runCatching { host?.respond(text) }.getOrNull()
+            val reply = if (host == null) null else try {
+                host.respondAsync(text)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
             val record = VoiceCallRecord(
                 userText = text,
                 assistantText = reply,
@@ -186,7 +219,7 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
             statusLine = when {
                 reply != null -> null
                 host == null -> "No model connected — your words were saved, but Shiina can't reply yet. Connect a model in Settings → Providers."
-                else -> "The connected model gave no reply."
+                else -> "No spoken reply settled — the answer may still be working in chat, or the model gave none."
             }
         }
     }
@@ -217,7 +250,7 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
         ) {
             VoiceCallBall(
                 listening = voiceState.listening,
-                amplitude = level,
+                amplitude = voiceState.amplitude,
                 onPressStart = {
                     if (controller.needsPermission()) {
                         permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -364,7 +397,9 @@ fun VoiceCallBall(listening: Boolean, amplitude: Float, onPressStart: () -> Unit
     }
 }
 
-/** Bottom call bar (P159): status line + push-to-talk hint over the ball. */
+/** Bottom call bar (P159): status line + push-to-talk hint over the ball.
+ *  The button is a disabled status readout by design — talking starts by
+ *  holding [VoiceCallBall], not by tapping this bar. */
 @Composable
 fun VoiceCallBar(listening: Boolean, showRecordsHint: Boolean = true) {
     val c = LocalShiinaColors.current

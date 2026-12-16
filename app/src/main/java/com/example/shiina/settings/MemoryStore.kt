@@ -1,6 +1,7 @@
 package com.example.shiina.settings
 
 import android.content.Context
+import com.example.shiina.core.secure.SecretEnvelope
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -20,6 +21,15 @@ data class MemoryItem(
  * On-device memory store in SharedPreferences, following the same pattern as
  * ProviderStore / ThemeStore: a small JSON document under one key, written with
  * apply(). Everything is local to the device; nothing leaves it.
+ *
+ * Memory text is private user data (P236), so the on-device document seals
+ * every item's `text` with the AndroidKeyStore key [DEFAULT_KEY_ALIAS] via
+ * [SecretEnvelope] (`textSealed`), exactly like [ProviderStore]'s keys. The
+ * first load of a pre-P236 plaintext document opens the legacy `text` field,
+ * rewrites the whole document sealed once (commit) and drops the plaintext
+ * field for good. Fails closed: a seal failure writes nothing, and a sealed
+ * value that does not open reads as a dropped item, never as plaintext. The
+ * no-cipher helpers keep the plaintext shape for JVM tests only.
  */
 object MemoryStore {
     private const val PREFS = "shiina_memory"
@@ -28,7 +38,30 @@ object MemoryStore {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun load(context: Context): List<MemoryItem> = parseMemory(prefs(context).getString(KEY_ITEMS, null))
+    private fun cipher(): KeyCipher = KeystoreKeyCipher(DEFAULT_KEY_ALIAS)
+
+    fun load(context: Context): List<MemoryItem> {
+        val raw = prefs(context).getString(KEY_ITEMS, null)
+        val items = parseMemory(raw, cipher())
+        if (hasLegacyText(raw)) migrateToSealed(context, items)
+        return items
+    }
+
+    /** True when [raw] still carries any pre-P236 plaintext `text` field. */
+    private fun hasLegacyText(raw: String?): Boolean = !raw.isNullOrBlank() && runCatching {
+        val arr = JSONArray(raw)
+        (0 until arr.length()).any { i ->
+            val o = arr.optJSONObject(i)
+            o != null && o.has("text")
+        }
+    }.getOrDefault(false)
+
+    /** One-time P236 migration: rewrite a legacy-plaintext document sealed, via commit. */
+    private fun migrateToSealed(context: Context, items: List<MemoryItem>) {
+        runCatching { toJson(items, cipher()) }.getOrNull()?.let { sealed ->
+            prefs(context).edit().putString(KEY_ITEMS, sealed).commit()
+        }
+    }
 
     /**
      * Creates and returns a [MemoryItem] carrying [text]. Blank text is ignored:
@@ -62,21 +95,34 @@ object MemoryStore {
     fun count(context: Context): Int = load(context).size
 
     private fun persist(context: Context, items: List<MemoryItem>) {
-        prefs(context).edit().putString(KEY_ITEMS, toJson(items)).apply()
+        // Fail closed: sealing is done before prefs are touched; a keystore
+        // failure leaves the previous document in place, never plaintext.
+        runCatching { toJson(items, cipher()) }.getOrNull()?.let { sealed ->
+            prefs(context).edit().putString(KEY_ITEMS, sealed).apply()
+        }
     }
 }
 
 /** Serializes [items] into the single JSON document persisted by [MemoryStore]. */
-fun toJson(items: List<MemoryItem>): String {
+fun toJson(items: List<MemoryItem>): String = toJson(items, null)
+
+/**
+ * Serializes [items]; with [cipher] each item's text is written only as
+ * `textSealed` and never under the plaintext `text` name. Pure.
+ */
+fun toJson(items: List<MemoryItem>, cipher: KeyCipher?): String {
     val arr = JSONArray()
     items.forEach { item ->
-        arr.put(
-            JSONObject()
-                .put("id", item.id)
-                .put("text", item.text)
-                .put("kind", item.kind)
-                .put("createdAt", item.createdAt)
-        )
+        val o = JSONObject()
+            .put("id", item.id)
+            .put("kind", item.kind)
+            .put("createdAt", item.createdAt)
+        if (cipher == null) {
+            o.put("text", item.text)
+        } else {
+            o.put("textSealed", item.text.takeIf { it.isNotBlank() }?.let { SecretEnvelope.sealText(cipher, it) } ?: "")
+        }
+        arr.put(o)
     }
     return arr.toString()
 }
@@ -86,7 +132,16 @@ fun toJson(items: List<MemoryItem>): String {
  * input and malformed entries are skipped, and this never throws.
  */
 /** Parses the persisted memory JSON. Renamed from `fromJson` to avoid a JVM clash with SettingsPrefs.fromJson. */
-fun parseMemory(raw: String?): List<MemoryItem> = runCatching {
+fun parseMemory(raw: String?): List<MemoryItem> = parseMemory(raw, null)
+
+/**
+ * Parses the persisted memory JSON. With [cipher], `textSealed` wins and
+ * opens via [SecretEnvelope] (a value that does not open drops the item,
+ * never reads as plaintext); a plaintext `text` is read only as the
+ * one-time migration source. Without [cipher] the plaintext shape is read
+ * (JVM tests). Pure.
+ */
+fun parseMemory(raw: String?, cipher: KeyCipher?): List<MemoryItem> = runCatching {
     if (raw.isNullOrBlank()) return emptyList()
     val arr = JSONArray(raw)
     buildList {
@@ -94,7 +149,12 @@ fun parseMemory(raw: String?): List<MemoryItem> = runCatching {
             val item = runCatching {
                 val o = arr.getJSONObject(i)
                 val id = o.optString("id")
-                val text = o.optString("text")
+                val text = when {
+                    cipher == null -> o.optString("text")
+                    o.has("textSealed") ->
+                        runCatching { SecretEnvelope.openText(cipher, o.optString("textSealed")) }.getOrNull().orEmpty()
+                    else -> o.optString("text") // legacy plaintext, read once for migration
+                }
                 if (id.isBlank() || text.isBlank()) return@runCatching null
                 MemoryItem(
                     id = id,

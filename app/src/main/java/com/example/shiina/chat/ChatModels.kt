@@ -48,6 +48,8 @@ import com.example.shiina.core.learn.memory.MemoryNote
 import com.example.shiina.core.agent.GeneratedAudio
 import com.example.shiina.core.agent.GeneratedPhoto
 import com.example.shiina.core.agent.GeneratedVideo
+import com.example.shiina.core.chat.ChatTitles
+import com.example.shiina.core.chat.AttachmentNames
 import com.example.shiina.core.model.ChatModel as CoreChatModel
 import com.example.shiina.core.model.TokenEstimate
 import com.example.shiina.core.model.Usage
@@ -63,8 +65,10 @@ import com.example.shiina.core.model.ChatModel
 import com.example.shiina.core.model.ModelError
 import com.example.shiina.core.prompt.PersonaPrompt
 import com.example.shiina.core.run.InputReceipt
+import com.example.shiina.core.run.ManualControl
 import com.example.shiina.core.run.RunInput
 import com.example.shiina.core.run.record.RunEvent
+import com.example.shiina.task.TaskService
 import com.example.shiina.core.tool.HandBack
 import com.example.shiina.core.tool.HandBackOutcome
 import com.example.shiina.settings.ProviderModelFactory
@@ -118,6 +122,26 @@ data class ChatMsg(
     val videos: List<GeneratedVideo> = emptyList(),
     /** True only when the restored turn recorded screenshot metadata (mediaId in a source); never placeholder art. */
     val hasScreenshot: Boolean = false,
+    /** P67 ScreenMessage rows parsed from this turn's stored text ([[screen:id]] lines), kept with their metadata. */
+    val screens: List<MsgScreen> = emptyList(),
+    /** P70 ChatEvidence of the turn behind this bubble (from its RunEvent.Sources, when known). */
+    val evidence: EvidenceSource? = null,
+    /** Task id behind [evidence], for the capsule's run-detail tap; null on restored turns. */
+    val evidenceTaskId: String? = null,
+)
+
+/** One [[screen:id]] line of a user turn, with the metadata its stored-note JSON carries (P67). */
+data class MsgScreen(val id: String, val app: String? = null, val takenAtMs: Long? = null, val note: String? = null)
+
+/**
+ * P70 evidence of a turn: the place its sources came from, the screenshot
+ * ids, and one line per source. Built from RunEvent.Sources (see
+ * [evidenceSource] in ChatTurns.kt); null when a turn has none.
+ */
+data class EvidenceSource(
+    val place: String?,
+    val screenshots: List<Int>,
+    val items: List<String> = emptyList(),
 )
 
 enum class StepState { Done, Current, Waiting, Failed }
@@ -143,6 +167,8 @@ data class TaskCard(
     val timeMs: Long? = null,
     /** Answer sources from the live terminal TaskState.Succeeded (core AnswerSources); empty until then. */
     val sources: List<AnswerSource> = emptyList(),
+    /** P62: transcript excerpts keyed by observation id (from the run's Observed events); empty on restored cards. */
+    val sourceExcerpts: Map<Int, String> = emptyMap(),
     /** Kept-page host from Turn.keptPage when a restored turn records one; null otherwise. */
     val keptPage: String? = null,
     /** Generated media recorded on the restored turn behind this card; empty live. */
@@ -150,6 +176,8 @@ data class TaskCard(
     val videos: List<GeneratedVideo> = emptyList(),
     /** Screenshot media ids recorded via RunEvent.Media (step/place only; pixels are never stored). */
     val screenshotIds: List<Int> = emptyList(),
+    /** False for cards restored from stored turns: no live run in this process backs them, so no process/how-it-went navigation is offered. */
+    val liveRun: Boolean = true,
 )
 
 sealed interface ChatItem {
@@ -184,6 +212,11 @@ class ChatState(
     /** The host's one shared sandbox port (also mounted by TerminalRoot). Null = sandbox tools off. */
     private val sandbox: SandboxPortImpl? = null,
 ) {
+    private companion object {
+        /** P68: longest side an attached image is downscaled to on send. */
+        const val MAX_ATTACH_IMAGE_DIM = 1568
+    }
+
     val items = mutableStateListOf<ChatItem>()
     var draft by mutableStateOf("")
     var focused by mutableStateOf(false)
@@ -192,6 +225,8 @@ class ChatState(
     var needsAnswer by mutableStateOf(false)
     var elapsed by mutableIntStateOf(0)
     var chatModel by mutableStateOf<String?>(null) // null = Default
+    /** P58 per-conversation thinking effort (null = follow global); applies to the next task only. */
+    var thinkingEffort by mutableStateOf<String?>(null)
     val attachments = mutableStateListOf<Attachment>()
     var holding by mutableStateOf(false)
     var holdSeconds by mutableIntStateOf(0)
@@ -206,7 +241,11 @@ class ChatState(
     // P55 quote / edit, P65 queued steers (FollowUpBar).
     var quoteText by mutableStateOf<String?>(null)
     var editingMsgId by mutableStateOf<String?>(null)
+    /** P61: DeskPill "Take over" sets this; ChatScreen shows the takeover shell. */
+    var takeoverRequested by mutableStateOf(false)
     private var pendingQuotePrefix: String? = null
+    /** P56: the quote attached to the pending bubble, restored to QuoteChip on edit. */
+    private var pendingQuote: String? = null
     private var pendingUserMsgId: String? = null
     private var pendingUserText: String? = null
     private var pendingUserAtMs: Long? = null
@@ -236,6 +275,26 @@ class ChatState(
                 model = resolved.model, purpose = com.example.shiina.core.model.usage.UsagePurpose.Main),
             sink,
         )
+    }
+
+    // --- P58 ThinkingLevel: per-conversation effort, next task only ---
+
+    /** The model's effort, in preference order: this chat's choice, else the global. */
+    fun effectiveEffort(): String? = thinkingEffort ?: ThinkingChoice.globalEffort(appContext)
+
+    /**
+     * Resolves the model for a NEW send with the current chat model + effort
+     * applied, so a running task keeps the model/effort it started with (P58/P59).
+     */
+    private fun resolveForSend(): ProviderModelFactory.Resolved? =
+        ProviderModelFactory.resolve(appContext, chatModel, effectiveEffort())
+
+    /**
+     * Consumes the next-task effort after a task starts: a per-conversation
+     * choice applies once, then thinkingEffort resets to follow-global (P58).
+     */
+    private fun consumeNextTaskEffort() {
+        thinkingEffort = null
     }
 
     /** Estimated context tokens of this conversation's visible text (labelled estimate in UI). */
@@ -326,6 +385,32 @@ class ChatState(
     var conversationId by mutableStateOf<String?>(null)
         private set
 
+    // P194 guest conversations: group threads whose sender may only chat
+    // (phone tasks off for them). The channel route marks a thread's
+    // conversation here ([markGuestConversation], Main thread like
+    // openConversation); sends in a marked conversation run chat-only
+    // guest turns (RunSpec.guest via ChatLoopRunner, see startGuestTurn)
+    // and never reach the desk/dispatch path. In-memory only: a group
+    // thread is per-sender (groupPeer), so an owner turn never shares the
+    // marked conversation. Concurrent sets like [replies]: writes are
+    // Main-confined, but the desk port reads them off that thread.
+    private val guestConversationIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val guestMemberIds = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** P194: mark [conversationId] a chat-only guest conversation. Main-thread confined, like [openConversation]. */
+    fun markGuestConversation(conversationId: String, memberId: String? = null) {
+        guestConversationIds += conversationId
+        memberId?.takeIf { it.isNotBlank() }?.let { guestMemberIds[conversationId] = it }
+    }
+
+    /** P194: whether [conversationId] is a marked guest conversation. */
+    fun isGuestConversation(conversationId: String?): Boolean =
+        conversationId != null && conversationId in guestConversationIds
+
+    /** P194: the group member id recorded for a guest conversation, or null. */
+    fun guestMemberId(conversationId: String?): String? =
+        conversationId?.let { guestMemberIds[it] }
+
     init {
         restoreConversation()
         collectRuntimeNotes()
@@ -338,6 +423,27 @@ class ChatState(
         draft = text
     }
 
+    /**
+     * P92 replace guard at state level: a fill from another page (saved
+     * task, plan edit, browser ask, call follow-up) lands directly only
+     * into an empty draft; a non-empty draft waits in [pendingReplaceDraft]
+     * until the chat page's confirm dialog accepts it (cancel leaves the
+     * draft untouched). Explicit send paths keep using [fillDraft] + send.
+     */
+    var pendingReplaceDraft by mutableStateOf<String?>(null)
+        private set
+
+    fun requestFillDraft(text: String) {
+        if (draft.isEmpty()) fillDraft(text) else pendingReplaceDraft = text
+    }
+
+    fun confirmReplaceDraft() {
+        pendingReplaceDraft?.let { fillDraft(it) }
+        pendingReplaceDraft = null
+    }
+
+    fun cancelReplaceDraft() { pendingReplaceDraft = null }
+
     // --- P55/P65 message actions backed here (UI lives in MessageActions.kt) ---
 
     fun setQuote(text: String?) { quoteText = text }
@@ -345,11 +451,12 @@ class ChatState(
 
     fun cancelSteer(id: String) { queuedSteers.removeAll { it.id == id } }
 
-    /** Queue [text] as a steer for the running task (FollowUpBar); consumed in [flushQueuedSteers]. */
+    /** Queue [text] as a steer for the running task (FollowUpBar); sent to the runner now when one is live, else held for [flushQueuedSteers]. */
     fun queueSteer(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         queuedSteers += QueuedSteer(text = trimmed, taskId = runningTask()?.taskId)
+        flushQueuedSteers()
     }
 
     private fun runningTask(): TaskSession? =
@@ -357,14 +464,23 @@ class ChatState(
 
     private fun flushQueuedSteers() {
         if (queuedSteers.isEmpty()) return
-        val session = runningTask() ?: return
         val pending = queuedSteers.toList()
-        queuedSteers.clear()
-        val r = session.runner ?: run {
-            // No live runner behind the session: re-queue so nothing is lost silently.
-            queuedSteers.addAll(pending)
+        val session = runningTask()
+        val r = session?.runner
+        if (session == null || r == null) {
+            // No live run: persist as next-task follow-ups on the service's
+            // own queue (drained on ON_RESUME) instead of holding steers only
+            // in memory, where process death would lose them. The service's
+            // glue is the one queue instance; a second queue over the same
+            // file would diverge. No service yet -> keep them in memory.
+            val glue = TaskService.liveGlue
+            if (glue != null) {
+                queuedSteers.clear()
+                pending.forEach { glue.defer(it.text, activeId ?: "shiina-chat", id = it.id) }
+            }
             return
         }
+        queuedSteers.clear()
         pending.forEach { steer ->
             scope.launch {
                 val receipt = r.send(RunInput.Steer(steer.id, steer.text))
@@ -373,14 +489,21 @@ class ChatState(
         }
     }
 
-    /** Edit a queued (still unanswered) user bubble: restore its text to the composer and withdraw it. */
+    /** Edit a queued (still unanswered) user bubble: restore its text and its quote to the composer and withdraw it. */
     fun editPendingMessage(msgId: String): Boolean {
         if (pendingUserMsgId != msgId) return false
         val text = pendingUserText ?: return false
+        val quote = pendingQuote
         if (!withdrawPending(msgId)) return false
         draft = text
+        quoteText = quote
         editingMsgId = msgId
         return true
+    }
+
+    /** Cancel an in-progress edit (EditMessageBanner): the bubble is already withdrawn and its text/quote stay in the composer. */
+    fun cancelEdit() {
+        editingMsgId = null
     }
 
     /**
@@ -396,34 +519,208 @@ class ChatState(
         if (!removePendingTurn(atMs)) return false
         items.removeAt(idx)
         if (editingMsgId == msgId) editingMsgId = null
-        pendingUserMsgId = null; pendingUserText = null; pendingUserAtMs = null
+        pendingUserMsgId = null; pendingUserText = null; pendingUserAtMs = null; pendingQuote = null
         refreshBusy()
         return true
     }
 
     private fun removePendingTurn(atMs: Long): Boolean {
         val id = activeId ?: return false
-        val turns = store.turns(id).toMutableList()
-        val at = turns.indexOfLast { it.status == DeskTurn.STATUS && it.outcome.isEmpty() && it.atMs == atMs }
-        if (at < 0) return false
-        turns.removeAt(at)
-        // ConversationStore has no turn-removal API (checked: append/replace
-        // only via updateNotes internally). Rebuild the conversation's turns
-        // through the store's own index by rewriting via a fresh record is
-        // not possible without touching ConversationStore, so withdraw is
-        // refused honestly: bubble stays, persisted pending row stays.
-        // (See report: missing piece = ConversationStore.removeTurn.)
-        return false
+        return store.removeTurnAt(id) { it.status == DeskTurn.STATUS && it.outcome.isEmpty() && it.atMs == atMs }
     }
+
+    /**
+     * P68: attachment lines for this send, copied into the conversation
+     * workspace inbox BEFORE the tray clears (send() clears it first).
+     * Returns display lines only; a file that cannot be copied is named by
+     * its failure line, never silently dropped. Copying is best-effort IO
+     * on the caller thread (send runs on main; the copy is small files).
+     */
+    private fun attachmentLinesForSend(atts: List<Attachment>): List<String> {
+        val context = appContext
+        val convId = activeId ?: "shiina-chat"
+        val out = mutableListOf<String>()
+        for (att in atts) {
+            val picked = AttachmentMeta.of(att)
+            if (picked == null) {
+                out += "附件:${att.name}(未找到已选文件)"
+                continue
+            }
+            val dest = copyPickedToInbox(context, convId, picked)
+            if (dest == null) {
+                out += "附件:${att.name}(无法复制到工作区)"
+                continue
+            }
+            out += com.example.shiina.core.agent.AttachmentLines.line(
+                "/workspace/inbox/${dest.name}",
+                com.example.shiina.core.agent.AttachmentLines.sizeLabel(dest.length()),
+            )
+            AttachmentMeta.forget(att)
+        }
+        return out
+    }
+
+    /** A free inbox file named [name] (collision-suffixed with _1, _2, …). */
+    private fun inboxDest(dir: java.io.File, name: String): java.io.File {
+        var dest = java.io.File(dir, name)
+        var n = 1
+        while (dest.exists()) {
+            val stem = name.substringBeforeLast('.', name)
+            val ext = name.substringAfterLast('.', "")
+            dest = java.io.File(dir, if (ext.isEmpty()) "${stem}_$n" else "${stem}_$n.$ext")
+            n++
+        }
+        return dest
+    }
+
+    /**
+     * Copies one picked file into `<workspace>/inbox/` under its real name
+     * (collision-suffixed). P68: an image whose longest side exceeds
+     * [MAX_ATTACH_IMAGE_DIM] is downscaled and re-encoded as JPEG on send;
+     * anything that cannot be decoded that way falls back to a byte copy.
+     */
+    private fun copyPickedToInbox(context: Context, convId: String, picked: PickedFile): java.io.File? =
+        runCatching {
+            val dir = java.io.File(
+                com.example.shiina.files.SandboxWorkspaceDirs.dirFor(context, convId), "inbox",
+            ).apply { mkdirs() }
+            val dest = inboxDest(dir, picked.name)
+            if (picked.mime.startsWith("image/") && picked.mime != "image/gif") {
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(picked.uri)?.use { input ->
+                    android.graphics.BitmapFactory.decodeStream(input, null, bounds)
+                }
+                val outW = bounds.outWidth
+                val outH = bounds.outHeight
+                if (outW > 0 && outH > 0 && maxOf(outW, outH) > MAX_ATTACH_IMAGE_DIM) {
+                    var sample = 1
+                    while (sample < 64 && maxOf(outW, outH) / (sample * 2) >= MAX_ATTACH_IMAGE_DIM) sample *= 2
+                    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                    val bitmap = context.contentResolver.openInputStream(picked.uri)?.use { input ->
+                        android.graphics.BitmapFactory.decodeStream(input, null, opts)
+                    }
+                    if (bitmap != null) {
+                        val scale = MAX_ATTACH_IMAGE_DIM.toFloat() / maxOf(bitmap.width, bitmap.height).toFloat()
+                        val scaled = if (scale < 1f) {
+                            android.graphics.Bitmap.createScaledBitmap(
+                                bitmap,
+                                (bitmap.width * scale).toInt().coerceAtLeast(1),
+                                (bitmap.height * scale).toInt().coerceAtLeast(1),
+                                true,
+                            )
+                        } else bitmap
+                        val jpgName = picked.name.substringBeforeLast('.', picked.name) + ".jpg"
+                        val jpgDest = inboxDest(dir, jpgName)
+                        val written = jpgDest.outputStream().use { out ->
+                            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+                        }
+                        if (written) return@runCatching jpgDest
+                    }
+                }
+            }
+            context.contentResolver.openInputStream(picked.uri)?.use { input ->
+                dest.outputStream().use { out -> input.copyTo(out) }
+            } ?: return null
+            dest
+        }.getOrNull()
 
     /** Id of the still-queued user bubble that Edit may withdraw, or null. */
     fun pendingUserIdForEdit(): String? = pendingUserMsgId
 
-    /** Retry: resend this user text as a fresh turn (new bubble, new pending row). */
+    /** Retry (message long-press "Retry"): resend this user text as a fresh turn (new bubble, new pending row). */
     fun retryMessage(msg: ChatMsg) {
         if (msg.role != Role.User || msg.text.isBlank()) return
         draft = msg.text
         send()
+    }
+
+    // --- P55 branch / re-ask (Mika ChatBranchOps, adapted to this store) ---
+
+    /** Index of the stored turn behind [msg] (by exact user text + time), or -1. */
+    private fun storedTurnIndexOf(msg: ChatMsg): Int {
+        val id = activeId ?: return -1
+        val turns = store.turns(id)
+        return turns.indexOfLast { it.userText == msg.text && (msg.timeMs == null || it.atMs == msg.timeMs) }
+            .takeIf { it >= 0 } ?: turns.indexOfLast { it.outcome == msg.text && msg.role == Role.Assistant }
+    }
+
+    /**
+     * "Branch from here": copies the stored turns up to and including the
+     * turn behind [msg] into a new conversation, opens it and returns true.
+     * Blocked while any task runs or the desk is speaking. The new row's
+     * title gets the (copy) suffix; no workspace files are copied (chat
+     * attachments ride no workspace path — see report).
+     */
+    fun branchFromMessage(msg: ChatMsg): Boolean {
+        if (working) return false
+        val sourceId = activeId ?: return false
+        val at = storedTurnIndexOf(msg)
+        if (at < 0) return false
+        val source = store.find(sourceId) ?: return false
+        val through = source.turns.take(at + 1)
+        val title = source.title.ifBlank { ChatTitles.NEW_TITLE }
+        val copyTitle = if (title.endsWith(" (copy)")) title else "$title (copy)"
+        val copy = store.create(title = copyTitle, atMs = through.lastOrNull()?.atMs ?: source.createdAtMs)
+        for (turn in through) store.appendTurn(copy.id, turn)
+        // Open the branch (like branchRetryMessage): staying put made the
+        // menu action look like it did nothing.
+        openConversation(copy.id)
+        return true
+    }
+
+    /**
+     * "Re-ask from here": copies the turns before the user turn behind [msg]
+     * into a new conversation, opens it, pre-fills its draft with that
+     * turn's words (quote/attachment/screen lines stripped) and sends
+     * nothing. Returns the prefilled text, or null when blocked/absent.
+     */
+    fun branchRetryMessage(msg: ChatMsg): String? {
+        if (working || msg.role != Role.User) return null
+        val sourceId = activeId ?: return null
+        val at = storedTurnIndexOf(msg)
+        if (at < 0) return null
+        val source = store.find(sourceId) ?: return null
+        val existing = source.turns.getOrNull(at) ?: return null
+        val prefill = retryTextOf(existing.userText)
+        if (prefill.isBlank()) return null
+        val title = source.title.ifBlank { ChatTitles.NEW_TITLE }
+        val copyTitle = if (title.endsWith(" (copy)")) title else "$title (copy)"
+        val before = source.turns.take(at)
+        val copy = store.create(title = copyTitle, atMs = before.lastOrNull()?.atMs ?: source.createdAtMs)
+        for (turn in before) store.appendTurn(copy.id, turn)
+        openConversation(copy.id)
+        fillDraft(prefill)
+        return prefill
+    }
+
+    /** The editable words of a stored user turn: quote prefix, attachment lines and screen lines stripped. */
+    private fun retryTextOf(raw: String): String {
+        val quoted = com.example.shiina.core.agent.QuoteMessage.parse(
+            com.example.shiina.core.agent.AttachedPage.words(raw),
+        )
+        val attached = com.example.shiina.core.agent.AttachmentLines.parse(quoted.words)
+        return com.example.shiina.core.screen.user.UserScreenMessage.parse(attached.words).words.trim()
+    }
+
+    /** P62/P70: this task's answer sources from its RunEvent.Sources (last one wins). */
+    fun sourcesForTask(taskId: String): List<AnswerSource> =
+        tasksById[taskId]?.events?.filterIsInstance<RunEvent.Sources>()?.lastOrNull()?.items.orEmpty()
+
+    /** P70: this task's evidence capsule source (sources event, else last-media fallback). */
+    fun evidenceForTask(taskId: String): EvidenceSource? {
+        val session = tasksById[taskId] ?: return null
+        return evidenceSource(session.events.toList())
+    }
+
+    /** P67: user screens attached to this turn's stored text, with stored-note metadata. */
+    fun screensForTurn(rawUserText: String): List<MsgScreen> = parseScreenLines(rawUserText)
+
+    /** This conversation's stored turn behind bubble [msgId] (for P67 rows), or null. */
+    fun storedTurnForBubble(msg: ChatMsg): Turn? {
+        val id = activeId ?: return null
+        val turns = store.turns(id)
+        val at = storedTurnIndexOf(msg)
+        return turns.getOrNull(at)
     }
 
     /** Conversation-export markdown from the persisted turns (real turns only). */
@@ -443,13 +740,17 @@ class ChatState(
         val text = draft.trim()
         val atts = attachments.toList()
         if (text.isEmpty() && atts.isEmpty()) return
+        // P68: copy picked files into the workspace inbox before the tray clears.
+        val attachmentLines = if (atts.isNotEmpty()) attachmentLinesForSend(atts) else emptyList()
         val userMsg = ChatMsg(role = Role.User, text = text, attachments = atts, timeMs = System.currentTimeMillis())
         items += ChatItem.Msg(userMsg)
         draft = ""
         attachments.clear()
         quoteText?.let { q ->
-            // Quote rides the stored user text so a restart keeps it visible.
+            // Quote rides the stored user text so a restart keeps it visible;
+            // pendingQuote keeps it restorable when this bubble is edited (P56).
             pendingQuotePrefix = q
+            pendingQuote = q
         }
         quoteText = null
         editingMsgId = null
@@ -475,9 +776,37 @@ class ChatState(
             deliverToTask(waiting, text, userMsg.id)
             return
         }
+        // P194 guest conversations are chat-only: no desk dispatch and no
+        // attachment tasks (a guest run offers no phone/sandbox tools).
+        // A plain guest send runs as a direct guest turn instead of
+        // enqueueDesk below; attachments are refused in the open.
+        if (isGuestConversation(activeId)) {
+            if (atts.isNotEmpty()) {
+                items += ChatItem.Msg(
+                    ChatMsg(
+                        role = Role.Assistant,
+                        text = "Attachments aren't read in a chat-only group turn — please send text instead.",
+                        timeMs = System.currentTimeMillis(),
+                    ),
+                )
+                refreshBusy()
+                return
+            }
+            startGuestTurn(text)
+            return
+        }
         // Attachments bypass the desk (Mika sendFiles): straight to a task.
+        // The goal carries the AttachmentLines the inbox copy produced (P68).
         if (atts.isNotEmpty()) {
-            val goal = text.ifBlank { atts.joinToString(", ") { it.name } }
+            val base = text.ifBlank { atts.joinToString(", ") { it.name } }
+            val goal = if (attachmentLines.isEmpty()) base
+                else com.example.shiina.core.agent.AttachmentLines.compose(base, attachmentLines.map { line ->
+                    // attachmentLinesForSend already formatted "附件:path(size)"; re-split for compose().
+                    line.removePrefix("附件:").let { rest ->
+                        val size = rest.substringAfterLast('(', "").removeSuffix(")")
+                        rest.substringBeforeLast('(') to size
+                    }
+                })
             startDirectTask(goal = goal, title = text.takeIf { it.isNotBlank() } ?: "Attachments")
             return
         }
@@ -536,12 +865,18 @@ class ChatState(
     /** Desk tools -> in-memory AgentLoop tasks (Mika's DeskTaskPort over TaskService). */
     private val deskTaskPort = object : DeskTaskPort {
         override fun dispatch(words: String, note: String, parentConversation: String): DispatchOutcome {
-            val resolved = ProviderModelFactory.resolve(appContext, chatModel)
+            // P194 defence in depth: a guest conversation never starts a
+            // phone task from the desk — the refusal goes back to the
+            // brain as a failed dispatch instead of running tools.
+            if (isGuestConversation(activeId)) return DispatchOutcome.Failed("guest_chat_only")
+            val resolved = resolveForSend()
                 ?: return DispatchOutcome.Failed("no_model")
             val session = TaskSession(UUID.randomUUID().toString(), title = words.take(60), words = words)
             tasksById[session.taskId] = session
             val goal = if (note.isBlank()) words else "$words\n\n${note.trim()}"
             startTaskRunner(session, resolved.chatModel, goal, buildPriorTurns())
+            // P58: the chat's thinking choice applied to this task only.
+            consumeNextTaskEffort()
             return DispatchOutcome.Started(session.taskId)
         }
 
@@ -769,7 +1104,7 @@ class ChatState(
         }
     }
 
-    /** Run events of a finished/running task, for the "How it went" page. */
+    /** Run events of a finished/running task, snapshot consumer for the "How it went" page (A17). */
     fun runEvents(taskId: String): List<RunEvent> = tasksById[taskId]?.events?.toList().orEmpty()
 
     fun runState(taskId: String): TaskState? = tasksById[taskId]?.stateFlow?.value
@@ -781,6 +1116,21 @@ class ChatState(
     /** Live task state as a StateFlow for the progress bar / run detail (A17). */
     fun runStateFlow(taskId: String): StateFlow<TaskState> =
         tasksById[taskId]?.stateFlow ?: MutableStateFlow<TaskState>(TaskState.Idle)
+
+    /**
+     * P61: the live run's manual-control handle (ChatLoopRunner.manualControl,
+     * assigned per run and shared with the dispatcher + children). Null when
+     * no runner is live for [taskId] yet — callers must not invent a handle;
+     * the takeover UI falls back to the honest steer/stop path then.
+     */
+    fun manualControlFor(taskId: String): ManualControl? =
+        tasksById[taskId]?.runner?.manualControl
+
+    /** P61: the currently running task's manual-control handle, or null. */
+    fun runningManualControl(): ManualControl? = runningTask()?.runner?.manualControl
+
+    /** P203: persisted run id for [taskId] (ChatRunExportSource seam), or null before the runner mints one. */
+    fun runIdForTask(taskId: String): String? = tasksById[taskId]?.runId
 
     /** Tasks of this conversation (this process's live sessions), for DeskTasksSheet. */
     fun tasksInChat(): List<TaskCard> =
@@ -824,9 +1174,17 @@ class ChatState(
     }
 
     private suspend fun answerDesk(text: String) {
+        // P194 defence in depth: a guest conversation never reaches the
+        // desk brain (owner-memory recall, dispatch_task). Sends divert
+        // in send() already; this covers the steer-fallback enqueueDesk
+        // paths, which run the same guest turn instead of the brain.
+        if (isGuestConversation(activeId)) {
+            startGuestTurn(text)
+            return
+        }
         val startedAt = System.currentTimeMillis()
         val runId = newDeskRunId()
-        val resolved = ProviderModelFactory.resolve(appContext, chatModel) ?: run {
+        val resolved = resolveForSend() ?: run {
             items += ChatItem.Msg(
                 ChatMsg(
                     role = Role.Assistant,
@@ -902,6 +1260,8 @@ class ChatState(
             audios = session?.audios.orEmpty(),
             videos = session?.videos.orEmpty(),
             hasScreenshot = session?.photos?.isNotEmpty() == true,
+            evidence = session?.let { evidenceSource(it.events.toList()) },
+            evidenceTaskId = taskId,
         )
         items += ChatItem.Msg(bubble)
         session?.resultMsgId = bubble.id
@@ -909,6 +1269,7 @@ class ChatState(
         persist(
             Turn("", text, DeskTurn.REPORT_STATUS, runId = newDeskRunId(),
                 atMs = System.currentTimeMillis(), deskTasks = listOf(taskId),
+                keptPage = keptPageHost(),
                 audios = session?.audios.orEmpty(),
                 photos = session?.photos.orEmpty(),
                 videos = session?.videos.orEmpty()),
@@ -920,7 +1281,7 @@ class ChatState(
 
     /** A failed task is explained by the desk (Mika DeskChatOps.notice); partial speech on stop is kept. */
     private suspend fun noticeReport(report: DeskReport, kept: () -> Unit): Boolean = turnsLock.withLock {
-        val resolved = ProviderModelFactory.resolve(appContext, chatModel) ?: return@withLock false
+        val resolved = resolveForSend() ?: return@withLock false
         val taskId = report.event.taskId
         val startedAt = System.currentTimeMillis()
         val runId = newDeskRunId()
@@ -1016,7 +1377,13 @@ class ChatState(
         items.clear()
         for (t in prior) {
             if (t.userText.isNotBlank()) {
-                items += ChatItem.Msg(ChatMsg(role = Role.User, text = t.userText, timeMs = t.atMs))
+                // P67: screen lines keep their ids; words stay visible as stored.
+                items += ChatItem.Msg(
+                    ChatMsg(
+                        role = Role.User, text = t.userText, timeMs = t.atMs,
+                        screens = parseScreenLines(t.userText),
+                    ),
+                )
             }
             if (t.outcome.isNotBlank()) {
                 items += ChatItem.Msg(
@@ -1046,6 +1413,7 @@ class ChatState(
                             audios = t.audios,
                             videos = t.videos,
                             screenshotIds = t.photos.map { it.path.hashCode() },
+                            liveRun = false,
                         ),
                     )
                 }
@@ -1104,7 +1472,7 @@ class ChatState(
     // --- Tasks: attachment sends (Mika sendFiles) and desk dispatches ---
 
     private fun startDirectTask(goal: String, title: String) {
-        val resolved = ProviderModelFactory.resolve(appContext, chatModel)
+        val resolved = resolveForSend()
         if (resolved == null) {
             items += ChatItem.Msg(
                 ChatMsg(
@@ -1119,6 +1487,35 @@ class ChatState(
         tasksById[session.taskId] = session
         ensureFrontDesk().track(session.taskId, session.title)
         startTaskRunner(session, resolved.chatModel, goal, buildPriorTurns())
+        // P58: this task consumed the chat's thinking choice.
+        consumeNextTaskEffort()
+    }
+
+    /**
+     * P194: one chat-only guest turn for a marked guest conversation:
+     * straight to the AgentLoop as a guest run (RunSpec.guest, fixed at
+     * runner construction in [startTaskRunner]), deliberately NOT tracked
+     * by the front desk — no desk brain may speak for it or dispatch a
+     * phone task from it. Untracked, the finish paths speak the result
+     * directly (as for attachment tasks).
+     */
+    private fun startGuestTurn(text: String) {
+        val resolved = resolveForSend()
+        if (resolved == null) {
+            items += ChatItem.Msg(
+                ChatMsg(
+                    role = Role.Assistant,
+                    text = "Add a model provider first, then Shiina can reply.\nSettings › Model › Providers › + Add provider.",
+                    timeMs = System.currentTimeMillis(),
+                )
+            )
+            return
+        }
+        val session = TaskSession(UUID.randomUUID().toString(), title = text.take(60), words = text)
+        tasksById[session.taskId] = session
+        startTaskRunner(session, resolved.chatModel, text, buildPriorTurns())
+        // P58: this turn consumed the chat's thinking choice.
+        consumeNextTaskEffort()
     }
 
     private fun startTaskRunner(session: TaskSession, model: ChatModel, goal: String, priorTurns: List<Turn>) {
@@ -1128,10 +1525,14 @@ class ChatState(
             onGeneratedAudio = { a -> session.audios = session.audios + a },
             onGeneratedPhoto = { p -> session.photos = session.photos + p },
             onGeneratedVideo = { v -> session.videos = session.videos + v },
+            // P194: a marked guest conversation's runs are guest runs
+            // (fixed here, at construction, like Mika's execute start).
+            guest = isGuestConversation(activeId),
+            guestMemberId = activeId?.let { guestMemberIds[it] },
         )
         session.runner = r
         refreshBusy()
-        val resolvedNow = ProviderModelFactory.resolve(appContext, chatModel)
+        val resolvedNow = resolveForSend()
         r.start(
             model = if (resolvedNow != null) meteredModel(resolvedNow.copy(chatModel = model)) else model,
             goal = goal,
@@ -1221,6 +1622,10 @@ class ChatState(
             is TaskState.WaitingConfirmation -> {
                 session.thinkingNow = false
                 val req = s.request
+                // P73: "Allow for this task" only when the gate allows a
+                // task-wide grant (non-money). Money actions always go
+                // through takeover, never a task-wide confirmation.
+                val money = req.action == com.example.shiina.core.safety.gate.IrrevAction.pay
                 val body = buildList {
                     add("${req.action.name} · ${req.content}")
                     if (req.target.isNotBlank()) add(req.target)
@@ -1231,7 +1636,7 @@ class ChatState(
                     session, TaskPhase.NeedsYou,
                     needTitle = "Needs your confirmation",
                     needBody = body,
-                    needOptions = if (s.taskWide) {
+                    needOptions = if (s.taskWide && !money) {
                         listOf("Refuse", "Allow this once", "Allow for this task")
                     } else {
                         listOf("Refuse", "Allow this once")
@@ -1251,8 +1656,9 @@ class ChatState(
                     session, TaskPhase.NeedsYou,
                     needTitle = "Needs you",
                     needBody = body,
-                    needOptions = listOf("Skip", "I'll do it"),
-                    needPrimary = "I'll do it",
+                    // P73 copy: "I'll handle it" → "Done" (HandBack complete).
+                    needOptions = listOf("Skip", "I'll handle it"),
+                    needPrimary = "I'll handle it",
                 )
             }
             is TaskState.Succeeded -> { session.sources = s.sources; finishTaskSucceeded(session, s.answer) }
@@ -1299,6 +1705,16 @@ class ChatState(
         if (session.finished) return
         session.finished = true
         session.thinkingNow = false
+        // P66: stamp the browser store's kept page host onto the card when a
+        // page is still kept open (copy() in finishTaskCard preserves it).
+        val kept = keptPageHost()
+        if (kept != null) {
+            val idx = taskCardIndex(session)
+            if (idx >= 0) {
+                val card = (items[idx] as ChatItem.Task).card
+                items[idx] = ChatItem.Task(card.copy(keptPage = kept))
+            }
+        }
         finishTaskCard(session, TaskPhase.Done)
         // The answer itself arrives as a FrontDesk report (deliverReport ->
         // resultReport, verbatim under the turns lock). Only a task the desk
@@ -1411,6 +1827,12 @@ class ChatState(
         items[idx] = ChatItem.Task(transform(card).copy(elapsedSeconds = elapsed))
     }
 
+    /** P62: excerpts keyed by observation id, from this run's Observed events (same rule as the run page). */
+    private fun sourceExcerptsOf(session: TaskSession): Map<Int, String> =
+        session.events.filterIsInstance<RunEvent.Observed>()
+            .filter { it.id != 0 }
+            .associateBy({ it.id }, { it.text })
+
     private fun ensureTaskCard(
         session: TaskSession,
         phase: TaskPhase,
@@ -1433,6 +1855,7 @@ class ChatState(
                     needOptions = needOptions.ifEmpty { card.needOptions },
                     needPrimary = needPrimary ?: card.needPrimary,
                     sources = session.sources,
+                    sourceExcerpts = sourceExcerptsOf(session),
                     screenshotIds = session.screenshotIds,
                     audios = session.audios,
                     videos = session.videos,
@@ -1452,6 +1875,7 @@ class ChatState(
             needPrimary = needPrimary,
             timeMs = System.currentTimeMillis(),
             sources = session.sources,
+            sourceExcerpts = sourceExcerptsOf(session),
             screenshotIds = session.screenshotIds,
             audios = session.audios,
             videos = session.videos,
@@ -1476,6 +1900,7 @@ class ChatState(
                     needOptions = emptyList(),
                     needPrimary = null,
                     sources = session.sources,
+                    sourceExcerpts = sourceExcerptsOf(session),
                     screenshotIds = session.screenshotIds,
                     audios = session.audios,
                     videos = session.videos,
@@ -1491,7 +1916,9 @@ class ChatState(
         val session = waitingTask()
         val r = session?.runner
         if (session == null || r == null) {
-            legacySettleNeed(option)
+            // A7: no live task backs this tap, so no card is settled — the
+            // loop's own reduction is the only path that settles a card.
+            refreshBusy()
             return
         }
         scope.launch {
@@ -1525,24 +1952,78 @@ class ChatState(
         }
     }
 
-    /**
-     * A7: a Needs-you card with no live task behind it settles ONLY from live
-     * TaskState. There is no live session here, so nothing is invented:
-     * Done/Cancelled are never faked; the card is left waiting and the tap is
-     * a no-op beyond refreshing busy state. The loop's own reduction (when a
-     * runner exists) is the only path that settles a card.
-     */
-    private fun legacySettleNeed(option: String) {
-        // Intentionally no card mutation: no live TaskState backs this tap.
-        refreshBusy()
-    }
-
     /** Mika ChatDesk.stopAll: stop the desk's speech and every task it dispatched. */
     fun stop() {
         stopReplies()
         tasksById.values.filter { !it.finished }.forEach { it.runner?.stop() }
         refreshBusy()
     }
+
+    // --- P199 channel task parity: the ChatState side of ChannelTaskRoute ---
+    // Channel threads are their own conversations; the host (ShiinaApp)
+    // opens the thread's conversation before routing, so these helpers
+    // operate on the active conversation's waiting task exactly like the
+    // composer does. Ask ids come from the runner (single source).
+
+    /** The Delivery.Ask the active conversation's task is waiting on, or null. */
+    fun channelActiveAsk(): com.example.shiina.core.run.Delivery.Ask? {
+        val session = waitingTask() ?: return null
+        val askId = session.runner?.activeAskId() ?: return null
+        return when (val st = session.stateFlow.value) {
+            is TaskState.WaitingConfirmation -> com.example.shiina.core.run.Delivery.Ask(
+                id = "ask:${session.taskId}:$askId",
+                threadId = session.taskId,
+                askId = askId,
+                kind = com.example.shiina.core.run.Delivery.Ask.Kind.Confirm,
+                text = buildString {
+                    append("Confirm this ${st.request.action.name} action")
+                    st.request.target.takeIf { it.isNotBlank() }?.let { append(" for $it") }
+                    st.request.amount?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
+                    append("? Reply 1 to allow once; anything else denies.")
+                },
+            )
+            is TaskState.WaitingInput -> com.example.shiina.core.run.Delivery.Ask(
+                id = "ask:${session.taskId}:$askId",
+                threadId = session.taskId,
+                askId = askId,
+                kind = com.example.shiina.core.run.Delivery.Ask.Kind.Input,
+                text = st.prompt,
+            )
+            is TaskState.WaitingTakeover -> com.example.shiina.core.run.Delivery.Ask(
+                id = "ask:${session.taskId}:$askId",
+                threadId = session.taskId,
+                askId = askId,
+                kind = com.example.shiina.core.run.Delivery.Ask.Kind.Takeover,
+                text = st.reason,
+            )
+            else -> null
+        }
+    }
+
+    /** Channel answer into the waiting ask. True only when the loop accepted it. */
+    suspend fun channelAnswer(text: String, askId: String): Boolean {
+        val session = waitingTask() ?: return false
+        val r = session.runner ?: return false
+        if (r.activeAskId() != askId) return false
+        return r.send(RunInput.Answer(text, askId)) == InputReceipt.Accepted
+    }
+
+    /** Channel confirm (reply-1 approvals land here via core ChannelGateway). */
+    suspend fun channelConfirm(choice: com.example.shiina.core.action.ConfirmChoice, askId: String): Boolean {
+        val session = waitingTask() ?: return false
+        val r = session.runner ?: return false
+        if (r.activeAskId() != askId) return false
+        return r.send(RunInput.Confirm(choice, askId)) == InputReceipt.Accepted
+    }
+
+    /** Channel stop for one run id (taskId from this state). */
+    fun channelStop(runId: String) {
+        tasksById[runId]?.runner?.stop()
+        refreshBusy()
+    }
+
+    /** Whether any task is still running in the active conversation. */
+    fun channelHasRunningTask(): Boolean = runningTask() != null
 
     fun toggleTask(id: String) {
         val idx = items.indexOfFirst { it is ChatItem.Task && it.card.id == id }
@@ -1558,7 +2039,11 @@ class ChatState(
         val created = store.create()
         setActive(created.id)
         store.rememberOpened(created.id)
-        items.clear(); draft = ""; attachments.clear(); chatModel = null
+        items.clear(); draft = ""; attachments.clear(); chatModel = null; pendingReplaceDraft = null
+        thinkingEffort = null; quoteText = null; editingMsgId = null; queuedSteers.clear()
+        pendingQuote = null; pendingUserMsgId = null; pendingUserText = null; pendingUserAtMs = null
+        takeoverRequested = false
+        usageCalls = 0; usageTokens = 0
     }
 
     /**
@@ -1573,7 +2058,11 @@ class ChatState(
         stopWork()
         setActive(id)
         store.rememberOpened(id)
-        items.clear(); draft = ""; attachments.clear(); chatModel = null
+        items.clear(); draft = ""; attachments.clear(); chatModel = null; pendingReplaceDraft = null
+        thinkingEffort = null; quoteText = null; editingMsgId = null; queuedSteers.clear()
+        pendingQuote = null; pendingUserMsgId = null; pendingUserText = null; pendingUserAtMs = null
+        takeoverRequested = false
+        usageCalls = 0; usageTokens = 0
         scope.launch {
             val prior = withContext(Dispatchers.IO) { store.turns(id) }
             if (activeId != id) return@launch
@@ -1604,9 +2093,57 @@ class ChatState(
     fun addAttachment(att: Attachment) { attachments += att }
     fun removeAttachment(att: Attachment) { attachments.remove(att) }
 
+    /**
+     * P177/P178: attach a staged capture file (capsule region/full-screen
+     * JPEG on disk) through the same AttachmentMeta path the pickers use,
+     * so send copies it into the workspace inbox like any picked image.
+     * Returns false (nothing attached) when the file is missing, the
+     * 9-file cap is reached, or it exceeds the 200 MiB per-file cap.
+     */
+    fun attachImageFile(path: String): Boolean {
+        val file = java.io.File(path)
+        if (!file.isFile) return false
+        if (attachments.size >= AttachmentNames.MAX_ATTACHMENTS) return false
+        val size = file.length()
+        if (size > 200L * 1024 * 1024) return false
+        val mime = if (file.extension.equals("png", ignoreCase = true)) "image/png" else "image/jpeg"
+        val picked = PickedFile(
+            uri = android.net.Uri.fromFile(file),
+            name = file.name,
+            mime = mime,
+            sizeBytes = size,
+        )
+        AttachmentPicker.attach(this, picked)
+        return true
+    }
+
     /** Live screenshot PNG bytes via the real a11y port (A17/P60); null when unavailable/protected. */
     suspend fun liveScreenshotPng(): ByteArray? =
         runCatching { com.example.shiina.a11y.AnyAppScreenPort(appContext).screenshotPng() }.getOrNull()
+
+    /** P60/P61: the live task waiting on the user, if any (for the PiP/takeover chrome). */
+    fun awaitingTaskCard(): TaskCard? {
+        val s = waitingTask() ?: return null
+        return items.filterIsInstance<ChatItem.Task>().firstOrNull { it.card.id == s.cardId }?.card
+    }
+
+    /** P66: the kept web page of the just-finished task, when the browser store has one. */
+    fun keptPageHost(): String? =
+        runCatching { com.example.shiina.browser.BrowserStore.of(appContext).keptPage.value?.host }.getOrNull()
+
+    /** P67: workspace dir of the active conversation (screens stored under screens/<id>.json). */
+    fun conversationWorkspaceDir(): java.io.File =
+        com.example.shiina.files.SandboxWorkspaceDirs.dirFor(appContext, activeId ?: "shiina-chat")
+
+    /** P67: stored-note metadata for one screen id (delegates to the ChatTurns lookup). */
+    fun screenNoteFor(workspaceDir: java.io.File, id: String): MsgScreen? = screenNote(workspaceDir, id)
+
+    /** P70: workspace-relative generated-photo path -> host file (null outside /workspace). */
+    fun workspaceFile(workspacePath: String): java.io.File? {
+        val rel = workspacePath.removePrefix("/workspace/").trimStart('/')
+        if (rel.startsWith("/") || rel.contains("..")) return null
+        return java.io.File(conversationWorkspaceDir(), rel)
+    }
 
     /** Installed launchable apps (PackageManager) for the empty-state examples (A10). */
     fun launchableApps(limit: Int = 24): List<Pair<String, String>> =

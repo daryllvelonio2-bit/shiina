@@ -125,6 +125,13 @@ class AgentLoop(
     internal val appKinds: AppKindLookup? = null,
     /** 最终回答交出前、按风险才请的独立核查(见 [AnswerReview]);为 null 时只做字面核对(产品路径必须给)。 */
     internal val verifier: Verifier? = null,
+    /** 回答交出后判结局的模型(轻量优先);非 null 时任务恢复末尾判一次([OutcomeJudge]),结果记进运行记录并喂路线计数([noteOutcome])。 */
+    internal val outcomeJudge: OutcomeJudge? = null,
+    /** 用户停止时写交代的模型(轻量优先);非 null 时取消后按运行记录拼交代([StopSummary]),经 [stopSummaryText] 交出。 */
+    internal val stopSummaryWriter: StopSummary? = null,
+    /** 停止交代里工具名/包名的界面说法;[stopSummaryText] 拼交代时用,默认原样。 */
+    internal val stopLabel: (String) -> String = { it },
+    internal val stopAppLabel: (String) -> String = { it },
     /** 付款的确认关卡；自主执行路径传 null，也不向模型提供 request_confirmation。 */
     internal val confirmations: ConfirmationGate? = ConfirmationGate(),
     /** 询问 / 自主(中途换成自主时从下一步起照它);默认询问。 */
@@ -137,7 +144,7 @@ class AgentLoop(
     inputTimeoutMs: Long = DEFAULT_INPUT_TIMEOUT_MS,
     /** 选渠道用的事实;给了就在任务开头注入一行「可用渠道」。 */
     internal val channelFacts: (suspend () -> ChannelFacts)? = null,
-    /** 提速开关;默认全关。 */
+    /** 提速开关;显式全关([SpeedFlags.OFF])为默认——App 首次默认值写在产品侧(目前产品侧未传,故全关),[SpeedFlags.parse] 可整串读回。 */
     val flags: SpeedFlags = SpeedFlags.OFF,
     /** 事件时间与耗时用的钟;测试里换成假时钟。 */
     internal val clock: () -> Long = System::currentTimeMillis,
@@ -203,6 +210,17 @@ class AgentLoop(
         // 记进证据账本的每条观察原样进运行记录(跟在读到它的那次调用的结果后面)
         tools.observer = { record { order.observed(RunEvent.Observed.of(it)) } }
     }
+
+    /** 本次运行经 [sink] 写出的事件(停止交代的材料);每任务开局清空。 */
+    internal val runEvents = java.util.concurrent.CopyOnWriteArrayList<RunEvent>()
+    init {
+        events.subscribe(object : RunSink {
+            override fun event(e: RunEvent) { runEvents += e }
+        })
+    }
+    /** 停止交代文本(取消后拼好;[stopSummaryWriter] 为 null 或没什么可交代时为 null)。读取方据此把这轮记成已交代。 */
+    @Volatile var stopSummaryText: String? = null
+        private set
 
     internal val caller = ModelCaller(model, tools, router, flags, retry, ::emit, ::now, autonomous, trace, modelFallbacks, modelChainProviderIds)
     /** 本任务的上下文生成器(外壳、预算、已给过的参考资料)。 */
@@ -303,12 +321,27 @@ class AgentLoop(
         replay?.reset()
         lastEnd = null
         handsOn = false
+        runEvents.clear()
+        stopSummaryText = null
         try {
             end = runLoop(task, priorTurns, inbox)
             lastEnd = end
+            if (end is TaskState.Cancelled && cancelRequested) {
+                // cancel() 走 runLoop 的正常返回([Cancelled])不是抛异常:同样在这里拼停止交代。
+                buildStopSummary(task)
+            }
+            // 回答交给用户之后判结局(不改回答):判过记进运行记录,喂回放路线的成功计数([LearnGate] 只认 Done)。
+            val judge = outcomeJudge
+            val done = end as? TaskState.Succeeded
+            if (judge != null && done != null && handsOn) {
+                val judged = judge.judge(taskText ?: task, done.answer, priorTurns)
+                emit(judged.event(now()))
+                replay?.noteResult(done, judged.outcome)
+            }
             return end
         } catch (e: CancellationException) {
             end = TaskState.Cancelled
+            if (cancelRequested) buildStopSummary(task, swallowCancellation = true)
             throw e
         } finally {
             tools.taskEnded()
@@ -348,6 +381,26 @@ class AgentLoop(
         } finally {
             _state.value = gateState
         }
+    }
+
+    /**
+     * 用户中途停止后按已记的运行记录拼几行交代([StopSummary]):没配写交代的模型或没什么可交代时不动([stopSummaryText] 为 null)。
+     * [swallowCancellation] 为真时在取消中调用:模型那一问断了就回退到代码拼的版本,不再往外抛取消(调用方还要重抛原取消)。
+     */
+    private suspend fun buildStopSummary(task: String, swallowCancellation: Boolean = false) {
+        val writer = stopSummaryWriter ?: return
+        val eventsSoFar = runEvents.toList()
+        if (!StopSummary.worthSaying(eventsSoFar, null)) return
+        val goal = taskText ?: task
+        stopSummaryText = try {
+            writer.summarize(goal, eventsSoFar, null, stopLabel, stopAppLabel)
+        } catch (e: CancellationException) {
+            if (!swallowCancellation) throw e
+            StopSummary.plain(goal, eventsSoFar, null, stopLabel, stopAppLabel)
+        } catch (_: Exception) {
+            StopSummary.plain(goal, eventsSoFar, null, stopLabel, stopAppLabel)
+        }
+        stopSummaryText?.let { emit(RunEvent.State(now(), STOP_SUMMARY_STATE, detail(it))) }
     }
 
     /**
@@ -846,6 +899,8 @@ class AgentLoop(
         const val OPENING_STATE = "opening_ms"
         /** 开局给了模型的 App 候选(包名,逗号分隔),见 [AppCandidates]。 */
         const val APP_CANDIDATES_STATE = "app_candidates"
+        /** 取消后拼好的停止交代在运行记录里的事件名(交代全文在 detail 里)。 */
+        const val STOP_SUMMARY_STATE = "stop_summary"
         /** 正常任务没有固定步数截止；显式步数预算只用于评测和指定上限的子任务。 */
         const val UNLIMITED_STEPS = Int.MAX_VALUE
         /** 核查期间界面上这一步的说明。 */

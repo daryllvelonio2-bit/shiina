@@ -33,6 +33,11 @@ import kotlinx.coroutines.delay
 /**
  * P237 permission explainer (host wires routing; this file owns no manifest).
  *
+ * ROUTING: MOUNTED — `ShiinaApp` `Route.PermissionExplainer` renders this
+ * root (pushed from `PermissionsPage`'s `onOpenExplainer`). This file owns
+ * no manifest entries; rows for permissions the manifest does not declare
+ * say so and carry no button (see [PermissionExplainerData]).
+ *
  * Every row is live: declared-or-not from the real GET_PERMISSIONS dump,
  * granted-or-not from live checkSelfPermission (plus the real special-access
  * APIs for exact alarm / install packages). Rows for permissions absent
@@ -75,7 +80,7 @@ fun PermissionExplainerRoot(onBack: () -> Unit) {
         GroupCard {
             ListRow(
                 "Declared in manifest",
-                subtitle = "$declaredCount of ${snapshots.size} P237 permissions are in the installed APK's manifest (GET_PERMISSIONS dump)",
+                subtitle = "$declaredCount of ${snapshots.size} explainer rows are in the installed APK's manifest (GET_PERMISSIONS dump)",
                 first = true,
                 chevron = false,
             )

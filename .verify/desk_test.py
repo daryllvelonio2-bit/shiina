@@ -3,11 +3,17 @@
 Drives the real app on a real device and asserts on the *persisted* record
 of a finished exchange, not on any single word the model happens to say:
 
-  1. discover the device (arg > $SHIINA_ADB_DEVICE > $ANDROID_SERIAL >
-     `adb devices` auto-discovery; clear failure when none is ready)
-  2. launch com.example.shiina, skip onboarding if it is shown
+  1. discover the device (--device arg > $SHIINA_ADB_DEVICE >
+     $ANDROID_SERIAL > `adb devices` auto-discovery of a single ready
+     device; a bounded `adb connect` is attempted only for a TCP serial
+     explicitly given via arg/env; clear failure when none resolves —
+     there is no built-in fallback serial)
+  2. assert com.example.shiina is installed (`pm path`), then launch it,
+     assert it is foreground (resumed activity in `dumpsys`), and skip
+     onboarding if it is shown
   3. send one message carrying a unique per-run marker token
-  4. wait (bounded) for the UI to settle, screenshot
+  4. wait (bounded) for the UI to settle, screenshot — every screenshot
+     is asserted non-empty with PNG magic, or the run fails loudly
   5. poll the app-private store file
      (`files/conversations/shiina-chat.json`, written by ConversationStore)
      until a *completed* turn for our marker appears: status "desk",
@@ -31,6 +37,9 @@ Usage:
   python3 .verify/desk_test.py [--device SERIAL] [--adb PATH]
                                [--timeout SECONDS] [--keep-open]
 Env: SHIINA_ADB_DEVICE, ANDROID_SERIAL (see pipeline_adb.resolve_device).
+Resolution order: --device > $SHIINA_ADB_DEVICE > $ANDROID_SERIAL >
+`adb devices` auto-discovery (single ready device). Nothing found ->
+loud FAIL exit 1; no serial is ever silently defaulted.
 
 This script was written code-only (wave 8D) and has NOT been executed
 against a device yet; treat first run as a smoke test. See PIPELINE.md.
@@ -49,6 +58,7 @@ from pipeline_adb import Adb, PipelineError, resolve_device  # noqa: E402
 
 PKG = "com.example.shiina"
 ACTIVITY = f"{PKG}/.MainActivity"
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 VERIFY_DIR = os.path.dirname(os.path.abspath(__file__))
 STORE_REL = "files/conversations/shiina-chat.json"  # ConversationStore DIR/FILE
 
@@ -68,6 +78,7 @@ STORE_POLL = 3.0        # delay between store-file polls
 UI_SETTLE_TIMEOUT = 180  # model reply still streaming -> give up, report
 STORE_TIMEOUT = 60      # reply persisted locally but file lags -> give up
 SETTLE_STREAK = 3       # consecutive identical snapshots == settled
+FOREGROUND_TRIES = 3    # dumpsys resumed-activity probes after launch
 
 
 class Desk:
@@ -91,14 +102,30 @@ class Desk:
 
     # -- screenshots ----------------------------------------------------
     def shot(self, stage):
+        """Screenshot to `path`, asserted non-empty with PNG magic.
+
+        Any failure raises PipelineError: a PASS verdict must never rest
+        on a missing or corrupt screenshot (callers that only want a
+        best-effort failure capture catch it themselves).
+        """
         path = os.path.join(self.out_dir, f"{stage}.png")
         res = self.adb.exec_out("screencap", "-p")
         if res.returncode != 0 or not res.stdout:
-            print(f"  [shot] FAILED {path}: rc={res.returncode}")
-            return path
+            raise PipelineError(
+                f"screenshot {stage!r} failed: rc={res.returncode}, "
+                f"{len(res.stdout or b'')} bytes from screencap"
+            )
+        if not res.stdout.startswith(PNG_MAGIC):
+            raise PipelineError(
+                f"screenshot {stage!r} is not a PNG (bad magic): "
+                f"first bytes {res.stdout[:8]!r}"
+            )
         with open(path, "wb") as fh:
             fh.write(res.stdout)
-        print(f"  [shot] {path} ({len(res.stdout)} bytes)")
+        size = os.path.getsize(path)
+        if size <= 0:
+            raise PipelineError(f"screenshot {path} is empty after write")
+        print(f"  [shot] {path} ({size} bytes, PNG magic OK)")
         return path
 
     # -- UI hierarchy ---------------------------------------------------
@@ -259,11 +286,39 @@ class Desk:
             self.bounded_sleep(STORE_POLL, "store-poll")
         return None
 
+    # -- installed / foreground -------------------------------------------------
+    def assert_installed(self):
+        """Fail loudly unless `pm path` resolves the package on this device."""
+        path = self.adb.package_path(PKG)
+        if not path:
+            raise PipelineError(
+                f"package {PKG} is not installed on {self.adb.serial} "
+                "(`pm path` returned nothing); install the debug APK first"
+            )
+        print(f"  installed: {PKG} -> {path}")
+
+    def assert_foreground(self):
+        """Fail loudly unless dumpsys shows our package as resumed activity."""
+        for _ in range(FOREGROUND_TRIES):
+            res = self.adb.shell("dumpsys", "activity", "activities")
+            for line in (res.stdout or "").splitlines():
+                if PKG in line and "resumedactivity" in line.lower():
+                    print(f"  foreground: {line.strip()[:160]}")
+                    return
+            self.bounded_sleep(1.0, "foreground-poll")
+        raise PipelineError(
+            f"{PKG} is not the foreground/resumed activity on "
+            f"{self.adb.serial} after launch; refusing to drive a "
+            "screen that is not Shiina"
+        )
+
     # -- pipeline ---------------------------------------------------------
     def launch(self):
+        self.assert_installed()
         self.adb.shell("am", "force-stop", PKG)
         self.adb.shell("am", "start", "-n", ACTIVITY)
         self.bounded_sleep(LAUNCH_SETTLE, "launch-settle")
+        self.assert_foreground()
         # Onboarding may or may not be shown depending on prior state.
         self.tap_matching(
             lambda a: (a.get("text") or "").strip() == "Skip setup",
@@ -292,7 +347,7 @@ class Desk:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Shiina desk pipeline check (A45)")
-    parser.add_argument("--device", help="adb serial (default: $SHIINA_ADB_DEVICE / $ANDROID_SERIAL / discovery)")
+    parser.add_argument("--device", help="adb serial (default: $SHIINA_ADB_DEVICE / $ANDROID_SERIAL / `adb devices` discovery of a single ready device; no built-in fallback serial)")
     parser.add_argument("--adb", default="adb", help="adb binary (default: adb on PATH)")
     parser.add_argument("--timeout", type=int, default=600,
                         help="overall pipeline deadline in seconds (default: 600)")
@@ -308,8 +363,12 @@ def main(argv=None):
     try:
         serial, source = resolve_device(explicit=args.device, adb=args.adb)
     except PipelineError as exc:
-        print(f"FAIL: {exc}")
-        return 2
+        # No built-in fallback serial: fail loudly (resolve_device's
+        # message names the full resolution order) instead of silently
+        # driving a guessed fixed-IP device.
+        print(f"FAIL: no device resolved: {exc}")
+        print("VERDICT: FAIL (no device resolved; no screenshots taken)")
+        return 1
     print(f"device: {serial} (via {source}); marker: {marker}")
     adb = Adb(serial, adb=args.adb, cmd_timeout=CMD_TIMEOUT)
     desk = Desk(adb, out_dir, deadline_s=args.timeout)
@@ -343,8 +402,10 @@ def main(argv=None):
         print(f"FAIL: {exc}")
         try:
             desk.shot("99-failure")
-        except Exception:
-            pass
+        except Exception as shot_exc:
+            # Verdict is already FAIL; the failed capture is reported,
+            # never silently swallowed (and never masks the real error).
+            print(f"failure screenshot unavailable: {shot_exc}")
     finally:
         print(f"VERDICT: {verdict} (screenshots: {out_dir})")
     return 0 if verdict == "PASS" else 1

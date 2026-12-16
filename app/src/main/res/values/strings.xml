@@ -7,6 +7,8 @@
          (459 hardcoded Text literals, 0 stringResource callers) migrates
          file-by-file via StringsAudit; do not claim full coverage. -->
     <string name="ui_locale">en</string>
+    <string name="ui_back">Back</string>
+    <string name="ui_clear">Clear</string>
     <string name="settings_title">Settings</string>
     <string name="settings_search_hint">Search settings</string>
     <string name="settings_no_match">No matching settings</string>
@@ -73,4 +75,7 @@
     <string name="companion_rotate">Rotate</string>
     <string name="companion_probe">Probe loopback API</string>
     <string name="companion_probing">Probing…</string>
+    <!-- P235/P179: assistant + QS-tile labels referenced from the manifest. -->
+    <string name="assistant_label">Shiina assistant</string>
+    <string name="capsule_tile_label">Shiina capsule</string>
 </resources>

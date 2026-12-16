@@ -44,10 +44,11 @@ import java.util.Locale
  * - Copy uses the real [ClipboardManager] (`setPrimaryClip`), same as
  *   `exporting/ExportShare.kt:60-64`. Clear asks first (AlertDialog) and then
  *   calls [DiagLog.clear].
- * - OTLP: intentionally NO export button. Grep of this repo found the OTLP
- *   protobuf types only in `:core`'s compile-time-generated trace schemas
- *   (`core/run/trace/` schemas, `gradle/libs.versions.toml` otel-proto) with no app
- *   exporter/endpoint wired — see the wave report.
+ * - OTLP endpoint export: wired (runrecords/OtlpSender posts the core
+ *   TraceArchive bytes; ChatLoopRunner records traces per run into
+ *   traces/<runId>). Endpoint/header settings live in Developer options
+ *   (DevOptions tracesEndpoint/tracesHeader*); the per-run Send traces
+ *   action is on the Run records detail screen.
  */
 @Composable
 fun DiagnosticsSheetRoot(onBack: () -> Unit) {
@@ -98,7 +99,7 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
             GroupCard {
                 ListRow(
                     title = "No diagnostics recorded yet",
-                    subtitle = "The log stays empty until the app records something (crashes are recorded automatically once the host installs CrashGuard).",
+                    subtitle = "The log stays empty until the app records something (crashes are recorded automatically — CrashGuard is installed by MainActivity).",
                     first = true, chevron = false,
                 )
             }

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
@@ -76,7 +77,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -191,6 +191,9 @@ class SettingsState {
     var videoModel: String?
         get() = _snapshot.videoModel
         set(value) = update { it.copy(videoModel = value) }
+    var ttsModel: String?
+        get() = _snapshot.ttsModel
+        set(value) = update { it.copy(ttsModel = value) }
     var webSearch: String
         get() = _snapshot.webSearch
         set(value) = update { it.copy(webSearch = normalizeWebSearch(value)) }
@@ -245,7 +248,7 @@ private const val MODEL_SEARCH_THRESHOLD = 8
 private const val MEMORY_READING = "Reading…"
 private const val MEMORY_UNKNOWN = "Unknown"
 
-enum class SettingsRoute { Advanced, Models, Permissions, PhoneControl, Appearance, About, Proactive, Skills, Backup, SavedTasks, Placeholder }
+enum class SettingsRoute { Advanced, Models, Permissions, PhoneControl, Appearance, About, Proactive, Skills, Backup, SavedTasks }
 
 private data class SettingsHomeRow(
     val title: String,
@@ -323,6 +326,7 @@ fun SettingsHome(
             SettingsHomeRow("App access", DeviceExtras.appAccessLabel(DeviceExtras.installedAppCount(appContext)), icon = ShiinaIcons.Grid) { onPlaceholder(Feature.APP_ACCESS) },
             SettingsHomeRow("Phone operations", icon = ShiinaIcons.Shield) { onPlaceholder("PhoneOps") },
             SettingsHomeRow("Self-check", icon = ShiinaIcons.Check) { onPlaceholder("SelfCheck") },
+            SettingsHomeRow("Search all settings", "Every settings page, searchable", icon = ShiinaIcons.Search) { onPlaceholder("SettingsShell") },
             SettingsHomeRow("Read notifications", if (state.readNotifications) "On" else "Off", icon = ShiinaIcons.Ripple) { onOpen(SettingsRoute.Proactive) },
             SettingsHomeRow("MCP servers", McpServers.countLabel(mcpCount), icon = ShiinaIcons.Link) { onPlaceholder(Feature.MCP) },
             SettingsHomeRow(
@@ -382,18 +386,32 @@ fun SettingsHome(
 
 @Composable
 fun AdvancedSettings(state: SettingsState, onBack: () -> Unit, onPlaceholder: (String) -> Unit) {
+    val appContext = LocalContext.current
+    // A34: real registry count (pluginsapp/PluginStore scans filesDir/plugins);
+    // enabled plugins run via PluginScriptRunner — see Manage plugins.
+    val pluginCount = remember(appContext) { com.example.shiina.pluginsapp.PluginStore.scan(appContext).size }
+    val pluginValue = when (pluginCount) {
+        0 -> "0 plugins"
+        1 -> "1 plugin"
+        else -> "$pluginCount plugins"
+    }
+    // Same real presence read as FeaturePages' RuntimePage (A37): the app
+    // sandbox port on this build's classpath, instead of a fixed string.
+    val sandboxPresent = remember {
+        runCatching { Class.forName("com.example.shiina.files.SandboxPortImpl") }.isSuccess
+    }
+    val runtimeValue = if (sandboxPresent) "Present" else "Not included"
     PlainPage(title = "Advanced", onBack = onBack) {
         GroupLabel("Extensions")
         GroupCard {
-            // A34: Shiina ships no plugin registry or loader (the Plugins page says the same),
-            // so no count is claimed here — just the honest state.
-            ListRow("Plugins", icon = Icons.Filled.Build, value = "Not available yet", first = true) { onPlaceholder(Feature.PLUGINS) }
-            ListRow("Runtime", subtitle = "Where Shiina handles files and runs scripts", icon = Icons.Filled.Storage, value = "Not included") { onPlaceholder(Feature.RUNTIME) }
+            ListRow("Plugins", icon = Icons.Filled.Build, value = pluginValue, first = true) { onPlaceholder(Feature.PLUGINS) }
+            ListRow("Runtime", subtitle = "Where Shiina handles files and runs scripts", icon = Icons.Filled.Storage, value = runtimeValue) { onPlaceholder(Feature.RUNTIME) }
         }
         GroupLabel("Other")
         GroupCard(note = "Proxy applies to model and web requests.") {
             ListRow("Network proxy", icon = Icons.Filled.Language, value = SettingsPrefs.getNetworkProxy(LocalContext.current) ?: "Not set", first = true) { onPlaceholder(Feature.PROXY) }
             ListRow("Developer options", icon = Icons.Filled.Tune, value = if (SettingsPrefs.getDeveloperOptions(LocalContext.current)) "On" else "Off") { onPlaceholder(Feature.DEV) }
+            ListRow("Environment variables", subtitle = "Sealed values for scripts and tools", icon = Icons.Filled.Tune) { onPlaceholder(Feature.ENV_VARS) }
         }
     }
 }
@@ -403,10 +421,29 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
     val connectedKeys = state.providers.size
     val appContext = LocalContext.current
     val prefs = SettingsPrefs.load(appContext)
+    // P42/P38/P39/P37: the parity root (provider detail, groups, decision
+    // model, account sign-in) mounts from here until it gets its own route.
+    var showParity by remember { mutableStateOf(false) }
+    if (showParity) {
+        com.example.shiina.settings2.ModelsParityRoot(
+            onBack = { showParity = false },
+            onAddProvider = onProviders,
+        )
+        return
+    }
+    var showReco by remember { mutableStateOf(false) }
+    if (showReco) {
+        com.example.shiina.settings2.RecommendationsRoot(
+            onBack = { showReco = false },
+        )
+        return
+    }
     PlainPage(title = "Model", onBack = onBack) {
         GroupCard {
             ListRow("Providers", icon = Icons.Filled.Link, value = "$connectedKeys providers", first = true) { onProviders() }
             ListRow("Token usage", icon = Icons.Filled.ShowChart, subtitle = usageLabel(prefs.tokenCalls, prefs.tokenTotal)) { onPlaceholder(Feature.TOKEN) }
+            ListRow("All model settings", subtitle = "Groups, decision model, accounts, provider detail", icon = Icons.Filled.Tune) { showParity = true }
+            ListRow("Recommendations", subtitle = "What your saved providers support", icon = Icons.Filled.Star) { showReco = true }
         }
         GroupCard {
             if (state.mainModel != null) {
@@ -426,11 +463,21 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
         }
         GroupLabel("Generate")
         GroupCard {
-            // A38: core image/video generation ports exist, but no app port is wired
-            // in ChatLoopRunner (text-only build), so these roles control nothing yet
-            // and are not offered. Rows return when generation is wired.
-            ListRow("Image model", subtitle = "Not available in this build — image generation is not wired", icon = Icons.Filled.Image, value = "Not available", first = true, chevron = false)
-            ListRow("Video model", subtitle = "Not available in this build — video generation is not wired", icon = Icons.Filled.Videocam, value = "Not available", chevron = false)
+            // A38: generation is real when a model is configured — ChatLoopRunner
+            // builds the media ports from the persisted image/video picks, and
+            // MediaSettingsPorts backs these pages the same way (null port =
+            // the page's honest "connect a provider" state). The subtitle is
+            // the persisted pick, never a claim generation ran.
+            ListRow(
+                "Image model", icon = Icons.Filled.Image, first = true,
+                subtitle = state.imageModel,
+                value = if (state.imageModel == null) "Not set" else null,
+            ) { onPlaceholder(Feature.IMAGE_MODEL) }
+            ListRow(
+                "Video model", icon = Icons.Filled.Videocam,
+                subtitle = state.videoModel,
+                value = if (state.videoModel == null) "Not set" else null,
+            ) { onPlaceholder(Feature.VIDEO_MODEL) }
         }
         GroupLabel("Web")
         GroupCard {
@@ -455,9 +502,13 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
     }
     val isVision = role == "Vision model"
     val isLight = role == "Light model"
+    // Light role (P191): the persisted light pick (SettingsPrefs.lightModel),
+    // read fresh on entry; "Use main model" = no light pick stored.
+    val lightPick = SettingsPrefs.getLightModel(LocalContext.current)
     val current = when (role) {
         "Main model" -> state.mainModel
-        "Vision model" -> if (state.visionChoice in listOf("Use main model", "None")) state.visionChoice else state.visionChoice
+        "Vision model" -> state.visionChoice
+        "Light model" -> lightPick ?: "Use main model"
         else -> "Use main model"
     }
     val context = LocalContext.current
@@ -468,6 +519,7 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
                 ProviderStore.saveMainModel(context, modelId)
             }
             "Vision model" -> state.visionChoice = modelId
+            "Light model" -> SettingsPrefs.setLightModel(context, modelId)
         }
         onBack()
     }
@@ -476,7 +528,9 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
         if (isVision || isLight) {
             GroupCard {
                 RadioRow("Use main model", if (isVision) "Choose this if the main model can see images" else null, selected = current == "Use main model") {
-                    if (isVision) state.visionChoice = "Use main model"; onBack()
+                    if (isVision) state.visionChoice = "Use main model"
+                    else SettingsPrefs.setLightModel(context, null)
+                    onBack()
                 }
                 if (isVision) {
                     RadioRow("None", "Reads the screen as text only", selected = current == "None") { state.visionChoice = "None"; onBack() }
@@ -816,7 +870,7 @@ fun VendorFormPage(vendor: String, onBack: () -> Unit, onSaved: (ProviderInfo) -
 }
 
 @Composable
-fun PermissionsPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (String) -> Unit) {
+fun PermissionsPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (String) -> Unit, onOpenExplainer: () -> Unit = {}) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     // The real system state, re-read while the page is open: granting these happens in
@@ -849,6 +903,11 @@ fun PermissionsPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (St
         if (needed.isEmpty() && featureRows.isEmpty()) {
             GroupCard { ListRow("Nothing to grant", subtitle = "This phone reports no configurable access", first = true, chevron = false) }
         }
+        GroupLabel("Why Shiina asks")
+        GroupCard {
+            ListRow("Why Shiina asks for access", subtitle = "What each permission is used for, and which ones Shiina does not ask for", first = true, chevron = true) { onOpenExplainer() }
+        }
+        Spacer(Modifier.height(8.dp))
         FooterNote("Rows refresh by themselves after you change something in Android settings.")
     }
 }

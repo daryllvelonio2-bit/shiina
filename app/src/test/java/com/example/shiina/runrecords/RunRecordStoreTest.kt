@@ -172,4 +172,26 @@ class RunRecordStoreTest {
     fun formatRunDurationClampsNegativesToZero() {
         assertEquals("0 ms", formatRunDuration(-500))
     }
+
+    // ------------------------------------------------------------ OTLP audit (P238)
+
+    @Test
+    fun otlpExportIsHonestlyBlockedWithNamedPieces() {
+        // Producer wired (ChatLoopRunner starts TraceStore per recorded
+        // run) and export wired (P238: :app protobuf-lite dep + DevOptions
+        // traces endpoint/header fields + runrecords/OtlpSender). No
+        // missing pieces remain, so the blocked APIs report the wired
+        // state instead of a count; playback stays blocked separately.
+        assertEquals(0, OtlpExport.BLOCKED_REASONS.size)
+        assertEquals("", OtlpExport.blockedReason())
+        assertEquals("OTLP export available", OtlpExport.blockedLabel())
+        assertEquals("traces", OtlpExport.TRACE_DIR)
+        // Core TraceDisk run-id shape ([a-zA-Z0-9_-]{1,80}): Shiina run ids
+        // (shiina-<uuid>) and Mika timestamp ids both match; path-bearing
+        // or empty ids never do (no context/filesDir touched here).
+        assertTrue(OtlpExport.TRACE_ID.matches("20261215-143022-abc123"))
+        assertTrue(OtlpExport.TRACE_ID.matches("shiina-123e4567-e89b-12d3-a456-426614174000"))
+        assertTrue(!OtlpExport.TRACE_ID.matches("../traces"))
+        assertTrue(!OtlpExport.TRACE_ID.matches(""))
+    }
 }

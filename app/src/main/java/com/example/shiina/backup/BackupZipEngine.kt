@@ -7,6 +7,7 @@ import com.example.shiina.core.secure.SecretEnvelope
 import com.example.shiina.core.workspace.AtomicFiles
 import com.example.shiina.memory.MemoryRuntime
 import com.example.shiina.settings.SettingsPrefs
+import com.example.shiina.settings.SettingsSnapshot
 import com.example.shiina.settings.fromJson
 import com.example.shiina.settings.toJson
 import org.json.JSONArray
@@ -70,7 +71,7 @@ data class ZipImportReport(
  *                          files:[{path,size,sha256,kind}], sealedFiles:[...],
  *                          excluded:[{path,reason}] (audit trail only)}
  * files/conversations/shiina-chat.json
- * files/projects/shiina-projects.json
+ * files/projects/shiina-projects.json  EXCLUDED whole until §F3 (see below)
  * files/tasks/plans.json | saved-tasks.json | due.json
  * files/notifications/rules.json | watermarks.json
  * files/memory/memory.bin          (ONLY when SecretEnvelope-sealed)
@@ -101,19 +102,23 @@ data class ZipImportReport(
  *   through [SettingsPrefs]/[toJson] (the same snapshot the existing JSON
  *   engine carries) under entry kind `settings-snapshot`, and on import it
  *   writes it back through [SettingsPrefs.save] — never by writing prefs XML.
- *   If the snapshot's proxy field is non-blank it is still included (it is
- *   the user's own settings snapshot, inside a user-exported zip they
- *   chose to write out) — the entry is flagged `containsProxy=true` in the
- *   manifest so the UI can warn. Hmm — no: to keep the fail-closed rule
- *   simple, when `networkProxy` is non-blank the whole settings entry is
- *   excluded and named. Decision is in [collectSettingsEntry].
+ *   The snapshot goes through the no-cipher [toJson], which writes those
+ *   fields in plaintext, so (P236 §F4) when persona text, a proxy URL, or
+ *   any channel account is non-blank the whole settings entry is excluded
+ *   and named — the same whole-entry refusal the proxy already got.
+ *   Decision is in [settingsExportRefusal]/[collectSettingsEntry].
  * - `shiina_mcp.xml`, `shiina_memory.xml`, `shiina_skills.xml` and every
  *   other prefs file: excluded (MCP URLs may embed tokens; the others are
  *   small UI state the user can redo). Only the settings snapshot above is
- *   carried, and only proxy-free.
+ *   carried, and only secret-free (see [settingsExportRefusal]).
  * - `channels/channels.json`: tokens are stored sealed (`tokenSealed`, see
  *   ChannelStore), but a file that still carries a plaintext `token` field
  *   (pre-sealing builds) fails [isSealedOnlyChannels] and is excluded whole.
+ * - `projects/shiina-projects.json`: project env values are plaintext until
+ *   ProjectStore env sealing lands (§F3 pending), so the file is excluded
+ *   whole (P236 §F4) and named in `excluded`; project backup resumes once
+ *   env values are sealed. Old backups carrying it still restore —
+ *   [ALLOWED_PREFIXES] is unchanged.
  *
  * Import safety gates, in order, before any live byte is touched:
  * 1. caller must pass `confirmOverwrite = true` (the screen's confirm dialog
@@ -155,11 +160,14 @@ object BackupZipEngine {
     )
 
     // Exact live files (relative to filesDir) carried as plain/sealed data.
-    // Conversations/projects/tasks/notifications are the owned JSON stores
-    // found by audit; settings travels as a snapshot entry, never raw XML.
+    // Conversations/tasks/notifications are the owned JSON stores found by
+    // audit; settings travels as a snapshot entry, never raw XML.
+    // `projects/shiina-projects.json` is deliberately NOT here (P236 §F4):
+    // its env values are plaintext until ProjectStore env sealing lands
+    // (§F3 pending) — see the named exclusion in [exportBackup]. It resumes
+    // once env values are sealed.
     private val PLAIN_FILES = listOf(
         "conversations/shiina-chat.json",
-        "projects/shiina-projects.json",
         "tasks/plans.json",
         "tasks/saved-tasks.json",
         "tasks/due.json",
@@ -169,6 +177,7 @@ object BackupZipEngine {
 
     private val SEALED_FILES = PlainData.FILES.keys.toList() // memory/*, task_memory/*
     private const val CHANNELS_FILE = "channels/channels.json"
+    private const val PROJECTS_FILE = "projects/shiina-projects.json"
 
     data class ExportOutcome(
         val zipFile: File?,
@@ -215,6 +224,15 @@ object BackupZipEngine {
                     else -> excluded += rel to "not SecretEnvelope-sealed (legacy/plain) — refused; re-save memory on this phone to seal it"
                 }
             }
+            // P236 §F4: project env values are plaintext until §F3 env sealing
+            // lands, so the projects file is refused whole (named, never
+            // copied) rather than carried verbatim like the other plain files.
+            val projects = File(app.filesDir, PROJECTS_FILE)
+            excluded += PROJECTS_FILE to if (projects.isFile) {
+                "carries plaintext project env values until ProjectStore env is sealed (§F3 pending, P236 §F4) — refused whole; project backup resumes once envSealed lands"
+            } else {
+                "not present on this phone"
+            }
             val channels = File(app.filesDir, CHANNELS_FILE)
             when {
                 !channels.isFile -> excluded += CHANNELS_FILE to "not present on this phone"
@@ -253,11 +271,30 @@ object BackupZipEngine {
     }
 
     /**
-     * Materializes the proxy-free settings snapshot to [tempOut]; returns
-     * [KIND_SETTINGS] or null (excluded + named) when absent or carrying a
-     * proxy URL. The snapshot string goes through [SettingsPrefs.load] +
-     * [toJson] — the same codec the existing JSON engine uses — never a raw
-     * prefs-XML copy, so no other prefs key can leak into the zip.
+     * P236 §F4 gate shared with [BackupEngine]: the no-cipher [toJson] writes
+     * persona text, a proxy URL and channel accounts in plaintext, so a
+     * snapshot carrying any of them must be refused whole (never partially
+     * blanked). Returns the refusal reason, or null when the snapshot is
+     * secret-free and safe to export through that codec. Pure.
+     */
+    fun settingsExportRefusal(snapshot: SettingsSnapshot): String? = when {
+        snapshot.personaText.isNotBlank() ->
+            "settings carry persona text — refused whole; clear persona text, export again (P236 §F4)"
+        !snapshot.networkProxy.isNullOrBlank() ->
+            "settings carry a network proxy URL (may embed credentials) — refused whole; clear the proxy, export again"
+        snapshot.channels.any { !it.account.isNullOrBlank() } ->
+            "settings carry a channel account — refused whole; clear channel accounts, export again (P236 §F4)"
+        else -> null
+    }
+
+    /**
+     * Materializes the secret-free settings snapshot to [tempOut]; returns
+     * [KIND_SETTINGS] or null (excluded + named) when absent or carrying
+     * persona text, a proxy URL, or a channel account (see
+     * [settingsExportRefusal]). The snapshot string goes through
+     * [SettingsPrefs.load] + [toJson] — the same codec the existing JSON
+     * engine uses — never a raw prefs-XML copy, so no other prefs key can
+     * leak into the zip.
      */
     private fun collectSettingsEntry(app: Context, tempOut: File, excluded: MutableList<Pair<String, String>>): String? {
         val raw = app.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
@@ -271,8 +308,8 @@ object BackupZipEngine {
             excluded += SETTINGS_ENTRY to "settings snapshot unreadable"
             return null
         }
-        if (!snapshot.networkProxy.isNullOrBlank()) {
-            excluded += SETTINGS_ENTRY to "settings carry a network proxy URL (may embed credentials) — refused whole; clear the proxy, export again"
+        settingsExportRefusal(snapshot)?.let { reason ->
+            excluded += SETTINGS_ENTRY to reason
             return null
         }
         tempOut.writeText(toJson(snapshot), Charsets.UTF_8)

@@ -308,9 +308,12 @@ class BrowserStore private constructor(context: Context) {
                 clearHistory()
                 removeAllViews()
                 destroy()
+                liveWebViews.remove(this)
             }
         }
         tab.webView = null
+        webPort.forgetTab(tab.id)
+        WebDevtoolsHost.detach(tab.id)
         if (_tabs.value.isEmpty()) {
             val t = BrowserTab()
             _tabs.value = listOf(t)
@@ -328,6 +331,7 @@ class BrowserStore private constructor(context: Context) {
             runCatching {
                 t.webView?.apply {
                     stopLoading(); loadUrl("about:blank"); clearHistory(); removeAllViews(); destroy()
+                    liveWebViews.remove(this)
                 }
             }
             t.webView = null
@@ -335,6 +339,8 @@ class BrowserStore private constructor(context: Context) {
         _tabs.value = listOf(keep)
         _currentTabId.value = keep.id
         _keptPage.value = null
+        webPort.forgetAllTabs()
+        WebDevtoolsHost.detachAll()
     }
 
     fun tabInfos(): List<com.example.shiina.core.cap.web.TabInfo> =

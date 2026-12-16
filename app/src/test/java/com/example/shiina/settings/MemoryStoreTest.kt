@@ -14,6 +14,12 @@ class MemoryStoreTest {
     private fun item(id: String, text: String, kind: String = "note", createdAt: Long = 0L) =
         MemoryItem(id, text, kind, createdAt)
 
+    /** Identity cipher: round-trips bytes so the sealed envelope format is exercised without a keystore. */
+    private val identityCipher = object : KeyCipher {
+        override fun encrypt(plain: ByteArray): ByteArray = plain.copyOf()
+        override fun decrypt(data: ByteArray): ByteArray = data.copyOf()
+    }
+
     @Test
     fun jsonRoundTripPreservesAllFields() {
         val items = listOf(
@@ -63,6 +69,27 @@ class MemoryStoreTest {
         val parsed = parseMemory("""[{"id":"x","text":"Bare entry"}]""")
 
         assertEquals(listOf(item("x", "Bare entry", "note", 0L)), parsed)
+    }
+
+    @Test
+    fun sealedRoundTripPreservesTextWithoutPlaintextField() {
+        val items = listOf(
+            item("a", "Remember the milk", "note", 10L),
+            item("b", "Paris is in France", "fact", 20L),
+        )
+        val raw = toJson(items, identityCipher)
+        assertEquals("sealed doc must not carry the plaintext text field", false, raw.contains("\"text\""))
+        assertEquals(true, raw.contains("textSealed"))
+        assertEquals(items, parseMemory(raw, identityCipher))
+    }
+
+    @Test
+    fun legacyPlaintextStillReadsUnderCipher() {
+        val items = listOf(item("a", "Remember the milk", "note", 10L))
+        // A pre-P236 plaintext document still opens under a cipher (migration source).
+        assertEquals(items, parseMemory(toJson(items), identityCipher))
+        assertTrue(parseMemory("not json", identityCipher).isEmpty())
+        assertTrue(parseMemory(null, identityCipher).isEmpty())
     }
 
     @Test

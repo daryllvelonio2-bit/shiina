@@ -3,59 +3,41 @@ package com.example.shiina.channels
 import android.content.Context
 import com.example.shiina.core.cap.channel.ChannelOwnerPort
 import com.example.shiina.core.cap.channel.ChannelOwnerResult
+import com.example.shiina.core.run.ChannelPeer
+import com.example.shiina.core.run.Delivery
+import com.example.shiina.core.run.DeliveryState
+import com.example.shiina.core.run.Outbox
 import com.example.shiina.diagnostics.DiagLog
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 
 /**
- * P120: app-side [ChannelOwnerPort] behind core's `channel_send_owner` tool.
- * Wires `toolDispatcher(channelOwner = ...)` to the real persisted bindings
- * in [ChannelStore] (`filesDir/channels/channels.json`, tokens sealed).
- *
- * Semantics follow Mika's AndroidChannelOwnerPort, adapted to what Shiina
- * has (no ChannelRuntime/Outbox/gateway — sends go straight to the vendor
- * HTTP APIs via [ChannelProbe.sendToOwner]):
- * - Construction snapshots the bound targets (token saved + connect on +
- *   owner chat set, in [ChannelCatalog] order = [ChannelOwnerPort.channels]
- *   order; the first is the default when the model names no channel).
- * - At send time the binding is re-read and compared: a channel unbound,
- *   edited or paused mid-run reports Unavailable and sends nothing.
- * - Same-run/same-text idempotence: one (runKey, channel, text) push is
- *   attempted at most once per port instance; a repeat call returns the
- *   first outcome without re-sending (Mika's Outbox dedup, minus the
- *   durable outbox — nothing here survives a process death, and the
- *   outcome line says delivery was handed to the channel, never "read").
- * - WeChat is bound-visible but has no send path (missing `channelVersion`
- *   + live `contextToken`, see [ChannelProbe.wechatSendUnavailableLine]):
- *   sends to it report Unavailable honestly instead of faking delivery.
- * - Outcomes are stamped into the channel's persisted `lastSendAtMs`/
- *   `lastSendResult` (the same row the editor's "Last test message" shows)
- *   and mirrored to DiagLog as `channel_send_owner` with the status only —
- *   the message text itself never enters the log.
+ * P199 app-side [ChannelOwnerPort] (Mika `AndroidChannelOwnerPort`
+ * semantics, adapted to [ShiinaChannels] + durable [Outbox]):
+ * - Construction snapshots owner targets (most-recently-active first);
+ *   the first snapshot target is the default when the model names none.
+ * - At send time targets are re-read: a binding changed/paused mid-run
+ *   reports Unavailable and sends nothing.
+ * - Delivery goes through [Outbox] with a stable per-run id: the same
+ *   (runKey, channel, text) is delivered at most once across process
+ *   restarts; Uncertain is reported honestly and never auto-resent.
+ * - Outcome status only is mirrored to DiagLog + the editor's
+ *   last-send row — message text never enters the log.
  */
 class AndroidChannelOwnerPort(
     context: Context,
     private val runKey: String,
+    private val outbox: Outbox = ShiinaChannelsOutbox.of(context),
 ) : ChannelOwnerPort {
 
     private val appContext = context.applicationContext
 
-    /** Snapshot taken at construction (run start), like Mika's `expected`. */
-    private val expected: List<ChannelConfig> = boundConfigs()
+    private val expected: List<ChannelPeer> = ShiinaChannels.ownerTargets(appContext)
 
-    private val attempted = mutableSetOf<String>()
-    private var firstOutcome: ChannelOwnerResult? = null
-
-    override fun channels(): List<String> = expected.map { it.id }
+    override fun channels(): List<String> = expected.map { it.channelId }
 
     override suspend fun send(text: String, channel: String?): ChannelOwnerResult {
-        val target = if (channel == null) {
-            expected.firstOrNull()
-        } else {
-            expected.firstOrNull { it.id == channel }
-        }
-        if (target == null) {
+        val peer = if (channel == null) expected.firstOrNull() else expected.firstOrNull { it.channelId == channel }
+        if (peer == null) {
             return ChannelOwnerResult(
                 ChannelOwnerResult.Status.Unavailable,
                 if (channel == null) {
@@ -65,55 +47,58 @@ class AndroidChannelOwnerPort(
                 },
             )
         }
-        // Re-read at send time: binding changed/paused mid-run = unavailable.
-        val current = boundConfigs().firstOrNull { it.id == target.id }
-        if (current == null ||
-            current.token != target.token ||
-            current.ownerChatId != target.ownerChatId
-        ) {
+        val sink = ShiinaChannels.channelFor(appContext, peer.channelId)
+        if (sink == null || peer !in ShiinaChannels.ownerTargets(appContext)) {
             return ChannelOwnerResult(
                 ChannelOwnerResult.Status.Unavailable,
-                "The ${target.id} binding changed or was paused during this run; nothing was sent.",
+                "The ${peer.channelId} binding changed or was paused during this run; nothing was sent.",
             )
         }
-        val dedupKey = target.id + "\u0000" + sha256(text)
-        if (!attempted.add(dedupKey)) {
-            return firstOutcome ?: ChannelOwnerResult(
+        val id = "owner-send:$runKey:${sha256(peer.channelId + peer.threadId + text)}"
+        val record = outbox.deliver(sink, peer, Delivery.Result(id, peer.threadId, text))
+        val result = when (record.state) {
+            DeliveryState.Delivered -> ChannelOwnerResult(ChannelOwnerResult.Status.Delivered, "Sent via ${peer.channelId}.")
+            DeliveryState.Uncertain -> ChannelOwnerResult(
                 ChannelOwnerResult.Status.Uncertain,
-                "This exact message was already handed to ${target.id} in this run; it was not resent.",
+                "The message was handed to ${peer.channelId} but delivery was not confirmed; it was not resent.",
             )
+            else -> ChannelOwnerResult(ChannelOwnerResult.Status.Failed, "The ${peer.channelId} channel did not accept the message.")
         }
-        val outcome = withContext(Dispatchers.IO) { ChannelProbe.sendToOwner(current, text) }
-        // Stamp the persisted row the channel editor shows (best-effort).
+        DiagLog.record("channel_send_owner", "${peer.channelId} ${result.status.name.lowercase()}")
+        stampEditorRow(peer.channelId, result)
+        return result
+    }
+
+    private fun stampEditorRow(channelId: String, result: ChannelOwnerResult) {
         runCatching {
+            val config = ChannelStore.load(appContext, channelId) ?: return
             ChannelStore.save(
                 appContext,
-                current.copy(lastSendAtMs = outcome.atMs, lastSendResult = outcome.line),
+                config.copy(
+                    lastSendAtMs = System.currentTimeMillis(),
+                    lastSendResult = result.message ?: result.status.name.lowercase(),
+                ),
             )
         }
-        DiagLog.record("channel_send_owner", "${target.id} ${statusName(outcome)}")
-        return ChannelOwnerResult(statusOf(outcome), outcome.line).also { firstOutcome = it }
-    }
-
-    /** Bound = token saved + connect on + owner chat set (ChannelStore semantics). */
-    private fun boundConfigs(): List<ChannelConfig> =
-        ChannelStore.loadAll(appContext).filter {
-            it.token.isNotBlank() && it.connectEnabled && it.ownerChatId.isNotBlank()
-        }
-
-    private fun statusOf(outcome: ChannelProbe.OwnerPushOutcome): ChannelOwnerResult.Status = when {
-        outcome.accepted -> ChannelOwnerResult.Status.Delivered
-        outcome.uncertain -> ChannelOwnerResult.Status.Uncertain
-        // WeChat bound but unsendable: the binding is real, the exit is not.
-        else -> ChannelOwnerResult.Status.Unavailable
-    }
-
-    private fun statusName(outcome: ChannelProbe.OwnerPushOutcome): String = when {
-        outcome.accepted -> "delivered"
-        outcome.uncertain -> "uncertain"
-        else -> "unavailable_or_failed"
     }
 
     private fun sha256(text: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }.take(32)
+        .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }.take(16)
+}
+
+/** The one durable outbox: `filesDir/channels/outbox.json`. */
+object ShiinaChannelsOutbox {
+    @Volatile private var instance: Outbox? = null
+
+    fun of(context: Context): Outbox =
+        instance ?: synchronized(this) {
+            instance ?: Outbox(
+                FileOutboxStore(
+                    java.io.File(
+                        java.io.File(context.applicationContext.filesDir, "channels"),
+                        "outbox.json",
+                    ),
+                ),
+            ).also { instance = it }
+        }
 }

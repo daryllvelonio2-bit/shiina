@@ -22,6 +22,12 @@ object CapsuleShortcutsPrefs {
     private const val KEY_SLOTS = "slot_ids"
     private const val KEY_ENABLED = "capsule_enabled"
     private const val KEY_HOLD_TO_TALK = "hold_to_talk_enabled"
+    private const val KEY_CARD_SCALE = "card_scale"
+
+    /** Expanded-card window scale bounds (P180): 1f = the service's default size. */
+    const val MIN_CARD_SCALE = 0.7f
+    const val MAX_CARD_SCALE = 1.4f
+    const val DEFAULT_CARD_SCALE = 1f
 
     const val SLOT_COUNT = 4
     const val SAVED_TASK_PREFIX = "SAVED_TASK:"
@@ -87,6 +93,18 @@ object CapsuleShortcutsPrefs {
 
     fun setHoldToTalkEnabled(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_HOLD_TO_TALK, value).apply()
+    }
+
+    /** Expanded capsule card scale (P180), clamped to [MIN_CARD_SCALE]..[MAX_CARD_SCALE]. */
+    fun getCardScale(context: Context): Float =
+        prefs(context).getFloat(KEY_CARD_SCALE, DEFAULT_CARD_SCALE)
+            .coerceIn(MIN_CARD_SCALE, MAX_CARD_SCALE)
+
+    fun setCardScale(context: Context, value: Float) {
+        prefs(context).edit().putFloat(
+            KEY_CARD_SCALE,
+            value.coerceIn(MIN_CARD_SCALE, MAX_CARD_SCALE),
+        ).apply()
     }
 
     /** Human label for a stored slot id; SAVED_TASK shows its id honestly. */

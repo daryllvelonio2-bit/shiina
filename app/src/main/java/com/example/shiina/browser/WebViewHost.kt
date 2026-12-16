@@ -24,7 +24,25 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import java.io.File
 import java.net.URLDecoder
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
+import com.example.shiina.core.cap.web.cdp.CdpDiscovery
+import com.example.shiina.core.cap.web.cdp.CdpSession
+import com.example.shiina.core.cap.web.cdp.CdpStream
+import com.example.shiina.core.cap.web.cdp.CdpTargetInfo
+import com.example.shiina.core.cap.web.cdp.CdpTransport
+import com.example.shiina.core.device.shell.DevtoolsSocket
+import kotlinx.coroutines.delay
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Host-provided file chooser (WebChromeClient.onShowFileChooser).
@@ -85,6 +103,10 @@ object WebViewFactory {
             setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
                 store.webPort.enqueueDownload(tab.id, url, userAgent, contentDisposition, mimeType)
             }
+            // P131: WebContents debugging on so the CDP host below can
+            // attach per tab (the abstract socket is named for this pid).
+            WebView.setWebContentsDebuggingEnabled(true)
+            liveWebViews.add(this)
             // CookieManager is the only data-isolation knob WebView offers
             // (there is no incognito mode); make sure cookies are accepted
             // per-site the way the platform default intends.
@@ -329,10 +351,10 @@ private class HostWebChromeClient(
         val chooser = BrowserFileChooserRegistry.current
         if (chooser == null) {
             // No host chooser registered: complete honestly with null.
-            callback.onReceiveValue(null)
+            completeFileCallback(callback, null)
             return true
         }
-        chooser.open(accept, multiple) { uris -> callback.onReceiveValue(uris) }
+        chooser.open(accept, multiple) { uris -> completeFileCallback(callback, uris) }
         return true
     }
 }
@@ -400,10 +422,156 @@ internal fun completeFileCallback(
     callback: ValueCallback<Array<Uri>>, uris: Array<Uri>?,
 ) {
     synchronized(completedFileCallbacks) {
-        if (!completedFileCallbacks.add(callback)) return
+        if (callback in completedFileCallbacks) return
+        // Bounded retention: each chooser round-trip gets a fresh callback
+        // instance, so forgetting very old ones cannot complete a new
+        // callback twice; it only stops this set growing without limit.
+        if (completedFileCallbacks.size >= MAX_RETAINED_FILE_CALLBACKS) completedFileCallbacks.clear()
+        completedFileCallbacks.add(callback)
     }
     runCatching { callback.onReceiveValue(uris) }
 }
 
+private const val MAX_RETAINED_FILE_CALLBACKS = 512
+
 /** All live WebViews created through the factory (for debugging/leak checks). */
 internal val liveWebViews: CopyOnWriteArrayList<WebView> = CopyOnWriteArrayList()
+
+// ----------------------------------------------------------------------
+// P131 — DevTools/CDP host: one CDP session per tab over the abstract
+// socket `webview_devtools_remote_<pid>` (direct connect; when the app
+// sandbox refuses it, [relay] asks the phone helper — shell uid — to
+// connect and hand the fd back, Mika's two routes). Callers must run
+// [attach]/[detach] off the main thread's critical path (attach does
+// socket IO); failures return null, never a fake session.
+
+/** Direct abstract-socket transport (same-process WebView debugging). */
+class DirectCdpTransport : CdpTransport {
+    override fun open(endpoint: String): CdpStream {
+        val socket = LocalSocket()
+        try {
+            socket.connect(LocalSocketAddress(endpoint, LocalSocketAddress.Namespace.ABSTRACT))
+        } catch (e: IOException) {
+            runCatching { socket.close() }
+            throw e
+        }
+        return object : CdpStream {
+            override val input: InputStream = socket.inputStream
+            override val output: OutputStream = socket.outputStream
+            override fun close() {
+                runCatching { socket.shutdownInput() }
+                runCatching { socket.shutdownOutput() }
+                socket.close()
+            }
+        }
+    }
+}
+
+/** Helper-relayed transport: the relay returns a connected fd or null. */
+class RelayCdpTransport(
+    private val relay: (String) -> ParcelFileDescriptor?,
+) : CdpTransport {
+    override fun open(endpoint: String): CdpStream {
+        val pfd = try {
+            relay(endpoint)
+        } catch (e: IOException) {
+            throw e
+        } catch (e: Exception) {
+            throw IOException("phone helper could not relay: ${e.message}", e)
+        } ?: throw IOException("phone helper refused or could not connect $endpoint")
+        return FdCdpStream(pfd)
+    }
+}
+
+private class FdCdpStream(private val pfd: ParcelFileDescriptor) : CdpStream {
+    override val input: InputStream = FileInputStream(pfd.fileDescriptor)
+    override val output: OutputStream = FileOutputStream(pfd.fileDescriptor)
+    override fun close() {
+        runCatching { Os.shutdown(pfd.fileDescriptor, OsConstants.SHUT_RDWR) }
+        pfd.close()
+    }
+}
+
+/**
+ * Process-wide CDP attach point. [relay] is supplied by the host (the
+ * phone helper's `openDevtoolsSocket`); null relay = direct only.
+ * Sessions are cached per tab id and dropped on [detach]/page teardown.
+ */
+object WebDevtoolsHost {
+    private val sessions = java.util.concurrent.ConcurrentHashMap<String, CdpSession>()
+    private val attaching = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val directOk = AtomicBoolean(true)
+
+    @Volatile
+    var relay: ((String) -> ParcelFileDescriptor?)? = null
+
+    val socketName: String get() = DevtoolsSocket.name(android.os.Process.myPid())
+
+    fun session(tabId: String): CdpSession? = sessions[tabId]?.takeIf { !it.closed.value }
+
+    fun hasSession(tabId: String): Boolean = session(tabId) != null
+
+    /**
+     * Attach (or return the cached session) for [tab]. [tabUrl] is used
+     * only to pick the matching target among the debugger's pages.
+     * Returns null when neither route connects — callers report
+     * `devtools_unavailable` honestly.
+     */
+    suspend fun attach(tabId: String, tabUrl: String?): CdpSession? {
+        session(tabId)?.let { return it }
+        if (!attaching.add(tabId)) {
+            // Another coroutine is attaching this tab right now: wait briefly
+            // for its session instead of reporting a false devtools_unavailable.
+            for (poll in 0 until ATTACH_WAIT_POLLS) {
+                session(tabId)?.let { return it }
+                if (tabId !in attaching) break
+                delay(ATTACH_POLL_MS)
+            }
+            return session(tabId)
+        }
+        try {
+            val routes: List<Pair<CdpTransport, String>> = buildList {
+                // Direct is skipped only when a relay fallback exists: with no
+                // relay, a one-off early direct failure (WebView not yet up)
+                // must not disable the only route for the rest of the process.
+                if (directOk.get() || relay == null) add(DirectCdpTransport() to socketName)
+                relay?.let { add(RelayCdpTransport(it) to socketName) }
+            }
+            for ((transport, endpoint) in routes) {
+                val attached = runCatching { attachVia(transport, endpoint, tabUrl) }.getOrNull()
+                if (attached != null) {
+                    sessions[tabId] = attached
+                    if (transport is DirectCdpTransport) directOk.set(true)
+                    return attached
+                }
+                if (transport is DirectCdpTransport) directOk.set(false)
+            }
+            return null
+        } finally {
+            attaching.remove(tabId)
+        }
+    }
+
+    private suspend fun attachVia(transport: CdpTransport, endpoint: String, tabUrl: String?): CdpSession? {
+        val targets: List<CdpTargetInfo> = CdpDiscovery.list(transport, endpoint)
+        val page = targets.firstOrNull { it.type == "page" && tabUrl != null && it.url == tabUrl }
+            ?: targets.firstOrNull { it.type == "page" }
+            ?: return null
+        val wsUrl = page.webSocketDebuggerUrl ?: return null
+        val path = CdpDiscovery.webSocketPath(wsUrl)
+        return CdpSession.connect(transport, endpoint, path)
+    }
+
+    private const val ATTACH_WAIT_POLLS = 50
+    private const val ATTACH_POLL_MS = 10L
+
+    /** Drop [tab]'s session (tab closed or WebView destroyed). */
+    fun detach(tabId: String) {
+        sessions.remove(tabId)?.let { runCatching { it.close() } }
+    }
+
+    fun detachAll() {
+        sessions.values.forEach { runCatching { it.close() } }
+        sessions.clear()
+    }
+}

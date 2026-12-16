@@ -20,9 +20,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,7 +35,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.shiina.chat.MarkdownText
+import com.example.shiina.core.assembly.knownToolNames
+import com.example.shiina.core.assembly.knownTools
+import com.example.shiina.core.agent.DO_STEPS_TOOL
 import com.example.shiina.core.learn.knowledge.FrontMatter
+import com.example.shiina.core.learn.knowledge.GuideCatalog
+import com.example.shiina.core.learn.skills.PersonalSkill
+import com.example.shiina.core.learn.skills.PersonalSkills
+import com.example.shiina.core.learn.skills.SkillDrafter
+import com.example.shiina.core.learn.skills.SkillMeta
+import com.example.shiina.core.learn.skills.SkillStatus
+import com.example.shiina.core.tool.Verb
+import com.example.shiina.memory.MemoryRuntime
 import com.example.shiina.settings.SkillEntry
 import com.example.shiina.settings.SkillsRegistry
 import com.example.shiina.ui.components.FooterNote
@@ -44,34 +59,41 @@ import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import java.text.DateFormat
+import java.util.Date
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * P145/P146 skills list, backed only by the real store that exists today.
+ * P145/P146 skills list, backed by the real stores that exist today.
  *
- * Real APIs used: [SkillsRegistry.load], [SkillsRegistry.add] (upsert by name,
- * starts pending-review), [SkillsRegistry.remove], [SkillsRegistry.setEnabled],
- * [SkillsRegistry.approve], [SkillsRegistry.displayName].
+ * Real APIs used: [SkillsRegistry] (name/description/enabled/pendingReview)
+ * plus core [PersonalSkills] via its app implementation
+ * `AndroidPersonalSkills` (filesDir/skills/personal — the same store the
+ * `skill_save`/`skill_import` chat tools write, with full markdown bodies,
+ * attached files, revision archive + restore). Personal skills carry the
+ * full text: view/rendered reading view, full-text edit (validated with
+ * [SkillDrafter.validate] for Mika-format skills; standard imports stored
+ * verbatim + marked edited), enable/pause (suspend/restore with status
+ * restored via `restoredStatus()`), share (.md text for own skills, zip
+ * via [SkillImportFlow.exportZip] for standard imports), restore previous
+ * version (`revisions()`/`restore()`), delete, and upstream update check
+ * for link-imported skills (`SkillImportFlow.checkUpdate`/`applyUpdate`).
  *
- * REPORT — missing registry methods (not ours to add; do not fake them):
- * - No markdown body store or `update(name, markdown)` in SkillsRegistry:
- *   it persists name/description/enabled/pendingReview only. Full-text edit
- *   therefore edits the description via `add()` (upsert, back to pending
- *   review) and the UI says so. Needed: `SkillsRegistry.updateBody(name, markdown)`
- *   plus body persistence, or a real `PersonalSkills` app store.
- * - No version history in SkillsRegistry and no app `PersonalSkills`
- *   implementation of core `revisions()/restore()` (interface defaults are
- *   empty/false). Version/restore UI is omitted.
- * - No per-skill update source stored anywhere: no "check updates" button.
- * - No auto-learned flag, trial/promote API, or import-request API in
- *   SkillsRegistry. Auto-learned rows appear only when the host supplies
- *   core `PersonalSkill`-derived rows via [SkillsRoot]'s `autoLearned`;
- *   promotion only via the `onPromoteTrial` callback when supplied.
- * - `SkillImport.prepare` needs a core `PersonalSkills` store + builtin/tool
- *   name sets; the importer validates with `SkillMeta.of` instead and saves
- *   through `SkillsRegistry.add` (see SkillImportScreen.kt).
+ * Auto-learned skills (P146) are the personal store's trial/active rows:
+ * trial -> regular happens in core when a run using the skill verifies
+ * (`SkillOutcomes.record`), off on repeated failure (core suspension rule).
+ * This screen only reflects that state (Manual "Make regular" is NOT
+ * offered: promotion is earned by a verified use, not a button).
+ * "Write this down" stays host-callback-only: it needs the current
+ * conversation's last user instruction, which only chat can supply
+ * (`onDraftFromChat`); when the host passes none the row says so.
  */
 
 /** One auto-learned (core `PersonalSkill`) row, as supplied by the host. */
@@ -133,11 +155,11 @@ fun shareFile(context: Context, file: File, mime: String): Boolean {
     }.getOrDefault(false)
 }
 
-/** Honest note shown wherever full-text editing would need a body store. */
+/** Note shown for registry-only rows (name/description store, no body). */
 const val NO_BODY_STORE_NOTE =
-    "The skills store keeps each skill's name and description only — it has no place for the full text yet, " +
-        "so editing here updates the description (the skill goes back to pending review). Full-text editing " +
-        "needs a body store in SkillsRegistry."
+    "This row is in the name/description registry only — it has no full text stored here, " +
+        "so editing updates the description (the skill goes back to pending review). " +
+        "Skills saved with their full text appear under Learned automatically below."
 
 /** Markdown for a registry entry: a supplied auto-learned body if present, else a generated header. */
 fun skillMarkdownOf(entry: SkillEntry, autoLearned: List<AutoLearnedSkillUi>): String {
@@ -179,16 +201,25 @@ fun SkillTextField(label: String, value: String, singleLine: Boolean = true, onC
 }
 
 /**
- * Mount contract (agent 1): replace the `Feature.SKILLS` branch in
- * `FeaturePage` with `SkillsRoot(onBack)` (keeping the default `null`
- * callbacks until chat supplies `onDraftFromChat`).
+ * Mount contract: `SkillsRoot(onBack)` from the Skills destination.
  *
- * @param onDraftFromChat when non-null, "Write this down" invokes it with the
- *   current conversation's last user instruction (chat access is agent 1's).
+ * Reads both real stores: the name/description [SkillsRegistry] (device
+ * skills) and the on-device core `PersonalSkills` store (full-text skills
+ * saved by chat tools, import, or Teach — listed under "Saved with full
+ * text" with view/edit/enable/share/restore/delete/update-check). Pending
+ * drafts in the personal store are listed with approve/reject.
+ *
+ * @param onDraftFromChat when non-null, "Write this down" invokes it with
+ *   the current conversation context (chat access is the host's).
  *   When null the button is disabled with an honest reason.
- * @param autoLearned core auto-learned skills supplied by the host; default
- *   empty shows the honest empty section (no app `PersonalSkills` store yet).
- * @param onPromoteTrial trial→regular action, only via this callback.
+ * @param autoLearned legacy host-supplied rows; when empty the section is
+ *   derived from the real personal store instead.
+ * @param onPromoteTrial legacy callback, unused: trial->regular is earned
+ *   by a verified use in core, never a manual button.
+ * @param importRequest P150: a skill shared into the app, opened in the import
+ *   preview on entry. When null, a queued `MemoryRuntime.openRequest` import
+ *   is consumed the same way (and cleared on exit), so the host only has to
+ *   queue the request and push this screen.
  */
 @Composable
 fun SkillsRoot(
@@ -198,11 +229,22 @@ fun SkillsRoot(
     onPromoteTrial: ((String) -> Unit)? = null,
     onOpenImport: (() -> Unit)? = null,
     onOpenTeach: (() -> Unit)? = null,
+    importRequest: SkillImportRequest? = null,
 ) {
     val context = LocalContext.current
     val colors = LocalShiinaColors.current
+    val scope = rememberCoroutineScope()
+    val store = remember(context) { personalSkillsStore(context) }
+    // P150: a queued import request (MemoryRuntime.openRequest) opens the import preview.
+    val memoryRuntime = remember(context) { MemoryRuntime.of(context) }
+    val openRequest by memoryRuntime.openRequest.collectAsState()
+    val pendingImport = importRequest ?: openRequest?.import
     var skills by remember { mutableStateOf(SkillsRegistry.load(context)) }
+    var personal by remember { mutableStateOf<List<PersonalSkill>>(emptyList()) }
+    var drafts by remember { mutableStateOf<Map<String, PersonalSkill>>(emptyMap()) }
     var selected by remember { mutableStateOf<SkillEntry?>(null) }
+    var personalSelected by remember { mutableStateOf<PersonalSkill?>(null) }
+    var personalEditing by remember { mutableStateOf<PersonalSkill?>(null) }
     var editing by remember { mutableStateOf<SkillEntry?>(null) }
     var checked by remember { mutableStateOf<Set<String>>(emptySet()) }
     var adding by remember { mutableStateOf(false) }
@@ -210,14 +252,60 @@ fun SkillsRoot(
     var newDescription by remember { mutableStateOf("") }
     var note by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf<SkillEntry?>(null) }
+    var confirmPersonalDelete by remember { mutableStateOf<PersonalSkill?>(null) }
+    var updateFor by remember { mutableStateOf<PersonalSkill?>(null) }
     var showImport by remember { mutableStateOf(false) }
     var showTeach by remember { mutableStateOf(false) }
 
-    fun refresh() { skills = SkillsRegistry.load(context) }
-    fun bodyOf(entry: SkillEntry): String = skillMarkdownOf(entry, autoLearned)
+    fun refreshPersonal() {
+        personal = runCatching { store.list() }.getOrDefault(emptyList())
+        drafts = runCatching { store.drafts() }.getOrDefault(emptyMap())
+    }
+
+    LaunchedEffect(store) {
+        withContext(Dispatchers.IO) { refreshPersonal() }
+    }
+
+    LaunchedEffect(pendingImport) {
+        if (pendingImport != null) showImport = true
+    }
+
+    // P150: a queued MemoryOpen.draftId opens that pending draft's detail
+    // once the drafts load, then clears just the draftId part of the request
+    // (an import queued alongside it stays queued for the preview above).
+    LaunchedEffect(openRequest, drafts) {
+        val draftId = openRequest?.draftId ?: return@LaunchedEffect
+        drafts[draftId]?.let { draft ->
+            personalSelected = draft
+            memoryRuntime.requestOpen(openRequest?.copy(draftId = null))
+        }
+    }
+
+    fun refresh() { skills = SkillsRegistry.load(context); refreshPersonal() }
+    fun bodyOf(entry: SkillEntry): String =
+        personal.firstOrNull { it.name.equals(entry.name, ignoreCase = true) }?.markdown
+            ?: skillMarkdownOf(entry, autoLearned)
+
+    fun derivedAutoLearned(): List<AutoLearnedSkillUi> =
+        if (autoLearned.isNotEmpty()) autoLearned
+        else personal.map { s ->
+            AutoLearnedSkillUi(
+                name = s.name,
+                description = SkillMeta.of(s.markdown).description,
+                trial = s.status == SkillStatus.trial,
+                markdown = s.markdown,
+            )
+        }
+
+    fun personalByName(name: String): PersonalSkill? =
+        personal.firstOrNull { it.name.equals(name, ignoreCase = true) }
 
     if (showImport) {
-        SkillImportRoot(onBack = { showImport = false; refresh() }, onSaved = { showImport = false; refresh() })
+        SkillImportRoot(
+            onBack = { showImport = false; memoryRuntime.requestOpen(null); refresh() },
+            onSaved = { showImport = false; memoryRuntime.requestOpen(null); refresh() },
+            request = pendingImport,
+        )
         return
     }
     if (showTeach) {
@@ -236,7 +324,13 @@ fun SkillsRoot(
                 Column(Modifier.fillMaxWidth()) {
                     Row(
                         Modifier.fillMaxWidth()
-                            .clickable { selected = s }
+                            // P145: a registry row with a full-text counterpart opens its
+                            // detail (view/edit/share/restore/check-updates/delete);
+                            // registry-only rows keep the description-only dialog.
+                            .clickable {
+                                personalByName(s.name)?.let { personalSelected = it }
+                                    ?: run { selected = s }
+                            }
                             .padding(horizontal = 16.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -309,15 +403,124 @@ fun SkillsRoot(
         }
 
         Spacer(Modifier.height(12.dp))
+        GroupLabel("Saved with full text · ${personal.size}")
+        GroupCard {
+            if (personal.isEmpty()) {
+                ListRow(
+                    "Nothing saved with full text yet",
+                    subtitle = "Skills saved by chat, imported, or taught appear here with their full text",
+                    chevron = false, first = true,
+                )
+            }
+            personal.forEachIndexed { idx, s ->
+                val meta = SkillMeta.of(s.markdown)
+                val suspended = s.status == SkillStatus.suspended
+                val trial = s.status == SkillStatus.trial
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable { personalSelected = s }
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                meta.display ?: SkillsRegistry.displayName(s.name),
+                                style = ShiinaType.Body, color = colors.ink,
+                            )
+                            Text(
+                                meta.description.ifBlank {
+                                    when {
+                                        suspended -> "Paused — recent tries did not work"
+                                        trial -> "Trial — not verified yet"
+                                        s.standardImport -> "Imported, kept as published"
+                                        s.createdByUser -> "Written down at your request"
+                                        s.learnedFrom != null -> "Learned from a completed task"
+                                        else -> "Enabled skill"
+                                    }
+                                },
+                                style = ShiinaType.Caption, color = colors.ink3,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                            val detail = detailLine(s)
+                            if (detail.isNotBlank()) {
+                                Text(detail, style = ShiinaType.Caption, color = colors.ink3,
+                                    modifier = Modifier.padding(top = 2.dp))
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        ShiinaSwitch(
+                            checked = !suspended,
+                            onCheckedChange = { on ->
+                                scope.launch(Dispatchers.IO) {
+                                    runCatching {
+                                        if (on) store.update(s.name) {
+                                            it.copy(status = it.restoredStatus(), outcomes = emptyList())
+                                        } else store.update(s.name) {
+                                            it.copy(status = SkillStatus.suspended)
+                                        }
+                                    }
+                                    withContext(Dispatchers.Main) { refreshPersonal() }
+                                }
+                            },
+                        )
+                    }
+                    if (idx > 0) {
+                        Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(colors.hair))
+                    }
+                }
+            }
+        }
+
+        if (drafts.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            GroupLabel("Waiting for your approval · ${drafts.size}")
+            GroupCard {
+                drafts.entries.forEachIndexed { idx, (id, d) ->
+                    val meta = SkillMeta.of(d.markdown)
+                    Column(Modifier.fillMaxWidth()) {
+                        ListRow(
+                            title = meta.display ?: SkillsRegistry.displayName(d.name),
+                            subtitle = meta.description.ifBlank { "Draft skill" } +
+                                (if (d.replacesDraftOf != null) " · updates an existing skill" else ""),
+                            chevron = false, first = idx == 0,
+                        ) { personalSelected = d }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                            Text(
+                                "Approve", style = ShiinaType.Caption, color = colors.accent,
+                                modifier = Modifier.clickable {
+                                    scope.launch(Dispatchers.IO) {
+                                        runCatching { store.approve(id) }
+                                        withContext(Dispatchers.Main) { refreshPersonal(); refresh() }
+                                    }
+                                }.padding(horizontal = 8.dp, vertical = 8.dp),
+                            )
+                            Text(
+                                "Reject", style = ShiinaType.Caption, color = colors.bad,
+                                modifier = Modifier.clickable {
+                                    scope.launch(Dispatchers.IO) {
+                                        runCatching { store.reject(id) }
+                                        withContext(Dispatchers.Main) { refreshPersonal() }
+                                    }
+                                }.padding(horizontal = 8.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
         GroupLabel("Learned automatically")
         AutoLearnedSection(
-            items = autoLearned,
+            items = derivedAutoLearned(),
             onDraftFromChat = onDraftFromChat,
-            onPromoteTrial = onPromoteTrial,
+            onPromoteTrial = null,
             onOpen = { name ->
-                autoLearned.firstOrNull { it.name == name }?.let {
-                    selected = SkillEntry(it.name, it.description, enabled = true, pendingReview = it.trial)
-                }
+                personalByName(name)?.let { personalSelected = it }
+                    ?: derivedAutoLearned().firstOrNull { it.name == name }?.let {
+                        selected = SkillEntry(it.name, it.description, enabled = true, pendingReview = it.trial)
+                    }
             },
         )
 
@@ -349,8 +552,111 @@ fun SkillsRoot(
             )
         }
         FooterNote(
-            "Skills are stored on this device. There is no per-skill update check: the store records no " +
-                "update source for any skill, so nothing is checked."
+            "Skills are stored on this device. Link-imported skills can check for updates from their " +
+                "source; skills written here have no upstream to check."
+        )
+    }
+
+    personalSelected?.let { s ->
+        val live = personalByName(s.name) ?: s
+        PersonalSkillDetailDialog(
+            skill = live,
+            revisions = sortedSkillRevisions(
+                runCatching { store.revisions(live.name) }.getOrDefault(emptyList()),
+            ),
+            onDismiss = { personalSelected = null },
+            onEdit = { personalEditing = live },
+            onShare = {
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) { sharePersonalSkill(context, store, live) }
+                    note = if (ok) null else
+                        "Sharing needs the app's file share provider, which is not available right now."
+                }
+            },
+            onRestoreRevision = { revision ->
+                scope.launch(Dispatchers.IO) {
+                    val done = runCatching { store.restore(revision.id) }.getOrDefault(false)
+                    withContext(Dispatchers.Main) {
+                        note = if (done) {
+                            null
+                        } else {
+                            "That earlier version could not be restored."
+                        }
+                        refreshPersonal()
+                        personalByName(live.name)?.let { personalSelected = it }
+                    }
+                }
+            },
+            onCheckUpdate = if (canCheckUpdate(live)) ({ updateFor = live }) else null,
+            onDelete = { confirmPersonalDelete = live },
+        )
+    }
+
+    personalEditing?.let { s ->
+        val live = personalByName(s.name) ?: s
+        PersonalSkillEditDialog(
+            skill = live,
+            onDismiss = { personalEditing = null },
+            onSave = { text ->
+                scope.launch(Dispatchers.IO) {
+                    val problem = editPersonalSkill(store, live, text)
+                    withContext(Dispatchers.Main) {
+                        if (problem != null) {
+                            note = problem
+                        } else {
+                            personalEditing = null
+                            refreshPersonal()
+                            personalByName(live.name)?.let { personalSelected = it }
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    updateFor?.let { s ->
+        SkillUpdateDialog(
+            skill = s,
+            onDismiss = { updateFor = null },
+            onApply = { u ->
+                scope.launch(Dispatchers.IO) {
+                    val failed = runCatching {
+                        val f = skillImportFlow(context, store)
+                        val current = store.get(s.name) ?: error("skill no longer exists")
+                        f.applyUpdate(current, u)
+                    }.exceptionOrNull()
+                    withContext(Dispatchers.Main) {
+                        updateFor = null
+                        refreshPersonal()
+                        note = if (failed == null) {
+                            "Skill updated from its source. The previous version can be restored from its detail."
+                        } else {
+                            "The update could not be saved (${failed.message ?: "unknown error"}). Your current version is unchanged."
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    confirmPersonalDelete?.let { s ->
+        AlertDialog(
+            onDismissRequest = { confirmPersonalDelete = null },
+            title = { Text("Delete skill?") },
+            text = { Text("\"${SkillsRegistry.displayName(s.name)}\" will be removed from this device. An archived copy stays available for restore.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch(Dispatchers.IO) {
+                        runCatching { store.remove(s.name) }
+                        withContext(Dispatchers.Main) {
+                            confirmPersonalDelete = null
+                            if (personalSelected?.name == s.name) personalSelected = null
+                            refreshPersonal()
+                        }
+                    }
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmPersonalDelete = null }) { Text("Cancel") } },
         )
     }
 
@@ -434,6 +740,15 @@ fun SkillDetailDialog(
                 Text(
                     NO_BODY_STORE_NOTE, style = ShiinaType.Hint, color = colors.ink3,
                     modifier = Modifier.padding(top = 8.dp),
+                )
+                // Registry-only rows live in SkillsRegistry (name/description/
+                // enabled only): there is no version archive to restore from
+                // and no upstream link to check. Full-text skills below offer both.
+                Text(
+                    "Earlier versions: none archived for registry-only skills. " +
+                        "Updates: no upstream link stored here to check against.",
+                    style = ShiinaType.Hint, color = colors.ink3,
+                    modifier = Modifier.padding(top = 4.dp),
                 )
                 if (!skillProviderAvailable(context)) {
                     Text(
@@ -576,4 +891,304 @@ fun AutoLearnedSection(
             )
         }
     }
+}
+
+// ------------------------------------------------------------------ personal skills (P145 full text)
+
+private fun detailLine(s: PersonalSkill): String = buildList {
+    s.origin?.label()?.takeIf { it.isNotBlank() }?.let { add("From $it") }
+    if (s.origin?.edited == true) add("Edited on this device")
+    if (s.outcomes.isNotEmpty()) add("Recent tries: ${s.outcomes.joinToString(" · ")}")
+    val files = runCatching { s.name }.getOrNull()
+    @Suppress("UNUSED_EXPRESSION") files
+}.joinToString(" · ")
+
+/** P145 update check is only possible for link-imported skills (real http(s) origin). */
+fun skillCanCheckUpdate(s: PersonalSkill): Boolean {
+    val origin = s.origin ?: return false
+    return origin.url?.let { it.startsWith("https://") || it.startsWith("http://") } == true
+}
+
+private fun canCheckUpdate(s: PersonalSkill): Boolean = skillCanCheckUpdate(s)
+
+/** P145 restore list: newest archived version first, whatever order the store returned. */
+fun sortedSkillRevisions(revisions: List<com.example.shiina.core.learn.skills.SkillRevision>): List<com.example.shiina.core.learn.skills.SkillRevision> =
+    revisions.sortedByDescending { it.atMs }
+
+/** One restore row's label: what archived it and when (locale date, empty when unknown). */
+fun skillRevisionLabel(revision: com.example.shiina.core.learn.skills.SkillRevision): String {
+    val what = revision.operation.ifBlank { "Earlier version" }
+    if (revision.atMs <= 0L) return what
+    val whenText = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(revision.atMs))
+    return "$what · $whenText"
+}
+
+/** Full-text edit (P145): standard imports stored verbatim + marked edited; Mika-format validated first. */
+private fun editPersonalSkill(store: PersonalSkills, current: PersonalSkill, text: String): String? {
+    if (current.standardImport) {
+        val updated = store.update(current.name) {
+            it.copy(markdown = text, origin = it.origin?.copy(edited = true))
+        }
+        return if (updated == null) "This skill changed since it was opened; reopen it and try again." else null
+    }
+    val toolNames = knownToolNames()
+    val scriptTool = knownTools().nameOf(Verb.RunBundledScript)
+    // Same runnable-script set the import flow validates with (bundled catalog);
+    // emptySet() here rejected valid edits of skills using a bundled script.
+    val runnable = runCatching { GuideCatalog.loadBundled().runnableScripts() }.getOrDefault(emptySet())
+    val problem = SkillDrafter.validate(text, toolNames, scriptTool, runnable, userAsked = true)
+    if (problem != null) return editProblemText(problem)
+    val updated = store.update(current.name) {
+        it.copy(markdown = PersonalSkills.withName(text, current.name))
+    }
+    return if (updated == null) "This skill changed since it was opened; reopen it and try again." else null
+}
+
+private fun editProblemText(code: String): String = when (code) {
+    "invalid_name" -> "The skill name in the header is missing or not allowed (lowercase letters, numbers and hyphens)."
+    "missing_description" -> "Give the skill a description."
+    "missing_section" -> "The skill needs the sections: ${SkillDrafter.SECTIONS.joinToString(", ") { "## $it" }}."
+    "too_long" -> "The skill is too long."
+    "unknown_tool" -> "The skill mentions a tool Shiina does not have."
+    "unrunnable_script" -> "The skill mentions a script that is not marked runnable."
+    else -> "That text is not a valid skill ($code)."
+}
+
+/** Share (P145): standard imports as a directory zip; own skills as shareable markdown text/file. */
+private fun sharePersonalSkill(context: Context, store: PersonalSkills, s: PersonalSkill): Boolean {
+    if (s.standardImport) {
+        val flow = runCatching { skillImportFlow(context, store) }.getOrNull() ?: return false
+        val bytes = runCatching { flow.exportZip(s) }.getOrNull() ?: return false
+        val dir = File(context.cacheDir, "skill-share").apply { deleteRecursively(); mkdirs() }
+        val file = File(dir, "${s.name}.zip").apply { writeBytes(bytes) }
+        return shareFile(context, file, "application/zip")
+    }
+    val text = com.example.shiina.core.learn.skills.SkillImport.shareable(s.markdown)
+    val file = writeSkillShareFile(context, s.name, s.markdown)
+    if (file != null && shareFile(context, file, "text/markdown")) return true
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, SkillsRegistry.displayName(s.name))
+        putExtra(Intent.EXTRA_TEXT, text)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    return runCatching {
+        context.startActivity(Intent.createChooser(intent, "Share skill").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    }.getOrDefault(false)
+}
+
+@Composable
+private fun PersonalSkillDetailDialog(
+    skill: PersonalSkill,
+    revisions: List<com.example.shiina.core.learn.skills.SkillRevision>,
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onShare: () -> Unit,
+    onRestoreRevision: (com.example.shiina.core.learn.skills.SkillRevision) -> Unit,
+    onCheckUpdate: (() -> Unit)?,
+    onDelete: () -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = LocalShiinaColors.current
+    val meta = SkillMeta.of(skill.markdown)
+    val body = meta.body.takeIf { it.isNotBlank() && (meta.name != null || meta.hadHeader) } ?: skill.markdown
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(meta.display ?: SkillsRegistry.displayName(skill.name)) },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    buildString {
+                        append(
+                            when (skill.status) {
+                                SkillStatus.trial -> "Trial — becomes regular after a verified use"
+                                SkillStatus.suspended -> "Paused — recent tries did not work"
+                                SkillStatus.pending -> "Waiting for approval"
+                                SkillStatus.active -> "Enabled skill"
+                            }
+                        )
+                        skill.origin?.label()?.let { append(" · From $it") }
+                        if (skill.origin?.edited == true) append(" · Edited here")
+                        if (skill.createdByUser) append(" · Written down at your request")
+                        if (skill.imported) append(" · Imported")
+                    },
+                    style = ShiinaType.Caption, color = colors.ink3,
+                )
+                if (skill.outcomes.isNotEmpty()) {
+                    Text(
+                        "Recent tries: ${skill.outcomes.joinToString(" · ")}",
+                        style = ShiinaType.Caption, color = colors.ink3,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                val files = remember(skill.name) {
+                    runCatching { personalSkillsStore(context).files(skill.name) }.getOrDefault(emptyList())
+                }
+                if (files.isNotEmpty()) {
+                    Text(
+                        "Files: ${files.take(20).joinToString()}" + if (files.size > 20) " …" else "",
+                        style = ShiinaType.Hint, color = colors.ink3,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                SkillReadingView(body, Modifier.fillMaxWidth().heightIn(max = 320.dp))
+                if (revisions.isNotEmpty()) {
+                    Text(
+                        "Earlier versions (${revisions.size} archived) — tap one to restore it; " +
+                            "the current version is archived first, so this can be undone the same way:",
+                        style = ShiinaType.Hint, color = colors.ink3,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    revisions.forEach { revision ->
+                        Text(
+                            "Restore: ${skillRevisionLabel(revision)}",
+                            style = ShiinaType.Caption, color = colors.accent,
+                            modifier = Modifier.clickable { onRestoreRevision(revision) }
+                                .padding(top = 6.dp, bottom = 2.dp),
+                        )
+                    }
+                }
+                if (onCheckUpdate == null) {
+                    Text(
+                        "Updates: no upstream link is stored for this skill, so there is nothing to check against.",
+                        style = ShiinaType.Hint, color = colors.ink3,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                if (!skillProviderAvailable(context)) {
+                    Text(
+                        "File sharing is unavailable: no usable FileProvider is declared for this build. Sharing as text still works.",
+                        style = ShiinaType.Hint, color = colors.warn,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row {
+                TextButton(onClick = onEdit) { Text("Edit") }
+                TextButton(onClick = onShare) { Text("Share") }
+                if (onCheckUpdate != null) {
+                    TextButton(onClick = onCheckUpdate) { Text("Check updates") }
+                }
+                TextButton(onClick = onDelete) { Text("Delete") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+@Composable
+private fun PersonalSkillEditDialog(
+    skill: PersonalSkill,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var text by remember(skill.name, skill.markdown) { mutableStateOf(skill.markdown) }
+    var problem by remember(skill.name) { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit ${SkillsRegistry.displayName(skill.name)}") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                if (skill.standardImport) {
+                    Text(
+                        "Imported skill: edits are stored as written and marked as edited here (an upstream update will replace them).",
+                        style = ShiinaType.Hint, color = LocalShiinaColors.current.ink3,
+                    )
+                }
+                SkillTextField("Full text", text, singleLine = false) {
+                    text = it; problem = null
+                }
+                problem?.let {
+                    Text(it, style = ShiinaType.Hint, color = LocalShiinaColors.current.bad,
+                        modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(text) },
+                enabled = text.isNotBlank(),
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun SkillUpdateDialog(
+    skill: PersonalSkill,
+    onDismiss: () -> Unit,
+    onApply: (SkillImportFlow.Update) -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = LocalShiinaColors.current
+    val scope = rememberCoroutineScope()
+    var state by remember(skill.name) { mutableStateOf<Any?>(null) }
+    LaunchedEffect(skill.name) {
+        state = try {
+            withContext(Dispatchers.IO) {
+                val store = personalSkillsStore(context)
+                val current = store.get(skill.name) ?: return@withContext false
+                skillImportFlow(context, store).checkUpdate(current) ?: false
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalArgumentException) {
+            "This skill has no link to check."
+        } catch (e: IOException) {
+            "Update check failed: ${e.message ?: "the source could not be reached"}"
+        }
+    }
+    val update = state as? SkillImportFlow.Update
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Check for updates") },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                when (val st = state) {
+                    null -> Text("Checking…", style = ShiinaType.Body, color = colors.ink)
+                    false -> Text("No update: the source copy matches this skill.", style = ShiinaType.Body, color = colors.ink)
+                    is String -> Text(st, style = ShiinaType.Body, color = colors.bad)
+                    is SkillImportFlow.Update -> {
+                        Text("An update is available at the source:", style = ShiinaType.Body, color = colors.ink)
+                        st.changed.take(200).forEach { line ->
+                            Text(
+                                line, style = ShiinaType.Caption,
+                                color = if (line.startsWith("+")) colors.ok else colors.bad,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                        if (st.files.isNotEmpty()) {
+                            Text(
+                                "Files: ${st.files.take(30).joinToString()}",
+                                style = ShiinaType.Caption, color = colors.ink2,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
+                        if (skill.origin?.edited == true) {
+                            Text(
+                                "You edited this skill here; updating replaces your edits. The previous version stays restorable.",
+                                style = ShiinaType.Caption, color = colors.warn,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (update != null) {
+                TextButton(onClick = { onApply(update) }) { Text("Update skill") }
+            } else {
+                TextButton(onClick = onDismiss) { Text("OK") }
+            }
+        },
+        dismissButton = {
+            if (update != null) TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }

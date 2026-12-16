@@ -73,6 +73,8 @@ object VoicePrefs {
      *  only in memory; on disk it exists solely as `apiKeySealed`. */
     data class VendorSttConfig(
         val id: String = UUID.randomUUID().toString(),
+        /** "" = detect from endpoint/model/name (VendorAsrRouting.kindOf); a stored value wins. */
+        val kind: String = "",
         val name: String = "",
         val endpoint: String = "",
         val model: String = "",
@@ -90,6 +92,7 @@ object VoicePrefs {
                     add(
                         VendorSttConfig(
                             id = o.optString("id"),
+                            kind = o.optString("kind"),
                             name = o.optString("name"),
                             endpoint = o.optString("endpoint"),
                             model = o.optString("model"),
@@ -122,6 +125,7 @@ object VoicePrefs {
             arr.put(
                 JSONObject()
                     .put("id", c.id)
+                    .put("kind", c.kind)
                     .put("name", c.name)
                     .put("endpoint", c.endpoint)
                     .put("model", c.model)

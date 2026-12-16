@@ -4,11 +4,13 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,13 +28,24 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner as LifecycleComposeOwner
+import com.example.shiina.capsule.region.RegionCaptureOverlay
+import com.example.shiina.capsule.region.RegionDelivery
+import com.example.shiina.capsule.region.RegionEdit
+import com.example.shiina.capsule.region.RegionSession
+import com.example.shiina.capsule.region.regionDelivery
 import com.example.shiina.settings.DeviceAccess
 import com.example.shiina.ui.theme.ShiinaTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 /**
  * P171 floating capsule overlay service (host registers it later).
@@ -61,6 +74,54 @@ import kotlinx.coroutines.launch
  * therefore stays null in the overlay; a host that wants capsule voice
  * must host the card in-activity instead (see host report).
  *
+ * Capsule follow-ups (P177–P180):
+ * - P180 pinch/size resize IMPLEMENTED here: [cardScale] is service-owned
+ *   state, persisted via CapsuleShortcutsPrefs, and applied by
+ *   [cycleResize] to the Card branch. The card's pinch gesture and
+ *   Smaller/Larger/Reset-size controls call back into [updateCardScale];
+ *   they render only when this host supplies those callbacks, so no
+ *   other host can fake a resize the window would ignore.
+ * - P177 RegionCaptureOverlay IMPLEMENTED (capsule-local wiring up to
+ *   the capture seam): Mika's `capsule/region/` module is ported to
+ *   `capsule/region/` (RegionCaptureOverlay, RegionEdit, RegionGeometry,
+ *   RegionBitmap, RegionRedaction, RegionSession, PressOrHold) and its
+ *   delivery logic to `capsule/RegionCapture.kt` (shot mapping,
+ *   mostly-black secure check, stage-to-file). This service collects
+ *   [CapsuleStateHolder.captureRequests], hides its window (INVISIBLE, after a short settle delay),
+ *   invokes the host capture callback, restores, then shows the frozen
+ *   frame full-screen; confirm renders crop+marks to the pending-image
+ *   slot, cancel/rotate restores the previous slot — nothing auto-sends.
+ *   Host seam WIRED (verified 2026-12-16): ShiinaApp registers
+ *   `onCaptureScreen` in its `CapsuleActions(...)` (ShiinaApp.kt:431-441),
+ *   mapping `ScreenAccessibility.instance.value?.takeMainScreenshot()` (API 30+;
+ *   NO MediaProjection consent flow exists or is needed — Mika's path is
+ *   the same a11y screenshot; null only when the a11y service is down, which
+ *   maps to `CapsuleCaptureShot.Failed(-1)`). When no host registers the
+ *   callback it stays null, requests note "not wired yet", and no bitmap is
+ *   ever faked.
+ *   Also not ported: Mika's a11y-tree/OCR span text (`RegionText.apply`
+ *   exists in capsule/region/RegionRedaction.kt but Shiina has no OCR
+ *   reader to feed it; a host supplying spans can compute lines there).
+ * - P178 "Ask about this screen" IMPLEMENTED end to end: the full-screen
+ *   kind stages the shot straight to the pending slot (no editor) via the
+ *   callback above, and sending is WIRED (verified 2026-12-16): ShiinaApp
+ *   registers `CapsuleActions.onSendImage` (ShiinaApp.kt:443-452), which
+ *   drives the chat-side `ChatState.attachImageFile(path)` (chat/ChatModels.kt,
+ *   attaches a staged capture JPEG through the AttachmentPicker path under
+ *   the 9-file/200 MiB caps), fills the capsule text as the draft, sends
+ *   and pops to chat; a refused attach keeps the image held with an honest
+ *   note ("Could not attach the captured image — nothing sent."). With no
+ *   host registered the send tap still notes "not wired yet" and holds the
+ *   image — never a fake send.
+ * - P179 Quick Settings tile IMPLEMENTED: `CapsuleTileService`
+ *   (`capsule/CapsuleTileService.kt`) flips the same persisted switch
+ *   Floating capsule settings uses (CapsuleShortcutsPrefs) and drives
+ *   CapsuleStateHolder.fireSetEnabled / this service directly on the
+ *   cold-process path; the manifest declares it with
+ *   BIND_QUICK_SETTINGS_TILE + the QS_TILE intent-filter (label from
+ *   `capsule_tile_label`). Device feel (tile listing/opt-in) unverified
+ *   pending the build/device pass.
+ *
  * Overlay hosts class: a minimal LifecycleRegistry + SavedStateRegistry
  * owner so ComposeView works outside an Activity, installed via
  * ViewTree*Owner before setContent and driven to RESUMED while attached.
@@ -72,6 +133,24 @@ class CapsuleService : Service() {
     private var composeView: ComposeView? = null
     private var params: WindowManager.LayoutParams? = null
     private var owner: CapsuleOverlayOwner? = null
+
+    /**
+     * Expanded-card window scale (P180), service-owned so pinch/buttons in
+     * the card resize the real window via [updateCardScale]. Loaded from
+     * CapsuleShortcutsPrefs on attach; clamped there and here.
+     */
+    private var cardScale by mutableStateOf(CapsuleShortcutsPrefs.DEFAULT_CARD_SCALE)
+
+    // P177/P178 region capture (see class KDoc): the frozen frame bitmap
+    // the overlay renders, session bookkeeping so detach/hide ends an
+    // in-flight capture, and the continuation the overlay completes.
+    private val regionSession = RegionSession()
+    private var capturing = false
+    private var regionBitmap by mutableStateOf<Bitmap?>(null)
+    private var regionInsetTopPx = 0
+    private var regionInsetBottomPx = 0
+    private var regionResumeCard = false
+    private var regionFinish: ((RegionEdit?) -> Unit)? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -123,6 +202,7 @@ class CapsuleService : Service() {
 
         val overlayOwner = CapsuleOverlayOwner().also { it.onStart() }
         owner = overlayOwner
+        cardScale = CapsuleShortcutsPrefs.getCardScale(this)
 
         val view = ComposeView(this).apply {
             // DisposeCompositionOnDetachedFromWindow: leaving the window tears
@@ -149,11 +229,38 @@ class CapsuleService : Service() {
                 var collapsed by remember { mutableStateOf(false) }
 
                 ShiinaTheme {
-                    if (cardOpen) {
+                    val frozen = regionBitmap
+                    if (frozen != null) {
+                        // P177: full-screen frozen frame. Confirm/cancel only
+                        // resume runCapture (which stages or restores); the
+                        // overlay itself never sends or writes files.
+                        RegionCaptureOverlay(
+                            bitmap = frozen,
+                            insetTopPx = regionInsetTopPx,
+                            insetBottomPx = regionInsetBottomPx,
+                            onCancel = {
+                                regionResumeCard = cardOpen
+                                completeRegionCapture(null)
+                            },
+                            onConfirm = { edit ->
+                                regionResumeCard = cardOpen
+                                completeRegionCapture(edit)
+                            },
+                            onRotated = {
+                                regionResumeCard = cardOpen
+                                CapsuleStateHolder.publishNote("The screen rotated, so this region capture was cancelled.")
+                                completeRegionCapture(null)
+                            },
+                            onIme = { show -> setRegionIme(show) },
+                        )
+                    } else if (cardOpen) {
                         // Text-only in the overlay: service owns no voice
                         // controller / RECORD_AUDIO surface (see class doc).
                         CapsuleChatCard(
                             voice = null,
+                            cardScale = cardScale,
+                            onCardScaleChange = { newScale -> updateCardScale(newScale) },
+                            onCardPinchZoom = { zoom -> updateCardScale(cardScale * zoom) },
                             onClose = {
                                 cardOpen = false
                                 collapsed = false
@@ -255,6 +362,11 @@ class CapsuleService : Service() {
                 }
             }
         }
+        // P177/P178: card capture requests run here (window hide/restore
+        // and the full-screen overlay are this service's to own).
+        scope.launch {
+            CapsuleStateHolder.captureRequests.collect { kind -> startCapture(kind) }
+        }
         composeView = view
 
         val layoutParams = WindowManager.LayoutParams(
@@ -280,12 +392,130 @@ class CapsuleService : Service() {
     }
 
     private fun detachOverlay() {
+        // An in-flight capture ends with the window (Mika: capsule hide
+        // cancels the session, its finally restores and recycles).
+        regionSession.end()
         val view = composeView ?: return
         runCatching { windowManager?.removeViewImmediate(view) }
         composeView = null
         params = null
         owner?.onDestroy()
         owner = null
+    }
+
+    // --- P177/P178 capture run (hide window -> host screenshot -> restore) ---
+
+    private fun startCapture(kind: CapsuleCaptureKind) {
+        if (capturing) return
+        scope.launch { runCapture(kind) }
+    }
+
+    /**
+     * One capture attempt, Mika `runRegionCapture` shape adapted to the
+     * window this service owns: hide window, host screenshot via
+     * [CapsuleStateHolder.captureScreen] (null callback = honest note,
+     * never a fake bitmap), restore visibility, then either stage the
+     * whole frame (P178) or show the frozen-frame overlay and await its
+     * verdict (P177). Confirm stages to the pending slot; cancel/rotate
+     * leaves the previous slot untouched. Nothing here sends.
+     */
+    private suspend fun runCapture(kind: CapsuleCaptureKind) {
+        if (capturing) return
+        capturing = true
+        val job = currentCoroutineContext().job
+        regionSession.begin(job)
+        val view = composeView
+        var shotBitmap: Bitmap? = null
+        try {
+            view?.visibility = View.INVISIBLE // concealed, as Mika's OverlayConceal does
+            delay(50) // let the window manager drop the concealed window before the shot
+            val shot = CapsuleStateHolder.captureScreen()
+            when (shot) {
+                null -> CapsuleStateHolder.publishNote("Screen capture is not wired yet — nothing captured.")
+                is CapsuleCaptureShot.Secure ->
+                    CapsuleStateHolder.publishNote("This screen cannot be captured — nothing attached.")
+                is CapsuleCaptureShot.Failed ->
+                    CapsuleStateHolder.publishNote("Screen capture failed (code ${shot.code}) — nothing attached.")
+                is CapsuleCaptureShot.Ok -> {
+                    val bmp = shot.bitmap
+                    shotBitmap = bmp
+                    val black = withContext(Dispatchers.Default) { isMostlyBlack(bmp) }
+                    if (black) {
+                        CapsuleStateHolder.publishNote("This screen cannot be captured — nothing attached.")
+                    } else if (kind == CapsuleCaptureKind.FullScreen) {
+                        view?.visibility = View.VISIBLE
+                        val staged = stageFullScreen(applicationContext, bmp)
+                        if (staged != null) {
+                            CapsuleStateHolder.publishPendingImage(staged)
+                            CapsuleStateHolder.publishNote("Screen attached — it sends only when you tap Send.")
+                        } else {
+                            CapsuleStateHolder.publishNote("The capture could not be saved — nothing new attached.")
+                        }
+                    } else {
+                        // Ownership of bmp passes to the overlay state; the
+                        // finally below recycles whatever regionBitmap holds.
+                        shotBitmap = null
+                        regionBitmap = bmp
+                        regionInsetTopPx = shot.insetTopPx
+                        regionInsetBottomPx = shot.insetBottomPx
+                        cycleResize(SurfaceBranch.FullScreen)
+                        view?.visibility = View.VISIBLE
+                        val edit = editRegion()
+                        regionBitmap = null
+                        if (edit != null && regionDelivery(edit) == RegionDelivery.Pending) {
+                            val staged = stageRegionEdit(applicationContext, bmp, edit)
+                            if (staged != null) {
+                                CapsuleStateHolder.publishPendingImage(staged)
+                                CapsuleStateHolder.publishNote("Region attached — it sends only when you tap Send.")
+                            } else {
+                                CapsuleStateHolder.publishNote("The region could not be saved — nothing new attached.")
+                            }
+                        }
+                        if (!bmp.isRecycled) bmp.recycle()
+                    }
+                }
+            }
+        } finally {
+            regionSession.finished(job)
+            regionFinish = null
+            shotBitmap?.let { if (!it.isRecycled) it.recycle() }
+            regionBitmap?.let { if (!it.isRecycled) it.recycle() }
+            regionBitmap = null
+            view?.visibility = View.VISIBLE
+            capturing = false
+            cycleResize(if (regionResumeCard) SurfaceBranch.Card else SurfaceBranch.Compact)
+        }
+    }
+
+    /** Await the overlay verdict; cancel/rotate complete it with null. */
+    private suspend fun editRegion(): RegionEdit? = suspendCancellableCoroutine { cont ->
+        regionFinish = { edit -> if (cont.isActive) cont.resume(edit) }
+        regionSession.attach { completeRegionCapture(null) }
+        cont.invokeOnCancellation { regionFinish = null }
+    }
+
+    private fun completeRegionCapture(edit: RegionEdit?) {
+        val finish = regionFinish
+        regionFinish = null
+        finish?.invoke(edit)
+    }
+
+    /** Text entry in the region editor needs a focusable window + IME resize. */
+    private fun setRegionIme(show: Boolean) {
+        val wm = windowManager ?: return
+        val p = params ?: return
+        val view = composeView ?: return
+        p.flags = if (show) {
+            p.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        } else {
+            p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        }
+        p.softInputMode = if (show) {
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        } else {
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        }
+        runCatching { wm.updateViewLayout(view, p) }
     }
 
     /** Move the overlay window (dragging); clamped to the screen in [moveWindow]. */
@@ -307,6 +537,22 @@ class CapsuleService : Service() {
      * Capsule-local branches pass their Compose state as parameters so
      * this stays out of the composition.
      */
+    /**
+     * P180 resize entry point: clamp + persist the service-owned scale and
+     * re-apply the Card window size. Called only from the expanded card's
+     * own controls (pinch/buttons), which exist only when this host
+     * supplies them — a Compose-local scale in the card could not resize
+     * the window and is never presented as if it did.
+     */
+    private fun updateCardScale(newScale: Float) {
+        cardScale = newScale.coerceIn(
+            CapsuleShortcutsPrefs.MIN_CARD_SCALE,
+            CapsuleShortcutsPrefs.MAX_CARD_SCALE,
+        )
+        CapsuleShortcutsPrefs.setCardScale(this, cardScale)
+        cycleResize(SurfaceBranch.Card)
+    }
+
     private fun cycleResize(it: SurfaceBranch) {
         val wm = windowManager ?: return
         val p = params ?: return
@@ -315,17 +561,32 @@ class CapsuleService : Service() {
         fun dp(v: Int): Int = (v * metrics.density).toInt()
         when (it) {
             SurfaceBranch.Card -> {
-                p.width = (metrics.widthPixels * 0.92f).toInt().coerceAtLeast(dp(220))
+                // P180: base fraction scaled by the persisted cardScale,
+                // always clamped back inside the screen.
+                p.width = (metrics.widthPixels * 0.92f * cardScale).toInt()
+                    .coerceAtLeast(dp(220)).coerceAtMost(metrics.widthPixels)
                 // Card content (thread + optional NeedsYou block + input +
                 // actions) needs real height; fraction of screen, not a
                 // fixed clip-prone dp value.
-                p.height = (metrics.heightPixels * 0.62f).toInt().coerceAtLeast(dp(280))
+                p.height = (metrics.heightPixels * 0.62f * cardScale).toInt()
+                    .coerceAtLeast(dp(280)).coerceAtMost(metrics.heightPixels)
                 p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             }
             SurfaceBranch.Arc -> {
                 p.width = (metrics.widthPixels * 0.9f).toInt().coerceAtLeast(dp(220))
                 p.height = dp(220)
+                p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL.inv()
+                p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            }
+            SurfaceBranch.FullScreen -> {
+                // P177 frozen frame: whole display at 0,0, touch-modal so
+                // gestures never reach the app underneath. Focus/IME are
+                // toggled per text entry by setRegionIme.
+                p.width = metrics.widthPixels
+                p.height = metrics.heightPixels
+                p.x = 0
+                p.y = 0
                 p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL.inv()
                 p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             }
@@ -346,7 +607,7 @@ class CapsuleService : Service() {
     private fun dpFallback(): Int = (110 * resources.displayMetrics.density).toInt()
 
     /** Surface branch for [cycleResize]; named so call sites read as intent. */
-    private enum class SurfaceBranch { Card, Arc, Compact }
+    private enum class SurfaceBranch { Card, Arc, Compact, FullScreen }
 
     internal class CapsuleOverlayOwner : androidx.savedstate.SavedStateRegistryOwner,
         androidx.lifecycle.ViewModelStoreOwner {

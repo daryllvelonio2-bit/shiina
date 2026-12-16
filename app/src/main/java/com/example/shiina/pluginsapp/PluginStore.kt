@@ -12,10 +12,10 @@ import java.util.zip.ZipInputStream
  * [dirName] is the on-disk directory name (the registry key — enable/pause and
  * delete act on it). Manifest fields are read verbatim from manifest.json with
  * org.json when present; [hasManifest] distinguishes "no manifest" from a
- * manifest with blank fields. Scripts in [entry] are stored as files only —
- * nothing in this package executes them (see PluginRegistryRoot's report note:
- * core `ScriptRunner` has no app implementation, and TaskTools only registers
- * plugin tools when its `pluginScriptRunner` parameter is non-null).
+ * manifest with blank fields. This store only holds the files; execution
+ * lives in PluginTools.kt (PluginScriptRunner, passed by ChatLoopRunner as
+ * `pluginScriptRunner=` into tool assembly) and runs enabled plugins'
+ * tools during agent tasks, never from the registry page itself.
  */
 data class PluginEntry(
     val dirName: String,

@@ -5,6 +5,7 @@ import com.example.shiina.core.tool.PluginToolSpec
 import com.example.shiina.core.tool.Risk
 import com.example.shiina.core.tool.ScriptResult
 import com.example.shiina.core.tool.ScriptRunner
+import com.example.shiina.settings2.loadValues
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -37,8 +38,13 @@ import java.util.concurrent.TimeUnit
  * timeout via destroyForcibly. This is plain `/system/bin/sh` over the
  * app's own files (plugin scripts live in app-private storage), NOT the
  * Linux sandbox port, whose `run()` refuses honestly (no launcher wired).
- * There is no user-env-var store in Shiina yet, so `envProvider` defaults
- * to empty; `MIKA_ARGS_FILE` is always set for `run`.
+ * Sealed user env vars (settings2 EnvVarsRoot, `filesDir/settings/env.json`)
+ * reach scripts through `loadValues`: ChatLoopRunner passes it as the
+ * tool runner's envProvider, and [PluginToolSpecs.loadPromptHook] below
+ * passes it as the prompt hook's runner envProvider — both runners open
+ * the sealed values on Dispatchers.IO at script start (empty on any
+ * seal/open failure, never plaintext). `MIKA_ARGS_FILE` is always set
+ * for `run`.
  *
  * Prompt hook: Mika's PluginPromptHook pattern — each enabled plugin's
  * `promptTransform` script gets the assembled system prompt on stdin and
@@ -84,8 +90,17 @@ object PluginToolSpecs {
         return specs.distinctBy { it.name }
     }
 
-    /** Enabled plugins declaring a `promptTransform` script, in scan order. */
+    /**
+     * Enabled plugins declaring a `promptTransform` script, in scan order.
+     * P121: the hook's runner gets the sealed user env vars via
+     * settings2 `loadValues` (same envProvider ChatLoopRunner gives the
+     * tool runner), instead of the PluginPromptHook default
+     * `PluginScriptRunner()` with an empty envProvider.
+     */
     fun loadPromptHook(context: Context): PluginPromptHook = PluginPromptHook(
+        runner = PluginScriptRunner(
+            envProvider = { loadValues(context.applicationContext) },
+        ),
         plugins = PluginStore.scan(context.applicationContext)
             .filter { entry ->
                 val enabled = PluginPrefs.loadEnabled(context.applicationContext)

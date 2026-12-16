@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,9 +37,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.shiina.R
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 
@@ -77,7 +78,7 @@ fun TopBar(title: String, onBack: (() -> Unit)? = null, right: @Composable () ->
                 IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
                     Icon(
                         com.example.shiina.ui.theme.ShiinaIcons.ChevronLeft,
-                        contentDescription = "Back", tint = c.ink, modifier = Modifier.size(22.dp),
+                        contentDescription = stringResource(R.string.ui_back), tint = c.ink, modifier = Modifier.size(22.dp),
                     )
                 }
             } else Spacer(Modifier.size(40.dp))
@@ -367,7 +368,7 @@ fun SearchField(
         }
         if (value.isNotEmpty()) {
             Icon(
-                com.example.shiina.ui.theme.ShiinaIcons.Close, contentDescription = "Clear",
+                com.example.shiina.ui.theme.ShiinaIcons.Close, contentDescription = stringResource(R.string.ui_clear),
                 tint = c.ink3, modifier = Modifier.size(18.dp).clickable { onValueChange("") },
             )
         }

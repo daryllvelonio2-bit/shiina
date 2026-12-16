@@ -27,8 +27,15 @@ import kotlinx.coroutines.withContext
 /**
  * Custom voice services + fallback (P158): user-declared STT/TTS endpoints,
  * persisted in [VoicePrefs] (keys sealed), plus the STT/TTS fallback
- * toggles. Nothing here routes audio by itself — these are the persisted
- * catalog entries the host wiring consumes; "Test" only probes reachability.
+ * toggles. STT services are routed live through the vendor protocols in
+ * this package: "Test endpoint" runs a real protocol handshake
+ * ([VendorAsrRouting.probe] over a [VoicePrefs.VendorSttConfig] built from
+ * the service — no audio sent), and a live session for the same config is
+ * [vendorSttSession] (config -> protocol -> transport -> partials/final).
+ * TTS services keep the honest HTTP reachability probe only. Blocked-host:
+ * no screen here starts a live STT session for a custom service (that
+ * surface lives on SpeechModels / a chat hold-to-talk host outside
+ * `voice/`), and realtime (P160) remains blocked — see `RealtimeVoice.kt`.
  */
 @Composable
 fun VoiceServicesRoot(onBack: () -> Unit) {
@@ -77,10 +84,26 @@ fun VoiceServicesRoot(onBack: () -> Unit) {
                         onClick = {
                             testResult = "Testing ${service.name}…"
                             scope.launch {
-                                val result = withContext(Dispatchers.IO) {
-                                    VoiceEndpointTest.probe(service.endpoint)
+                                testResult = if (service.kind == VoicePrefs.CustomVoiceService.SPEECH_TO_TEXT) {
+                                    val config = VoicePrefs.VendorSttConfig(
+                                        name = service.name,
+                                        endpoint = service.endpoint,
+                                        model = service.model,
+                                        apiKey = service.apiKey,
+                                    )
+                                    val outcome = runCatching {
+                                        withContext(Dispatchers.IO) { VendorAsrRouting.probe(config) }
+                                    }
+                                    outcome.fold(
+                                        onSuccess = { "${service.name}: vendor handshake OK (${VendorAsrRouting.kindOf(config)}) — no audio was sent." },
+                                        onFailure = { e -> "${service.name}: vendor probe failed — ${e.message ?: e.javaClass.simpleName}" },
+                                    )
+                                } else {
+                                    val result = withContext(Dispatchers.IO) {
+                                        VoiceEndpointTest.probe(service.endpoint)
+                                    }
+                                    "${service.name}: $result"
                                 }
-                                testResult = "${service.name}: $result"
                             }
                         },
                     )

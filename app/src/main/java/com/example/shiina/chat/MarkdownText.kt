@@ -43,15 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 
 /**
  * P72: minimal Markdown renderer with no new dependencies.
@@ -65,6 +57,9 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = nu
     val base = color ?: c.body
     val context = LocalContext.current
     val blocks = remember(text) { parseBlocks(text) }
+    // P72 selectable text: the whole rendered answer is selectable (long-press
+    // drag handles), not only plain Text bubbles.
+    SelectionContainer {
     Column(modifier) {
         blocks.forEach { block ->
             when (block) {
@@ -118,6 +113,7 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = nu
             }
             Spacer(Modifier.height(2.dp))
         }
+    }
     }
 }
 

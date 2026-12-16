@@ -35,6 +35,7 @@ import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -65,10 +66,31 @@ fun TerminalRoot(
     var typed by remember(workspace) { mutableStateOf("") }
     var liveOutput by remember(workspace) { mutableStateOf("") }
     var shellError by remember(workspace) { mutableStateOf<String?>(null) }
+    // P139: a host-supplied shell wins; otherwise the user can attach one
+    // here when the runtime probe says Ready (openShell refuses honestly
+    // until the launcher itself is wired — that refusal is shown, not hidden).
+    var liveShell by remember(workspace) { mutableStateOf(shell) }
+    var openingShell by remember(workspace) { mutableStateOf(false) }
+    val termScope = androidx.compose.runtime.rememberCoroutineScope()
+
+    fun openLiveShell() {
+        if (liveShell != null || openingShell || !supported) return
+        openingShell = true
+        shellError = null
+        termScope.launch {
+            try {
+                liveShell = effectivePort.openShell(workspace, 80, 24)
+            } catch (e: Exception) {
+                shellError = e.message ?: e::class.simpleName
+            } finally {
+                openingShell = false
+            }
+        }
+    }
     val scroll = rememberScrollState()
 
-    LaunchedEffect(shell) {
-        val s = shell ?: return@LaunchedEffect
+    LaunchedEffect(liveShell) {
+        val s = liveShell ?: return@LaunchedEffect
         withContext(Dispatchers.IO) {
             runCatching {
                 val buf = ByteArray(4096)
@@ -83,7 +105,7 @@ fun TerminalRoot(
     }
 
     fun sendInput(bytes: ByteArray) {
-        val s = shell ?: return
+        val s = liveShell ?: return
         Thread {
             runCatching {
                 s.input.write(bytes)
@@ -169,14 +191,26 @@ fun TerminalRoot(
                 Text(err, style = ShiinaType.Caption, color = c.bad)
             }
         }
-        if (supported && shell == null) {
-            Text(
-                "No live shell is attached yet. Run a command from chat and its finished output appears above.",
-                style = ShiinaType.Caption, color = c.ink2,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            )
+        if (supported && liveShell == null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (openingShell) "Opening shell…" else "No live shell is attached. Run a command from chat and its finished output appears above, or open one here.",
+                    style = ShiinaType.Caption, color = c.ink2,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Open shell",
+                    style = ShiinaType.Label, color = c.accent,
+                    modifier = Modifier.clickable(enabled = !openingShell) { openLiveShell() }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
         }
-        if (shell != null) {
+        if (liveShell != null) {
             Row(
                 modifier = Modifier.fillMaxWidth()
                     .background(c.surface)

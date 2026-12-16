@@ -1,13 +1,17 @@
 package com.example.shiina.chat
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -16,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -23,16 +28,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,19 +50,91 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.chat.ChatTitles
 import com.example.shiina.core.chat.ConversationRecord
 import com.example.shiina.core.chat.ProjectRecord
+import com.example.shiina.update.UpdateReadyStore
 import com.example.shiina.ui.components.ShiinaLogo
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+
+/**
+ * P75 ChatWithDrawer host: the chat content slides/scales over the drawer,
+ * with a horizontal-drag edge gesture and a scrim tap to close. Extracted
+ * verbatim from ShiinaApp's private host so the chat package owns it.
+ */
+@Composable
+fun ChatWithDrawerHost(
+    drawerOpen: Boolean,
+    onDrawerOpenChange: (Boolean) -> Unit,
+    content: @Composable () -> Unit,
+    drawer: @Composable () -> Unit,
+) {
+    val progress by animateFloatAsState(if (drawerOpen) 1f else 0f, tween(256), label = "drawer")
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val maxW = maxWidth
+        val density = LocalDensity.current
+        val drawerWidthDp = minOf(360.dp, maxW * 0.85f, maxW - 48.dp)
+        var dragProgress by remember { mutableFloatStateOf(-1f) }
+        val effective = if (dragProgress >= 0f) dragProgress else progress
+
+        if (effective > 0.01f) {
+            Box(Modifier.width(drawerWidthDp).fillMaxSize()) { drawer() }
+        }
+        Box(
+            modifier = Modifier.fillMaxSize()
+                .offset { IntOffset((with(density) { drawerWidthDp.toPx() } * effective).roundToInt(), 0) }
+                .graphicsLayer {
+                    scaleY = 1f - 0.04f * effective
+                    shadowElevation = 16.dp.toPx() * effective
+                }
+                .clip(RoundedCornerShape((32 * effective).dp))
+                .pointerInput(drawerOpen) {
+                    var accumulated = 0f
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            val w = with(density) { drawerWidthDp.toPx() }
+                            val target = accumulated / w
+                            onDrawerOpenChange(effective + target > 0.4f)
+                            dragProgress = -1f; accumulated = 0f
+                        },
+                        onDragCancel = { dragProgress = -1f; accumulated = 0f },
+                    ) { change, amount ->
+                        change.consume()
+                        accumulated += amount
+                        val w = with(density) { drawerWidthDp.toPx() }
+                        dragProgress = (effective + amount / w).coerceIn(0f, 1f)
+                    }
+                },
+        ) {
+            content()
+            if (effective > 0.02f) {
+                val c = LocalShiinaColors.current
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(
+                            if (c.hasCustomBg) c.customScrim.copy(alpha = 0.45f * effective)
+                            else c.bg.copy(alpha = 0.45f * effective),
+                        )
+                        .clickable { onDrawerOpenChange(false) },
+                )
+            }
+        }
+    }
+}
 
 /**
  * One drawer conversation row, derived from a stored conversation by the
@@ -93,6 +168,7 @@ val DRAWER_NAV_MORE = listOf(
     DrawerNavItem("mini", "Mini apps", ShiinaIcons.Cube),
     DrawerNavItem("calls", "AI calls", ShiinaIcons.Handset),
     DrawerNavItem("teach", "Teach Shiina", Icons.Filled.PushPin),
+    DrawerNavItem("companion", "CLI companion", ShiinaIcons.Monitor),
 )
 
 private val DRAWER_NAV_BY_KEY: Map<String, DrawerNavItem> =
@@ -125,6 +201,13 @@ fun DrawerContent(
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
+
+    // P77 red-dot state, both real: setup incomplete (host-supplied
+    // `setupIncomplete`, from the live settings) OR a downloaded update
+    // waiting to install in UpdateReadyStore. Read unremembered so the
+    // dot appears/clears as the store changes while the drawer is open.
+    val pendingUpdate = UpdateReadyStore.ready(context) != null
+    val settingsAttention = drawerSettingsNeedsDot(setupIncomplete, pendingUpdate)
 
     // Re-read the stores on every change (both post to the main thread), so
     // project membership and search hits stay fresh without the caller
@@ -164,7 +247,7 @@ fun DrawerContent(
     var envProject by remember { mutableStateOf<ProjectRecord?>(null) }
     var deleteProject by remember { mutableStateOf<ProjectRecord?>(null) }
     var projectMenuForId by remember { mutableStateOf<String?>(null) }
-    var expandedProjectIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var expandedProjectIds by remember { mutableStateOf(DrawerNavPrefs.loadExpandedProjects(context)) }
 
     var undoBar by remember { mutableStateOf<UndoBarState?>(null) }
     LaunchedEffect(undoBar) {
@@ -255,7 +338,6 @@ fun DrawerContent(
                     onResendLast(row, last)
                 }
             }
-            ConversationAction.AssignProject -> Unit // handled via ConversationMenu.onAssignProject
         }
     }
 
@@ -300,7 +382,6 @@ fun DrawerContent(
                         selectedIds = emptySet()
                         projectsStore.assign(row.id, projectId)
                     },
-                    onProjectMenu = { },
                 )
             }
         }
@@ -337,7 +418,8 @@ fun DrawerContent(
         modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding().navigationBarsPadding(),
     ) {
         // Masthead: Update pill, settings gear (red dot while setup is
-        // incomplete) and the new-chat button — every one wired.
+        // incomplete or an update is downloaded and ready) and the
+        // new-chat button — every one wired.
         Row(
             modifier = Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -355,7 +437,7 @@ fun DrawerContent(
             Spacer(Modifier.weight(1f))
             UpdateButton { onOpenUpdate() }
             Spacer(Modifier.width(10.dp))
-            SettingsButton(setupIncomplete = setupIncomplete) { onOpenSettings() }
+            SettingsButton(setupIncomplete = settingsAttention) { onOpenSettings() }
             Spacer(Modifier.width(10.dp))
             NewChatButton { onNewChat() }
         }
@@ -377,6 +459,7 @@ fun DrawerContent(
                     projectsStore.assign(row.id, projectId)
                 },
                 projects = projects,
+                currentSessionId = currentSessionId,
             )
         } else {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -397,7 +480,9 @@ fun DrawerContent(
                         expandedProjectIds = expandedProjectIds,
                         onToggleProject = { id ->
                             expandedProjectIds = if (id in expandedProjectIds) expandedProjectIds - id else expandedProjectIds + id
+                            DrawerNavPrefs.saveExpandedProjects(context, expandedProjectIds)
                         },
+                        currentSessionId = currentSessionId,
                         onNewProject = { createProjectOpen = true },
                         projectMenuForId = projectMenuForId,
                         onProjectMenuOpen = { projectMenuForId = it },
@@ -428,6 +513,16 @@ fun DrawerContent(
                         selectedIds = selectedIds,
                         onRowClick = { onRowClick(it) },
                         onRowLongPress = { onRowLongPress(it) },
+                        menuForId = menuForId,
+                        projects = projects,
+                        currentSessionId = currentSessionId,
+                        onMenuDismiss = { menuForId = null },
+                        onMenuAction = { row, action -> handleAction(row, action) },
+                        onAssignProject = { row, projectId ->
+                            selecting = false
+                            selectedIds = emptySet()
+                            projectsStore.assign(row.id, projectId)
+                        },
                     )
                     sessions.isEmpty() -> {
                         Column(Modifier.padding(horizontal = 24.dp, vertical = 24.dp)) {
@@ -479,6 +574,7 @@ fun DrawerContent(
                 if (selecting) {
                     SelectBar(
                         count = selectedIds.size,
+                        archiveLabel = if (archivedView) "Unarchive" else "Archive",
                         onArchive = {
                             val ids = selectedIds.toList()
                             // In the archive view the batch action unarchives.
@@ -494,47 +590,16 @@ fun DrawerContent(
                         },
                     )
                 } else {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            color = if (searching) c.fill else c.glass,
-                            shape = RoundedCornerShape(24.dp),
-                            shadowElevation = 6.dp,
-                            border = BorderStroke(0.5.dp, c.glassEdge),
-                            modifier = Modifier.weight(1f).height(48.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 14.dp)) {
-                                Icon(Icons.Filled.Search, contentDescription = null, tint = c.ink2, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                BasicTextField(
-                                    value = query,
-                                    onValueChange = { query = it; searching = it.isNotEmpty() || searching },
-                                    modifier = Modifier.weight(1f),
-                                    textStyle = ShiinaType.Body.copy(color = c.ink),
-                                    singleLine = true,
-                                    decorationBox = { inner ->
-                                        Box {
-                                            if (query.isEmpty()) Text("Search chats", style = ShiinaType.Body, color = c.ink3)
-                                            inner()
-                                        }
-                                    },
-                                )
-                                if (query.isNotEmpty()) {
-                                    Icon(
-                                        Icons.Filled.Close, contentDescription = "Clear search", tint = c.ink3,
-                                        modifier = Modifier.size(18.dp).clickable { query = ""; searching = false },
-                                    )
-                                }
-                            }
-                        }
-                        if (searching) {
-                            Text(
-                                "Cancel", style = ShiinaType.Body, color = c.ink,
-                                modifier = Modifier.clickable { query = ""; searching = false }.padding(8.dp),
-                            )
-                        } else {
-                            SettingsButton(setupIncomplete = setupIncomplete) { onOpenSettings() }
-                        }
-                    }
+                    DrawerGlass(
+                        query = query,
+                        onQueryChange = { query = it; searching = it.isNotEmpty() || searching },
+                        searching = searching,
+                        onCancelSearch = { query = ""; searching = false },
+                        setupIncomplete = setupIncomplete,
+                        onOpenSettings = onOpenSettings,
+                        pendingUpdate = pendingUpdate,
+                        onSearchFocused = { searching = true },
+                    )
                 }
             }
         }
@@ -587,7 +652,10 @@ fun DrawerContent(
             onSave = { name ->
                 val created = projectsStore.create(name)
                 createProjectOpen = false
-                if (created != null) expandedProjectIds = expandedProjectIds + created.id
+                if (created != null) {
+                    expandedProjectIds = expandedProjectIds + created.id
+                    DrawerNavPrefs.saveExpandedProjects(context, expandedProjectIds)
+                }
             },
         )
     }
@@ -625,6 +693,7 @@ fun DrawerContent(
             onConfirm = {
                 projectsStore.delete(project.id)
                 expandedProjectIds = expandedProjectIds - project.id
+                DrawerNavPrefs.saveExpandedProjects(context, expandedProjectIds)
                 deleteProject = null
             },
         )
@@ -652,7 +721,10 @@ fun UpdateButton(onClick: () -> Unit) {
     }
 }
 
-/** The settings gear; red dot while setup is incomplete. */
+/**
+ * The settings gear; red dot while any attention state holds (the caller
+ * folds setup-incomplete and pending-update via [drawerSettingsNeedsDot]).
+ */
 @Composable
 fun SettingsButton(setupIncomplete: Boolean, onClick: () -> Unit) {
     val c = LocalShiinaColors.current
@@ -660,7 +732,7 @@ fun SettingsButton(setupIncomplete: Boolean, onClick: () -> Unit) {
         Surface(
             color = c.glass, shape = CircleShape, shadowElevation = 4.dp,
             border = BorderStroke(0.5.dp, c.glassEdge),
-            modifier = Modifier.size(48.dp).clickable { onClick() },
+            modifier = Modifier.size(48.dp).testTag("drawer-settings-button").clickable { onClick() },
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(ShiinaIcons.Gear, contentDescription = "Settings", tint = c.ink, modifier = Modifier.size(20.dp))
@@ -669,6 +741,7 @@ fun SettingsButton(setupIncomplete: Boolean, onClick: () -> Unit) {
         if (setupIncomplete) {
             Box(
                 Modifier.size(12.dp).align(Alignment.TopEnd).padding(2.dp)
+                    .testTag("drawer-settings-dot")
                     .clip(CircleShape).background(c.bad, CircleShape),
             )
         }
@@ -817,6 +890,7 @@ private fun ProjectsSection(
     onMenuDismiss: () -> Unit,
     onMenuAction: (SessionRow, ConversationAction) -> Unit,
     onAssignProject: (SessionRow, String?) -> Unit,
+    currentSessionId: String = "",
 ) {
     val c = LocalShiinaColors.current
     val byId = sessions.associateBy { it.id }
@@ -889,7 +963,7 @@ private fun ProjectsSection(
                         Box {
                             ConversationEntry(
                                 row = row.copy(projectId = project.id),
-                                currentId = "",
+                                currentId = currentSessionId,
                                 selecting = selecting,
                                 selected = row.id in selectedIds,
                                 onClick = { onRowClick(row) },
@@ -903,7 +977,6 @@ private fun ProjectsSection(
                                     onDismiss = onMenuDismiss,
                                     onAction = { onMenuAction(row, it) },
                                     onAssignProject = { onAssignProject(row, it) },
-                                    onProjectMenu = { },
                                 )
                             }
                         }
@@ -929,6 +1002,12 @@ fun ChatSearch(
     selectedIds: Set<String> = emptySet(),
     onRowClick: (SessionRow) -> Unit,
     onRowLongPress: (SessionRow) -> Unit,
+    menuForId: String? = null,
+    projects: List<ProjectRecord> = emptyList(),
+    currentSessionId: String = "",
+    onMenuDismiss: () -> Unit = {},
+    onMenuAction: (SessionRow, ConversationAction) -> Unit = { _, _ -> },
+    onAssignProject: (SessionRow, String?) -> Unit = { _, _ -> },
 ) {
     val c = LocalShiinaColors.current
     Text(
@@ -943,14 +1022,28 @@ fun ChatSearch(
         }
     }
     hits.forEach { row ->
-        ConversationEntry(
-            row = row,
-            currentId = "",
-            selecting = selecting,
-            selected = row.id in selectedIds,
-            onClick = { onRowClick(row) },
-            onLongClick = { onRowLongPress(row) },
-        )
+        Box {
+            ConversationEntry(
+                row = row,
+                currentId = currentSessionId,
+                selecting = selecting,
+                selected = row.id in selectedIds,
+                onClick = { onRowClick(row) },
+                onLongClick = { onRowLongPress(row) },
+            )
+            // Long-press in search must show the same menu as elsewhere;
+            // anchoring it here is what onRowLongPress's menuForId drives.
+            if (menuForId == row.id) {
+                ConversationMenu(
+                    row = row,
+                    expanded = true,
+                    projects = projects,
+                    onDismiss = onMenuDismiss,
+                    onAction = { onMenuAction(row, it) },
+                    onAssignProject = { onAssignProject(row, it) },
+                )
+            }
+        }
     }
 }
 
@@ -1059,12 +1152,13 @@ fun ArchiveEntry(
     row: SessionRow,
     selecting: Boolean = false,
     selected: Boolean = false,
+    currentId: String = "",
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     ConversationEntry(
         row = row,
-        currentId = "",
+        currentId = currentId,
         selecting = selecting,
         selected = selected,
         onClick = onClick,
@@ -1095,6 +1189,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ArchivedBody(
     onMenuAction: (SessionRow, ConversationAction) -> Unit,
     onAssignProject: (SessionRow, String?) -> Unit,
     projects: List<ProjectRecord>,
+    currentSessionId: String = "",
 ) {
     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
         ArchiveHeader(count = rows.size, onBack = onBack)
@@ -1108,6 +1203,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ArchivedBody(
                             row = row,
                             selecting = selecting,
                             selected = row.id in selectedIds,
+                            currentId = currentSessionId,
                             onClick = { onRowClick(row) },
                             onLongClick = { onRowLongPress(row) },
                         )
@@ -1119,7 +1215,6 @@ private fun androidx.compose.foundation.layout.ColumnScope.ArchivedBody(
                                 onDismiss = onMenuDismiss,
                                 onAction = { onMenuAction(row, it) },
                                 onAssignProject = { onAssignProject(row, it) },
-                                onProjectMenu = { },
                             )
                         }
                     }

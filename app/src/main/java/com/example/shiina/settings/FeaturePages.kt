@@ -44,7 +44,19 @@ import com.example.shiina.diagnostics.DiagnosticsSheetRoot
 import com.example.shiina.keepalive.KeepAliveRoot
 import com.example.shiina.media.ImageGenRoot
 import com.example.shiina.media.VideoGenRoot
+import com.example.shiina.media.ImageGenPort
+import com.example.shiina.media.ImageGenResult
+import com.example.shiina.media.VideoGenPort
+import com.example.shiina.media.VideoGenResult
+import com.example.shiina.media.VideoGenStage
+import com.example.shiina.pluginsapp.PluginPrefs
+import com.example.shiina.pluginsapp.PluginRegistryRoot
+import com.example.shiina.pluginsapp.PluginStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import com.example.shiina.media.VisionRoutingRoot
+import com.example.shiina.core.net.NetProxy
 import com.example.shiina.memory.MemoryRoot
 import com.example.shiina.runrecords.RunRecordsRoot
 import com.example.shiina.skills.KnowledgeRoot
@@ -86,6 +98,7 @@ object Feature {
     const val PROXY = "Network proxy"
     const val PACE = "Operating pace"
     const val WEB_SEARCH = "Web search"
+    const val ENV_VARS = "Environment variables"
     const val IMAGE_MODEL = "Image model"
     const val VIDEO_MODEL = "Video model"
     const val ADVANCED_MODEL = "Advanced model settings"
@@ -115,6 +128,7 @@ object Feature {
     const val PLUGINS = "Plugins"
     const val RUNTIME = "Runtime"
     const val FOLDER = "Folder access"
+    const val DEVICE_DIRECTORIES = "Device directories"
     const val BACKUP = "Backup & data"
     const val COMPUTER = "Start from a computer"
     const val SHIZUKU = "Shizuku"
@@ -128,18 +142,17 @@ object Feature {
 
     /**
      * Every key that has a real page (as opposed to the generic placeholder).
-     * IMAGE_MODEL / VIDEO_MODEL now mount the media generation roots
-     * (host-integration wave): with no generation provider wired they show
-     * their honest "connect a provider" state instead of fabricating
-     * results, and their keys stay out of [all] so no settings row routes
-     * here until a provider exists.
+     * IMAGE_MODEL / VIDEO_MODEL mount the media generation roots backed by
+     * MediaSettingsPorts (A38): with no generation model configured they
+     * show their honest "connect a provider" state instead of fabricating
+     * results; with one configured they generate for real.
      */
     val all: Set<String> = setOf(
         VOICE_HUB, SPEECH_MODELS, VOICE_MODEL, VOICE_SERVICES, VOICE_PACKS, REALTIME_VOICE,
-        MCP, SKILLS, PERSONA, MEMORY, PROXY, PACE, WEB_SEARCH,
+        MCP, SKILLS, PERSONA, MEMORY, PROXY, PACE, WEB_SEARCH, ENV_VARS,
         ADVANCED_MODEL, FLOATING, CONNECT, NOTIFICATIONS, DEV, SKIP_ADS, TOKEN, VOICE,
-        APP_ACCESS, PLUGINS, RUNTIME, FOLDER, BACKUP, COMPUTER, SHIZUKU, ROOT, MESSAGING,
-        SOURCE, GUIDE, RELEASES, DOWNLOAD, FEEDBACK, LANGUAGE,
+        APP_ACCESS, PLUGINS, RUNTIME, FOLDER, DEVICE_DIRECTORIES, BACKUP, COMPUTER, SHIZUKU, ROOT, MESSAGING,
+        SOURCE, GUIDE, RELEASES, DOWNLOAD, FEEDBACK, LANGUAGE, IMAGE_MODEL, VIDEO_MODEL,
         // Host-integration mounts (2026-12-15 wave): each key below has a
         // real [FeaturePage] branch mounting its root. Kept in `all` so
         // ShiinaApp's Route.Feature gate accepts them instead of falling
@@ -151,41 +164,47 @@ object Feature {
 
 /** Routes every settings row that used to open a mock placeholder to a real page. */
 @Composable
-fun FeaturePage(feature: String, state: SettingsState, onBack: () -> Unit) {
+fun FeaturePage(
+    feature: String,
+    state: SettingsState,
+    onBack: () -> Unit,
+    // P146 "write this down": host-supplied (chat context owner fills the
+    // composer from the last user instruction); null keeps the honest
+    // unavailable label on the Skills page.
+    onDraftFromChat: ((String) -> Unit)? = null,
+) {
     val context = LocalContext.current
     when (feature) {
         Feature.MCP -> McpServersPage(context, onBack)
-        Feature.SKILLS -> SkillsRoot(onBack)
+        Feature.SKILLS -> SkillsRoot(onBack, onDraftFromChat = onDraftFromChat)
         Feature.PERSONA -> PersonaPage(context, state, onBack)
         Feature.MEMORY -> MemoryRoot(onBack)
         Feature.PROXY -> TextPrefPage(
             title = Feature.PROXY, hint = "https://host:port", current = SettingsPrefs.getNetworkProxy(context),
-            onSave = { SettingsPrefs.setNetworkProxy(context, it) }, onBack = onBack,
+            onSave = { SettingsPrefs.setNetworkProxy(context, it); NetProxy.shared.changed() }, onBack = onBack,
         )
         Feature.PACE -> SingleChoicePage(
             title = Feature.PACE, options = listOf("Standard", "Careful", "Slow"),
             current = SettingsPrefs.getOperatingPace(context),
             onPick = { SettingsPrefs.setOperatingPace(context, it); state.operatingPace = it }, onBack = onBack,
         )
-        Feature.WEB_SEARCH -> SingleChoicePage(
-            title = Feature.WEB_SEARCH, options = listOf("Off", "Built-in", "Provider"),
-            current = SettingsPrefs.getWebSearch(context),
-            onPick = { SettingsPrefs.setWebSearch(context, it); state.webSearch = it }, onBack = onBack,
-        )
-        Feature.IMAGE_MODEL -> ImageGenRoot(onBack = onBack)
-        Feature.VIDEO_MODEL -> VideoGenRoot(onBack = onBack)
-        Feature.IMAGE_GEN -> ImageGenRoot(onBack = onBack)
-        Feature.VIDEO_GEN -> VideoGenRoot(onBack = onBack)
+        // P49: the parity root supersets the old mode-only choice page (same
+        // persisted Off/Built-in/Provider radios writing SettingsPrefs,
+        // plus endpoint + search-service/key store ChatLoopRunner builds from).
+        Feature.WEB_SEARCH -> com.example.shiina.settings2.WebSearchRoot(onBack = onBack)
+        Feature.ENV_VARS -> com.example.shiina.settings2.EnvVarsRoot(onBack = onBack)
+        Feature.IMAGE_MODEL -> ImageGenRoot(onBack = onBack, provider = remember(context) { MediaSettingsPorts.imagePort(context) })
+        Feature.VIDEO_MODEL -> VideoGenRoot(onBack = onBack, provider = remember(context) { MediaSettingsPorts.videoPort(context) })
+        Feature.IMAGE_GEN -> ImageGenRoot(onBack = onBack, provider = remember(context) { MediaSettingsPorts.imagePort(context) })
+        Feature.VIDEO_GEN -> VideoGenRoot(onBack = onBack, provider = remember(context) { MediaSettingsPorts.videoPort(context) })
         Feature.VISION_ROUTING -> VisionRoutingRoot(onBack)
         Feature.LANGUAGE -> LanguagePickerPage(state, onBack)
         Feature.FLOATING -> CapsuleSettingsHostPage(onBack)
         Feature.CAPSULE_SETTINGS -> CapsuleSettingsRoot(onBack)
         Feature.CONNECT -> ConnectComputerPage(context, state, onBack)
-        Feature.NOTIFICATIONS -> TogglePage(
-            Feature.NOTIFICATIONS, "Summarise notifications. Grant Notification access in Permissions first.",
-            SettingsPrefs.getReadNotifications(context),
-            { SettingsPrefs.setReadNotifications(context, it); state.readNotifications = it }, onBack,
-        )
+        // P227: ProactiveRoot supersets the old toggle (same persisted switch
+        // + runtime cleanup transition, live producer state, diagnostics).
+        Feature.NOTIFICATIONS -> com.example.shiina.settings2.ProactiveRoot(onBack = onBack)
         Feature.DEV -> DeveloperOptionsHostPage(context, onBack)
         Feature.DIAGNOSTICS -> DiagnosticsSheetRoot(onBack)
         Feature.RUN_RECORDS -> RunRecordsRoot(onBack)
@@ -213,11 +232,12 @@ fun FeaturePage(feature: String, state: SettingsState, onBack: () -> Unit) {
         Feature.PLUGINS -> PluginsPage(context, onBack)
         Feature.RUNTIME -> RuntimePage(context, onBack)
         Feature.FOLDER -> FolderAccessPage(context, onBack)
+        Feature.DEVICE_DIRECTORIES -> com.example.shiina.settings2.DeviceDirectoriesRoot(onBack = onBack)
         Feature.BACKUP -> BackupPage(context, onBack)
-        Feature.COMPUTER, Feature.CONNECT -> ConnectComputerPage(context, state, onBack)
+        Feature.COMPUTER -> ConnectComputerPage(context, state, onBack)
         Feature.SHIZUKU -> ShizukuPage(context, onBack)
         Feature.ROOT -> com.example.shiina.settings.ui.RootScreen(onBack = onBack)
-        Feature.MESSAGING -> MessagingPage(context, onBack)
+        Feature.MESSAGING -> com.example.shiina.channels.ChannelSetupRoot(onBack)
         Feature.ADVANCED_MODEL -> AdvancedModelPage(context, state, onBack)
         else -> HonestPage(feature.ifBlank { "Shiina" }, "This screen is not part of the Shiina build.", onBack)
     }
@@ -361,45 +381,56 @@ private fun SingleChoicePage(title: String, options: List<String>, current: Stri
 }
 
 @Composable
-private fun GenerationUnavailablePage(title: String, kind: String, onBack: () -> Unit) {
-    PlainPage(title = title, onBack = onBack) {
-        GroupCard {
-            ListRow(
-                title,
-                subtitle = "$kind generation is not wired in this build, so there is no model choice to make yet.",
-                chevron = false, first = true,
-            )
-        }
-        FooterNote("Core generation ports exist, but no app port feeds them in ChatLoopRunner; the picker returns when that wiring lands.")
-    }
-}
-
-@Composable
 private fun PluginsPage(context: Context, onBack: () -> Unit) {
-    // A37: no plugin loader is wired in :app. Core has PluginSkills behind
-    // GuideCatalog.withPlugins, but nothing in :app builds one (grep confirms),
-    // so the installed-plugin list is genuinely empty — said with the reason.
-    val skills = remember(context) { SkillsRegistry.load(context) }
+    // A34/A37: count from the real plugin registry (pluginsapp/PluginStore
+    // scans filesDir/plugins); enabled plugins' tools + prompt hooks run
+    // via PluginScriptRunner (ChatLoopRunner), gated by the disclosure
+    // consent on PluginRegistryRoot's Manage page.
+    val plugins = remember(context) { PluginStore.scan(context) }
+    val enabled = remember(context) { PluginPrefs.loadEnabled(context) }
+    var managing by remember { mutableStateOf(false) }
+    if (managing) {
+        PluginRegistryRoot(onBack = { managing = false })
+        return
+    }
     PlainPage(title = Feature.PLUGINS, onBack = onBack) {
         GroupLabel("Installed plugins")
         GroupCard {
-            ListRow("No plugins installed", subtitle = "Shiina ships without a plugin loader; skills live on the Skills page.", chevron = false, first = true)
-            skills.filter { it.enabled && !it.pendingReview }.forEach {
-                ListRow(SkillsRegistry.displayName(it.name), subtitle = it.description.ifBlank { "Skill (not a plugin)" }, chevron = false)
+            if (plugins.isEmpty()) {
+                ListRow("No plugins installed", subtitle = "Nothing in filesDir/plugins yet; skills live on the Skills page.", chevron = false, first = true)
+            } else {
+                plugins.forEachIndexed { idx, p ->
+                    ListRow(
+                        p.name,
+                        subtitle = listOfNotNull(
+                            p.version.takeIf { it.isNotBlank() }?.let { "Version $it" },
+                            if (PluginPrefs.isEnabled(enabled, p.dirName)) "Enabled" else "Paused",
+                            "${p.fileCount} files",
+                        ).joinToString(" · "),
+                        chevron = false, first = idx == 0,
+                    )
+                }
             }
         }
-        FooterNote("Same state as the Advanced › Plugins row: not available yet.")
+        Spacer(Modifier.height(8.dp))
+        ShiinaButton("Manage plugins", { managing = true }, large = false)
+        FooterNote("Enabled plugins' scripts run as Shiina during tasks; first enable asks for consent on the Manage plugins page.")
     }
 }
 
 @Composable
 private fun RuntimePage(context: Context, onBack: () -> Unit) {
-    // A37: core defines the SandboxPort contract, but no app implementation is
-    // wired (ChatLoopRunner passes no sandbox port), so there is no runtime to
-    // query. The page says exactly that instead of a static fixture row.
+    // A37: the app sandbox port is SandboxPortImpl (files/), shared by
+    // ShiinaApp's TerminalRoot and forwarded to ChatLoopRunner. Presence is
+    // read from this build's classpath, and the workspace size below is real
+    // bytes on disk — no fixture row.
     val sandboxPortPresent = remember {
-        runCatching { Class.forName("com.example.shiina.core.cap.sandbox.SandboxPort") }.isFailure.not() &&
-            runCatching { Class.forName("com.example.shiina.sandbox.AndroidSandboxPort") }.isSuccess
+        runCatching { Class.forName("com.example.shiina.files.SandboxPortImpl") }.isSuccess
+    }
+    var showSandbox by remember { mutableStateOf(false) }
+    if (showSandbox) {
+        com.example.shiina.settings2.SandboxRoot(onBack = { showSandbox = false })
+        return
     }
     PlainPage(title = Feature.RUNTIME, onBack = onBack) {
         GroupCard {
@@ -413,6 +444,7 @@ private fun RuntimePage(context: Context, onBack: () -> Unit) {
                 )
             }
             ListRow("Workspace", subtitle = "filesDir", value = humanBytes(File(context.filesDir, "workspace").let { if (it.exists()) dirBytes(it) else 0L }), chevron = false)
+            ListRow("Sandbox settings", subtitle = "Runtime probe, workspace quota and clear", chevron = true) { showSandbox = true }
         }
         FooterNote("Read from this build's wiring, not from a fixture.")
     }
@@ -498,42 +530,17 @@ private const val PhoneSetupCopyShizukuPermNeeded = "Running · Permission neede
 private const val PhoneSetupCopyShizukuReady = "Running · Permission granted"
 
 @Composable
-private fun MessagingPage(context: Context, onBack: () -> Unit) {
-    // A37/A26: real ChannelConnection state from SettingsPrefs.channels().
-    val channels = remember(context) { SettingsPrefs.channels(context) }
-    PlainPage(title = Feature.MESSAGING, onBack = onBack) {
-        GroupLabel("Channels")
-        GroupCard {
-            if (channels.isEmpty()) {
-                ListRow("Not available yet", subtitle = "Shiina knows of no messaging channel.", chevron = false, first = true)
-            } else {
-                channels.forEachIndexed { idx, ch ->
-                    ListRow(
-                        ch.label,
-                        subtitle = ch.account ?: "Not connected",
-                        value = if (ch.connected) "Connected" else "Off",
-                        valueTone = if (ch.connected) com.example.shiina.ui.components.ValueTone.Ok else com.example.shiina.ui.components.ValueTone.Plain,
-                        chevron = false, first = idx == 0,
-                    )
-                }
-            }
-        }
-        FooterNote("Shiina has no channel gateway yet, so nothing writes a connection here.")
-    }
-}
-
-@Composable
 private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: () -> Unit) {
     // A37: only persisted fields that are actually consumed show controls.
     // Consumed: persona (identity in new chats), operating pace (persisted via
     // SettingsPrefs; ChatLoopRunner does not read it yet, so it is labelled),
-    // vision choice (settings row, not consumed by the runner either).
-    // Temperature / thinking effort / light + backup models have no SettingsPrefs
-    // fields and no consumption in ProviderModelFactory.build, so they are not
-    // offered as fake toggles — stated below instead.
+    // vision choice (settings row, not consumed by the runner either), and
+    // the global thinking effort (P58: consumed by ProviderModelFactory build
+    // via ThinkingChoice; each chat may override for its next task).
     var persona by remember { mutableStateOf(SettingsPrefs.getPersonaName(context)) }
     var pace by remember { mutableStateOf(SettingsPrefs.getOperatingPace(context)) }
     var vision by remember { mutableStateOf(SettingsPrefs.getVisionChoice(context)) }
+    var effort by remember { mutableStateOf(com.example.shiina.chat.ThinkingChoice.globalEffort(context)) }
     var saved by remember { mutableStateOf(false) }
     PlainPage(title = Feature.ADVANCED_MODEL, onBack = onBack) {
         GroupLabel("Persona")
@@ -551,6 +558,26 @@ private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: ()
                 RadioRow(v, null, selected = vision == v, plain = idx == 0) { vision = v; SettingsPrefs.setVisionChoice(context, v); state.visionChoice = v }
             }
         }
+        // P58 global thinking effort: the default every chat follows; the
+        // in-chat dialog (＋ sheet) overrides it for the next task only.
+        GroupLabel("Thinking effort")
+        GroupCard {
+            val levels = listOf<String?>(
+                null, "none", "minimal", "low", "medium", "high", "xhigh", "max",
+            )
+            levels.forEachIndexed { idx, level ->
+                RadioRow(
+                    com.example.shiina.chat.thinkingEffortLabel(level),
+                    null,
+                    selected = effort == level,
+                    plain = idx == 0,
+                ) {
+                    effort = level
+                    com.example.shiina.chat.ThinkingChoice.setGlobalEffort(context, level)
+                }
+            }
+        }
+        FooterNote("Applies to the main model by default. A chat can pick a different effort for its next task from the ＋ sheet; Anthropic/Gemini models only take levels their provider declares.")
         Spacer(Modifier.height(12.dp))
         ShiinaButton("Save persona", {
             SettingsPrefs.setPersonaName(context, persona.ifBlank { "Default" })
@@ -560,7 +587,7 @@ private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: ()
         if (saved) FooterNote("Saved.")
         GroupCard {
             ListRow(
-                "Temperature · thinking effort · light/backup models",
+                "Temperature · light/backup models",
                 subtitle = "Not in SettingsPrefs and not consumed by ProviderModelFactory.build, so no toggles are shown for them.",
                 chevron = false, first = true,
             )
@@ -649,112 +676,9 @@ private fun ConnectComputerPage(context: Context, state: SettingsState, onBack: 
     }
 }
 
-@Composable
-private fun DeveloperOptionsPage(context: Context, onBack: () -> Unit) {
-    // A40: no core DeveloperOptions behaviour exists to gate (grep finds only
-    // the OS page + SelfCheck facts), so the page shows real device/build info
-    // and a real diagnostics log: when the switch is on, page events append to
-    // filesDir/diagnostics.log and the page shows that file. No keys, ever.
-    var logOn by remember(context) { mutableStateOf(SettingsPrefs.getDiagnosticsLog(context)) }
-    var logText by remember(context) { mutableStateOf("") }
-    var enabled by remember(context) { mutableStateOf(SettingsPrefs.getDeveloperOptions(context)) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    fun refreshLog() {
-        scope.launch(Dispatchers.IO) {
-            val text = withContext(Dispatchers.IO) { diagnosticsLogFile(context).let { if (it.exists()) it.readText() else "" } }
-            logText = text.takeLast(4000)
-        }
-    }
-    LaunchedEffect(context, logOn) { if (logOn) refreshLog() }
-    PlainPage(title = Feature.DEV, onBack = onBack) {
-        GroupLabel("Device & build")
-        GroupCard {
-            val facts = remember(context) { AppFacts.deviceFacts() }
-            val os = remember { AppFacts.osFacts() }
-            val version = remember(context) {
-                AppFacts.appVersion(context, AppFacts.fallbackVersion("", 0L))
-            }
-            ListRow("Device", value = AppFacts.deviceLabel(facts), chevron = false, first = true)
-            ListRow("Android", value = "${os.release} (SDK ${os.sdkInt})", chevron = false)
-            ListRow("Shiina", value = AppFacts.versionLabel(version), chevron = false)
-            ListRow("Developer options (OS)", value = if (developerOptionsOn(context)) "On" else "Off", chevron = false)
-            ListRow(
-                "Accessibility service",
-                value = if (DeviceAccess.granted(context, PhoneAccess.AccessibilityService)) "On" else "Off",
-                chevron = false,
-            )
-            ListRow(
-                "Wireless debugging",
-                value = when (wirelessDebuggingState(context)) {
-                    true -> "On"
-                    false -> "Off"
-                    null -> "Unknown"
-                },
-                chevron = false,
-            )
-        }
-        GroupLabel("Diagnostics")
-        GroupCard {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Developer options page", style = ShiinaType.Body, color = LocalShiinaColors.current.ink)
-                    Text(
-                        "Logs page events to filesDir/diagnostics.log while on. Nothing else is emitted; no keys are logged.",
-                        style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
-                    )
-                }
-                ShiinaSwitch(enabled, {
-                    enabled = it
-                    SettingsPrefs.setDeveloperOptions(context, it)
-                    logOn = it
-                    SettingsPrefs.setDiagnosticsLog(context, it)
-                    if (it) {
-                        scope.launch(Dispatchers.IO) {
-                            appendDiagnostics(context, "developer-options-on ${AppFacts.deviceLabel(AppFacts.deviceFacts())} SDK ${AppFacts.osFacts().sdkInt}")
-                            withContext(Dispatchers.Main) { refreshLog() }
-                        }
-                    }
-                })
-            }
-            if (logOn && logText.isNotBlank()) {
-                Text(
-                    logText, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            } else if (logOn) {
-                Text(
-                    "Log is on; no events yet. Turning this switch on wrote the first line.",
-                    style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        ShiinaButton("Copy diagnostics", {
-            val text = buildString {
-                appendLine("Shiina diagnostics")
-                appendLine("Device: ${AppFacts.deviceLabel(AppFacts.deviceFacts())}")
-                appendLine("Android SDK: ${AppFacts.osFacts().sdkInt}")
-                appendLine("Accessibility: ${DeviceAccess.granted(context, PhoneAccess.AccessibilityService)}")
-                appendLine("Developer options (OS): ${developerOptionsOn(context)}")
-                appendLine("Diagnostics log: ${if (logOn) "on" else "off"}")
-                if (logText.isNotBlank()) { appendLine("--- log ---"); appendLine(logText) }
-            }
-            copyToClipboard(context, "Shiina diagnostics", text)
-        }, large = false)
-        FooterNote("Diagnostics contain device/build facts and this page's own events only — never API keys or message content.")
-    }
-}
-
-private fun diagnosticsLogFile(context: Context): File =
-    File(context.applicationContext.filesDir, "diagnostics.log")
-
-private fun appendDiagnostics(context: Context, line: String) {
-    runCatching {
-        val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-        diagnosticsLogFile(context).appendText("[$stamp] $line\n")
-    }
-}
+// A40: the former DeveloperOptionsPage body is removed (dead duplicate).
+// Feature.DEV mounts DeveloperOptionsRoot (diagnostics/) above; the
+// device/diagnostics facts that page showed live in SelfCheck + Diagnostics.
 
 private fun dirBytes(dir: File): Long =
     dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
@@ -974,11 +898,12 @@ private fun VoiceCatalogPage(context: Context, onBack: () -> Unit) {
     // persisted and is what TtsEngine uses. No fake voices are listed.
     val engines = remember(context) { TtsEngine.installedEngines(context) }
     var chosen by remember(context) { mutableStateOf(SettingsPrefs.getTtsEngine(context)) }
-    val ttsState by remember(context) { TtsEngine(context).state }.collectAsState()
-    DisposableEffect(context) {
-        val engineCheck = TtsEngine(context)
-        onDispose { engineCheck.shutdown() }
-    }
+    // A39: one real TtsEngine instance for this page's lifetime — the picker
+    // and the Test button share it, so picking an engine is what speaks.
+    val tts = remember(context) { TtsEngine(context) }
+    val ttsState by tts.state.collectAsState()
+    DisposableEffect(tts) { onDispose { tts.shutdown() } }
+    var testText by remember { mutableStateOf("") }
     PlainPage(title = Feature.VOICE, onBack = onBack) {
         GroupLabel("Text-to-speech engines")
         GroupCard {
@@ -1004,6 +929,22 @@ private fun VoiceCatalogPage(context: Context, onBack: () -> Unit) {
                 RadioRow("System default", "Let Android choose the engine", selected = chosen == null) {
                     chosen = null
                     SettingsPrefs.setTtsEngine(context, null)
+                }
+            }
+        }
+        if (engines.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            GroupLabel("Test voice")
+            GroupCard {
+                PrefTextField("Text to speak", testText) { testText = it }
+                ShiinaButton(
+                    "Speak test",
+                    { tts.speak(testText) },
+                    enabled = testText.isNotBlank(),
+                    large = false,
+                )
+                if (ttsState.speaking) {
+                    Text("Speaking…", style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                 }
             }
         }

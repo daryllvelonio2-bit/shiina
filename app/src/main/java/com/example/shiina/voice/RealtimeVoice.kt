@@ -28,6 +28,26 @@ import kotlinx.coroutines.withContext
  * model / voice; key sealed in [VoicePrefs]) with validation and an endpoint
  * reachability test. There is NO realtime transport client in this build, so
  * this screen states that plainly and never simulates a live session.
+ *
+ * BLOCKED (live realtime session; audit 2026-12-16): Mika's realtime session
+ * client is NOT self-contained (JDK+OkHttp+existing types), so it was not
+ * ported. Exact missing Mika files/classes in Shiina:
+ * `calls/VolcRealtimeClient.kt` (`VolcRealtimeSession : CallRealtimeSession`
+ * from `calls/CallRealtimeProvider.kt`, `CallPlaybackTruncation` from
+ * `calls/CallPlaybackTruncation.kt`, `CallPlaybackQueue` constant from
+ * `calls/CallPcmBridge.kt`, `CallVoiceProtocol` from
+ * `calls/CallVoiceProfiles.kt`, `CallPolicy.isChineseLanguage` from
+ * `calls/CallPolicy.kt`); `calls/OpenAiCallProtocol.kt` needs
+ * `RetiredVoiceModels` + `VoiceCapability` (`voice/model/ *`) and
+ * `CallMsg.ENDPOINT_INVALID`/`CallInvalid`/`requireCall`
+ * (`calls/CallMsg.kt`); `voice/vendors/OpenAiRealtimeSpeech.kt` needs
+ * `VendorHttp` (`voice/vendors/VendorHttp.kt`) + `VendorTts.pieces`
+ * (`voice/vendors/VendorTts.kt`); `voice/model/RealtimeSelectionController.kt`
+ * + `voice/model/adapters/RealtimeAdapters.kt` need the whole voice-model
+ * catalog (`VoiceModelEnvironment`, `VoiceCatalogStore`,
+ * `VoiceAdapterRegistry`, `ResolvedVoiceModel`, `RealtimeBinding`, …).
+ * None of those files exist under Shiina `calls/` or `voice/model/`.
+ * Configs below are validated + sealed only.
  */
 @Composable
 fun RealtimeVoiceRoot(onBack: () -> Unit) {
@@ -40,9 +60,9 @@ fun RealtimeVoiceRoot(onBack: () -> Unit) {
     var testResult by remember { mutableStateOf<String?>(null) }
 
     PlainPage(title = "Realtime voice", onBack = onBack) {
-        GroupCard(note = "Transport not wired: no realtime speech client is included in this build, so a saved config cannot start a live conversation yet. Configurations are validated and stored encrypted on this phone.") {
+        GroupCard(note = "Transport not wired: no realtime session client class in this build (missing OpenAiRealtimeSpeech / RealtimeSelectionController / RealtimeAdapters / VolcRealtimeClient / VolcRealtimeProtocol / CallRealtimeProvider), so a saved config cannot start a live conversation yet. Configurations are validated and stored encrypted on this phone.") {
             Text(
-                "Realtime transport is not wired in this build. Saving a provider here only stores its configuration — it does not connect, stream audio, or speak.",
+                "Realtime transport is not wired in this build: blocked on the missing realtime session client (`OpenAiRealtimeSpeech`, `RealtimeSelectionController`, `RealtimeAdapters`, `VolcRealtimeClient`/`VolcRealtimeProtocol`, `CallRealtimeProvider`). Saving a provider here only stores its configuration — it does not connect, stream audio, or speak.",
                 style = ShiinaType.Caption,
                 color = c.ink3,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -83,7 +103,7 @@ fun RealtimeVoiceRoot(onBack: () -> Unit) {
                                 val result = withContext(Dispatchers.IO) {
                                     VoiceEndpointTest.probe(config.endpoint)
                                 }
-                                testResult = "${config.name}: $result (reachability only — no realtime session was started)"
+                                testResult = "${config.name}: $result (reachability only — no realtime session was started; blocked on missing realtime session client)"
                             }
                         },
                     )

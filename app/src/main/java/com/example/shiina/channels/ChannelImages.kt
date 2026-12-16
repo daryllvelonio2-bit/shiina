@@ -71,6 +71,7 @@ data class SavedChannelImage(
  */
 class ChannelImages(
     private val filesDir: File,
+    exportOpener: ((String) -> InputStream?)? = null,
 ) {
     /** filesDir/workspace/<threadId>/inbox — threadIds are channel-scoped and filesystem-safe by construction. */
     fun inboxDir(threadId: String): File = File(File(File(filesDir, "workspace"), threadId), "inbox")
@@ -120,7 +121,7 @@ class ChannelImages(
 
     suspend fun read(peer: ChannelPeer, image: Delivery.Image): ByteArray = withContext(Dispatchers.IO) {
         if (image.uri.startsWith("content://")) {
-            throw IOException("content:// export reader is host-wired (openExport); refusing to read directly: ${image.uri}")
+            throw IOException("content:// exports must go through readWithExport (ContentResolver opener wired by the channel runtimes): ${image.uri}")
         }
         val relative = image.uri.removePrefix("/workspace/").trimStart('/')
         require(relative.startsWith("inbox/")) { "Outbound image outside inbox: ${image.uri}" }
@@ -129,15 +130,39 @@ class ChannelImages(
         f.readBytes()
     }
 
-    /** Host hook for content:// exports (ChatState-owned); null = refused honestly. */
-    @Volatile var openExport: ((String) -> InputStream?)? = null
+    /**
+     * content:// export opener. The channel runtimes wire this to the
+     * ContentResolver ([contentResolverOpener]); a host/test may override the
+     * instance var. Null = refused honestly (never read directly).
+     */
+    @Volatile var openExport: ((String) -> InputStream?)? = exportOpener
 
     suspend fun readWithExport(peer: ChannelPeer, image: Delivery.Image): ByteArray {
         if (!image.uri.startsWith("content://")) return read(peer, image)
-        val opener = openExport ?: throw IOException("content:// export reader is host-wired; refusing: ${image.uri}")
+        val opener = openExport ?: throw IOException("No content:// export opener wired; refusing: ${image.uri}")
         return withContext(Dispatchers.IO) {
-            opener(image.uri)?.use { it.readBytes() }
-                ?: throw IOException("Cannot read exported image: ${image.uri}")
+            opener(image.uri)?.use { input ->
+                if (image.size > 0) {
+                    // Bounded by the verified declared size (Mika readBounded):
+                    // a stream longer than declared is not the verified image.
+                    val cap = minOf(image.size, Int.MAX_VALUE - 1L) + 1
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0L
+                    while (total < cap) {
+                        val n = input.read(buf, 0, minOf(buf.size.toLong(), cap - total).toInt())
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        total += n
+                    }
+                    if (total > image.size) {
+                        throw IOException("Exported image larger than its declared size: ${image.uri}")
+                    }
+                    out.toByteArray()
+                } else {
+                    input.readBytes()
+                }
+            } ?: throw IOException("Cannot read exported image: ${image.uri}")
         }
     }
 
@@ -155,6 +180,16 @@ class ChannelImages(
     }
 
     companion object {
+        /**
+         * The ContentResolver opener the channel runtimes wire in
+         * (Mika `ChannelImages` factory parity): task-exported content://
+         * images resolve through the platform resolver, nothing else.
+         */
+        fun contentResolverOpener(context: android.content.Context): (String) -> InputStream? {
+            val resolver = context.applicationContext.contentResolver
+            return { uri -> runCatching { resolver.openInputStream(android.net.Uri.parse(uri)) }.getOrNull() }
+        }
+
         /** Only filename-safe characters, no leading dots; [fallback] when nothing survives. */
         fun safeName(raw: String, fallback: String = "image.jpg"): String =
             raw.replace(Regex("[^A-Za-z0-9._-]"), "_").trimStart('.').ifBlank { fallback }

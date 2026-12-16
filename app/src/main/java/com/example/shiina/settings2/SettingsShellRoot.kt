@@ -8,16 +8,38 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.shiina.BuildConfig
 import com.example.shiina.settings.AppFacts
@@ -77,24 +99,42 @@ fun <T> NavSlide(
  *   e.g. "debug"), and storage used via `StatFs` on `filesDir` (the same
  *   partition [AppFacts.internalStorage] reads). Nothing is estimated:
  *   "used" is total minus free from the statfs blocks.
- * - Search field filters [SETTINGS_DESTINATION_INDEX], which is built from the
- *   REAL ids grepped in this repo (see that file's KDoc). Tapping a result calls
- *   [onOpenDestination] with the exact id string. When the host passes no
- *   callback the rows are inert and an honest "search only — navigation not
- *   wired" note is shown instead of pretending to navigate.
- * - [onOpenDestination] receives the raw id plus its [SettingsDestination.source]
- *   system ("SettingsRoute" / "Feature" / "SettingsPage") so the host can route
- *   it with its existing `when` blocks; the two-arg form is a convenience for
- *   hosts that only need the id.
+ * - Search: blank query lists all 29 [SETTINGS_DESTINATION_INDEX] pages
+ *   (unmounted rows show their exact [SettingsDestination.blocker] and are
+ *   never clickable). A typed query switches to the extended ranked index
+ *   ([SettingsSearchIndex] via [SettingsSearch.search]): in-page items,
+ *   model sub-routes, and outside-settings destinations, capability-gated
+ *   ([SettingsRequirement] — Root needs a live `su`, Sandbox needs the
+ *   sandbox port on this build, the rest are always wired in Shiina),
+ *   with matched text highlighted. Tapping a result calls
+ *   [onOpenDestination] with the page name (or entry id for non-page
+ *   entries, whose first argument is the entry id) plus its host target;
+ *   in-page focus keys travel in that first argument for host consumption
+ *   (the sub-pages do not highlight yet — host-owned, see P225 report).
+ *   When the host passes no callback every row is inert and an honest
+ *   "search only — navigation not wired" note is shown instead of
+ *   pretending to navigate.
+ * - [onOpenDestination] receives the page name plus its [SettingsDestination.hostTarget]
+ *   (`Route.*` / `Route.Feature:<key>`) so the host can route it with its
+ *   existing `when` blocks.
+ * - Deep links (P225): [initialQuery] seeds the search box so a host that
+ *   resolved `shiina://settings/<page>` via [parseSettingsDeepLink] can land
+ *   here filtered. WIRED: `ShiinaApp` mounts this root as
+ *   `Route.SettingsShell` with a real [onOpenDestination] routing
+ *   [SettingsDestination.hostTarget], consumes `shiina://settings/<page>`
+ *   intents (every current destination is mounted, so they route directly;
+ *   the shell-filtered landing remains for any future unmounted entry), and
+ *   the manifest declares the `shiina://settings` VIEW/BROWSABLE filter.
  */
 @Composable
 fun SettingsShellRoot(
     onBack: () -> Unit,
-    onOpenDestination: ((id: String, source: String) -> Unit)? = null,
+    onOpenDestination: ((pageName: String, hostTarget: String) -> Unit)? = null,
+    initialQuery: String = "",
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(initialQuery) }
 
     val version = remember(context) {
         AppFacts.appVersion(context, AppFacts.fallbackVersion(BuildConfig.VERSION_NAME, 1L))
@@ -109,6 +149,37 @@ fun SettingsShellRoot(
 
     val results = filterDestinationIndex(SETTINGS_DESTINATION_INDEX, query)
     val wired = onOpenDestination != null
+
+    // Capability gates for the extended search (Mika SettingsRequirement
+    // parity): Root only with a live su (RootControl, refreshed like
+    // RootScreen), Sandbox only when the port is on this build's classpath
+    // (RuntimePage's presence read). Every other Shiina page is wired
+    // unconditionally, so those requirements are always present.
+    val rootControl = remember(context) {
+        runCatching { com.example.shiina.cap.phone.PhoneServices.of(context).shellManager.root }.getOrNull()
+    }
+    val rootState by rootControl?.state?.collectAsState()
+        ?: remember { mutableStateOf(com.example.shiina.cap.phone.setup.RootControl.State()) }
+    LaunchedEffect(rootControl) { rootControl?.refresh() }
+    val sandboxPresent = remember {
+        runCatching { Class.forName("com.example.shiina.files.SandboxPortImpl") }.isSuccess
+    }
+    val have = remember(rootState.suPresent, sandboxPresent) {
+        buildSet {
+            add(SettingsRequirement.Recovery)
+            add(SettingsRequirement.McpServers)
+            add(SettingsRequirement.Developer)
+            add(SettingsRequirement.Personas)
+            add(SettingsRequirement.Memory)
+            add(SettingsRequirement.ModelSubPages)
+            if (rootState.suPresent) add(SettingsRequirement.Root)
+            if (sandboxPresent) add(SettingsRequirement.Sandbox)
+        }
+    }
+    val hits = remember(query, have) {
+        if (query.isBlank()) emptyList()
+        else SettingsSearch.search(SettingsSearchIndex.resolve(SettingsSearchIndex.available(have)), query)
+    }
 
     PlainPage(title = "Settings", onBack = onBack) {
         GroupLabel("Status")
@@ -128,25 +199,111 @@ fun SettingsShellRoot(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
-        if (results.isEmpty()) {
-            Text("No matching settings", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.padding(16.dp))
-        } else {
+        if (query.isBlank()) {
+            // Landing list: the 29-page index, blocker-honest for any
+            // unmounted row (none today — see SettingsDestinationIndex).
             GroupCard {
                 results.forEachIndexed { idx, entry ->
+                    val clickable = wired && entry.mounted
                     ListRow(
                         title = entry.label,
-                        subtitle = entry.id,
+                        subtitle = if (entry.mounted) {
+                            listOfNotNull(
+                                entry.path.takeIf { it.isNotBlank() },
+                                "${entry.page.name} · ${entry.hostTarget} · ${entry.deepLink}",
+                            ).joinToString(" · ")
+                        } else {
+                            "Not wired — ${entry.blocker}"
+                        },
                         first = idx == 0,
-                        chevron = wired,
-                        onClick = if (wired) ({ onOpenDestination(entry.id, entry.source) }) else null,
+                        chevron = clickable,
+                        enabled = entry.mounted,
+                        onClick = if (clickable) ({ onOpenDestination?.invoke(entry.page.name, entry.hostTarget) }) else null,
                     )
                 }
             }
+            Text(
+                "${results.size} of ${SETTINGS_DESTINATION_INDEX.size} destinations",
+                style = ShiinaType.Hint, color = c.ink3,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        } else if (hits.isEmpty()) {
+            Text("No matching settings", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.padding(16.dp))
+        } else {
+            GroupCard {
+                hits.forEachIndexed { idx, hit ->
+                    val target = searchHostTarget(hit.item.entry.destination)
+                    // First argument: page name for page entries, the entry id
+                    // (= focus key) for in-page entries, entry id otherwise —
+                    // the host currently routes on the target alone and drops
+                    // this, which is where focus consumption plugs in.
+                    val dest = hit.item.entry.destination
+                    val pageName = (dest as? SettingsSearchDestination.Page)
+                        ?.let { if (it.item != null) hit.item.entry.id else it.page.name }
+                        ?: hit.item.entry.id
+                    SettingsSearchResultRow(
+                        hit = hit,
+                        first = idx == 0,
+                        onClick = if (wired && target.isNotBlank()) {
+                            ({ onOpenDestination?.invoke(pageName, target) })
+                        } else null,
+                    )
+                }
+            }
+            Text(
+                "${hits.size} matching settings",
+                style = ShiinaType.Hint, color = c.ink3,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
         }
-        Text(
-            "${results.size} of ${SETTINGS_DESTINATION_INDEX.size} destinations",
-            style = ShiinaType.Hint, color = c.ink3,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
     }
 }
+
+/** One ranked search hit: highlighted title + ancestor path, Mika's result-row shape. */
+@Composable
+private fun SettingsSearchResultRow(hit: SettingsSearchHit, first: Boolean, onClick: (() -> Unit)?) {
+    val c = LocalShiinaColors.current
+    Column {
+        if (!first) {
+            Box(
+                Modifier.fillMaxWidth().padding(start = 16.dp)
+                    .height(0.5.dp).background(c.hair),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+                .padding(horizontal = 16.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    highlighted(hit.item.title, hit.titleMatches, c.accent),
+                    style = ShiinaType.Body, color = c.ink,
+                )
+                if (hit.item.path.isNotEmpty()) {
+                    Text(
+                        highlighted(hit.item.path, hit.pathMatches, c.accent),
+                        style = ShiinaType.Caption, color = c.ink3,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+            if (onClick != null) {
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    Icons.Filled.ChevronRight, contentDescription = null,
+                    tint = c.ink3.copy(alpha = 0.6f), modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Marks [ranges] in [text] with accent semibold (Mika's `highlighted`). */
+private fun highlighted(text: String, ranges: List<IntRange>, color: Color): AnnotatedString =
+    buildAnnotatedString {
+        append(text)
+        val style = SpanStyle(color = color, fontWeight = FontWeight.SemiBold)
+        for (r in ranges) addStyle(style, r.first, r.last + 1)
+    }

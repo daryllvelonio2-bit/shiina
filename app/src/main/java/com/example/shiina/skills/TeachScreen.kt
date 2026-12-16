@@ -3,6 +3,7 @@ package com.example.shiina.skills
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +28,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.learn.skills.PersonalSkill
+import com.example.shiina.core.learn.skills.PersonalSkills
+import com.example.shiina.core.learn.skills.SkillStatus
+import com.example.shiina.core.learn.teach.TeachEdit
+import com.example.shiina.core.learn.teach.TeachDraft
+import com.example.shiina.core.learn.teach.TeachKind
+import com.example.shiina.core.learn.teach.TeachObservation
+import com.example.shiina.core.learn.teach.TeachPhase
+import com.example.shiina.core.learn.teach.TeachRoute
+import com.example.shiina.core.learn.teach.TeachSession
+import com.example.shiina.core.learn.teach.TeachStep
+import com.example.shiina.core.learn.teach.TeachTrace
+import com.example.shiina.core.learn.teach.teachGoalAccepted
+import com.example.shiina.a11y.AccessibilityTeachCapture
 import com.example.shiina.settings.SkillsRegistry
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
@@ -35,6 +49,9 @@ import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Builds the full skill markdown for a taught (written) skill: core YAML
@@ -74,22 +91,29 @@ fun buildTaughtMarkdown(title: String, instructions: String, steps: List<String>
 }
 
 /**
- * Mount contract (agent 1): the `Route.Teach` branch mounts
- * `TeachRoot(onBack, onSaved)` (replacing today's `FeaturePage("Teach Shiina")`
- * placeholder). [onSaved] fires after a successful registry write so the
- * host can pop back to Skills or refresh it.
+ * Mount contract: `TeachRoot(onBack, onSaved)`; [onSaved] fires after a
+ * successful save so the host can pop back to Skills or refresh it.
  *
- * P148 is capture-once manual authoring: title + instructions + optional
- * editable example steps, labelled honestly as writing instructions. The
- * core Teach model (`TeachSession`/`TeachStep`, `TeachDraft`) describes
- * recorded demonstrations assembled into pending drafts via a
- * `PersonalSkills` store; no such app store exists, and no recording is
- * simulated here. Save path (REPORT): `SkillsRegistry.add(name, description)`
- * — name derived from the title, description = first instruction line —
- * the same registry path as import, marking the skill pending review.
+ * P148, two honest paths:
+ * - Manual authoring (below): title + instructions + optional example
+ *   steps, saved as a full-text personal skill on trial in the real
+ *   store (source=user), plus a registry row so it also shows in Device
+ *   skills. Nothing is recorded; the page says so.
+ * - Capture once: a live accessibility observation source while the user
+ *   demonstrates on screen — the host's [capture] when supplied, else the
+ *   app's own accessibility service via a11y `AccessibilityTeachCapture`
+ *   when it is connected. Each observation is reduced through core
+ *   `TeachTrace.reduce`, the demo is folded with `TeachRoute.fold`,
+ *   drafted with core `TeachDraft` (local assembly, no model), and saved
+ *   as a pending draft in the same store for Approve/Reject in Skills.
+ *   With no live source this section is absent rather than simulated.
  */
 @Composable
-fun TeachRoot(onBack: () -> Unit, onSaved: () -> Unit = {}) {
+fun TeachRoot(
+    onBack: () -> Unit,
+    onSaved: () -> Unit = {},
+    capture: TeachCaptureSource? = null,
+) {
     val context = LocalContext.current
     val colors = LocalShiinaColors.current
     var title by remember { mutableStateOf("") }
@@ -97,6 +121,16 @@ fun TeachRoot(onBack: () -> Unit, onSaved: () -> Unit = {}) {
     var steps by remember { mutableStateOf(listOf("")) }
     var error by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf<String?>(null) }
+    val teachScope = androidx.compose.runtime.rememberCoroutineScope()
+    val store = remember(context) { personalSkillsStore(context) }
+    // P148: the default live source is this app's accessibility service
+    // when connected (a11y/TeachCapture); a host-supplied [capture] still
+    // wins, and with the service off the section stays absent below rather
+    // than simulated. Recomputed on (re)entry to this screen.
+    val liveCapture = remember(context) {
+        AccessibilityTeachCapture().takeIf { it.isLive() }
+    }
+    val effectiveCapture = capture ?: liveCapture
 
     PlainPage(title = "Teach Shiina", onBack = onBack) {
         Text(
@@ -105,6 +139,34 @@ fun TeachRoot(onBack: () -> Unit, onSaved: () -> Unit = {}) {
             style = ShiinaType.Caption, color = colors.ink3,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
+        if (effectiveCapture != null) {
+            val pm = context.packageManager
+            val launcherIntent = android.content.Intent(android.content.Intent.ACTION_MAIN)
+                .addCategory(android.content.Intent.CATEGORY_HOME)
+            val launchers = runCatching {
+                pm.queryIntentActivities(launcherIntent, 0).mapNotNull { it.activityInfo?.packageName }.toSet()
+            }.getOrDefault(emptySet())
+            val browserIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com"))
+            val browsers = runCatching {
+                pm.queryIntentActivities(browserIntent, 0).mapNotNull { it.activityInfo?.packageName }.toSet()
+            }.getOrDefault(emptySet())
+            GroupLabel("From a demo")
+            GroupCard {
+                TeachCaptureSection(
+                    store = store,
+                    capture = effectiveCapture,
+                    ownPackage = context.packageName,
+                    launcherPackages = launchers,
+                    browserPackages = browsers,
+                    appLabel = { pkg ->
+                        runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+                    },
+                    onSaved = { onSaved() },
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            GroupLabel("Write it down instead")
+        }
         GroupCard {
             SkillTextField("Title", title) { title = it }
             SkillTextField("Instructions", instructions, singleLine = false) { instructions = it }
@@ -178,18 +240,163 @@ fun TeachRoot(onBack: () -> Unit, onSaved: () -> Unit = {}) {
             } else {
                 error = null
                 val name = title.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
-                val entry = SkillsRegistry.add(
-                    context,
-                    name,
-                    instructions.trim().lineSequence().firstOrNull()?.trim().orEmpty(),
-                )
-                saved = entry?.name ?: name
-                if (entry != null) onSaved()
+                    .take(64).trim('-').ifBlank { "taught-skill" }
+                val markdown = buildTaughtMarkdown(title, instructions, steps.filter { it.isNotBlank() })
+                val description = instructions.trim().lineSequence().firstOrNull()?.trim().orEmpty()
+                teachScope.launch(Dispatchers.IO) {
+                    val stored = runCatching {
+                        store.put(
+                            PersonalSkill(
+                                name = name, markdown = PersonalSkills.withName(markdown, name),
+                                status = SkillStatus.trial, learnedFrom = null, replacesDraftOf = null,
+                                createdAt = System.currentTimeMillis(), outcomes = emptyList(),
+                                source = PersonalSkill.SOURCE_USER,
+                            )
+                        )
+                        store.get(name)?.markdown == PersonalSkills.withName(markdown, name)
+                    }.getOrDefault(false)
+                    val entry = runCatching { SkillsRegistry.add(context, name, description) }.getOrNull()
+                    withContext(Dispatchers.Main) {
+                        saved = if (stored) name else null
+                        if (!stored) error = "That skill could not be saved in full on this device."
+                        if (stored || entry != null) onSaved()
+                    }
+                }
             }
         }, large = false)
         FooterNote(
-            "Saved through SkillsRegistry as a pending-review skill (name + description). " +
-                "Full instruction bodies need a body store in the registry."
+            "Saved with its full text on this device (trial, source: written by you), plus a " +
+                "name/description row under Device skills. It becomes regular after a verified use."
         )
     }
+}
+
+// ----------------------------------------------------------------------
+// P148 capture-once: demonstrate on screen, save the demo as a skill.
+// The host supplies [TeachCaptureSource] (live observations from the
+// accessibility service); core TeachTrace/TeachRoute/TeachDraft do the
+// folding and drafting. No source = section absent, never simulated.
+
+/** Live demo observations while the user performs the task on screen. */
+interface TeachCaptureSource {
+    /** Emits observations until cancelled (collection stops when the demo ends). */
+    suspend fun observe(collect: (TeachObservation) -> Unit)
+}
+
+@Composable
+fun TeachCaptureSection(
+    store: com.example.shiina.core.learn.skills.PersonalSkills,
+    capture: TeachCaptureSource,
+    ownPackage: String,
+    launcherPackages: Set<String>,
+    browserPackages: Set<String>,
+    appLabel: (String) -> String,
+    onSaved: () -> Unit = {},
+) {
+    val colors = LocalShiinaColors.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var goal by remember { mutableStateOf("") }
+    var session by remember { mutableStateOf<TeachSession?>(null) }
+    var recording by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var draft by remember { mutableStateOf<com.example.shiina.core.learn.skills.PersonalSkill?>(null) }
+    var draftId by remember { mutableStateOf<String?>(null) }
+
+    fun start() {
+        if (!teachGoalAccepted(goal)) {
+            notice = "Say what you want Shiina to learn first (at least 2 characters)."
+            return
+        }
+        notice = null; draft = null; draftId = null
+        val id = java.util.UUID.randomUUID().toString().replace("-", "").take(32)
+        session = TeachSession(id = id, goal = goal.trim(), phase = TeachPhase.Recording)
+        recording = true
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                capture.observe { obs ->
+                    val current = session ?: return@observe
+                    session = TeachTrace.reduce(current, obs, ownPackage)
+                }
+            }
+        }
+    }
+
+    fun finish() {
+        val current = session ?: return
+        recording = false
+        busy = true
+        scope.launch(Dispatchers.IO) {
+            val done = current.copy(phase = TeachPhase.Reviewing)
+            val route = TeachRoute.fold(done.steps, launcherPackages, browserPackages, appLabel)
+            val result = if (route.steps.any { it.kind != null }) {
+                TeachDraft.draft(
+                    session = done, route = route, model = null,
+                    toolNames = com.example.shiina.core.assembly.knownToolNames(),
+                    scriptTool = com.example.shiina.core.assembly.knownTools().nameOf(com.example.shiina.core.tool.Verb.RunBundledScript),
+                    runnableScripts = emptySet(),
+                    nameTaken = { name -> store.get(name) != null },
+                    nowMs = System.currentTimeMillis(),
+                )
+            } else null
+            withContext(Dispatchers.Main) {
+                busy = false
+                session = done
+                if (result == null) {
+                    notice = "No usable steps were captured. Demonstrate the taps yourself, then finish again."
+                } else {
+                    val id = java.util.UUID.randomUUID().toString()
+                    runCatching { store.putPending(id, result.skill) }
+                    draft = result.skill; draftId = id
+                    notice = "Draft saved for your approval in Skills."
+                    onSaved()
+                }
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("Capture once", style = ShiinaType.BodyStrong, color = colors.ink)
+        Text(
+            "Demonstrate it on screen yourself; Shiina records the taps (never passwords or typed text) " +
+                "and turns the route into a draft skill for your approval.",
+            style = ShiinaType.Caption, color = colors.ink3, modifier = Modifier.padding(top = 4.dp),
+        )
+        SkillTextField("What should Shiina learn?", goal) { goal = it }
+        val live = session
+        Text(
+            when {
+                busy -> "Saving the demo…"
+                recording -> "Recording… ${live?.steps?.size ?: 0} step(s) so far"
+                draft != null -> "Draft: ${draft!!.name} — approve or reject it in Skills."
+                else -> "Not recording."
+            },
+            style = ShiinaType.Caption, color = colors.ink2, modifier = Modifier.padding(vertical = 4.dp),
+        )
+        if (recording) {
+            ShiinaButton("Finish and save draft", { finish() }, large = false, enabled = !busy)
+        } else {
+            ShiinaButton("Start recording", { start() }, large = false, enabled = !busy)
+        }
+        val liveSteps = live?.steps.orEmpty()
+        liveSteps.takeLast(8).forEachIndexed { i, step ->
+            Text(
+                "${liveSteps.size - 7 + i}. ${teachStepLine(step)}",
+                style = ShiinaType.Caption, color = colors.ink2,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        notice?.let {
+            Text(it, style = ShiinaType.Caption, color = colors.ink3, modifier = Modifier.padding(top = 6.dp))
+        }
+        @Suppress("UNUSED_EXPRESSION") draftId
+    }
+}
+
+private fun teachStepLine(step: TeachStep): String = buildString {
+    append(step.kind.name.lowercase())
+    step.window?.let { append(" · ").append(it) }
+    step.nodeName?.let { append(" · ").append(it) }
+    if (step.insufficient) append(" · not enough detail to replay as coordinates")
+    if (step.sensitiveOmitted) append(" · typed text not saved")
 }

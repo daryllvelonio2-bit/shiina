@@ -11,6 +11,7 @@ import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import com.example.shiina.a11y.ShiinaNotificationListener
 import com.example.shiina.core.model.usage.ProactiveBudget
 import com.example.shiina.core.proactive.CatchUp
 import com.example.shiina.core.proactive.LiveUpdates
@@ -22,6 +23,7 @@ import com.example.shiina.core.proactive.NoticeRecord
 import com.example.shiina.core.proactive.NoticeShapes
 import com.example.shiina.core.proactive.TriageConsent
 import com.example.shiina.core.proactive.TriageTarget
+import com.example.shiina.diagnostics.DiagLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -58,6 +60,17 @@ import java.util.Locale
  * - Light-model role: [TriageHooks] is built by the host from
  *   ProviderModelFactory; with no light role persisted, target = main pick
  *   or null (gate NoModel says so).
+ * - P193 diagnostics producer (wave 11J): triage log lines now go to
+ *   DiagLog as `proactive_triage` events ONLY when the persisted
+ *   diagnostics-log switch (`SettingsPrefs.getDiagnosticsLog`) is on —
+ *   previously they went to logcat unconditionally and the switch gated
+ *   nothing. Lines carry result class + counts only, never text (the
+ *   TriageRunner contract), so the diag screen's "Diagnostics log On/Off"
+ *   row is now truthful. The ProactiveDiag page itself lives in
+ *   settings2/ProactiveRoots.kt (not owned here) and reads this runtime.
+ * - P193 sensitive inference: TriageRunner/core never produce health/
+ *   finance/etc. inferences (no LearnRunner exists to produce them), so
+ *   "never kept" holds by construction — there is no filter to bypass.
  *
  * The switch is [SettingsPrefs.getReadNotifications] (existing persisted
  * flag). This class owns its transitions: [start] at process start when on,
@@ -95,7 +108,18 @@ class ProactiveRuntime(
         consent = ::consentNow,
         budgetLimit = { ProactiveBudget.DEFAULT_DAILY_LIMIT },
         language = ::triageLanguage,
-        log = { Log.i(TAG, it) },
+        // P193 diag producer: counts-only lines -> DiagLog, gated on the
+        // persisted diagnostics-log switch; logcat keeps the same line
+        // either way (device debug), DiagLog only when the switch is on.
+        log = { line ->
+            Log.i(TAG, line)
+            if (runCatching {
+                    com.example.shiina.settings.SettingsPrefs.getDiagnosticsLog(app)
+                }.getOrDefault(false)
+            ) {
+                DiagLog.record("proactive_triage", line.take(400))
+            }
+        },
     )
     val triageState: StateFlow<TriageState> = triage.state
 
@@ -467,7 +491,7 @@ class ProactiveRuntime(
 
     /** Unlock/connect catch-up: reconcile with the shade, then admit what is still there. */
     private fun catchUp(s: ShiinaNotificationListener) {
-        val active = s.activeOrNull() ?: run {
+        val active = ShiinaNotificationListener.activeOrNull() ?: run {
             Log.i(TAG, "catch-up read failed, still owed")
             return
         }

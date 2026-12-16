@@ -5,21 +5,21 @@ import android.os.Bundle
 import android.speech.RecognitionService
 
 /**
- * Honest [RecognitionService] stub (P235).
+ * Placeholder [RecognitionService] (P235, Mika shape verbatim).
  *
- * Shiina registers this so the system has a recognizer to point at, but this
- * build ships NO speech-to-text engine behind it: every listening request is
- * answered immediately with an error via the callback — no audio is recorded,
- * no transcript is invented, and support checks report not-supported rather
- * than a fake yes (the support callback is answered with `onError`).
+ * Android only lists an app as a selectable default assistant when it also
+ * registers a recognition service, so Shiina registers this one — and, like
+ * Mika's, it intentionally serves no recognition for other apps: every
+ * listening request is answered immediately with `ERROR_CLIENT`, no audio is
+ * recorded, no transcript is invented, and support checks report the error
+ * rather than a fake yes.
  *
- * BLOCKED (named, not faked): a real recognizer needs an engine — either the
- * platform on-device recognizer through the host's VoiceInputController path
- * (in-app only, not a RecognitionService bridge), or a configured vendor STT
- * endpoint (VoicePrefs vendor configs) with a streaming client. Wiring
- * either into this service is host work outside this wave; until then this
- * stub's error is the truthful answer and callers (including our own voice
- * UI) must not route through it expecting text.
+ * Shiina's own voice input never routes through this service:
+ * `setup/VoiceInputController` speaks to the system `SpeechRecognizer` and,
+ * when Shiina itself is the system-default recognizer, names a non-Shiina
+ * service instead (see its `createRecognizer`). Vendor STT in `voice/` is
+ * likewise in-app only. The manifest full name is load-bearing (system
+ * settings store it) — do not rename.
  */
 class ShiinaRecognitionService : RecognitionService() {
 
@@ -54,9 +54,7 @@ class ShiinaRecognitionService : RecognitionService() {
         // Nothing was started (see above); cancelling is a no-op by contract.
     }
 
-    override fun onStopListening(callback: Callback) {
-        runCatching { callback.error(ERROR_NOT_WIRED) }
-    }
+    override fun onStopListening(callback: Callback) = Unit
 
     override fun onCheckRecognitionSupport(
         recognizerIntent: Intent,

@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.example.shiina.keepalive.RemoteUnlockStore
 import com.example.shiina.setup.PhoneSetupPorts
 import com.example.shiina.setup.copyToClipboard
 import com.example.shiina.setup.readPhoneChecks
@@ -48,15 +49,23 @@ import com.example.shiina.ui.theme.ShiinaType
  * The built-in-helper sentence is the wizard's honest state verbatim in
  * substance: pairing needs the built-in helper, which isn't wired into this
  * build yet (no Android TLS exporter / identity store in `:app`).
+ *
+ * P203 addition below the preference switch: the remote wake/unlock
+ * permission ([RemoteUnlockStore], default off). Core device tools
+ * (`mika_wake_device`/`mika_unlock_device`) and MCP-origin task unlock
+ * authorization read exactly this switch; PIN/password unlock additionally
+ * needs the sealed credential configured under Phone control on this
+ * phone — the computer can never set or read it.
  */
 @Composable
-fun ComputerRoot(onBack: () -> Unit) {
+fun ComputerRoot(onBack: () -> Unit, onOpenTaskLog: (() -> Unit)? = null) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
     var checks by remember(context) { mutableStateOf(readPhoneChecks(context)) }
     var pairingPort by remember(context) { mutableStateOf(PhoneSetupPorts.lastPairingPort(context)) }
     var connectPort by remember(context) { mutableStateOf(PhoneSetupPorts.lastConnectPort(context)) }
     var accessOn by remember(context) { mutableStateOf(ComputerPrefs.accessEnabled(context)) }
+    var unlockOn by remember(context) { mutableStateOf(RemoteUnlockStore.remoteEnabled(context)) }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -65,6 +74,7 @@ fun ComputerRoot(onBack: () -> Unit) {
                 pairingPort = PhoneSetupPorts.lastPairingPort(context)
                 connectPort = PhoneSetupPorts.lastConnectPort(context)
                 accessOn = ComputerPrefs.accessEnabled(context)
+                unlockOn = RemoteUnlockStore.remoteEnabled(context)
             }
         }
         owner.lifecycle.addObserver(observer)
@@ -89,6 +99,24 @@ fun ComputerRoot(onBack: () -> Unit) {
                 ShiinaSwitch(accessOn, onCheckedChange = { on ->
                     accessOn = on
                     ComputerPrefs.setAccessEnabled(context, on)
+                })
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Allow computer to wake & unlock", style = ShiinaType.Body, color = c.ink)
+                    Text(
+                        "Off by default. When on, an authenticated computer may wake this screen " +
+                            "and unlock it with the credential you set under Phone control on this " +
+                            "phone. The credential is never sent to the computer.",
+                        style = ShiinaType.Caption, color = c.ink3,
+                    )
+                }
+                ShiinaSwitch(unlockOn, onCheckedChange = { on ->
+                    unlockOn = on
+                    RemoteUnlockStore.setRemoteEnabled(context, on)
                 })
             }
         }
@@ -161,6 +189,18 @@ fun ComputerRoot(onBack: () -> Unit) {
                     "Run on a computer. Shiina does not run these itself, and pairing cannot be " +
                         "performed in-app until the built-in helper is wired host-side.",
                     style = ShiinaType.Hint, color = c.ink3,
+                )
+            }
+        }
+
+        if (onOpenTaskLog != null) {
+            GroupLabel("Records")
+            GroupCard {
+                ListRow(
+                    "Computer task log",
+                    subtitle = "Tasks a computer started on this phone (transport, source, goal summary)",
+                    first = true,
+                    onClick = onOpenTaskLog,
                 )
             }
         }

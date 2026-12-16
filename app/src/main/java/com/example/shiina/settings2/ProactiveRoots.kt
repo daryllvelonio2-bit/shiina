@@ -1,5 +1,8 @@
 package com.example.shiina.settings2
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
@@ -9,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -28,29 +32,42 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import java.util.Locale
 
 /**
- * P227 Proactive destination — NEW settings2 root (read-only explanation).
+ * P227 Proactive destination — settings2 root, MOUNTED as
+ * `Feature.NOTIFICATIONS` (`settings/FeaturePages.kt`), superseding the old
+ * plain toggle: the switch below writes the same persisted choice and drives
+ * the same runtime transition (off = P193 cleanup), and the diagnostics
+ * entry opens [ProactiveDiagRoot].
  *
- * The page explains what "proactive" means here and reads the real switches
- * that gate it today: [SettingsPrefs.getReadNotifications] (the persisted
- * "Read notifications" choice — the same flag the existing Settings home row
- * routes to `SettingsRoute.Proactive`, which the host maps to
- * `Feature.NOTIFICATIONS`) and the live notification-access grant from
- * [DeviceAccess]. The producer is honestly "not wired": grep finds the core
- * pipeline types under `core/proactive/` but no app-side `ProactiveRuntime`
- * wiring in `:app` (the notification page's own KDoc says the same,
- * `notifications/NotificationCenter.kt:88-91`), so no digest/notice items are
- * claimed here.
+ * Reads the real switches that gate it today:
+ * [SettingsPrefs.getReadNotifications] (the persisted "Read notifications"
+ * choice the live toggle writes) and the live notification-access grant from
+ * [DeviceAccess]. The producer row reads the LIVE [ProactiveRuntime.current]
+ * instance (the same source [ProactiveDiagRoot] uses): when a runtime runs in
+ * this process it reports its real enabled/connected state; when none runs,
+ * the row says so — it never claims "not wired" while a runtime exists, and
+ * never claims notices while none does. Learn digests still have no producer
+ * (see [ProactiveDiagRoot]).
  */
 @Composable
 fun ProactiveRoot(onBack: () -> Unit) {
     val context = LocalContext.current
-    val readOn = remember(context) { SettingsPrefs.getReadNotifications(context) }
+    val c = LocalShiinaColors.current
+    var showDiag by remember { mutableStateOf(false) }
+    if (showDiag) {
+        ProactiveDiagRoot(onBack = { showDiag = false })
+        return
+    }
+    var readOn by remember(context) { mutableStateOf(SettingsPrefs.getReadNotifications(context)) }
     val accessGranted = remember(context) { DeviceAccess.granted(context, PhoneAccess.NotificationAccess) }
+    val runtime = remember { ProactiveRuntime.current() }
+    val enabled by runtime?.enabled?.collectAsState() ?: remember { mutableStateOf(false) }
+    val connected by runtime?.isConnected?.collectAsState() ?: remember { mutableStateOf(false) }
 
     PlainPage(title = "Proactive", onBack = onBack) {
         GroupLabel("What this is")
@@ -58,17 +75,31 @@ fun ProactiveRoot(onBack: () -> Unit) {
             ListRow(
                 "Proactive notices",
                 subtitle = "When on, Shiina can surface things from your notifications without you asking. " +
-                    "The noticing pipeline itself is not wired in this build yet, so nothing is produced today.",
+                    "The producer row below is this process's live runtime state.",
                 first = true, chevron = false,
             )
         }
         GroupLabel("Switches")
         GroupCard {
-            ListRow(
-                "Read notifications",
-                value = if (readOn) "On" else "Off",
-                first = true, chevron = false,
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Read notifications", style = ShiinaType.Body, color = c.ink)
+                    Text(
+                        "Summarise notifications. Grant Notification access in Permissions first.",
+                        style = ShiinaType.Caption, color = c.ink3,
+                    )
+                }
+                ShiinaSwitch(readOn, onCheckedChange = { on ->
+                    readOn = on
+                    // Same write/transition the old TogglePage handler did:
+                    // persist the choice, runtime owns off-state cleanup.
+                    SettingsPrefs.setReadNotifications(context, on)
+                    runtime?.setEnabled(on)
+                })
+            }
             ListRow(
                 "Notification access (system)",
                 value = if (accessGranted) "Granted" else "Not granted",
@@ -79,12 +110,30 @@ fun ProactiveRoot(onBack: () -> Unit) {
         GroupCard {
             ListRow(
                 "Notice producer",
-                subtitle = "Not wired: the core proactive types exist, but no app runner feeds them from the notification listener yet.",
-                value = "Not wired",
+                subtitle = when {
+                    runtime == null -> "No proactive runtime runs in this process right now, so no notices are produced. It starts with Read notifications on."
+                    enabled && connected -> "Runtime is enabled and its notification listener is connected in this process."
+                    enabled -> "Runtime is enabled, but its notification listener is not connected in this process."
+                    else -> "A runtime exists in this process but is disabled (Read notifications off)."
+                },
+                value = when {
+                    runtime == null -> "No runtime"
+                    enabled && connected -> "On"
+                    enabled -> "Not bound"
+                    else -> "Off"
+                },
                 first = true, chevron = false,
             )
         }
-        FooterNote("Switches are read live from this phone. Change them on the Read notifications / Permissions pages.")
+        GroupLabel("Diagnostics")
+        GroupCard {
+            ListRow(
+                "Notification diagnostics",
+                subtitle = "Producer counts, triage log and off-state cleanup state",
+                chevron = true, first = true,
+            ) { showDiag = true }
+        }
+        FooterNote("The switch above is the same persisted choice the old toggle wrote; turning it off runs the off-state cleanup. Notification access itself is granted in Permissions.")
     }
 }
 

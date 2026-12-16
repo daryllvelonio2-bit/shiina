@@ -6,10 +6,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.shiina.diagnostics.DevOptionsStore
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -18,18 +20,33 @@ import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ValueTone
 import java.text.SimpleDateFormat
 import java.util.Date
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
  * P238 run records — NEW runrecords root (mount contract: the host calls
  * `RunRecordsRoot(onBack = ...)` from its settings nav).
  *
- * Reads ONLY [RunRecordStore.load] (`filesDir/runs/records.json`, written only
- * by the host via `RunRecordStore.recordRun`). List rows show the stored
+ * Reads ONLY [RunRecordStore.load] (`filesDir/runs/records.json`, written by
+ * the host via `RunRecordStore.recordRun` — ChatLoopRunner, gated on
+ * DevOptions.recordRunHistory). List rows show the stored
  * status, stored duration (ended−started) and stored tool names; tapping a
  * row opens [RunRecordDetail] built from the same stored fields — no prompt,
  * answer, or step data exists in the store, so none is shown or implied.
  * Empty store = [RunStatsSection]'s honest empty state, never invented runs.
+ *
+ * PLAYBACK (P238): the detail screen's Playback row opens [RunPlaybackPage]
+ * whenever a persisted timeline exists for the run — trace spans at
+ * `traces/<id>/` (written per recorded run by core TraceStore via
+ * ChatLoopRunner), read back through [RunPlaybackStore], plus
+ * `runs/<id>/events.jsonl` per-step events and `runs/<id>/screens/` frames
+ * (both written at terminal by [RunEventsStore.persist]). A run recorded
+ * before that writer existed names its exact missing files instead. The
+ * live per-step view remains the chat RunDetailPage/RunTimelineModel over
+ * in-memory RunEvents. The list page also carries [RunMetricsSection]
+ * (core RunMetrics aggregates over run-metrics.jsonl).
+ * (OTLP export below this paragraph is wired via [OtlpSender].)
  */
 @Composable
 fun RunRecordsRoot(onBack: () -> Unit) {
@@ -37,15 +54,26 @@ fun RunRecordsRoot(onBack: () -> Unit) {
     val records = remember(context) { RunRecordStore.load(context) }
     val stats = remember(records) { computeRunStats(records) }
     var selected by remember { mutableStateOf<RunRecord?>(null) }
+    var showPlayback by remember { mutableStateOf(false) }
 
     val detail = selected
+    if (detail != null && showPlayback) {
+        RunPlaybackPage(record = detail, onBack = { showPlayback = false })
+        return
+    }
     if (detail != null) {
-        RunRecordDetail(record = detail, onBack = { selected = null })
+        RunRecordDetail(
+            record = detail,
+            onBack = { selected = null },
+            onOpenPlayback = { showPlayback = true },
+        )
         return
     }
 
     PlainPage(title = "Run records", onBack = onBack) {
         RunStatsSection(stats)
+        Spacer(Modifier.height(8.dp))
+        RunMetricsSection()
 
         Spacer(Modifier.height(8.dp))
         GroupLabel(
@@ -84,7 +112,7 @@ fun RunRecordsRoot(onBack: () -> Unit) {
  * absent by construction, not hidden.
  */
 @Composable
-fun RunRecordDetail(record: RunRecord, onBack: () -> Unit) {
+fun RunRecordDetail(record: RunRecord, onBack: () -> Unit, onOpenPlayback: () -> Unit = {}) {
     PlainPage(title = "Run details", onBack = onBack) {
         GroupLabel("Stored record")
         GroupCard {
@@ -137,8 +165,105 @@ fun RunRecordDetail(record: RunRecord, onBack: () -> Unit) {
                 chevron = false,
             )
         }
-        FooterNote("Only fields stored in runs/records.json are shown. Prompts, answers, and steps were never stored, so they are not shown here.")
+        FooterNote("Only fields stored in runs/records.json are shown here. Prompts and answers were never stored in that summary, so they are not shown; stored trace spans are reachable from Playback below.")
+        Spacer(Modifier.height(8.dp))
+        GroupLabel("Exports")
+        GroupCard {
+            // Real disk state for THIS record: ChatLoopRunner starts core
+            // TraceStore per recorded run, so an archive under traces/<id>
+            // exists only for runs recorded with trace capture on (checked
+            // live). OTLP export itself is wired (OtlpSender); the blocked
+            // row remains only if OtlpExport.BLOCKED_REASONS grows again.
+            val context = LocalContext.current
+            val tracePresent = remember(record.id) { OtlpExport.traceArchiveExists(context, record.id) }
+            if (OtlpExport.BLOCKED_REASONS.isEmpty()) {
+                val endpointConfigured = remember(record.id) {
+                    DevOptionsStore.load(context).tracesEndpoint.isNotBlank()
+                }
+                var sending by remember(record.id) { mutableStateOf(false) }
+                var receipt by remember(record.id) { mutableStateOf<OtlpReceipt?>(null) }
+                var failure by remember(record.id) { mutableStateOf<String?>(null) }
+                val scope = rememberCoroutineScope()
+                val subtitle = buildString {
+                    append(
+                        when {
+                            !tracePresent -> "No trace archive on disk for this run (traces/${record.id}/root.pb missing), so there is nothing to send."
+                            !endpointConfigured -> "No traces endpoint configured in Developer options, so sending reports not configured and sends nothing."
+                            else -> "POSTs this run's trace archive (spans only, no prompt/response bodies) to the configured traces endpoint."
+                        },
+                    )
+                    receipt?.let { append("\n${otlpReceiptText(it)}") }
+                    failure?.let { append("\nSend failed: $it") }
+                }
+                ListRow(
+                    title = "Send traces (OTLP)",
+                    subtitle = subtitle,
+                    first = true, chevron = false,
+                    value = if (sending) "Sending…" else "Send",
+                    valueTone = if (sending) ValueTone.Warn else ValueTone.Plain,
+                    onClick = if (tracePresent && !sending) {
+                        {
+                            sending = true
+                            receipt = null
+                            failure = null
+                            scope.launch {
+                                try {
+                                    receipt = OtlpSender.send(context, record.id)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    failure = e.message ?: e.javaClass.simpleName
+                                } finally {
+                                    sending = false
+                                }
+                            }
+                        }
+                    } else null,
+                )
+            } else {
+                ListRow(
+                    title = OtlpExport.blockedLabel(),
+                    subtitle = if (tracePresent) {
+                        "Trace archive present on disk for this run id (traces/${record.id}), but export is still blocked: " +
+                            OtlpExport.blockedReason()
+                    } else {
+                        OtlpExport.blockedReason()
+                    },
+                    first = true, chevron = false,
+                    value = "Blocked", valueTone = ValueTone.Warn,
+                )
+            }
+            // P238 playback: openable exactly when a persisted timeline exists
+            // for this run (trace spans and/or an events.jsonl); otherwise the
+            // row names the exact missing files and never navigates.
+            val eventsPresent = remember(record.id) { RunPlaybackStore.eventsFile(context, record.id) != null }
+            val framesPresent = remember(record.id) { RunEventsStore.hasFrames(context, record.id) }
+            val playable = tracePresent || eventsPresent
+            ListRow(
+                "Playback",
+                subtitle = if (playable) {
+                    "Step through this run's stored timeline" +
+                        (if (eventsPresent) " and recorded actions (runs/${record.id}/events.jsonl)." else " (traces/${record.id}/ spans).") +
+                        if (framesPresent) " Saved frames from runs/${record.id}/screens/ are shown with their actions." else ""
+                } else {
+                    "No stored timeline for this run: traces/${record.id}/root.pb and " +
+                        "runs/${record.id}/events.jsonl are both missing, so there is nothing to play back. " +
+                        "The live run view is in chat (Run details)."
+                },
+                chevron = playable,
+                onClick = if (playable) onOpenPlayback else null,
+            )
+        }
     }
+}
+
+/** Honest receipt copy for [OtlpSender] results: exactly what the receiver answered, never an assumed success. */
+private fun otlpReceiptText(receipt: OtlpReceipt): String = when (receipt) {
+    OtlpReceipt.Accepted -> "Receiver accepted the traces."
+    OtlpReceipt.AcceptedWithWarning -> "Receiver accepted the traces with a warning (partial success)."
+    is OtlpReceipt.Rejected -> "Receiver rejected ${receipt.spans} span(s)."
+    is OtlpReceipt.HttpError -> "Receiver returned HTTP ${receipt.code}."
+    OtlpReceipt.NotConfigured -> "Not configured: no traces endpoint set in Developer options — nothing was sent."
 }
 
 /** List subtitle from stored fields only: tools + stored model, when present. */

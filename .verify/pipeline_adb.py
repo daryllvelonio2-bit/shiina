@@ -2,13 +2,19 @@
 
 Discovery order (first hit wins):
   1. ``--device`` / constructor argument (explicit serial)
-  2. ``$SHIINA_ADB_DEVICE`` (or ``$ANDROID_SERIAL``)
-  3. ``adb devices``: the single device/emulator in state ``device``;
-     if several are connected, the first one — this is printed by the
-     caller so a multi-device host is never silently ambiguous.
+  2. ``$SHIINA_ADB_DEVICE``
+  3. ``$ANDROID_SERIAL``
+  4. ``adb devices`` auto-discovery: succeeds only when exactly one
+     device/emulator is in state ``device``. Zero ready devices, or
+     several (ambiguous which one to drive), fails loudly.
 
-No serial is hardcoded. Every subprocess call is time-bounded so a hung
-adb server / device cannot hang the pipeline forever.
+A bounded ``adb connect`` (``timeout`` seconds) is attempted only when
+the winning serial came explicitly from step 1-3 *and* looks like a TCP
+serial (``host:port``); discovery never guesses a host to connect to.
+
+No serial is hardcoded and there is no built-in fallback serial. Every
+subprocess call is time-bounded so a hung adb server / device cannot
+hang the pipeline forever.
 """
 import os
 import subprocess
@@ -98,11 +104,37 @@ def discover_devices(adb="adb", timeout=15):
     return out
 
 
+def _is_tcp_serial(serial):
+    """True for ``host:port`` serials (the only kind `adb connect` applies to)."""
+    host, sep, port = (serial or "").rpartition(":")
+    return bool(sep and host and port.isdigit())
+
+
+def _bounded_connect(adb, serial, timeout=15, log=print):
+    """One bounded `adb connect` attempt; logs the outcome, never raises."""
+    try:
+        res = _run([adb, "connect", serial], timeout=timeout)
+    except PipelineError as exc:
+        log(f"adb connect {serial} failed: {exc}")
+        return False
+    log(f"adb connect {serial}: rc={res.returncode} "
+        f"{(res.stdout or res.stderr or '').strip()[:200]}")
+    return res.returncode == 0
+
+
+RESOLUTION_ORDER = (
+    "--device > $SHIINA_ADB_DEVICE > $ANDROID_SERIAL > "
+    "`adb devices` auto-discovery (single ready device)"
+)
+
+
 def resolve_device(explicit=None, adb="adb", timeout=15, log=print):
     """Return (serial, source) or raise PipelineError with a clear message.
 
     Priority: explicit arg > $SHIINA_ADB_DEVICE > $ANDROID_SERIAL >
-    $ANDROID_HOME-less `adb devices` auto-discovery (state == "device").
+    `adb devices` auto-discovery (exactly one ready device). An explicit
+    TCP serial (steps 1-3) first gets one bounded `adb connect` attempt.
+    There is no built-in fallback serial: when nothing resolves, raise.
     """
     for source, value in (
         ("argument", explicit),
@@ -110,6 +142,8 @@ def resolve_device(explicit=None, adb="adb", timeout=15, log=print):
         ("$ANDROID_SERIAL", os.environ.get("ANDROID_SERIAL", "").strip() or None),
     ):
         if value:
+            if _is_tcp_serial(value):
+                _bounded_connect(adb, value, timeout=timeout, log=log)
             return value, source
 
     devices = discover_devices(adb=adb, timeout=timeout)
@@ -117,11 +151,17 @@ def resolve_device(explicit=None, adb="adb", timeout=15, log=print):
     if not ready:
         detail = ", ".join(f"{s}={st}" for s, st in devices) or "no devices listed"
         raise PipelineError(
-            "no usable adb device found (state 'device' required). "
-            f"`adb devices` reported: {detail}. "
+            "no usable adb device found. Resolution order: "
+            f"{RESOLUTION_ORDER}. `adb connect` is only attempted for a "
+            "TCP serial explicitly given via --device / SHIINA_ADB_DEVICE / "
+            f"ANDROID_SERIAL. `adb devices` reported: {detail}. "
             "Connect a device/emulator, or pass --device / set SHIINA_ADB_DEVICE."
         )
     if len(ready) > 1:
-        log(f"multiple devices ready ({ready}); using the first: {ready[0]} "
-            "(pin one with --device or SHIINA_ADB_DEVICE)")
+        raise PipelineError(
+            "multiple ready adb devices found; auto-discovery requires a "
+            f"single ready device. Resolution order: {RESOLUTION_ORDER}. "
+            f"Ready devices: {ready}. Pin one with --device or "
+            "SHIINA_ADB_DEVICE instead of guessing which to drive."
+        )
     return ready[0], "adb devices discovery"

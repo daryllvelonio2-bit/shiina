@@ -7,11 +7,14 @@ import java.io.File
 /**
  * P204: the Computer access preference, persisted at filesDir/mcp/computer.json.
  *
- * Honest scope (also stated on-page): this boolean gates nothing yet. The host
- * has not wired core `RemoteHost`/`RemoteAccess` into the app (no app-side
- * `RemoteTasks` implementation exists — grep finds only core interfaces and
- * `RemoteTaskService` wrappers), so flipping this switch only records the
- * user's preference. It does not start a server, open a port, or pair anything.
+ * Honest scope (also stated on-page): this boolean still gates nothing by
+ * itself — it only records the user's preference. The server side is wired
+ * separately (remoteapp/RemoteHostHolder over companion/ChatRemoteTasks,
+ * mounted and auto-started by ShiinaApp, Start/Stop on the companion and
+ * relay pages), and flipping this switch neither starts a server nor opens
+ * a port. The switch that does gate a capability is the separate remote
+ * wake/unlock permission (keepalive/RemoteUnlockStore, ComputerRoot second
+ * switch), read by core DeviceAccess and TaskUnlockPolicy on every use.
  */
 object ComputerPrefs {
     private const val FILE = "computer.json"

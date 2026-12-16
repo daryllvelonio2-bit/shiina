@@ -128,6 +128,59 @@ class ConversationStore private constructor(context: Context) {
     fun appendTurn(id: String, turn: Turn, nowMs: Long = System.currentTimeMillis()): Boolean =
         mutate { it.appendTurn(id, turn, nowMs) }
 
+    /**
+     * P86: import a whole conversation under a fixed [id] (the retired
+     * personal-assistant history, see PersonalHistoryImport). False when
+     * [id] already exists (never overwrites) or [turns] is empty. The new
+     * row's created/updated stamps come from the turns themselves.
+     */
+    fun importConversation(id: String, turns: List<Turn>): Boolean {
+        if (turns.isEmpty()) return false
+        val changed = synchronized(lock) {
+            ensureLoaded()
+            if (index.find(id) != null) return@synchronized false
+            val stamps = turns.mapNotNull { it.atMs }
+            val createdAt = stamps.minOrNull() ?: System.currentTimeMillis()
+            val title = ChatTitles
+                .autoTitle(turns.firstOrNull { it.userText.isNotBlank() }?.userText.orEmpty())
+                .ifBlank { ChatTitles.NEW_TITLE }
+            index.create(id = id, title = title, atMs = createdAt)
+            for (turn in turns) index.appendTurn(id, turn, turn.atMs ?: createdAt)
+            true
+        }
+        if (changed) {
+            persistNow()
+            notifyChanged()
+        }
+        return changed
+    }
+
+    /**
+     * Removes the LAST stored turn of [id] matching [match] (P56 withdraw of a
+     * still-queued optimistic bubble). False when nothing matches.
+     * Core [ConversationIndex] has no removeTurn, so the store rebuilds the
+     * record list without that turn and swaps the whole index (the same
+     * whole-index swap ensureLoaded/importLegacy already do).
+     */
+    fun removeTurnAt(id: String, match: (Turn) -> Boolean): Boolean {
+        val changed = synchronized(lock) {
+            ensureLoaded()
+            val record = index.find(id) ?: return@synchronized false
+            val at = record.turns.indexOfLast(match)
+            if (at < 0) return@synchronized false
+            val rest = record.turns.toMutableList().apply { removeAt(at) }
+            val kept = record.copy(turns = rest, updatedAtMs = rest.lastOrNull()?.atMs ?: record.updatedAtMs)
+            val all = index.all().map { if (it.id == id) kept else it }
+            index = ConversationIndex(all)
+            true
+        }
+        if (changed) {
+            persistNow()
+            notifyChanged()
+        }
+        return changed
+    }
+
     /** Re-derives the title from the first user message (no-op once it is named). */
     fun updateTitle(id: String): Boolean = mutate { it.updateTitle(id) }
 

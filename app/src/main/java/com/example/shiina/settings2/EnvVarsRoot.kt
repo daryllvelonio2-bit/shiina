@@ -56,17 +56,22 @@ import java.io.File
  * and nothing is written — the same fail-closed rule ProviderStore follows
  * (`ProviderStore.kt:137-142`), never a plaintext fallback.
  *
- * Nothing in this root invents a consumer: these variables are stored for the
- * user (and any future tool that reads them through this file); the page says
- * so instead of claiming they reach model calls today.
+ * Consumer (P121/P207): plugin scripts read these through [loadValues]
+ * (ChatLoopRunner passes it as PluginScriptRunner's envProvider). They do
+ * not reach model calls — the page says so instead of claiming they do.
+ *
+ * UNWIRED (P227/P240): no host caller mounts `EnvVarsRoot` yet (missing
+ * ShiinaApp/FeaturePages mount, host-owned). Its storage helpers are
+ * `internal` (not private) so the P240 eval harness can bind them from
+ * `app/src/androidTest/.../evalharness/` without a UI drive.
  */
-private fun envFile(context: Context): File =
+internal fun envFile(context: Context): File =
     File(context.applicationContext.filesDir, "settings/env.json")
 
-private fun envCipher(): KeyCipher = KeystoreKeyCipher()
+internal fun envCipher(): KeyCipher = KeystoreKeyCipher()
 
 /** Names only — values stay sealed in the file. Returns empty on a missing/unreadable file. */
-private fun loadEnvNames(context: Context): List<String> = runCatching {
+internal fun loadEnvNames(context: Context): List<String> = runCatching {
     val file = envFile(context)
     if (!file.exists()) emptyList()
     else {
@@ -78,7 +83,7 @@ private fun loadEnvNames(context: Context): List<String> = runCatching {
 }.getOrDefault(emptyList())
 
 /** Seals every value first; writes nothing at all if any seal fails. Returns the error or null. */
-private fun saveEnv(context: Context, entries: Map<String, String>): String? {
+internal fun saveEnv(context: Context, entries: Map<String, String>): String? {
     val cipher = envCipher()
     val sealed = LinkedHashMap<String, String>()
     for ((name, value) in entries) {
@@ -99,7 +104,7 @@ private fun saveEnv(context: Context, entries: Map<String, String>): String? {
 private fun filePath(context: Context): String = envFile(context).absolutePath
 private fun fileLabel(path: String): String = path.substringAfterLast('/')
 
-private fun deleteEnv(context: Context, name: String): Boolean = runCatching {
+internal fun deleteEnv(context: Context, name: String): Boolean = runCatching {
     val file = envFile(context)
     if (!file.exists()) return@runCatching false
     val doc = JSONObject(file.readText())
@@ -107,6 +112,31 @@ private fun deleteEnv(context: Context, name: String): Boolean = runCatching {
     file.writeText(doc.toString())
     true
 }.getOrDefault(false)
+
+/**
+ * Sealed values for plugin scripts (P121/P207): opens every entry through
+ * the same [envCipher] + [SecretEnvelope.openText] pair [saveEnv] sealed
+ * with. Fail-closed: a missing/unreadable/corrupt file yields an empty
+ * map, and an entry that will not open (or whose name cannot be a process
+ * env key) is skipped — never a plaintext fallback. Call off the main
+ * thread (file + keystore reads).
+ */
+internal fun loadValues(context: Context): Map<String, String> = runCatching {
+    val file = envFile(context)
+    if (!file.exists()) {
+        emptyMap()
+    } else {
+        val doc = JSONObject(file.readText())
+        val cipher = envCipher()
+        buildMap {
+            doc.keys().forEach { key ->
+                if (key.isBlank() || key.contains('=') || key.contains('\u0000')) return@forEach
+                val plain = runCatching { SecretEnvelope.openText(cipher, doc.optString(key)) }.getOrNull()
+                if (plain != null) put(key, plain)
+            }
+        }
+    }
+}.getOrDefault(emptyMap())
 
 /** Masked, never the plaintext: "••••••". */
 private const val MASK = "••••••"
@@ -223,7 +253,7 @@ fun EnvVarsRoot(onBack: () -> Unit) {
         ShiinaButton("Save variable", { add() }, enabled = newName.isNotBlank(), large = false)
         FooterNote(
             "Stored sealed at filesDir/settings/env.json (AndroidKeyStore via SecretEnvelope). " +
-                "No tool reads these yet, so they do not change model calls today."
+                "Plugin scripts read these at run time; they do not change model calls."
         )
     }
 }

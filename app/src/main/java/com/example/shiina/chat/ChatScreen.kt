@@ -59,6 +59,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.font.FontWeight
+import com.example.shiina.settings.ProviderModelFactory
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -96,13 +97,6 @@ import kotlin.math.sin
 
 data class ExamplePrompt(val title: String, val prompt: String)
 
-val EXAMPLES = listOf(
-    ExamplePrompt("Star a GitHub project", "Star the Nova project on GitHub"),
-    ExamplePrompt("Follow a creator", "Follow my favorite creator"),
-    ExamplePrompt("Summarize a group chat", "Summarize the group chat from today"),
-    ExamplePrompt("Share Shiina with a friend", "Share Shiina with a friend"),
-)
-
 @Composable
 fun ChatScreen(
     state: ChatState,
@@ -115,12 +109,12 @@ fun ChatScreen(
     onOpenRunDetail: (String) -> Unit = {},
     /** Agent-1 wiring: open the How-it-went page for a task id. */
     onOpenHowItWent: (String) -> Unit = {},
-    /** Agent-1 wiring: open voice chat history; default falls back via onMenuAction("Voice chat history"). */
-    onOpenVoiceHistory: () -> Unit = {},
-    /** Agent-1 wiring: open voice chat settings; default falls back via onMenuAction("Voice chat settings"). */
-    onOpenVoiceSettings: () -> Unit = {},
-    /** Agent-1 wiring: export this conversation; default does a minimal markdown share intent here. */
-    onExportConversation: () -> Unit = {},
+    /** Agent-1 wiring: open voice chat history; null falls back via onMenuAction("Voice chat history"). */
+    onOpenVoiceHistory: (() -> Unit)? = null,
+    /** Agent-1 wiring: open voice chat settings; null falls back via onMenuAction("Voice chat settings"). */
+    onOpenVoiceSettings: (() -> Unit)? = null,
+    /** Agent-1 wiring: export this conversation; null does a minimal markdown share intent here. */
+    onExportConversation: (() -> Unit)? = null,
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
@@ -129,10 +123,15 @@ fun ChatScreen(
     var showUsage by rememberSaveable { mutableStateOf(false) }
     var showSkills by rememberSaveable { mutableStateOf(false) }
     var showDeskTasks by rememberSaveable { mutableStateOf(false) }
+    // P58: this chat's thinking-level dialog; levels resolved from the
+    // resolved model's provider list (declared, else manual for the
+    // manual protocols, none for Anthropic/Gemini without a declaration).
+    var showThinking by rememberSaveable { mutableStateOf(false) }
+    var pipVisible by rememberSaveable { mutableStateOf(true) }
+    var takeoverVisible by rememberSaveable { mutableStateOf(false) }
     var zoomPng by remember { mutableStateOf<ByteArray?>(null) }
     var composerNote by rememberSaveable { mutableStateOf<String?>(null) }
     // P91/P92 replace guard: filling a saved task over a non-empty draft asks first.
-    var pendingReplace by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCapture by remember { mutableStateOf<CaptureTarget?>(null) }
     val listState = rememberLazyListState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -140,7 +139,7 @@ fun ChatScreen(
     // P92 host fill: empty draft fills directly; a non-empty draft asks first
     // (Mika pendingExample parity) and cancel leaves the draft untouched.
     fun fillDraftGuarded(text: String) {
-        if (state.draft.isEmpty()) state.fillDraft(text) else pendingReplace = text
+        state.requestFillDraft(text)
     }
     val fullNote = "This message already carries ${AttachmentNames.MAX_ATTACHMENTS} files."
 
@@ -164,7 +163,15 @@ fun ChatScreen(
         var failure: String? = null
         attempted.forEach { uri ->
             when (val read = AttachmentPicker.read(context, uri)) {
-                is Picked.Ok -> { AttachmentPicker.attach(state, read.picked); added++ }
+                is Picked.Ok -> {
+                    // P68: at most 200 MiB each — refuse by name, never truncate.
+                    val size = read.picked.sizeBytes
+                    if (size != null && size > 200L * 1024 * 1024) {
+                        failure = "${read.picked.name} is ${size shr 20} MiB; at most 200 MiB can be attached."
+                    } else {
+                        AttachmentPicker.attach(state, read.picked); added++
+                    }
+                }
                 is Picked.Failed -> failure = read.message
             }
         }
@@ -253,7 +260,7 @@ fun ChatScreen(
                 modifier = Modifier.fillMaxSize().alpha(if (state.holding) 0.45f else 1f),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 76.dp, bottom = 150.dp),
             ) {
-                itemsIndexed(state.items, key = { _, it -> when (it) { is ChatItem.Msg -> it.msg.id; is ChatItem.Task -> it.card.id; is ChatItem.Work -> it.progress + it.steps.size } }) { index, item ->
+                itemsIndexed(state.items, key = { _, it -> when (it) { is ChatItem.Msg -> it.msg.id; is ChatItem.Task -> it.card.id; is ChatItem.Work -> "work:" + it.taskId } }) { index, item ->
                     // Centered time mark before the first exchange, and again after a gap of 5+ minutes.
                     if (item is ChatItem.Msg && item.msg.role == Role.User && item.msg.timeMs != null) {
                         val prevTime = state.items.take(index)
@@ -264,19 +271,29 @@ fun ChatScreen(
                         }
                     }
                     when (item) {
-                        is ChatItem.Msg -> if (item.msg.role == Role.User) UserTurn(item.msg, state) else AssistantTurn(item.msg, onUndoMemory = state::undoMemory, state = state)
+                        is ChatItem.Msg -> if (item.msg.role == Role.User) {
+                            Column {
+                                UserTurn(item.msg, state)
+                                // P67 ScreenMessage rows (app + time + note) from the stored note.
+                                val enriched = item.msg.screens.map { s ->
+                                    screenNote(state.conversationWorkspaceDir(), s.id) ?: s
+                                }
+                                ScreenMessageRows(enriched, state.conversationWorkspaceDir())
+                            }
+                        } else AssistantTurn(item.msg, onUndoMemory = state::undoMemory, state = state, onOpenRunDetail = onOpenRunDetail)
                         is ChatItem.Task -> Column {
                             DeskTaskCardView(
                                 card = item.card.copy(elapsedSeconds = if (item.card.phase == TaskPhase.Running || item.card.phase == TaskPhase.NeedsYou) state.elapsed else item.card.elapsedSeconds),
                                 onStop = { state.stop() },
                                 onSeeProcess = { onOpenRunDetail(item.card.id) },
+                                onSeeHowItWent = { onOpenHowItWent(item.card.id) },
                                 onNeed = { state.resolveNeed(it) },
                             )
                             DeskTaskExtras(item.card, onZoomScreenshot = {
                                 scope.launch { state.liveScreenshotPng()?.let { zoomPng = it } }
                             })
                         }
-                        is ChatItem.Work -> WorkBlock(item.progress, item.steps, item.elapsedSeconds, onSeeProcess = { onOpenRunDetail(item.taskId) })
+                        is ChatItem.Work -> WorkBlock(item.progress, item.steps, item.elapsedSeconds, onSeeProcess = { onOpenRunDetail(item.taskId) }, onSeeHowItWent = { onOpenHowItWent(item.taskId) })
                     }
                 }
                 if (state.thinking) {
@@ -312,12 +329,11 @@ fun ChatScreen(
             onTitleClick = { showUsage = true },
             onMenuAction = onMenuAction,
             hasHistory = state.hasHistory,
-            onVoiceHistory = { if (onOpenVoiceHistory !== {}) onOpenVoiceHistory() else onMenuAction("Voice chat history") },
-            onVoiceSettings = { if (onOpenVoiceSettings !== {}) onOpenVoiceSettings() else onMenuAction("Voice chat settings") },
+            onVoiceHistory = { (onOpenVoiceHistory ?: { onMenuAction("Voice chat history") })() },
+            onVoiceSettings = { (onOpenVoiceSettings ?: { onMenuAction("Voice chat settings") })() },
             onTasksInChat = { showDeskTasks = true },
             onExport = {
-                if (onExportConversation !== {}) onExportConversation()
-                else exportConversationMarkdown(context, state.exportMarkdown())
+                (onExportConversation ?: { exportConversationMarkdown(context, state.exportMarkdown()) })()
             },
             modifier = Modifier.align(Alignment.TopCenter),
         )
@@ -326,6 +342,7 @@ fun ChatScreen(
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp)) {
             state.runningTaskCard()?.let { card ->
                 DeskPill(card, onStop = { state.stop() }, onSeeProcess = { onOpenRunDetail(card.id) },
+                    onTakeOver = { state.takeoverRequested = true },
                     modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
             }
             QuoteChip(state)
@@ -335,11 +352,45 @@ fun ChatScreen(
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             DockedComposer(
                 state = state,
+                conversationId = conversationId,
                 note = composerNote,
                 onDismissNote = { composerNote = null },
                 onShowPlus = { showPlus = true },
                 onShowModel = { showModel = true },
+                onShowThinking = { showThinking = true },
             )
+        }
+
+        // P60 AgentPip: live view of the running task's screen, orange while
+        // it needs the user; tap opens its run detail. Hidden when no task runs.
+        state.runningTaskCard()?.let { card ->
+            if (pipVisible) {
+                AgentPip(
+                    state = state,
+                    awaitingUser = state.needsAnswer,
+                    onOpenDetail = { onOpenRunDetail(card.id) },
+                    onHide = { pipVisible = false },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 76.dp, end = 10.dp),
+                )
+            } else {
+                // P60 ClosedPip: the hidden PiP collapses to a chip that reopens it.
+                ClosedPipChip(
+                    awaitingUser = state.needsAnswer,
+                    onReopen = { pipVisible = true },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 76.dp, end = 10.dp),
+                )
+            }
+        }
+        if (!state.working) {
+            // Re-arm the PiP for the next run (composition-side reset).
+            androidx.compose.runtime.SideEffect { pipVisible = true }
+        }
+
+        // P61 InteractiveOperationScreen takeover shell (full-screen), opened
+        // from the running task's card footer via ChatState's takeover flag
+        // (set by the DeskPill "Take over" affordance in DeskCards).
+        if ((takeoverVisible || state.takeoverRequested) && state.runningTaskCard() != null) {
+            InteractiveOperationScreen(state = state, onClose = { takeoverVisible = false; state.takeoverRequested = false })
         }
 
         if (showSkills) {
@@ -347,11 +398,29 @@ fun ChatScreen(
             // FeaturePage only needs a bound SettingsState for the pages that read it.
             val settingsState = remember(context) { SettingsState().apply { bind(context) } }
             BackHandler { showSkills = false }
-            FeaturePage(Feature.SKILLS, settingsState, onBack = { showSkills = false })
+            FeaturePage(
+                Feature.SKILLS, settingsState,
+                onBack = { showSkills = false },
+                // P146 "write this down": draft a save-as-skill instruction
+                // from this chat's last user message into the composer.
+                onDraftFromChat = { _ ->
+                    val lastUser = state.items.filterIsInstance<ChatItem.Msg>()
+                        .lastOrNull { it.msg.role == Role.User }?.msg?.text.orEmpty()
+                    if (lastUser.isNotBlank()) {
+                        fillDraftGuarded("Write this down as a skill to reuse later: $lastUser")
+                    }
+                    showSkills = false
+                },
+            )
         }
     }
 
     if (showPlus) {
+        // P58 levels for the resolved model: declared levels win; without a
+        // declaration the manual protocols offer Mika's manual levels.
+        val thinkingLevels = remember(state.chatModel, showPlus) {
+            thinkingLevelsFor(context, state.chatModel)
+        }.first
         PlusSheet(
             state = state,
             onDismiss = { showPlus = false },
@@ -362,18 +431,33 @@ fun ChatScreen(
             onFiles = { pickFiles() },
             onClipboard = { pasteClipboard() },
             onFillDraft = { text -> fillDraftGuarded(text) },
+            onShowThinking = { showThinking = true },
+            thinkingLevels = thinkingLevels,
         )
     }
-    pendingReplace?.let { text ->
+    if (showThinking) {
+        val (levels, fromProvider) = remember(showThinking, state.chatModel) {
+            thinkingLevelsFor(context, state.chatModel)
+        }
+        ThinkingLevelDialog(
+            state = state,
+            levels = levels,
+            fromProvider = fromProvider,
+            globalEffort = ThinkingChoice.globalEffort(context),
+            onPick = { state.thinkingEffort = it },
+            onDismiss = { showThinking = false },
+        )
+    }
+    state.pendingReplaceDraft?.let { text ->
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = { pendingReplace = null },
+            onDismissRequest = { state.cancelReplaceDraft() },
             containerColor = c.surface,
             title = { Text("Replace current draft?", style = ShiinaType.Title, color = c.ink) },
             text = { Text("This task will replace what you've already typed.", style = ShiinaType.Body, color = c.ink2) },
             confirmButton = {
-                TextButton(onClick = { state.fillDraft(text); pendingReplace = null }) { Text("Replace draft", color = c.accent) }
+                TextButton(onClick = { state.confirmReplaceDraft() }) { Text("Replace draft", color = c.accent) }
             },
-            dismissButton = { TextButton(onClick = { pendingReplace = null }) { Text("Cancel", color = c.ink) } },
+            dismissButton = { TextButton(onClick = { state.cancelReplaceDraft() }) { Text("Cancel", color = c.ink) } },
         )
     }
     if (showModel) {
@@ -421,7 +505,6 @@ private fun ChatHeader(
     modifier: Modifier = Modifier,
 ) {
     val c = LocalShiinaColors.current
-    var menuOpen by remember { mutableStateOf(false) }
     Row(
         modifier = modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -448,39 +531,14 @@ private fun ChatHeader(
         Spacer(Modifier.weight(1f))
         GlassBlock {
             HeaderIcon(ShiinaIcons.Waveform, "Voice chat") { onVoiceHistory() }
-            Box {
-                HeaderIcon(ShiinaIcons.MoreDots, "More") { menuOpen = true }
-                DropdownMenu(
-                    expanded = menuOpen, onDismissRequest = { menuOpen = false },
-                    modifier = Modifier.clip(RoundedCornerShape(16.dp)),
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("New chat") },
-                        leadingIcon = { Icon(ShiinaIcons.Pencil, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
-                        onClick = { menuOpen = false; onNewChat() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Voice chat history") },
-                        leadingIcon = { Icon(ShiinaIcons.Waveform, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
-                        onClick = { menuOpen = false; onVoiceHistory() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Tasks in this chat") },
-                        leadingIcon = { Icon(ShiinaIcons.List, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
-                        onClick = { menuOpen = false; onTasksInChat() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Voice chat settings") },
-                        leadingIcon = { Icon(ShiinaIcons.Gear, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
-                        onClick = { menuOpen = false; onVoiceSettings() },
-                    )
-                    if (hasHistory) DropdownMenuItem(
-                        text = { Text("Export conversation") },
-                        leadingIcon = { Icon(ShiinaIcons.Share, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
-                        onClick = { menuOpen = false; onExport() },
-                    )
-                }
-            }
+            ChatMoreMenu(
+                hasHistory = hasHistory,
+                onNewChat = onNewChat,
+                onVoiceHistory = onVoiceHistory,
+                onTasksInChat = onTasksInChat,
+                onVoiceSettings = onVoiceSettings,
+                onExport = onExport,
+            )
         }
     }
 }
@@ -651,7 +709,7 @@ fun ChatEmptyState(state: ChatState) {
     ) {
         Surface(
             color = c.fill, shape = RoundedCornerShape(20.dp),
-            modifier = Modifier.widthIn(max = 340.dp).height(48.dp).clickable { state.fillDraft(featured.prompt) },
+            modifier = Modifier.widthIn(max = 340.dp).height(48.dp).clickable { state.requestFillDraft(featured.prompt) },
         ) {
             Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(26.dp).background(c.surface, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
@@ -672,7 +730,7 @@ fun ChatEmptyState(state: ChatState) {
                 Surface(
                     color = c.surface, shape = RoundedCornerShape(16.dp),
                     border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge),
-                    modifier = Modifier.clickable { state.fillDraft(ex.prompt) },
+                    modifier = Modifier.clickable { state.requestFillDraft(ex.prompt) },
                 ) {
                     Text(ex.title, style = ShiinaType.Hint, color = c.ink2, maxLines = 1, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
                 }
@@ -685,7 +743,7 @@ fun ChatEmptyState(state: ChatState) {
 private fun Modifier.androidx_compose_foundation_horizontalScrollCompat(): Modifier =
     this.then(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()))
 
-/** P54 DeskTasksSheet: bottom sheet of this conversation's tasks; tap -> run detail. */
+/** P54 DeskTasksSheet: bottom sheet of this conversation's tasks; tap -> run detail. Live rows show phase + elapsed. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DeskTasksSheet(tasks: List<TaskCard>, onDismiss: () -> Unit, onOpenTask: (String) -> Unit) {
@@ -699,16 +757,24 @@ fun DeskTasksSheet(tasks: List<TaskCard>, onDismiss: () -> Unit, onOpenTask: (St
                 Text("No tasks in this chat yet.", style = ShiinaType.Body, color = c.ink2)
             } else {
                 tasks.forEach { card ->
+                    val live = card.phase == TaskPhase.Running || card.phase == TaskPhase.NeedsYou || card.phase == TaskPhase.Queued
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenTask(card.id) }.padding(vertical = 10.dp),
+                            .then(if (card.liveRun) Modifier.clickable { onOpenTask(card.id) } else Modifier)
+                            .padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(card.title, style = ShiinaType.Body, color = c.ink, maxLines = 1)
-                            Text(card.phase.label, style = ShiinaType.Hint, color = c.ink3)
+                            Text(
+                                if (live) "${card.phase.label} · ${com.example.shiina.core.ChatLogic.formatClock(card.elapsedSeconds)}"
+                                else card.phase.label,
+                                style = ShiinaType.Hint, color = c.ink3,
+                            )
                         }
-                        Icon(ShiinaIcons.ChevronRight, contentDescription = "Open task", tint = c.ink3, modifier = Modifier.size(16.dp))
+                        if (card.liveRun) {
+                            Icon(ShiinaIcons.ChevronRight, contentDescription = "Open task", tint = c.ink3, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -727,6 +793,70 @@ fun exportConversationMarkdown(context: android.content.Context, markdown: Strin
     runCatching {
         context.startActivity(android.content.Intent.createChooser(send, "Export conversation"))
     }
+}
+
+/**
+ * P58: the effort levels this chat's current model offers, and whether the
+ * provider declared them. Declared levels come from the provider's saved
+ * model list via [ProviderModelFactory] kinds — Shiina stores no per-model
+ * declared levels, so without a declaration the manual protocols
+ * (OpenAI-compat / Responses) offer Mika's manual levels and
+ * Anthropic/Gemini offer none (never guessed).
+ */
+fun thinkingLevelsFor(context: android.content.Context, overrideModel: String?): Pair<List<String>, Boolean> {
+    val resolved = ProviderModelFactory.resolve(context, overrideModel) ?: return emptyList<String>() to false
+    return when (ProviderModelFactory.kindOf(resolved.provider)) {
+        ProviderModelFactory.KIND_OPENAI_RESPONSES,
+        ProviderModelFactory.KIND_OPENAI_COMPAT,
+        ProviderModelFactory.KIND_NVIDIA_NIM,
+        -> MANUAL_THINKING_LEVELS to false
+        else -> emptyList<String>() to false
+    }
+}
+
+private val MANUAL_THINKING_LEVELS = listOf("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+/**
+ * P53 ChatMoreMenu: the header ⋯ menu — new chat, voice records, tasks in
+ * this chat, voice settings, export (only with history). Every row calls
+ * the host; nothing here is decorative.
+ */
+@Composable
+fun ChatMoreMenu(
+    hasHistory: Boolean,
+    onNewChat: () -> Unit,
+    onVoiceHistory: () -> Unit,
+    onTasksInChat: () -> Unit,
+    onVoiceSettings: () -> Unit,
+    onExport: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        HeaderIcon(ShiinaIcons.MoreDots, "More") { menuOpen = true }
+        DropdownMenu(
+            expanded = menuOpen, onDismissRequest = { menuOpen = false },
+            modifier = Modifier.clip(RoundedCornerShape(14.dp)),
+        ) {
+            ChatMoreMenuItem("New chat", ShiinaIcons.Pencil) { menuOpen = false; onNewChat() }
+            ChatMoreMenuItem("Voice chat history", ShiinaIcons.Waveform) { menuOpen = false; onVoiceHistory() }
+            ChatMoreMenuItem("Tasks in this chat", ShiinaIcons.List) { menuOpen = false; onTasksInChat() }
+            ChatMoreMenuItem("Voice chat settings", ShiinaIcons.Gear) { menuOpen = false; onVoiceSettings() }
+            if (hasHistory) {
+                ChatMoreMenuItem("Export conversation", ShiinaIcons.Share) { menuOpen = false; onExport() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatMoreMenuItem(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    val c = LocalShiinaColors.current
+    DropdownMenuItem(
+        text = { Text(label) },
+        leadingIcon = { Icon(icon, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
+        onClick = onClick,
+    )
 }
 
 @Composable

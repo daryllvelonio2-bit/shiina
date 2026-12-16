@@ -182,13 +182,16 @@ object PlanReadiness {
  * (`setAndAllowWhileIdle`) otherwise. State is reported honestly via
  * [PlanReadiness] — scheduling never claims exactness it does not have.
  *
- * Host must add to AndroidManifest.xml (see file footer) and call
- * [rearm] after any plan create/edit/pause/delete and on app start.
+ * The receivers are declared in AndroidManifest.xml. Callers call [rearm]
+ * after any plan create/edit/pause/delete and on app start; the P30
+ * keepalive TriggerRuntime shares this same PendingIntent (single alarm).
  */
 object PlanScheduler {
     const val ACTION_ALARM = "com.example.shiina.tasks.PLAN_ALARM"
     const val ACTION_BOOT = "com.example.shiina.tasks.PLAN_BOOT"
-    private const val REQUEST_CODE = 87188
+    // internal (not private): keepalive/TriggerRuntime arms/cancels the same
+    // PendingIntent so the two schedulers can never double-arm the receiver.
+    internal const val REQUEST_CODE = 87188
 
     /** Arm (or cancel, when nothing is enabled) the single earliest-due alarm. Returns the armed time or null. */
     fun rearm(context: Context, nowMs: Long = System.currentTimeMillis()): Long? {
@@ -240,23 +243,21 @@ object PlanScheduler {
 }
 
 /**
- * Alarm receiver: records due plan ids into `tasks/due.json` and re-arms the
- * next alarm, then returns. It NEVER executes a plan — execution is the
- * host's ChatLoopRunner contract (P187), wired separately.
+ * Alarm receiver: first lets the P30 trigger runtime claim + dispatch due
+ * windows when the host registered a dispatch handler (TriggerRuntime.fire
+ * is a no-op claiming nothing when no handler is registered), then records
+ * any still-due plan ids into `tasks/due.json` (the legacy host-drain
+ * ledger) and re-arms the next alarm.
  *
- * Manifest (host adds):
- * ```xml
- * <receiver android:name=".tasks.PlanAlarmReceiver" android:exported="false">
- *   <intent-filter><action android:name="com.example.shiina.tasks.PLAN_ALARM"/></intent-filter>
- * </receiver>
- * ```
- * + `<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>`
- * + `<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>`
+ * Manifest: `.tasks.PlanAlarmReceiver` is declared in AndroidManifest.xml
+ * with the PLAN_ALARM action; SCHEDULE_EXACT_ALARM / RECEIVE_BOOT_COMPLETED
+ * are declared there too.
  */
 class PlanAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
         val ctx = context?.applicationContext ?: return
         if (intent?.action != null && intent.action != PlanScheduler.ACTION_ALARM) return
+        runCatching { com.example.shiina.keepalive.TriggerRuntime.fire(ctx) }
         runCatching {
             PlanScheduler.recordDue(ctx, source = "alarm")
             PlanScheduler.rearm(ctx)
@@ -265,11 +266,13 @@ class PlanAlarmReceiver : BroadcastReceiver() {
 }
 
 /**
- * Boot/timezone/package receiver: re-arms alarms and records any plan that
- * came due while the device was off (catch-up input for the host, P186).
- * Still never executes.
+ * Boot/timezone/package receiver: re-arms alarms (both schedulers share one
+ * PendingIntent) and records any plan that came due while the device was
+ * off (catch-up input for the host, P186). Execution, when the host has
+ * registered a TriggerRuntime dispatch handler, happens on the next alarm
+ * fire — this receiver itself only re-arms.
  *
- * Manifest (host adds):
+ * Manifest (declared in AndroidManifest.xml):
  * ```xml
  * <receiver android:name=".tasks.PlanBootReceiver" android:exported="true">
  *   <intent-filter>
@@ -286,6 +289,7 @@ class PlanBootReceiver : BroadcastReceiver() {
         val ctx = context?.applicationContext ?: return
         val action = intent?.action.orEmpty()
         if (action.isNotEmpty() && action !in BOOT_ACTIONS) return
+        runCatching { com.example.shiina.keepalive.TriggerRuntime.rearm(ctx) }
         runCatching {
             PlanScheduler.recordDue(ctx, source = "boot")
             PlanScheduler.rearm(ctx)

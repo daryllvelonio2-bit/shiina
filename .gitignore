@@ -6,3 +6,5 @@ build/
 app/build/
 core/build/
 .kotlin/
+__pycache__/
+*.pyc

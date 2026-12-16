@@ -316,6 +316,26 @@ class SandboxPortImpl(
     fun refreshProbe(): SandboxRuntimeProbe.Result =
         SandboxRuntimeProbe.probe(appContext).also { runtimeProbe = it }
 
+    /**
+     * P138 clear one conversation workspace (all of its files, then an empty
+     * dir). Other workspaces are untouched. The cached size is dropped so
+     * quota readings don't report the pre-clear total.
+     */
+    fun clearWorkspace(workspace: String): Boolean {
+        val dir = SandboxWorkspaceDirs.dirFor(appContext, workspace)
+        val gone = dir.deleteRecursively()
+        sizes.remove(workspace)
+        return gone && !dir.exists()
+    }
+
+    /** P138 clear every conversation workspace under the workspaces root. */
+    fun clearAllWorkspaces(): Boolean {
+        val root = SandboxWorkspaceDirs.workspacesRoot(appContext)
+        val gone = root.deleteRecursively()
+        sizes.clear()
+        return gone && !root.exists()
+    }
+
     override val tree = com.example.shiina.core.workspace.SandboxTree()
 
     override fun status(): SandboxStatus {

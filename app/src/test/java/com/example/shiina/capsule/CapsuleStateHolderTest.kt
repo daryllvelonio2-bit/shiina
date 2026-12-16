@@ -1,5 +1,6 @@
 package com.example.shiina.capsule
 
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -27,6 +28,7 @@ class CapsuleStateHolderTest {
 
     private fun resetHolder() {
         CapsuleStateHolder.registerActions(null)
+        CapsuleStateHolder.clearPendingImage()
         CapsuleStateHolder.publishThread(emptyList())
         CapsuleStateHolder.publishVisualState(CapsuleVisualState.Idle)
         CapsuleStateHolder.publishChipLabel("")
@@ -206,5 +208,100 @@ class CapsuleStateHolderTest {
     fun visualStateDataClassesCarryDefaults() {
         assertEquals("", CapsuleVisualState.Working().label)
         assertEquals(1, CapsuleVisualState.NeedsYou().count)
+    }
+
+    // --- P177/P178 capture seams ---
+
+    @Test
+    fun pendingImageDefaultsNullPublishesAndClears() {
+        assertNull(CapsuleStateHolder.pendingImage.value)
+        val staged = CapsulePendingImage(filePath = "/tmp/region-1.jpg", width = 640, height = 480, region = true)
+        CapsuleStateHolder.publishPendingImage(staged)
+        assertEquals(staged, CapsuleStateHolder.pendingImage.value)
+        CapsuleStateHolder.publishPendingImage(CapsulePendingImage(filePath = "/tmp/screen-2.jpg"))
+        assertEquals("/tmp/screen-2.jpg", CapsuleStateHolder.pendingImage.value?.filePath)
+        CapsuleStateHolder.clearPendingImage()
+        assertNull(CapsuleStateHolder.pendingImage.value)
+        val blank = CapsulePendingImage()
+        assertNull(blank.filePath)
+        assertNull(blank.bitmap)
+        assertEquals(0, blank.width)
+        assertTrue(!blank.region)
+    }
+
+    @Test
+    fun captureRequestsWithoutHostCallbackNoteHonestlyAndEmitNothing() = kotlinx.coroutines.test.runTest {
+        CapsuleStateHolder.requestRegionCapture()
+        assertEquals("Screen capture is not wired yet — nothing captured.", CapsuleStateHolder.lastNote.value)
+        CapsuleStateHolder.requestAskAboutScreen()
+        assertEquals("Screen capture is not wired yet — nothing captured.", CapsuleStateHolder.lastNote.value)
+        val emitted = mutableListOf<CapsuleCaptureKind>()
+        val job = launch { CapsuleStateHolder.captureRequests.collect { emitted += it } }
+        testScheduler.runCurrent()
+        CapsuleStateHolder.requestRegionCapture()
+        testScheduler.runCurrent()
+        job.cancel()
+        assertTrue(emitted.isEmpty())
+        assertEquals(null, CapsuleStateHolder.captureScreen())
+    }
+
+    @Test
+    fun captureRequestsWithHostCallbackEmitKindsAndInvokeShot() = kotlinx.coroutines.test.runTest {
+        var shotCalls = 0
+        CapsuleStateHolder.registerActions(
+            CapsuleActions(
+                onCaptureScreen = {
+                    shotCalls++
+                    CapsuleCaptureShot.Secure
+                },
+            ),
+        )
+        val emitted = mutableListOf<CapsuleCaptureKind>()
+        val job = launch { CapsuleStateHolder.captureRequests.collect { emitted += it } }
+        testScheduler.runCurrent()
+        CapsuleStateHolder.requestRegionCapture()
+        // Let the collector consume Region before the next request: the
+        // holder's SharedFlow has buffer capacity 1 (CapsuleStateHolder.kt:174),
+        // so a second tryEmit before consumption would be dropped.
+        testScheduler.runCurrent()
+        CapsuleStateHolder.requestAskAboutScreen()
+        testScheduler.runCurrent()
+        assertEquals(listOf(CapsuleCaptureKind.Region, CapsuleCaptureKind.FullScreen), emitted)
+        assertEquals(CapsuleCaptureShot.Secure, CapsuleStateHolder.captureScreen())
+        assertEquals(1, shotCalls)
+        job.cancel()
+    }
+
+    @Test
+    fun sendWithImageWithoutImageOrHostKeepsImageAndNotes() {
+        assertTrue(!CapsuleStateHolder.fireSendWithImage("look"))
+        assertEquals("No captured image to send.", CapsuleStateHolder.lastNote.value)
+
+        val staged = CapsulePendingImage(filePath = "/tmp/region-1.jpg", width = 10, height = 20, region = true)
+        CapsuleStateHolder.publishPendingImage(staged)
+        assertTrue(!CapsuleStateHolder.fireSendWithImage("look"))
+        assertEquals("Image send is not wired yet — image kept, nothing sent.", CapsuleStateHolder.lastNote.value)
+        assertEquals(staged, CapsuleStateHolder.pendingImage.value)
+    }
+
+    @Test
+    fun sendWithImageWiredConsumesImageAndPassesTrimmedText() {
+        val staged = CapsulePendingImage(filePath = "/tmp/screen-1.jpg", width = 30, height = 40)
+        CapsuleStateHolder.publishPendingImage(staged)
+        var seenText: String? = null
+        var seenImage: CapsulePendingImage? = null
+        CapsuleStateHolder.registerActions(
+            CapsuleActions(onSendImage = { text, image -> seenText = text; seenImage = image }),
+        )
+        assertTrue(CapsuleStateHolder.fireSendWithImage("  what is this? "))
+        assertEquals("what is this?", seenText)
+        assertEquals(staged, seenImage)
+        assertNull(CapsuleStateHolder.pendingImage.value)
+
+        // Empty text is a deliberate image-only send.
+        CapsuleStateHolder.publishPendingImage(staged)
+        assertTrue(CapsuleStateHolder.fireSendWithImage("   "))
+        assertEquals("", seenText)
+        assertNull(CapsuleStateHolder.pendingImage.value)
     }
 }

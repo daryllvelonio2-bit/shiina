@@ -11,6 +11,19 @@ import android.view.KeyEvent
 import android.webkit.WebView
 import com.example.shiina.core.cap.web.CapturedResponse
 import com.example.shiina.core.cap.web.DEVTOOLS_UNAVAILABLE
+import com.example.shiina.core.cap.web.DIALOG_OPEN
+import com.example.shiina.core.cap.web.DevtoolsUnavailable
+import com.example.shiina.core.cap.web.WebDialogOpen
+import com.example.shiina.core.cap.web.WebTabCrashed
+import com.example.shiina.core.cap.web.cdp.CdpConnectionClosedException
+import com.example.shiina.core.cap.web.cdp.CdpGeometry
+import com.example.shiina.core.cap.web.cdp.CdpSession
+import com.example.shiina.core.cap.web.cdp.InputOutcome
+import com.example.shiina.core.cap.web.cdp.ReadScriptRunner
+import com.example.shiina.core.cap.web.cdp.input
+import com.example.shiina.core.cap.web.cdp.mouseDrag
+import com.example.shiina.core.cap.web.cdp.mouseMove
+import com.example.shiina.core.cap.web.cdp.viewportCssWidth
 import com.example.shiina.core.cap.web.DownloadInfo
 import com.example.shiina.core.cap.web.EvalJs
 import com.example.shiina.core.cap.web.KeepOpenResult
@@ -35,6 +48,7 @@ import com.example.shiina.core.screen.uistate.UiElement
 import com.example.shiina.core.screen.uistate.Verification
 import com.example.shiina.core.screen.uistate.WebInfo
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -76,16 +90,27 @@ import kotlin.math.roundToInt
  *   WebView per tab, capped), downloads (DownloadListener → OkHttp into
  *   filesDir/downloads), upload (real file chooser when the host provides
  *   one), keep-open (one page, core's [com.example.shiina.core.cap.web.KEEP_OPEN_HOURS]),
- *   site mode (per-host UA switch + reload), wait_for (polling JS probes),
- *   capture of the rendered page (screenshotPng — the pixel capture the
- *   observe tool takes; network captures need DevTools and fail honestly).
- * - What a WebView cannot do fails with the core codes instead of faking:
- *   network-record tools (`captures`/`capture`), isolated-world read
- *   scripts (`evaluate`, `runScript`) and DevTools-only interactions
- *   (hover/drag/select/pressCombo) return/throw `devtools_unavailable`.
- *   `evaluate` additionally refuses anything that would mutate the page
- *   (`read_only` fragment) rather than running model JS in the page's own
- *   world — see [SENSITIVE_JS_TOKENS].
+ *   site mode (per-host UA switch + reload), wait_for (polling JS probes;
+ *   NETWORK_IDLE waits on the tab's [NetworkTracker] ledger), capture of
+ *   the rendered page (screenshotPng — the pixel capture the observe tool
+ *   takes).
+ * - DevTools-backed pieces are real when a CDP session attaches per tab
+ *   via [WebDevtoolsHost] (direct abstract socket, helper relay as
+ *   fallback), and fail `devtools_unavailable` honestly when none does:
+ *   `evaluate` runs in core's isolated read world (it additionally refuses
+ *   anything that would mutate the page — `read_only` fragment — rather
+ *   than running model JS in the page's own world; see
+ *   [SENSITIVE_JS_TOKENS]), `hover`/`drag` send real CDP mouse input
+ *   (view→CSS conversion via core `CdpGeometry` + the browser-reported
+ *   viewport width; `input_uncertain` when events may have landed before
+ *   a failure), `captures`/`capture` read the per-tab network ledger
+ *   fed by `Network.*` events ([NetworkTracker]), fetching one response
+ *   body on demand, and `runScript` (`web_script`) runs in core's
+ *   page-script world over the same session via [PageScriptRunner]:
+ *   every `mika.*` call returns through core's [ScriptBridge] action
+ *   path, and query/read calls are answered from the reader world.
+ *   `selectOption`/`pressCombo` stay native (JS select / dispatched
+ *   KeyEvents).
  *
  * Threading: WebView is main-thread-only. Every WebView touch runs via
  * [onMain]. Downloads run on the OkHttp dispatcher off the main thread.
@@ -116,6 +141,116 @@ class WebPortImpl(private val store: BrowserStore) :
 
     /** True when the persisted per-host mode (P134) was loaded for a host. */
     @Volatile private var siteModesLoaded = false
+
+    // P131: one isolated-world read-script runner per tab, keyed to the
+    // CDP session it was created on; a detach/reattach (new session object)
+    // evicts the stale runner instead of reusing a dead world.
+    private val readRunners = HashMap<String, Pair<CdpSession, ReadScriptRunner>>()
+
+    private fun readRunner(tab: BrowserTab, session: CdpSession): ReadScriptRunner =
+        synchronized(readRunners) {
+            val cached = readRunners[tab.id]
+            if (cached != null && cached.first === session && !session.closed.value) {
+                cached.second
+            } else {
+                ReadScriptRunner(session).also { readRunners[tab.id] = session to it }
+            }
+        }
+
+    // P131: one network tracker per tab, keyed to the CDP session it was
+    // started on (same eviction rule as readRunners). Started lazily by
+    // captures/capture/NETWORK_IDLE; closed on tab close.
+    private val networkTrackers = HashMap<String, Pair<CdpSession, NetworkTracker>>()
+
+    // P131: the helper relay (shell-uid `openDevtoolsSocket`, Mika's second
+    // route when the app sandbox refuses the direct abstract-socket connect)
+    // is installed lazily on first attach from the process's single
+    // PhoneServices hub. ShiinaApplication may instead set
+    // WebDevtoolsHost.relay directly at process start (Mika's wiring); then
+    // this is a no-op. When it cannot be installed the relay stays null and
+    // attach is direct-only — still honest, never a fake session.
+    private val relayLock = Any()
+    @Volatile private var relayInstallTried = false
+
+    private fun ensureDevtoolsRelay() {
+        if (WebDevtoolsHost.relay != null || relayInstallTried) return
+        synchronized(relayLock) {
+            if (WebDevtoolsHost.relay != null || relayInstallTried) return
+            relayInstallTried = true
+            WebDevtoolsHost.relay = runCatching {
+                com.example.shiina.cap.phone.PhoneServices.of(store.context()).hub::openDevtoolsSocket
+            }.getOrNull()
+        }
+    }
+
+    /** The one CDP attach used by every DevTools-backed path in this port. */
+    private suspend fun attachFor(tab: BrowserTab): CdpSession? {
+        ensureDevtoolsRelay()
+        return WebDevtoolsHost.attach(tab.id, tab.url.value.takeIf { it.isNotBlank() })
+    }
+
+    private suspend fun trackerFor(tab: BrowserTab): NetworkTracker {
+        val session = attachFor(tab) ?: throw DevtoolsUnavailable()
+        val cached = synchronized(networkTrackers) { networkTrackers[tab.id] }
+        val tracker = if (cached != null && cached.first === session && cached.second.alive) {
+            cached.second
+        } else {
+            NetworkTracker(session).also {
+                synchronized(networkTrackers) { networkTrackers[tab.id] = session to it }
+                cached?.second?.close()
+            }
+        }
+        if (!tracker.start()) throw DevtoolsUnavailable()
+        return tracker
+    }
+
+    /** The tab's already-running tracker, if any; never attaches/starts one. */
+    private fun existingTracker(tab: BrowserTab): NetworkTracker? {
+        val tracker = synchronized(networkTrackers) { networkTrackers[tab.id]?.second } ?: return null
+        return tracker.takeIf { it.alive }
+    }
+
+    /** Mark an action boundary on the tab's tracker when one is already running; never starts one for a mere mark. */
+    private fun markActionIfTracked(tab: BrowserTab) {
+        existingTracker(tab)?.markAction()
+    }
+
+    /**
+     * Drop every piece of per-tab CDP/waiter state for [tabId]: closes the
+     * network tracker, evicts the read runner, and wakes load/dialog waiters
+     * so a caller suspended on a closing tab returns instead of hanging to
+     * its timeout. Called by [closeTab] here and by the store for UI-side
+     * closes (tab eviction, close-all); idempotent.
+     */
+    internal fun forgetTab(tabId: String) {
+        synchronized(networkTrackers) { networkTrackers.remove(tabId)?.second?.close() }
+        synchronized(readRunners) { readRunners.remove(tabId) }
+        synchronized(loadWaiters) {
+            loadWaiters.remove(tabId)?.forEach { c -> if (c.isActive) c.resume(Unit) }
+        }
+        synchronized(dialogWaiters) {
+            dialogWaiters.remove(tabId)?.forEach { c -> if (c.isActive) c.resume(Unit) }
+        }
+        crashTabs.remove(tabId)
+    }
+
+    /** [forgetTab] for every tab (store close-all path). */
+    internal fun forgetAllTabs() {
+        synchronized(networkTrackers) {
+            networkTrackers.values.forEach { it.second.close() }
+            networkTrackers.clear()
+        }
+        synchronized(readRunners) { readRunners.clear() }
+        synchronized(loadWaiters) {
+            loadWaiters.values.flatten().forEach { c -> if (c.isActive) c.resume(Unit) }
+            loadWaiters.clear()
+        }
+        synchronized(dialogWaiters) {
+            dialogWaiters.values.flatten().forEach { c -> if (c.isActive) c.resume(Unit) }
+            dialogWaiters.clear()
+        }
+        crashTabs.clear()
+    }
 
     private val seqLock = Any()
     private var tabSeq = 0
@@ -175,6 +310,12 @@ class WebPortImpl(private val store: BrowserStore) :
             else -> currentTabOrNull() ?: store.newTab()
         }
         checkCrashed(tab)
+        // If this tab already has a running network tracker (started by an
+        // earlier captures/NETWORK_IDLE call), its ledger can honestly report
+        // `settled` after this load; without one we never force an attach
+        // just to fill the field (null = no DevTools signal, per contract).
+        val settledTracker = existingTracker(tab)
+        markActionIfTracked(tab)
         val wv = onMain { currentWebView(tab) }
         // Register the waiter before loadUrl so a fast finish cannot race past it.
         val waiterStarted = onMain {
@@ -192,13 +333,14 @@ class WebPortImpl(private val store: BrowserStore) :
             store.downloads.value.firstOrNull { it.url == trimmed && it.status == "running" }
                 ?.let { it.toDownloadInfo() }
         } else null
+        val settled = if (loaded && download == null) settledTracker?.awaitIdle(NAV_SETTLE_MS) else null
         return com.example.shiina.core.cap.web.NavResult(
             tab = tab.toTabInfo(current = tab.id == store.currentTabId.value),
             loaded = loaded && download == null,
             httpStatus = tab.httpStatus,
             newTab = newTab,
             externalLink = null,
-            settled = null, // no DevTools network-idle signal in a WebView
+            settled = settled, // null when no tracker was already running for this tab
             netError = netError,
             upgradedFrom = null,
             download = download,
@@ -342,29 +484,76 @@ class WebPortImpl(private val store: BrowserStore) :
     override suspend fun evaluate(script: String, timeoutMs: Long, args: JsonObject?): EvalJs {
         val tab = currentTabOrNull() ?: return EvalJs.Failed("no_tab_open", "no tab is open")
         checkCrashed(tab)
-        // A WebView has no isolated read world. Running model JS in the
-        // page's own world (evaluateJavascript) would let it read secrets
-        // and mutate the page, which core's read scripts forbid by
-        // construction. Simple read-only expressions are served for real;
-        // anything that smells like a mutation, network call, navigation
-        // or secret read is refused with core's codes, and everything else
-        // fails devtools_unavailable rather than pretending isolation.
+        markActionIfTracked(tab)
+        // Running model JS in the page's own world (evaluateJavascript)
+        // would let it read secrets and mutate the page, which core's read
+        // scripts forbid by construction. Anything that smells like a
+        // mutation, network call, navigation or secret read is refused
+        // with core's codes below; the rest runs in the isolated world
+        // behind the attached CDP session, never in the page's own world.
+        // A page dialog pauses the page: report dialog_open at once instead
+        // of queueing a script behind a page that cannot answer (Mika's guard).
+        if (tab.pendingDialog != null) throw WebDialogOpen(tab.id)
         val refusal = evaluateRefusal(script)
         if (refusal != null) return refusal
-        return EvalJs.Failed(
-            DEVTOOLS_UNAVAILABLE,
-            "Page read scripts need the page's isolated DevTools world, which a WebView does not provide.",
-        )
+        // P131: consume the CDP port for real — attach per tab via
+        // WebDevtoolsHost (direct abstract socket, helper relay as fallback)
+        // and run the read script in core's isolated world. When neither
+        // route connects, fail devtools_unavailable honestly.
+        val session = attachFor(tab)
+            ?: return EvalJs.Failed(
+                DEVTOOLS_UNAVAILABLE,
+                "Page read scripts need the page's isolated DevTools world; no DevTools session could be attached to this tab.",
+            )
+        return try {
+            readRunner(tab, session).run(script, args, timeoutMs)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            EvalJs.Failed(DEVTOOLS_UNAVAILABLE, "DevTools read world lost: ${e.message ?: e.javaClass.simpleName}")
+        }
     }
 
     override suspend fun runScript(
         code: String, timeoutMs: Long, bridge: ScriptBridge,
-    ): ScriptRun =
-        // bridge is never called: without DevTools there is no script world.
-        ScriptRun.Failed(
-            DEVTOOLS_UNAVAILABLE,
-            "Page scripts need the page's DevTools connection, which a WebView does not provide.",
-        )
+    ): ScriptRun {
+        val tab = currentTabOrNull() ?: return ScriptRun.Failed("no_tab_open", "no tab is open")
+        checkCrashed(tab)
+        if (tab.pendingDialog != null) throw WebDialogOpen(tab.id)
+        markActionIfTracked(tab)
+        // P131: consume the CDP port for real — the same per-tab session
+        // evaluate/hover/drag use, driven by PageScriptRunner: model code
+        // runs in the page-script world, each mika.* call goes through
+        // core's ScriptBridge (guards/limits/counting live there), and
+        // query/read calls are answered from the reader world. When no
+        // DevTools route connects, fail devtools_unavailable honestly and
+        // never call the bridge.
+        val session = attachFor(tab)
+            ?: return ScriptRun.Failed(
+                DEVTOOLS_UNAVAILABLE,
+                "Page scripts need the page's DevTools connection, which this tab does not have right now.",
+            )
+        return try {
+            // Re-checked before every mika action: the tab may crash, change
+            // or grow a page dialog while the script is running.
+            PageScriptRunner(session, preflight = {
+                when {
+                    tab.id in crashTabs -> ScriptRun.Failed("tab_crashed", "The page's tab crashed.")
+                    tab.pendingDialog != null -> ScriptRun.Failed(
+                        DIALOG_OPEN,
+                        "A page dialog is open; answer it (web_interact dialog) before more script runs.",
+                    )
+                    currentTabOrNull() !== tab -> ScriptRun.Failed("tab_changed", "The current tab changed, so the script stopped.")
+                    else -> null
+                }
+            }).run(code, timeoutMs, bridge)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: CdpConnectionClosedException) {
+            if (tab.id in crashTabs) throw WebTabCrashed(tab.id)
+            ScriptRun.Failed(DEVTOOLS_UNAVAILABLE, "DevTools connection was lost: ${e.message ?: "closed"}")
+        }
+    }
 
     /** Refuses model JS that would mutate / navigate / touch secrets / use the network. */
     private fun evaluateRefusal(script: String): EvalJs.Failed? {
@@ -398,6 +587,7 @@ class WebPortImpl(private val store: BrowserStore) :
 
     override suspend fun closeTab(tabId: String): Boolean {
         if (tabById(tabId) == null) return false
+        forgetTab(tabId)
         return store.closeTab(tabId)
     }
 
@@ -525,7 +715,7 @@ class WebPortImpl(private val store: BrowserStore) :
         siteModeByHost[host] = mobile
         // Persisted per-host mode (P134): survives restarts and applies to
         // new tabs via WebViewFactory's initial UA.
-        BrowserSitePrefs.setDesktopMode(store.context(), host, desktopMode = !mobile)
+        BrowserSitePrefs.setDesktopMode(store.context(), host, desktop = !mobile)
         val wv = onMain { currentWebView(tab) }
         onMain {
             val ua = wv.settings.userAgentString
@@ -581,14 +771,75 @@ class WebPortImpl(private val store: BrowserStore) :
     }
 
     // ------------------------------------------------------------------
-    // DevTools-only interactions: honest failures
+    // DevTools-only interactions (P131): real CDP mouse input when a
+    // session attaches; devtools_unavailable otherwise, never faked.
+    // Coordinate spaces (core contracts): WebPoint.Xy is in VIEW pixels,
+    // probe element centres are CSS pixels, CDP Input wants CSS pixels —
+    // CdpGeometry converts with the browser-reported viewport width
+    // (Page.getLayoutMetrics), never page script values.
     // ------------------------------------------------------------------
 
-    override suspend fun hover(at: WebPoint): ActionResult =
-        ActionResult.Failed(DEVTOOLS_UNAVAILABLE)
+    /** CSS point for a [WebPoint.Ref] (probe centre, already CSS px); null = ref expired. */
+    private fun refCss(tab: BrowserTab, ref: String, snapshotId: String): Pair<Double, Double>? {
+        val el = resolveElement(tab, ref, snapshotId) ?: return null
+        return el.centerX.toDouble() to el.centerY.toDouble()
+    }
 
-    override suspend fun drag(from: WebPoint, to: WebPoint, steps: Int): ActionResult =
-        ActionResult.Failed(DEVTOOLS_UNAVAILABLE)
+    private suspend fun attachForInput(tab: BrowserTab): CdpSession? = attachFor(tab)
+
+    override suspend fun hover(at: WebPoint): ActionResult {
+        val tab = currentTabOrNull() ?: return ActionResult.Failed("no_tab_open")
+        checkCrashed(tab)
+        markActionIfTracked(tab)
+        val refPoint = if (at is WebPoint.Ref) {
+            refCss(tab, at.ref, at.snapshotId) ?: return ActionResult.Failed("ref_expired")
+        } else null
+        val session = attachForInput(tab)
+            ?: return ActionResult.Failed(DEVTOOLS_UNAVAILABLE, "Hover needs the page's DevTools mouse input; no DevTools session could be attached to this tab.")
+        val viewWidth = onMain { currentWebView(tab).width }
+        return when (val o = session.input(INPUT_TIMEOUT_MS) {
+            val (x, y) = refPoint ?: run {
+                val scale = CdpGeometry.scale(viewWidth, viewportCssWidth())
+                val xy = at as WebPoint.Xy
+                CdpGeometry.toCss(xy.x, scale) to CdpGeometry.toCss(xy.y, scale)
+            }
+            mouseMove(x, y)
+        }) {
+            is InputOutcome.Done -> ActionResult.Ok(changed = false)
+            is InputOutcome.NotSent -> ActionResult.Failed(DEVTOOLS_UNAVAILABLE, "DevTools mouse input could not be sent: ${o.error.message ?: o.error.javaClass.simpleName}")
+            is InputOutcome.Uncertain -> ActionResult.Failed(INPUT_UNCERTAIN, "Mouse events may have reached the page before the failure; the hover was not retried.")
+        }
+    }
+
+    override suspend fun drag(from: WebPoint, to: WebPoint, steps: Int): ActionResult {
+        val tab = currentTabOrNull() ?: return ActionResult.Failed("no_tab_open")
+        checkCrashed(tab)
+        markActionIfTracked(tab)
+        val fromCss = if (from is WebPoint.Ref) {
+            refCss(tab, from.ref, from.snapshotId) ?: return ActionResult.Failed("ref_expired")
+        } else null
+        val toCss = if (to is WebPoint.Ref) {
+            refCss(tab, to.ref, to.snapshotId) ?: return ActionResult.Failed("ref_expired")
+        } else null
+        val session = attachForInput(tab)
+            ?: return ActionResult.Failed(DEVTOOLS_UNAVAILABLE, "Drag needs the page's DevTools mouse input; no DevTools session could be attached to this tab.")
+        val viewWidth = onMain { currentWebView(tab).width }
+        return when (val o = session.input(INPUT_TIMEOUT_MS) {
+            val scale = CdpGeometry.scale(viewWidth, viewportCssWidth())
+            fun xy(p: WebPoint, css: Pair<Double, Double>?): Pair<Double, Double> =
+                css ?: (p as WebPoint.Xy).let { CdpGeometry.toCss(it.x, scale) to CdpGeometry.toCss(it.y, scale) }
+            val (fx, fy) = xy(from, fromCss)
+            val (tx, ty) = xy(to, toCss)
+            mouseDrag(fx, fy, tx, ty, steps)
+        }) {
+            is InputOutcome.Done -> ActionResult.Ok(
+                changed = true,
+                hint = if (o.value) "Dropped with the page's own drag and drop." else null,
+            )
+            is InputOutcome.NotSent -> ActionResult.Failed(DEVTOOLS_UNAVAILABLE, "DevTools mouse input could not be sent: ${o.error.message ?: o.error.javaClass.simpleName}")
+            is InputOutcome.Uncertain -> ActionResult.Failed(INPUT_UNCERTAIN, "Mouse events may have reached the page before the failure; the drag was not retried.")
+        }
+    }
 
     override suspend fun selectOption(ref: String, snapshotId: String, option: String): ActionResult {
         val tab = currentTabOrNull() ?: return ActionResult.Failed("no_tab_open")
@@ -654,10 +905,17 @@ class WebPortImpl(private val store: BrowserStore) :
 
     override suspend fun captures(
         urlContains: String?, method: String?, sinceLastAction: Boolean,
-    ): List<CapturedResponse> = throw com.example.shiina.core.cap.web.DevtoolsUnavailable()
+    ): List<CapturedResponse> {
+        val tab = currentTabOrNull() ?: throw DevtoolsUnavailable()
+        checkCrashed(tab)
+        return trackerFor(tab).list(urlContains, method, sinceLastAction)
+    }
 
-    override suspend fun capture(id: String): CapturedResponse? =
-        throw com.example.shiina.core.cap.web.DevtoolsUnavailable()
+    override suspend fun capture(id: String): CapturedResponse? {
+        val tab = currentTabOrNull() ?: throw DevtoolsUnavailable()
+        checkCrashed(tab)
+        return trackerFor(tab).get(id)
+    }
 
     // ------------------------------------------------------------------
     // waitFor
@@ -668,7 +926,11 @@ class WebPortImpl(private val store: BrowserStore) :
             ?: return WaitOutcome(met = false, waitedMs = 0, url = null)
         checkCrashed(tab)
         if (kind == WaitKind.NETWORK_IDLE) {
-            throw com.example.shiina.core.cap.web.DevtoolsUnavailable()
+            // P131: real network-idle wait over the tab's NetworkLedger;
+            // no DevTools session → DevtoolsUnavailable (core contract).
+            val started = System.currentTimeMillis()
+            val met = trackerFor(tab).awaitIdle(timeoutMs)
+            return WaitOutcome(met, System.currentTimeMillis() - started, tab.url.value.takeIf { it.isNotBlank() })
         }
         val wv = onMain { currentWebView(tab) }
         val started = System.currentTimeMillis()
@@ -1095,8 +1357,14 @@ class WebPortImpl(private val store: BrowserStore) :
 
     companion object {
         const val NAV_TIMEOUT_MS = 30_000L
+        /** Cap for the post-load settle wait when a network tracker already runs (NavResult.settled). */
+        const val NAV_SETTLE_MS = 3_000L
         const val READ_WAIT_MS = 10_000L
         const val READ_SCRIPT_TIMEOUT_MS = 10_000L
+        /** Per-command cap for CDP mouse input (Mika's INPUT_TIMEOUT_MS): a stuck page must not hang the action. */
+        const val INPUT_TIMEOUT_MS = 3_000L
+        /** DevTools input failed after events may already have reached the page; the action is not retried blindly. */
+        const val INPUT_UNCERTAIN = "input_uncertain"
         const val SCROLL_STEP_PX = 600
 
         const val MOBILE_UA =

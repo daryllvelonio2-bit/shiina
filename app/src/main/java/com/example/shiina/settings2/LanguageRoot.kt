@@ -21,23 +21,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 /**
- * P227 Language destination — NEW settings2 root.
+ * P227 Language destination — settings2 root (UNWIRED: no host caller mounts
+ * `LanguageRoot` yet; the live Language destination is
+ * `Route.Feature:Language` -> `LanguagePickerPage`, host-owned).
  *
- * On disk (`ls app/src/main/res`) there are only `values/` (default) and
- * `values-night/` — no `values-<lang>` folder exists in this repo, which is
- * exactly what the existing picker already documents
- * (`settings/LanguagePicker.kt:31`: "There is only a default `values/` folder
- * today"). So this root lists the locales the app actually ships resources
- * for — the default (English) only — plus that honest fact, and persists the
- * pick through the public [SettingsPrefs] setter that exists today
- * (`setLanguageTag`, `SettingsPrefs.kt:178`), reusing the public
- * [languageChoices] list so the offered tags agree with the existing
- * `LanguagePickerPage` instead of forking them. Picks outside the shipped
- * set are saved for when translations land, and the page says so; applying a
- * locale to the process (`applyLanguage`) stays the existing picker's job —
- * this root changes the persisted choice only, and says that too.
+ * Shipped locales come from the single source of truth,
+ * [com.example.shiina.i18n.ShippedLocales.shippedTags] (`res/values` = en,
+ * plus the `values-fil` / `values-ar` / `values-fa` subsets on disk today) —
+ * not a hardcoded list, so this page cannot drift from the resource folders.
+ * Picks persist through the public [SettingsPrefs] setters, reusing
+ * [languageChoices] so offered tags agree with the existing picker. Picks
+ * outside the shipped set are saved for when translations land, and the page
+ * says so; applying a locale to the process stays the existing picker's job.
  */
-private val SHIPPED_LOCALE_TAGS = listOf("en")
+private val SHIPPED_LOCALE_TAGS: List<String> = com.example.shiina.i18n.ShippedLocales.shippedTags
 
 @Composable
 fun LanguageRoot(onBack: () -> Unit) {
@@ -49,7 +46,8 @@ fun LanguageRoot(onBack: () -> Unit) {
 
     PlainPage(title = "Language", onBack = onBack) {
         Text(
-            "Shiina ships resources in ${SHIPPED_LOCALE_TAGS.joinToString(", ")} only (res/values). " +
+            "Shiina ships resources in ${SHIPPED_LOCALE_TAGS.joinToString(", ")} (res/values* on disk; " +
+                "fil/ar/fa are owned-surface subsets, everything else falls back to English per-string). " +
                 "Other choices are saved on this device and apply when translations land.",
             style = ShiinaType.Caption, color = c.ink3,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

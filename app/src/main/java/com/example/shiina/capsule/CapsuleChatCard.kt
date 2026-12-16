@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +41,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalView
+import com.example.shiina.capsule.region.pressOrHold
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
@@ -54,17 +58,42 @@ import com.example.shiina.voice.CapsuleVoiceCallbacks
  * hold-to-talk switch is on; otherwise the honest text-only note shows.
  * [voice] is supplied by the host via
  * `voice/capsuleVoiceCallbacks(context, controller, onSend, onEdit)` (P155)
- * — this file creates no controller of its own.
+ * — this file creates no controller of its own. In the overlay service
+ * (`capsule/CapsuleService.kt`) the host deliberately publishes no voice
+ * callbacks, so the card there is text-only by design; an in-activity host
+ * must supply [voice] + the RECORD_AUDIO permission result for
+ * hold-to-talk to listen.
  *
  * The P175 block appears only while the holder state is NeedsYou: it shows
  * the host-published reason (or an honest "needs you" fallback when the
  * host published no words), an Answer row that sends through the holder,
  * Dismiss, and "Open Shiina" — which fires the holder's onOpenApp callback
  * so the host opens MainActivity. This composable launches nothing itself.
+ *
+ * Expanded-preview resize (P180) is real only through the host: when
+ * [onCardScaleChange]/[onCardPinchZoom] are supplied (CapsuleService
+ * supplies both), pinch on the card and the Smaller/Larger/Reset-size
+ * row drive the service-owned, persisted window scale. When they are
+ * null (any other host) no pinch handler and no size row is composed,
+ * so the card never pretends to resize a window it does not own.
+ *
+ * P177/P178 capture + attach: the Capture-region chip requests the
+ * region editor and the Ask-about-this-screen chip attaches the whole
+ * screen (hold it for the region form, Mika parity), both through
+ * [CapsuleStateHolder]'s capture seam — null host callback notes
+ * "not wired yet" and no bitmap is faked. A staged image shows as a
+ * pending chip (Remove drops it); the Send button then sends text +
+ * image via the holder's onSendImage seam (null-safe; WIRED in ShiinaApp
+ * via `ChatState.attachImageFile` — see CapsuleService KDoc).
+ * Confirming a capture never auto-sends. P179 QS tile is implemented
+ * (`CapsuleTileService` + manifest entry; see CapsuleService KDoc).
  */
 @Composable
 fun CapsuleChatCard(
     voice: CapsuleVoiceCallbacks? = null,
+    cardScale: Float = 1f,
+    onCardScaleChange: ((Float) -> Unit)? = null,
+    onCardPinchZoom: ((Float) -> Unit)? = null,
     onClose: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -76,12 +105,29 @@ fun CapsuleChatCard(
     val chipLabel by CapsuleStateHolder.chipLabel.collectAsState()
     val needsYouReason by CapsuleStateHolder.needsYouReason.collectAsState()
     val lastNote by CapsuleStateHolder.lastNote.collectAsState()
+    val pendingImage by CapsuleStateHolder.pendingImage.collectAsState()
+    val view = LocalView.current
     val holdEnabled = remember(context) { CapsuleShortcutsPrefs.isHoldToTalkEnabled(context) }
     var draft by remember { mutableStateOf("") }
     var answerDraft by remember { mutableStateOf("") }
 
+    // P180 pinch: composed only when the host owns a real window resize
+    // (CapsuleService). Single-finger gestures are untouched by the
+    // transform detector; the host clamps/persists the resulting scale.
+    // rememberUpdatedState + a stable key: the host lambda is recreated
+    // on every recomposition (each zoom tick), and keying the detector
+    // on it would restart the gesture mid-pinch.
+    val currentPinchZoom by rememberUpdatedState(onCardPinchZoom)
+    val pinchModifier = if (onCardPinchZoom != null) {
+        Modifier.pointerInput(Unit) {
+            detectTransformGestures(onGesture = { _, _, zoom, _ ->
+                if (zoom != 1f) currentPinchZoom?.invoke(zoom)
+            })
+        }
+    } else Modifier
+
     Column(
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth().then(pinchModifier)
             .clip(RoundedCornerShape(22.dp))
             .background(c.surface)
             .border(0.5.dp, c.hair, RoundedCornerShape(22.dp))
@@ -172,16 +218,22 @@ fun CapsuleChatCard(
             }
             Box(
                 Modifier.size(40.dp).clip(CircleShape)
-                    .background(if (draft.isBlank()) c.neutralSoft else c.ink)
-                    .clickable(enabled = draft.isNotBlank()) {
-                        CapsuleStateHolder.fireSend(draft)
-                        draft = ""
+                    .background(if (draft.isBlank() && pendingImage == null) c.neutralSoft else c.ink)
+                    .clickable(enabled = draft.isNotBlank() || pendingImage != null) {
+                        // Staged image rides the explicit send tap only;
+                        // an unwired image host keeps the image held.
+                        if (pendingImage != null) {
+                            if (CapsuleStateHolder.fireSendWithImage(draft)) draft = ""
+                        } else {
+                            CapsuleStateHolder.fireSend(draft)
+                            draft = ""
+                        }
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     ShiinaIcons.UpArrow, contentDescription = "Send",
-                    tint = if (draft.isBlank()) c.ink3 else c.surface,
+                    tint = if (draft.isBlank() && pendingImage == null) c.ink3 else c.surface,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -198,6 +250,50 @@ fun CapsuleChatCard(
                 "Hold-to-talk is off (Floating capsule settings) — text only.",
                 style = ShiinaType.Hint, color = c.ink3,
             )
+        }
+
+        // P177/P178: staged capture chip + capture requests. Confirming a
+        // capture lands here and never sends; Remove drops it unsent.
+        val staged = pendingImage
+        if (staged != null) {
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Image attached (${if (staged.region) "region" else "screen"}" +
+                        if (staged.width > 0 && staged.height > 0) " · ${staged.width}×${staged.height}" else "",
+                    style = ShiinaType.Caption, color = c.ink2, maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                CapsuleActionChip(label = "Remove", onClick = { CapsuleStateHolder.clearPendingImage() })
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CapsuleActionChip(label = "Capture region", onClick = { CapsuleStateHolder.requestRegionCapture() })
+            // Tap = whole screen (P178); hold = region form (P177, Mika ask-screen parity).
+            val askScreen by rememberUpdatedState { CapsuleStateHolder.requestAskAboutScreen() }
+            val askRegion by rememberUpdatedState { CapsuleStateHolder.requestRegionCapture() }
+            Box(
+                Modifier.clip(RoundedCornerShape(10.dp)).background(c.fill)
+                    .pressOrHold(view, onClick = { askScreen() }, onLongPress = { askRegion() })
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Text("Ask about this screen", style = ShiinaType.Caption, color = c.ink, maxLines = 1)
+            }
+        }
+
+        // P180 size controls: only with a host-owned resize callback.
+        if (onCardScaleChange != null) {
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CapsuleActionChip(label = "Smaller", onClick = { onCardScaleChange.invoke(cardScale - 0.15f) })
+                Text(
+                    "Size ${"%.0f".format(cardScale * 100)}%",
+                    style = ShiinaType.Caption, color = c.ink3, maxLines = 1,
+                )
+                CapsuleActionChip(label = "Larger", onClick = { onCardScaleChange.invoke(cardScale + 0.15f) })
+                CapsuleActionChip(label = "Reset size", onClick = { onCardScaleChange.invoke(1f) })
+            }
         }
 
         Spacer(Modifier.height(10.dp))
@@ -308,9 +404,11 @@ private fun CapsuleThreadLine(line: CapsuleLine) {
  * [CapsuleVoiceCallbacks.onSend] (and fills [onTranscript] so the card
  * draft mirrors it), drag UP past the Edit threshold routes to
  * [CapsuleVoiceCallbacks.onEdit] ("Edit" drop target, draft kept for
- * review), drag DOWN cancels and discards. The switch gate lives in the
- * caller: when hold-to-talk is off, this is never composed and start is
- * never called (per the P155 contract note).
+ * review), drag DOWN cancels and discards. While listening the heard
+ * partial/final text + honest error show above the button, mirroring the
+ * P154 composer card. The switch gate lives in the caller: when
+ * hold-to-talk is off, this is never composed and start is never called
+ * (per the P155 contract note).
  */
 @Composable
 private fun CapsuleHoldToTalk(voice: CapsuleVoiceCallbacks, onTranscript: (String) -> Unit) {
@@ -321,6 +419,17 @@ private fun CapsuleHoldToTalk(voice: CapsuleVoiceCallbacks, onTranscript: (Strin
         if (dropTarget != null) {
             Text(dropTarget!!, style = ShiinaType.Caption,
                 color = if (dropTarget!!.startsWith("Edit")) c.accent else c.ink3,
+                modifier = Modifier.padding(bottom = 4.dp))
+        }
+        // Heard text + honest error while listening (P154 parity, P155 card).
+        val heard = voiceState.finalText.ifBlank { voiceState.partialText }.trim()
+        if (voiceState.listening && heard.isNotEmpty()) {
+            Text(heard, style = ShiinaType.Caption, color = c.ink2, maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(bottom = 4.dp))
+        }
+        if (voiceState.error != null && !voiceState.listening) {
+            Text(voiceState.error!!, style = ShiinaType.Hint, color = c.bad, maxLines = 2,
                 modifier = Modifier.padding(bottom = 4.dp))
         }
         Box(
@@ -339,11 +448,14 @@ private fun CapsuleHoldToTalk(voice: CapsuleVoiceCallbacks, onTranscript: (Strin
                                 else -> "Listening\u2026 drag up for Edit, down to cancel"
                             } },
                         onDragEnd = {
-                            val heard = voice.state.value.finalText.ifBlank { voice.state.value.partialText }.trim()
+                            // stop() keeps finalText but the recognizer may
+                            // not have settled it yet on release: prefer the
+                            // live partial already shown, never invented text.
+                            val settled = voice.state.value.finalText.ifBlank { voice.state.value.partialText }.trim()
                             when {
                                 dragY >= editThresholdPx -> { voice.stopListening(); voice.controller.cancel() }
-                                dragY <= -editThresholdPx -> { voice.stopListening(); if (heard.isNotEmpty()) { voice.onEdit(heard); onTranscript(heard) } }
-                                else -> { voice.stopListening(); if (heard.isNotEmpty()) { voice.onSend(heard); onTranscript(heard) } }
+                                dragY <= -editThresholdPx -> { voice.stopListening(); if (settled.isNotEmpty()) { voice.onEdit(settled); onTranscript(settled) } }
+                                else -> { voice.stopListening(); if (settled.isNotEmpty()) { voice.onSend(settled); onTranscript(settled) } }
                             }
                             dropTarget = null; dragY = 0f; started = false
                         },

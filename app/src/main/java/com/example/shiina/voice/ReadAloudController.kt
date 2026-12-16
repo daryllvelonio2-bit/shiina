@@ -13,13 +13,16 @@ import kotlinx.coroutines.flow.update
  * The host calls [speak] for every assistant reply (or only for replies it
  * chooses to read); nothing is spoken unless the persisted preference
  * ("Read every answer aloud", off by default) is on. [stop] halts playback
- * immediately. The [TtsEngine] has no public voice/rate/pitch setters, so
- * rate/pitch/voice persisted in [VoicePrefs] are applied via
+ * immediately. Rate/pitch/voice persisted in [VoicePrefs] are applied via
  * [TtsEngine.setVoiceParams] before each utterance.
  */
 class ReadAloudController(context: Context) {
     private val appContext: Context = context.applicationContext
-    private val tts: TtsEngine = TtsEngine(appContext)
+
+    // Lazy: constructing this controller (chat state does so eagerly) must
+    // not create the platform TTS engine while read-aloud is off.
+    private val tts: TtsEngine by lazy { TtsEngine(appContext) }
+    private var ttsCreated = false
 
     private val _speaking = MutableStateFlow(false)
     /** True while the underlying engine reports it is speaking. */
@@ -36,6 +39,7 @@ class ReadAloudController(context: Context) {
     fun speak(text: String) {
         if (text.isBlank()) return
         if (!enabled()) return
+        ttsCreated = true
         tts.setVoiceParams(
             voiceName = com.example.shiina.voice.VoicePrefs.getVoiceName(appContext),
             rate = VoicePrefs.getRate(appContext),
@@ -45,18 +49,19 @@ class ReadAloudController(context: Context) {
         _speaking.update { true }
     }
 
-    /** Stop speaking now. */
+    /** Stop speaking now. No-op (never creates the engine) if never spoken. */
     fun stop() {
+        if (!ttsCreated) { _speaking.update { false }; return }
         tts.stop()
         _speaking.update { false }
     }
 
     /** Release the underlying engine. Call when the owner goes away for good. */
     fun shutdown() {
-        tts.shutdown()
+        if (ttsCreated) tts.shutdown()
         _speaking.update { false }
     }
 
     /** True when the platform TTS reports ready (mirrors the engine state). */
-    fun ready(): Boolean = tts.state.value.ready
+    fun ready(): Boolean = if (ttsCreated) tts.state.value.ready else false
 }

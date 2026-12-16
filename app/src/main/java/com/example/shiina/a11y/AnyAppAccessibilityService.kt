@@ -1,6 +1,7 @@
 package com.example.shiina.a11y
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import com.example.shiina.notifications.ProactiveRuntime
 import java.util.concurrent.atomic.AtomicReference
 
 /**

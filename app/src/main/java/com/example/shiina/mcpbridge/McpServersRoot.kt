@@ -53,9 +53,9 @@ import java.util.Locale
  * Status comes only from real probes ([McpProbe] → core `HttpMcpEndpoint.connect`
  * / `LegacySseMcpEndpoint.connect`, full initialize + tools/list handshake) and
  * from the persisted `lastProbeAtMs`/`lastProbeResult` written by those probes.
- * Nothing here claims a server is connected to chat: host wiring
- * (`ChatLoopRunner` → TaskTools `mcpServers: List<McpConnection>`) does not
- * exist yet, and the page says so.
+ * Nothing here claims a server is connected to chat: enabled servers connect
+ * per run via [McpConnections] into `ChatLoopRunner`'s `mcpServers`, which is
+ * ChatLoopRunner-owned wiring outside this page.
  *
  * Presets: core exposes `McpCatalog`/`McpPreset`/`McpCatalogParser` but ships
  * no bundled catalog list in `:app` (no assets/catalog file; `McpCatalog.Empty`
@@ -243,8 +243,9 @@ fun McpServersRoot(onBack: () -> Unit) {
 
         FooterNote(
             "Probe runs the real core handshake (initialize + tools/list) against the endpoint " +
-                "with your sealed headers. Saved servers are not connected to chat yet — that wiring " +
-                "(ChatLoopRunner → TaskTools mcpServers) is pending on the host side.",
+                "with your sealed headers. Enabled servers connect at run start (McpConnections → " +
+                "ChatLoopRunner mcpServers); a server that cannot connect is skipped for that run " +
+                "and named in the run's failure note, never silently retried mid-task.",
         )
     }
 

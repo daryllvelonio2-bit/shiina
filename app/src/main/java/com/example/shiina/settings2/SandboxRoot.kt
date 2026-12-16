@@ -19,23 +19,29 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * P227 Sandbox destination — NEW settings2 root.
+ * P227 Sandbox destination — settings2 root (UNWIRED: no host caller mounts
+ * `SandboxRoot` yet; the live Sandbox destination is `Feature.RUNTIME` ->
+ * `RuntimePage` in `settings/FeaturePages.kt`, host-owned).
  *
- * No app sandbox port is wired in this build (the existing Runtime page says
- * the same from its own reflection check, `settings/FeaturePages.kt:331-333`:
- * `SandboxPort` exists in `:core` but `com.example.shiina.sandbox.AndroidSandboxPort`
- * does not), so this page does not claim a runtime. What it can show truthfully
- * is the real workspace area this build actually uses — `filesDir/workspaces`
- * (and `filesDir/workspace`, the singular folder the Runtime page already
- * reports, `FeaturePages.kt:346`) — listed from disk with real sizes via the
- * public [AppFacts.dirSize] / [AppFacts.formatBytes]. Off the main thread:
- * a recursive walk is not free.
+ * The sandbox-port presence check below names the real app port class,
+ * `com.example.shiina.files.SandboxPortImpl` (`files/SandboxPortImpl.kt`),
+ * which `ShiinaApp` constructs and passes to chat — NOT the stale
+ * `com.example.shiina.sandbox.AndroidSandboxPort` name the Runtime page's
+ * reflection check still probes (host-owned `FeaturePages.kt`, reported,
+ * not edited here). What this page shows truthfully is the real workspace
+ * area — `filesDir/workspaces` and `filesDir/workspace` — listed from disk
+ * with real sizes via the public [AppFacts.dirSize] / [AppFacts.formatBytes].
+ * Off the main thread: a recursive walk is not free.
  */
 @Composable
 fun SandboxRoot(onBack: () -> Unit) {
     val context = LocalContext.current
     var workspaces by remember(context) { mutableStateOf<List<File>?>(null) }
     var workspaceBytes by remember(context) { mutableStateOf<Long?>(null) }
+    // Real presence probe for the app port ShiinaApp actually constructs.
+    val sandboxPortPresent = remember {
+        runCatching { Class.forName("com.example.shiina.files.SandboxPortImpl") }.isSuccess
+    }
 
     LaunchedEffect(context) {
         withContext(Dispatchers.IO) {
@@ -51,8 +57,12 @@ fun SandboxRoot(onBack: () -> Unit) {
         GroupCard {
             ListRow(
                 "Sandbox runtime",
-                subtitle = "Not included in this build: no app sandbox port is wired, so scripts do not run yet.",
-                value = "Not included",
+                subtitle = if (sandboxPortPresent) {
+                    "App sandbox port present (files/SandboxPortImpl, constructed by ShiinaApp for chat)."
+                } else {
+                    "Not included in this build: com.example.shiina.files.SandboxPortImpl is absent, so scripts do not run yet."
+                },
+                value = if (sandboxPortPresent) "Present" else "Not included",
                 first = true, chevron = false,
             )
             ListRow(
@@ -80,6 +90,6 @@ fun SandboxRoot(onBack: () -> Unit) {
                 }
             }
         }
-        FooterNote("Sizes are read from this phone's filesDir. The sandbox runtime itself is not wired in this build.")
+        FooterNote("Sizes are read from this phone's filesDir. Port presence is probed live (files/SandboxPortImpl); this root itself is not mounted by the host yet — the Runtime page is the live destination.")
     }
 }

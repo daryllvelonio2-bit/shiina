@@ -1,5 +1,6 @@
 package com.example.shiina.diagnostics
 
+import com.example.shiina.settings.KeyCipher
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,6 +62,41 @@ class DevOptionsStoreTest {
         // non-boolean stored value.
         assertFalse(parsed.verboseLoopLog)
         assertTrue(parsed.recordRunHistory)
+    }
+
+    /** Identity cipher: exercises the envelope format without a keystore. */
+    private val identityCipher = object : KeyCipher {
+        override fun encrypt(plain: ByteArray): ByteArray = plain.copyOf()
+        override fun decrypt(data: ByteArray): ByteArray = data.copyOf()
+    }
+
+    @Test
+    fun tracesHeaderValueSealsAtRestAndRoundTrips() {
+        val options = DevOptions(
+            tracesEndpoint = "https://collector.example/v1/traces",
+            tracesHeaderName = "Authorization",
+            tracesHeaderValue = "Bearer secret-token-value",
+        )
+        val json = DevOptionsStore.toJson(options, identityCipher)
+        // Sealed form only: no plaintext field, no plaintext substring.
+        assertFalse(json.has("tracesHeaderValue"))
+        assertTrue(json.has("tracesHeaderValueSealed"))
+        assertFalse(json.toString().contains("secret-token-value"))
+        assertEquals(options, DevOptionsStore.fromJson(json, identityCipher))
+    }
+
+    @Test
+    fun legacyPlaintextHeaderValueReadsOnceForMigration() {
+        val legacy = JSONObject(
+            """{"tracesHeaderValue":"Bearer old-plain","tracesHeaderName":"Authorization"}""",
+        )
+        val parsed = DevOptionsStore.fromJson(legacy, identityCipher)
+        assertEquals("Bearer old-plain", parsed.tracesHeaderValue)
+        // Re-saving with a cipher writes the sealed field only.
+        val rewritten = DevOptionsStore.toJson(parsed, identityCipher)
+        assertFalse(rewritten.has("tracesHeaderValue"))
+        assertTrue(rewritten.has("tracesHeaderValueSealed"))
+        assertEquals("Bearer old-plain", DevOptionsStore.fromJson(rewritten, identityCipher).tracesHeaderValue)
     }
 
     @Test

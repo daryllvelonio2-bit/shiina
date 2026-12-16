@@ -7,15 +7,19 @@ import java.util.Locale
  * P232 — app-language + clock-format model (groundwork).
  *
  * Mika parity target: `i18n/AppLanguage.kt` (14 entries: System + 13 locales)
- * and `ClockFormat` (locale pattern re-shaped to system 12/24h). Shiina today
- * has no language store, no `values-<lang>` folder, and `ChatLogic.formatTimeMark`
- * hardcodes 12-hour `am/pm` (host-owned). This object adds only the pure model
- * plus an honest local store; applying a locale (LocaleManager on API 33+,
- * legacy Context wrap below) is host wiring in MainActivity, not done here.
+ * and `ClockFormat` (locale pattern re-shaped to system 12/24h). Shiina's
+ * state: this pure model + [I18nPrefs] (clock format) and the SettingsPrefs
+ * language tag are the stores; `res/values-fil|ar|fa` subsets ship (see
+ * [ShippedLocales]); settings/LanguagePickerPage mounts LocalePickerRoot
+ * and calls settings `applyLanguage` (Locale.setDefault + recreate — it
+ * does not switch resource qualifiers: that needs a configuration wrap in
+ * MainActivity.attachBaseContext, which does not exist yet, blocked-host).
+ * `ChatLogic.formatTimeMark` still hardcodes 12-hour `am/pm` (host-owned),
+ * so [ClockFormat] is persisted but not yet consumed by chat clocks.
  *
  * [LOCALES] mirrors Mika's 13 shipped tags. Android resource dirs differ:
  * Indonesian is `values-in`, Traditional Chinese `values-b+zh+Hant`.
- * [shippedTags] is derived from those dirs; Shiina ships none today.
+ * `ShippedLocales` (ShippedLocales.kt) encodes the shipped dirs.
  */
 enum class AppLanguage(val tag: String, val label: String, val speechTag: String?) {
     SYSTEM("", "System default", null),
@@ -47,8 +51,8 @@ enum class AppLanguage(val tag: String, val label: String, val speechTag: String
             SYSTEM -> null
             ENGLISH -> "values"
             INDONESIAN -> "values-in"
-            CHINESE_TRADITIONAL -> "values-b+zh+Hant"
-            CHINESE_SIMPLIFIED -> "values-zh"
+            TRADITIONAL_CHINESE -> "values-b+zh+Hant"
+            SIMPLIFIED_CHINESE -> "values-zh"
             else -> "values-${languageCode ?: tag}"
         }
 
@@ -77,7 +81,7 @@ enum class AppLanguage(val tag: String, val label: String, val speechTag: String
             "values" -> ENGLISH
             "values-in" -> INDONESIAN
             "values-b+zh+Hant" -> TRADITIONAL_CHINESE
-            "values-zh" -> CHINESE_SIMPLIFIED
+            "values-zh" -> SIMPLIFIED_CHINESE
             else -> {
                 val suffix = dirName.removePrefix("values-")
                 if (suffix.isBlank() || suffix.first().isDigit() || suffix == "night") null
@@ -87,25 +91,8 @@ enum class AppLanguage(val tag: String, val label: String, val speechTag: String
     }
 }
 
-object ShippedLocales {
-    /** Enumerates real `res/values*` dirs; qualifier dirs (night, v26) are not locales. */
-    fun enumerate(resDir: File): List<AppLanguage> {
-        val dirs = resDir.listFiles()?.filter {
-            it.isDirectory && it.name.startsWith("values")
-        }?.sortedBy { it.name }.orEmpty()
-        return dirs.mapNotNull { AppLanguage.fromResourceDir(it.name) }.distinct()
-    }
-
-    /** Tags a picker may present as translated. Today: none (no values-<lang> in Shiina). */
-    fun shippedTags(resDir: File): List<String> = enumerate(resDir).map { it.tag }
-
-    const val FALLBACK_NOTE: String =
-        "Shiina ships no values-<language> folder yet, so every language falls back to " +
-            "English (res/values). Picking a language saves the choice on this device."
-}
-
 /**
- * Clock-format choice. No store exists in Shiina today, so [I18nPrefs] owns it.
+ * Clock-format choice. SettingsPrefs has no clock field, so [I18nPrefs] owns it.
  * [patternFor] reshapes a locale short-time pattern to the chosen hour cycle,
  * preserving quoted literals and day-period placement (Mika `ClockFormat` rule).
  */

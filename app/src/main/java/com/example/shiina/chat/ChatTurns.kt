@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,9 +39,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.ChatLogic
 import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import com.example.shiina.ui.theme.userBubble
 
@@ -112,8 +115,10 @@ fun AssistantTurn(msg: ChatMsg, onUndoMemory: (NoteLine) -> Unit = {}, state: Ch
             }
             Surface(color = c.answer, shape = RoundedCornerShape(16.dp), modifier = Modifier.widthIn(max = 360.dp)) {
                 Column(Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
-                    // P72: assistant bubbles render Markdown.
-                    MarkdownText(msg.text)
+                    // P72: assistant bubbles render Markdown; P70 splits a
+                    // pre-sources-era "依据:" tail into the evidence capsule.
+                    val (main, _) = splitEvidence(msg.text)
+                    MarkdownText(main)
                 }
             }
             // P67 ScreenMessage only when the turn has screenshot metadata.
@@ -122,6 +127,8 @@ fun AssistantTurn(msg: ChatMsg, onUndoMemory: (NoteLine) -> Unit = {}, state: Ch
                     Text("Screenshot recorded for this turn.", style = ShiinaType.Hint, color = c.ink2, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                 }
             }
+            // P70 ChatEvidence capsule: sources of this turn, when known.
+            ChatEvidence(msg.evidence, onClick = { msg.evidenceTaskId?.let(onOpenRunDetail) })
             // P69 generated media cards only when the turn carries them.
             GeneratedMediaCards(msg)
             if (msg.noteLines.isNotEmpty()) {
@@ -144,16 +151,21 @@ fun AssistantTurn(msg: ChatMsg, onUndoMemory: (NoteLine) -> Unit = {}, state: Ch
     if (state != null) MessageLongPress(msg, state) { body() } else body()
 }
 
-/** P69: GeneratedAudio/Video cards from real turn fields; omitted when empty. */
+/** P69: GeneratedAudio/Video cards from real turn fields; omitted when empty. Tap opens the file. */
 @Composable
 fun GeneratedMediaCards(msg: ChatMsg) {
     val c = LocalShiinaColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     if (msg.audios.isEmpty() && msg.videos.isEmpty()) return
     Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         msg.audios.forEach { audio ->
             Surface(color = c.fill, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = c.ink2, modifier = Modifier.size(18.dp))
+                Row(
+                    Modifier.clip(RoundedCornerShape(12.dp)).clickable { openMediaFile(context, audio.path, "audio/*") }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = "Play audio", tint = c.ink2, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(audio.path.substringAfterLast('/'), style = ShiinaType.Caption, color = c.ink, maxLines = 1)
@@ -164,8 +176,12 @@ fun GeneratedMediaCards(msg: ChatMsg) {
         }
         msg.videos.forEach { video ->
             Surface(color = c.fill, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = c.ink2, modifier = Modifier.size(18.dp))
+                Row(
+                    Modifier.clip(RoundedCornerShape(12.dp)).clickable { openMediaFile(context, video.path, "video/*") }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = "Play video", tint = c.ink2, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(video.path.substringAfterLast('/'), style = ShiinaType.Caption, color = c.ink, maxLines = 1)
@@ -175,6 +191,25 @@ fun GeneratedMediaCards(msg: ChatMsg) {
             }
         }
     }
+}
+
+/** Opens a workspace media file with the system player (P69); missing files just don't open. */
+private fun openMediaFile(context: android.content.Context, workspacePath: String, mime: String) {
+    val rel = workspacePath.removePrefix("/workspace/").trimStart('/')
+    if (rel.startsWith("/") || rel.contains("..")) return
+    val file = java.io.File(
+        com.example.shiina.files.SandboxWorkspaceDirs.dirFor(context, "shiina-chat"), rel,
+    )
+    val uri = runCatching {
+        androidx.core.content.FileProvider.getUriForFile(
+            context.applicationContext, "${context.packageName}.fileprovider", file,
+        )
+    }.getOrNull() ?: return
+    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, mime)
+        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runCatching { context.startActivity(intent) }
 }
 
 @Composable
@@ -202,9 +237,8 @@ fun CitiesDots() {
 }
 
 @Composable
-fun WorkBlock(progress: String, steps: List<TaskStep>, elapsedSeconds: Int, paused: Boolean = false, onSeeProcess: () -> Unit = {}) {
+fun WorkBlock(progress: String, steps: List<TaskStep>, elapsedSeconds: Int, paused: Boolean = false, onSeeProcess: () -> Unit = {}, onSeeHowItWent: () -> Unit = {}) {
     val c = LocalShiinaColors.current
-    var expanded by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (paused) Box(Modifier.size(9.dp).clip(CircleShape).background(c.warnSolid))
@@ -213,7 +247,7 @@ fun WorkBlock(progress: String, steps: List<TaskStep>, elapsedSeconds: Int, paus
             Text(if (paused) "Paused" else progress, style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp)), color = c.ink, modifier = Modifier.weight(1f), maxLines = 1)
             Text(ChatLogic.formatClock(elapsedSeconds), style = ShiinaType.Hint, color = c.ink3)
         }
-        if (expanded) {
+        if (steps.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             steps.takeLast(5).forEachIndexed { idx, step ->
                 Row {
@@ -238,9 +272,9 @@ fun WorkBlock(progress: String, steps: List<TaskStep>, elapsedSeconds: Int, paus
         }
         Row(Modifier.padding(start = 16.dp, top = 4.dp)) {
             Text(
-                if (expanded) "Show less" else "See how it went ›",
+                "See how it went ›",
                 style = ShiinaType.Caption, color = c.ink3,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { expanded = !expanded }.padding(4.dp),
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onSeeHowItWent() }.padding(4.dp),
             )
             Spacer(Modifier.size(8.dp))
             Text(
@@ -250,3 +284,173 @@ fun WorkBlock(progress: String, steps: List<TaskStep>, elapsedSeconds: Int, paus
         }
     }
 }
+
+/**
+ * P70 ChatEvidence: the "sources" capsule under an answer. Shown only when
+ * the turn carries real evidence (a RunEvent.Sources entry); tap opens the
+ * run detail's sources. Never a placeholder count.
+ */
+@Composable
+fun ChatEvidence(
+    evidence: EvidenceSource?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (evidence == null) return
+    val c = LocalShiinaColors.current
+    val label = sourceLabel(evidence)
+    Surface(
+        color = c.fill, shape = RoundedCornerShape(16.dp),
+        modifier = modifier.padding(top = 6.dp),
+    ) {
+        Row(
+            Modifier.clip(RoundedCornerShape(16.dp)).clickable { onClick() }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, style = ShiinaType.Hint, color = c.ink2, maxLines = 1)
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                ShiinaIcons.ChevronRight, contentDescription = "View sources",
+                tint = c.ink3, modifier = Modifier.size(14.dp),
+            )
+        }
+    }
+}
+
+/**
+ * P67 ScreenMessage rows of a user turn: each [[screen:id]] line with its
+ * stored metadata (app + time + note). The thumbnail decodes from the
+ * conversation workspace's screens/<id>.jpg when present; a missing image
+ * says so instead of showing placeholder art.
+ */
+@Composable
+fun ScreenMessageRows(
+    screens: List<MsgScreen>,
+    workspaceDir: java.io.File,
+    modifier: Modifier = Modifier,
+) {
+    if (screens.isEmpty()) return
+    val c = LocalShiinaColors.current
+    Column(modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        screens.forEach { screen ->
+            Surface(color = c.fill, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(10.dp)) {
+                    ScreenThumb(workspaceDir, screen.id)
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                        Text(
+                            listOfNotNull("Your screen", screen.app, screen.takenAtMs?.let { screenClock(it) })
+                                .joinToString(" · "),
+                            style = ShiinaType.Hint, color = c.ink2, maxLines = 1,
+                        )
+                    }
+                    if (!screen.note.isNullOrBlank()) {
+                        Text(screen.note, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 2.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenThumb(workspaceDir: java.io.File, id: String) {
+    val c = LocalShiinaColors.current
+    val img by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, id) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val file = java.io.File(java.io.File(workspaceDir, "screens"), "$id.jpg")
+            if (!file.isFile) null else runCatching {
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= 720) sample *= 2
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                android.graphics.BitmapFactory.decodeFile(file.path, opts)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    val bitmap = img
+    if (bitmap != null) {
+        androidx.compose.foundation.Image(
+            bitmap = bitmap, contentDescription = "Sent screen",
+            contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
+            modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(10.dp)),
+        )
+    } else {
+        Text("Screen image not available", style = ShiinaType.Hint, color = c.ink3)
+    }
+}
+
+private fun screenClock(ms: Long): String =
+    java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ms))
+
+/** [[screen:id]] lines of [rawUserText] (metadata comes from the stored note). */
+fun parseScreenLines(rawUserText: String): List<MsgScreen> =
+    com.example.shiina.core.screen.user.UserScreenMessage.parse(rawUserText).screens.map { id -> MsgScreen(id = id) }
+
+/** Metadata lookup for one stored screen note (screens/<id>.json via core UserScreenJson). */
+fun screenNote(workspaceDir: java.io.File, id: String): MsgScreen? = runCatching {
+    val file = java.io.File(java.io.File(workspaceDir, "screens"), "$id.json")
+    if (!file.isFile) return null
+    val screen = com.example.shiina.core.screen.user.UserScreenJson.decode(file.readText()) ?: return null
+    MsgScreen(
+        id = screen.id,
+        app = screen.app.takeIf { it.isNotBlank() },
+        takenAtMs = screen.takenAt,
+        note = screen.lines.firstOrNull()?.text,
+    )
+}.getOrNull()
+
+/** P70: evidence of a run from its events (Sources event, else last-media fallback). */
+fun evidenceSource(
+    events: List<com.example.shiina.core.run.record.RunEvent>,
+    appLabel: (String) -> String = { it },
+): EvidenceSource? {
+    val sources = events.filterIsInstance<com.example.shiina.core.run.record.RunEvent.Sources>()
+        .lastOrNull()?.items.orEmpty()
+    if (sources.isNotEmpty()) {
+        fun where(p: String?) = p?.let { evidencePlaceLabel(it, appLabel) }
+        val items = sources.map { s ->
+            listOfNotNull("Step ${s.step}", where(s.place), s.title).joinToString(" · ")
+        }
+        return EvidenceSource(
+            place = sources.asReversed().firstNotNullOfOrNull { where(it.place) },
+            screenshots = sources.flatMap { it.mediaIds }.distinct(),
+            items = items,
+        )
+    }
+    val shots = events.filterIsInstance<com.example.shiina.core.run.record.RunEvent.Media>()
+    val lastStep = shots.maxOfOrNull { it.step } ?: return null
+    val place = shots.lastOrNull { it.place != null }?.place?.let { p ->
+        if (p.startsWith(WEBSITE_PREFIX)) p.removePrefix(WEBSITE_PREFIX) else appLabel(p)
+    }
+    return EvidenceSource(place, shots.filter { it.step == lastStep }.map { it.mediaId }.distinct())
+}
+
+private const val WEBSITE_PREFIX = "网站 "
+
+private fun evidencePlaceLabel(place: String, appLabel: (String) -> String): String = when {
+    place.startsWith(WEBSITE_PREFIX) -> place.removePrefix(WEBSITE_PREFIX)
+    place.startsWith("http://") || place.startsWith("https://") ->
+        runCatching { java.net.URI(place).host }.getOrNull() ?: place
+    Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$").matches(place) -> appLabel(place)
+    else -> place
+}
+
+/** "Sources · <place> · N screenshots" — segments omitted when unknown (Mika sourceLabel). */
+fun sourceLabel(source: EvidenceSource?): String = listOfNotNull(
+    "Sources",
+    source?.place,
+    source?.screenshots?.size?.takeIf { it > 0 }?.let { n -> if (n == 1) "1 screenshot" else "$n screenshots" },
+).joinToString(" · ")
+
+/** P70: answer/evidence split for pre-sources-era text ("依据: …" tail). */
+fun splitEvidence(answer: String): Pair<String, String?> {
+    val m = EVIDENCE_SPLIT.find(answer) ?: return answer.trim() to null
+    val evidence = answer.substring(m.range.last + 1).trim()
+    val main = answer.substring(0, m.range.first + m.groupValues[1].length).trim()
+    if (evidence.isEmpty() || main.isEmpty()) return answer.trim() to null
+    return main to evidence
+}
+
+private val EVIDENCE_SPLIT = Regex("""(^|\n|[。.!！?？]\s*)[\s*#>\-]*\**(?:依据|证据|来源)\**\s*[:：]\**""")

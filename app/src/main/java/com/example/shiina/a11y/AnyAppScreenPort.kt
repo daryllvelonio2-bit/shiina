@@ -745,6 +745,14 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
     override suspend fun openAppCopy(packageName: String, userId: Int, cold: Boolean): ActionResult =
         ActionResult.Failed("unsupported")
 
+    // P26 honest Unsupported: Mika's awaitAppFree waits on its virtual-
+    // display reservation registry (checkOtherTasks gate in AppOpening.kt)
+    // and only matters when openApp can fail with APP_IN_USE_BY_OTHER_TASK.
+    // This main-screen port has no displays/reservations and openApp above
+    // never returns in-use, so there is nothing to wait for; runs are
+    // serialised by ChatLoopRunner's PhoneSeats gate instead. Delegating
+    // to core TaskCenter.awaitApp would need a shared app-side TaskCenter
+    // instance in the host - named follow-up, not faked here.
     override suspend fun awaitAppFree(packageName: String, userId: Int?, timeoutMs: Long): com.example.shiina.core.screen.uistate.AppWait =
         com.example.shiina.core.screen.uistate.AppWait.Unsupported
 
@@ -1363,10 +1371,7 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
     private fun snapWidth(): Int = appContext.resources.displayMetrics.widthPixels
     private fun snapHeight(): Int = appContext.resources.displayMetrics.heightPixels
 
-    override val splashMemory: SplashMemory get() = object : SplashMemory {
-        override fun ids(pkg: String): List<String> = emptyList()
-        override fun remember(pkg: String, id: String) { /* main-screen port does not persist skip ids */ }
-    }
+    override val splashMemory: SplashMemory get() = SplashButtons.of(appContext)
 
     override suspend fun pageContent(cap: Int): Int? {
         val svc = service() ?: return null

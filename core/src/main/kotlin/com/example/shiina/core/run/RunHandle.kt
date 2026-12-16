@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 /** 一次已提交运行的控制面;取消可以直接发,用户文字经 Inbox 进入。 */
 class RunHandle internal constructor(
     val spec: RunSpec,
-    private val inbox: RunInbox,
+    val inbox: RunInbox,
     val events: RunEventBus,
     private val phaseState: MutableStateFlow<RunPhase>,
     private val completion: CompletableDeferred<TaskState>,

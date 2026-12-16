@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- P235 assistant role: Shiina as default assistant. Session service +
+     placeholder recognition service named here; full class names must not
+     change (system settings stores them). Mirrors Mika res/xml/voice_interaction.xml. -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="com.example.shiina.assistant.ShiinaVoiceInteractionSessionService"
+    android:recognitionService="com.example.shiina.assistant.ShiinaRecognitionService"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="false"
+    android:supportsLocalInteraction="false" />

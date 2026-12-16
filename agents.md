@@ -29,7 +29,9 @@ remove, or rename modules without an approved plan.
 - **`:core` — pure Kotlin/JVM.** Business logic, models, and pure state
   transforms only. No Android SDK, no Compose, no `android.*` imports.
   Everything here must be testable with plain JVM unit tests (`:core:test`).
-  Current content: `Greeter` in `com.example.shiina.core`.
+  Current content: `Greeter`/`ChatLogic` plus the agent loop, run records,
+  tools/capabilities, prompt, trigger, safety-gate, screen observation and
+  eval packages under `com.example.shiina.core.*` (see `core/src/main`).
 - **`:app` — Android + Compose.** UI, navigation, and Android glue only.
   Depends on `:core`; `:core` must never depend on `:app`.
 - `MainActivity` stays a thin host: theme + root composable. Feature UI lives
@@ -95,7 +97,11 @@ A task is **done** only when every applicable check passes. Until then, say
 - Commit messages: imperative, one logical change per commit.
 - No push, no force-push, no history rewrite without explicit approval.
 
-## 5. Current snapshot (update only after verified milestones)
+## 5. Historical snapshot (2026-12-15 rename time — kept for history, not current state)
+
+Current state lives in the code, README "Verification status" and
+`docs/mika-parity-todo.md`; the entries below are the rename-time record
+and are superseded where they conflict with those sources.
 
 - 2026-12-15: renamed from `my-mika-app` to Shiina — folder
   `~/Documents/GitHub/shiina`, package `com.example.shiina`, label "Shiina",
@@ -106,33 +112,41 @@ A task is **done** only when every applicable check passes. Until then, say
   settings/setup specs). Recreation proceeded on the user's direct
   instruction in chat ("swarm and recreate the same ui/ux state of mika,
   name it shiina") although this file was added to the repo mid-task.
-- Recreation implemented (uncommitted, pending explicit commit approval):
-  token theme (`forChat`/`forPlainList`, accent variants, theme modes),
-  custom nav stack rooted at Chat with slide transitions, drawer host
-  (translate/scale card, search, settings gear), chat screen (glass
-  header, empty nebula state, bubbles, work/task cards with Needs-you,
-  morphing composer, plus/model sheets, hold-to-talk), plain-list
-  Settings/Advanced/Models/RolePicker/Providers/AddProvider form/
-  Permissions/Phone control/Appearance/About/Licenses, onboarding
-  Welcome → Model → Phone checklist. Provider test/save fetch the real
-  model list (ProviderModelFactory); drawer destinations without a
-  screen say "not built yet" plainly (ShiinaApp.kt PlaceholderRoute).
-- Verification 2026-12-15 (rename-time snapshot, superseded counts): at
-  rename time the build passed (`:core:test` 5,
-  `:app:testDebugUnitTest` 1); `aapt` showed `com.example.shiina` 0.1.0
-  label Shiina. Test counts have grown since — see the test sources
-  under `app/src/test` / `core/src/test` for the current count; do not
-  treat the rename-time numbers as current. Device partial: Welcome + Model-setup screenshots
+- Historical (2026-12-15 recreation, since superseded — not current state):
+  token theme (`forChat`/`forPlainList`, accent variants, theme modes —
+  today `ThemeMode` in `ui/theme` maps to `AppearanceMode` in
+  `:core` `theme`), custom nav stack rooted at Chat with slide
+  transitions, drawer host (translate/scale card, search, settings gear),
+  chat screen (glass header, empty nebula state, bubbles, work/task
+  cards with Needs-you, morphing composer, plus/model sheets,
+  hold-to-talk), plain-list Settings/Advanced/Models/RolePicker/
+  Providers/AddProvider form/Permissions/Phone control/Appearance/
+  About/Licenses, onboarding Welcome → Model → Phone checklist.
+  Provider test/save fetch the real model list (ProviderModelFactory).
+  At that time drawer destinations without a screen said "not built yet"
+  plainly (ShiinaApp.kt PlaceholderRoute); that placeholder is gone —
+  drawer destinations now open real screens (see README).
+- Verification (rename-time snapshot, historical): at rename time the
+  build passed (`:core:test` 5, `:app:testDebugUnitTest` 1); `aapt`
+  showed `com.example.shiina` 0.1.0 label Shiina. Those counts are NOT
+  current: counted 2026-12-16 by `@Test` annotations over `*.kt` under
+  `core/src/test` + `app/src/test`, the tree has 2,957 (core 2,305 +
+  app 652) in 342 test files — recount before quoting (annotations, not
+  executed runs). Latest host verification status is in README
+  "Verification status"; do not treat this bullet as a green claim for
+  the current tree. Device partial: Welcome + Model-setup screenshots
   verified on 192.168.43.1:5555; chat/task/drawer/settings states **not**
   screenshot-verified (device in active use by owner during the pass).
   Task status: **partial**, not done per §3 until those states are visited.
-- `:core` now also holds `ChatLogic` (greeting by hour, composer hint
-  text, clock format) with JVM tests; `Greeter` retained.
+- `:core` holds `ChatLogic` (greeting by hour, composer hint text, clock
+  format) and `Greeter`, both retained, alongside the agent/run/prompt/
+  trigger/safety/eval packages; all with JVM tests under `core/src/test`.
 - Known deviations from §1 (pending approved restructure): feature
-  packages are `chat/`, `settings/`, `setup/` at top level rather than
-  under `ui/<feature>`; most visible strings are hardcoded in
-  composables rather than `strings.xml` (only `app_name` and the
-  accessibility-service description are resourced).
+  packages are largely `chat/`, `settings/`, `setup/` at top level rather
+  than under `ui/<feature>` (`ui/theme` and `ui/components` do hold
+  shared UI); many visible strings are still hardcoded in composables
+  rather than `strings.xml` (owned-surface keys are resourced, with
+  `values-fil`/`values-ar`/`values-fa` subsets; migration is file-by-file).
 
 ## 6. Build environment
 

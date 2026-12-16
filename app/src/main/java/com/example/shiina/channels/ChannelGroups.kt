@@ -15,7 +15,9 @@ import java.io.File
  * - [allowGroupMentions]: reply when the owner @mentions the bot in a group.
  * - [allowAnyone]: also reply to other people's @mentions.
  * - [allowNonOwnerPhoneTasks]: others may also make Shiina use the phone
- *   and owner data; off, their turns are chat-only (RunSpec.guest).
+ *   and owner data; off, their turns still run — as chat-only guest turns
+ *   (RunSpec.guest via ChatState's guest seam, marked by
+ *   ChatChannelTaskRoute.newTask), never as phone tasks.
  *
  * Persisted per channel under `filesDir/channels/<id>-groups.json`; an
  * unreadable file reads as all-off. Upper switches off force lower ones off.

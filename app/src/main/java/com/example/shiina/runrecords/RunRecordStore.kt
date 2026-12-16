@@ -50,10 +50,15 @@ object RunRecordStatus {
  * P238 run-record store: persisted `filesDir/runs/records.json` (org.json
  * array, oldest first), same document pattern as `calls/CallStores.kt`.
  *
- * Written ONLY via [recordRun] — the API the host (ChatLoopRunner) will call
- * once per finished run. This wave adds no call site: until the host wires
- * one, the store stays empty and [RunRecordsRoot] shows its honest empty
- * state. No other function here fabricates, seeds, or backfills records.
+ * Written ONLY via [recordRun] — the API the host (ChatLoopRunner) calls
+ * once per finished run. Host wiring is LIVE (wave 11J grep): ChatLoopRunner
+ * records on the await-terminal path, on the throwable path, and on the
+ * cancellation path, all gated on DevOptions.recordRunHistory. Per-step
+ * events and saved frames live beside this file under `runs/<id>/`
+ * ([RunEventsStore]: events.jsonl, run.json, screens/), spans under
+ * `traces/<id>/` (see OtlpExport.kt), and the `RunRecords.events()` adapter
+ * in ChatLoopRunner reads those persisted files back. No other function
+ * here fabricates, seeds, or backfills records.
  */
 object RunRecordStore {
 

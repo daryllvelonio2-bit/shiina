@@ -1,6 +1,7 @@
 package com.example.shiina.i18n
 
 import java.io.File
+import java.util.Locale
 
 /**
  * P232 — which locales Shiina actually ships resources for.
@@ -69,7 +70,9 @@ object ShippedLocales {
             when {
                 dir.name == "values" ->
                     ShippedLocale(dir.name, "en", "English")
-                suffix.isNotBlank() && AppLanguage.fromTag(suffix) != AppLanguage.SYSTEM ->
+                suffix.isNotBlank() &&
+                    AppLanguage.fromTag(suffix).languageCode ==
+                        AppLanguage.modernCode(Locale.forLanguageTag(suffix).language) ->
                     ShippedLocale(dir.name, suffix, AppLanguage.fromTag(suffix).label)
                 else ->
                     ShippedLocale(dir.name, "en", dir.name, isQualifierVariant = true)

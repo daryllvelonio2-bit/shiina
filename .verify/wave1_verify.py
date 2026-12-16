@@ -6,11 +6,40 @@ mock-removal items (A1, A2, A6, A9, A18, A19, A25, A26, A29, A30, A31, A34, A36)
 were supposed to delete. Then it proves persistence: send a message, force-stop,
 relaunch, open the drawer row, and check the message is still on screen.
 
-Usage: python3 .verify/wave1_verify.py
+Usage: python3 .verify/wave1_verify.py [--device SERIAL]
+Device resolution: --device > $SHIINA_ADB_DEVICE > $ANDROID_SERIAL >
+`adb devices` auto-discovery (single ready device). No fallback serial.
 """
-import re, subprocess, sys, time, xml.etree.ElementTree as ET
+import re, subprocess, sys, time, xml.etree.ElementTree as ET, os
 
-D = "192.168.43.1:5555"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pipeline_adb import PipelineError, resolve_device  # noqa: E402
+
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _pop_device_arg(argv):
+    """Pull `--device SERIAL` / `--device=SERIAL` out of argv, wherever it sits."""
+    argv = list(argv)
+    for i, a in enumerate(argv):
+        if a == "--device" and i + 1 < len(argv):
+            value = argv.pop(i + 1)
+            argv.pop(i)
+            return value, argv
+        if a.startswith("--device="):
+            return a.split("=", 1)[1], argv[:i] + argv[i + 1:]
+    return None, argv
+
+
+# Resolution order (A45): --device > $SHIINA_ADB_DEVICE > $ANDROID_SERIAL >
+# `adb devices` auto-discovery (single ready device; bounded `adb connect`
+# only for an explicitly given TCP serial). No built-in fallback serial.
+_device_arg, sys.argv = _pop_device_arg(sys.argv)
+try:
+    D, _device_source = resolve_device(explicit=_device_arg)
+except PipelineError as exc:
+    print(f"FAIL: no adb device resolved: {exc}", file=sys.stderr)
+    sys.exit(2)
 PKG = "com.example.shiina"
 OUT = "/home/janelle/Documents/GitHub/shiina/.verify"
 
@@ -111,10 +140,25 @@ def tap_desc(d, tries=5):
 
 
 def shot(name):
+    """Screenshot asserted non-empty with PNG magic, or raise loudly."""
     p = f"{OUT}/{name}.png"
+    res = subprocess.run(["adb", "-s", D, "exec-out", "screencap", "-p"], capture_output=True)
+    if res.returncode != 0 or not res.stdout:
+        raise RuntimeError(
+            f"screenshot {name!r} failed: rc={res.returncode}, "
+            f"{len(res.stdout or b'')} bytes from screencap"
+        )
+    if not res.stdout.startswith(PNG_MAGIC):
+        raise RuntimeError(
+            f"screenshot {name!r} is not a PNG (bad magic): "
+            f"first bytes {res.stdout[:8]!r}"
+        )
     with open(p, "wb") as f:
-        subprocess.run(["adb", "-s", D, "exec-out", "screencap", "-p"], stdout=f, check=True)
-    print("shot", p)
+        f.write(res.stdout)
+    size = os.path.getsize(p)
+    if size <= 0:
+        raise RuntimeError(f"screenshot {p} is empty after write")
+    print("shot", p, size, "(PNG magic OK)")
 
 
 def launch():
@@ -218,7 +262,9 @@ def main():
             print(" -", f)
     else:
         print("no fabricated strings found on the screens visited")
-    sys.exit(0)
+    # Honest exit code: a lost marker / fake-string finding is a FAIL,
+    # never masked by exit 0.
+    sys.exit(0 if (on_screen and not findings) else 1)
 
 
 if __name__ == "__main__":

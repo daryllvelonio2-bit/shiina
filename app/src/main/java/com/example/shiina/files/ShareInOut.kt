@@ -233,7 +233,8 @@ object ShareFileExporter {
 }
 
 // ---------------------------------------------------------------------------
-// P141 — incoming shares (handler ready; host hook reported, not wired here).
+// P141 — incoming shares (WIRED: manifest SEND/SEND_MULTIPLE filters on
+// MainActivity + ShiinaApp consumes PendingIntents via ShareInHandler).
 //
 // Caps: at most 9 files and 200 MiB total per share batch, enforced while
 // copying; anything beyond is refused honestly (the partial copy is

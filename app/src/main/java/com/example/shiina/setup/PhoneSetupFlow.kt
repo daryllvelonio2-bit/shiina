@@ -432,12 +432,16 @@ fun PhoneSetupWizard(
                     val notRequired = isNotRequired(idx)
                     val ticked = isTicked(idx) && !notRequired
                     val skippedStep = isSkipped(idx)
-                    val isCurrent = idx == currentIdx && !ticked && !skippedStep && !notRequired
+                    // P93 redo: a ticked step tapped to redo it becomes current
+                    // again (revisit == idx) so its action block re-opens. The
+                    // natural current step is the first unticked one, so this
+                    // changes nothing until the user jumps back to a ticked step.
+                    val isCurrent = idx == currentIdx && !skippedStep && !notRequired
                     val mark = when {
                         notRequired -> StepMarkUi.Skipped
+                        isCurrent -> StepMarkUi.Current
                         ticked -> StepMarkUi.Done
                         skippedStep -> StepMarkUi.Skipped
-                        isCurrent -> StepMarkUi.Current
                         else -> StepMarkUi.Todo
                     }
                     if (idx > 0) Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(0.5.dp).background(c.hair))

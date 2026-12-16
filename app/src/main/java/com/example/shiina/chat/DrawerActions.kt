@@ -66,6 +66,7 @@ object DrawerNavPrefs {
     private const val PREFS = "shiina_drawer_nav"
     private const val KEY_ORDER = "order"
     private const val KEY_EXPANDED = "more_expanded"
+    private const val KEY_PROJECTS_EXPANDED = "projects_expanded"
 
     fun loadExpanded(context: Context): Boolean =
         prefs(context).getBoolean(KEY_EXPANDED, false)
@@ -81,6 +82,16 @@ object DrawerNavPrefs {
 
     fun saveOrder(context: Context, keys: List<String>) {
         prefs(context).edit().putString(KEY_ORDER, keys.joinToString(",")).apply()
+    }
+
+    /** Ids of the project groups the drawer shows expanded (P78). */
+    fun loadExpandedProjects(context: Context): Set<String> =
+        prefs(context).getString(KEY_PROJECTS_EXPANDED, null)
+            ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet()
+            .orEmpty()
+
+    fun saveExpandedProjects(context: Context, ids: Set<String>) {
+        prefs(context).edit().putString(KEY_PROJECTS_EXPANDED, ids.joinToString(",")).apply()
     }
 
     private fun prefs(context: Context) =
@@ -116,7 +127,7 @@ fun orderedDrawerKeys(saved: List<String>): List<String> {
 // ------------------------------------------------------- conversation menu
 
 /** What can be done to one conversation row (long-press menu / batch bar). */
-enum class ConversationAction { Pin, Unpin, Rename, Archive, Unarchive, Delete, Branch, ResendLast, AssignProject }
+enum class ConversationAction { Pin, Unpin, Rename, Archive, Unarchive, Delete, Branch, ResendLast }
 
 /**
  * The long-press menu for one conversation: pin/unpin, rename, archive/
@@ -132,7 +143,6 @@ fun ConversationMenu(
     onDismiss: () -> Unit,
     onAction: (ConversationAction) -> Unit,
     onAssignProject: (String?) -> Unit,
-    onProjectMenu: (ProjectRecord) -> Unit,
 ) {
     val c = LocalShiinaColors.current
     DropdownMenu(
@@ -156,7 +166,6 @@ fun ConversationMenu(
         MenuItem(Icons.Filled.Delete, "Delete") { onDismiss(); onAction(ConversationAction.Delete) }
         if (projects.isNotEmpty()) {
             DrawerMenuDivider()
-            MenuItem(Icons.Filled.FolderOpen, "Move to project") { onDismiss() }
             if (row.projectId != null) {
                 MenuItem(ShiinaIcons.Grid, "Remove from project") { onDismiss(); onAssignProject(null) }
             }
@@ -190,7 +199,7 @@ private fun DrawerMenuDivider() {
  * caller before anything is removed.
  */
 @Composable
-fun SelectBar(count: Int, onArchive: () -> Unit, onDelete: () -> Unit, onDone: () -> Unit) {
+fun SelectBar(count: Int, onArchive: () -> Unit, onDelete: () -> Unit, onDone: () -> Unit, archiveLabel: String = "Archive") {
     val c = LocalShiinaColors.current
     Surface(color = c.ink, shape = RoundedCornerShape(24.dp), shadowElevation = 8.dp) {
         Row(
@@ -198,7 +207,7 @@ fun SelectBar(count: Int, onArchive: () -> Unit, onDelete: () -> Unit, onDone: (
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("$count selected", style = ShiinaType.Body.copy(fontWeight = FontWeight.Medium), color = c.surface, modifier = Modifier.weight(1f))
-            Text("Archive", style = ShiinaType.Body, color = c.surface, modifier = Modifier.clickable { onArchive() }.padding(horizontal = 10.dp, vertical = 6.dp))
+            Text(archiveLabel, style = ShiinaType.Body, color = c.surface, modifier = Modifier.clickable { onArchive() }.padding(horizontal = 10.dp, vertical = 6.dp))
             Text("Delete", style = ShiinaType.Body, color = c.surface, modifier = Modifier.clickable { onDelete() }.padding(horizontal = 10.dp, vertical = 6.dp))
             Text("Done", style = ShiinaType.Body.copy(fontWeight = FontWeight.Medium), color = c.surface, modifier = Modifier.clickable { onDone() }.padding(horizontal = 10.dp, vertical = 6.dp))
         }

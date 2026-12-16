@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -47,14 +48,13 @@ import androidx.compose.ui.window.Dialog
 import com.example.shiina.core.agent.TaskState
 import com.example.shiina.core.run.ManualControl
 import com.example.shiina.core.run.record.RunEvent
-import com.example.shiina.core.safety.verify.AnswerSource
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.theme.LocalShiinaColors
-import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -78,8 +78,12 @@ fun RunDetailPage(
     val taskState by state.runStateFlow(taskId).collectAsState()
     val (header, steps) = remember(events, taskState) { buildTimeline(events, taskState) }
     var zoomPng by remember { mutableStateOf<ByteArray?>(null) }
-    val screenshot by androidx.compose.runtime.produceState<ByteArray?>(initialValue = null, taskId) {
-        value = if (events.any { it is RunEvent.Media }) state.liveScreenshotPng() else null
+    // P29/P61: this page's takeover caller (below), mounting the same
+    // InteractiveOperationScreen ChatScreen mounts from DeskPill.
+    var takeOverVisible by remember { mutableStateOf(false) }
+    val mediaCount = events.count { it is RunEvent.Media }
+    val screenshot by androidx.compose.runtime.produceState<ByteArray?>(initialValue = null, taskId, mediaCount) {
+        value = if (mediaCount > 0) state.liveScreenshotPng() else null
     }
     PlainPage(title = "Run detail", onBack = onBack) {
         GroupCard {
@@ -120,7 +124,20 @@ fun RunDetailPage(
             )
         }
         val sources = events.filterIsInstance<RunEvent.Sources>().lastOrNull()?.items.orEmpty()
-        if (sources.isNotEmpty()) SourceList(sources, onZoom = { zoomPng = screenshot })
+        // P62: SourceScreen resolves screenshots by mediaId from
+        // SourcePixelStore (pixels arrive via RunSink.media); the live
+        // capture above stays only as its fallback zoom when no stored
+        // frame matches a source. Excerpts key by observation id.
+        val excerpts = events.filterIsInstance<RunEvent.Observed>()
+            .filter { it.id != 0 }
+            .associateBy({ it.id }, { it.text })
+        if (sources.isNotEmpty()) {
+            SourceList(
+                sources,
+                onZoomSource = if (screenshot != null) { { zoomPng = screenshot } } else null,
+                excerpts = excerpts,
+            )
+        }
         if (steps.isNotEmpty()) {
             GroupLabel(if (steps.size == 1) "1 step" else "${steps.size} steps")
             GroupCard {
@@ -145,14 +162,25 @@ fun RunDetailPage(
             taskState is TaskState.WaitingInput || taskState is TaskState.WaitingConfirmation ||
             taskState is TaskState.WaitingTakeover) {
             RunDetailSteerField(state)
+            // P29/P61: takeover caller for this run, offered only while this
+            // task is the live running one (the handle the screen drives).
+            if (state.runningTaskCard()?.id == taskId) {
+                Text(
+                    "Take over", style = ShiinaType.BodyStrong, color = LocalShiinaColors.current.accent,
+                    modifier = Modifier.clickable { takeOverVisible = true }.padding(top = 8.dp),
+                )
+            }
         }
         val mediaIds = events.filterIsInstance<RunEvent.Media>().map { it.mediaId }
         if (mediaIds.isNotEmpty()) {
             Text(
-                "Screenshots recorded: ${mediaIds.size} (ids ${mediaIds.joinToString(", ")}). Pixels are shown only from the live port above.",
+                "Screenshots recorded: ${mediaIds.size} (ids ${mediaIds.joinToString(", ")}). Pixels are shown above, and per source when captured this run.",
                 style = ShiinaType.Hint, color = LocalShiinaColors.current.ink3, modifier = Modifier.padding(top = 8.dp),
             )
         }
+    }
+    if (takeOverVisible && state.runningTaskCard()?.id == taskId) {
+        InteractiveOperationScreen(state = state, onClose = { takeOverVisible = false })
     }
     if (zoomPng != null) {
         val bmp = remember(zoomPng) { zoomPng?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
@@ -181,46 +209,7 @@ private fun DetailStat(label: String, value: String) {
     }
 }
 
-/** P62 SourceScreen list + screenshot tap→zoom (handled by caller via [onZoom]). */
-@Composable
-fun SourceScreen(sources: List<AnswerSource>, onZoom: () -> Unit = {}, modifier: Modifier = Modifier) {
-    val c = LocalShiinaColors.current
-    if (sources.isEmpty()) return
-    Column(modifier) {
-        Text("Sources", style = ShiinaType.Label, color = c.ink3)
-        sources.forEach { src ->
-            Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp)
-                    .then(if (src.mediaIds.isNotEmpty()) Modifier.clickable { onZoom() } else Modifier),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        listOfNotNull(src.place, src.title).joinToString(" · ").ifBlank { src.kind },
-                        style = ShiinaType.Caption, color = c.ink2,
-                    )
-                    Text(
-                        "Step ${src.step}" + if (src.mediaIds.isNotEmpty()) " · screenshot" else "",
-                        style = ShiinaType.Hint, color = c.ink3,
-                    )
-                }
-                if (src.mediaIds.isNotEmpty()) {
-                    Icon(ShiinaIcons.ChevronRight, contentDescription = "View screenshot", tint = c.ink3, modifier = Modifier.size(16.dp))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SourceList(sources: List<AnswerSource>, onZoom: () -> Unit) {
-    GroupLabel("Sources")
-    GroupCard {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            SourceScreen(sources, onZoom)
-        }
-    }
-}
+// P62 SourceScreen/SourceList live in SourceScreen.kt (per-mediaId pixels).
 
 /** A14 full-details steer field: appends via the existing steer path. */
 @Composable
@@ -260,6 +249,8 @@ fun AgentPip(
     awaitingUser: Boolean,
     onOpenDetail: () -> Unit = {},
     modifier: Modifier = Modifier,
+    /** Host hide (P60 ClosedPip): when given, the Close icon calls it and the host owns visibility. */
+    onHide: (() -> Unit)? = null,
 ) {
     val c = LocalShiinaColors.current
     var closed by remember { mutableStateOf(false) }
@@ -270,7 +261,12 @@ fun AgentPip(
         return
     }
     val png by androidx.compose.runtime.produceState<ByteArray?>(initialValue = null, awaitingUser) {
-        value = state.liveScreenshotPng()
+        // Live view: re-capture on an interval while the PiP is composed, not
+        // a single frame frozen at first composition.
+        while (true) {
+            value = state.liveScreenshotPng()
+            kotlinx.coroutines.delay(2_000L)
+        }
     }
     Box(
         modifier
@@ -300,7 +296,7 @@ fun AgentPip(
                 )
                 Icon(
                     Icons.Filled.Close, contentDescription = "Close agent screen", tint = c.ink2,
-                    modifier = Modifier.size(16.dp).clickable { closed = true },
+                    modifier = Modifier.size(16.dp).clickable { if (onHide != null) onHide() else closed = true },
                 )
             }
             Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
@@ -347,13 +343,37 @@ fun ClosedPipChip(awaitingUser: Boolean, onReopen: () -> Unit, modifier: Modifie
 }
 
 /**
- * P61 InteractiveOperationScreen: takeover shell over the live port.
- * Core ManualControl exists (begin/end/userInput state machine) but Shiina's
- * ChatLoopRunner wiring does not expose a live ManualControl instance to the
- * chat layer (grep: ManualControl used inside core ToolDispatcher only), so
- * this shell calls [ChatState.queueSteer]/stop through the task runner and
- * says so honestly instead of faking a takeover that never hands control.
- * Omitted entirely when [state] has no running task.
+ * P61 InteractiveOperationScreen: takeover shell over the live port, wired to
+ * the real per-run [ManualControl] (ChatLoopRunner.manualControl, exposed via
+ * [ChatState.runningManualControl]/[ChatState.manualControlFor]) using its
+ * real API only:
+ *  - `begin(session)` asks the agent to finish its current screen action and
+ *    hand over (Automatic -> Requesting -> Manual); false = not handed over.
+ *  - `userInput(session) { ... }` runs touch/type ONLY while this screen's
+ *    session owns Manual control; it returns null when control was lost, and
+ *    the attempt is then reported, never injected behind the agent's back.
+ *  - `reconfigure { ... }` (Refresh agent screen) drains manual input, runs
+ *    the fresh screenshot read, and bumps the control version on success so
+ *    stale agent plans/observations are invalidated.
+ *  - `end(session) { true }` hands control back (Manual -> Automatic):
+ *    "Take over" is the pause (the loop's automatic actions wait in
+ *    Requesting/Manual) and "Hand back" is the resume.
+ *  - The live preview is the touch surface: taps/long-presses on it map
+ *    linearly to device pixels and inject through `userInput` too — but
+ *    only while this screen's session owns Manual; otherwise the tap is
+ *    refused with a hint, never injected behind the agent's back.
+ *  - Agent-requested takeover (TaskState.WaitingTakeover) parks the loop
+ *    on RunInput.HandBack, which manual end() alone does not resolve: an
+ *    explicit Hand back resolves it complete ("I'll handle it") and
+ *    "Skip step" resolves it skipped; Back/Close/Stop deliberately do
+ *    not claim the user finished a step they may not have done.
+ * Leaving the screen by any path (system Back, task finished, conversation
+ * switched) cancels and ends the session, so the run is never stranded in
+ * Manual with nobody holding it; system Back hands back before closing.
+ * When no live handle exists yet (runner not started) or the handover is
+ * refused, tap/type stay disabled and the honest fallback is the steer path
+ * ([ChatState.queueSteer], via "Send as steer") plus Stop — never a faked
+ * handover. Omitted entirely when [state] has no running task.
  */
 @Composable
 fun InteractiveOperationScreen(
@@ -363,31 +383,308 @@ fun InteractiveOperationScreen(
 ) {
     val running = state.runningTaskCard() ?: return
     val c = LocalShiinaColors.current
-    val awaiting = running.phase == TaskPhase.NeedsYou
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // P61: live run state, to tell a user-initiated takeover (ManualControl
+    // only) apart from an agent-requested one (WaitingTakeover parks the
+    // loop on RunInput.HandBack, resolved via ChatState.resolveNeed).
+    val runState by state.runStateFlow(running.id).collectAsState()
+    val waitingTakeover = runState is TaskState.WaitingTakeover
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var typeText by remember { mutableStateOf("") }
+    var resultLine by remember { mutableStateOf<String?>(null) }
+    var injecting by remember { mutableStateOf(false) }
+    // P61: the live per-run handle. ChatLoopRunner assigns it inside its IO
+    // start coroutine, so poll briefly until it appears instead of freezing
+    // a null read at first composition.
+    var manual by remember(running.id) { mutableStateOf(state.runningManualControl() ?: state.manualControlFor(running.id)) }
+    androidx.compose.runtime.LaunchedEffect(running.id) {
+        while (manual == null) {
+            kotlinx.coroutines.delay(1_000L)
+            manual = state.runningManualControl() ?: state.manualControlFor(running.id)
+        }
+    }
+    val mcState by androidx.compose.runtime.produceState(
+        initialValue = ManualControl.State.Automatic, manual,
+    ) {
+        val m = manual
+        value = m?.state?.value ?: ManualControl.State.Automatic
+        if (m != null) m.state.collect { value = it }
+    }
+    var session by remember(running.id) { mutableStateOf<ManualControl.Session?>(null) }
+    val isManual = mcState == ManualControl.State.Manual && session != null
+
+    fun handBack(resolveTakeover: Boolean = false, then: () -> Unit = {}) {
+        // Explicit Hand back during an agent-requested takeover must also
+        // unpark the loop (HandBack complete); Back/Close/Stop pass false.
+        if (resolveTakeover && waitingTakeover) state.resolveNeed("I'll handle it")
+        val m = manual
+        val s = session
+        if (m == null || s == null) { then(); return }
+        scope.launch {
+            m.end(s) { true }
+            session = null
+            resultLine = "Handed back to the agent."
+            then()
+        }
+    }
+
+    // P29: leaving this screen by any path (task finished, conversation
+    // switched, parent navigated away) must not strand the run in Manual:
+    // cancel the session (aborts a pending begin) and hand control back.
+    // end() no-ops once the session is no longer current, so handBack()
+    // above setting session=null (firing this on the key change) is
+    // harmless. The cleanup scope is deliberately not rememberCoroutineScope,
+    // which dies with this composition.
+    val manualForDispose = manual
+    val sessionForDispose = session
+    androidx.compose.runtime.DisposableEffect(manualForDispose, sessionForDispose) {
+        onDispose {
+            val m = manualForDispose
+            val s = sessionForDispose
+            if (m != null && s != null) {
+                s.cancel()
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+                    .launch { runCatching { m.end(s) { true } } }
+            }
+        }
+    }
+    androidx.activity.compose.BackHandler { handBack { onClose() } }
+
     Box(modifier.fillMaxSize().background(c.bg)) {
         Column(Modifier.fillMaxSize().padding(20.dp)) {
             Text("Interactive operation", style = ShiinaType.Title, color = c.ink)
             Text(running.title, style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(16.dp))
-            AgentPip(state, awaitingUser = awaiting)
+            // P61 touch overlay: the live preview IS the touch surface.
+            // The screenshot is shown FillBounds, so a tap fraction maps
+            // linearly to device pixels. Taps inject through userInput
+            // only while this screen's session owns Manual; in Automatic
+            // they are refused with a hint (the Tap centre button below
+            // stays as the labelled fallback when no frame is readable).
+            val touchPng by androidx.compose.runtime.produceState<ByteArray?>(initialValue = null, running.id) {
+                while (true) {
+                    value = state.liveScreenshotPng()
+                    kotlinx.coroutines.delay(2_000L)
+                }
+            }
+            val touchBmp = remember(touchPng) { touchPng?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
+            val manualNow by androidx.compose.runtime.rememberUpdatedState(manual)
+            val sessionNow by androidx.compose.runtime.rememberUpdatedState(session)
+            val isManualNow by androidx.compose.runtime.rememberUpdatedState(isManual)
+            val injectingNow by androidx.compose.runtime.rememberUpdatedState(injecting)
+            fun injectTouch(fractionX: Float, fractionY: Float, longPress: Boolean) {
+                val m = manualNow
+                val s = sessionNow
+                if (!isManualNow || m == null || s == null) {
+                    resultLine = "Take over first — the agent has the phone, so that touch was not sent."
+                    return
+                }
+                if (injectingNow) return
+                injecting = true
+                val metrics = context.resources.displayMetrics
+                val x = (fractionX.coerceIn(0f, 1f) * metrics.widthPixels).roundToInt()
+                    .coerceIn(0, (metrics.widthPixels - 1).coerceAtLeast(0))
+                val y = (fractionY.coerceIn(0f, 1f) * metrics.heightPixels).roundToInt()
+                    .coerceIn(0, (metrics.heightPixels - 1).coerceAtLeast(0))
+                scope.launch {
+                    val r = m.userInput(s) {
+                        val port = com.example.shiina.a11y.AnyAppScreenPort(context)
+                        if (longPress) port.longPressXY(x, y, 800L) else port.tapXY(x, y)
+                    }
+                    resultLine = when (r) {
+                        null -> "Not sent: manual control was lost (the agent has the phone again). Nothing was touched."
+                        is com.example.shiina.core.screen.uistate.ActionResult.Ok ->
+                            if (longPress) "Long-press sent." else "Tap sent."
+                        is com.example.shiina.core.screen.uistate.ActionResult.Failed ->
+                            "${if (longPress) "Long-press" else "Tap"} failed: ${r.reason}"
+                    }
+                    injecting = false
+                }
+            }
+            Box(
+                Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(16.dp)).background(c.fill)
+                    .pointerInput(running.id) {
+                        detectTapGestures(
+                            onTap = { off ->
+                                injectTouch(if (size.width > 0) off.x / size.width else 0f, if (size.height > 0) off.y / size.height else 0f, longPress = false)
+                            },
+                            onLongPress = { off ->
+                                injectTouch(if (size.width > 0) off.x / size.width else 0f, if (size.height > 0) off.y / size.height else 0f, longPress = true)
+                            },
+                        )
+                    },
+            ) {
+                val bmp = touchBmp
+                if (bmp != null) {
+                    Image(
+                        bmp.asImageBitmap(), contentDescription = "Live agent screen — tap to touch there",
+                        contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text(
+                        "screen unavailable — no readable frame; the Tap centre button below still taps the device centre while you hold manual control.",
+                        style = ShiinaType.Hint, color = c.ink3,
+                        modifier = Modifier.align(Alignment.Center).padding(12.dp),
+                    )
+                }
+            }
+            Text(
+                "Tap the preview to touch there; long-press for a long press. Touches only land while you hold manual control.",
+                style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(top = 6.dp),
+            )
             Spacer(Modifier.height(16.dp))
             Text(
-                "Manual takeover: core ManualControl exists but is not exposed by the current runner wiring, so this screen routes through the task steer/stop path instead of a real control handover.",
+                when {
+                    manual == null ->
+                        "No live manual-control handle for this run yet — tap/type are unavailable, but Send as steer and Stop below still work."
+                    mcState == ManualControl.State.Manual ->
+                        "You have the phone now (agent paused): tap anywhere on the preview or type into the focused field, then hand back to resume the agent."
+                    mcState == ManualControl.State.Requesting ->
+                        "Handing over — waiting for the agent's current action to finish…"
+                    waitingTakeover ->
+                        "The agent asked you to take over for a step (login, payment, or similar) and is paused waiting for your hand-back. Take over, do the step, then Hand back to tell it you finished — or Skip step."
+                    else ->
+                        "The agent has the phone. Take over to tap/type yourself, or send a steer instead."
+                },
                 style = ShiinaType.Caption, color = c.ink3,
             )
+            Text("Manual control: ${mcState.name}", style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Stop task", style = ShiinaType.BodyStrong, color = c.bad, modifier = Modifier.clickable { state.stop() }.padding(8.dp))
-                Text("Close", style = ShiinaType.BodyStrong, color = c.ink, modifier = Modifier.clickable { onClose() }.padding(8.dp))
+                if (manual != null && mcState == ManualControl.State.Automatic) {
+                    Text(
+                        "Take over (pause agent)", style = ShiinaType.BodyStrong, color = c.accent,
+                        modifier = Modifier.clickable(enabled = !injecting) {
+                            injecting = true
+                            resultLine = "Asking the agent to finish its current action and hand over…"
+                            val m = manual
+                            scope.launch {
+                                val s = ManualControl.Session()
+                                // Assigned before begin finishes so the dispose/
+                                // back cleanup above can cancel+end this session
+                                // even if the screen leaves mid-handover.
+                                session = s
+                                val ok = m?.begin(session = s) ?: false
+                                if (ok) {
+                                    resultLine = "You have the phone now."
+                                } else {
+                                    s.cancel()
+                                    if (session === s) session = null
+                                    resultLine = "The agent did not hand over (mid-action, or the run ended). Nothing was taken over — Send as steer below still works."
+                                }
+                                injecting = false
+                            }
+                        }.padding(8.dp),
+                    )
+                }
+                if (isManual) {
+                    Text(
+                        "Hand back (resume agent)", style = ShiinaType.BodyStrong, color = c.ink,
+                        modifier = Modifier.clickable(enabled = !injecting) { handBack(resolveTakeover = true) }.padding(8.dp),
+                    )
+                    Text(
+                        "Refresh agent screen", style = ShiinaType.BodyStrong, color = c.ink,
+                        modifier = Modifier.clickable(enabled = !injecting) {
+                            injecting = true
+                            val m = manual
+                            scope.launch {
+                                // reconfigure: drains manual input, re-reads the
+                                // screen, and bumps the control version on success
+                                // so the agent's stale plan/observation is dropped.
+                                val ok = m?.reconfigure { state.liveScreenshotPng() != null } ?: false
+                                resultLine = if (ok) {
+                                    "Agent screen refreshed; the agent's old plan was dropped."
+                                } else {
+                                    "Could not refresh the agent screen (screen unavailable, or control was lost)."
+                                }
+                                injecting = false
+                            }
+                        }.padding(8.dp),
+                    )
+                }
+                Text(
+                    "Tap centre", style = ShiinaType.BodyStrong, color = if (isManual) c.ink else c.ink3,
+                    modifier = Modifier.clickable(enabled = isManual && !injecting) {
+                        injecting = true
+                        val m = manual
+                        val s = session
+                        scope.launch {
+                            val r = if (m != null && s != null) m.userInput(s) {
+                                val port = com.example.shiina.a11y.AnyAppScreenPort(context)
+                                val metrics = context.resources.displayMetrics
+                                port.tapXY(metrics.widthPixels / 2, metrics.heightPixels / 2)
+                            } else null
+                            resultLine = when (r) {
+                                null -> "Not sent: manual control was lost (the agent has the phone again). Nothing was tapped."
+                                is com.example.shiina.core.screen.uistate.ActionResult.Ok -> "Tap sent."
+                                is com.example.shiina.core.screen.uistate.ActionResult.Failed -> "Tap failed: ${r.reason}"
+                            }
+                            injecting = false
+                        }
+                    }.padding(8.dp),
+                )
             }
-            ManualControlHandleNote()
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = typeText, onValueChange = { typeText = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Type into the focused field…", style = ShiinaType.Body, color = c.ink3) },
+                    maxLines = 3,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Type", style = ShiinaType.BodyStrong, color = if (isManual) c.accent else c.ink3,
+                    modifier = Modifier.clickable(enabled = isManual && !injecting && typeText.isNotBlank()) {
+                        injecting = true
+                        val toType = typeText
+                        val m = manual
+                        val s = session
+                        scope.launch {
+                            val r = if (m != null && s != null) m.userInput(s) {
+                                val port = com.example.shiina.a11y.AnyAppScreenPort(context)
+                                port.typeText(null, null, toType)
+                            } else null
+                            resultLine = when (r) {
+                                null -> "Not typed: manual control was lost (the agent has the phone again). Nothing was typed."
+                                is com.example.shiina.core.screen.uistate.ActionResult.Ok -> "Typed."
+                                is com.example.shiina.core.screen.uistate.ActionResult.Failed ->
+                                    "Type failed: ${r.reason}${r.hint?.let { " — $it" } ?: ""}"
+                            }
+                            if (r is com.example.shiina.core.screen.uistate.ActionResult.Ok) typeText = ""
+                            injecting = false
+                        }
+                    }.padding(8.dp),
+                )
+                Text(
+                    "Send as steer", style = ShiinaType.BodyStrong, color = c.ink,
+                    modifier = Modifier.clickable(enabled = !injecting && typeText.isNotBlank()) {
+                        state.queueSteer(typeText)
+                        typeText = ""
+                        resultLine = "Sent as steer to the running task."
+                    }.padding(8.dp),
+                )
+            }
+            resultLine?.let { line ->
+                Text(line, style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.padding(top = 8.dp))
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (waitingTakeover) {
+                    // Agent-requested takeover: Skip resolves the parked
+                    // HandBack ask as skipped (agent continues without the
+                    // user's step) and drops any manual session we hold.
+                    Text(
+                        "Skip step", style = ShiinaType.BodyStrong, color = c.ink,
+                        modifier = Modifier.clickable(enabled = !injecting) {
+                            state.resolveNeed("Skip")
+                            handBack { onClose() }
+                        }.padding(8.dp),
+                    )
+                }
+                Text("Stop task", style = ShiinaType.BodyStrong, color = c.bad, modifier = Modifier.clickable { handBack { state.stop() } }.padding(8.dp))
+                Text("Close", style = ShiinaType.BodyStrong, color = c.ink, modifier = Modifier.clickable { handBack { onClose() } }.padding(8.dp))
+            }
         }
     }
-}
-
-@Composable
-private fun ManualControlHandleNote() {
-    // Reference so the absence of a live handle is explicit, not accidental.
-    val kind = ManualControl.State.Automatic.name
-    Text("Core control state machine: $kind (no live instance wired in ChatLoopRunner).", style = ShiinaType.Hint, color = LocalShiinaColors.current.ink3, modifier = Modifier.padding(top = 4.dp))
 }

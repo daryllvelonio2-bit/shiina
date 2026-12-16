@@ -2,10 +2,19 @@
 
 A Kotlin Android personal-assistant app whose UI/UX is recreated from Mika
 (github.com/wangzan101/Mika, Apache-2.0). Layout, states and flows match
-Mika's; brand, name and content are Shiina's. Mika's backend systems
-(accessibility control, sandbox/Shizuku, protobuf, ML Kit, sherpa-onnx,
-voices/calls/browser engines) are **not** ported — provider calls are real
-(ProviderModelFactory), while destinations without a screen say so plainly.
+Mika's; brand, name and content are Shiina's. Provider calls are real
+(ProviderModelFactory). Code is split `:core` (pure Kotlin/JVM: agent
+loop, run records, tools/capabilities, prompt, triggers, safety gate,
+screen observation, eval) + `:app` (Android/Compose UI and host ports;
+`:core` never depends on `:app`). Backend areas are code-landed —
+accessibility service, sandbox/Shizuku transports, protobuf/OTLP trace
+export, voice vendor transports (`voice/**`), calls and the browser
+WebView — build/test-verified 2026-12-16 (see Verification status);
+individual screens are pending device screenshot pass. Not ported: ML Kit (no
+dependency or code in this repo). The sherpa-onnx runtime is not bundled:
+`voice/VoicePacks.kt` can
+catalog, import, store and delete packs, but offline recognition is
+blocked on the missing sherpa AAR/API classes.
 
 Package `com.example.shiina`, label **Shiina**, folder `~/Documents/GitHub/shiina`.
 
@@ -15,16 +24,16 @@ Package `com.example.shiina`, label **Shiina**, folder `~/Documents/GitHub/shiin
 |---|---|
 | `settings.gradle.kts`: google + mavenCentral + GCS mirror, `FAIL_ON_PROJECT_REPOS`, `:core` + `:app` | same |
 | `gradle/libs.versions.toml`: Kotlin 2.1.20, AGP 8.7.3, Compose BOM 2024.12.01, Gradle 8.11.1 | same versions |
-| `:core` pure Kotlin/JVM | `Greeter`, `ChatLogic` (greeting-by-hour, composer hint text, clock) + JVM tests |
+| `:core` pure Kotlin/JVM | agent loop, run records, tools/capabilities, prompt/trigger/safety-gate/screen/eval packages; `Greeter`/`ChatLogic` retained + JVM tests |
 | `:app` single-activity Compose, no Scaffold/bottom bar, custom token theme | same: `ShiinaRoot` nav stack rooted at Chat, `ShiinaColors` (accent is a token, not Material primary) |
 | Chat: glass header (Menu/New · wordmark · Wave/More), 16dp bubbles, morphing composer (＋/mic/send-stop), empty state, task cards, drawer | recreated in `chat/` — empty state, user/assistant bubbles, Thinking → running task → Needs-you → Done/Failed/Cancelled flow, ＋ sheet, in-chat model sheet, hold-to-talk Listening card, drawer with search + settings |
-| Plain-list pages: grey `#F2F2F4` bg, white 22dp group cards, 56dp TopBar | Settings home (searchable), Advanced, Models hub, role picker, providers + add-provider form, Permissions, Phone control, Appearance (theme mode + accent), About, Licenses |
+| Plain-list pages: grey `#F2F2F4` bg, white 22dp group cards, 56dp TopBar | Settings home (searchable), Advanced, Models hub, role picker, providers + add-provider form, Permissions, Phone control, Appearance (`ThemeMode` app-side → `AppearanceMode` in `:core` `theme`, accent), About, Licenses |
 | Onboarding Welcome → Model → Phone control, 3 progress dots | recreated in `setup/`; model step gates Next until a main model is picked; phone step is a 6-step checklist with Not now |
 
-Drawer destinations without a full screen yet (Saved tasks, Scheduled tasks,
-Files, Browser, Mini apps, AI calls, Teach Shiina) open a plain page that
-says the destination is not built yet, so navigation/back behavior matches
-Mika's shell without pretending to be content.
+Drawer destinations open real screens: Saved tasks, Scheduled tasks, Files,
+Browser, Mini apps, AI calls, Teach Shiina, and CLI companion. Navigation
+and back behavior follow Mika's shell; those screens are build/test-verified
+and pending the device screenshot pass described below.
 
 ## Build
 
@@ -38,11 +47,17 @@ is git-ignored).
 
 ## Verification status
 
-- Build + unit tests pass (at rename time: `:core:test` 5 tests,
-  `:app:testDebugUnitTest` 1 test; counts have grown since — see the
-  test sources under `app/src/test` / `core/src/test`).
-- Device-verified on 192.168.43.1:5555: Welcome and Model-setup screens
-  (screenshots). Chat/task/drawer/settings states were built and compile,
-  but were not screenshot-verified — the device was in active use by its
-  owner during the pass.
-- Uncommitted: commit only after explicit approval (see `agents.md`).
+- Parity waves code-landed 2026-12-16 and verified the same day:
+  `./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug`
+  BUILD SUCCESSFUL (`:core` 2285 tests, 0 failures, 1 skipped; `:app`
+  579 tests, 0 failures). APK (84 MB, `com.example.shiina` 0.1.0)
+  installed on 192.168.43.1:5555, cold-launched to the chat home with
+  the persisted conversation intact (screenshot). See
+  `docs/mika-parity-todo.md` for per-item status (224/240 P-lines
+  checked; remaining items carry exact blockers on their lines).
+- Previous fully verified build at commit `4fd83ac` (2559 tests green,
+  installed on device).
+- Device-verified screens so far: Welcome and Model-setup (at
+  `4fd83ac`), plus chat home launch smoke (2026-12-16 round). Most
+  chat/task/drawer/settings states are code-landed and compile/test
+  green but not individually screenshot-verified yet.

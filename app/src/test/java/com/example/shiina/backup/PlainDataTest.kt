@@ -2,7 +2,9 @@ package com.example.shiina.backup
 
 import com.example.shiina.core.secure.SecretEnvelope
 import com.example.shiina.settings.AesGcmKeyCipher
+import com.example.shiina.settings.ChannelConnection
 import com.example.shiina.settings.KeyCipher
+import com.example.shiina.settings.SettingsSnapshot
 import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -17,7 +19,7 @@ import javax.crypto.SecretKey
  * JVM tests for the pure halves of the backup package (P219/P220):
  * [PlainData.legacyPlain] legacy-plaintext recognition with an injected
  * in-memory AES-GCM cipher, [BackupZipEngine.dirBytes] recursive sizing,
- * and the zip report counters.
+ * the zip report counters, and the P236 §F4 settings-export gate.
  *
  * [PlainData.cipher] itself builds the AndroidKeyStore cipher and is
  * harness-only; [BackupEngine] (JSON backup via ConversationStore) and
@@ -143,6 +145,48 @@ class PlainDataTest {
         assertEquals("settings-snapshot", BackupZipEngine.KIND_SETTINGS)
         assertEquals("manifest.json", BackupZipEngine.MANIFEST_ENTRY)
         assertEquals(1, BackupZipEngine.FORMAT)
+    }
+
+    @Test
+    fun settingsExportGateRefusesSecretBearingSnapshotsWhole() {
+        // P236 §F4: the no-cipher export codec would write these plaintext,
+        // so each secret field alone refuses the whole settings entry.
+        assertTrue(
+            BackupZipEngine.settingsExportRefusal(SettingsSnapshot(personaText = "be terse")) != null,
+        )
+        assertTrue(
+            BackupZipEngine.settingsExportRefusal(
+                SettingsSnapshot(networkProxy = "http://user:pass@proxy.local:8080"),
+            ) != null,
+        )
+        assertTrue(
+            BackupZipEngine.settingsExportRefusal(
+                SettingsSnapshot(
+                    channels = listOf(
+                        ChannelConnection("telegram", "Telegram", connected = true, account = "@someone"),
+                    ),
+                ),
+            ) != null,
+        )
+    }
+
+    @Test
+    fun settingsExportGatePassesSecretFreeSnapshots() {
+        // Blank/whitespace/null secrets and account-less channels still export.
+        assertNull(BackupZipEngine.settingsExportRefusal(SettingsSnapshot()))
+        assertNull(
+            BackupZipEngine.settingsExportRefusal(
+                SettingsSnapshot(
+                    personaText = "  ",
+                    networkProxy = " ",
+                    channels = listOf(
+                        ChannelConnection("telegram", "Telegram"),
+                        ChannelConnection("discord", "Discord", connected = true, account = ""),
+                        ChannelConnection("slack", "Slack", connected = true, account = "  "),
+                    ),
+                ),
+            ),
+        )
     }
 
     @Test

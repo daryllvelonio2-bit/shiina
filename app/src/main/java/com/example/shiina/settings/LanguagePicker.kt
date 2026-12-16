@@ -2,8 +2,6 @@ package com.example.shiina.settings
 
 import android.app.Activity
 import android.content.Context
-import android.os.Build
-import android.os.LocaleList
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -17,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
+import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.RadioRow
 import com.example.shiina.ui.theme.LocalShiinaColors
@@ -27,10 +26,11 @@ import java.util.Locale
 /**
  * Language choices (A28). The supported set is the union of the device locales
  * that carry a real resource qualifier for this app plus the languages the app
- * already ships strings/headings for. There is only a default `values/` folder
- * today (English) — no `values-<lang>` folders exist — so the picker lists the
- * device locales Android ships, and the persisted choice is applied to the
- * process locale below; when a translation folder lands, it joins this set.
+ * already ships strings/headings for. Shipped folders today: `values/` (en)
+ * plus `values-fil` / `values-ar` / `values-fa` subsets — picking one of those
+ * switches resources via the MainActivity configuration wrap (P226-A28);
+ * picking any other language saves it and falls back to English per-string
+ * until its folder lands.
  */
 private val SUPPORTED_LANGUAGE_TAGS: Set<String> = setOf(
     "en", "fil", "tl", "es", "zh", "zh-Hans", "zh-Hant", "ja", "ko", "ar", "hi",
@@ -79,20 +79,25 @@ fun languageLabelForTag(tag: String?): String {
 }
 
 /**
- * Applies [tag] to the process default locale. AppCompat is NOT a dependency of
- * this module (checked `app/build.gradle.kts` — no `androidx.appcompat`), so
- * `AppCompatDelegate.setApplicationLocales` is unavailable; this uses
- * `Locale.setDefault` + `LocaleList.setDefault` and asks the host activity to
- * recreate, which is the documented fallback path. Returns true when a
- * recreate was requested.
+ * Persists [tag] as the SettingsPrefs language tag and asks the host activity
+ * to recreate; MainActivity.attachBaseContext then wraps the recreated
+ * activity with a configuration for that tag, which is what actually switches
+ * resources (P226-A28). AppCompat is NOT a dependency of this module (checked
+ * `app/build.gradle.kts` — no `androidx.appcompat`), so
+ * `AppCompatDelegate.setApplicationLocales` is unavailable. `Locale.setDefault`
+ * is kept for process-default formatters (dates/numbers), but
+ * `LocaleList.setDefault` is deliberately NOT used: it mutates the global list
+ * and would fight the per-activity wrap. Returns true when a recreate was
+ * requested; with no activity found the persisted tag still applies on the
+ * next launch.
  */
 fun applyLanguage(context: Context, tag: String): Boolean {
-    val locale = runCatching { Locale.forLanguageTag(tag.trim()) }.getOrNull()
+    val clean = tag.trim()
+    val locale = runCatching { Locale.forLanguageTag(clean) }.getOrNull()
         ?: return false
+    if (locale.language.isBlank()) return false
+    SettingsPrefs.setLanguageTag(context, clean)
     Locale.setDefault(locale)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-        LocaleList.setDefault(LocaleList(locale))
-    }
     var activity: Activity? = context as? Activity
     while (activity == null) {
         val parent = (context as? android.content.ContextWrapper)?.baseContext ?: break
@@ -119,6 +124,11 @@ fun LanguagePickerPage(state: SettingsState, onBack: () -> Unit) {
     val choices = remember { languageChoices() }
     var selected by remember { mutableStateOf(SettingsPrefs.getLanguageTag(context)) }
     var hint by remember { mutableStateOf<String?>(null) }
+    var showAll by remember { mutableStateOf(false) }
+    if (showAll) {
+        com.example.shiina.i18n.LocalePickerRoot(onBack = { showAll = false })
+        return
+    }
 
     fun pick(tag: String) {
         selected = tag
@@ -134,7 +144,7 @@ fun LanguagePickerPage(state: SettingsState, onBack: () -> Unit) {
 
     PlainPage(title = "Language", onBack = onBack) {
         Text(
-            "Shiina ships in English today; picking a language sets the device locale Shiina uses for speech and dates, and is kept for translations as they land.",
+            "Picking a language switches Shiina's resources when the activity recreates (Filipino, Arabic and Persian ship subsets today; other languages fall back to English per-string until their folders land) and sets the locale used for speech and dates.",
             style = ShiinaType.Caption, color = c.ink3,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
@@ -152,5 +162,9 @@ fun LanguagePickerPage(state: SettingsState, onBack: () -> Unit) {
             Text(hint!!, style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.padding(horizontal = 16.dp))
         }
         FooterNote("Saved on this device. Layout direction follows the language automatically (RTL languages mirror).")
+        Spacer(Modifier.height(12.dp))
+        GroupCard {
+            ListRow("All languages & clock format", subtitle = "Shipped locales and clock format", chevron = true, first = true) { showAll = true }
+        }
     }
 }

@@ -13,6 +13,8 @@ import com.example.shiina.core.proactive.ProactiveCall
 import com.example.shiina.core.proactive.TargetedModel
 import com.example.shiina.core.proactive.TriageTarget
 import com.example.shiina.settings.ProviderModelFactory
+import com.example.shiina.settings.ProviderStore
+import com.example.shiina.settings.SettingsPrefs
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
@@ -21,11 +23,10 @@ import java.io.File
  * and the proactive usage ledger (`filesDir/usage/usage-ledger.json` —
  * core [UsageLedger]).
  *
- * Light-model truth: Shiina persists no light-model role yet (the Role
- * picker shows "Light model" but `pick()` only persists Main/Vision —
- * SettingsScreens), so the triage target is the configured main pick when
- * a provider exists, else null (gate NoModel). Named for the host: persist
- * a light role and resolve it here first.
+ * Light-model truth (P191): the persisted light pick
+ * ([SettingsPrefs.getLightModel]) wins when its provider exists; otherwise
+ * the triage target is the configured main pick, else null (gate NoModel).
+ * The Role picker UI setting the light pick is the remaining host seam.
  *
  * Budget/metering without inventing a wrapper: the built model is wrapped
  * in a thin [ChatModel] that (a) hard-checks [ProactiveBudget] before every
@@ -99,8 +100,18 @@ object ProactiveTriageHooks {
         return TargetedModel(TriageTarget(provider.name, provider.name, model), wrapped)
     }
 
-    /** Light = main pick for now (no light role persisted); same resolve path chat uses. */
+    /**
+     * Light role (P191): the persisted light pick ([SettingsPrefs.getLightModel])
+     * when its provider still exists, else the main pick (same resolve path
+     * chat uses). A stale light pick never returns null while a main pick
+     * exists — triage keeps working, it just costs main-model tokens.
+     */
     private fun resolveLight(context: Context): Pair<com.example.shiina.settings.StoredProvider, String>? {
+        val light = SettingsPrefs.getLightModel(context)
+        if (!light.isNullOrBlank()) {
+            val provider = ProviderStore.load(context).firstOrNull { light in it.models }
+            if (provider != null) return provider to light
+        }
         val resolved = ProviderModelFactory.resolve(context, null) ?: return null
         return resolved.provider to resolved.model
     }

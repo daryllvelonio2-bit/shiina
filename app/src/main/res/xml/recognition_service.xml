@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- P235: placeholder RecognitionService config (no settings page). The
+     service reports ERROR_CLIENT honestly; there is no STT engine behind it. -->
+<recognition-service xmlns:android="http://schemas.android.com/apk/res/android" />

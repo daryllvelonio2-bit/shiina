@@ -5,6 +5,7 @@ import android.util.Base64
 import com.example.shiina.chat.ConversationStore
 import com.example.shiina.core.chat.ConversationCodec
 import com.example.shiina.core.chat.ConversationFile
+import com.example.shiina.core.secure.SecretEnvelope
 import com.example.shiina.core.workspace.AtomicFiles
 import com.example.shiina.memory.MemoryRuntime
 import com.example.shiina.settings.SettingsPrefs
@@ -34,7 +35,10 @@ data class BackupInfo(
  * - the conversations, read through [ConversationStore] (`list()`/`turns()`)
  *   and re-encoded with the core [ConversationCodec] — the same bytes the
  *   store itself writes;
- * - the settings snapshot ([SettingsPrefs.load], via its JSON codec);
+ * - the settings snapshot ([SettingsPrefs.load], via its no-cipher JSON
+ *   codec), omitted whole when it carries persona text, a proxy URL, or a
+ *   channel account (P236 §F4 — that codec would write them plaintext;
+ *   [import] tolerates the absent key, so older backups still restore);
  * - the sealed memory files (`memory/memory.bin`, `memory/profile.bin`,
  *   `task_memory/task_memory.bin` — [PlainData.FILES]) as base64 of the
  *   already-encrypted bytes. Per A43 the export never decrypts them: it
@@ -73,7 +77,13 @@ object BackupEngine {
         PlainData.FILES.keys.forEach { rel ->
             val source = File(app.filesDir, rel)
             if (source.exists()) {
-                sealed.put(rel, Base64.encodeToString(source.readBytes(), Base64.NO_WRAP))
+                val bytes = source.readBytes()
+                // P236: only sealed ciphertext is copied (mirrors the zip
+                // engine's isSealedBytes gate); a legacy plaintext memory
+                // file is skipped rather than backed up in plaintext.
+                if (SecretEnvelope.isSealedBytes(bytes)) {
+                    sealed.put(rel, Base64.encodeToString(bytes, Base64.NO_WRAP))
+                }
             }
         }
 
@@ -83,8 +93,15 @@ object BackupEngine {
             .put("format", FORMAT)
             .put("createdAtMs", System.currentTimeMillis())
             .put("conversations", conversationsJson)
-            .put("settings", SettingsPrefs.load(app).let { com.example.shiina.settings.toJson(it) })
             .put("sealedFiles", sealed)
+        // P236 §F4: the no-cipher codec writes persona text, proxy URLs and
+        // channel accounts plaintext, so a secret-bearing snapshot's settings
+        // entry is omitted whole (same gate as the zip engine's proxy
+        // refusal, extended). Import already tolerates a blank/absent key.
+        val snapshot = SettingsPrefs.load(app)
+        if (BackupZipEngine.settingsExportRefusal(snapshot) == null) {
+            doc.put("settings", com.example.shiina.settings.toJson(snapshot))
+        }
         val target = File(backupsDir(app), name)
         AtomicFiles.write(target, doc.toString().toByteArray(Charsets.UTF_8), durable = true)
         infoOf(target)

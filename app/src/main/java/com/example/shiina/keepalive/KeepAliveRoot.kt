@@ -174,9 +174,9 @@ fun KeepAliveRoot(onBack: () -> Unit) {
 
         PlainCardSpacer()
         FooterNote(
-            "Start/Stop send only the real KeepAliveService intent. Host: add the manifest block " +
-                "reported with this code (FOREGROUND_SERVICE + type permission + service entry) — " +
-                "until then Android 14+ refuses to type the service and the “Running” row stays honest."
+            "Start/Stop send only the real KeepAliveService intent. The manifest block " +
+                "(FOREGROUND_SERVICE + type permission + specialUse service entry) is declared " +
+                "in AndroidManifest.xml; the rows above still read live system state, so a refused start shows as not-running rather than a claimed success."
         )
     }
 }

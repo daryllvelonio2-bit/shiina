@@ -19,7 +19,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,7 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.example.shiina.core.learn.memory.MemoryItem
 import com.example.shiina.core.learn.memory.MemoryKind
 import com.example.shiina.core.learn.memory.MemorySource
-import com.example.shiina.core.learn.memory.TaskMemory
+import com.example.shiina.core.learn.memory.MemoryStatus
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -62,10 +61,15 @@ import java.util.Date
  *
  * Sections map 1:1 onto core's [MemoryKind] taxonomy:
  * fact → "About you", preference → "Preferences",
- * procedure → "Ways of doing things".
- * Task summaries (P144) are a collapsed, read-only "Past jobs" section
- * from the same runtime's task-memory store — never mixed into the
- * memory items above.
+ * procedure → "Ways of doing things". Section labels carry the real
+ * per-kind counts; pending items are badged and counted up top (P150),
+ * together with any skill import request queued in
+ * [MemoryRuntime.openRequest] for the Skills import preview.
+ * Task summaries (P144) are NOT listed here (Mika parity): they are a
+ * machine-written lookup cache ("do it like last time"), not user memory.
+ * They live in the same runtime's encrypted task-memory store, are looked
+ * up at run start, and are still deleted by "Clear all memory" below
+ * ([MemoryRuntime.wipeAll] clears both stores).
  */
 @Composable
 fun MemoryRoot(onBack: () -> Unit) {
@@ -79,23 +83,15 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit) {
     val colors = LocalShiinaColors.current
     val scope = rememberCoroutineScope()
     val items by runtime.items().collectAsState(initial = emptyList())
-    var taskSummaries by remember { mutableStateOf<List<TaskMemory>>(emptyList()) }
-    var pastJobsExpanded by remember { mutableStateOf(false) }
+    // P150: counts + queued import requests come from the same real store
+    // (core MemoryStore via MemoryRuntime.items(), and the openRequest it owns).
+    val counts = remember(items) { memoryCountsOf(items) }
+    val openRequest by runtime.openRequest.collectAsState()
+    val pendingImports = pendingImportRequestCount(openRequest)
     var editing by remember { mutableStateOf<MemoryItem?>(null) }
     var deleting by remember { mutableStateOf<MemoryItem?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(Unit) {
-        // First store access decrypts on IO; never block composition.
-        taskSummaries = withContext(Dispatchers.IO) {
-            runCatching {
-                val store = runtime.taskMemory()
-                store.reloadIfNeeded()
-                store.items.value.sortedByDescending { it.createdAt }
-            }.getOrDefault(emptyList())
-        }
-    }
 
     PlainPage(title = "Memory", onBack = onBack) {
         val byKind = items.groupBy { it.kind }
@@ -119,53 +115,43 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit) {
             onDelete = { deleting = it },
         )
 
+        if (pendingImports > 0 || counts.pending > 0) {
+            GroupLabel("Waiting on this device")
+            GroupCard {
+                if (pendingImports > 0) {
+                    ListRow(
+                        "Import requests",
+                        subtitle = "$pendingImports queued — open Skills to preview the shared skill",
+                        chevron = false, first = true,
+                    )
+                }
+                if (counts.pending > 0) {
+                    ListRow(
+                        "Pending approvals",
+                        subtitle = if (counts.pending == 1) {
+                            "1 procedure waiting for your approval below"
+                        } else {
+                            "${counts.pending} procedures waiting for your approval below"
+                        },
+                        chevron = false, first = pendingImports == 0,
+                    )
+                }
+            }
+        }
+
         if (items.isEmpty()) {
             FooterNote("Nothing remembered yet. When you ask Shiina to remember something, it will appear here.")
         }
 
-        // P144: task memory sits in its own collapsed section — it is a
-        // machine-written experience cache, not user memory, so it is
-        // listed read-only and never mixed into the sections above.
-        Spacer(Modifier.height(8.dp))
-        GroupLabel(if (pastJobsExpanded) "Past jobs ▾" else "Past jobs ▸")
-        GroupCard {
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable { pastJobsExpanded = !pastJobsExpanded }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    if (taskSummaries.isEmpty()) "No past jobs recorded"
-                    else "${taskSummaries.size} past job${if (taskSummaries.size == 1) "" else "s"}",
-                    style = ShiinaType.Body, color = colors.ink, modifier = Modifier.weight(1f),
-                )
-                Text(if (pastJobsExpanded) "Hide" else "Show", style = ShiinaType.Caption, color = colors.accent)
-            }
-            if (pastJobsExpanded) {
-                taskSummaries.take(50).forEachIndexed { idx, t ->
-                    ListRow(
-                        title = t.goal.ifBlank { "(untitled job)" },
-                        subtitle = buildString {
-                            append(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(t.createdAt)))
-                            if (t.conclusion.isNotBlank()) append(" · ${t.conclusion}")
-                            val sites = (t.sites + t.apps).filter { it.isNotBlank() }
-                            if (sites.isNotEmpty()) append("\n${sites.joinToString(", ")}")
-                        },
-                        first = idx == 0, chevron = false,
-                    )
-                }
-                if (taskSummaries.size > 50) {
-                    FooterNote("Showing the 50 most recent of ${taskSummaries.size}.")
-                }
-            }
-        }
-
+        // P144: task summaries are deliberately not listed on this page
+        // (Mika parity — lookup cache, not user memory); "Clear all memory"
+        // still deletes them via MemoryRuntime.wipeAll().
         Spacer(Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = { confirmClear = true }) {
                 Text(
                     "Clear all memory", style = ShiinaType.Caption,
-                    color = if (items.isEmpty() && taskSummaries.isEmpty()) colors.ink3 else colors.bad,
+                    color = if (items.isEmpty()) colors.ink3 else colors.bad,
                 )
             }
         }
@@ -261,7 +247,7 @@ private fun MemorySection(
     onDelete: (MemoryItem) -> Unit,
 ) {
     val colors = LocalShiinaColors.current
-    GroupLabel(label)
+    GroupLabel("$label · ${items.size}")
     GroupCard {
         if (items.isEmpty()) {
             ListRow("Nothing here yet", chevron = false, first = true)
@@ -278,6 +264,7 @@ private fun MemorySection(
                         )
                         val meta = buildString {
                             append(sourceLabel(item))
+                            if (item.status == MemoryStatus.pending) append(" · Waiting for your approval")
                             if (item.pinned) append(" · Pinned")
                             if (item.replaces != null) append(" · Updated")
                             append(" · ")

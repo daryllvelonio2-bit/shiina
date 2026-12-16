@@ -7,6 +7,7 @@ import com.example.shiina.core.model.Author
 import com.example.shiina.core.model.ChatModel
 import com.example.shiina.core.model.Message
 import com.example.shiina.core.model.ModelError
+import com.example.shiina.core.model.LeakedToolMarkup
 import com.example.shiina.core.model.ModelNeed
 import com.example.shiina.core.model.ModelReply
 import com.example.shiina.core.model.Part
@@ -360,14 +361,18 @@ internal class ModelCaller(
                 lastRetryWaitMs = clock.firstAttemptAt?.let { sentAt - it } ?: 0L
                 if (clock.firstAttemptAt == null) clock.firstAttemptAt = sentAt
                 // 主循环每轮只执行第一个工具调用(其余回 parallel_tool_call_skipped):请适配器在支持的协议上关掉并行调用
+                // P18: leaked tool-call markup is repaired here for every adapter (OpenAI-compat
+                // adapters already repair; repair() is a no-op without markers, so this is safe
+                // to apply uniformly at the single choke point all adapters pass through).
                 suspend fun invokeModel(): ModelReply = withContext(SingleToolCall()) {
                     val prompt = promptTransform?.invoke(systemPrompt) ?: systemPrompt
-                    if (onText == null) using.complete(prompt, sent.messages, specs)
+                    val raw = if (onText == null) using.complete(prompt, sent.messages, specs)
                     else if (using is StreamingChatModel) using.completeStreaming(prompt, sent.messages, specs, onText)
                     else using.complete(prompt, sent.messages, specs).also { result ->
                         result.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }
                             .takeIf(String::isNotEmpty)?.let(onText)
                     }
+                    LeakedToolMarkup.repair(raw)
                 }
                 suspend fun send(): ModelReply =
                     if (currentCoroutineContext()[ConversationMeter] != null && roleOf(using) == ROLE_MAIN)

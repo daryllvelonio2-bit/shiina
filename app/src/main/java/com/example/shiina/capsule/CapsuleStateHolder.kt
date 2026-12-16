@@ -1,7 +1,11 @@
 package com.example.shiina.capsule
 
+import android.graphics.Bitmap
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -75,6 +79,51 @@ data class CapsuleActions(
      * navigates to it; null = host not wired, the tap says so honestly.
      */
     val onOpenHints: (() -> Unit)? = null,
+    /**
+     * P177/P178 screenshot seam: suspends while the HOST takes a real
+     * main-screen shot and maps it to [CapsuleCaptureShot]. The overlay
+     * host (CapsuleService) hides its own window around this call and
+     * restores it after — the callback must only screenshot, never hide
+     * windows or fake a bitmap. Null = capture honestly unavailable:
+     * [CapsuleStateHolder.requestRegionCapture] /
+     * [CapsuleStateHolder.requestAskAboutScreen] then say so and the
+     * region overlay is never shown over an invented frame.
+     *
+     * Exact host line (ShiinaApp's CapsuleActions registration; see
+     * CapsuleService KDoc):
+     * `onCaptureScreen = { when (val s = ScreenAccessibility.instance.value?.takeMainScreenshot()) { ... } }`
+     * (a11y `takeMainScreenshot`, API 30+; no MediaProjection consent) —
+     * wired in ShiinaApp.kt:431-441 (verified 2026-12-16).
+     */
+    val onCaptureScreen: (suspend () -> CapsuleCaptureShot)? = null,
+    /**
+     * P177/P178 send-with-image seam: sends [text] (may be empty) together
+     * with the held [CapsulePendingImage]. Null = chat-side attach not
+     * wired; [CapsuleStateHolder.fireSendWithImage] then leaves the image
+     * held and notes that nothing was sent. WIRED in ShiinaApp
+     * (ShiinaApp.kt:443-452): the host drives `ChatState.attachImageFile`
+     * (chat/ChatModels.kt) on the staged file, fills [text] as the draft,
+     * sends and pops to chat — see CapsuleService KDoc. This callback is
+     * only the capsule-side seam, never a fake send.
+     */
+    val onSendImage: ((text: String, image: CapsulePendingImage) -> Unit)? = null,
+)
+
+/**
+ * P177/P178 held image waiting for the next send: a staged JPEG file
+ * ([filePath], the source of truth — written by `stageRegionEdit` /
+ * `stageFullScreen` in RegionCapture.kt) and/or a live [bitmap] ref for
+ * hosts that keep one. [region] marks an annotated crop vs a whole-screen
+ * attach; [width]/[height] are the staged image's pixel size (0 = unknown).
+ * Confirming a capture replaces this slot; cancelling leaves it untouched
+ * (Mika's `regionDelivery`/`restoreRegionInput` semantics).
+ */
+data class CapsulePendingImage(
+    val filePath: String? = null,
+    val bitmap: Bitmap? = null,
+    val width: Int = 0,
+    val height: Int = 0,
+    val region: Boolean = false,
 )
 
 /**
@@ -112,12 +161,35 @@ object CapsuleStateHolder {
     private val _actions = MutableStateFlow<CapsuleActions?>(null)
     val actions: StateFlow<CapsuleActions?> = _actions.asStateFlow()
 
+    /** P177/P178 held captured image; null = nothing staged. Confirm replaces, cancel keeps, send consumes. */
+    private val _pendingImage = MutableStateFlow<CapsulePendingImage?>(null)
+    val pendingImage: StateFlow<CapsulePendingImage?> = _pendingImage.asStateFlow()
+
+    /**
+     * One-shot capture requests (P177 region / P178 full-screen). The
+     * overlay host (CapsuleService) collects and runs them; the card only
+     * requests. No replay: a request nobody is hosting is dropped, never
+     * queued into a stale surprise capture.
+     */
+    private val _captureRequests = MutableSharedFlow<CapsuleCaptureKind>(extraBufferCapacity = 1)
+    val captureRequests: SharedFlow<CapsuleCaptureKind> = _captureRequests.asSharedFlow()
+
     /** Honest one-line note for the last no-op (null callback tapped, etc.). */
     private val _lastNote = MutableStateFlow<String?>(null)
     val lastNote: StateFlow<String?> = _lastNote.asStateFlow()
 
     fun registerActions(actions: CapsuleActions?) {
         _actions.value = actions
+    }
+
+    /** Stage the held image (capture confirm); replaces any previous one. */
+    fun publishPendingImage(image: CapsulePendingImage?) {
+        _pendingImage.value = image
+    }
+
+    /** Drop the held image without sending (chip Remove / after a sent image). */
+    fun clearPendingImage() {
+        _pendingImage.value = null
     }
 
     fun publishVisualState(state: CapsuleVisualState) {
@@ -238,6 +310,55 @@ object CapsuleStateHolder {
             return
         }
         cb()
+    }
+
+    /**
+     * P177: ask the overlay host to capture and open the region editor.
+     * Null capture callback = honestly unavailable, no overlay, no fake
+     * bitmap. The host collects [captureRequests] and owns the
+     * hide-window -> screenshot -> restore dance around [captureScreen].
+     */
+    fun requestRegionCapture() = requestCapture(CapsuleCaptureKind.Region)
+
+    /** P178: ask the overlay host to attach the whole current screen (no editor). */
+    fun requestAskAboutScreen() = requestCapture(CapsuleCaptureKind.FullScreen)
+
+    private fun requestCapture(kind: CapsuleCaptureKind) {
+        if (_actions.value?.onCaptureScreen == null) {
+            publishNote("Screen capture is not wired yet — nothing captured.")
+            return
+        }
+        _captureRequests.tryEmit(kind)
+    }
+
+    /**
+     * Run the host's capture callback (host = overlay service, which has
+     * already hidden its window). Null when no host wired one — callers
+     * treat that as unavailable, never as an empty/blank shot.
+     */
+    suspend fun captureScreen(): CapsuleCaptureShot? = _actions.value?.onCaptureScreen?.invoke()
+
+    /**
+     * P177/P178 send tap with the held image attached. Nothing auto-sends:
+     * this fires only from an explicit user send. Returns true when the
+     * host callback consumed the image (slot cleared here); false when
+     * there is no image or no host callback (image stays held, honest
+     * note says nothing was sent).
+     */
+    fun fireSendWithImage(text: String): Boolean {
+        val image = _pendingImage.value
+        if (image == null) {
+            publishNote("No captured image to send.")
+            return false
+        }
+        val cb = _actions.value?.onSendImage
+        if (cb == null) {
+            publishNote("Image send is not wired yet — image kept, nothing sent.")
+            return false
+        }
+        cb(text.trim(), image)
+        _pendingImage.value = null
+        return true
     }
 
     /** Master-switch hook (P173); the host starts/stops CapsuleService. */

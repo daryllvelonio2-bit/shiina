@@ -1,6 +1,7 @@
 package com.example.shiina.setup
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,7 +9,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.speech.RecognitionListener
+import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
@@ -91,6 +94,41 @@ class VoiceInputController(private val context: Context) {
     fun isAvailable(): Boolean = runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)
 
     /**
+     * The recognizer to talk to. When Shiina itself is the system-default
+     * recognition service (the user picked Shiina as the default assistant,
+     * which also swaps the default recognizer to our placeholder
+     * `ShiinaRecognitionService`, Mika-parity), the default would answer
+     * every request with `ERROR_CLIENT` — so name the first other exported
+     * recognition service instead (Mika `SystemSpeech` skip-default rule).
+     * No other service registered: fall back to the default and let its
+     * honest error surface in [VoiceUiState.error].
+     */
+    private fun createRecognizer(): SpeechRecognizer {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val defaultIsSelf = runCatching {
+                Settings.Secure.getString(appContext.contentResolver, "voice_recognition_service")
+                    ?.let(ComponentName::unflattenFromString)?.packageName == appContext.packageName
+            }.getOrDefault(false)
+            if (defaultIsSelf) {
+                val other = runCatching {
+                    appContext.packageManager.queryIntentServices(
+                        Intent(RecognitionService.SERVICE_INTERFACE), 0,
+                    ).firstOrNull {
+                        it.serviceInfo.packageName != appContext.packageName && it.serviceInfo.exported
+                    }
+                }.getOrNull()
+                if (other != null) {
+                    return SpeechRecognizer.createSpeechRecognizer(
+                        appContext,
+                        ComponentName(other.serviceInfo.packageName, other.serviceInfo.name),
+                    )
+                }
+            }
+        }
+        return SpeechRecognizer.createSpeechRecognizer(appContext)
+    }
+
+    /**
      * Begin listening. No-op when already listening, when RECORD_AUDIO is not
      * granted (the honest denied state is published instead of silently
      * recording nothing), or when no recognizer service exists.
@@ -112,7 +150,7 @@ class VoiceInputController(private val context: Context) {
             _state.update { it.copy(listening = false, error = "No speech recognizer on this device.") }
             return
         }
-        val rec = recognizer ?: SpeechRecognizer.createSpeechRecognizer(appContext).also {
+        val rec = recognizer ?: createRecognizer().also {
             it.setRecognitionListener(listener)
             recognizer = it
         }

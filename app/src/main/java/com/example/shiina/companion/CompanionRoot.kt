@@ -14,10 +14,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.shiina.BuildConfig
+import com.example.shiina.remoteapp.RemoteHostHolder
+import com.example.shiina.remoteapp.RemoteHostStart
 import com.example.shiina.setup.copyToClipboard
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
@@ -25,6 +28,7 @@ import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ShiinaButton
+import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
@@ -41,18 +45,30 @@ import java.util.Locale
  * install/update/remove commands ([CompanionInstall], tag = app
  * `VERSION_NAME`), copy-to-clipboard (`setup.copyToClipboard`), and a real
  * reachability probe ([CompanionProbe] GET `/api/v1`).
- * BLOCKED (stated on-page): no server start/stop — core `RemoteHost`
- * needs an app-side `RemoteTasks` impl that does not exist in `:app`
- * yet (host-owned wiring). Probe success never claims a task ran.
+ * Server hosting: ShiinaApp holds the one [RemoteHostHolder] over the
+ * live ChatState (`companion/ChatRemoteTasks` bridge) and mounts it here
+ * as [remoteHost]; the Local server card then shows real running/port/
+ * activity state with Start/Stop buttons (holder refuses honestly while
+ * no token exists). Without a holder the card says so plainly. Probe
+ * success never claims a task ran.
  */
 @Composable
-fun CompanionRoot(onBack: () -> Unit) {
+fun CompanionRoot(
+    onBack: () -> Unit,
+    remoteHost: RemoteHostHolder? = null,
+    onOpenRelay: (() -> Unit)? = null,
+    onOpenComputer: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
     val scope = rememberCoroutineScope()
     var config by remember(context) { mutableStateOf(CompanionPrefs.load(context)) }
     var probing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    // Holder state is plain vals on RemoteHostHolder; hostTick forces a
+    // recompose read after Start/Stop so the card shows the real verdict.
+    var hostTick by remember { mutableStateOf(0) }
+    var hostBusy by remember { mutableStateOf(false) }
     val tag = "v${BuildConfig.VERSION_NAME}"
 
     PlainPage(title = "CLI + Skill companion", onBack = onBack) {
@@ -109,11 +125,37 @@ fun CompanionRoot(onBack: () -> Unit) {
 
         GroupLabel("Status")
         GroupCard {
-            ListRow(
-                "LAN access preference",
-                value = if (config.lanEnabled) "On" else "Off",
-                first = true, chevron = false,
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("LAN access", style = ShiinaType.Body, color = c.ink)
+                    Text(
+                        "Bind all interfaces (private-address peers only) instead of loopback only.",
+                        style = ShiinaType.Caption, color = c.ink3,
+                    )
+                }
+                ShiinaSwitch(config.lanEnabled, onCheckedChange = { on ->
+                    scope.launch {
+                        val serverWasRunning = remoteHost?.running == true
+                        withContext(Dispatchers.IO) {
+                            CompanionPrefs.setLanEnabled(context, on)
+                            if (serverWasRunning) {
+                                remoteHost?.stop()
+                                remoteHost?.start()
+                            }
+                        }
+                        config = CompanionPrefs.load(context)
+                        hostTick++
+                        message = if (serverWasRunning) {
+                            "LAN access ${if (on) "on" else "off"}; server restarted to apply it."
+                        } else {
+                            "LAN access ${if (on) "on" else "off"}; applies when the server next starts."
+                        }
+                    }
+                })
+            }
             ListRow("Port (configured)", value = config.port.toString(), chevron = false)
             ListRow(
                 "Last probe",
@@ -192,15 +234,96 @@ fun CompanionRoot(onBack: () -> Unit) {
 
         GroupLabel("Local server")
         GroupCard {
-            Text(
-                "No server is started from this page. Core RemoteHost can bind " +
-                    "a plain socket, but it needs an app-side RemoteTasks " +
-                    "implementation that does not exist yet (host wiring) — " +
-                    "start/stop buttons would be fake. The probe above is the " +
-                    "only live action; a successful probe does not mean a task ran.",
-                style = ShiinaType.Body, color = c.ink3,
-                modifier = Modifier.padding(16.dp),
-            )
+            if (remoteHost == null) {
+                Text(
+                    "No server holder was passed to this page, so nothing is " +
+                        "started or stopped from here. The host (ShiinaApp) holds " +
+                        "the one RemoteHostHolder over the live chat; when it " +
+                        "mounts it here, Start/Stop and live status appear below.",
+                    style = ShiinaType.Body, color = c.ink3,
+                    modifier = Modifier.padding(16.dp),
+                )
+            } else {
+                @Suppress("UNUSED_EXPRESSION") hostTick
+                ListRow(
+                    "Server",
+                    value = if (remoteHost.running) "Running" else "Stopped",
+                    first = true, chevron = false,
+                )
+                ListRow(
+                    "Bound port",
+                    value = if (remoteHost.running) remoteHost.boundPort.toString() else "—",
+                    chevron = false,
+                )
+                ListRow(
+                    "Recent clients (10 min)",
+                    value = remoteHost.activity.recentClients.toString(),
+                    chevron = false,
+                )
+                ListRow(
+                    "Last request",
+                    value = remoteHost.activity.lastRequestAtMs?.let { formatProbeTime(it) } ?: "None yet",
+                    chevron = false,
+                )
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row {
+                        ShiinaButton(
+                            "Start server",
+                            {
+                                if (hostBusy) return@ShiinaButton
+                                hostBusy = true
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) { remoteHost.start() }
+                                    message = when (result) {
+                                        is RemoteHostStart.Started ->
+                                            "Server started on port ${result.port}."
+                                        is RemoteHostStart.AlreadyRunning ->
+                                            "Server already running on port ${result.port}."
+                                        is RemoteHostStart.Refused ->
+                                            "Not started: ${result.message}"
+                                        is RemoteHostStart.BindFailed ->
+                                            "Bind failed: ${result.message}"
+                                    }
+                                    hostTick++
+                                    hostBusy = false
+                                }
+                            },
+                            large = false, enabled = !hostBusy && !remoteHost.running,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        ShiinaButton(
+                            "Stop server",
+                            {
+                                if (hostBusy) return@ShiinaButton
+                                hostBusy = true
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { remoteHost.stop() }
+                                    message = "Server stopped."
+                                    hostTick++
+                                    hostBusy = false
+                                }
+                            },
+                            large = false, enabled = !hostBusy && remoteHost.running,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Start refuses while no token has been generated above. " +
+                            "A successful probe does not mean a task ran.",
+                        style = ShiinaType.Caption, color = c.ink3,
+                    )
+                    if (onOpenRelay != null) {
+                        Spacer(Modifier.height(10.dp))
+                        ShiinaButton("Open relay page", { onOpenRelay() }, large = false)
+                    }
+                    if (onOpenComputer != null) {
+                        Spacer(Modifier.height(10.dp))
+                        ShiinaButton("Open computer access", { onOpenComputer() }, large = false)
+                    }
+                }
+            }
         }
 
         FooterNote("Commands target the upstream Mika companion (pipx package mika-phone-cli); Shiina's phone API is /api/v1 + /mcp on the configured port once the host starts RemoteHost.")

@@ -54,6 +54,7 @@ object AppCopies {
         val hidden: Boolean? = null,
         val flagNames: List<String>? = null,
         val parentId: Int? = null,
+        val name: String = "",
     )
 
     /** 一份用户为什么能用或不能用;只有 [Copy] 能用。 */

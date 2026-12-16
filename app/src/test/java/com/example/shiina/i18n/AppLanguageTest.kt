@@ -34,20 +34,20 @@ class AppLanguageTest {
         assertEquals(AppLanguage.ENGLISH, AppLanguage.fromTag("en-US"))
         assertEquals(AppLanguage.FILIPINO, AppLanguage.fromTag("fil"))
         assertEquals(AppLanguage.SPANISH, AppLanguage.fromTag("es-ES"))
-        assertEquals(AppLanguage.CHINESE_SIMPLIFIED, AppLanguage.fromTag("zh-Hans"))
-        assertEquals(AppLanguage.CHINESE_TRADITIONAL, AppLanguage.fromTag("zh-Hant"))
-        assertEquals(AppLanguage.CHINESE_SIMPLIFIED, AppLanguage.fromTag("zh"))
+        assertEquals(AppLanguage.SIMPLIFIED_CHINESE, AppLanguage.fromTag("zh-Hans"))
+        assertEquals(AppLanguage.TRADITIONAL_CHINESE, AppLanguage.fromTag("zh-Hant"))
+        assertEquals(AppLanguage.SIMPLIFIED_CHINESE, AppLanguage.fromTag("zh"))
         assertEquals(AppLanguage.ARABIC, AppLanguage.fromTag("ar-EG"))
-        assertEquals(AppLanguage.SYSTEM, AppLanguage.fromTag("xx-YY"))
-        assertEquals(AppLanguage.SYSTEM, AppLanguage.fromTag("klingon"))
+        assertEquals(AppLanguage.ENGLISH, AppLanguage.fromTag("xx-YY"))
+        assertEquals(AppLanguage.ENGLISH, AppLanguage.fromTag("klingon"))
     }
 
     @Test
     fun languageEnumTagsAndLabelsAreStable() {
         assertEquals("", AppLanguage.SYSTEM.tag)
         assertEquals("System default", AppLanguage.SYSTEM.label)
-        assertEquals("zh-Hans", AppLanguage.CHINESE_SIMPLIFIED.tag)
-        assertEquals("简体中文", AppLanguage.CHINESE_SIMPLIFIED.label)
+        assertEquals("zh-Hans", AppLanguage.SIMPLIFIED_CHINESE.tag)
+        assertEquals("简体中文", AppLanguage.SIMPLIFIED_CHINESE.label)
         assertEquals("Filipino", AppLanguage.FILIPINO.label)
         assertEquals("Tagalog", AppLanguage.TAGALOG.label)
     }
@@ -65,9 +65,10 @@ class AppLanguageTest {
 
     @Test
     fun clockFormatFixedPatternsIgnoreLocale() {
-        assertEquals("HH:mm", ClockFormat.H24.effectivePattern(Locale.US))
-        assertEquals("h:mm a", ClockFormat.H12.effectivePattern(Locale.GERMANY))
-        assertEquals("", ClockFormat.SYSTEM.pattern)
+        assertEquals("HH:mm", ClockFormat.H24.effectivePattern(Locale.US, false))
+        assertEquals("h:mm a", ClockFormat.H12.effectivePattern(Locale.GERMANY, true))
+        assertTrue(ClockFormat.SYSTEM.effectivePattern(Locale.US, true).contains("HH"))
+        assertTrue(ClockFormat.SYSTEM.effectivePattern(Locale.US, false).contains("a"))
         assertEquals("24-hour", ClockFormat.H24.label)
         assertEquals("12-hour", ClockFormat.H12.label)
     }
@@ -79,8 +80,8 @@ class AppLanguageTest {
             java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"))
             // 1_700_000_000_000 ms = 2023-11-14T22:13:20Z.
             val at = 1_700_000_000_000L
-            assertEquals("22:13", ClockFormat.H24.format(at, Locale.US))
-            assertEquals("10:13 PM", ClockFormat.H12.format(at, Locale.US))
+            assertEquals("22:13", ClockFormat.H24.format(at, Locale.US, true))
+            assertEquals("10:13 PM", ClockFormat.H12.format(at, Locale.US, false))
         } finally {
             java.util.TimeZone.setDefault(previous)
         }
@@ -89,18 +90,18 @@ class AppLanguageTest {
     // ------------------------------------------------------------ shipped list
 
     @Test
-    fun shippedLocalesTodayAreEnglishOnly() {
-        assertEquals(listOf("en"), ShippedLocales.shippedTags)
+    fun shippedLocalesTodayAreEnglishFilArFa() {
+        assertEquals(listOf("en", "fil", "ar", "fa"), ShippedLocales.shippedTags)
         assertTrue(ShippedLocales.isShipped("en"))
         assertTrue(ShippedLocales.isShipped("EN"))
-        assertFalse(ShippedLocales.isShipped("fil"))
+        assertTrue(ShippedLocales.isShipped("fil"))
         assertFalse(ShippedLocales.isShipped("es"))
         assertFalse(ShippedLocales.isShipped(""))
         // The night variant is auditable data, never a shipped tag.
-        assertEquals(2, ShippedLocales.shippedLocales.size)
-        assertTrue(ShippedLocales.shippedLocales[1].isQualifierVariant)
-        assertEquals("values-night", ShippedLocales.shippedLocales[1].dirName)
-        assertTrue(ShippedLocales.ENGLISH_FALLBACK_NOTE.contains("English only"))
+        assertEquals(5, ShippedLocales.shippedLocales.size)
+        assertTrue(ShippedLocales.shippedLocales.last().isQualifierVariant)
+        assertEquals("values-night", ShippedLocales.shippedLocales.last().dirName)
+        assertTrue(ShippedLocales.ENGLISH_FALLBACK_NOTE.contains("falls back to English"))
     }
 
     @Test

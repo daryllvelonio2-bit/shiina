@@ -1,17 +1,28 @@
 package com.example.shiina.settings
 
 import android.content.Context
+import com.example.shiina.core.agent.GroupPool
+import com.example.shiina.core.agent.GroupWeights
+import com.example.shiina.core.agent.ModelHealthRegistry
+import com.example.shiina.core.agent.PoolMember
+import com.example.shiina.core.agent.StickyTable
 import com.example.shiina.core.model.AnthropicModel
 import com.example.shiina.core.model.BearerToken
 import com.example.shiina.core.model.Capabilities
 import com.example.shiina.core.model.ChatModel
+import com.example.shiina.core.model.ClientHeaders
 import com.example.shiina.core.model.GeminiModel
+import com.example.shiina.core.model.KeyPoolManager
 import com.example.shiina.core.model.ListedModel
+import com.example.shiina.core.model.MemberKey
 import com.example.shiina.core.model.ModelCatalog
 import com.example.shiina.core.model.ModelFacts
+import com.example.shiina.core.model.ModelGroup
 import com.example.shiina.core.model.ModelListResult
+import com.example.shiina.core.model.ModelSession
 import com.example.shiina.core.model.OpenAiCompatModel
 import com.example.shiina.core.model.ResponsesModel
+import com.example.shiina.core.net.NetProxy
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -19,7 +30,8 @@ import java.util.concurrent.TimeUnit
  * Shiina's Phase-1 equivalent of Mika's ProviderModelFactory: builds a real
  * core [ChatModel] from a persisted [StoredProvider]. Mika's factory resolves
  * roles, fallbacks, metering and key pools on top of the same adapters; here
- * there is one provider + one model, picked by [resolve], and the adapter
+ * there is one provider + one model, picked by [resolve] (or a saved model
+ * group as a core pool via [buildGroupPool], P4/P39), and the adapter
  * mapping is copied straight from Mika's `adapter()`:
  *
  * - Anthropic vendor  -> [AnthropicModel]        (Messages API)
@@ -28,8 +40,21 @@ import java.util.concurrent.TimeUnit
  * - NVIDIA NIM        -> [OpenAiCompatModel]     (integrate.api.nvidia.com, Bearer)
  * - everything else   -> [OpenAiCompatModel]     (Chat Completions compatible)
  *
- * ChatGPT-account and xAI-account logins from Mika are not supported (no OAuth
- * tokens in Phase 1); users connect those vendors with an API key instead.
+ * Subscription-account sessions (P37, [AccountStore]: ChatGPT / xAI /
+ * OpenRouter) build real chat models through [buildAccountModel] /
+ * [resolveAccount]: ChatGPT and xAI ride the core `ResponsesModel` with the
+ * refreshable core bearer tokens (`ChatGptTokens` / `AccountTokens`, saved
+ * back sealed on refresh), OpenRouter rides its obtained API key like any
+ * key provider. [resolve]/[resolvedForModel] resolve saved providers
+ * first, then fall through to a signed-in account owning the wanted model
+ * ([resolveAccountFallback], P37 consumption wired 2026-12-16).
+ *
+ * Wave 11E wiring: the client goes through [NetProxy.shared] (the persisted
+ * network-proxy setting, P48), and every saved key — the primary plus any
+ * pooled extras, comma/newline separated in the one key field — rotates
+ * through the core [KeyPoolManager] (P41): a key the upstream rejects
+ * (429/401/403) is cooled down or exhausted in the pool and the request
+ * retries with the next key. One key keeps the old fixed-key behaviour.
  *
  * Capabilities come from Mika's ProviderPresets defaults per kind, with the
  * output-token limit filled from [ModelFacts] by base URL + model, exactly as
@@ -57,12 +82,61 @@ object ProviderModelFactory {
     /** Mika's global default read timeout (DEFAULT_MODEL_READ_TIMEOUT_SECONDS). */
     private const val READ_TIMEOUT_SECONDS = 120L
 
+    /**
+     * The one app HTTP client: the shared proxy-aware client (P48) with Mika's
+     * model timeouts. Built off [NetProxy.shared] so the persisted proxy
+     * setting actually routes model/catalogue traffic; an unset proxy is a
+     * plain direct connection.
+     */
     private val http: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .build()
+        NetProxy.shared.client(
+            OkHttpClient.Builder()
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+        )
     }
+
+    /**
+     * Process-wide core pool state (P4/P39): member health/cooldown is keyed
+     * by (provider, model) and shared across runs and groups, sticky
+     * conversation→member pins survive run rebuilds, and weighted-group
+     * rotation state is per group id. All three are in-memory only (core
+     * clears them on process restart), exactly as core documents.
+     */
+    private val groupHealth = ModelHealthRegistry()
+    private val groupSticky = StickyTable()
+    private val groupWeights = GroupWeights()
+
+    /**
+     * The shared proxy-aware client, for core clients built outside this
+     * factory (account sign-in, decision models, web search — P37/P38/P49),
+     * so every app HTTP path goes through the same [NetProxy.shared] source.
+     */
+    fun httpClient(): OkHttpClient = http
+
+    /** User-Agent every factory-built model carries when a [ModelSession] is supplied (see [headersFor]). */
+    const val USER_AGENT = "Shiina"
+
+    /**
+     * The [ModelSession] for one conversation run (core `ModelSession.of`):
+     * stable per conversation id and opaque (the raw id is never sent). A
+     * null/blank id is a no-conversation call (connection test, catalogue)
+     * and gets a fresh session, exactly as core documents.
+     */
+    fun sessionFor(conversationId: String?): ModelSession =
+        if (conversationId.isNullOrBlank()) ModelSession.fresh() else ModelSession.of(conversationId)
+
+    /**
+     * Per-request headers for [session] via core [ClientHeaders] (User-Agent
+     * plus [sessionHeader] when the provider declares one). A null session
+     * gives an empty map — the exact pre-session behaviour of every factory
+     * build, so existing callers are unchanged until they pass a session.
+     */
+    fun headersFor(
+        session: ModelSession?,
+        sessionHeader: String?,
+        userAgent: String = USER_AGENT,
+    ): Map<String, String> = session?.let { ClientHeaders.of(userAgent, sessionHeader, it) } ?: emptyMap()
 
     data class Resolved(val provider: StoredProvider, val model: String, val chatModel: ChatModel)
 
@@ -73,9 +147,19 @@ object ProviderModelFactory {
      */
     fun resolve(context: Context, overrideModel: String?): Resolved? {
         val providers = ProviderStore.load(context)
-        if (providers.isEmpty()) return null
         val wanted = overrideModel?.takeIf { it.isNotBlank() }
             ?: ProviderStore.loadMainModel(context)
+        // P37 consumption: a wanted model no saved provider lists may belong
+        // to a signed-in account (ChatGPT/xAI/OpenRouter) — those models are
+        // never in ProviderStore lists, so resolve them here before the
+        // first-provider substitution below can mask the pick.
+        if (wanted != null && providers.none { wanted in it.models }) {
+            resolveAccountFallback(context, wanted)?.let { return it }
+        }
+        // P37: no saved provider at all — a signed-in account's saved pick
+        // (blank wanted falls back to it in resolveAccount) is the only
+        // honest model left; never a guess.
+        if (providers.isEmpty()) return resolveAccountFallback(context, wanted)
         val provider = wanted?.let { w -> providers.firstOrNull { w in it.models } }
             ?: providers.first()
         val model = wanted?.takeIf { provider.models.contains(it) || providers.any { p -> it in p.models } }
@@ -85,7 +169,161 @@ object ProviderModelFactory {
         return Resolved(provider, model, build(provider, model))
     }
 
+    /** P58: like [resolve] but the built model carries [reasoningEffort] (null = no field sent) and [headers]. */
+    fun resolve(
+        context: Context,
+        overrideModel: String?,
+        reasoningEffort: String?,
+        headers: Map<String, String> = emptyMap(),
+    ): Resolved? {
+        val providers = ProviderStore.load(context)
+        val wanted = overrideModel?.takeIf { it.isNotBlank() }
+            ?: ProviderStore.loadMainModel(context)
+        // P37 consumption (see the two-arg resolve): signed-in account
+        // fallthrough before any saved-provider substitution.
+        if (wanted != null && providers.none { wanted in it.models }) {
+            resolveAccountFallback(context, wanted, reasoningEffort, headers)?.let { return it }
+        }
+        // P37: no saved provider at all — the signed-in account pick path
+        // (see the two-arg resolve).
+        if (providers.isEmpty()) return resolveAccountFallback(context, wanted, reasoningEffort, headers)
+        val provider = wanted?.let { w -> providers.firstOrNull { w in it.models } }
+            ?: providers.first()
+        val model = wanted?.takeIf { provider.models.contains(it) || providers.any { p -> it in p.models } }
+            ?: wanted
+            ?: provider.models.firstOrNull()
+            ?: defaultModelFor(kindOf(provider))
+        return Resolved(provider, model, build(provider, model, reasoningEffort, headers))
+    }
+
+    /**
+     * P4: the built model for one saved model id (the provider listing it
+     * wins), or null when no saved provider lists it — never a guess.
+     */
+    fun resolvedForModel(
+        context: Context,
+        modelId: String?,
+        reasoningEffort: String? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): Resolved? {
+        // P37: no saved provider lists it — a signed-in account may own it.
+        val wanted = modelFor(ProviderStore.load(context), modelId)
+            ?: return resolveAccountFallback(context, modelId, reasoningEffort, headers)
+        val provider = ProviderStore.providerForModel(context, wanted) ?: return null
+        return Resolved(provider, wanted, build(provider, wanted, reasoningEffort, headers))
+    }
+
+    /** Capabilities a built model for [provider]/[model] would carry (group gates). */
+    fun capabilitiesForModel(provider: StoredProvider, model: String): Capabilities {
+        val kind = kindOf(provider)
+        return capabilitiesFor(kind, baseUrlFor(kind, provider.baseUrl), model)
+    }
+
+    /**
+     * P4/P39: the core [GroupPool] for a saved [group] over already-resolved
+     * [picks] — the ModelPool consumption point for group-backed roles.
+     * Each pick becomes a pool member (stable `MemberKey(provider, model)`,
+     * the member's priority/weight/costRank, its own reasoning effort via
+     * [buildModel]); picks whose model cannot be built are skipped. Returns
+     * null when no pick builds. [stickyKey] pins a sticky group to one
+     * member per conversation (`"<groupId>/<conversationId>"`); null = a new
+     * member may be chosen per call sequence. Health/sticky/weighted state
+     * is the process-wide state above, shared across runs.
+     *
+     * The pool is a real [ChatModel]: `ModelCaller`/`ModelRouter` consume it
+     * through `asPool()` (per-need member filtering, strategy ordering,
+     * health cooldowns, failover), and bypass calls (judge, stage planner,
+     * route matching) call it directly with core's own member failover.
+     * Session headers ([headersFor]) reach pool members through a custom
+     * [buildModel] that calls [build] with them; the default builder sends
+     * none, as before.
+     */
+    fun buildGroupPool(
+        group: ModelGroup,
+        picks: List<RolePick>,
+        stickyKey: String?,
+        buildModel: (RolePick) -> ChatModel = { build(it.provider, it.model, it.reasoningEffort) },
+    ): GroupPool? {
+        val members = picks.mapNotNull { pick ->
+            runCatching {
+                PoolMember(
+                    key = MemberKey(pick.provider.name, pick.model),
+                    model = buildModel(pick),
+                    priority = pick.priority,
+                    weight = pick.weight,
+                    costRank = pick.costRank,
+                    providerName = pick.provider.name,
+                )
+            }.getOrNull()
+        }
+        if (members.isEmpty()) return null
+        return GroupPool(group, members, groupHealth, groupSticky, stickyKey, groupWeights.forGroup(group.id))
+    }
+
+    /** [buildGroupPool] resolving [group] against [providers] first (`RoleChoices.resolveGroup`). */
+    fun buildGroupPool(
+        group: ModelGroup,
+        providers: List<StoredProvider>,
+        stickyKey: String?,
+        roleEffort: String? = null,
+        buildModel: (RolePick) -> ChatModel = { build(it.provider, it.model, it.reasoningEffort) },
+    ): GroupPool? = buildGroupPool(
+        group, RoleChoices.resolveGroup(group, providers, roleEffort), stickyKey, buildModel,
+    )
+
     fun kindOf(provider: StoredProvider): String = kindOf(provider.kind, provider.name, provider.baseUrl)
+
+    /**
+     * P58 + P41: build the model for [provider]/[model] with [reasoningEffort]
+     * (null sends no effort field) AND the saved key pool — every adapter
+     * accepts both parameters, so the effort path rotates keys exactly like
+     * the default path instead of silently pinning the primary key.
+     * [headers] (from [headersFor]/[sessionFor]) ride every request exactly
+     * as core's adapters document; empty (the default) sends nothing extra.
+     */
+    fun build(
+        provider: StoredProvider,
+        model: String,
+        reasoningEffort: String?,
+        headers: Map<String, String> = emptyMap(),
+    ): ChatModel {
+        val kind = kindOf(provider)
+        val baseUrl = baseUrlFor(kind, provider.baseUrl)
+        val caps = capabilitiesFor(kind, baseUrl, model)
+        val key = provider.apiKey.trim()
+        val poolKeys = keyPoolKeys(provider)
+        return when (kind) {
+            KIND_ANTHROPIC -> AnthropicModel(
+                baseUrl, key, model, caps, http,
+                headers = headers,
+                reasoningEffort = reasoningEffort,
+                keySupplier = poolSupplier(provider.name, poolKeys),
+                keyLedger = poolLedger(provider.name, poolKeys),
+            )
+            KIND_GEMINI -> GeminiModel(
+                baseUrl, key, model, caps, http,
+                headers = headers,
+                reasoningEffort = reasoningEffort,
+                keySupplier = poolSupplier(provider.name, poolKeys),
+                keyLedger = poolLedger(provider.name, poolKeys),
+            )
+            KIND_OPENAI_RESPONSES -> ResponsesModel(
+                baseUrl, BearerToken.fixed(key.ifBlank { null }), model, caps, http,
+                headers = headers,
+                reasoningEffort = reasoningEffort,
+                keySupplier = poolSupplier(provider.name, poolKeys),
+                keyLedger = poolLedger(provider.name, poolKeys),
+            )
+            // NVIDIA NIM (and generic OpenAI-compatible endpoints) speak Chat Completions with a Bearer key.
+            else -> OpenAiCompatModel(
+                baseUrl, key.ifBlank { null }, model, caps, http,
+                headers = headers,
+                reasoningEffort = reasoningEffort,
+                keySupplier = poolSupplier(provider.name, poolKeys),
+                keyLedger = poolLedger(provider.name, poolKeys),
+            )
+        }
+    }
 
     /** Same resolution as [kindOf] for callers that hold the fields instead of a [StoredProvider]. */
     fun kindOf(kind: String, name: String, baseUrl: String): String =
@@ -150,30 +388,196 @@ object ProviderModelFactory {
      */
     fun canDoFor(kind: String): String = if (supportsVision(kind)) "Chat · Images" else "Chat"
 
-    /** Fetches the provider's live model list through the core [ModelCatalog] (GET {base}/models for NIM). */
+    /**
+     * Fetches the provider's live model list through the core [ModelCatalog]
+     * (GET {base}/models for NIM), then fills each listed model's missing
+     * capability fields (context/vision/tools/reasoning) from the bundled
+     * [ModelFacts] catalogue (P40, `tools/models/refresh-catalog.py`) —
+     * exactly the fields the live list leaves null, never overriding what
+     * the provider itself reported.
+     */
     suspend fun fetchModels(baseUrl: String, apiKey: String, kind: String): ModelListResult {
         val catalog = ModelCatalog(http)
         val url = baseUrlFor(kind, baseUrl)
-        return when (kind) {
+        val result = when (kind) {
             KIND_ANTHROPIC -> catalog.anthropic(url, apiKey)
             KIND_GEMINI -> catalog.gemini(url, apiKey)
             else -> catalog.openAiCompat(url, apiKey.trim().ifBlank { null })
         }
-    }
-
-    fun build(provider: StoredProvider, model: String): ChatModel {
-        val kind = kindOf(provider)
-        val baseUrl = baseUrlFor(kind, provider.baseUrl)
-        val caps = capabilitiesFor(kind, baseUrl, model)
-        val key = provider.apiKey.trim()
-        return when (kind) {
-            KIND_ANTHROPIC -> AnthropicModel(baseUrl, key, model, caps, http)
-            KIND_GEMINI -> GeminiModel(baseUrl, key, model, caps, http)
-            KIND_OPENAI_RESPONSES -> ResponsesModel(baseUrl, BearerToken.fixed(key.ifBlank { null }), model, caps, http)
-            // NVIDIA NIM (and generic OpenAI-compatible endpoints) speak Chat Completions with a Bearer key.
-            else -> OpenAiCompatModel(baseUrl, key.ifBlank { null }, model, caps, http)
+        return when (result) {
+            is ModelListResult.Ok -> result.copy(models = result.models.map { ModelFacts.fill(url, it) })
+            is ModelListResult.Failed -> result
         }
     }
+
+    /** Default-effort build; delegates to the pooled effort-aware [build]. */
+    fun build(provider: StoredProvider, model: String): ChatModel = build(provider, model, null)
+
+    // ------------------------------------------------------------------
+    // P37 account sessions -> chat models (ChatGPT / xAI / OpenRouter)
+    // ------------------------------------------------------------------
+
+    /**
+     * The synthetic [StoredProvider] view of a signed-in [account] (P37):
+     * display name, API base, and the adapter kind its tokens ride. Pure.
+     * ChatGPT/xAI carry `kind = [KIND_OPENAI_RESPONSES]`; OpenRouter (a key
+     * obtained through sign-in) is an ordinary OpenAI-compatible provider.
+     * The `apiKey` here is only the current access-token snapshot — the
+     * refreshable paths ([buildAccountModel]) never read it; they go through
+     * the core bearer tokens that refresh and re-seal instead.
+     */
+    fun accountProvider(account: StoredAccountSession): StoredProvider = StoredProvider(
+        name = account.label.takeIf { it.isNotBlank() } ?: account.provider,
+        baseUrl = accountBaseUrl(account),
+        apiKey = account.accessToken,
+        models = emptyList(),
+        kind = when (account.provider) {
+            PROVIDER_CHATGPT, PROVIDER_XAI -> KIND_OPENAI_RESPONSES
+            else -> KIND_OPENAI_COMPAT
+        },
+    )
+
+    /** API base an account's models are called on; stored base wins, else the core default per provider. Pure. */
+    fun accountBaseUrl(account: StoredAccountSession): String =
+        account.apiBase.trim().takeIf { it.isNotBlank() } ?: when (account.provider) {
+            PROVIDER_CHATGPT -> com.example.shiina.core.model.chatgpt.ChatGptAuth.API_BASE
+            PROVIDER_XAI -> com.example.shiina.core.model.oauth.XaiAuth.API_BASE
+            PROVIDER_OPENROUTER -> com.example.shiina.core.model.oauth.OpenRouterAuth.API_BASE
+            else -> ""
+        }
+
+    /**
+     * Builds the real chat model for a signed-in [account] at [model], or
+     * null when the account is signed out, the model is blank, or the
+     * provider id is not a known account provider — never a guess.
+     *
+     * - ChatGPT: core `ResponsesModel` over `ChatGptTokens` (plan usage);
+     *   refreshed tokens are saved back through [AccountStore] (sealed).
+     * - xAI: core `ResponsesModel` with `accountLogin = "xAI"` over
+     *   `AccountTokens`; a refresh is only written back when the stored
+     *   session is still the one the refresh started from (a sign-out or
+     *   re-login in between wins, mirroring core's save contract).
+     * - OpenRouter: `OpenAiCompatModel` with the obtained API key.
+     */
+    fun buildAccountModel(
+        context: Context,
+        account: StoredAccountSession,
+        model: String,
+        reasoningEffort: String? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): ChatModel? {
+        if (!account.signedIn || model.isBlank()) return null
+        val app = context.applicationContext
+        val baseUrl = accountBaseUrl(account)
+        if (baseUrl.isBlank()) return null
+        val caps = capabilitiesFor(kindOf(accountProvider(account)), baseUrl, model)
+        return when (account.provider) {
+            PROVIDER_CHATGPT -> ResponsesModel(
+                baseUrl,
+                com.example.shiina.core.model.chatgpt.ChatGptTokens(
+                    com.example.shiina.core.model.chatgpt.ChatGptAuth(http),
+                    load = { AccountStore.loadByProvider(app, PROVIDER_CHATGPT)?.toChatGptSession() },
+                    save = { session -> AccountStore.save(app, StoredAccountSession.fromChatGpt(session)) },
+                ),
+                model, caps, http,
+                chatGptPlan = true,
+                headers = headers,
+                reasoningEffort = reasoningEffort,
+            )
+            PROVIDER_XAI -> ResponsesModel(
+                baseUrl,
+                com.example.shiina.core.model.oauth.AccountTokens(
+                    account = "xAI",
+                    refresh = { session -> com.example.shiina.core.model.oauth.XaiAuth(http).refresh(session) },
+                    load = { AccountStore.loadByProvider(app, PROVIDER_XAI)?.toCoreAccountSession() },
+                    save = { before, after ->
+                        val current = AccountStore.loadByProvider(app, PROVIDER_XAI)?.toCoreAccountSession()
+                        if (current == before) {
+                            AccountStore.save(app, StoredAccountSession.fromCore(after))
+                        }
+                    },
+                ),
+                model, caps, http,
+                headers = headers,
+                accountLogin = "xAI",
+                reasoningEffort = reasoningEffort,
+            )
+            PROVIDER_OPENROUTER -> OpenAiCompatModel(
+                baseUrl, account.accessToken.trim().ifBlank { null }, model, caps, http,
+                headers = headers,
+                reasoningEffort = reasoningEffort,
+            )
+            else -> null
+        }
+    }
+
+    /**
+     * P37: the signed-in account owning [modelId], if any (chatgpt, then
+     * xai, then openrouter — first signed-in account whose model builds
+     * wins), or null. Called by [resolve]/[resolvedForModel] when no saved
+     * provider lists the wanted model; never guesses a model id. A blank
+     * [modelId] falls back to each account's saved [AccountModelPick] in
+     * [resolveAccount], in the same provider order.
+     */
+    private fun resolveAccountFallback(
+        context: Context,
+        modelId: String?,
+        reasoningEffort: String? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): Resolved? {
+        val wanted = modelId?.trim()?.takeIf { it.isNotBlank() }
+        for (providerId in listOf(PROVIDER_CHATGPT, PROVIDER_XAI, PROVIDER_OPENROUTER)) {
+            resolveAccount(context, providerId, wanted, reasoningEffort, headers)?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * [Resolved] for a signed-in account provider id ("chatgpt" / "xai" /
+     * "openrouter") at [modelId], or null when no such signed-in account is
+     * stored. This is the consumption point the host loop calls when the
+     * saved-provider resolution ([resolve] / [resolvedForModel]) has no
+     * pick: account models are never in [ProviderStore]'s lists. A blank
+     * [modelId] uses the account's saved [AccountModelPick] (P37) instead
+     * of inventing an id.
+     */
+    fun resolveAccount(
+        context: Context,
+        providerId: String,
+        modelId: String?,
+        reasoningEffort: String? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): Resolved? {
+        val account = AccountStore.loadByProvider(context, providerId) ?: return null
+        val model = modelId?.trim()?.takeIf { it.isNotBlank() }
+            ?: AccountModelPick.load(context, providerId)
+            ?: return null
+        val chatModel = buildAccountModel(context, account, model, reasoningEffort, headers) ?: return null
+        return Resolved(accountProvider(account), model, chatModel)
+    }
+
+    /**
+     * Every key this provider rotates through: the pooled extras saved with it
+     * ([StoredProvider.apiKeys], primary first), with any comma/newline
+     * separated keys folded into the single key field parsed in too. Blank
+     * entries never rotate. Pure — unit-tested without Android.
+     */
+    fun keyPoolKeys(provider: StoredProvider): List<String> {
+        val pool = KeyPoolManager.shared
+        val saved = provider.apiKeys.ifEmpty { listOf(provider.apiKey) }
+        return (saved + pool.parseKeys(provider.apiKey)).map { it.trim() }
+            .filter { it.isNotBlank() }.distinct()
+    }
+
+    /** Re-registers [keys] for [providerName]; the pool keeps cooldown state across identical re-registrations. */
+    private fun poolSupplier(providerName: String, keys: List<String>): (() -> String?)? {
+        if (keys.size < 2) return null
+        KeyPoolManager.shared.register(providerName, keys)
+        return { KeyPoolManager.shared.getActiveKey(providerName) }
+    }
+
+    private fun poolLedger(providerName: String, keys: List<String>) =
+        if (keys.size < 2) null else KeyPoolManager.shared.ledger(providerName)
 
     /**
      * Guards against the settings form's OpenAI default URL leaking into an

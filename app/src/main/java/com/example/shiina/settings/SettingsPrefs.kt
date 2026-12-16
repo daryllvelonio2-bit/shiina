@@ -1,6 +1,7 @@
 package com.example.shiina.settings
 
 import android.content.Context
+import com.example.shiina.core.net.NetProxy
 import com.example.shiina.core.secure.SecretEnvelope
 import org.json.JSONArray
 import org.json.JSONObject
@@ -100,8 +101,12 @@ data class SettingsSnapshot(
     val personaName: String = DEFAULT_PERSONA_NAME,
     val personaText: String = "",
     val visionChoice: String = DEFAULT_VISION_CHOICE,
+    /** Picked light/fast model id for cheap background triage (P191); null = fall back to the main pick. */
+    val lightModel: String? = null,
     val imageModel: String? = null,
     val videoModel: String? = null,
+    /** Picked speech (TTS) model id (P45); null = no dedicated TTS pick. */
+    val ttsModel: String? = null,
     val operatingPace: String = DEFAULT_PACE,
     val networkProxy: String? = null,
     val developerOptions: Boolean = false,
@@ -249,6 +254,11 @@ object SettingsPrefs {
     fun setVisionChoice(context: Context, value: String) =
         update(context) { it.copy(visionChoice = value) }
 
+    /** Picked light/fast model for background triage (P191); null = use the main pick. */
+    fun getLightModel(context: Context): String? = load(context).lightModel?.takeIf { it.isNotBlank() }
+    fun setLightModel(context: Context, value: String?) =
+        update(context) { it.copy(lightModel = value?.takeIf { v -> v.isNotBlank() }) }
+
     fun getImageModel(context: Context): String? = load(context).imageModel
     fun setImageModel(context: Context, value: String?) =
         update(context) { it.copy(imageModel = value?.takeIf { v -> v.isNotBlank() }) }
@@ -257,13 +267,22 @@ object SettingsPrefs {
     fun setVideoModel(context: Context, value: String?) =
         update(context) { it.copy(videoModel = value?.takeIf { v -> v.isNotBlank() }) }
 
+    /** Picked speech (TTS) model id (P45); null = no dedicated TTS pick. */
+    fun getTtsModel(context: Context): String? = load(context).ttsModel
+    fun setTtsModel(context: Context, value: String?) =
+        update(context) { it.copy(ttsModel = value?.takeIf { v -> v.isNotBlank() }) }
+
     fun getOperatingPace(context: Context): String = load(context).operatingPace
     fun setOperatingPace(context: Context, value: String) =
         update(context) { it.copy(operatingPace = normalizePace(value)) }
 
     fun getNetworkProxy(context: Context): String? = load(context).networkProxy
-    fun setNetworkProxy(context: Context, value: String?) =
+    fun setNetworkProxy(context: Context, value: String?) {
         update(context) { it.copy(networkProxy = value?.takeIf { v -> v.isNotBlank() }) }
+        // P48: drop pooled idle connections so the next request re-resolves
+        // under the new setting (in-flight requests finish as they are).
+        NetProxy.shared.changed()
+    }
 
     fun getDeveloperOptions(context: Context): Boolean = load(context).developerOptions
     fun setDeveloperOptions(context: Context, value: Boolean) =
@@ -337,8 +356,10 @@ fun toJson(s: SettingsSnapshot, cipher: KeyCipher?): String {
         o.put("personaTextSealed", SecretEnvelope.sealText(cipher, s.personaText))
     }
     o.put("visionChoice", s.visionChoice)
+    s.lightModel?.let { o.put("lightModel", it) }
     s.imageModel?.let { o.put("imageModel", it) }
     s.videoModel?.let { o.put("videoModel", it) }
+    s.ttsModel?.let { o.put("ttsModel", it) }
     o.put("operatingPace", s.operatingPace)
     if (cipher == null) {
         s.networkProxy?.let { o.put("networkProxy", it) }
@@ -443,8 +464,10 @@ fun fromJson(raw: String?, cipher: KeyCipher?): SettingsSnapshot {
             personaName = str("personaName", DEFAULT_PERSONA_NAME),
             personaText = sealedOrLegacy("personaTextSealed", "personaText") ?: "",
             visionChoice = str("visionChoice", DEFAULT_VISION_CHOICE),
+            lightModel = nullableStr("lightModel"),
             imageModel = nullableStr("imageModel"),
             videoModel = nullableStr("videoModel"),
+            ttsModel = nullableStr("ttsModel"),
             operatingPace = normalizePace(str("operatingPace", DEFAULT_PACE)),
             networkProxy = sealedOrLegacy("networkProxySealed", "networkProxy"),
             developerOptions = o.optBoolean("developerOptions", false),

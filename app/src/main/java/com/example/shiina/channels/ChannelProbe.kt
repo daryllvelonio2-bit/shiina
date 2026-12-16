@@ -48,9 +48,11 @@ import java.util.UUID
  * as `TelegramApi.sendMessage`, `DiscordApi.sendMessage`,
  * `SlackApi.postMessage`) over HttpURLConnection, and report only the HTTP
  * result. WeChat `sendText` needs a `channelVersion` string and a live
- * `contextToken` from an incoming message — neither has an app-side producer
- * yet — so the WeChat send-test button is omitted and the missing pieces are
- * named in the report/UI instead.
+ * `contextToken` from an incoming message — both exist app-side now
+ * (`WechatRuntimeState.channelVersion` / its per-peer context tokens), but
+ * this stateless probe has no `Context` to read them from, so the WeChat
+ * send-test button stays omitted here and real sends go through the bound
+ * gateway adapter instead.
  *
  * Call off the main thread. Timeouts are short (8s connect / 8s read).
  */
@@ -187,7 +189,7 @@ object ChannelProbe {
 
     /** Why there is no WeChat send-test button (also in the UI note). */
     fun wechatSendUnavailableLine(): String =
-        "WeChat test sends need a channelVersion and a live contextToken from an incoming WeChat message (see WechatApi.sendText); neither has an app-side producer yet, so no test message was sent."
+        "WeChat test sends need a channelVersion and a live contextToken from an incoming WeChat message (see WechatApi.sendText); both live in the bound gateway runtime, which this stateless probe cannot read, so no test message was sent from here."
 
     // ------------------------------------------------------------- owner push
 

@@ -1,20 +1,34 @@
 package com.example.shiina.chat
 
+import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import com.example.shiina.capsule.CapsuleLine
 import com.example.shiina.capsule.CapsuleStateHolder
 import com.example.shiina.capsule.CapsuleVisualState
 import com.example.shiina.diagnostics.DevOptionsStore
 import com.example.shiina.diagnostics.DiagLog
 import com.example.shiina.runrecords.RunRecordStatus
+import com.example.shiina.core.run.trace.TraceStore
+import com.example.shiina.runrecords.OtlpExport
+import com.example.shiina.settings2.WebSearchStore
+import com.example.shiina.settings2.loadValues
 import com.example.shiina.runrecords.RunRecordStore
+import com.example.shiina.runrecords.RunEventsStore
 import com.example.shiina.core.agent.AgentLoop
 import com.example.shiina.core.agent.FailKind
 import com.example.shiina.core.agent.GeneratedAudio
 import com.example.shiina.core.agent.GeneratedPhoto
 import com.example.shiina.core.agent.GeneratedVideo
+import com.example.shiina.core.agent.GateReason
+import com.example.shiina.core.agent.ModelRouter
+import com.example.shiina.core.agent.OutcomeJudge
+import com.example.shiina.core.agent.RetryingChatModel
+import com.example.shiina.core.agent.SpeedFlags
+import com.example.shiina.core.agent.StopSummary
 import com.example.shiina.core.agent.SystemPrompt
 import com.example.shiina.core.agent.TaskState
+import com.example.shiina.core.agent.TaskStages
 import com.example.shiina.core.agent.Turn
 import com.example.shiina.core.search.DirectFetch
 import com.example.shiina.core.assembly.legacyNames
@@ -27,7 +41,18 @@ import com.example.shiina.core.learn.skills.SkillFetch
 import com.example.shiina.memory.MemoryRuntime
 import com.example.shiina.memory.RunNotes
 import com.example.shiina.browser.BrowserStore
+import com.example.shiina.core.assembly.recordedTools
+import com.example.shiina.core.agent.RunOutcome
 import com.example.shiina.core.learn.knowledge.GuideCatalog
+import com.example.shiina.core.learn.knowledge.KnowledgeStore
+import com.example.shiina.core.learn.replay.RouteMatcher
+import com.example.shiina.core.learn.replay.RouteRecorder
+import com.example.shiina.learn.FileRouteStore
+import com.example.shiina.core.learn.memory.TaskMemoryRecorder
+import com.example.shiina.core.learn.skills.SkillFollow
+import com.example.shiina.core.learn.skills.SkillOutcomes
+import com.example.shiina.core.learn.skills.SkillStatus
+import com.example.shiina.skills.AppKnowledgeFiles
 import com.example.shiina.core.model.GeminiImageModel
 import com.example.shiina.core.model.GeminiTtsModel
 import com.example.shiina.core.model.ImageAspect
@@ -39,6 +64,7 @@ import com.example.shiina.core.model.TtsCapabilities
 import com.example.shiina.core.model.VendorImageModel
 import com.example.shiina.core.model.VideoBackends
 import com.example.shiina.core.model.VideoEndpoint
+import com.example.shiina.core.run.record.Redactor
 import com.example.shiina.core.run.record.RunEvent
 import com.example.shiina.core.run.record.RunRecords
 import com.example.shiina.core.run.record.RunSink
@@ -51,13 +77,31 @@ import com.example.shiina.settings.ProviderModelFactory
 import com.example.shiina.settings.ProviderStore
 import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.settings.AppPaceStore
+import com.example.shiina.settings.AccountStore
+import com.example.shiina.settings.ConversationSettingsStore
+import com.example.shiina.settings.DecisionModelStore
+import com.example.shiina.settings.MediaSettingsPorts
+import com.example.shiina.settings.ModelGroupStore
+import com.example.shiina.settings.PROVIDER_CHATGPT
+import com.example.shiina.settings.PROVIDER_OPENROUTER
+import com.example.shiina.settings.PROVIDER_XAI
+import com.example.shiina.settings.RoleChoices
 import com.example.shiina.core.model.ChatModel
+import com.example.shiina.core.model.ModelRole
 import com.example.shiina.core.run.InputReceipt
 import com.example.shiina.core.run.RunHandle
 import com.example.shiina.core.run.RunId
 import com.example.shiina.core.run.RunInput
+import com.example.shiina.core.run.ChildAgentRunner
+import com.example.shiina.core.run.FileChildRunStore
+import com.example.shiina.core.run.ManualControl
+import com.example.shiina.core.run.ParallelCapability
+import com.example.shiina.core.run.PhoneSeats
+import com.example.shiina.core.run.RunPhase
 import com.example.shiina.core.run.RunProvenance
 import com.example.shiina.core.run.RunSpec
+import com.example.shiina.core.run.TaskChip
+import com.example.shiina.core.run.seatWaitCopy
 import com.example.shiina.core.run.start
 import com.example.shiina.core.safety.gate.ConfirmationGate
 import com.example.shiina.core.screen.uistate.ActionResult
@@ -112,10 +156,25 @@ import java.util.concurrent.TimeUnit
  *   [UserUtterances] per run. After a succeeded run, Mika's auto-extract
  *   ([MemoryExtractor]) runs in the background and publishes RunNotes.
  * - AgentLoop: Mika's product settings reduced to what text chat needs —
- *   knowledge/screenMaps/verifier null, confirmations gate present,
- *   reviewFinalAnswer off (Mika's own product path), streamed replies on so
- *   preview text reaches the UI, no step limit, 5-minute input/confirm
- *   timeouts matching the chat card copy.
+ *   knowledge/screenMaps null, confirmations gate present,
+ *   reviewFinalAnswer off with verifier null (Mika's own product path: with
+ *   review off, conclude() only collects sources and never consults a
+ *   verifier), streamed replies on so preview text reaches the UI, no step
+ *   limit, 5-minute input/confirm timeouts matching the chat card copy.
+ * - Roles/seats/children (P4/P14/P26/P28/P29): the persisted light pick
+ *   drives a ModelRouter (lightSteps only) and the stage planner; main
+ *   resolution (see start()) keeps a concrete per-chat/persisted pick,
+ *   else consumes the first usable Main model group as a core ModelPool
+ *   (ProviderModelFactory.buildGroupPool: strategy/health/sticky
+ *   failover inside the pool), else a signed-in account model (P37),
+ *   else the persisted fallback chain (ProviderStore.fallbackChain) as
+ *   [AgentLoop]'s modelFallbacks; a
+ *   TaskStages instance publishes its ordinal to the capsule chip; the
+ *   AgentLoop gate takes a process-wide PhoneSeats seat at the first gated
+ *   write; spawn_agent runs through a ChildAgentRunner host; and one
+ *   ManualControl per run is assigned to the dispatcher and its children
+ *   (the takeover UI in RunDetailPage calls begin/end/userInput on it —
+ *   see [manualControl]).
  * - Run entry: [AgentLoop.start] (RunHandle) so steer/answer/confirm/cancel
  *   all go through the one RunInbox, like Mika.
  */
@@ -141,13 +200,52 @@ class ChatLoopRunner(
     private val onGeneratedAudio: (GeneratedAudio) -> Unit = {},
     private val onGeneratedPhoto: (GeneratedPhoto) -> Unit = {},
     private val onGeneratedVideo: (GeneratedVideo) -> Unit = {},
+    /**
+     * P194 guest run (group non-owner with phone tasks off): chat-only,
+     * fixed at construction like Mika's TaskRun.guest. Propagated into
+     * RunSpec.guest in start() (core RunAssembler then offers no
+     * capability and only GUEST_VERBS general tools), and the owner-data
+     * wiring in start() (memory/profile, personal knowledge/skills, MCP,
+     * learning, replay) is withheld to match Mika's guest execution.
+     */
+    private val guest: Boolean = false,
+    /** P194: the group member this guest turn speaks for (group prompt section); null = unnamed. */
+    private val guestMemberId: String? = null,
 ) {
     var loop: AgentLoop? = null
         private set
     var handle: RunHandle? = null
         private set
 
+    /**
+     * P29: this run's manual-control handle, assigned to the dispatcher (and
+     * shared with children). The takeover UI drives begin/end/userInput;
+     * until it does, the dispatcher stays Automatic, as with a null handle.
+     */
+    var manualControl: ManualControl? = null
+        private set
+
+    /** P32: per-run screen control published for phone tools (null until a run starts). */
+    var screenControl: com.example.shiina.core.run.ScreenControl? = null
+        private set
+
+    /** P32: process-wide wake-lock pair; one RunWakeLocks lease per run. */
+    private val wakeLocks = com.example.shiina.keepalive.TaskWakeLocks.create(context, scope)
+
     private var subscription: AutoCloseable? = null
+
+    /**
+     * P240: eval-harness binding - runs core EvalTasks through this runner
+     * (eval/ChatLoopEvalBinding drives [start] and maps the terminal state;
+     * sequential use only, one live run at a time).
+     */
+    fun asEvalTaskRunner(
+        model: ChatModel,
+        priorTurns: List<Turn> = emptyList(),
+    ): com.example.shiina.eval.RunEvalTask =
+        com.example.shiina.eval.ChatLoopEvalBinding.runEvalTask(
+            runner = this, model = model, priorTurns = priorTurns,
+        )
 
     /**
      * Starts a run for [goal]. [onState] receives every TaskState (the UI
@@ -174,6 +272,13 @@ class ChatLoopRunner(
         val devOptions = DevOptionsStore.load(context)
         val runStartedAtMs = System.currentTimeMillis()
         val toolNames = mutableListOf<String>()
+        // P144/P146: every RunEvent of this run, for the terminal
+        // task-memory summary + followed-skill outcome recording below.
+        val accumulatedEvents = java.util.Collections.synchronizedList(mutableListOf<RunEvent>())
+        // P238: this run's screenshot frames (mediaId -> PNG as delivered),
+        // persisted at terminal via RunEventsStore into runs/<id>/screens/.
+        // Bounded like SourcePixelStore so a long run cannot grow it without limit.
+        val runFrames = java.util.Collections.synchronizedMap(mutableMapOf<Int, ByteArray>())
         var capsuleThreadPublished = false
         val spec = RunSpec(
             id = RunId("shiina-${UUID.randomUUID()}"),
@@ -182,29 +287,64 @@ class ChatLoopRunner(
             priorTurns = priorTurns,
             provenance = RunProvenance(), // Ui + Present: ask_user stays available
             capabilities = null, // Mika's default set; emptySet() would open nothing at all
+            // P194: guest runs are chat-only — RunAssembler drops every
+            // capability provider and keeps only GUEST_VERBS general tools.
+            guest = guest,
         )
         // Memory wiring mirrors Mika's RunPrepStages: the stores are read off
         // the main thread (first access decrypts the memory file), then the
         // same instances go to the tools and to the AgentLoop.
         return scope.launch(Dispatchers.IO) {
             val runtime = MemoryRuntime.of(context)
-            val memory = runtime.store()
-            val profileSnapshot = runCatching { runtime.profile().snapshot() }.getOrDefault(emptyList())
+            // P194: a guest turn gets no owner memory/profile at all (Mika:
+            // useMemory off — no retrieval, no injection, no profile snapshot).
+            val memory = if (guest) null else runtime.store()
+            val profileSnapshot = if (guest) emptyList()
+                else runCatching { runtime.profile().snapshot() }.getOrDefault(emptyList())
             val utterances = UserUtterances()
             priorTurns.forEach { utterances.addEarlier(it.userText) }
             // Bundled knowledge/skills catalog (disk read — on IO here).
             // P115: personal skills merge into the catalog (same store the
             // skill_save/skill_import tools write), with Mika's legacy-name
             // rewrite for older skill bodies.
-            val personalSkills = runCatching { AndroidPersonalSkills(context) }.getOrNull()
+            // P194: guest runs see the bundled catalog only (Mika RunPrepStages).
+            val personalSkills = if (guest) null else runCatching { AndroidPersonalSkills(context) }.getOrNull()
             val bundledSkills = runCatching { GuideCatalog.loadBundled() }.getOrNull()
             val skills = when {
                 bundledSkills == null -> null
+                guest -> bundledSkills
                 personalSkills != null -> runCatching {
                     GuideCatalog.withPersonal(bundledSkills, personalSkills, legacyNames()::rewrite)
                 }.getOrDefault(bundledSkills)
                 else -> bundledSkills
             }
+            // P149: knowledge store for prompt assembly (Mika
+            // RunPrepStages essence): bundled entries + the user's own
+            // notes (personal/apps|sites/NOTES.md) + learned app notes
+            // (legacy tool names rewritten). Any failure -> null, and
+            // AgentLoop simply injects no knowledge lines.
+            // P194: bundled knowledge only for guest runs — the owner's notes
+            // and learned app notes never enter a guest prompt (Mika).
+            val knowledgeStore = if (guest) runCatching {
+                KnowledgeStore(KnowledgeStore.loadBundled())
+            }.getOrNull() else runCatching {
+                val learned = AppKnowledgeFiles(context.filesDir).notes()
+                    .mapValues { it.value.copy(text = legacyNames().rewrite(it.value.text)) }
+                KnowledgeStore(
+                    KnowledgeStore.loadBundled(),
+                    KnowledgeStore.loadNotes(java.io.File(context.filesDir, "personal")),
+                    learned,
+                )
+            }.getOrNull()
+            // P17/P38: route store + decision model for replay matching
+            // (Mika RunAgentStage essence). The store is the process-wide
+            // file store; the decision client is null when its settings say
+            // off/incomplete (RouteMatcher then keeps the light/main model
+            // extraction path, exactly as core documents).
+            val routeStore = runCatching { FileRouteStore.shared(context) }.getOrNull()
+            val decisionBuilt = runCatching {
+                DecisionModelStore.build(context.applicationContext, ProviderModelFactory.httpClient())
+            }.getOrNull()
             // P115–P119 setup (all on IO; every failure degrades to
             // "capability absent", never to a broken run):
             // - media ports: built only for a configured model (Mika parity:
@@ -232,11 +372,15 @@ class ChatLoopRunner(
             val miniAppPort = runCatching {
                 com.example.shiina.miniapps.MiniAppsRuntime.get(context.applicationContext).port
             }.getOrNull()
-            // - run records (P115 history_read): adapter over the P238 store.
-            //   The store holds summaries/tool names only (no event payloads),
-            //   so events() returns empty honestly rather than inventing rows.
+            // - run records (P115 history_read): adapter over the P238 stores.
+            //   summary() prefers the persisted runs/<id>/run.json folded from
+            //   the run's own events (RunEventsStore) and falls back to the
+            //   records.json row; events() reads back the persisted
+            //   runs/<id>/events.jsonl written at terminal below. Both are
+            //   read-only disk reads, never invented rows.
             val runRecords = object : RunRecords {
                 override suspend fun summary(runId: String): RunSummary? {
+                    RunEventsStore.loadSummary(context.applicationContext, runId)?.let { return it }
                     val record = RunRecordStore.load(context.applicationContext)
                         .firstOrNull { it.id == runId } ?: return null
                     return RunSummary(
@@ -250,7 +394,10 @@ class ChatLoopRunner(
                     )
                 }
 
-                override suspend fun events(runId: String): List<RunEvent> = emptyList()
+                override suspend fun events(runId: String): List<RunEvent> =
+                    withContext(Dispatchers.IO) {
+                        RunEventsStore.loadEvents(context.applicationContext, runId)
+                    }
             }
             // P120–P122 wiring (setup reads + MCP connects happen here, on
             // IO, before the dispatcher is built; every failure degrades to
@@ -263,16 +410,22 @@ class ChatLoopRunner(
             }.getOrNull()
             // - plugins: specs from enabled manifests + the shared sh runner
             //   (TaskTools registers plugin tools only when both are given).
+            //   P121/P207: the runner's envProvider opens the sealed user
+            //   env vars (settings2 loadValues, empty on any seal/open
+            //   failure) on the runner's IO dispatcher at script start.
             val pluginTools = runCatching {
                 com.example.shiina.pluginsapp.PluginToolSpecs.load(context)
             }.getOrDefault(emptyList())
-            val pluginRunner = com.example.shiina.pluginsapp.PluginScriptRunner()
+            val pluginRunner = com.example.shiina.pluginsapp.PluginScriptRunner(
+                envProvider = { loadValues(context) },
+            )
             val promptHook = runCatching {
                 com.example.shiina.pluginsapp.PluginToolSpecs.loadPromptHook(context)
             }.getOrNull()
             // - MCP: connect every enabled server once (≤15s each); failures
             //   are named in the log, the run proceeds without that server.
-            val mcpConnections = runCatching {
+            //   P194: guest runs connect none (Mika RunToolStage).
+            val mcpConnections = if (guest) null else runCatching {
                 com.example.shiina.mcpbridge.McpConnections.connectEnabled(context, effectiveConversationId)
             }.getOrNull()
             if (mcpConnections != null && mcpConnections.failures.isNotEmpty()) {
@@ -281,6 +434,197 @@ class ChatLoopRunner(
                     mcpConnections.failures.entries.joinToString("; ") { "${it.key}: ${it.value}" }.take(500),
                 )
             }
+            val sessionHeaders = ProviderModelFactory.headersFor(
+                ProviderModelFactory.sessionFor(effectiveConversationId), sessionHeader = null,
+            )
+            // P4 light role: the persisted light pick (SettingsPrefs.lightModel,
+            // RolePicker) resolved through the same provider store the main
+            // model came from. Null = no separate light pick saved.
+            val lightModel = runCatching {
+                val app = context.applicationContext
+                val lightId = SettingsPrefs.getLightModel(app)
+                val provider = lightId?.let { id ->
+                    ProviderStore.load(app).firstOrNull { id in it.models }
+                }
+                if (provider != null && lightId != null) {
+                    ProviderModelFactory.build(provider, lightId, null, sessionHeaders)
+                } else {
+                    null
+                }
+            }.getOrNull()
+            // P4/P39/P37 main resolution (precedence mirrors
+            // ProviderModelFactory.resolve + currentModelAllowance): a
+            // concrete per-chat override or persisted main pick that a saved
+            // provider still lists wins — the caller's [model] already is
+            // that pick, so it is kept untouched; else the first usable
+            // Main group (tools-capable members, ModelGroupStore.usable)
+            // supplies the main model as a core ModelPool built over all
+            // its resolved members (ProviderModelFactory.buildGroupPool —
+            // the pool owns strategy ordering, health cooldowns, sticky
+            // pins and member failover, so the run carries no separate
+            // group fallback chain); else a signed-in account model for
+            // the wanted id (P37, never invented when signed out); else
+            // the caller's model with the direct
+            // ProviderStore.fallbackChain, exactly as before. Group/account
+            // takeover only replaces [model] when it is the implicit build
+            // (first saved model, kind default, or the stale wanted id),
+            // never an explicitly supplied foreign model.
+            val appCtx = context.applicationContext
+            val savedProviders = ProviderStore.load(appCtx)
+            val wantedMainId = ChatModelChoice.load(appCtx, effectiveConversationId)
+                ?: ConversationSettingsStore.load(appCtx, effectiveConversationId).mainOverride
+                ?: ProviderStore.loadMainModel(appCtx)
+            val concreteMain = ProviderStore.modelFor(appCtx, wantedMainId)
+            val mainGroup = runCatching {
+                ModelGroupStore.load(appCtx)
+                    .firstOrNull { ModelGroupStore.usable(it, ModelRole.Main, savedProviders) }
+            }.getOrNull()
+            val groupPicks = runCatching {
+                mainGroup?.let { RoleChoices.resolveGroup(it, savedProviders) }
+            }.getOrNull().orEmpty()
+            val callerModelIsImplicit = concreteMain == null && (
+                model.name == ProviderStore.primaryModel(appCtx)?.second ||
+                    (wantedMainId != null && model.name == wantedMainId) ||
+                    (savedProviders.firstOrNull()?.let { first ->
+                        model.name == ProviderModelFactory.defaultModelFor(
+                            ProviderModelFactory.kindOf(first),
+                        )
+                    } == true) ||
+                    (wantedMainId == null && savedProviders.isEmpty())
+                )
+            val accountPick = if (concreteMain == null && groupPicks.isEmpty() && callerModelIsImplicit) {
+                listOf(PROVIDER_CHATGPT, PROVIDER_XAI, PROVIDER_OPENROUTER)
+                    .firstNotNullOfOrNull { providerId ->
+                        if (AccountStore.loadByProvider(appCtx, providerId)?.signedIn == true) {
+                            ProviderModelFactory.resolveAccount(appCtx, providerId, wantedMainId, headers = sessionHeaders)
+                        } else {
+                            null
+                        }
+                    }
+            } else {
+                null
+            }
+            val groupFirst = groupPicks.firstOrNull()
+            // P4 ModelPool consumption: the usable Main group runs as one
+            // core GroupPool (a ChatModel) over all resolved members instead
+            // of a flattened first-model + fallback chain. Slot-0 provider
+            // id stays the first member's provider for budget grouping.
+            val groupPoolBuilt: Pair<ChatModel, String>? =
+                if (mainGroup != null && groupFirst != null && callerModelIsImplicit) {
+                    runCatching {
+                        val pool = ProviderModelFactory.buildGroupPool(
+                            mainGroup, groupPicks,
+                            stickyKey = "${mainGroup.id}/$effectiveConversationId",
+                            buildModel = { pick ->
+                                ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders)
+                            },
+                        ) ?: return@runCatching null
+                        pool to groupFirst.provider.name
+                    }.getOrNull()
+                } else {
+                    null
+                }
+            val effectiveModel = groupPoolBuilt?.first ?: accountPick?.chatModel ?: model
+            val effectiveProviderName = groupPoolBuilt?.second ?: accountPick?.provider?.name
+                ?: ProviderStore.providerForModel(appCtx, model.name)?.name
+            // The running main's model id for same-config checks below: a
+            // pool's name is the group name, so these compare against the
+            // first member's id (or the account/caller model's), exactly as
+            // the flattened chain compared against effectiveModel.name.
+            val effectiveMainModelId = when {
+                groupPoolBuilt != null -> groupFirst?.model ?: model.name
+                accountPick != null -> accountPick.model
+                else -> model.name
+            }
+            // Direct fallback chain (no-group path): every other saved
+            // (provider, model) after the persisted primary
+            // (ProviderStore.fallbackChain), built through the same factory.
+            // AgentLoop failover walks the effective model + these; provider
+            // ids stay parallel (primary first) for budget grouping. The
+            // running model's own id is excluded so a chain never retries
+            // itself first.
+            fun directChain(excludeName: String): List<Pair<ChatModel, String>> = runCatching {
+                ProviderStore.fallbackChain(appCtx, excludeModelId = excludeName)
+                    .filter { it.second != excludeName }
+                    .mapNotNull { (provider, modelId) ->
+                        runCatching { ProviderModelFactory.build(provider, modelId, null, sessionHeaders) to provider.name }.getOrNull()
+                    }
+            }.getOrDefault(emptyList())
+            val fallbackBuilt: List<Pair<ChatModel, String>> = when {
+                // The group pool failovers across its own members; no
+                // separate AgentLoop fallback chain for the group path.
+                groupPoolBuilt != null -> emptyList()
+                accountPick != null -> directChain(accountPick.model)
+                else -> directChain(model.name)
+            }
+            // Mika routes light steps separately only when light is a different
+            // config from main (`routeLightSeparately`); name is the model id.
+            val routedLight = lightModel?.takeIf { it.name != effectiveMainModelId && it.capabilities.toolCalls }
+            // Light waterfall (Mika lightFallbackChain): the light role's own
+            // fallback chain, built exactly like the main direct chain
+            // (ProviderStore.fallbackChain excluding the light model itself),
+            // gated to tools-capable models and never the running main model.
+            val lightFallbacks = lightModel?.let { lm ->
+                directChain(lm.name).map { it.first }
+                    .filter { it.name != lm.name && it.name != effectiveMainModelId && it.capabilities.toolCalls }
+                    .distinctBy { it.name }
+            }.orEmpty()
+            val fallbackModels = fallbackBuilt.map { it.first }
+            val fallbackProviderIds = fallbackBuilt.map { it.second }
+            val basePrompt = SystemPrompt.withLanguage(
+                // P194: guest turns get Mika's group-member prompt section
+                // (not the owner; the member id fills {{member}}).
+                if (guest) SystemPrompt.inGroup(
+                    SystemPrompt.identity("Shiina"), false, guestMemberId.orEmpty(),
+                ) else SystemPrompt.identity("Shiina"),
+                Locale.getDefault().toLanguageTag(),
+            )
+            // P29: one ManualControl per run; the dispatcher honours it once
+            // the takeover UI calls begin/end on [manualControl].
+            val runManualControl = ManualControl()
+            manualControl = runManualControl
+            // P32: per-run wake locks + app muter + screen control (S4c snippet).
+            val runWakeLocks = wakeLocks.newRun()
+            val runMuter = com.example.shiina.keepalive.AppMuter.create(context) { pkg ->
+                DiagLog.record("app_mute_failed", "$pkg may make sound")
+            }
+            screenControl = com.example.shiina.keepalive.A11yScreenControl.create(
+                context, spec.id.value, runManualControl,
+            )
+            // P28: spawn_agent host. Children get a slim dispatcher (phone /
+            // web / sandbox only, no memory/self/media ports, no child host
+            // of their own) over the same model and screen/web ports, like
+            // Mika's child assembly. Records live in the one process-wide
+            // file ledger (core FileChildRunStore over filesDir/children-v3.json,
+            // MikaApp.childRuns parity — shared so concurrent parents never
+            // rewrite each other's ledger).
+            val childHost = ChildAgentRunner(
+                create = { childSpec, _ ->
+                    val childTools = toolDispatcher(
+                        PhoneScreenPort(com.example.shiina.a11y.AnyAppScreenPort(context), context),
+                        deepLinks = true,
+                        runSpec = childSpec,
+                        conversationId = effectiveConversationId,
+                        // Parallel children get no web port: BrowserStore has the
+                        // one shared port and no per-child port to hand out.
+                        web = if (childSpec.parallelChild) null else BrowserStore.of(context).webPort,
+                        sandbox = sandbox,
+                        workspace = { effectiveConversationId },
+                    )
+                    childTools.manualControl = runManualControl
+                    AgentLoop(
+                        effectiveModel, childTools, basePrompt,
+                        maxSteps = childSpec.stepBudget ?: AgentLoop.UNLIMITED_STEPS,
+                        confirmations = ConfirmationGate(),
+                        selfPackage = context.packageName,
+                        reviewFinalAnswer = false,
+                    )
+                },
+                store = sharedChildRunStore(context),
+                ownerAlive = {
+                    handle?.phase?.value?.let { it != RunPhase.Ended && it != RunPhase.Interrupted } == true
+                },
+            )
             val tools = toolDispatcher(
                 // P110–P112: wrapped port — inner AnyAppScreenPort implements
                 // list/launch/open-link/share/systems/wheel/diagnose/event;
@@ -292,10 +636,13 @@ class ChatLoopRunner(
                 deepLinks = true,
                 runSpec = spec,
                 memory = memory,
-                profile = runtime.profile(),
+                // P194: no owner profile/task-memory for guest runs (Mika keys
+                // both off the memory switch); the assembler drops their
+                // tools for guest anyway, but the config must not carry them.
+                profile = if (memory != null) runtime.profile() else null,
                 utterances = utterances,
                 conversationId = effectiveConversationId,
-                taskMemory = runtime.taskMemory(),
+                taskMemory = if (guest) null else runtime.taskMemory(),
                 // P116: self status + operate (open own pages via MainActivity contract).
                 self = AndroidSelfPort(context),
                 selfOperate = AndroidSelfPort(context),
@@ -306,12 +653,15 @@ class ChatLoopRunner(
                 mediaImporter = AndroidMediaImporter(context),
                 // Built-in browser port (tabs live in the process-wide store).
                 web = BrowserStore.of(context).webPort,
-                // P113 web_fetch: Mika's WebSearchSettings.fetch() always
-                // returns DirectFetch when no Ollama search is configured
-                // (the only case Shiina can reach -- no search-provider
-                // settings store exists yet, so web_search stays honestly
-                // absent and web_fetch falls back to the browser in core).
-                webFetch = DirectFetch(),
+                // P113/P49: web_search runs only in Provider mode with a
+                // configured provider (WebSearchStore builds the real core
+                // client; Off/Built-in stay honestly absent - Shiina has no
+                // built-in search backend). web_fetch always has a client:
+                // Ollama-first when configured, else DirectFetch.
+                webSearch = if (SettingsPrefs.getWebSearch(context) == "Provider") {
+                    WebSearchStore.buildWebSearch(context)
+                } else null,
+                webFetch = WebSearchStore.buildWebFetch(context),
                 skills = skills,
                 // Web-upload path gate: only this conversation's own workspace
                 // dir, symlink-resolved (Mika uploadCheck semantics).
@@ -335,6 +685,8 @@ class ChatLoopRunner(
                 scheduleTrigger = { definition -> schedulePlanTrigger(context.applicationContext)(definition) },
                 scheduleAdmin = AndroidScheduleAdmin(context.applicationContext),
                 runRecords = runRecords,
+                // P28: spawn_agent (children run through the host above).
+                childHost = childHost,
                 // P116 self-config: settings_list/settings_set over the real
                 // preference stores (reversible settings only).
                 selfConfig = AndroidSelfConfig(context.applicationContext),
@@ -394,16 +746,72 @@ class ChatLoopRunner(
                     }
                 },
             )
-            val basePrompt = SystemPrompt.withLanguage(
-                SystemPrompt.identity("Shiina"),
-                Locale.getDefault().toLanguageTag(),
-            )
+            tools.manualControl = runManualControl
+            // P26: process-wide phone seats (companion pool, count from
+            // ParallelCapability); the gate below takes this run's seat at
+            // its first gated write and the teardown paths release it.
+            val phoneSeats = sharedPhoneSeats(context)
+            // P14: task stages for the capsule chip (Mika chipStages); the
+            // planner model below is the light pick, else the main model.
+            var taskStages: TaskStages? = null
+            taskStages = TaskStages {
+                taskStages?.current?.let { stage ->
+                    // Core TaskChip owns the collapsed-chip copy (waiting /
+                    // held states outrank the stage); no chip applies (non-Ui
+                    // origin, idle/terminal state) keeps the stage text.
+                    val chip = loop?.state?.value?.let { TaskChip.chip(spec.provenance.origin, it, stage) }
+                    CapsuleStateHolder.publishChipLabel(chip ?: stage.compact)
+                }
+            }
+            // P238 trace producer: archives this run's spans to
+            // traces/<runId>/root.pb via core TraceStore, gated on the same
+            // recordRunHistory switch as the run-record write below (default
+            // on). Core TraceDisk accepts the shiina-<uuid> run id, and
+            // RunHandle.id == spec.id, so the archive is findable by the
+            // record id the records screen already uses. Any failure to
+            // start a trace leaves the run untraced, never broken.
+            val traceStore = if (devOptions.recordRunHistory) {
+                runCatching { TraceStore(OtlpExport.traceDirectory(context)) }.getOrNull()
+            } else null
+            val runTrace = traceStore?.let { store ->
+                runCatching { store.start(spec.id.value) }.getOrNull()
+            }
+            // P10/P16/P17: persisted speed flags, read once here so the
+            // replay gate below and terminal route recording share them.
+            val speedFlags = com.example.shiina.settings.FeatureFlags.speedFlags(context)
+                .copy(lightSteps = routedLight != null)
+            // Opening facts on this IO setup (Mika RunPrepStages parity):
+            // - installedApps: launchable apps (package, display name) for
+            //   AppCandidates — the same PackageManager read the phone
+            //   port's listApps does; failure reads as no candidates.
+            // - personaLabel: the SettingsPrefs persona name only (core
+            //   records "name · revision"; Shiina prefs carry no revision and
+            //   the persona text never enters the label). Guest turns carry
+            //   no owner persona.
+            // - one-shot chains (Mika LearnKit): the outcome judge and the
+            //   stop-summary writer share RetryingChatModel over this run's
+            //   own main/light chains, light first.
+            val installedAppsList = runCatching {
+                val pm = appCtx.packageManager
+                pm.getInstalledApplications(android.content.pm.PackageManager.GET_META_DATA)
+                    .filter { pm.getLaunchIntentForPackage(it.packageName) != null }
+                    .map { it.packageName to it.loadLabel(pm).toString() }
+                    .sortedBy { it.second.lowercase() }
+            }.getOrDefault(emptyList())
+            val personaName = SettingsPrefs.load(appCtx).personaName.trim()
+            val personaLabel = if (!guest && personaName.isNotBlank() && personaName != "Default") {
+                Redactor.text(personaName)
+            } else {
+                null
+            }
+            val oneShotMain = RetryingChatModel(listOf(effectiveModel) + fallbackModels)
+            val oneShotLight = lightModel?.let { RetryingChatModel(listOf(it) + lightFallbacks) }
             val agent = AgentLoop(
-                model,
+                effectiveModel,
                 tools,
                 basePrompt,
                 maxSteps = AgentLoop.UNLIMITED_STEPS,
-                knowledge = null,
+                knowledge = knowledgeStore,
                 screenMaps = null,
                 verifier = null,
                 confirmations = ConfirmationGate(),
@@ -418,13 +826,71 @@ class ChatLoopRunner(
                 // prompt (stdin→stdout per enabled plugin; failures keep
                 // the original). Null when no plugin declares a hook.
                 promptTransform = promptHook?.let { hook ->
-                    { prompt: String -> hook.transform(prompt) }
+                    val transform: suspend (String) -> String = { prompt -> hook.transform(prompt) }
+                    transform
                 },
                 // P104: per-app pace (global + stored overrides) gap between
                 // consecutive outward actions on the same site/app.
                 outwardPacing = AppPaceStore
                     .plan(context, SettingsPrefs.getOperatingPace(context))
                     .outwardPacing(),
+                // P26: take this run's phone seat before its first gated
+                // write; while waiting, publish the Held seat state (the
+                // holder id/title is not resolved here, so the copy stays
+                // generic and carries no jump ref). Released at teardown.
+                gate = { setWaiting ->
+                    val owner = spec.id.value
+                    if (!phoneSeats.holds(owner)) {
+                        phoneSeats.take(owner) {
+                            setWaiting(TaskState.Held(GateReason.waitingSeat(seatWaitCopy(null), null)))
+                        }
+                    }
+                    setWaiting(null)
+                },
+                // P10/P16: persisted speed flags (FeatureFlags, Mika defaults
+                // v2-v6 applied once). lightSteps additionally requires a real
+                // distinct light pick above — without one it would idle.
+                flags = speedFlags,
+                // P17/P38 replay matching: only when the replay speed flag is
+                // on and a route store exists; matcher model is the light
+                // pick else the running model (Mika RunAgentStage).
+                // P194: no owner recorded routes replay into a guest run.
+                routes = if (!guest && speedFlags.replay && routeStore != null) {
+                    RouteMatcher(lightModel ?: effectiveModel, routeStore, knowledgeStore, decisionBuilt) { detail ->
+                        if (devOptions.verboseLoopLog) DiagLog.record("route_decision", detail)
+                    }
+                } else null,
+                router = routedLight?.let { ModelRouter(effectiveModel, it, fallbacks = lightFallbacks) },
+                stagePlanner = lightModel ?: effectiveModel,
+                stages = taskStages,
+                trace = runTrace,
+                modelFallbacks = fallbackModels,
+                // Parallel to [model] + fallbacks: slot 0 is the RUNNING
+                // model's provider (null when it came from no saved
+                // provider), not the persisted primary's — the two differ
+                // under a per-chat override.
+                modelChainProviderIds = listOf(effectiveProviderName) + fallbackProviderIds,
+                // Opening-fact seams (see the setup block above): installed
+                // apps for candidate matching, the persona label, and the
+                // post-run judge/stop writer over the one-shot chains.
+                // stopLabel stays core's identity default: Mika's ToolLabels
+                // UI-string table has no Shiina app equivalent yet.
+                installedApps = { installedAppsList },
+                outcomeJudge = OutcomeJudge(oneShotLight ?: oneShotMain, oneShotMain),
+                stopSummaryWriter = StopSummary(
+                    oneShotLight ?: oneShotMain, oneShotMain,
+                    language = Locale.getDefault().toLanguageTag(),
+                ),
+                // Mika ConfirmationNotifier.appLabel: display name, else the
+                // package name itself (root commands are worded by core).
+                stopAppLabel = { pkg ->
+                    runCatching {
+                        val pm = appCtx.packageManager
+                        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                            .ifBlank { pkg }
+                    }.getOrDefault(pkg)
+                },
+                personaLabel = personaLabel,
             )
             loop = agent
             val runHandle = agent.start(scope, spec)
@@ -432,7 +898,23 @@ class ChatLoopRunner(
             withContext(Dispatchers.Main.immediate) { onRunId(runHandle.id.value) }
             subscription?.close()
             subscription = agent.events.subscribe(object : RunSink {
+                // P238+P62: frames arrive on the media channel just before
+                // their Media event. Publish to the in-memory source store
+                // the chat source rows read, and keep a bounded copy for
+                // the persisted playback file at terminal.
+                override fun media(mediaId: Int, png: ByteArray) {
+                    SourcePixelStore.put(mediaId, png)
+                    synchronized(runFrames) {
+                        runFrames[mediaId] = png.copyOf()
+                        while (runFrames.size > MAX_RUN_FRAMES) {
+                            runFrames.remove(runFrames.keys.first())
+                        }
+                    }
+                }
+
                 override fun event(e: RunEvent) {
+                    accumulatedEvents += e
+                    onEvent(e)
                     // P234 verbose loop log: mirror every event (type + tool)
                     // into DiagLog only when the dev switch is on.
                     if (devOptions.verboseLoopLog) {
@@ -475,11 +957,17 @@ class ChatLoopRunner(
                         is TaskState.WaitingTakeover -> CapsuleStateHolder.publishNeedsYou(state.message.take(200))
                         is TaskState.Running -> {
                             CapsuleStateHolder.clearNeedsYou()
-                            val label = state.narration ?: state.reason ?: state.note
-                            if (label.isNotBlank()) CapsuleStateHolder.publishChipLabel(label.take(80))
+                            // Collapsed chip text is core TaskChip's (stage
+                            // compact wins while running); the narration /
+                            // reason / note line stays only when no chip
+                            // applies (non-Ui origin, idle/terminal).
+                            val chip = TaskChip.chip(spec.provenance.origin, state, taskStages?.current)
+                            val label = chip ?: (state.narration ?: state.reason ?: state.note)
+                            if (!label.isNullOrBlank()) CapsuleStateHolder.publishChipLabel(label.take(80))
                         }
                         else -> CapsuleStateHolder.clearNeedsYou()
                     }
+                    runWakeLocks.onState(state)
                     onState(state)
                 }
             }
@@ -494,22 +982,102 @@ class ChatLoopRunner(
                 val terminal = runHandle.await()
                 collectJob.cancel()
                 closeSubscription()
-                learnAftermath(runtime, memory, utterances, spec, goal, terminal, model, tools.savedChanges, agent.usedMemoryIds)
+                // P194: nothing is learned from a guest turn (memory is null
+                // exactly for guest runs, so this also skips the publish).
+                memory?.let { mem ->
+                    learnAftermath(runtime, mem, utterances, spec, goal, terminal, effectiveModel, tools.savedChanges, agent.usedMemoryIds)
+                }
+                // P146+P144 terminal learning (Mika RunLearning subsets;
+                // skill drafting/app-knowledge drafting stay unported in
+                // learnAftermath's note). Runs on this IO dispatcher and
+                // can never change the run's outcome.
+                runCatching {
+                    // P194: guest turns learn nothing — no skill outcomes, no
+                    // task-memory summary, no recorded route (Mika switches
+                    // every learning switch off for guest runs).
+                    if (guest) return@runCatching
+                    val eventsSnap = accumulatedEvents.toList()
+                    // P146: record the outcome on the one personal skill
+                    // actually followed (read-only uses and ambiguous
+                    // multi-skill runs record nothing, per Mika #569).
+                    val outcome = RunOutcome.recorded(eventsSnap) ?: RunOutcome.Unknown
+                    val skillResult = SkillOutcomes.resultOf(terminal, outcome)
+                    val store = personalSkills
+                    val catalog = skills
+                    if (skillResult != null && store != null && catalog != null) {
+                        val used = eventsSnap.filterIsInstance<RunEvent.SkillUsed>()
+                        val followed = if (used.isEmpty()) {
+                            emptySet()
+                        } else {
+                            SkillFollow.followed(eventsSnap, used, recordedTools(), catalog::skillPlaces)
+                        }
+                        if (followed.size == 1) {
+                            val name = followed.single()
+                            store.update(name) { s ->
+                                if (s.status == SkillStatus.active || s.status == SkillStatus.trial) {
+                                    SkillOutcomes.record(s, skillResult, followed = true)
+                                } else null
+                            }
+                        }
+                    }
+                    // P144: cross-session task-memory summary of this run
+                    // (TaskMemoryRecorder returns null for trivial runs).
+                    val summary = TaskMemoryRecorder.record(
+                        goal,
+                        eventsSnap,
+                        System.currentTimeMillis(),
+                        runHandle.id.value,
+                    )
+                    if (summary != null) runtime.taskMemory().add(summary)
+                    // P17 route recording (Mika RunTeardown.saveRoute): a
+                    // succeeded run worth replaying (core RouteRecorder
+                    // decides — spoiled/interactive/protected runs return
+                    // null) is stored with its app versions for the next
+                    // run's matcher. Recording never changes the outcome.
+                    if (terminal is TaskState.Succeeded && speedFlags.replay && routeStore != null) {
+                        val route = RouteRecorder.record(
+                            goal, eventsSnap, System.currentTimeMillis(), recordedTools(),
+                        )
+                        if (route != null) {
+                            val versions = route.packages.mapNotNull { p ->
+                                runCatching {
+                                    context.packageManager.getPackageInfo(p, 0).versionName
+                                }.getOrNull()?.let { p to it }
+                            }.toMap()
+                            routeStore.putReplacing(route.copy(appVersions = versions))
+                        }
+                    }
+                }
                 if (devOptions.recordRunHistory) {
+                    val statusLabel = when (terminal) {
+                        is TaskState.Succeeded -> RunRecordStatus.SUCCEEDED
+                        is TaskState.Failed -> "failed_" + terminal.kind.name.lowercase(Locale.US)
+                        TaskState.Cancelled -> RunRecordStatus.CANCELLED
+                        else -> RunRecordStatus.FAILED
+                    }
                     runCatching {
+                        // P238: persisted per-run files (events.jsonl, run.json,
+                        // frames, metrics row) first, so a records.json row never
+                        // points at a run whose playback files are missing just
+                        // because the process died between the two writes.
+                        RunEventsStore.persist(
+                            context = context.applicationContext,
+                            runId = runHandle.id.value,
+                            events = accumulatedEvents.toList(),
+                            frames = synchronized(runFrames) { runFrames.toMap() },
+                            goal = goal,
+                            model = effectiveModel.name,
+                            startedAtMs = runStartedAtMs,
+                            outcome = statusLabel,
+                        )
                         RunRecordStore.recordRun(
                             context = context.applicationContext,
                             id = runHandle.id.value,
                             conversationId = effectiveConversationId,
                             startedAtMs = runStartedAtMs,
-                            status = when (terminal) {
-                                is TaskState.Succeeded -> RunRecordStatus.SUCCEEDED
-                                is TaskState.Failed -> "failed_" + terminal.kind.name.lowercase(Locale.US)
-                                TaskState.Cancelled -> RunRecordStatus.CANCELLED
-                                else -> RunRecordStatus.FAILED
-                            },
+                            status = statusLabel,
                             toolNames = toolNames.toList(),
-                            modelId = model.name.takeIf { it.isNotBlank() },
+                            modelId = effectiveModel.name.takeIf { it.isNotBlank() },
                         )
                     }
                 }
@@ -521,11 +1089,39 @@ class ChatLoopRunner(
                 }
                 // P122: run is over — close the MCP endpoints opened for it.
                 runCatching { mcpConnections?.close() }
+                phoneSeats.release(spec.id.value)
                 withContext(Dispatchers.Main.immediate) { onFinished(terminal) }
             } catch (e: CancellationException) {
                 collectJob.cancel()
                 closeSubscription()
                 runCatching { mcpConnections?.close() }
+                phoneSeats.release(spec.id.value)
+                // P238: a cancelled job still leaves its persisted files +
+                // record behind (Mika closes its RunHandle on every path);
+                // best-effort only — the cancellation itself always propagates.
+                if (devOptions.recordRunHistory) {
+                    runCatching {
+                        RunEventsStore.persist(
+                            context = context.applicationContext,
+                            runId = runHandle.id.value,
+                            events = accumulatedEvents.toList(),
+                            frames = synchronized(runFrames) { runFrames.toMap() },
+                            goal = goal,
+                            model = effectiveModel.name,
+                            startedAtMs = runStartedAtMs,
+                            outcome = RunRecordStatus.CANCELLED,
+                        )
+                        RunRecordStore.recordRun(
+                            context = context.applicationContext,
+                            id = runHandle.id.value,
+                            conversationId = effectiveConversationId,
+                            startedAtMs = runStartedAtMs,
+                            status = RunRecordStatus.CANCELLED,
+                            toolNames = toolNames.toList(),
+                            modelId = effectiveModel.name.takeIf { it.isNotBlank() },
+                        )
+                    }
+                }
                 CapsuleStateHolder.clearNeedsYou()
                 CapsuleStateHolder.publishVisualState(CapsuleVisualState.Idle)
                 throw e
@@ -533,16 +1129,28 @@ class ChatLoopRunner(
                 collectJob.cancel()
                 closeSubscription()
                 runCatching { mcpConnections?.close() }
+                phoneSeats.release(spec.id.value)
                 if (devOptions.recordRunHistory) {
                     runCatching {
+                        val statusLabel = "failed_" + FailKind.Model.name.lowercase(Locale.US)
+                        RunEventsStore.persist(
+                            context = context.applicationContext,
+                            runId = runHandle.id.value,
+                            events = accumulatedEvents.toList(),
+                            frames = synchronized(runFrames) { runFrames.toMap() },
+                            goal = goal,
+                            model = effectiveModel.name,
+                            startedAtMs = runStartedAtMs,
+                            outcome = statusLabel,
+                        )
                         RunRecordStore.recordRun(
                             context = context.applicationContext,
                             id = runHandle.id.value,
                             conversationId = effectiveConversationId,
                             startedAtMs = runStartedAtMs,
-                            status = "failed_" + FailKind.Model.name.lowercase(Locale.US),
+                            status = statusLabel,
                             toolNames = toolNames.toList(),
-                            modelId = model.name.takeIf { it.isNotBlank() },
+                            modelId = effectiveModel.name.takeIf { it.isNotBlank() },
                         )
                     }
                 }
@@ -550,6 +1158,13 @@ class ChatLoopRunner(
                 withContext(Dispatchers.Main.immediate) {
                     onFinished(TaskState.Failed(e.message ?: "Model request failed.", FailKind.Model))
                 }
+            } finally {
+                runCatching { runWakeLocks.close() }
+                runCatching { runMuter.restoreAll() }
+                runCatching { runManualControl.close() }
+                // P238: close the trace archive on every terminal path
+                // (success, failure, cancellation). No-op when untraced.
+                runCatching { traceStore?.finish(runTrace) }
             }
         }
     }
@@ -628,6 +1243,51 @@ class ChatLoopRunner(
     companion object {
         /** Matches the Needs-you card copy ("no answer within 5 min"). */
         const val INPUT_TIMEOUT_MS = 5 * 60_000L
+
+        /** P238: frames kept per run for the persisted playback file (oldest evicted). */
+        const val MAX_RUN_FRAMES = 64
+
+        @Volatile
+        private var sharedSeats: PhoneSeats? = null
+
+        @Volatile
+        private var sharedChildStore: FileChildRunStore? = null
+
+        /**
+         * P28: the one process-wide child-run ledger (MikaApp.childRuns):
+         * `filesDir/children-v3.json`. A per-run instance would re-read the
+         * file each run and whole-file rewrites from concurrent parents
+         * would drop each other's records.
+         */
+        private fun sharedChildRunStore(context: Context): FileChildRunStore {
+            sharedChildStore?.let { return it }
+            return synchronized(this) {
+                sharedChildStore ?: FileChildRunStore(
+                    java.io.File(context.applicationContext.filesDir, "children-v3.json"),
+                ).also { sharedChildStore = it }
+            }
+        }
+
+        /**
+         * P26: the one process-wide phone-seat pool every runner shares
+         * (Mika keeps this in its task registry). The seat count is read
+         * once from [ParallelCapability] for this device (SDK + low-RAM),
+         * with Mika's internal default max, which is not a user setting.
+         */
+        private fun sharedPhoneSeats(context: Context): PhoneSeats {
+            sharedSeats?.let { return it }
+            return synchronized(this) {
+                sharedSeats ?: run {
+                    val app = context.applicationContext
+                    val lowRam = (app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
+                        ?.isLowRamDevice == true
+                    val max = ParallelCapability.detect(
+                        Build.VERSION.SDK_INT, lowRam, ParallelCapability.DEFAULT_MAX,
+                    ).max
+                    PhoneSeats { max }.also { sharedSeats = it }
+                }
+            }
+        }
 
         /**
          * Web-upload gate (Mika `uploadCheck`): the path must normalize
@@ -735,8 +1395,15 @@ internal fun buildMediaPorts(
         }
     }
 
-    // --- audio (TTS): the main provider's first model, Gemini vs OpenAI-compatible ---
-    val audioPort = providers.firstOrNull()?.let { provider ->
+    // --- audio (TTS, P45): the picked speech model when one is saved
+    // (SettingsPrefs.ttsModel via MediaSettingsPorts.ttsPort), else the
+    // main provider's first model, Gemini vs OpenAI-compatible ---
+    val pickedTts = SettingsPrefs.getTtsModel(app)?.takeIf { it.isNotBlank() }?.let {
+        runCatching { MediaSettingsPorts.ttsPort(app) }.getOrNull()
+    }
+    val audioPort = pickedTts?.let { tts ->
+        AndroidAudioPort(app, conversationId, tts, TtsCapabilities(), onGenerated = onAudio, tree = tree)
+    } ?: providers.firstOrNull()?.let { provider ->
         val modelId = ProviderStore.loadMainModel(app)
             ?.takeIf { it in provider.models }
             ?: provider.models.firstOrNull()

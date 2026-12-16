@@ -31,6 +31,16 @@ import java.io.File
  * interaction, keep-alive foreground service), SAF pickers, and any
  * model/provider round-trip. Those need device state/grants the harness
  * must not fake.
+ *
+ * Wave 11J coverage audit (P240): the scripted end-to-end runner Mika
+ * drives from core/eval (EvalTask/EvalReport/EvalTasks.parse+validate+
+ * substitute) exists in `:core` but has ZERO app-side runner — no
+ * EvalRunner/EvalHooks wiring in `:app` executes an EvalTask against the
+ * live loop, and there are no JVM tests under core/eval/ either (only
+ * TaskRelockEvalHooksTest touches EvalHooks-adjacent behaviour). So
+ * "scripted end-to-end runs" remain BLOCKED on: an app-side eval runner
+ * binding EvalTask -> ChatLoopRunner + core/eval JVM tests. This
+ * instrumented file covers only the file-backed stores it can prove.
  */
 @RunWith(AndroidJUnit4::class)
 class EvalHarnessTest {
@@ -109,6 +119,11 @@ class EvalHarnessTest {
             // file only if this harness created the whole runs/ tree...
             // it may pre-exist from the app, so just assert visibility and
             // leave the row (documented harness residue, 1 tiny record).
+            // Wave 11J: also assert the OTLP blocker stays honest — no trace
+            // archive exists for this id, and none is invented.
+            assertFalse(
+                com.example.shiina.runrecords.OtlpExport.traceArchiveExists(context, id),
+            )
         }
     }
 

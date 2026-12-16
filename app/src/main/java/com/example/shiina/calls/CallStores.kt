@@ -286,7 +286,7 @@ object CallSummariesStore {
                             durationSeconds = o.optLong("durationSeconds"),
                             outcome = o.optString("outcome"),
                             summary = CallSealer.open(o.optString("summarySealed")),
-                            transcript = o.optString("transcript"),
+                            transcript = if (o.has("transcriptSealed")) CallSealer.open(o.optString("transcriptSealed")) else o.optString("transcript"),
                             audioPath = o.optString("audioPath"),
                         )
                     )
@@ -330,7 +330,7 @@ object CallSummariesStore {
                     .put("durationSeconds", r.durationSeconds)
                     .put("outcome", r.outcome)
                     .put("summarySealed", CallSealer.seal(r.summary))
-                    .put("transcript", r.transcript)
+                    .put("transcriptSealed", CallSealer.seal(r.transcript))
                     .put("audioPath", r.audioPath)
             )
         }

@@ -1,6 +1,9 @@
 package com.example.shiina.companion
 
 import android.content.Context
+import com.example.shiina.core.secure.SecretEnvelope
+import com.example.shiina.settings.KeyCipher
+import com.example.shiina.settings.KeystoreKeyCipher
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -23,17 +26,20 @@ import java.security.SecureRandom
  * - Documented install/update/remove commands as data ([CompanionInstall])
  *   built from the app version tag, for the companion page to copy.
  *
- * BLOCKED (named exactly, host-owned): core `RemoteHost` needs an app-side
- * `RemoteTasks` implementation (grep: none in `:app` today — only
- * `RemoteTaskService` wrappers in `:core`). Until the host wires one, no
- * start/stop server button exists here; the probe + commands are the
- * honest surface. Shiina's `:core` already serves `/api/v1` discovery
- * (capabilities incl. tasks/task_steer/task_recovery) once hosted.
+ * The app-side bridge now exists (`companion/ChatRemoteTasks`, over the
+ * live ChatState) with its start/stop holder (`remoteapp/RemoteHostHolder`,
+ * token/port from these prefs). What remains host-owned: mounting the
+ * holder in ShiinaApp (it is the only place holding a ChatState; the
+ * companion/relay pages receive none, so no start/stop button lives here
+ * yet — the probe + commands stay the honest surface on this page), and
+ * the Python `companions/mika` CLI/Skill artifact on the computer side.
+ * Shiina's `:core` serves `/api/v1` discovery (capabilities incl.
+ * tasks/task_steer/task_recovery) once the host is started.
  */
 data class CompanionConfig(
     val lanEnabled: Boolean = false,
     val port: Int = DEFAULT_PORT,
-    /** Access token, in memory only after load; persisted plaintext in companion.json (host must seal — see file KDoc blocker). */
+    /** Access token, in memory only after load; persisted sealed (`tokenSealed`, P236) — legacy plaintext migrates on first load. */
     val token: String? = null,
     val lastProbeAtMs: Long? = null,
     val lastProbeResult: String? = null,
@@ -49,40 +55,71 @@ object CompanionPrefs {
     fun file(context: Context): File =
         File(File(context.applicationContext.filesDir, "mcp"), FILE)
 
+    private fun cipher(): KeyCipher = KeystoreKeyCipher()
+
     fun load(context: Context): CompanionConfig {
         val f = file(context)
         if (!f.isFile) return CompanionConfig()
         val raw = runCatching { f.readText() }.getOrNull() ?: return CompanionConfig()
-        return runCatching {
+        val parsed = runCatching {
             val o = JSONObject(raw)
+            // Sealed field wins even when it will not open (ProviderStore rule):
+            // never fall back to a stale plaintext field in the same document.
+            val sealed = o.optString("tokenSealed").takeIf { it.isNotBlank() }
+            val legacy = o.optString("token").takeIf { it.isNotBlank() }
+            val token = when {
+                o.has("tokenSealed") -> sealed?.let {
+                    runCatching { SecretEnvelope.openText(cipher(), it) }.getOrNull()
+                }
+                legacy != null -> legacy
+                else -> null
+            }
             CompanionConfig(
                 lanEnabled = o.optBoolean("lanEnabled", false),
                 port = o.optInt("port", CompanionConfig.DEFAULT_PORT)
                     .takeIf { it in 1024..65535 } ?: CompanionConfig.DEFAULT_PORT,
-                token = o.optString("token").takeIf { it.isNotBlank() },
+                token = token,
                 lastProbeAtMs = if (o.has("lastProbeAtMs")) o.optLong("lastProbeAtMs") else null,
                 lastProbeResult = o.optString("lastProbeResult").takeIf { it.isNotBlank() },
-            )
-        }.getOrDefault(CompanionConfig())
+            ) to (legacy != null && !o.has("tokenSealed"))
+        }.getOrNull() ?: return CompanionConfig()
+        // One-time migration: a legacy plaintext token is rewritten sealed
+        // by the next save; do it now so plaintext does not linger (P236).
+        if (parsed.second) runCatching { save(context, parsed.first) }
+        return parsed.first
     }
 
-    /** Fail-closed: a write that cannot persist returns false and writes nothing new. */
-    fun save(context: Context, config: CompanionConfig): Boolean = runCatching {
-        val f = file(context)
-        f.parentFile?.mkdirs()
-        val o = JSONObject()
-            .put("lanEnabled", config.lanEnabled)
-            .put("port", config.port)
-        config.token?.takeIf { it.isNotBlank() }?.let { o.put("token", it) }
-        config.lastProbeAtMs?.let { o.put("lastProbeAtMs", it) }
-        config.lastProbeResult?.let { o.put("lastProbeResult", it) }
-        f.writeText(o.toString())
-        true
-    }.getOrDefault(false)
+    /**
+     * Fail-closed: a write that cannot persist — including a token that
+     * cannot be sealed — returns false and writes nothing new (P236).
+     */
+    fun save(context: Context, config: CompanionConfig): Boolean {
+        val sealed = config.token?.takeIf { it.isNotBlank() }?.let { plain ->
+            runCatching { SecretEnvelope.sealText(cipher(), plain) }.getOrNull() ?: return false
+        }
+        return runCatching {
+            val f = file(context)
+            f.parentFile?.mkdirs()
+            val o = JSONObject()
+                .put("lanEnabled", config.lanEnabled)
+                .put("port", config.port)
+            sealed?.let { o.put("tokenSealed", it) }
+            config.lastProbeAtMs?.let { o.put("lastProbeAtMs", it) }
+            config.lastProbeResult?.let { o.put("lastProbeResult", it) }
+            f.writeText(o.toString())
+            true
+        }.getOrDefault(false)
+    }
 
     fun recordProbe(context: Context, atMs: Long, result: String): Boolean {
         val cur = load(context)
         return save(context, cur.copy(lastProbeAtMs = atMs, lastProbeResult = result))
+    }
+
+    /** Persists the LAN-bind preference (RemoteHostHolder reads it at server start). */
+    fun setLanEnabled(context: Context, enabled: Boolean): Boolean {
+        val cur = load(context)
+        return save(context, cur.copy(lanEnabled = enabled))
     }
 
     /** Generates + persists a token when none exists; returns the stored token. */

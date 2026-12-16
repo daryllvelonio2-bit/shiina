@@ -50,7 +50,7 @@ class PermissionExplainerTest {
     @Test
     fun specsCoverTheWholeP237ListInDisplayOrder() {
         val permissions = PermissionExplainerData.SPECS.map { it.permission }
-        assertEquals(33, permissions.size)
+        assertEquals(50, permissions.size)
         assertEquals("android.permission.READ_SMS", permissions.first())
         assertEquals("android.permission.RECEIVE_BOOT_COMPLETED", permissions.last())
         // No duplicates, every spec has a title and group.
@@ -165,6 +165,52 @@ class PermissionExplainerTest {
         assertEquals(
             listOf("GRANTED", "DENIED", "NOT_DECLARED", "NOT_APPLICABLE"),
             GrantState.entries.map { it.name },
+        )
+    }
+
+    @Test
+    fun manifestParityDeclaredSetIsPinnedToTheManifestAudit() {
+        // Wave 11J: the live GET_PERMISSIONS dump is truth; this pins the
+        // SPECS rows the manifest actually declares today. If the manifest
+        // gains e.g. CAMERA/health.*, update both sides together (and the
+        // class doc list) — NOT_DECLARED rows must shrink accordingly.
+        val declaredToday = setOf(
+            "android.permission.READ_SMS", "android.permission.SEND_SMS",
+            "android.permission.READ_CALL_LOG", "android.permission.WRITE_CALL_LOG",
+            "android.permission.READ_CONTACTS", "android.permission.WRITE_CONTACTS",
+            "android.permission.READ_CALENDAR", "android.permission.WRITE_CALENDAR",
+            "android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO",
+            "android.permission.READ_MEDIA_AUDIO", "android.permission.RECORD_AUDIO",
+            "android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION",
+            "android.permission.SCHEDULE_EXACT_ALARM", "android.permission.POST_NOTIFICATIONS",
+            "android.permission.REQUEST_INSTALL_PACKAGES", "android.permission.RECEIVE_BOOT_COMPLETED",
+            "android.permission.ACCESS_NETWORK_STATE", "android.permission.ACCESS_WIFI_STATE",
+            "android.permission.ANSWER_PHONE_CALLS", "android.permission.BLUETOOTH_CONNECT",
+            "android.permission.CHANGE_WIFI_STATE", "android.permission.FOREGROUND_SERVICE",
+            "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+            "android.permission.FOREGROUND_SERVICE_SPECIAL_USE", "android.permission.INTERNET",
+            "android.permission.PACKAGE_USAGE_STATS", "android.permission.READ_EXTERNAL_STORAGE",
+            "android.permission.READ_PHONE_NUMBERS", "android.permission.READ_PHONE_STATE",
+            "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+            "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.WAKE_LOCK",
+            "android.permission.WRITE_SECURE_SETTINGS",
+        )
+        val specIds = PermissionExplainerData.SPECS.map { it.permission }.toSet()
+        assertTrue(specIds.containsAll(declaredToday))
+        assertEquals(
+            setOf(
+                "android.permission.RECEIVE_SMS", "android.permission.CAMERA",
+                "android.permission.ACCESS_BACKGROUND_LOCATION",
+                "android.permission.health.READ_STEPS", "android.permission.health.READ_HEART_RATE",
+                "android.permission.health.READ_SLEEP", "android.permission.health.READ_DISTANCE",
+                "android.permission.health.READ_ACTIVE_CALORIES_BURNED",
+                "android.permission.health.READ_TOTAL_CALORIES_BURNED",
+                "android.permission.health.READ_WEIGHT", "android.permission.health.READ_EXERCISE",
+                "android.permission.health.WRITE_STEPS", "android.permission.health.WRITE_DISTANCE",
+                "android.permission.health.WRITE_ACTIVE_CALORIES_BURNED",
+                "android.permission.health.WRITE_WEIGHT",
+            ),
+            specIds - declaredToday,
         )
     }
 }

@@ -39,6 +39,8 @@ open class ScreenAccessibility : AccessibilityService() {
             }
         }
         _instance.value = this
+        // P101: user-opened apps' splash ads (pref + blocked list honoured in the gate).
+        splash = MainSplashSkip(this) { pkg -> splashAllowed(pkg) }
         // 配对时读码、引导页打勾都看它;连上和断开各记一句,排查「明明开着却当没开」
         Log.i(TAG, "accessibility service connected")
     }
@@ -56,8 +58,19 @@ open class ScreenAccessibility : AccessibilityService() {
 
     private fun clearInstance() {
         _instance.compareAndSet(this, null)
+        splash?.close()
+        splash = null
         overlayHost?.closeAll()
         overlayHost = null
+    }
+
+    private var splash: MainSplashSkip? = null
+
+    /** P101 gate: splash skipping only when the user pref is on and the app is not blocked. */
+    private fun splashAllowed(pkg: String): Boolean {
+        if (!com.example.shiina.settings.SettingsPrefs.getSkipSplashAds(this)) return false
+        val blocked = com.example.shiina.settings.PhoneOpsPrefs.getBlockedPackages(this)
+        return pkg !in blocked
     }
 
     private var overlayHost: OverlayHost? = null
@@ -86,6 +99,9 @@ open class ScreenAccessibility : AccessibilityService() {
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) windowChanges.tryEmit(Unit)
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED || event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             windowGeneration.incrementAndGet()
+        }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && displayOf(event) == Display.DEFAULT_DISPLAY) {
+            splash?.onWindowState()
         }
         if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED && notifications.subscriptionCount.value > 0) {
             val notification = event.parcelableData as? Notification

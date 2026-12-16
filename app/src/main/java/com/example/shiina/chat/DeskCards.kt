@@ -71,9 +71,9 @@ private val DeskNeedTitle = ShiinaType.Value.copy(fontWeight = FontWeight.SemiBo
  * cards collapse to [DeskTaskDoneRow].
  */
 @Composable
-fun DeskTaskCardView(card: TaskCard, onStop: () -> Unit, onSeeProcess: () -> Unit, onNeed: (String) -> Unit) {
+fun DeskTaskCardView(card: TaskCard, onStop: () -> Unit, onSeeProcess: () -> Unit, onNeed: (String) -> Unit, onSeeHowItWent: () -> Unit = {}) {
     if (card.phase == TaskPhase.Done || card.phase == TaskPhase.Failed || card.phase == TaskPhase.Cancelled) {
-        DeskTaskDoneRow(card, onSeeProcess)
+        DeskTaskDoneRow(card, onSeeProcess, onSeeHowItWent)
         return
     }
     val c = LocalShiinaColors.current
@@ -183,14 +183,16 @@ fun DeskTaskCardView(card: TaskCard, onStop: () -> Unit, onSeeProcess: () -> Uni
     }
 }
 
-/** Finished task collapsed to one grey row: circle check/x, "title · outcome", "See process ›". */
+/** Finished task collapsed to one grey row: circle check/x, "title · outcome", "How it went ›" / "See process ›". */
 @Composable
-private fun DeskTaskDoneRow(card: TaskCard, onSeeProcess: () -> Unit) {
+private fun DeskTaskDoneRow(card: TaskCard, onSeeProcess: () -> Unit, onSeeHowItWent: () -> Unit = {}) {
     val c = LocalShiinaColors.current
     val ok = card.phase == TaskPhase.Done
     Row(
         Modifier.fillMaxWidth().padding(start = 2.dp, bottom = 4.dp)
-            .clip(DeskChipShape).clickable(role = Role.Button, onClick = onSeeProcess).padding(vertical = 4.dp),
+            .clip(DeskChipShape)
+            .then(if (card.liveRun) Modifier.clickable(role = Role.Button, onClick = onSeeProcess) else Modifier)
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -201,7 +203,14 @@ private fun DeskTaskDoneRow(card: TaskCard, onSeeProcess: () -> Unit) {
             "${card.title} · ${deskOutcomeLabel(card.phase)}", Modifier.weight(1f),
             style = DeskTrayText, color = c.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
-        Text("See process ›", style = DeskTrayText, color = c.ink2, maxLines = 1)
+        // Restored cards (liveRun=false) have no run behind them in this process:
+        // offering process/how-it-went would open an empty timeline, so omit both.
+        if (card.liveRun) {
+            Text("How it went ›", style = DeskTrayText, color = c.ink2, maxLines = 1,
+                modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onSeeHowItWent() }.padding(vertical = 4.dp))
+            Text("See process ›", style = DeskTrayText, color = c.ink2, maxLines = 1,
+                modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onSeeProcess() }.padding(vertical = 4.dp))
+        }
     }
 }
 
@@ -376,7 +385,7 @@ fun KeptPageRow(card: TaskCard, modifier: Modifier = Modifier) {
 
 /** P60 Draggable DeskPill for a running task (compact; full AgentPip chrome lives in RunDetailPage). */
 @Composable
-fun DeskPill(card: TaskCard, onStop: () -> Unit = {}, onSeeProcess: () -> Unit = {}, modifier: Modifier = Modifier) {
+fun DeskPill(card: TaskCard, onStop: () -> Unit = {}, onSeeProcess: () -> Unit = {}, modifier: Modifier = Modifier, onTakeOver: () -> Unit = {}) {
     val c = LocalShiinaColors.current
     Surface(
         color = c.glass, shape = RoundedCornerShape(17.dp), shadowElevation = 6.dp,
@@ -398,6 +407,10 @@ fun DeskPill(card: TaskCard, onStop: () -> Unit = {}, onSeeProcess: () -> Unit =
             Spacer(Modifier.width(8.dp))
             Text(ChatLogic.formatClock(card.elapsedSeconds), style = DeskClockText, color = c.ink3)
             Spacer(Modifier.width(4.dp))
+            Text(
+                "Take over", style = DeskTrayText, color = c.ink2,
+                modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onTakeOver() }.padding(4.dp),
+            )
             Text(
                 "Stop", style = DeskTrayText, fontWeight = FontWeight.Medium, color = c.ink2,
                 modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onStop() }.padding(4.dp),
@@ -439,7 +452,9 @@ fun DeskTaskExtras(card: TaskCard, onZoomScreenshot: () -> Unit = {}) {
     Column(Modifier.fillMaxWidth().padding(start = 2.dp, bottom = 8.dp)) {
         KeptPageRow(card)
         if (card.sources.isNotEmpty()) {
-            SourceScreen(card.sources, onZoom = onZoomScreenshot)
+            // P62: SourceScreen zooms by mediaId from SourcePixelStore first;
+            // onZoomScreenshot (live capture) is only its fallback.
+            SourceScreen(card.sources, onZoomSource = { onZoomScreenshot() }, excerpts = card.sourceExcerpts)
         }
         if (card.screenshotIds.isNotEmpty()) {
             Text(

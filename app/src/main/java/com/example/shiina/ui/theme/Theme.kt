@@ -205,10 +205,8 @@ fun ShiinaTheme(
     }
 }
 
-val ShiinaColorsExtra.userBubble: Color
+val ShiinaColors.userBubble: Color
     @Composable get() = if (accent == Color(0xFF0A7CFF) || accent == Color(0xFF3D97FF)) {
         // composited accent over page, approximated from Mika values
         if (!darkEffective) Color(0xFFE9F3FF) else Color(0xFF192F49)
     } else accentSoft.copy(alpha = if (!darkEffective) 0.12f else 0.24f)
-
-private typealias ShiinaColorsExtra = ShiinaColors

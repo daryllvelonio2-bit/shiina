@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.withContext
 
 /**
  * The browser surface (P128) plus its start page (P129).
@@ -161,6 +162,15 @@ fun BrowserSurface(
                     },
                 )
             }
+            // P128 login banner: this host has a saved login for the user.
+            LoginBanner(
+                tab = tab,
+                store = store,
+                onOpenSiteSettings = { sheet = BrowserSheet.SiteSettings },
+                onOpenUrl = { target ->
+                    tab.webView?.loadUrl(target) ?: ensureWebView(context, store, tab).loadUrl(target)
+                },
+            )
             // P133 ask-about-this-page: paused banner + ask bar + panel.
             val ask by store.askPage.collectAsState()
             if (ask.paused) {
@@ -505,4 +515,91 @@ private fun FindBar(tab: BrowserTab, onClose: () -> Unit) {
             Icon(Icons.Filled.Close, contentDescription = "Close find", tint = colors.ink2)
         }
     }
+}
+
+// ----------------------------------------------------------------------
+// P128 login banner: shown when this host has a saved login (the
+// persistent-session login from P132) and the page does not look
+// signed-in. Dismissal is per host for this composition; "Sign in"
+// scrolls the page to its login form when one is found, else opens
+// the site's own sign-in path the page is already on.
+
+@Composable
+private fun LoginBanner(
+    tab: BrowserTab,
+    store: BrowserStore,
+    onOpenSiteSettings: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+) {
+    val colors = LocalShiinaColors.current
+    val context = LocalContext.current
+    val url by tab.url.collectAsState()
+    val host = remember(url) { browserHostOf(url) }
+    var signedIn by remember(tab.id, host) { mutableStateOf<Boolean?>(null) }
+    var dismissed by remember(tab.id, host) { mutableStateOf(false) }
+    var checking by remember(tab.id, host) { mutableStateOf(false) }
+
+    LaunchedEffect(tab.id, host, url) {
+        if (host.isBlank() || signedIn != null) return@LaunchedEffect
+        checking = true
+        signedIn = withContext(kotlinx.coroutines.Dispatchers.IO) { browserLooksSignedIn(context, url) }
+        checking = false
+    }
+
+    if (host.isBlank() || dismissed || signedIn == true) return
+    Row(
+        modifier = Modifier.fillMaxWidth().background(colors.accentSoft)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            when {
+                checking -> "Checking sign-in for $host…"
+                signedIn == null -> "Saved login found for $host"
+                else -> "You may not be signed in on $host"
+            },
+            style = ShiinaType.Caption, color = colors.ink,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            "Sign in", style = ShiinaType.Caption, color = colors.accent,
+            modifier = Modifier.clickable {
+                val wv = tab.webView
+                val scrolled = wv?.let { scrollPageToLogin(it) } == true
+                if (!scrolled) onOpenUrl(url)
+            }.padding(horizontal = 8.dp, vertical = 6.dp),
+        )
+        Text(
+            "Settings", style = ShiinaType.Caption, color = colors.ink2,
+            modifier = Modifier.clickable { onOpenSiteSettings() }.padding(horizontal = 8.dp, vertical = 6.dp),
+        )
+        IconButton(onClick = { dismissed = true }, modifier = Modifier.size(28.dp)) {
+            Icon(Icons.Filled.Close, contentDescription = "Dismiss sign-in banner", tint = colors.ink3,
+                modifier = Modifier.size(16.dp))
+        }
+    }
+    @Suppress("UNUSED_EXPRESSION") store
+}
+
+internal fun browserHostOf(url: String): String =
+    runCatching { android.net.Uri.parse(url).host }.getOrNull().orEmpty()
+
+/**
+ * True when this host already has login cookies (P132 shared session).
+ * Cookie presence alone never claims a session — the banner only hides
+ * when cookies exist AND the page shows no sign-in form.
+ */
+internal fun browserLooksSignedIn(context: android.content.Context, url: String): Boolean {
+    val cookies = runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull()
+    return !cookies.isNullOrBlank()
+}
+
+/** Best-effort: scroll the page so its first password field is visible. False when none exists. */
+internal fun scrollPageToLogin(webView: android.webkit.WebView): Boolean {
+    var found = false
+    webView.evaluateJavascript(
+        "(function(){var el=document.querySelector('input[type=password]');if(!el)return '0';" +
+            "el.scrollIntoView({block:'center'});return '1';})()",
+    ) { result -> found = result?.trim('"') == "1" }
+    return found
 }

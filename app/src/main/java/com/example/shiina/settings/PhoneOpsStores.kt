@@ -44,7 +44,10 @@ object ScreenOffChecker {
         val keyguard = app.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
         return ScreenOffReadiness(
             interactive = runCatching { power?.isInteractive ?: false }.getOrDefault(false),
-            keyguardShowing = runCatching { keyguard?.isKeyguardShowing ?: false }.getOrDefault(false),
+            keyguardShowing = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) keyguard?.isKeyguardLocked ?: false
+                else keyguard?.inKeyguardRestrictedInputMode() ?: false
+            }.getOrDefault(false),
             deviceLocked = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) keyguard?.isDeviceLocked ?: false else false
             }.getOrDefault(false),
@@ -78,11 +81,11 @@ object ScreenOffChecker {
     /** Pure: short status line for the screen-off group header. */
     fun summaryLine(state: ScreenOffReadiness): String = when {
         state.ready && state.interactive -> "Screen on; off-screen work is ready."
-        state.ready -> "Screen off work is ready."
         !state.secure -> "No lock screen is set, so screen-off work needs no credential."
+        state.ready -> "Screen off work is ready."
+        !state.unlockConfigured -> "Set an unlock credential so locked work can continue."
         !state.wakeForTask -> "Wake-for-task is off: Shiina will not wake the screen."
-        state.unlockConfigured -> "A lock credential is stored and wake is on."
-        else -> "Set an unlock credential so locked work can continue."
+        else -> "A lock credential is stored and wake is on."
     }
 }
 

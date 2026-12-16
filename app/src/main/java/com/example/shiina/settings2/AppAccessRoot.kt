@@ -15,17 +15,17 @@ import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ValueTone
 
 /**
- * P227 AppAccess destination — NEW settings2 root.
+ * P227 AppAccess destination — settings2 root (UNWIRED: the live AppAccess
+ * destination is `ShiinaApp` `Route.AppAccess` -> `settings/AppAccessScreen`,
+ * host-owned `ShiinaApp.kt`; this root has no caller yet).
  *
- * A minimal read-only `AppAccessPage` already exists
- * (`settings/FeaturePages.kt:880`, routed from `Feature.APP_ACCESS` at
- * `FeaturePages.kt:163`), but its rows are non-clickable state text. This root
- * is the parity version the P227 spec asks for: every row comes from the public
+ * Parity version of that screen: every row comes from the public
  * [DeviceAccess.rows] API (label, granted, supported, settingsIntent) and
  * tapping a supported row opens that real system settings page — the same
- * `row.settingsIntent` mechanism `PermissionsPage` uses
- * (`settings/SettingsScreens.kt:878-886`). The installed-app count is the real
- * [DeviceExtras.installedAppCount] label. No row invents a state.
+ * `row.settingsIntent` mechanism `PermissionsPage` uses. The installed-app
+ * count is the real [DeviceExtras.installedAppCount] label. No row invents
+ * a state. BLOCKED host piece: a `ShiinaApp` route/branch mounting this
+ * root (host-owned), if the host wants this version instead of AppAccessScreen.
  */
 @Composable
 fun AppAccessRoot(onBack: () -> Unit) {

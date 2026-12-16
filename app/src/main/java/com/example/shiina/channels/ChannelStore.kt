@@ -16,6 +16,8 @@ import java.io.File
  * sealed with the existing [KeystoreKeyCipher] under [DEFAULT_KEY_ALIAS] via
  * [SecretEnvelope] and stored only as `tokenSealed` — the exact
  * `apiKeySealed` pattern from `voice/VoicePrefs` and `settings/ProviderStore`.
+ * Slack's Socket Mode app token (xapp-…) has its own sealed slot,
+ * `appTokenSealed`, exposed in memory as [ChannelConfig.appToken].
  * A token that cannot be encrypted skips the write (field stays empty)
  * rather than falling back to cleartext.
  *
@@ -71,7 +73,10 @@ object ChannelStore {
             val saved = stored[def.id]
             if (saved == null) def else def.copy(
                 token = saved.token,
-                hasToken = saved.token.isNotBlank(),
+                // WeChat's QR token is sealed in WechatRuntimeState, never here; a QR-bound
+                // account still counts as having credentials for status purposes.
+                hasToken = saved.token.isNotBlank() || wechatBound(context, def.id),
+                appToken = saved.appToken,
                 ownerChatId = saved.ownerChatId,
                 connectEnabled = saved.connectEnabled,
                 lastProbeAtMs = saved.lastProbeAtMs,
@@ -83,6 +88,10 @@ object ChannelStore {
     }
 
     fun load(context: Context, id: String): ChannelConfig? = loadAll(context).firstOrNull { it.id == id }
+
+    private fun wechatBound(context: Context, id: String): Boolean =
+        id == ChannelCatalog.WECHAT &&
+            runCatching { ShiinaChannels.wechat(context).runtimeState.account() != null }.getOrDefault(false)
 
     fun save(context: Context, config: ChannelConfig) {
         val stored = loadStored(context).toMutableMap()
@@ -108,6 +117,7 @@ object ChannelStore {
                     def.copy(
                         token = token,
                         hasToken = token.isNotBlank(),
+                        appToken = open(o.optString("appTokenSealed")),
                         ownerChatId = o.optString("ownerChatId"),
                         connectEnabled = o.optBoolean("connectEnabled", false),
                         lastProbeAtMs = o.optLong("lastProbeAtMs", 0L),
@@ -129,6 +139,7 @@ object ChannelStore {
                         .put("id", c.id)
                         .put("label", c.label)
                         .put("tokenSealed", seal(c.token))
+                        .put("appTokenSealed", seal(c.appToken))
                         .put("ownerChatId", c.ownerChatId)
                         .put("connectEnabled", c.connectEnabled)
                         .put("lastProbeAtMs", c.lastProbeAtMs)
@@ -142,19 +153,22 @@ object ChannelStore {
     }
 
     /**
-     * Derived-state mirror into SettingsPrefs (see class doc): this package
-     * never runs a gateway, so `connected` is always written false — the
-     * editor only stores config + probe/send results, and a token being
-     * saved or accepted by one probe is not a live connection. `account`
-     * carries the owner-chat id so the Settings home row can name the
-     * binding that would be used once the host gateway runtime exists.
+     * Derived-state mirror into SettingsPrefs (see class doc): `connected`
+     * is true ONLY when a real gateway runtime reports it (the P199
+     * runtime mirrors its live session state here via
+     * `ChannelLinkRuntime.mirrorSettingsPrefs` — this editor never writes
+     * true on its own; a probe/send acceptance is not a live connection).
+     * `account` carries the owner-chat id so the Settings home row can name
+     * the binding the gateway delivers to.
      */
     private fun mirrorToSettingsPrefs(context: Context, config: ChannelConfig) {
         runCatching {
+            val live = com.example.shiina.settings.SettingsPrefs.channels(context)
+                .firstOrNull { it.id == config.id }?.connected == true
             com.example.shiina.settings.SettingsPrefs.setChannelConnection(
                 context,
                 config.id,
-                false,
+                live,
                 config.ownerChatId.takeIf { it.isNotBlank() },
             )
         }
@@ -171,6 +185,8 @@ data class ChannelConfig(
     val label: String,
     val token: String = "",
     val hasToken: Boolean = false,
+    /** Slack Socket Mode app token (xapp-…); plaintext only in memory, sealed as `appTokenSealed` on disk. Empty for other channels. */
+    val appToken: String = "",
     val ownerChatId: String = "",
     val connectEnabled: Boolean = false,
     val lastProbeAtMs: Long = 0L,
@@ -186,6 +202,20 @@ data class ChannelConfig(
             ownerChatId.isBlank() -> "Token saved · connect on · no owner chat"
             else -> "Token saved · connect on · owner chat set"
         }
+
+    /**
+     * P199: gateway line derived from the runtime (never from probe claims).
+     * [state] is the live [ChannelConnectionState] name, or null when no
+     * runtime runs in this process.
+     */
+    fun gatewayLine(state: String?): String = when (state) {
+        null -> "No gateway running in this process"
+        "Connected" -> "Gateway connected"
+        "Connecting" -> "Gateway connecting…"
+        "Off" -> "Gateway off (connect is on, waiting for bind)"
+        "NeedsBinding" -> "Needs pairing before the gateway can run"
+        else -> "Gateway: $state"
+    }
 
     val probeLine: String
         get() = if (lastProbeAtMs > 0L && lastProbeResult.isNotBlank()) {
@@ -237,7 +267,7 @@ object ChannelCatalog {
     fun tokenHint(id: String): String = when (id) {
         TELEGRAM -> "BotFather bot token"
         DISCORD -> "Bot token (Authorization: Bot …)"
-        SLACK -> "Bot token (xoxb-…) — app token (xapp-…) is separate, not used here"
+        SLACK -> "Bot token (xoxb-…) — Socket Mode app token (xapp-…) is entered separately below"
         WECHAT -> "ilink bot token from the QR link flow (WechatQrStatus.token)"
         else -> "Token"
     }

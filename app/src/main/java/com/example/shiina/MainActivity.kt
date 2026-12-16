@@ -1,14 +1,48 @@
 package com.example.shiina
 
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
+import android.os.LocaleList
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.example.shiina.backup.RestoreGate
 import com.example.shiina.diagnostics.CrashGuard
+import com.example.shiina.settings.SettingsPrefs
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+
+    /**
+     * P226-A28: wrap with the persisted language tag so a picked locale
+     * actually switches resources (values-fil/ar/fa subsets ship; every
+     * other locale falls back to values/ per-string). A blank raw tag
+     * means system default / never picked — unwrapped, exactly the
+     * pre-wrap behaviour. Any failure falls back to the unwrapped base;
+     * this never blocks launch, and CrashGuard/RestoreGate/PendingIntents
+     * in onCreate are untouched.
+     */
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(wrapLanguage(newBase))
+    }
+
+    private fun wrapLanguage(base: Context): Context = runCatching {
+        val tag = SettingsPrefs.load(base).languageTag.trim()
+        if (tag.isBlank()) {
+            base
+        } else {
+            val locale = Locale.forLanguageTag(tag)
+            if (locale.language.isBlank()) {
+                base
+            } else {
+                val config = Configuration(base.resources.configuration)
+                config.setLocales(LocaleList(locale))
+                base.createConfigurationContext(config)
+            }
+        }
+    }.getOrDefault(base)
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)

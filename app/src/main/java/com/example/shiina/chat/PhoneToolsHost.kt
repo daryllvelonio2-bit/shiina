@@ -94,10 +94,14 @@ import com.example.shiina.files.SandboxWorkspaceDirs
 import com.example.shiina.settings.DeviceAccess
 import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.settings.TtsEngine
+import com.example.shiina.core.trigger.rescheduledTo
+import com.example.shiina.core.trigger.reopenedIfRanAndMoved
 import com.example.shiina.ui.theme.ShiinaAccent
 import com.example.shiina.ui.theme.ThemeMode
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -107,6 +111,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
@@ -1219,7 +1224,7 @@ internal object MediaExporters {
         return uri
     }
 
-    private fun writeBytes(resolver: android.content.ContentResolver, uri: Uri, bytes: ByteArray) {
+    private suspend fun writeBytes(resolver: android.content.ContentResolver, uri: Uri, bytes: ByteArray) {
         resolver.openOutputStream(uri)?.use { out ->
             val buf = ByteArray(64 * 1024)
             var off = 0
@@ -1357,7 +1362,7 @@ class GrantedFolderFiles(private val context: Context) : FolderFiles {
         }
         val signal = android.os.CancellationSignal()
         val deadline = android.os.SystemClock.elapsedRealtime() + query.timeoutMs
-        val timer = kotlinx.coroutines.launch(Dispatchers.Default) { kotlinx.coroutines.delay(query.timeoutMs.toLong()); signal.cancel() }
+        val timer = CoroutineScope(Dispatchers.Default).launch { kotlinx.coroutines.delay(query.timeoutMs.toLong()); signal.cancel() }
         try {
             kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
                 continuation.invokeOnCancellation { signal.cancel() }
@@ -2016,7 +2021,7 @@ class AndroidPersonalSkills(context: Context) : com.example.shiina.core.learn.sk
             runCatching { kotlinx.serialization.json.Json.parseToJsonElement(it) as? JsonObject }.getOrNull()
         }.firstOrNull { (it["revision"] as? JsonPrimitive)?.contentOrNull == revision } } ?: return false
         if (row["hadPrevious"] != JsonPrimitive(true)) return false
-        val name = (row["name"] as? JsonPrimitive)?.contentOrNull?.takeIf { com.example.shiina.core.learn.skills.PersonalSkills.NAME::matches } ?: return false
+        val name = (row["name"] as? JsonPrimitive)?.contentOrNull?.takeIf { com.example.shiina.core.learn.skills.PersonalSkills.NAME.matches(it) } ?: return false
         val before = File(archiveDir, revision)
         if (!before.isDirectory || readOne(before, name) == null) return false
         val target = File(personalDir, name)
@@ -2334,10 +2339,19 @@ class PhoneScreenPort(private val inner: ScreenPort, private val context: Contex
             val packages = usable.associateWith { userId ->
                 runCatching {
                     val pm = appContext.packageManager
-                    val infos = pm.getInstalledApplicationsAsUser(
-                        android.content.pm.PackageManager.GET_META_DATA,
-                        android.os.UserHandle.of(userId),
-                    )
+                    val infos = runCatching {
+                        val uh = android.os.UserHandle::class.java
+                            .getMethod("of", Int::class.javaPrimitiveType)
+                            .invoke(null, userId) as android.os.UserHandle
+                        val m = pm.javaClass.getMethod(
+                            "getInstalledApplicationsAsUser",
+                            Int::class.javaPrimitiveType,
+                            android.os.UserHandle::class.java,
+                        )
+                        @Suppress("UNCHECKED_CAST")
+                        (m.invoke(pm, android.content.pm.PackageManager.GET_META_DATA, uh) as? List<android.content.pm.ApplicationInfo>)
+                            ?: emptyList()
+                    }.getOrDefault(emptyList())
                     infos.map { it.packageName }.toSet()
                 }.getOrDefault(emptySet())
             }
@@ -2413,6 +2427,7 @@ class PhoneScreenPort(private val inner: ScreenPort, private val context: Contex
                     hidden = null,
                     flagNames = null,
                     parentId = null,
+                    name = name,
                 )
             }.getOrNull()
         }

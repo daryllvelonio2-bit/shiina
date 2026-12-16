@@ -4,7 +4,11 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.example.shiina.core.chat.ProjectRecord
+import com.example.shiina.core.secure.SecretEnvelope
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.settings.DEFAULT_KEY_ALIAS
+import com.example.shiina.settings.KeyCipher
+import com.example.shiina.settings.KeystoreKeyCipher
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -154,9 +158,10 @@ class ProjectStore private constructor(context: Context) {
             ensureLoaded()
             projects.values.toList()
         }
+        val sealed = encodeSealed(snapshot, KeystoreKeyCipher(DEFAULT_KEY_ALIAS)) ?: return
         runCatching {
             file.parentFile?.mkdirs()
-            AtomicFiles.write(file, encode(snapshot).toByteArray(Charsets.UTF_8), durable = true, temp = tmp)
+            AtomicFiles.write(file, sealed.toByteArray(Charsets.UTF_8), durable = true, temp = tmp)
         }
     }
 
@@ -164,7 +169,7 @@ class ProjectStore private constructor(context: Context) {
         if (loaded) return
         loaded = true
         val raw = runCatching { file.readText() }.getOrNull() ?: return
-        for (record in decode(raw)) projects[record.id] = record
+        for (record in decode(raw, KeystoreKeyCipher(DEFAULT_KEY_ALIAS))) projects[record.id] = record
     }
 
     companion object {
@@ -209,6 +214,68 @@ class ProjectStore private constructor(context: Context) {
                 val envObj = o.optJSONObject("env")
                 val env = LinkedHashMap<String, String>()
                 if (envObj != null) {
+                    val keys = envObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        env[k] = envObj.optString(k)
+                    }
+                }
+                val idsArr = o.optJSONArray("conversationIds")
+                val ids = mutableListOf<String>()
+                if (idsArr != null) for (j in 0 until idsArr.length()) idsArr.optString(j).takeIf { it.isNotEmpty() }?.let { ids += it }
+                out += ProjectRecord(
+                    id = id,
+                    name = o.optString("name"),
+                    createdAtMs = o.optLong("createdAtMs", 0L),
+                    env = env,
+                    conversationIds = ids,
+                )
+            }
+            return out
+        }
+
+        /** P236: like [encode] but every env value sealed; null when any seal fails (fail-closed: caller writes nothing). */
+        internal fun encodeSealed(list: List<ProjectRecord>, cipher: KeyCipher): String? {
+            val arr = JSONArray()
+            for (p in list) {
+                val env = JSONObject()
+                for ((k, v) in p.env) {
+                    val sealed = runCatching { SecretEnvelope.sealText(cipher, v) }.getOrNull() ?: return null
+                    env.put(k, sealed)
+                }
+                val ids = JSONArray()
+                for (id in p.conversationIds) ids.put(id)
+                arr.put(
+                    JSONObject()
+                        .put("id", p.id)
+                        .put("name", p.name)
+                        .put("createdAtMs", p.createdAtMs)
+                        .put("envSealed", env)
+                        .put("conversationIds", ids),
+                )
+            }
+            return JSONObject().put("projects", arr).toString()
+        }
+
+        /** Sealed-wins decode: `envSealed` values opened with [cipher]; legacy plaintext `env` read once when no sealed field exists (next persist reseals and drops it). */
+        internal fun decode(raw: String, cipher: KeyCipher): List<ProjectRecord> {
+            val root = runCatching { JSONObject(raw.trim()) }.getOrNull() ?: return emptyList()
+            val arr = root.optJSONArray("projects") ?: return emptyList()
+            val out = mutableListOf<ProjectRecord>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isEmpty()) continue
+                val env = LinkedHashMap<String, String>()
+                val sealedObj = o.optJSONObject("envSealed")
+                val envObj = o.optJSONObject("env")
+                if (sealedObj != null) {
+                    val keys = sealedObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        env[k] = SecretEnvelope.openText(cipher, sealedObj.optString(k)) ?: ""
+                    }
+                } else if (envObj != null) {
                     val keys = envObj.keys()
                     while (keys.hasNext()) {
                         val k = keys.next()

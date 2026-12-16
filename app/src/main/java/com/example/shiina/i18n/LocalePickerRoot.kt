@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -22,35 +23,38 @@ import com.example.shiina.ui.theme.ShiinaType
 import java.util.Locale
 
 /**
- * P232 — locale picker root. Lists ONLY locales with a real
- * `res/values-<lang>` directory (see [ShippedLocales]: today that is the
- * default `values/` = English only), plus the [AppLanguage.SYSTEM] entry
- * that follows the device locale. Every other [AppLanguage] is shown in a
- * separate, clearly-labelled "saved for when translations land" group —
- * the same honesty contract `settings2/LanguageRoot.kt` already uses — so
- * the picker never implies a translation exists.
+ * P232 — locale picker root (mounted from settings/LanguagePicker.kt's
+ * LanguagePickerPage "all languages" path). Lists ONLY locales with a real
+ * `res/values-<lang>` directory (see [ShippedLocales]: today `values/` = en
+ * plus `values-fil` / `values-ar` / `values-fa` owned-surface subsets), plus
+ * the [AppLanguage.SYSTEM] entry that follows the device locale. Every other
+ * [AppLanguage] is shown in a separate, clearly-labelled "saved for when
+ * translations land" group — so the picker never implies a full translation
+ * exists where only a subset (or nothing) ships.
  *
- * Language choice persists through the public SettingsPrefs setters via
- * [AppLanguage.save]; clock-format choice persists through [I18nPrefs]
+ * Language choice persists through the public SettingsPrefs setters
+ * ([SettingsPrefs.setLanguageTag] / [SettingsPrefs.setLanguage]); clock-format
+ * choice persists through [I18nPrefs]
  * (`filesDir/i18n/prefs.json`) because no SettingsPrefs clock getter
- * exists. Applying a picked locale to the process (`applyLanguage` in
- * `settings/LanguagePicker.kt`) is intentionally NOT done here — this
- * root records choices and says so in [FooterNote].
+ * exists. Applying a picked locale here is intentionally NOT done: this
+ * root records choices only. The settings LanguagePickerPage additionally
+ * calls `applyLanguage` (settings/LanguagePicker.kt: Locale.setDefault +
+ * recreate), which does not switch resource qualifiers without a
+ * configuration wrap in MainActivity — blocked-host, see [FooterNote].
  *
- * RTL note (no fake claim): only Arabic (`ar`) among the offered tags is
- * right-to-left, and it is not shipped, so no RTL layout is exercised by
- * this picker today. When a `values-ar` folder lands, Android mirrors
- * layouts automatically for `ar` locales; the strings in this file are
- * hardcoded English like the rest of the app (see [StringsAudit]) and
- * would need migrating before any RTL claim could be tested.
+ * RTL note (no fake claim): `ar`/`fa` subsets ARE shipped, so Android mirrors
+ * layouts for those locales; but the strings in this file are hardcoded
+ * English like most of the app (see [StringsAudit]), so an RTL rendering of
+ * this picker shows mirrored English text — the page says exactly that
+ * instead of claiming a translation.
  */
 @Composable
 fun LocalePickerRoot(onBack: () -> Unit) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     val layoutDirection = LocalLayoutDirection.current
-    var selected by remember(context) { mutableStateOf(AppLanguage.current(context)) }
-    var clockFormat by remember(context) { mutableStateOf(I18nPrefs.getClockFormat(context)) }
+    var selected by remember(context) { mutableStateOf(AppLanguage.fromTag(SettingsPrefs.getLanguageTag(context))) }
+    var clockFormat by remember(context) { mutableStateOf(I18nPrefs.loadClockFormat(context.filesDir)) }
     var note by remember { mutableStateOf<String?>(null) }
 
     val shipped = remember { AppLanguage.entries.filter { ShippedLocales.isShipped(it.tag) } }
@@ -71,7 +75,8 @@ fun LocalePickerRoot(onBack: () -> Unit) {
         if (layoutDirection == LayoutDirection.Rtl) {
             Text(
                 "This screen is currently rendering right-to-left because the device locale is an RTL language. " +
-                    "Shiina has no shipped RTL translation, so this is the platform mirroring the existing English strings.",
+                    "Shiina ships ar/fa subsets for owned surfaces only, and this picker's strings are hardcoded English, " +
+                    "so this is the platform mirroring the existing English strings — not a shipped translation of this screen.",
                 style = ShiinaType.Caption, color = c.ink2,
                 modifier = Modifier.padding(vertical = 4.dp),
             )
@@ -81,12 +86,13 @@ fun LocalePickerRoot(onBack: () -> Unit) {
             // System default first: resolves through SettingsPrefs.getLanguageTag.
             RadioRow(
                 title = AppLanguage.SYSTEM.label,
-                subtitle = "Currently: ${systemTag(context)}",
+                subtitle = "Currently: ${Locale.getDefault().toLanguageTag()}",
                 selected = selected == AppLanguage.SYSTEM,
             ) {
                 selected = AppLanguage.SYSTEM
-                AppLanguage.save(context, AppLanguage.SYSTEM)
-                note = "Language: system default (currently ${systemTag(context)})."
+                SettingsPrefs.setLanguageTag(context, "")
+                SettingsPrefs.setLanguage(context, AppLanguage.SYSTEM.label)
+                note = "Language: system default (currently ${Locale.getDefault().toLanguageTag()})."
             }
             shipped.forEach { language ->
                 RadioRow(
@@ -95,7 +101,8 @@ fun LocalePickerRoot(onBack: () -> Unit) {
                     selected = selected == language,
                 ) {
                     selected = language
-                    AppLanguage.save(context, language)
+                    SettingsPrefs.setLanguageTag(context, language.tag)
+                    SettingsPrefs.setLanguage(context, language.label)
                     note = "Saved language: ${language.label}."
                 }
             }
@@ -112,7 +119,8 @@ fun LocalePickerRoot(onBack: () -> Unit) {
                         enabled = true,
                     ) {
                         selected = language
-                        AppLanguage.save(context, language)
+                        SettingsPrefs.setLanguageTag(context, language.tag)
+                        SettingsPrefs.setLanguage(context, language.label)
                         note = "Saved as ${language.label} for when translations land; Shiina still shows English today."
                     }
                 }
@@ -123,12 +131,11 @@ fun LocalePickerRoot(onBack: () -> Unit) {
             ClockFormat.entries.forEach { format ->
                 RadioRow(
                     title = format.label,
-                    subtitle = "${format.format(System.currentTimeMillis(), sampleLocale)}" +
-                        if (format.pattern.isNotBlank()) " (${format.pattern})" else "",
+                    subtitle = format.format(System.currentTimeMillis(), sampleLocale, android.text.format.DateFormat.is24HourFormat(context)),
                     selected = clockFormat == format,
                 ) {
                     clockFormat = format
-                    val saved = I18nPrefs.setClockFormat(context, format)
+                    val saved = I18nPrefs.save(context.filesDir, selected.tag.takeIf { it.isNotBlank() }, format)
                     note = if (saved) {
                         "Clock format saved: ${format.label}."
                     } else {
@@ -145,7 +152,7 @@ fun LocalePickerRoot(onBack: () -> Unit) {
         }
         FooterNote(
             "Language is saved through SettingsPrefs; clock format is saved in filesDir/i18n/prefs.json because SettingsPrefs has no clock-format field. " +
-                "This page records the choices — the existing Language & appearance page applies the locale to the running app.",
+                "This page only records the choices. The Language page's apply step (Locale.setDefault + recreate) does not switch shipped resource folders by itself — that needs the activity configuration wrap Shiina does not have yet, so picked languages may keep showing English resources until then.",
         )
     }
 }

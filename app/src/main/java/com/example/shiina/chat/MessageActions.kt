@@ -3,6 +3,7 @@ package com.example.shiina.chat
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,10 +49,14 @@ fun copyToClipboard(context: Context, text: String) {
 /**
  * P55 long-press menu for a chat bubble. Copy uses ClipboardManager; Quote
  * shows QuoteChip above the composer (state.quoteText); Select text wraps the
- * bubble in SelectionContainer; Retry resends the user text via
- * [ChatState.retryMessage]. Branch is omitted: ConversationStore has no
- * branch/fork API (checked — only create/rename/delete/turns append).
- * Edit/withdraw is offered only for the still-queued pending bubble.
+ * bubble in SelectionContainer.
+ *
+ * - Branch (assistant turn): [ChatState.branchFromMessage] copies turns up
+ *   to this one into a new conversation.
+ * - Retry / Re-ask (user turn): Retry [ChatState.retryMessage] resends in
+ *   place; "Re-ask from here" [ChatState.branchRetryMessage] branches
+ *   before this turn and pre-fills the new chat's draft (never sends).
+ * Both branch actions are hidden while a task runs or the desk is speaking.
  * "Save as task" (P89) is offered only for the user's own non-blank text and
  * opens tasks.SaveAsTaskDialog, which saves via SavedTaskStore only.
  */
@@ -66,10 +71,12 @@ fun MessageLongPress(
     var menuOpen by remember(msg.id) { mutableStateOf(false) }
     var selecting by remember(msg.id) { mutableStateOf(false) }
     var savingTask by remember(msg.id) { mutableStateOf(false) }
+    val branchBlocked = state.working
     Box {
         Box(
             Modifier.combinedClickable(
-                onClick = {},
+                // A tap while select-text is active exits it; otherwise no-op.
+                onClick = { if (selecting) selecting = false },
                 onLongClick = { menuOpen = true },
             ),
         ) {
@@ -88,11 +95,23 @@ fun MessageLongPress(
                 text = { Text("Select text") },
                 onClick = { menuOpen = false; selecting = true },
             )
+            if (!branchBlocked && msg.role == Role.Assistant) {
+                DropdownMenuItem(
+                    text = { Text("Branch from here") },
+                    onClick = { menuOpen = false; state.branchFromMessage(msg) },
+                )
+            }
             if (msg.role == Role.User) {
                 DropdownMenuItem(
                     text = { Text("Retry") },
                     onClick = { menuOpen = false; state.retryMessage(msg) },
                 )
+                if (!branchBlocked && msg.text.isNotBlank()) {
+                    DropdownMenuItem(
+                        text = { Text("Re-ask from here") },
+                        onClick = { menuOpen = false; state.branchRetryMessage(msg) },
+                    )
+                }
             }
             if (msg.role == Role.User && pendingEditAvailable(state, msg)) {
                 DropdownMenuItem(
@@ -128,7 +147,7 @@ fun QuoteChip(state: ChatState) {
     val quote = state.quoteText ?: return
     Surface(color = c.fill, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(3.dp).height(28.dp).clip(RoundedCornerShape(2.dp)).border(0.dp, c.accent))
+            Box(Modifier.width(3.dp).height(28.dp).clip(RoundedCornerShape(2.dp)).background(c.accent))
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text("Quote", style = ShiinaType.Micro, color = c.accent)
@@ -142,7 +161,7 @@ fun QuoteChip(state: ChatState) {
     }
 }
 
-/** EditMessageBanner: shown while a queued bubble is being edited (P55). Tap withdraws it again. */
+/** EditMessageBanner: shown while a queued bubble is being edited (P55/P56). Cancel keeps its text/quote in the composer. */
 @Composable
 fun EditMessageBanner(state: ChatState) {
     val c = LocalShiinaColors.current
@@ -151,9 +170,9 @@ fun EditMessageBanner(state: ChatState) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Editing message — sending replaces the queued one.", style = ShiinaType.Hint, color = c.ink, modifier = Modifier.weight(1f))
             Text(
-                "Withdraw", style = ShiinaType.Caption, color = c.warn,
+                "Cancel edit", style = ShiinaType.Caption, color = c.warn,
                 modifier = Modifier.padding(6.dp).combinedClickableCompat {
-                    state.editingMsgId?.let { state.withdrawPending(it) }
+                    state.cancelEdit()
                 },
             )
         }

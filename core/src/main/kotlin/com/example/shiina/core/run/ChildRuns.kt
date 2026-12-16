@@ -6,11 +6,15 @@ import com.example.shiina.core.run.ResourceScope
 import com.example.shiina.core.run.RunId
 import com.example.shiina.core.run.RunInbox
 import com.example.shiina.core.run.RunSpec
+import com.example.shiina.core.workspace.AtomicFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 
 @Serializable enum class ChildPhase { Running, Completed, Failed, Interrupted, Unknown }
 
@@ -30,6 +34,45 @@ class MemoryChildRunStore : ChildRunStore {
     @Synchronized override fun save(record: ChildRecord) { records[record.id] = record }
     @Synchronized override fun get(id: String) = records[id]
     @Synchronized override fun all() = records.values.toList()
+}
+
+/**
+ * 子 Run 的独立文件账本(纯 JVM):重启时进行中的子 Run 变成未知,绝不自动重跑或给用户单独投递。
+ * 先写盘再改内存,写失败时内存仍和盘上一致;读不出来时把原文件留成现场后当作空账本。
+ * 已结束的只留最近 [maxEnded] 条,进行中的一律保留。P28 (core; 宿主 picks the file).
+ */
+class FileChildRunStore(
+    private val file: File,
+    /** 已结束的子 Run 最多保留的条数；进行中的一律保留。 */
+    private val maxEnded: Int = LEDGER_MAX_ENDED,
+) : ChildRunStore {
+    private val records = linkedMapOf<String, ChildRecord>()
+    private val json = Json { ignoreUnknownKeys = true }
+
+    init {
+        if (file.isFile) runCatching { json.decodeFromString<List<ChildRecord>>(file.readText()) }.onSuccess { loaded ->
+            loaded.forEach { records[it.id] = if (it.phase == ChildPhase.Running) it.copy(phase = ChildPhase.Unknown) else it }
+            if (loaded.any { it.phase == ChildPhase.Running }) persist()
+        }.onFailure { AtomicFiles.quarantine(file, AtomicFiles.Quarantine.CopyCorrupt) }
+    }
+
+    @Synchronized override fun save(record: ChildRecord) {
+        // 先写盘再改内存:写失败时内存仍和盘上一致
+        val next = LinkedHashMap(records).apply { put(record.id, record) }
+        // 进行中的不能丢；已结束的只留最近的，账本才不会随使用无限增长
+        val retained = retainRecent(next, maxEnded, listOf(record.id)) { it.phase != ChildPhase.Running }
+        persist(retained.values.toList())
+        records.clear()
+        records.putAll(retained)
+    }
+    @Synchronized override fun get(id: String) = records[id]
+    @Synchronized override fun all() = records.values.toList()
+
+    private fun persist(all: List<ChildRecord> = records.values.toList()) {
+        file.parentFile?.mkdirs()
+        val ok = AtomicFiles.write(file, json.encodeToString(all), durable = true, move = AtomicFiles.Move.Rename)
+        check(ok) { "child run store rename failed" }
+    }
 }
 
 data class ChildResult(val id: RunId, val phase: ChildPhase, val text: String)

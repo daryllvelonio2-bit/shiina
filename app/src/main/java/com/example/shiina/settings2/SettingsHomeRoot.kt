@@ -28,6 +28,18 @@ import com.example.shiina.ui.theme.ShiinaIcons
  * Taps call [onOpen] with the P227 page name; host maps it (see
  * [SETTINGS_DESTINATION_INDEX]). Default no-op keeps it mountable unwired.
  * The host `SettingsHome` remains the live home until wiring lands.
+ *
+ * Rows with no entry in Mika's 29-page [SettingsPage] enum (Models,
+ * Providers, Skills, Identity & memory, About — Shiina routes beyond the
+ * 29) are INERT here (no click, no chevron): they previously called
+ * `onOpen(SettingsPage.Home)`, which pretended to navigate. BLOCKED host
+ * piece: add `SettingsPage` entries (or host callbacks) for Models /
+ * Providers / Skills / Persona / Memory / About in `ShiinaApp` +
+ * `settings2/SettingsDestinationIndex.kt` (host-owned index enum is owned
+ * here, but adding enum values changes the pinned 29-page contract and its
+ * JVM test — host decision, not taken in this pass). Until then inert is
+ * the honest state. Memory's value stays "—": no count getter is reachable
+ * from this package (host MemoryRuntime).
  */
 @Composable
 fun SettingsHomeRoot(
@@ -52,14 +64,15 @@ fun SettingsHomeRoot(
 
     PlainPage(title = "Settings", onBack = onBack) {
         GroupCard {
+            // No SettingsPage.Models/Providers enum entry exists (see KDoc): inert, not fake-Home.
             ListRow(
                 title = "Models", icon = ShiinaIcons.Sparkles,
-                value = mainModel ?: "Not set", first = true,
-            ) { onOpen(SettingsPage.Home) }
+                value = mainModel ?: "Not set", first = true, chevron = false,
+            )
             ListRow(
                 title = "Providers", subtitle = providerLabel,
-                icon = ShiinaIcons.Link,
-            ) { onOpen(SettingsPage.Home) }
+                icon = ShiinaIcons.Link, chevron = false,
+            )
             ListRow(
                 title = "Web search", icon = ShiinaIcons.Globe, value = webSearch,
             ) { onOpen(SettingsPage.WebSearch) }
@@ -71,6 +84,10 @@ fun SettingsHomeRoot(
                 value = ttsEngine ?: "—", first = true,
             ) { onOpen(SettingsPage.AppAccess) }
             ListRow(
+                title = "Device directories", icon = ShiinaIcons.FolderPlus,
+                subtitle = "Granted folders and app directories",
+            ) { onOpen(SettingsPage.DeviceDirectories) }
+            ListRow(
                 title = "Read notifications", icon = ShiinaIcons.Ripple,
                 value = if (readNotifications) "On" else "Off",
             ) { onOpen(SettingsPage.Proactive) }
@@ -78,8 +95,8 @@ fun SettingsHomeRoot(
                 title = "MCP servers", icon = ShiinaIcons.Link, value = mcpLabel,
             ) { onOpen(SettingsPage.McpServers) }
             ListRow(
-                title = "Skills", icon = ShiinaIcons.Wrench, value = skillsLabel,
-            ) { onOpen(SettingsPage.Home) }
+                title = "Skills", icon = ShiinaIcons.Wrench, value = skillsLabel, chevron = false,
+            )
         }
         GroupCard {
             ListRow(
@@ -92,13 +109,14 @@ fun SettingsHomeRoot(
             ) { onOpen(SettingsPage.ComputerAccess) }
         }
         GroupCard {
+            // No SettingsPage.Persona/Memory enum entry exists (see KDoc): inert.
             ListRow(
                 title = "Identity & memory", icon = ShiinaIcons.Person,
-                value = personaName, first = true,
-            ) { onOpen(SettingsPage.Home) }
+                value = personaName, first = true, chevron = false,
+            )
             ListRow(
-                title = "Memory", icon = ShiinaIcons.Book, value = "—",
-            ) { onOpen(SettingsPage.Home) }
+                title = "Memory", icon = ShiinaIcons.Book, value = "—", chevron = false,
+            )
         }
         GroupCard {
             ListRow(
@@ -117,10 +135,11 @@ fun SettingsHomeRoot(
             ListRow(
                 title = "Advanced", icon = ShiinaIcons.Sliders,
             ) { onOpen(SettingsPage.Advanced) }
+            // No SettingsPage.About enum entry exists (see KDoc): inert.
             ListRow(
                 title = "About", icon = ShiinaIcons.Info,
-                value = "Version ${BuildConfig.VERSION_NAME}",
-            ) { onOpen(SettingsPage.Home) }
+                value = "Version ${BuildConfig.VERSION_NAME}", chevron = false,
+            )
         }
     }
 }

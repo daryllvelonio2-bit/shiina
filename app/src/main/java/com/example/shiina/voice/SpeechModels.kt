@@ -1,5 +1,8 @@
 package com.example.shiina.voice
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
@@ -34,8 +37,24 @@ import kotlinx.coroutines.withContext
  * Speech-to-text models (P153): the live on-device row from
  * [VoiceInputController]'s real capability flags, plus persisted vendor STT
  * configs (name / endpoint / model / language; key sealed in [VoicePrefs]).
- * "Test" is an endpoint reachability probe only — no audio is sent and no
+ * "Test" is a protocol handshake probe only — no audio is sent and no
  * transcript is faked.
+ *
+ * Vendor protocols + transports are ported in this package (P153, from
+ * Mika `voice/ *`: `DoubaoProtocol.kt`, `FunAsrProtocol.kt`,
+ * `BailianProtocol.kt`, `LiveAsr.kt`, `DoubaoTransport.kt`, over the shared
+ * socket in `StreamingAsrSocket.kt`) and are routed live from this screen:
+ * "Test endpoint" runs the real protocol handshake
+ * ([VendorAsrRouting.probe] — Doubao initial packet / Fun-ASR·Bailian
+ * opening via `probeLiveAsr`, no audio sent), and "Listen (vendor, live)"
+ * runs a [VendorAsrSession] (config -> protocol -> transport -> mic PCM ->
+ * partials -> final via [VendorAsrCallbacks]; session/recorder adapted from
+ * Mika `StreamingAsr.kt`/`PcmRecorder.kt` into `VendorAsrSession.kt`
+ * without the unported `SpeechSession`/`SpeechServiceTarget`/
+ * `SpeechEngineSpec` layer). Remaining blocked-host: vendor hold-to-talk
+ * inside the chat composer/capsule — `setup/VoiceInputController` is
+ * SpeechRecognizer-only (no PCM-chunk API) and `chat/ **` hosts are outside
+ * `voice/`; a host calls [vendorSttSession] and routes the callbacks.
  */
 @Composable
 fun SpeechModelRoot(onBack: () -> Unit) {
@@ -51,8 +70,59 @@ fun SpeechModelRoot(onBack: () -> Unit) {
     var showForm by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
     var testingId by remember { mutableStateOf<String?>(null) }
+    var vendorSession by remember { mutableStateOf<VendorAsrSession?>(null) }
+    var vendorListeningId by remember { mutableStateOf<String?>(null) }
+    var pendingListen by remember { mutableStateOf<VoicePrefs.VendorSttConfig?>(null) }
+
+    // Cancel a vendor session if this screen goes away mid-listen. Keyed on
+    // the session instance: replacing/finishing one cancels the old (already
+    // finished sessions cancel idempotently) and never touches the new one.
+    DisposableEffect(vendorSession) {
+        val active = vendorSession
+        onDispose { active?.cancel() }
+    }
+
+    fun startVendorListen(config: VoicePrefs.VendorSttConfig) {
+        vendorSession?.cancel()
+        vendorListeningId = config.id
+        testResult = "Listening via ${config.name}… tap Listen again to finish."
+        val session = vendorSttSession(config, VendorAsrCallbacks(
+            onPartial = { stable, tail ->
+                testResult = "${config.name} (heard): ${joinAsr(listOf(stable, tail))}"
+            },
+            onFinal = { text ->
+                testResult = "${config.name}: $text"
+                vendorListeningId = null
+                vendorSession = null
+            },
+            onError = { e ->
+                testResult = "${config.name}: ${e.message ?: e.javaClass.simpleName}"
+                vendorListeningId = null
+                vendorSession = null
+            },
+        ))
+        vendorSession = session
+        session.start()
+    }
+
+    val listenLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val cfg = pendingListen
+        pendingListen = null
+        when {
+            granted && cfg != null -> startVendorListen(cfg)
+            !granted -> testResult = "Microphone permission denied — vendor listening needs it."
+        }
+    }
 
     PlainPage(title = "Speech models", onBack = onBack) {
+        GroupCard(note = "Vendor live transcription is wired in this package: Test runs the real protocol handshake (no audio sent) and Listen streams mic PCM through the saved Doubao/FunASR/Bailian protocol to live partials/final. The chat composer still uses the phone recognizer below — vendor hold-to-talk in chat is host wiring outside voice/.") {
+            Text(
+                "Wired here: `Test endpoint` opens the vendor protocol handshake (Doubao initial packet, or Fun-ASR/Bailian opening + auth) and `Listen (vendor, live)` runs a live session over it — mic PCM in, live partials, settled final only. Nothing is transcribed by the phone recognizer through these rows.",
+                style = ShiinaType.Caption,
+                color = c.ink3,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        }
         GroupLabel("On this phone")
         GroupCard {
             val onDeviceText = when (voiceState.onDeviceAvailable) {
@@ -99,7 +169,7 @@ fun SpeechModelRoot(onBack: () -> Unit) {
                 vendors.forEachIndexed { index, config ->
                     ListRow(
                         title = config.name,
-                        subtitle = listOf(config.model, config.language).filter { it.isNotBlank() }
+                        subtitle = listOf(config.model, config.language, vendorKindLabel(config)).filter { it.isNotBlank() }
                             .joinToString(" · ").ifBlank { config.endpoint },
                         first = index == 0,
                         showIcon = false,
@@ -116,11 +186,34 @@ fun SpeechModelRoot(onBack: () -> Unit) {
                             testingId = config.id
                             testResult = null
                             scope.launch {
-                                val result = withContext(Dispatchers.IO) {
-                                    VoiceEndpointTest.probe(config.endpoint)
+                                val outcome = runCatching {
+                                    withContext(Dispatchers.IO) { VendorAsrRouting.probe(config) }
                                 }
-                                testResult = "${config.name}: $result"
+                                testResult = outcome.fold(
+                                    onSuccess = { "${config.name}: vendor handshake OK (${VendorAsrRouting.kindOf(config)}) — no audio was sent." },
+                                    onFailure = { e -> "${config.name}: vendor probe failed — ${e.message ?: e.javaClass.simpleName}" },
+                                )
                                 testingId = null
+                            }
+                        },
+                    )
+                    ListRow(
+                        title = if (vendorListeningId == config.id) "Stop listening (send)" else "Listen (vendor, live)",
+                        subtitle = config.endpoint.ifBlank { "Not set" },
+                        showIcon = false,
+                        value = if (vendorListeningId == config.id) "Listening…" else null,
+                        chevron = false,
+                        onClick = {
+                            when {
+                                vendorListeningId == config.id -> {
+                                    vendorSession?.release()
+                                    testResult = "Finishing ${config.name}…"
+                                }
+                                controller.needsPermission() -> {
+                                    pendingListen = config
+                                    listenLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                                else -> startVendorListen(config)
                             }
                         },
                     )
@@ -206,13 +299,25 @@ private fun VendorSttForm(
     GroupLabel(if (initial.name.isBlank()) "New vendor service" else "Edit vendor service")
     GroupCard {
         VoiceTextField("Name", name, { name = it })
-        VoiceTextField("Endpoint (https://…)", endpoint, { endpoint = it })
+        VoiceTextField("Endpoint (wss://… Doubao/Bailian, ws://… Fun-ASR)", endpoint, { endpoint = it })
         VoiceTextField("Model", model, { model = it })
         VoiceTextField("Language (e.g. en-US)", language, { language = it })
         Text("Language picker", style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        SpeechLanguages.OPTIONS.forEach { (label, tag) ->
+        Text(
+            "Live vendor protocols send Auto, Chinese, English, Japanese, Cantonese or Korean; any other saved tag falls back to Auto at listen time.",
+            style = ShiinaType.Caption,
+            color = c.ink3,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        vendorLanguageOptions().forEach { (label, tag) ->
             RadioRow(title = label, subtitle = tag.ifBlank { null }, selected = language == tag, onClick = { language = tag })
         }
+        Text(
+            "Vendor kind is detected from the endpoint, model and name: a DashScope endpoint or Bailian model \u2192 Bailian; a ByteDance endpoint, a Doubao resource id, or a name containing \u201cDoubao\u201d/\u201cvolc\u201d \u2192 Doubao (binary v3); anything else \u2192 self-hosted Fun-ASR. Behind a custom Doubao endpoint, include \u201cDoubao\u201d in the name.",
+            style = ShiinaType.Caption,
+            color = c.ink3,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
         VoiceTextField("API key (stored encrypted)", apiKey, { apiKey = it }, secret = true)
         if (problem != null) {
             Text(
@@ -277,6 +382,24 @@ internal fun VoiceTextField(
     }
 }
 
+
+/**
+ * Language-picker rows the live vendor protocols can actually send (P153):
+ * Auto plus every [SpeechLanguages] tag [VendorAsrRouting.languageOf] maps
+ * to a concrete [AsrLanguage]. Tags the protocols cannot express (e.g.
+ * es-ES, fr-FR) are not offered as choices — silently storing one and then
+ * falling back to Auto at listen time would misstate what was selected.
+ * The free-text field above still preserves/edits any previously saved tag.
+ */
+internal fun vendorLanguageOptions(): List<Pair<String, String>> =
+    SpeechLanguages.OPTIONS.filter { it.second.isEmpty() || VendorAsrRouting.languageOf(it.second) != AsrLanguage.Auto }
+
+/** Human label for the protocol [VendorAsrRouting.kindOf] detects for [config] (P153). */
+internal fun vendorKindLabel(config: VoicePrefs.VendorSttConfig): String = when (VendorAsrRouting.kindOf(config)) {
+    VendorAsrKind.Doubao -> "Doubao (binary v3)"
+    VendorAsrKind.FunAsr -> "Fun-ASR self-hosted"
+    VendorAsrKind.Bailian -> "Bailian/DashScope"
+}
 
 /** Named screen for P153 (routes to [SpeechModelRoot]). */
 @Composable

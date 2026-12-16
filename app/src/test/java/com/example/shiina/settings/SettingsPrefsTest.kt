@@ -21,8 +21,10 @@ class SettingsPrefsTest {
             personaName = "Mika",
             personaText = "Be concise and warm",
             visionChoice = "None",
+            lightModel = "gpt-5-mini",
             imageModel = "gpt-image-1",
             videoModel = "runway-gen3",
+            ttsModel = "gpt-4o-mini-tts",
             operatingPace = "Careful",
             networkProxy = "http://proxy.local:8080",
             developerOptions = true,
@@ -87,8 +89,10 @@ class SettingsPrefsTest {
         assertEquals("Default", s.personaName)
         assertEquals("", s.personaText)
         assertEquals("Use main model", s.visionChoice)
+        assertEquals(null, s.lightModel)
         assertEquals(null, s.imageModel)
         assertEquals(null, s.videoModel)
+        assertEquals(null, s.ttsModel)
         assertEquals(null, s.networkProxy)
         assertEquals(0, s.tokenCalls)
         assertEquals(0, s.tokenTotal)

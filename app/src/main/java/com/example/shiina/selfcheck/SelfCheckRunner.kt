@@ -24,8 +24,9 @@ enum class SelfCheckStatus { PASS, FAIL, PARTIAL, UNKNOWN, SKIPPED }
 /**
  * P102 overall verdicts, derived by [SelfCheckSummary.of] from the rows:
  * every row passed → [PASS]; any failure with no partial/skipped → [FAIL];
- * failures mixed with passes, or any partial/skipped row → [PARTIAL];
- * nothing ran at all → [SKIPPED].
+ * failures mixed with passes, any partial row, or skipped rows beside ran
+ * rows → [PARTIAL]; nothing ran at all (no rows, or every row
+ * skipped/unknown) → [SKIPPED].
  */
 enum class SelfCheckVerdict { PASS, PARTIAL, FAIL, SKIPPED }
 
@@ -63,7 +64,7 @@ data class SelfCheckSummary(
 
         /** Pure verdict rule shared with [verdict]. */
         fun ofCounts(pass: Int, partial: Int, failed: Int, skipped: Int): SelfCheckVerdict = when {
-            pass + partial + failed + skipped == 0 -> SelfCheckVerdict.SKIPPED
+            pass + partial + failed == 0 -> SelfCheckVerdict.SKIPPED
             failed == 0 && partial == 0 && skipped == 0 -> SelfCheckVerdict.PASS
             failed > 0 && pass == 0 && partial == 0 && skipped == 0 -> SelfCheckVerdict.FAIL
             else -> SelfCheckVerdict.PARTIAL
@@ -92,7 +93,8 @@ data class SelfCheckRow(
  *    reporting each row's real `granted`/`supported` booleans. A granted
  *    access passes; a supported-but-not-granted access fails with
  *    "not granted" (that is the honest state, not a broken app); an
- *    unsupported access is UNKNOWN ("not supported on this device").
+ *    unsupported access is SKIPPED ("not supported on this device";
+ *    [SelfCheckSummary] counts SKIPPED and the legacy UNKNOWN together).
  * 5. Notification listener — direct `Settings.Secure` read of
  *    `enabled_notification_listeners` via [ComponentList], cross-checked
  *    against `DeviceAccess.notificationAccessEnabled`.
@@ -145,23 +147,40 @@ object SelfCheckRunner {
     }
 
     /**
-     * P102 — the GitHub new-issue URL with the report prefilled as the body.
-     * Pure string work (JVM-tested): the host opens it with ACTION_VIEW.
-     * The [title] is truncated so the URL stays reasonable; the full
-     * report always lands in the body.
+     * P102/P233 — the GitHub new-issue URL with the report prefilled as the
+     * body. Pure string work (JVM-tested): the host opens it with ACTION_VIEW.
+     * The [title] is truncated to 120 chars and the [report] body to
+     * [MAX_ISSUE_BODY_CHARS] (with an explicit truncation note appended) so
+     * the URL stays under browser/manifest intent length limits — a silent
+     * ACTION_VIEW failure on an over-long URL would lose the report.
      */
     fun githubIssueUrl(report: String, title: String = ISSUE_TITLE): String {
         val base = ISSUE_NEW_URL
         val cleanTitle = title.lineSequence().firstOrNull().orEmpty().take(120)
         val encodedTitle = encodeQuery(cleanTitle)
-        val encodedBody = encodeQuery(report)
+        val body = if (report.length > MAX_ISSUE_BODY_CHARS) {
+            report.take(MAX_ISSUE_BODY_CHARS) + "\n…(report truncated to fit the issue URL; use Copy diagnostics for the full text)"
+        } else {
+            report
+        }
+        val encodedBody = encodeQuery(body)
         return "$base?title=$encodedTitle&body=$encodedBody"
     }
+
+    /** Max report chars prefilled into the GitHub issue body (see [githubIssueUrl]). */
+    const val MAX_ISSUE_BODY_CHARS: Int = 6000
 
     private fun encodeQuery(value: String): String =
         java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
 
     const val ISSUE_TITLE = "Shiina self-check report"
+
+    /**
+     * Upstream Mika's new-issue page: Shiina has no repo of its own yet, so
+     * the prefilled report currently lands on Mika's tracker. Repointing
+     * this (and settings/SettingsLinks.kt) is a repo-URL decision tracked
+     * as blocked-host — the prefilling behaviour itself is real either way.
+     */
     const val ISSUE_NEW_URL = "https://github.com/wangzan101/Mika/issues/new"
 
     // --- individual checks (each returns its row from a real call) ----------

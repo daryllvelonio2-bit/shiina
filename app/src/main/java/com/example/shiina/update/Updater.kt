@@ -74,7 +74,11 @@ sealed interface UpdateError {
     data class Parse(val detail: String) : UpdateError
     data class NoApkAsset(val tagName: String) : UpdateError
     data class ChecksumMismatch(val expected: String, val actual: String) : UpdateError
+    /** Downloaded bytes != the release API's asset size: truncated/corrupt, file deleted. */
+    data class SizeMismatch(val expectedBytes: Long, val actualBytes: Long) : UpdateError
     data object FileProviderMissing : UpdateError
+    /** `PackageManager.canRequestPackageInstalls()` is false: Android will not let us prompt. */
+    data object InstallNotAllowed : UpdateError
     data class Io(val message: String) : UpdateError
 }
 
@@ -399,6 +403,12 @@ object Updater {
             if (!target.isFile || target.length() == 0L) {
                 return DownloadResult.Failed(UpdateError.Io("Downloaded file is empty"))
             }
+            // Integrity vs the release API's declared size (when it gave one):
+            // a short/long file is truncated or wrong even before digest checks.
+            if (asset.sizeBytes > 0L && downloaded != asset.sizeBytes) {
+                target.delete()
+                return DownloadResult.Failed(UpdateError.SizeMismatch(asset.sizeBytes, downloaded))
+            }
             val expected = asset.digest
                 ?.substringAfter(":", missingDelimiterValue = "")
                 ?.trim()?.lowercase()
@@ -432,9 +442,17 @@ object Updater {
     /**
      * Opens the system installer for [file] via the manifest FileProvider
      * (`<package>.fileprovider`, roots include cache/). Returns
-     * [UpdateError.FileProviderMissing] when the provider is not declared.
+     * [UpdateError.FileProviderMissing] when the provider is not declared and
+     * [UpdateError.InstallNotAllowed] when
+     * `PackageManager.canRequestPackageInstalls()` is false (the per-app
+     * "install unknown apps" grant — checked live here instead of letting the
+     * installer intent fail silently; minSdk 29 > API 26 so the call is safe).
+     * The manifest declares `REQUEST_INSTALL_PACKAGES` (P230).
      */
     fun install(context: Context, file: File): InstallResult {
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            return InstallResult.Failed(UpdateError.InstallNotAllowed)
+        }
         if (!providerAvailable(context)) return InstallResult.Failed(UpdateError.FileProviderMissing)
         if (!file.isFile) return InstallResult.Failed(UpdateError.Io("Update file is missing"))
         val uri = runCatching { FileProvider.getUriForFile(context, providerAuthority(context), file) }
@@ -526,6 +544,9 @@ fun UpdateReadyCapsule(modifier: Modifier = Modifier) {
                     is InstallResult.Failed -> error = when (r.error) {
                         is UpdateError.FileProviderMissing ->
                             "Cannot install: no FileProvider is declared in the manifest."
+                        is UpdateError.InstallNotAllowed ->
+                            "Android has not allowed Shiina to install packages yet. Grant it in system " +
+                                "Settings → Apps → Shiina → Install unknown apps, then tap Install again."
                         else -> "Install could not be opened."
                     }
                 }
@@ -698,6 +719,10 @@ fun UpdateRootSection(onOpenMirrors: (() -> Unit)? = null, modifier: Modifier = 
                             when (val e = d.error) {
                                 is UpdateError.ChecksumMismatch ->
                                     "Checksum mismatch (expected ${e.expected.take(16)}…, got ${e.actual.take(16)}…). The file was deleted; install nothing."
+                                is UpdateError.SizeMismatch ->
+                                    "Download incomplete: release asset is ${e.expectedBytes} bytes, got ${e.actualBytes}. The file was deleted; install nothing."
+                                is UpdateError.InstallNotAllowed ->
+                                    "Android has not allowed Shiina to install packages yet. Grant it in system Settings → Apps → Shiina → Install unknown apps, then try again."
                                 is UpdateError.Http -> "Download failed: HTTP ${e.code}."
                                 is UpdateError.FileProviderMissing ->
                                     "Cannot install: no FileProvider is declared in the manifest."

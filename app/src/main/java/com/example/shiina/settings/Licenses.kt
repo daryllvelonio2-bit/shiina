@@ -11,6 +11,9 @@ package com.example.shiina.settings
  *    `androidx.compose.material3:material3`, `androidx.compose.material:material-icons-extended`,
  *    `androidx.compose.ui:ui-tooling-preview` (debug only), `org.jetbrains.kotlinx:kotlinx-coroutines-android`,
  *    `org.jetbrains.kotlinx:kotlinx-serialization-json`, `com.squareup.okhttp3:okhttp`,
+ *    `com.google.protobuf:protobuf-javalite`, `io.opentelemetry.proto:opentelemetry-proto`
+ *    (declared by `:app` for OTLP export; `:core` extracts its schemas at build time),
+ *    `dev.rikka.shizuku:api` + `dev.rikka.shizuku:provider`,
  *    and for tests `junit:junit` + `org.json:json`.
  *  - `core/build.gradle.kts` — `com.google.protobuf:protobuf-javalite`,
  *    `io.opentelemetry.proto:opentelemetry-proto` (schemas extracted at build time),
@@ -23,7 +26,7 @@ package com.example.shiina.settings
  *
  * Licence names come from each artifact's own POM / LICENSE file, not from guesswork:
  * Apache-2.0 for the AndroidX, Kotlin, KotlinX, OkHttp, Apache Commons, SnakeYAML, Xerial,
- * Conscrypt, OpenTelemetry and AGP artifacts; BSD-3-Clause for protobuf (Google);
+ * Conscrypt, OpenTelemetry, Shizuku and AGP artifacts; BSD-3-Clause for protobuf (Google);
  * MIT for jsoup; EPL-1.0 for JUnit 4; public domain for org.json. No version numbers are
  * copied in here on purpose — they live in the catalog and would drift.
  */
@@ -59,16 +62,17 @@ val SHIINA_LICENSES: List<LicenseEntry> = listOf(
     LicenseEntry("KotlinX Serialization JSON", "Apache-2.0", LicenseScope.Runtime),
     LicenseEntry("OkHttp", "Apache-2.0", LicenseScope.Runtime),
     LicenseEntry("Protocol Buffers (javalite)", "BSD-3-Clause", LicenseScope.Runtime, "Google; generated trace classes"),
+    LicenseEntry("OpenTelemetry Proto", "Apache-2.0", LicenseScope.Runtime, "trace schemas extracted by :core at build time; declared by :app for OTLP export"),
     LicenseEntry("Apache Commons Compress", "Apache-2.0", LicenseScope.Runtime),
     LicenseEntry("SnakeYAML Engine", "Apache-2.0", LicenseScope.Runtime, "SKILL.md headers"),
     LicenseEntry("jsoup", "MIT", LicenseScope.Runtime, "web_fetch reads pages"),
+    LicenseEntry("Shizuku API + Provider", "Apache-2.0", LicenseScope.Runtime, "optional privileged user service when Shizuku is installed and authorized"),
     // --- debug builds -------------------------------------------------------
     LicenseEntry("Compose UI Tooling Preview", "Apache-2.0", LicenseScope.Debug),
     // --- build time ---------------------------------------------------------
     LicenseEntry("Android Gradle Plugin", "Apache-2.0", LicenseScope.Build),
     LicenseEntry("Kotlin Gradle plugin + Compose compiler", "Apache-2.0", LicenseScope.Build),
     LicenseEntry("protobuf-gradle-plugin", "Apache-2.0", LicenseScope.Build),
-    LicenseEntry("OpenTelemetry Proto", "Apache-2.0", LicenseScope.Build, "trace schemas extracted at build time"),
     // --- tests --------------------------------------------------------------
     LicenseEntry("JUnit 4", "EPL-1.0", LicenseScope.Test),
     LicenseEntry("OkHttp MockWebServer", "Apache-2.0", LicenseScope.Test),

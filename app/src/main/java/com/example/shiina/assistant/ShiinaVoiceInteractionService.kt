@@ -24,7 +24,33 @@ import android.service.voice.VoiceInteractionSessionService
  * - chat reply: the host's `onSendToChat` decides whether a model is
  *   connected; null host = "no model connected", never a canned answer.
  */
-class ShiinaVoiceInteractionService : VoiceInteractionService()
+class ShiinaVoiceInteractionService : VoiceInteractionService() {
+    override fun onReady() {
+        super.onReady()
+        active = this
+    }
+
+    override fun onShutdown() {
+        if (active === this) active = null
+        super.onShutdown()
+    }
+
+    companion object {
+        @Volatile private var active: ShiinaVoiceInteractionService? = null
+
+        /**
+         * Opens one assistant session on the bound service — the same panel
+         * long-press-power opens — for [ShiinaAssistActivity] launches.
+         * False (nothing shown) while the system has no Shiina service bound.
+         */
+        fun showSession(): Boolean {
+            val service = active ?: return false
+            return runCatching {
+                service.showSession(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
+            }.isSuccess
+        }
+    }
+}
 
 /** Session factory the system actually binds (P235). */
 class ShiinaVoiceInteractionSessionService : VoiceInteractionSessionService() {
@@ -84,7 +110,12 @@ class AssistSession(context: android.content.Context) : VoiceInteractionSession(
  */
 object AssistPanelHolder {
 
-    /** Extra key on the fallback MainActivity launch carrying "opened as assistant". */
+    /**
+     * Extra key on the fallback MainActivity launch carrying "opened as assistant".
+     * Informational only: the host (`ShiinaApp`, not owned here) surfaces the
+     * panel by polling [visible] (set in `onSessionShown` before the launch),
+     * and no host code reads this extra — removing it would change nothing.
+     */
     const val EXTRA_ASSIST_PANEL = "com.example.shiina.assist.PANEL"
 
     @Volatile

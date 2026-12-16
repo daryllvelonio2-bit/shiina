@@ -26,6 +26,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.example.shiina.core.remote.RelayClient
+import com.example.shiina.core.remote.RelayGateway
+import com.example.shiina.core.remote.RelayPairing
+import com.example.shiina.core.remote.RelayState
+import com.example.shiina.remoteapp.RemoteHostHolder
+import com.example.shiina.remoteapp.RemoteHostStart
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -44,22 +50,22 @@ import java.util.Locale
 /**
  * P205: relay/companion config CRUD + real reachability probe.
  *
- * Start/stop verdict (REPORT, evidence): core `RemoteHost` binds a plain
- * `java.net.ServerSocket` via `MiniHttpServer` (HttpServer.kt — zero android.*
- * imports, constructor takes `tasks: RemoteTasks`, token supplier, port), so
- * the socket itself IS bindable from app code. But `RemoteHost` cannot be
- * constructed usefully app-side today: it requires a `RemoteTasks`
- * implementation, and grep finds none in `:app` (only the core interface,
- * `RemoteTaskService`, and `McpTaskTools` consumers). Wiring start/stop here
- * would mean inventing that task service (ChatLoopRunner-backed) inside this
- * package — host work, deliberately not done. So no start/stop buttons are
- * shown; instead the page states the missing piece and the probe is the only
- * live action. `RelayClient.start(RelayPairing)` has the same dependency
- * (it forwards gateway requests into a `handle: (HttpRequest) -> HttpResponse`
- * that the host must supply from RemoteHost.handle).
+ * Start/stop: ShiinaApp holds the one [RemoteHostHolder] over the live
+ * ChatState (auto-start attempt at composition) and mounts it here as
+ * [remoteHost]; the Local server card then shows real status with
+ * Start/Stop.
+ *
+ * Pairing + forwarding (host wiring): the Pair button calls core
+ * `RelayGateway.pair(code)` with the gateway origin + code typed here
+ * and seals the returned device token via [RelayStore.save] (the
+ * pair-token field stays a saved-config view, not a pairing input).
+ * While this page is composed and a holder is mounted, a core
+ * [RelayClient] forwards relay requests into `remoteHost.handle(...)`
+ * and stops on dispose; its real [RelayState] shows in Status. Without
+ * a mounted holder the client never starts and both cards say so.
  */
 @Composable
-fun RelayRoot(onBack: () -> Unit) {
+fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
     val scope = rememberCoroutineScope()
@@ -69,6 +75,34 @@ fun RelayRoot(onBack: () -> Unit) {
     var token by remember(context) { mutableStateOf(config.pairToken.orEmpty()) }
     var probing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var hostTick by remember { mutableStateOf(0) }
+    var hostBusy by remember { mutableStateOf(false) }
+    var pairCode by remember { mutableStateOf("") }
+    var pairingBusy by remember { mutableStateOf(false) }
+    var relayState by remember { mutableStateOf(RelayState.Off) }
+    // One forwarding client per mounted holder; it lives with this
+    // composition and stops on dispose (see the effects below).
+    val relayClient = remember(remoteHost, scope) {
+        remoteHost?.let { holder -> RelayClient(scope, handle = { req -> holder.handle(req) }) }
+    }
+    androidx.compose.runtime.LaunchedEffect(relayClient, config.gatewayUrl, config.pairToken) {
+        val client = relayClient ?: return@LaunchedEffect
+        val savedToken = config.pairToken?.takeIf { it.isNotBlank() }
+        if (savedToken == null || config.gatewayUrl.isBlank()) {
+            client.stop()
+        } else {
+            runCatching { client.start(RelayPairing(config.gatewayUrl, savedToken)) }
+                .onFailure {
+                    message = "Relay connection could not start: ${it.message ?: it.javaClass.simpleName}"
+                }
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(relayClient) {
+        relayClient?.state?.collect { relayState = it }
+    }
+    DisposableEffect(relayClient) {
+        onDispose { relayClient?.stop() }
+    }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -93,10 +127,11 @@ fun RelayRoot(onBack: () -> Unit) {
                 RelayField("Pair token (sealed)", token, "Paste the device token", password = true) {
                     token = it
                 }
+                RelayField("Pairing code", pairCode, "Code shown by the gateway") { pairCode = it }
                 Text(
-                    "The token is sealed on this phone (SecretEnvelope + AndroidKeyStore). " +
-                        "Pairing itself runs through core RelayGateway.pair(code) once the host wires it — " +
-                        "this page never fakes a pairing.",
+                    "Pairing calls the gateway with this code (core RelayGateway.pair) and seals " +
+                        "the returned device token on this phone (SecretEnvelope + AndroidKeyStore). " +
+                        "The pair-token field above is the saved config view; the code is never stored.",
                     style = ShiinaType.Hint, color = c.ink3,
                     modifier = Modifier.padding(top = 4.dp),
                 )
@@ -120,6 +155,68 @@ fun RelayRoot(onBack: () -> Unit) {
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(8.dp))
+                    ShiinaButton(
+                        if (pairingBusy) "Pairing…" else "Pair",
+                        {
+                            if (pairingBusy) return@ShiinaButton
+                            val code = pairCode.trim()
+                            val origin = gateway.trim()
+                            if (origin.isBlank() || code.length !in 8..64) {
+                                message = "Enter the gateway URL and a pairing code (8–64 characters)."
+                                return@ShiinaButton
+                            }
+                            pairingBusy = true
+                            scope.launch {
+                                val outcome = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        RelayGateway(RelayGateway.parse(origin), RelayGateway.http())
+                                            .pair(code)
+                                    }
+                                }
+                                pairingBusy = false
+                                outcome.fold(
+                                    onSuccess = { paired ->
+                                        val next = RelayConfig(
+                                            gatewayUrl = paired.gateway,
+                                            deviceName = deviceName.trim(),
+                                            pairToken = paired.deviceToken,
+                                            lastProbeAtMs = config.lastProbeAtMs,
+                                            lastProbeResult = config.lastProbeResult,
+                                        )
+                                        if (RelayStore.save(context, next)) {
+                                            config = RelayStore.load(context)
+                                            gateway = config.gatewayUrl
+                                            deviceName = config.deviceName
+                                            token = config.pairToken.orEmpty()
+                                            pairCode = ""
+                                            message = "Paired with the gateway; the relay connection is starting."
+                                        } else {
+                                            message = "Paired, but the device token could not be sealed — nothing was saved. Pair again."
+                                        }
+                                    },
+                                    onFailure = { e ->
+                                        if (e is kotlinx.coroutines.CancellationException) throw e
+                                        message = when (e) {
+                                            is RelayGateway.Failure -> when {
+                                                e.unauthorized -> "The gateway rejected that pairing code."
+                                                e.rateLimited -> "The gateway rate-limited pairing; wait, then retry."
+                                                else -> "Pairing failed: the gateway request failed."
+                                            }
+                                            is IllegalArgumentException ->
+                                                "Pairing failed: ${e.message ?: "bad gateway URL or code"}"
+                                            else -> "Pairing failed: ${e.message ?: e.javaClass.simpleName}"
+                                        }
+                                    },
+                                )
+                            }
+                        },
+                        large = false,
+                        enabled = !pairingBusy && gateway.isNotBlank() && pairCode.trim().length in 8..64,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row {
                     ShiinaButton(
                         if (probing) "Probing…" else "Probe gateway",
                         {
@@ -168,6 +265,22 @@ fun RelayRoot(onBack: () -> Unit) {
                 chevron = false,
             )
             ListRow(
+                "Relay connection",
+                value = when {
+                    relayClient == null -> "No server holder mounted"
+                    config.pairToken.isNullOrBlank() -> "Not paired"
+                    else -> when (relayState) {
+                        RelayState.Off -> "Off"
+                        RelayState.Connecting -> "Connecting"
+                        RelayState.Online -> "Online"
+                        RelayState.Offline -> "Offline (reconnecting)"
+                        RelayState.Unauthorized -> "Unauthorized — pair again"
+                        RelayState.Incompatible -> "Incompatible gateway"
+                    }
+                },
+                chevron = false,
+            )
+            ListRow(
                 "Last probe",
                 value = config.lastProbeAtMs?.let { formatRelayTime(it) } ?: "Not probed",
                 chevron = false,
@@ -182,14 +295,82 @@ fun RelayRoot(onBack: () -> Unit) {
 
         GroupLabel("Local server")
         GroupCard {
-            Text(
-                "No server is started from this page. Core RemoteHost can bind a plain socket, " +
-                    "but it needs a RemoteTasks implementation (the host's ChatLoopRunner-backed task " +
-                    "service) that does not exist in the app yet — so start/stop buttons would be fake. " +
-                    "The probe above is the only live action here.",
-                style = ShiinaType.Body, color = c.ink3,
-                modifier = Modifier.padding(16.dp),
-            )
+            if (remoteHost == null) {
+                Text(
+                    "No server holder was passed to this page, so nothing is " +
+                        "started or stopped from here. The host (ShiinaApp) holds " +
+                        "the one RemoteHostHolder over the live chat; when it " +
+                        "mounts it here, Start/Stop and live status appear below.",
+                    style = ShiinaType.Body, color = c.ink3,
+                    modifier = Modifier.padding(16.dp),
+                )
+            } else {
+                @Suppress("UNUSED_EXPRESSION") hostTick
+                ListRow(
+                    "Server",
+                    value = if (remoteHost.running) "Running" else "Stopped",
+                    first = true, chevron = false,
+                )
+                ListRow(
+                    "Bound port",
+                    value = if (remoteHost.running) remoteHost.boundPort.toString() else "—",
+                    chevron = false,
+                )
+                ListRow(
+                    "Recent clients (10 min)",
+                    value = remoteHost.activity.recentClients.toString(),
+                    chevron = false,
+                )
+                ListRow(
+                    "Last request",
+                    value = remoteHost.activity.lastRequestAtMs?.let { formatRelayTime(it) } ?: "None yet",
+                    chevron = false,
+                )
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row {
+                        ShiinaButton(
+                            "Start server",
+                            {
+                                if (hostBusy) return@ShiinaButton
+                                hostBusy = true
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) { remoteHost.start() }
+                                    message = when (result) {
+                                        is RemoteHostStart.Started ->
+                                            "Server started on port ${result.port}."
+                                        is RemoteHostStart.AlreadyRunning ->
+                                            "Server already running on port ${result.port}."
+                                        is RemoteHostStart.Refused ->
+                                            "Not started: ${result.message}"
+                                        is RemoteHostStart.BindFailed ->
+                                            "Bind failed: ${result.message}"
+                                    }
+                                    hostTick++
+                                    hostBusy = false
+                                }
+                            },
+                            large = false, enabled = !hostBusy && !remoteHost.running,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        ShiinaButton(
+                            "Stop server",
+                            {
+                                if (hostBusy) return@ShiinaButton
+                                hostBusy = true
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { remoteHost.stop() }
+                                    message = "Server stopped."
+                                    hostTick++
+                                    hostBusy = false
+                                }
+                            },
+                            large = false, enabled = !hostBusy && remoteHost.running,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
         }
 
         FooterNote("Probe is a real HTTP GET to the gateway origin; the result code or error is shown verbatim.")

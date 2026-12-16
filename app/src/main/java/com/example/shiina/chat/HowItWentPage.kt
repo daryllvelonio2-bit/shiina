@@ -16,7 +16,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -34,6 +36,21 @@ import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
+
+/**
+ * A13: state-bound entry to the read-only "How it went" page. Reads the
+ * task's real run events/state snapshots (ChatState.runEvents/runState —
+ * the A17 consumers) through [buildTimeline] and renders [HowItWentPage].
+ * "See how it went ›" (WorkBlock) routes here; "See process ›" routes to
+ * the live RunDetailPage instead.
+ */
+@Composable
+fun HowItWentRoute(state: ChatState, taskId: String, onBack: () -> Unit) {
+    val events by state.runEventsFlow(taskId).collectAsState()
+    val taskState by state.runStateFlow(taskId).collectAsState()
+    val (header, steps) = remember(events, taskState) { buildTimeline(events, taskState) }
+    HowItWentPage(header = header, steps = steps, onBack = onBack)
+}
 
 /**
  * Read-only "How it went" page for one run. Layout copied from Mika's
