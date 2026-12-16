@@ -2101,6 +2101,10 @@ class ChatState(
 
     private fun finishTaskCard(session: TaskSession, phase: TaskPhase) {
         removeWork(session)
+        // The streamed preview bubble is a live view of the running task, not
+        // the final answer: drop it here so the result/failure bubble appended
+        // by the finish paths is the only copy of the terminal text.
+        removeTaskStream(session)
         val idx = taskCardIndex(session)
         if (idx >= 0) {
             val card = (items[idx] as ChatItem.Task).card
