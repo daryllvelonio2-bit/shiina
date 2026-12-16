@@ -17,16 +17,16 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
-/** 一次 OpenRouter 授权的随机值:每次新生成。[callbackUrl] 是这次本机监听的回调地址。 */
+/** Random values of one OpenRouter authorization: freshly generated each time. [callbackUrl] is this attempt's local callback address. */
 data class OpenRouterAttempt(val state: String, val verifier: String, val callbackUrl: String) {
     val challenge: String get() = Pkce.challenge(verifier)
 }
 
 /**
- * 用 OpenRouter 账号登录:OpenRouter 官方给第三方应用的 OAuth PKCE。在浏览器里打开授权页,用户同意后带着 `code`
- * 回到本机回调,再用 `code` 和校验串换一把属于这个用户的 API Key。换到的就是普通的 OpenRouter Key,
- * 之后和填 Key 的 OpenRouter 服务商一样用(列模型、调用都走 [API_BASE])。
- * Key 不进日志;异常文字里只有类别和错误代码。
+ * Sign in with an OpenRouter account: OpenRouter's official OAuth PKCE for third-party apps. Open the authorization page in the browser; after the user agrees, the browser returns to the local callback carrying a `code`,
+ * which with the verifier exchanges for an API Key belonging to this user. What comes back is an ordinary OpenRouter Key,
+ * used afterwards exactly like a pasted-Key OpenRouter provider (model listing and calls through [API_BASE]).
+ * Keys never enter logs; exception text holds only class and error code.
  */
 class OpenRouterAuth(
     private val http: OkHttpClient,
@@ -37,7 +37,7 @@ class OpenRouterAuth(
 
     fun newAttempt(callbackUrl: String) = OpenRouterAttempt(Pkce.state(), Pkce.verifier(), callbackUrl)
 
-    /** 授权页地址:回调地址、S256 校验、Key 的名字(预填,用户可改)、state。 */
+    /** Authorization page URL: callback address, S256 challenge, Key name (prefilled, user-editable), state. */
     fun authorizeUrl(attempt: OpenRouterAttempt): String = authUrl.toHttpUrl().newBuilder()
         .addQueryParameter("callback_url", attempt.callbackUrl)
         .addQueryParameter("code_challenge", attempt.challenge)
@@ -47,8 +47,8 @@ class OpenRouterAuth(
         .build().toString()
 
     /**
-     * 本机回调收不收这一次:state 对得上的收;没带 state、没带 code、带了 `error` 的(用户在授权页拒绝时 OpenRouter 不带 state)也收,
-     * 当作没同意。别的(带 code 却没有或对不上 state,或什么都没带)不收:不是这次发起的,回 400 接着等。
+     * Whether the local callback accepts this hit: a matching state is accepted; no state, no code, or an `error` (OpenRouter sends no state when the user refuses on the authorization page) is also accepted,
+     * counting as not agreed. Anything else (a code with a missing or mismatched state, or nothing at all) is rejected: not from this attempt, reply 400 and keep waiting.
      */
     fun accepts(params: Map<String, String>, attempt: OpenRouterAttempt): Boolean {
         val state = params["state"]
@@ -56,7 +56,7 @@ class OpenRouterAuth(
         return params["code"].isNullOrEmpty() && !params["error"].isNullOrEmpty()
     }
 
-    /** 从回调里取出 `code`;没有就是用户没同意(或授权页报了错)。 */
+    /** Take the `code` from the callback; absent means the user did not agree (or the authorization page errored). */
     fun readCallback(params: Map<String, String>, attempt: OpenRouterAttempt): String {
         val state = params["state"]
         if (state != null && state != attempt.state) throw AccountSignInException(AccountSignInFailure.Rejected, "state")
@@ -67,8 +67,8 @@ class OpenRouterAuth(
     }
 
     /**
-     * 用 `code` 和校验串换 Key(`POST /api/v1/auth/keys`)。400 是校验方式对不上,403 是 code 或校验串不对、或 code 过期(10 分钟)。
-     * 出错时只带回状态码,不带响应正文。
+     * Exchange `code` + verifier for a Key (`POST /api/v1/auth/keys`). 400 means the challenge method does not match, 403 means a bad code or verifier, or an expired code (10 minutes).
+     * On failure only the status code comes back, never the response body.
      */
     suspend fun exchange(code: String, attempt: OpenRouterAttempt): String {
         val body = buildJsonObject {
@@ -96,22 +96,22 @@ class OpenRouterAuth(
     companion object {
         const val AUTH_URL = "https://openrouter.ai/auth"
         const val KEYS_URL = "https://openrouter.ai/api/v1/auth/keys"
-        /** 换到的 Key 调用的接口根,和 OpenRouter 预设一样。 */
+        /** Endpoint root the obtained Key calls, same as the OpenRouter preset. */
         const val API_BASE = "https://openrouter.ai/api/v1"
-        /** 用户在 OpenRouter 上管理(删除)Key 的页面。 */
+        /** The page where the user manages (deletes) Keys on OpenRouter. */
         const val KEYS_PAGE = "https://openrouter.ai/settings/keys"
-        /** 授权页上预填的 Key 名字,用户在 Keys 页上靠它认出是哪一把。 */
-        const val KEY_LABEL = "Mika"
-        /** 回调地址用 localhost(OpenRouter 写明本机回调任意端口都可以);监听只绑 127.0.0.1。 */
+        /** The Key name prefilled on the authorization page; the user recognizes the key by it on the Keys page. */
+        const val KEY_LABEL = "Shiina"
+        /** The callback address uses localhost (OpenRouter states any local port works); the listener binds only 127.0.0.1. */
         const val CALLBACK_HOST = "localhost"
         private val JSON_TYPE = "application/json".toMediaType()
     }
 }
 
 /**
- * 走一遍 OpenRouter 登录:开本机回调 → [openBrowser] 打开授权页 → 等回调 → 换 Key。
- * 换 Key 这一步(至多 [finishTimeoutMs])做完才把结果网页回给浏览器:[page] 收到 null 是成功,否则是失败的原因。
- * 失败抛 [AccountSignInException];取消照常往外抛。返回换到的 API Key。
+ * Run one OpenRouter sign-in: start the local callback -> [openBrowser] opens the authorization page -> wait for the callback -> exchange for a Key.
+ * Only after the exchange step finishes (within [finishTimeoutMs]) is a result page returned to the browser: [page] receives null on success, otherwise the failure reason.
+ * Failures throw [AccountSignInException]; cancellation propagates as-is. Returns the obtained API Key.
  */
 suspend fun signInWithOpenRouter(
     auth: OpenRouterAuth,

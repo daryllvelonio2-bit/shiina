@@ -2,29 +2,29 @@ package com.example.shiina.core.proactive
 
 import com.example.shiina.core.model.ChatModel
 
-/** 判定实际会用的服务商和模型(轻量模型,没有用主模型);[providerName] 只给界面说是哪一家。 */
+/** The provider and model that triage will actually use (a light model, not the main model); [providerName] is only for telling the UI which provider it is. */
 data class TriageTarget(val providerId: String, val providerName: String, val model: String)
 
 /**
- * 后台的模型请求是哪一种。回复有多长差得很远:判定、归纳话题回的是几条短的标记;分段、当日、周、月归纳回的是
- * 十几句、每句上百字的话([long])。建模型时据此定回复上限,不能一个上限管所有的。
+ * Replies to background model requests vary greatly in length: triage and topic-learning return a few short markers; span, day, week, and month digests return
+ * a dozen-plus sentences of over a hundred characters each ([long]). Model creation sets the reply cap accordingly; one cap cannot cover all of them.
  */
 enum class ProactiveCall(val long: Boolean) {
     Triage(false), Learn(false), Notes(true), Day(true), Span(true),
 }
 
-/** 建好的模型和它用的服务商、模型:两样出自同一次读配置,发请求前就对着这个 [target] 查同意。 */
+/** The built model together with the provider and model it uses: both come from the same configuration read, and consent is checked against this [target] before sending a request. */
 class TargetedModel(val target: TriageTarget, val model: ChatModel)
 
 /**
- * 这一次发给哪一家的哪个模型:读取通知开着时就是模型页里选好的那个(不另外问)。请求发出时记下,回来时对一下,
- * 中途换了模型或关了开关,这次的结果不用。
+ * Which provider's which model this request goes to: when notification reading is on, it is the model chosen on the model page (never asked separately). Recorded when the request is sent, checked when it returns;
+ * if the model was switched or the toggle turned off in between, this result is discarded.
  */
 data class TriageConsent(val providerId: String, val model: String) {
-    /** 有模型可用就算数;没有模型时不算。 */
+    /** Counts as long as a model is available; does not count when there is no model. */
     fun covers(target: TriageTarget?): Boolean = target != null
 
-    /** 记下的是不是正好这一家的这个模型(连不上时记下是谁连不上,换了就马上再试)。 */
+    /** Whether what was recorded is exactly this provider's this model (when unreachable, records who was unreachable; if it changed, retry immediately). */
     fun isFor(target: TriageTarget?): Boolean = target != null && target.providerId == providerId && target.model == model
 
     companion object {
@@ -32,12 +32,12 @@ data class TriageConsent(val providerId: String, val model: String) {
     }
 }
 
-/** 后台的模型请求(判定和归纳)现在能不能发。 */
+/** Whether background model requests (triage and learning) may be sent now. */
 enum class TriageGate {
     Off,
-    /** 开着,但没配模型。 */
+    /** On, but no model configured. */
     NoModel,
-    /** 开着,但还没同意过(没配模型时打开的,配好之后在页面上确认)。 */
+    /** On, but consent has not been given yet (enabled before a model was configured; confirm on the page once configured). */
     NeedsConsent,
     Ready;
 

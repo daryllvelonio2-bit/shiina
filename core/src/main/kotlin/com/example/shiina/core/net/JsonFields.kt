@@ -5,12 +5,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-/** 字段是 JSON 字符串时取出来;数字、布尔、null、对象、数组都算没有。 */
+/** Return the field if it is a JSON string; numbers, booleans, null, objects, and arrays count as absent. */
 internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-/** 字段是任意 JSON 原始值时取它的文本(数字、布尔也算,不查是不是字符串);null、对象、数组算没有。 */
+/** Return the text of any JSON primitive value (numbers and booleans included, without checking whether it is a string); null, objects, and arrays count as absent. */
 internal fun JsonObject.scalar(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
-/** 用这份 [Json] 配置解析成 JSON 对象;不是合法 JSON、或者顶层不是对象,都返回 null。 */
+/** Parse into a JSON object using this [Json] configuration; return null for invalid JSON or a non-object top level. */
 internal fun Json.jsonObjectOrNull(text: String): JsonObject? =
     try { parseToJsonElement(text) as? JsonObject } catch (e: Exception) { null }

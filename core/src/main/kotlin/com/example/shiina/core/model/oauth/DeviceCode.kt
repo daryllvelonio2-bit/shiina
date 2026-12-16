@@ -17,8 +17,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
- * 给用户看的设备码:用户码、验证页、有效期和轮询间隔。设备码本身不在这里,不进界面、不进日志。
- * [verificationUriComplete] 已经带上用户码,主机必须在允许名单里才会用;否则用 [verificationUri]。
+ * The device flow shown to the user: user code, verification page, expiry, and poll interval. The device code itself is not here, never reaches the UI or logs.
+ * [verificationUriComplete] already carries the user code and is used only when its host is on the allowlist; otherwise [verificationUri] is used.
  */
 data class DeviceChallenge(
     val userCode: String,
@@ -28,13 +28,13 @@ data class DeviceChallenge(
     val intervalSec: Long,
 )
 
-/** 一次设备码授权。设备码只留给轮询,不提供给界面。 */
+/** One device-code grant. The device code stays with polling only, never given to the UI. */
 class DeviceGrant internal constructor(
     val challenge: DeviceChallenge,
     internal val deviceCode: String,
 )
 
-/** 轮询一次的结果。错误里只有代码,没有响应正文(正文里可能夹着令牌)。 */
+/** Result of one poll. Errors carry codes only, no response body (a body may contain tokens). */
 sealed interface DevicePoll {
     data object Pending : DevicePoll
     data object SlowDown : DevicePoll
@@ -44,8 +44,8 @@ sealed interface DevicePoll {
 }
 
 /**
- * RFC 8628 设备码:向 [deviceUrl] 要一组码,再向 [tokenUrl] 用设备码换令牌。
- * 两个地址的主机都必须在 [allowedHosts] 里,而且除了本机测试以外必须是 https;对不上就抛 [AccountSignInException],请求不发出去。
+ * RFC 8628 device code: request a code pair from [deviceUrl], then exchange the device code for tokens at [tokenUrl].
+ * Both addresses' hosts must be in [allowedHosts], and https is required except for local tests; any mismatch throws [AccountSignInException] and no request is sent.
  */
 class DeviceCodeClient(
     private val http: OkHttpClient,
@@ -75,7 +75,7 @@ class DeviceCodeClient(
             ?: throw AccountSignInException(AccountSignInFailure.Rejected, "no_user_code")
         val verify = root.str("verification_uri")?.takeIf { it.isNotEmpty() }
             ?: throw AccountSignInException(AccountSignInFailure.Rejected, "no_verification_uri")
-        // 验证页交给调用方按自己的主机名单核对后再打开,这里不发出去
+        // The verification page is handed to the caller to check against its own host allowlist before opening; nothing is opened here
         val complete = root.str("verification_uri_complete")?.takeIf { it.isNotEmpty() }
         val expires = (root["expires_in"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 } ?: DEFAULT_EXPIRES_SEC
         val interval = (root["interval"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 } ?: DEFAULT_INTERVAL_SEC
@@ -85,7 +85,7 @@ class DeviceCodeClient(
         )
     }
 
-    /** 问一次。设备码只放在表单里,不出现在返回的错误里。 */
+    /** Ask once. The device code goes only in the form body, never in returned errors. */
     suspend fun poll(deviceCode: String): DevicePoll {
         val url = OauthUrls.check(tokenUrl, allowedHosts)
         val form = FormBody.Builder()
@@ -152,9 +152,9 @@ class DeviceCodeClient(
 }
 
 /**
- * 等到用户在浏览器里点完,或超时、拒绝、取消。轮询间隔按服务端说的来;[slow_down] 再加 5 秒(RFC 8628)。
- * 用户在浏览器里时 Mika 在后台,网络可能一时不通:连着 [MAX_POLL_FAILURES] 次连不上才算失败,中间照常等下一轮。
- * [sleep] 测试里换成空等;真机用 [delay]。
+ * Wait until the user finishes in the browser, or timeout, denial, or cancellation. Poll interval follows the server; [slow_down] adds 5 seconds (RFC 8628).
+ * While the user is in the browser Shiina runs in the background and the network may drop transiently: only [MAX_POLL_FAILURES] consecutive unreachable polls count as failure, waiting for the next round meanwhile.
+ * [sleep] is a no-op in tests; on device, [delay] is used.
  */
 suspend fun awaitDeviceGrant(
     grant: DeviceGrant,
@@ -192,7 +192,7 @@ suspend fun awaitDeviceGrant(
     throw AccountSignInException(AccountSignInFailure.TimedOut, "expired")
 }
 
-/** 只接受 https(本机测试除外)且主机在名单里的地址。用户信息(userinfo)一律拒绝。 */
+/** Accept only https (except local tests) addresses whose host is on the allowlist. Userinfo is always rejected. */
 object OauthUrls {
     fun check(url: String, allowedHosts: Set<String>): HttpUrl {
         if (!allowed(url, allowedHosts)) throw AccountSignInException(AccountSignInFailure.BadIssuer, "host")
@@ -208,7 +208,7 @@ object OauthUrls {
     }
 }
 
-/** 刷新令牌已不能再用。 */
+/** The refresh token is dead. */
 internal val TERMINAL_REFRESH = setOf(
     "invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired",
     "refresh_token_invalidated", "refresh_token_reused",
@@ -217,6 +217,6 @@ internal val TERMINAL_REFRESH = setOf(
 private const val SLOW_DOWN_MS = 5_000L
 private const val MAX_POLL_FAILURES = 3
 
-/** 真机上等这么久再问下一次。默认参数用函数引用,避免编译器处理不了 lambda 里的挂起调用。 */
+/** On device, wait this long before asking again. The default parameter uses a function reference, so the compiler need not handle a suspend call inside a lambda. */
 internal suspend fun oauthSleep(ms: Long) = delay(ms)
 

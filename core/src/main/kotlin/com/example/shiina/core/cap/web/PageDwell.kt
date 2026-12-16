@@ -10,15 +10,15 @@ import com.example.shiina.core.screen.uistate.PageLimitReached
 import com.example.shiina.core.screen.uistate.PlacePace
 
 /**
- * 一个任务里按 [PagePacing] 停留:看着页面的地址([seen])认出来了新的一页,往下滚时页面自己又拉来一批内容([loadedMore])
- * 也算一页;要换页的动作之前 [before] 补足这一页还没停够的时间,停了多久交给 [onWait](记成这次调用的等待)。
- * [pace] 按主机名给出站点知识对这个网站浏览快慢的说法。
- * 给了 [idle] 且动作不按屏幕坐标做(交了端口)时,停留里按它的安排把页面轻轻滚几下([WebPort.idleScroll]),滚了几下交给 [onIdleScroll]。
- * 同一个网站本任务里来的页到了上限,[before] 不再等,抛 [PageLimitReached]:调用方不做这个动作;
- * 上限只管浏览:正在做的对外动作(发送、提交,[outwardStart] 到 [outwardEnd] 之间)不拦,
- * 本任务在这个网站上做成过对外动作之后不再设上限。
- * 停留中用户插了话([waitOrSteer]),[before] 不再等,抛 [DwellInterrupted]:调用方同样不做这个动作;
- * 这一页没停够的部分不算停过,下次要换页之前照样补足。
+ * Dwell within a task per [PagePacing]: a new page is recognized by URL ([seen]); content the page itself loads more of while scrolling down ([loadedMore])
+ * also counts as a page; before page-changing actions [before] tops up this page's unmet dwell, reporting waited time to [onWait] (recorded as this call's wait).
+ * [pace] gives site knowledge's browsing-speed verdict per hostname.
+ * With [idle] and a non-coordinate action (a port supplied), idle-scroll the page during the dwell per its plan ([WebPort.idleScroll]), reporting scrolls to [onIdleScroll].
+ * At this task's page cap for a site, [before] stops waiting and throws [PageLimitReached]: the caller skips the action;
+ * the cap governs browsing only: an in-progress outward action (send, submit, between [outwardStart] and [outwardEnd]) is never blocked,
+ * and after this task succeeds at an outward action on the site, no cap applies.
+ * A user interjection mid-dwell ([waitOrSteer]): [before] stops waiting and throws [DwellInterrupted]; the caller likewise skips the action;
+ * the unmet portion never counts as dwelled and is topped up before the next page change.
  */
 internal class PageDwell(
     private val pacing: PagePacing,
@@ -27,13 +27,13 @@ internal class PageDwell(
     private val clock: () -> Long = System::currentTimeMillis,
     private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) {
-    /** 停下之后调用(参数是停了多少毫秒)。 */
+    /** Called after waiting (argument: milliseconds waited). */
     var onWait: (Long) -> Unit = {}
 
-    /** 停留里轻轻滚了页面之后调用(参数是滚了几下)。 */
+    /** Called after idle-scrolling the page (argument: scroll count). */
     var onIdleScroll: (Int) -> Unit = {}
 
-    /** 停留里轻轻滚过页面、接着要做动作之前调用(重看动作前的样子,免得把滚动算成动作的效果)。 */
+    /** Called after idle-scrolling during a dwell, before the next action (re-reads the pre-action state so scrolling is not mistaken for the action's effect). */
     var afterIdle: suspend () -> Unit = {}
 
     private var lastUrl: String? = null
@@ -42,7 +42,7 @@ internal class PageDwell(
 
     val paced: Boolean get() = pacing.paced
 
-    /** 看到了页面此刻的地址(读屏、打开网页的结果):和上次看到的不同(不计 # 后面)就是来了新的一页。 */
+    /** Saw the page's current URL (from a read or open result): different from last time (ignoring fragments) means a new page arrived. */
     @Synchronized
     fun seen(url: String?) {
         val u = url?.substringBefore('#')?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
@@ -51,30 +51,30 @@ internal class PageDwell(
         pacing.noteLoad(u, clock(), paceOf(u))
     }
 
-    /** 地址没变,页面自己又拉来了一批内容(往下滚加载更多)。 */
+    /** Same URL, but the page loaded another batch (scroll-down load-more). */
     @Synchronized
     fun loadedMore() {
         lastUrl?.let { pacing.noteLoad(it, clock(), paceOf(it)) }
     }
 
-    /** 用户答过话:各网站的页数重新算。 */
+    /** The user answered: recount pages per site. */
     fun userAnswered() = pacing.userAnswered()
 
-    /** 正在做的对外动作所在的网站(可注册域名);没有为 null。 */
+    /** Site of the in-progress outward action (registrable domain); null when none. */
     @Volatile private var outwardNow: String? = null
 
-    /** 在 [site](网站主机名)上要做一次对外动作:这一次不受页数上限拦。 */
+    /** About to do an outward action on [site] (site hostname): this one is exempt from page caps. */
     fun outwardStart(site: String) { outwardNow = siteKey(site) }
 
-    /** 对外动作做完;[done](做成了)时这个网站不再设页数上限。 */
+    /** Outward action finished; when [done] (succeeded), this site gets no page cap anymore. */
     fun outwardEnd(site: String, done: Boolean) {
         outwardNow = null
         if (done) pacing.outwardDone(site)
     }
 
     /**
-     * 要换页之前:这一页没停够就补足;[target] 是要打开的网址(打开网页时),不给按此刻这一页的网站。返回停了多久。
-     * [port] 给了(动作不按屏幕坐标做)时,停留里可以轻轻滚几下页面。[gate] 时先看页数上限,到了抛 [PageLimitReached]。
+     * Before changing pages: top up this page's dwell; [target] is the URL to open (when opening pages), absent means the current page's site. Returns waited time.
+     * With [port] (non-coordinate action), idle-scroll the page during the dwell. With [gate], check the page cap first, throwing [PageLimitReached] at it.
      */
     suspend fun before(target: String? = null, port: WebPort? = null, gate: Boolean = true): Long {
         val site = target ?: synchronized(this) { lastUrl } ?: return 0
@@ -90,14 +90,14 @@ internal class PageDwell(
         return wait
     }
 
-    /** 停 [ms] 毫秒;用户插了话就不再停,抛 [DwellInterrupted]。 */
+    /** Wait [ms] ms; stop waiting on user interjection and throw [DwellInterrupted]. */
     private suspend fun pause(ms: Long) {
         waitOrSteer { sleep(ms) } ?: throw DwellInterrupted()
     }
 
     /**
-     * 停 [wait] 毫秒,其间按 [plan] 的安排轻轻滚几下;端口说这会儿不便滚(弹框、输入框拿着焦点等)就不再滚,照样停够。
-     * 用户插话截断了停留时,滚过的几下照样报出去、模型手里的那一屏照样标成过时。
+     * Wait [wait] ms, idle-scrolling per [plan] meanwhile; if the port says scrolling is awkward now (dialog, focused input, etc.), stop scrolling but still wait in full.
+     * When a user interjection cuts the dwell short, scrolls made are still reported and the model's screen is still marked stale.
      */
     private suspend fun idleWait(port: WebPort, plan: IdleScroll, wait: Long) {
         val start = clock()
@@ -129,7 +129,7 @@ internal class PageDwell(
 
     private fun hostOf(site: String): String = UrlHost.of(if ("://" in site) site else "https://$site") ?: site
 
-    /** 往下滚之前记下页面已收到的响应;滚完用 [afterScroll] 比,有新的成批数据就是加载了更多。 */
+    /** Before scrolling down, note responses received; after, [afterScroll] compares -- new bulk data means load-more happened. */
     suspend fun scrollMark(port: WebPort): Set<String>? = if (!paced) null else try {
         port.captures(null, null, false).mapTo(HashSet()) { it.id }
     } catch (e: CancellationException) {
@@ -144,7 +144,7 @@ internal class PageDwell(
         if (fresh.any { it.id !in mark && batch(it) }) loadedMore()
     }
 
-    /** 像一批列表数据的响应:成功收完、JSON 或文本、不太小(统计、心跳一类的小响应不算)。 */
+    /** A list-data-like response: completed successfully, JSON or text, not tiny (analytics/heartbeat small responses excluded). */
     private fun batch(c: CapturedResponse): Boolean {
         if (c.state != CapturedResponse.State.DONE || c.status !in 200..299) return false
         val mime = c.mime?.lowercase().orEmpty()
@@ -153,7 +153,7 @@ internal class PageDwell(
     }
 
     private companion object {
-        /** 算作「又来了一批内容」的响应至少这么大。 */
+        /** A response counts as "another batch" only at least this large. */
         const val MORE_MIN_BYTES = 2_048L
     }
 }

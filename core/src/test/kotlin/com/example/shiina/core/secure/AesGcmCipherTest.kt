@@ -31,8 +31,8 @@ class AesGcmCipherTest {
         val first = cipher.encrypt(plain)
         val second = cipher.encrypt(plain)
 
-        assertFalse(first.contentEquals(second)) // 每次加密换一个 IV,同样的明文也不会得到同样的密文
-        // IV 在密文里(前 12 字节),不用外部存
+        assertFalse(first.contentEquals(second)) // Each encryption uses a fresh IV, so the same plaintext never yields the same ciphertext.
+        // The IV is inside the ciphertext (first 12 bytes); nothing needs storing externally.
         assertFalse(first.copyOfRange(AesGcmCipher.IV_BYTES, first.size).contentEquals(plain))
     }
 

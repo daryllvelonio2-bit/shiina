@@ -11,9 +11,9 @@ import com.example.shiina.core.tool.ToolIndex
 import com.example.shiina.core.tool.Verb
 
 /**
- * 路线里认元素的办法:编号只在一次读屏内有效,换成角色、名字、资源 ID、位置(0–999)和同类中的序号。
- * [name] 为空表示不按名字认;形如 `{1}` 表示名字取自本次原话的槽。
- * [uniqueAtRecord]:记录时按这些特征在那一屏里只找到它一个。
+ * How a route recognises an element: ids are only valid within one screen read, so they are replaced by role, name, resource id, position (0-999) and index among its kind.
+ * An empty [name] means do not match by name; a form like `{1}` means the name comes from a slot in this turn's original words.
+ * [uniqueAtRecord]: at record time these features matched only this element on that screen.
  */
 @Serializable
 data class Selector(
@@ -25,15 +25,15 @@ data class Selector(
     val uniqueAtRecord: Boolean = false,
 )
 
-/** 一屏的锚点:前台包名 + 最多 [RouteAnchors.MAX] 段稳定文字。 */
+/** The anchor of one screen: foreground package + at most [RouteAnchors.MAX] segments of stable text. */
 @Serializable
 data class Anchors(val packageName: String?, val texts: List<String>)
 
-/** [argsJson] 已去掉编号,输入文字里的槽写成 `{1}`。 */
+/** [argsJson] has ids stripped; slots in typed text are written `{1}`. */
 @Serializable
 data class RouteStep(val tool: String, val argsJson: String, val target: Selector?, val before: Anchors, val after: Anchors)
 
-/** 一条办成过的做法。[template] 是把原话里的槽值换成 `{n}` 之后的句子。 */
+/** A procedure that has succeeded before. [template] is the sentence after slot values in the original words were replaced with `{n}`. */
 @Serializable
 data class Route(
     val id: String,
@@ -45,22 +45,22 @@ data class Route(
     val successes: Int = 0,
     val consecutiveMisses: Int = 0,
     val missStep: Int? = null,
-    /** 同一步连续因为环境原因没能执行或判断([ReplayOutcome.Diverged.blocked])的次数和那一步;太多也停用(长期卡住的路线不再每次白跑)。 */
+    /** The count of consecutive times this step could not be executed or judged for environmental reasons ([ReplayOutcome.Diverged.blocked]), and which step; too many also disables it (a route stuck for a long time no longer runs in vain every time). */
     val consecutiveBlocked: Int = 0,
     val blockedStep: Int? = null,
     val disabled: Boolean = false,
     val lastUsedMs: Long,
-    /** 给人看的名字:导入时取分享里的标题(另存副本时带编号);自己学会的没有,界面显示模板原字。不进指纹。 */
+    /** The human-readable name: taken from the share title on import (numbered for a saved copy); learned routes have none, and the UI shows the template text. Not part of the fingerprint. */
     val title: String? = null,
 )
 
-/** 路线的大小上限:步数和落盘字节数。 */
+/** The size caps for a route: steps and bytes written to disk. */
 const val MAX_ROUTE_STEPS = 60
 const val MAX_ROUTE_BYTES = 64 * 1024
 
 /**
- * 改名前记下的路线:步骤里的旧工具名换成现在能记进路线的那个工具(几块屏都有的动词,取能回放的那一套)。
- * 现在的名字不动;认不出的留着,回放时按「不是可回放的动作」停下。
+ * Routes recorded before a rename: old tool names in steps are replaced with the tool that can now be recorded in a route (the verbs present on several screens, taking the replayable set).
+ * Current names stay; unrecognised ones are kept, and replay stops on them as "not a replayable action".
  */
 fun Route.withCurrentToolNames(legacy: LegacyNames, tools: ToolIndex): Route {
     if (steps.all { tools[it.tool] != null }) return this
@@ -75,12 +75,12 @@ object RouteCodec {
     fun decode(s: String): Route = json.decodeFromString(Route.serializer(), s)
 }
 
-/** 从读屏里取选择器和锚点。 */
+/** Take selectors and anchors from a screen read. */
 object RouteAnchors {
     const val MAX = 3
     private const val MAX_LEN = 12
-    /** 数字、时间、金额一类每次都可能变,不当锚点。 */
-    private val VOLATILE = Regex("[0-9０-９¥￥$€£%]")
+    /** Numbers, times, amounts and the like may change every time, so they are not anchors. */
+    private val VOLATILE = Regex("[0-9¥$€£%]")
     private val LIST_ROLES = setOf("list", "grid", "recycler", "scroll")
 
     fun stable(text: String): Boolean {
@@ -94,8 +94,8 @@ object RouteAnchors {
         e.bounds[0] >= c.bounds[0] && e.bounds[1] >= c.bounds[1] && e.bounds[2] <= c.bounds[2] && e.bounds[3] <= c.bounds[3]
 
     /**
-     * 可当锚点的文字,按屏上顺序去重,有资源 ID 的排前面。列表、可滚动区里的条目是内容(联系人、消息、商品),
-     * 输入框里的字是用户写的,都不算——只取页面的固定框架(标题栏、标签、按钮)。
+     * Text eligible to be an anchor, deduplicated in on-screen order, those with a resource id first. List and scrollable-area items are content (contacts, messages, products),
+     * and text in input boxes is written by the user -- none of that counts; only the page's fixed frame (title bar, tabs, buttons) is taken.
      */
     fun texts(s: ScreenSnapshot): List<String> {
         val boxes = s.elements.filter(::container)
@@ -111,15 +111,15 @@ object RouteAnchors {
         return Anchors(s.packageName, texts(s).filter { it != self }.take(MAX))
     }
 
-    /** 动作后新出现的文字(动作前那一屏没有的)。 */
+    /** Text newly appearing after an action (not present on the pre-action screen). */
     fun after(before: ScreenSnapshot?, after: ScreenSnapshot): Anchors {
         val old = before?.let(::texts)?.toSet().orEmpty()
         return Anchors(after.packageName, texts(after).filter { it !in old }.take(MAX))
     }
 
     /**
-     * 选择器里的名字:输入框只留提示语(没有就空),那是界面不是用户写的字;
-     * 其余元素的名字要像锚点一样稳定(短、无数字),否则不存名字,只靠角色、资源 ID 和序号认。
+     * The name in a selector: for input boxes only the hint text is kept (empty when absent), because that is the UI, not words the user typed;
+     * other elements' names must be stable like anchors (short, no digits), otherwise the name is not stored and recognition relies on role, resource id and index.
      */
     fun storedName(e: UiElement): String = when {
         e.editable -> if (e.hint && stable(e.name)) e.name.trim() else ""
@@ -129,24 +129,24 @@ object RouteAnchors {
 
     fun selector(s: ScreenSnapshot, e: UiElement): Selector {
         val name = storedName(e)
-        // 按存下来的特征认:名字没存就只比角色和资源 ID
+        // Match by the stored features: with no stored name, compare only role and resource id
         fun same(x: UiElement) = x.role == e.role && x.resourceId == e.resourceId && (name.isEmpty() || x.name.trim() == e.name.trim())
         val ordinal = s.elements.takeWhile { it !== e }.count(::same)
         return Selector(e.role, name, e.resourceId, e.bounds, ordinal, uniqueAtRecord = s.elements.count(::same) == 1)
     }
 
-    /** 包含该点(0–999)的最小元素;同样小时先取能点的。 */
+    /** The smallest element containing the point (0-999); on a tie, prefer the clickable one. */
     fun elementAt(s: ScreenSnapshot, x: Int, y: Int): UiElement? = s.elements
         .filter { it.bounds.size == 4 && x in it.bounds[0]..it.bounds[2] && y in it.bounds[1]..it.bounds[3] }
         .minWithOrNull(compareBy<UiElement> { (it.bounds[2] - it.bounds[0]).toLong() * (it.bounds[3] - it.bounds[1]) }.thenBy { !it.clickable })
 }
 
-/** 生效的写操作:ok 且界面变了,或输入回读一致;启动 App、打开链接成功即算(端口已等到目标在前台)。 */
+/** An effective write: ok and the UI changed, or typed text read back consistently; launching an app or opening a link counts as success (the port has already waited for the target in the foreground). */
 fun effectiveWrite(verb: Verb?, result: JsonObject): Boolean {
     if (result["ok"] != JsonPrimitive(true)) return false
     return result["changed"] == JsonPrimitive(true) || result["verification"] == JsonPrimitive("match") ||
         (verb in OPENS && result["changed"] != JsonPrimitive(false))
 }
 
-/** 打开 App、打开链接:成功就是到了目标那里。 */
+/** Opening an app or a link: success means arriving at the target. */
 internal val OPENS = setOf(Verb.LaunchApp, Verb.OpenLink)

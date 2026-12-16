@@ -17,13 +17,13 @@ import kotlin.math.roundToInt
 import com.example.shiina.core.screen.uistate.WebInfo
 
 /**
- * 页面脚本输出 → ScreenSnapshot。输入形如
- * `{"els":[{"r":"button","n":"搜索","x":120,"y":40,"w":80,"h":32,"id":"go","c":1,"e":0,"s":0}],"vw":412,"vh":915,"dpr":2.625,"trunc":false,"mut":17}`,
- * 坐标为 CSS 像素。center 换成 WebView 像素(优先按 viewportW / vw 换算,其次 dpr),夹在视口内;bounds 按视口归一到 0–999,和手机同一坐标系。
- * 另有可选标记:`ph`=name 是输入框的提示语(placeholder)而不是已填内容,`f`=有输入焦点;文件选择控件的 `r` 为 "file";
- * `st`=空格分开的状态([UiStates] 里的名字,别的丢掉),`u`=链接目标。
- * ref 按数组位置编号:坏掉的条目也占一个号,和页面脚本里的编号表对得上。
- * 坏输入给空列表,不抛异常:读屏失败不该让整个回合崩掉。
+ * Page script output -> ScreenSnapshot. Input shaped like
+ * `{"els":[{"r":"button","n":"Search","x":120,"y":40,"w":80,"h":32,"id":"go","c":1,"e":0,"s":0}],"vw":412,"vh":915,"dpr":2.625,"trunc":false,"mut":17}`,
+ * Coordinates are CSS pixels. center becomes WebView pixels (converted by viewportW / vw first, then dpr), clamped inside the viewport; bounds normalized to 0-999 by viewport, the same coordinate system as the phone.
+ * Other optional marks: `ph` = the name is the input's placeholder hint rather than filled content, `f` = has input focus; a file-select control's `r` is "file";
+ * `st` = space-separated states (names from [UiStates], others dropped), `u` = link target.
+ * refs are numbered by array position: broken entries still take a number, matching the numbering table in the page script.
+ * Bad input yields an empty list, never throws: a failed screen read must not crash the whole turn.
  */
 object PageTree {
     fun parse(json: String, viewportW: Int, viewportH: Int, snapshotId: String, info: WebInfo): ScreenSnapshot {
@@ -72,7 +72,7 @@ object PageTree {
         )
     }
 
-    /** 页面给的数可能是巨大值或无穷:先夹住再取整,别让取整溢出、中心点算到天边。 */
+    /** Numbers from the page may be huge or infinite: clamp before rounding, so rounding cannot overflow or push the center point to the horizon. */
     private fun px(css: Double?, scale: Double): Int = ((css ?: 0.0) * scale).coerceIn(-PX_LIMIT, PX_LIMIT).roundToInt()
 
     private const val PX_LIMIT = 1e6
@@ -82,7 +82,7 @@ object PageTree {
         (this?.get(key) as? JsonPrimitive)?.doubleOrNull?.let { if (it.isFinite()) it.coerceIn(-PX_LIMIT, PX_LIMIT) else 0.0 }
 
 
-    /** 0/1 与 true/false 都认。 */
+    /** Accept both 0/1 and true/false. */
     private fun JsonObject?.flag(key: String): Boolean {
         val p = this?.get(key) as? JsonPrimitive ?: return false
         return p.booleanOrNull ?: ((p.intOrNull ?: 0) != 0)

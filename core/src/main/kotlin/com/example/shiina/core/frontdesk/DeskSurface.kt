@@ -1,17 +1,17 @@
 package com.example.shiina.core.frontdesk
 
-/** 前台要说的一条汇报:[event] 是后台任务的变化,[title] 是派单时给这件任务起的短名。 */
+/** A report the front desk should speak: [event] is the background task's change, [title] is the short name given to the task at dispatch. */
 data class DeskReport(val event: DeskEvent, val title: String)
 
 /**
- * 此刻接着前台的入口(聊天页、语音通话、电话……),按自己的说话方式把汇报说出来。
- * 返回 false 表示入口不在线、没说;说到一半被用户打断时抛 [kotlinx.coroutines.CancellationException]。
+ * The entry currently connected to the front desk (chat page, voice call, phone call, ...), speaks the report in its own way.
+ * Returns false when the entry is offline and nothing was said; throws [kotlinx.coroutines.CancellationException] when interrupted by the user mid-speech.
  */
 interface DeskSurface {
     suspend fun deliver(report: DeskReport): Boolean
 }
 
-/** 没有入口在线时的兜底:写回这条会话、发通知,由 app 层实现。 */
+/** Fallback when no entry is online: write back to this conversation and post a notification; implemented by the app layer. */
 interface DeskSink {
     suspend fun record(conversationId: String, report: DeskReport)
 }

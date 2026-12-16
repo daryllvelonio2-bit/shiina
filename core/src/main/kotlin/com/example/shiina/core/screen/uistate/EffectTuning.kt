@@ -1,33 +1,33 @@
 package com.example.shiina.core.screen.uistate
 
 /**
- * 判动作效果用的全部门槛,集中在一处。都是先定的初值,要按真机上记下的运行(动作前后的界面与结果)校准,
- * 改动时连同 ActionEffectTest、FrameDiffTest 的样例一起看。坐标都按 0–999 归一化。
+ * All thresholds for judging action effects, kept in one place. They are initial values to be calibrated against runs recorded on a real device (UI and results around actions),
+ * and when changing them, review the samples in ActionEffectTest and FrameDiffTest together. Coordinates are normalized to 0-999.
  */
 object EffectTuning {
-    // ---- 界面结构 ----
-    /** 明显变了:至少这么多处变化…… */
+    // ---- UI structure ----
+    /** Clearly changed: at least this many changes... */
     const val MAJOR_MIN = 3
-    /** ……且至少占元素的这个比例。 */
+    /** ...and at least this fraction of elements. */
     const val MAJOR_SHARE = 0.10
-    /** 同一个输入框换了字:前后中心相距不超过这么远。 */
+    /** Text changed in the same input box: centers before and after are at most this far apart. */
     const val NEAR = 50
-    /** 读回时认同一个输入框:中心相距不超过这么远。 */
+    /** Recognizing the same input box when reading back: centers at most this far apart. */
     const val SAME_FIELD = 120
-    /** 有信息量的元素少于这么多(自绘界面)时,大面积的画面变化也算明显变了。 */
+    /** When meaningful elements are fewer than this (custom-drawn UI), a large-area frame change also counts as clearly changed. */
     const val FEW_ELEMENTS = 3
 
-    // ---- 画面(旁证;格子与阈值见 FrameTuning) ----
-    /** 坐标动作看落点周围多大一块(半宽)。 */
+    // ---- Frame (corroboration; cells and thresholds in FrameTuning) ----
+    /** For coordinate actions, how large an area around the landing point to look at (half-width). */
     const val POINT_REGION = 60
 
-    // ---- 等待 ----
-    /** 端口没有在动作里等过界面时,判效果前等界面稳定的上限。 */
+    // ---- Waiting ----
+    /** Cap on waiting for the UI to settle before judging the effect, when the port did not wait for the UI during the action. */
     const val SETTLE_MS = 1_500L
-    /** 看起来没变时再等这么久重看一次(界面可能是异步更新的)。 */
+    /** When nothing appears changed, wait this long and look again (the UI may update asynchronously). */
     const val RECHECK_MS = 700L
-    /** 动作前看一眼最多花的时间;来不及就只按端口的事实判。 */
+    /** Maximum time for the pre-action look; if there is no time, judge only by port facts. */
     const val PROBE_MS = 1_000L
-    /** 动作之后判效果最多多花的时间(等待加读界面);到了就按已有的事实下结论。 */
+    /** Maximum extra time spent judging the effect after an action (waiting plus reading the UI); when it runs out, conclude from the facts at hand. */
     const val BUDGET_MS = 2_500L
 }

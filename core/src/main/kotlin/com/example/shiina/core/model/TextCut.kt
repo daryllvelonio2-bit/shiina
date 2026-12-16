@@ -1,18 +1,18 @@
 package com.example.shiina.core.model
 
 /**
- * 按 UTF-16 单元截到至多 [max] 个,不把一个字符切成两半:emoji 等增补字符是一对代理、占两个单元,切点落在中间时退一格——
- * 半个代理发请求、落盘前编码成 UTF-8 是 `3F`,模型和用户看到的都是问号。退了会空([max] 为 1、开头就是 emoji)时不退。
+ * Truncate to at most [max] UTF-16 units without splitting a character in half: supplementary characters such as emoji are a surrogate pair taking two units, so a cut landing between them backs off one unit --
+ * half a surrogate sent in a request encodes to `3F` in UTF-8 before hitting disk, and both model and user see "?" instead. When backing off would empty the result ([max] is 1 and it starts with an emoji), do not back off.
  */
 fun String.takeWhole(max: Int): String = substring(0, wholeEnd(0, max))
 
-/** 从 [from] 起、至多 [max] 个单元的终点(不含);切点落在一对代理中间时退一格(见 [takeWhole])。 */
+/** The end (exclusive) of at most [max] units starting at [from]; backs off one unit when the cut lands inside a surrogate pair (see [takeWhole]). */
 fun String.wholeEnd(from: Int, max: Int): Int {
     val end = from + max.coerceIn(0, (length - from).coerceAtLeast(0))
     return if (end - 1 > from && end < length && this[end - 1].isHighSurrogate() && this[end].isLowSurrogate()) end - 1 else end
 }
 
-/** 取末尾至多 [max] 个 UTF-16 单元,起点落在一对代理中间时进一格(与 [takeWhole] 对称)。 */
+/** Take the last at most [max] UTF-16 units, advancing one unit when the start lands inside a surrogate pair (mirror of [takeWhole]). */
 fun String.takeLastWhole(max: Int): String {
     val start = length - max.coerceIn(0, length)
     val whole = if (start in 1 until length && this[start].isLowSurrogate() && this[start - 1].isHighSurrogate()) start + 1 else start

@@ -13,7 +13,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
-/** 被输出上限截断的回复里带的工具调用不执行。 */
+/** Tool calls carried by replies truncated by the output limit are not executed. */
 class TruncatedToolCallTest {
     private val events = mutableListOf<RunEvent>()
     private val sink = object : RunSink { override fun event(e: RunEvent) { events += e } }
@@ -25,24 +25,24 @@ class TruncatedToolCallTest {
         val model = FakeModel(
             ModelReply(listOf(listApps), StopReason.MaxTokens, null),
             ModelReply(listOf(listApps), StopReason.ToolUse, null),
-            answerReply("完成"),
+            answerReply("done"),
         )
-        assertAnswered("完成", loop(model).run("看看装了哪些 App"))
+        assertAnswered("done", loop(model).run("see which apps are installed"))
         val returned = model.requests[1].flatMap { it.parts }.filterIsInstance<Part.ToolResult>().single()
         assertEquals("apps", returned.callId)
         assertTrue(returned.isError)
         assertTrue(ReplyCalls.TRUNCATED_CALL in returned.content)
-        // 只有第二次完整的调用真的执行了
+        // Only the second, complete call actually executed
         assertEquals(listOf("phone_list_apps"), executed())
         assertTrue(events.filterIsInstance<RunEvent.State>().any { it.name == ReplyCalls.TRUNCATED_CALL })
     }
 
     @Test fun repeatedTruncationEndsTheRun() = runTest {
         val cut = ModelReply(listOf(listApps), StopReason.MaxTokens, null)
-        val model = FakeModel(cut, cut, cut, answerReply("不该到这里"))
-        val end = loop(model).run("看看装了哪些 App")
+        val model = FakeModel(cut, cut, cut, answerReply("should not reach here"))
+        val end = loop(model).run("see which apps are installed")
         assertEquals(3, model.requests.size)
         assertTrue(executed().isEmpty())
-        assertFalse(end.toString().contains("不该到这里"))
+        assertFalse(end.toString().contains("should not reach here"))
     }
 }

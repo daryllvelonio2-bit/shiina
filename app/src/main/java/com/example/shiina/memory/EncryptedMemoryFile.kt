@@ -14,16 +14,16 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * 整份记忆存成 `memory/memory.bin`,先用密钥库的密钥加密再落盘(A43):内容外面套一层信封
- * ([SecretEnvelope] = `SH1` 魔数 + IV ‖ 密文 ‖ 认证标签),「这段是不是密文」不用猜,也不用
- * 靠 JSON 能不能解析来赌。密钥不出本机,所以这份文件也从云备份里排除
- * (`res/xml/data_extraction_rules.xml`)。
+ * The whole memory is stored as `memory/memory.bin`, encrypted with the keystore key before being written to disk (A43): the content is wrapped in an envelope
+ * ([SecretEnvelope] = `SH1` magic + IV || ciphertext || auth tag), so there is no guessing whether a blob is ciphertext, nor
+ * relying on whether JSON happens to parse. The key never leaves this device, so this file is also excluded from cloud backup
+ * (`res/xml/data_extraction_rules.xml`).
  *
- * 旧文件只迁移一次:没有信封的老文件(更早的密文,或 A43 之前的明文)读出来当作内容,
- * 读完立刻改写成带信封的密文;信封里的版本号保证之后不会再被当成旧文件改写第二次。
- * 写临时文件后原子改名,文件要么是完整密文要么不变。
- * 解不开(密钥丢了、内容被改过/截断)或内容坏了:不覆盖,改名另存,从空开始,[brokenNotice] 给界面提示用;
- * 密钥库一时不可用(没解锁、繁忙)照常抛出,由 `MemoryStore` 当「暂时读不出」,下次再读。
+ * Old files are migrated only once: an old file without an envelope (older ciphertext, or plaintext from before A43) is read as the content,
+ * then immediately rewritten as enveloped ciphertext; the envelope version guarantees it will never again be treated as an old file.
+ * Write to a temp file then rename atomically, so the file is either complete ciphertext or unchanged.
+ * If it cannot be decrypted (key lost, content altered/truncated) or the content is corrupt: do not overwrite, rename it aside and start empty, with [brokenNotice] for display in the UI;
+ * if the keystore is temporarily unavailable (locked, busy) the error propagates as usual, and `MemoryStore` treats it as "temporarily unreadable" and reads again next time.
  */
 class EncryptedMemoryFile(
     dir: File,
@@ -37,28 +37,28 @@ class EncryptedMemoryFile(
     private val serializer = ListSerializer(MemoryItem.serializer())
 
     private val _brokenNotice = MutableStateFlow<String?>(null)
-    /** 另存的坏文件名;null = 没出过问题。 */
+    /** Filename of the corrupt file set aside; null = no problem occurred. */
     val brokenNotice: StateFlow<String?> = _brokenNotice.asStateFlow()
 
     @Synchronized
     override fun load(): List<MemoryItem> {
         if (!file.exists()) return emptyList()
-        val data = file.readBytes() // 读不了是 IO 故障,照常抛出,不当作坏文件处理
+        val data = file.readBytes() // A read failure is an IO fault: propagate it as usual, do not treat it as a corrupt file
         val sealed = SecretEnvelope.isSealedBytes(data)
         val plain = if (sealed) {
-            // 信封里的内容解不开(密钥换了、被改过、被截断):救不回来,另存现场从空开始
+            // The enveloped content cannot be decrypted (key changed, altered, truncated): it cannot be recovered, so set it aside and start empty
             SecretEnvelope.openBytes(cipher, data) ?: run { moveAside(); return emptyList() }
         } else {
-            // 旧文件:那时还没有信封。更早的密文解得开就用它,解不开就说明本来就是明文
+            // Old file: there was no envelope then. If older ciphertext decrypts, use it; if not, it was plaintext to begin with
             PlainData.legacyPlain(data, cipher) ?: data
         }
         val items = try {
             json.decodeFromString(serializer, plain.toString(Charsets.UTF_8))
         } catch (e: Exception) {
-            moveAside() // 内容坏了:另存,别让下一次写入盖掉
+            moveAside() // Content is corrupt: set it aside so the next write does not overwrite it
             return emptyList()
         }
-        // A43:旧文件读一次就改写成密文。改写失败(密钥库忙)不影响这次读出来的结果,下次读再试
+        // A43:An old file is rewritten as ciphertext after one read. A failed rewrite (keystore busy) does not affect what was read this time; try again next read
         if (!sealed) runCatching { save(items) }
         return items
     }
@@ -66,13 +66,13 @@ class EncryptedMemoryFile(
     @Synchronized
     override fun save(items: List<MemoryItem>) {
         memDir.mkdirs()
-        // 加密不了就抛出去(绝不明文落盘),调用方按「落盘失败」处理:记忆还在内存里,令牌可重试
+        // If encryption fails, throw (never write plaintext to disk); the caller treats it as a "write failure": the memory is still in memory and the token can be retried
         val bytes = SecretEnvelope.sealBytes(cipher, json.encodeToString(serializer, items).toByteArray(Charsets.UTF_8))
-        // 先落到磁盘再改名:断电时不会留下改了名却是空的文件
+        // Write to disk first, then rename: a power loss cannot leave a renamed but empty file
         AtomicFiles.write(file, bytes, durable = true, temp = tmp)
     }
 
-    /** 「全部清除」:删记忆文件(含另存的坏文件)。密钥重建由调用方删别名后做。 */
+    /** "Clear all": delete the memory file (including the corrupt file set aside). The caller rebuilds the key after deleting the alias. */
     @Synchronized
     fun wipe() {
         memDir.listFiles()?.forEach { it.delete() }

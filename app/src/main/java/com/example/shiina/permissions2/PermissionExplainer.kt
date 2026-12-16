@@ -11,7 +11,7 @@ import android.provider.Settings
 /**
  * P237 permission parity data + live device reading (host wires the root).
  *
- * Honesty contract (Mika todo P237: "honest in-app explanations"):
+ * Honesty contract (Shiina todo P237: "honest in-app explanations"):
  * - Declared-or-not comes from a live dump of this app's own manifest via
  *   `PackageManager.getPackageInfo(pkg, GET_PERMISSIONS).requestedPermissions`
  *   ([declaredPermissions]) — the real `<uses-permission>` set compiled into
@@ -221,7 +221,7 @@ object PermissionExplainerData {
     /**
      * Every permission in the P237 todo list, in display order: SMS, call log,
      * contacts, calendar, media (images/video/audio), health (the full
-     * Health Connect set Mika declares), camera, audio, location, exact
+     * Health Connect set Shiina declares), camera, audio, location, exact
      * alarm, notifications, install packages, boot.
      *
      * Special rows: background location is app-details only (API 30+ ignores

@@ -19,7 +19,7 @@ sealed interface ProfileChange {
     data class Rejected(val code: String, val existing: List<ProfileEntry>) : ProfileChange
 }
 
-/** 小型独立画像；所有改动都按唯一片段定位，写入只影响下一次 Run 的快照。 */
+/** A small standalone profile; every change is located by a unique segment, and writes affect only the next Run's snapshot. */
 class ProfileStore(private val backend: ProfileBackend, private val clock: () -> Long = System::currentTimeMillis,
     private val ids: () -> String, private val capacity: Int = 20) {
     @Synchronized fun snapshot(): List<ProfileEntry> = backend.read().filter { it.status == ProfileStatus.active }.map { it.copy() }
@@ -61,7 +61,7 @@ class ProfileStore(private val backend: ProfileBackend, private val clock: () ->
             ?.takeIf { row -> row.text.windowed(segment.length).count { it == segment } == 1 }
 
     private fun valid(text: String) = text.isNotBlank() && text.length <= 160 && '\n' !in text && '\r' !in text &&
-        text.count { it in "。！？.!?" } <= 1
+        text.count { it in ".!?" } <= 1
 }
 
 object ProfileContext {

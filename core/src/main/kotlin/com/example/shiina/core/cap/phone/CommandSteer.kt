@@ -1,12 +1,12 @@
 package com.example.shiina.core.cap.phone
 
 /**
- * 系统命令在做专门工具做的事(点、滑、打字、按键、打开 App)时,结果里提醒换回那个工具:专门工具在 Mika 的屏上做,
- * 做完会核实效果,shell 发的输入不核实。第一次只提醒、照样执行;本任务提醒过之后,再做这几类事的命令不执行,
- * 只回那句提醒([refuses])。用 shell 分享文字一律不执行,指向分享文字的工具。查状态、读设置一类的命令不受影响。
+ * When a shell command does what dedicated tools do (tap, swipe, type, key, open app), the result reminds to switch back: dedicated tools act on Shiina's display,
+ * verify their effect afterwards, while shell-sent input is unverified. First time: remind only and still run; in this task after a reminder, commands doing these things are not run,
+ * returning only that reminder ([refuses]). Sharing text via shell never runs; point to the share-text tool. Status/settings reads are unaffected.
  *
- * 打字([Purpose.Type])例外:Flutter/WebView 等自绘界面的隐藏输入框,无障碍节点动作写不进去,只有 shell `input text`
- * 能写;打字本身也最安全、可回读核对,所以允许多次执行,不因 [steered] 拒绝(#371)。
+ * Typing ([Purpose.Type]) is excepted: hidden fields in self-drawn UIs (Flutter/WebView etc.) reject accessibility node actions; only shell `input text`
+ * can write; typing is also safest and re-readable for verification, so it may run repeatedly and is never refused for [steered] (#371).
  */
 internal object CommandSteer {
     enum class Purpose(val feedbackKey: String) {
@@ -14,22 +14,22 @@ internal object CommandSteer {
         Share("system_command.use_share"),
     }
 
-    /** [purpose] 的命令这回不执行:分享一律不执行;其余在本任务已提醒过([steered])之后不执行——打字([Type])例外,允许多次。 */
+    /** This [purpose] command does not run: sharing never runs; others stop after this task's reminder ([steered]) -- typing ([Type]) excepted, allowed repeatedly. */
     fun refuses(purpose: Purpose?, steered: Boolean): Boolean =
         purpose == Purpose.Share || (purpose != null && purpose != Purpose.Type && steered)
 
-    /** 命令里每一段 `input …` 的子命令(前面可带输入源和 -d 屏号)。 */
+    /** Each `input ...` subcommand in the command (optionally preceded by an input source and -d display id). */
     private val INPUT = Regex("""(?:^|[;&|(\s])input\s+(?:(?:touchscreen|touchpad|keyboard|mouse|stylus|trackball|dpad|gamepad|joystick|rotaryencoder|touchnavigation)\s+)?(?:-d\s+\S+\s+)?([a-z]+)""")
     private val LAUNCH = Regex("""(?:^|[;&|(\s])(?:am\s+(?:start|start-activity)\b|cmd\s+activity\s+start(?:-activity)?\b|monkey\s+(?:.*\s)?-p\s)""")
     private val GESTURES = setOf("tap", "swipe", "draganddrop", "motionevent", "press", "roll")
-    /** 启动的是分享:动作写全(android.intent.action.SEND)或只写 -a SEND。 */
+    /** Starts a share: a full action (android.intent.action.SEND) or bare -a SEND. */
     private val SHARE = Regex("""(?:android\.intent\.action\.SEND|-a\s+["']?SEND)(?![A-Za-z_])""")
-    /** 分享的是文件(带 STREAM):分享文字的工具做不了,按一般的启动算。 */
+    /** Shares a file (with STREAM): the share-text tool cannot do it, so count it as a plain launch. */
     private const val STREAM = "android.intent.extra.STREAM"
 
     /**
-     * 命令在模仿哪一类专门工具;都不是为 null。打字和点同在一条命令里时按打字算(要说的是打字该用什么);
-     * 分享文字排在最前:它一律不执行。
+     * Which dedicated tool this command imitates; null if none. Typing plus tapping in one command counts as typing (the advice concerns typing);
+     * Share-text ranks first: it never runs.
      */
     fun purpose(command: String): Purpose? {
         val subs = INPUT.findAll(command).map { it.groupValues[1] }.toSet()

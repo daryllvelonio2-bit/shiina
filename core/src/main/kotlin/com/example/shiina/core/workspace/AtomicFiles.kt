@@ -8,40 +8,40 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 
 /**
- * 小文件的「先写临时文件、再换到目标」和读不出来时的「坏文件留现场」。
+ * Small files: "write a temp file first, then move it onto the target", and "preserve corrupt files in place" when unreadable.
  *
- * 各调用点原来的落盘策略并不相同，这里只把写法收成一处，**策略由调用点照原样传参**：
- * - [durable]：改名前 fsync（断电后不会留下改了名却是空的文件）。不传就不落盘。
- * - [Move]：临时文件怎么换到目标上。`renameTo` 失败只返回 false，`Files.move` 失败抛异常。
- * - [Fallback]：换不过去时怎么办（报给调用方 / 直接覆盖写目标 / 删掉目标再改名一次）。
+ * Call sites originally used differing persistence strategies; only the mechanics are unified here, **callers pass the strategy through unchanged**:
+ * - [durable]: fsync before renaming (so a power loss cannot leave a renamed-but-empty file). No fsync when not requested.
+ * - [Move]: how the temp file is moved onto the target. `renameTo` failure only returns false; `Files.move` failure throws.
+ * - [Fallback]: what to do when the move fails (report to caller / overwrite the target directly / delete the target and rename once more).
  *
- * 不建父目录：要建的调用点自己建（原来没建的，父目录不在就照旧失败）。
+ * Parent directories are not created: callers that need them create them themselves (callers that never did still fail when the parent is missing).
  */
 object AtomicFiles {
     enum class Move {
-        /** `File.renameTo`；失败返回 false。 */
+        /** `File.renameTo`; returns false on failure. */
         Rename,
-        /** `Files.move(ATOMIC_MOVE, REPLACE_EXISTING)`；失败抛异常。 */
+        /** `Files.move(ATOMIC_MOVE, REPLACE_EXISTING)`; throws on failure. */
         Atomic,
-        /** 先 `Files.move(ATOMIC_MOVE, REPLACE_EXISTING)`，抛异常就再试一次 `renameTo`。 */
+        /** First `Files.move(ATOMIC_MOVE, REPLACE_EXISTING)`; on exception, retry once with `renameTo`. */
         AtomicThenRename,
     }
 
     enum class Fallback {
-        /** 不补救：返回 false，临时文件留着由调用方处理。 */
+        /** No rescue: return false and leave the temp file for the caller to handle. */
         None,
-        /** 直接覆盖写目标（退回非原子写），再删临时文件。 */
+        /** Overwrite the target directly (falling back to a non-atomic write), then delete the temp file. */
         WriteDirect,
-        /** 删掉目标再改名一次；这次的结果就是返回值。 */
+        /** Delete the target and rename once more; that attempt's result is the return value. */
         DeleteAndRetry,
     }
 
-    /** 默认的临时文件：目标旁边的 `<名字>.tmp`。 */
+    /** Default temp file: `<name>.tmp` next to the target. */
     fun tempFor(target: File): File = File(target.parentFile, target.name + ".tmp")
 
     /**
-     * 把 [bytes] 写到 [temp]，再按 [move] 换到 [target]；换不过去时按 [fallback] 处理。
-     * 返回内容是否已经在 [target] 上。写临时文件出错、[Move.Atomic] 换不过去时照常抛出。
+     * Write [bytes] to [temp], then move it onto [target] per [move]; when the move fails, follow [fallback].
+     * Returns whether the content is now at [target]. Temp-write errors and [Move.Atomic] failures still throw.
      */
     fun write(
         target: File,
@@ -61,7 +61,7 @@ object AtomicFiles {
         }
     }
 
-    /** 文本按 UTF-8 写，其余同 [write]。 */
+    /** Text is written as UTF-8; otherwise same as [write]. */
     fun write(
         target: File,
         text: String,
@@ -85,21 +85,21 @@ object AtomicFiles {
         }
     }
 
-    /** 坏文件怎么留现场。名字都是 `<原名>.<标签>-<时间>`，[dedupe] 时同名已存在就加 `-1`、`-2`…… */
+    /** How a corrupt file is preserved. Names are `<original>.<label>-<time>`; with [dedupe], an existing same name gets `-1`, `-2`, ... */
     enum class Quarantine(internal val tag: String) {
-        /** 复制一份 `.corrupt-<毫秒>`，原文件留在原处（随后照常被重写）。复制失败抛异常。 */
+        /** Copy to `.corrupt-<millis>`; the original stays in place (it will be rewritten as usual afterwards). Copy failure throws. */
         CopyCorrupt("corrupt"),
-        /** 改名成 `.corrupt-<毫秒>`。改名失败返回 null。 */
+        /** Rename to `.corrupt-<millis>`. Rename failure returns null. */
         RenameCorrupt("corrupt"),
-        /** 改名成 `.bad-<毫秒>`。改名失败返回 null。 */
+        /** Rename to `.bad-<millis>`. Rename failure returns null. */
         RenameBad("bad"),
-        /** `Files.move(ATOMIC_MOVE)` 挪成 `.broken-<yyyyMMddHHmmss>`（本地时区）。挪不动抛异常。 */
+        /** `Files.move(ATOMIC_MOVE)` to `.broken-<yyyyMMddHHmmss>` (local time zone). Failure to move throws. */
         MoveBroken("broken"),
     }
 
     /**
-     * 按 [style] 把 [file] 留成现场，返回留下的那份；[Quarantine.RenameCorrupt]、[Quarantine.RenameBad] 改名失败时返回 null。
-     * [dedupe] 为 false 时不查重名（同名已存在时由 `renameTo` 照系统行为处理），用于原来就不查的调用点。
+     * Preserve [file] per [style] and return the preserved copy; null when [Quarantine.RenameCorrupt] / [Quarantine.RenameBad] renaming fails.
+     * With [dedupe] false, names are not deduped (an existing same name is handled by `renameTo`'s system behavior), for call sites that never deduped.
      */
     fun quarantine(file: File, style: Quarantine, now: Long = System.currentTimeMillis(), dedupe: Boolean = true): File? {
         val stamp = if (style == Quarantine.MoveBroken) SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(now) else now.toString()

@@ -11,8 +11,8 @@ class GreeterTest {
 
     @Test
     fun name_isTrimmed() {
-        val greeting = Greeter.greet("  Mika  ")
-        assertEquals("Hello, Mika.", greeting.text)
-        assertEquals("Mika", greeting.name)
+        val greeting = Greeter.greet("  Shiina  ")
+        assertEquals("Hello, Shiina.", greeting.text)
+        assertEquals("Shiina", greeting.name)
     }
 }

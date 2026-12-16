@@ -18,12 +18,12 @@ private fun el(ref: String, role: String, name: String, b: List<Int>, clickable:
 
 private class NotesScreen(private val inner: FakeScreen = FakeScreen()) : ScreenPort by inner {
     var current = listOf(
-        el("@e1", "text", "备忘录", listOf(0, 0, 999, 60)),
-        el("@e2", "button", "新建", listOf(800, 900, 999, 999), clickable = true, rid = "n:id/new"),
+        el("@e1", "text", "Notes", listOf(0, 0, 999, 60)),
+        el("@e2", "button", "New", listOf(800, 900, 999, 999), clickable = true, rid = "n:id/new"),
         el("@e3", "text", "12:30", listOf(0, 60, 200, 100)),
-        el("@e4", "text", "全部笔记", listOf(0, 100, 999, 160)),
+        el("@e4", "text", "All notes", listOf(0, 100, 999, 160)),
         el("@e5", "list", "", listOf(0, 160, 999, 900)),
-        el("@e6", "button", "购物清单", listOf(0, 200, 999, 260), clickable = true),
+        el("@e6", "button", "Shopping list", listOf(0, 200, 999, 260), clickable = true),
         el("@e7", "button", "¥ 25.00", listOf(0, 300, 999, 360), clickable = true),
     )
     var n = 0
@@ -39,20 +39,20 @@ class ToolDispatcherActionTargetTest {
         d.execute(call("phone_observe"))
         d.execute(call("phone_tap", """{"ref":"@e2","snapshotId":"s1"}"""))
         val (target, before) = d.interfaces.lastActionTarget()!!
-        assertEquals(Selector("button", "新建", "n:id/new", listOf(800, 900, 999, 999), 0, uniqueAtRecord = true), target)
-        // 时间样式的字、目标自己、列表里的条目都不当锚点
-        assertEquals(Anchors("com.notes", listOf("备忘录", "全部笔记")), before)
+        assertEquals(Selector("button", "New", "n:id/new", listOf(800, 900, 999, 999), 0, uniqueAtRecord = true), target)
+        // Time-styled text, the target itself, and list entries are not anchors
+        assertEquals(Anchors("com.notes", listOf("Notes", "All notes")), before)
     }
 
     @Test fun coordinateTapCapturesElementAtPoint() = runTest {
         val s = NotesScreen(); val d = toolDispatcher(s).also { it.captureTargets = true }
         d.execute(call("phone_observe"))
-        // 落在列表(大)和「购物清单」(小)里:取最小的那个
+        // Falls inside the list (large) and "Shopping list" (small): the smallest wins
         d.execute(call("phone_tap", """{"x":500,"y":230}"""))
         val (target, before) = d.interfaces.lastActionTarget()!!
-        assertEquals(Selector("button", "购物清单", null, listOf(0, 200, 999, 260), 0, uniqueAtRecord = true), target)
-        // 有资源 ID 的排前面
-        assertEquals(listOf("新建", "备忘录", "全部笔记"), before.texts)
+        assertEquals(Selector("button", "Shopping list", null, listOf(0, 200, 999, 260), 0, uniqueAtRecord = true), target)
+        // Elements with a resource id come first
+        assertEquals(listOf("New", "Notes", "All notes"), before.texts)
     }
 
     @Test fun nothingCapturedWhenOff() = runTest {
@@ -65,15 +65,15 @@ class ToolDispatcherActionTargetTest {
     @Test fun editableTargetKeepsOnlyHintAndUnstableNamesDropped() = runTest {
         val s = NotesScreen(); val d = toolDispatcher(s).also { it.captureTargets = true }
         s.current = listOf(
-            UiElement("@e1", "edit", "张三的手机号13800000000", 0, 0, listOf(0, 0, 999, 100), "n:id/body", false, true, false),
-            UiElement("@e2", "edit", "搜索笔记", 0, 0, listOf(0, 100, 999, 200), "n:id/q", false, true, false, hint = true),
-            el("@e3", "button", "删除 3 条", listOf(0, 200, 999, 300), clickable = true, rid = "n:id/del"),
+            UiElement("@e1", "edit", "Zhang San's phone 13800000000", 0, 0, listOf(0, 0, 999, 100), "n:id/body", false, true, false),
+            UiElement("@e2", "edit", "Search notes", 0, 0, listOf(0, 100, 999, 200), "n:id/q", false, true, false, hint = true),
+            el("@e3", "button", "Delete 3 items", listOf(0, 200, 999, 300), clickable = true, rid = "n:id/del"),
         )
         d.execute(call("phone_observe"))
         d.execute(call("phone_type_text", """{"ref":"@e1","snapshotId":"s1","text":"x"}"""))
         assertEquals(Selector("edit", "", "n:id/body", listOf(0, 0, 999, 100), 0, uniqueAtRecord = true), d.interfaces.lastActionTarget()!!.first)
         d.execute(call("phone_type_text", """{"ref":"@e2","snapshotId":"s1","text":"x"}"""))
-        assertEquals("搜索笔记", d.interfaces.lastActionTarget()!!.first!!.name)
+        assertEquals("Search notes", d.interfaces.lastActionTarget()!!.first!!.name)
         d.execute(call("phone_tap", """{"ref":"@e3","snapshotId":"s1"}"""))
         assertEquals(Selector("button", "", "n:id/del", listOf(0, 200, 999, 300), 0, uniqueAtRecord = true), d.interfaces.lastActionTarget()!!.first)
     }
@@ -99,12 +99,12 @@ class ToolDispatcherActionTargetTest {
         d.execute(call("phone_observe"))
         d.execute(call("phone_tap", """{"ref":"@e2","snapshotId":"s1"}"""))
         s.current = listOf(
-            el("@e1", "text", "备忘录", listOf(0, 0, 999, 60)),
-            el("@e8", "text", "新笔记", listOf(0, 60, 999, 120)),
-            el("@e9", "edit", "写点什么", listOf(0, 120, 999, 900), editable = true),
-            el("@e10", "button", "完成", listOf(800, 0, 999, 60), clickable = true),
+            el("@e1", "text", "Notes", listOf(0, 0, 999, 60)),
+            el("@e8", "text", "New note", listOf(0, 60, 999, 120)),
+            el("@e9", "edit", "Write something", listOf(0, 120, 999, 900), editable = true),
+            el("@e10", "button", "Done", listOf(800, 0, 999, 60), clickable = true),
         )
-        // 输入框里的字是内容不是界面,不当锚点
-        assertEquals(Anchors("com.notes", listOf("新笔记", "完成")), d.interfaces.actionAfter())
+        // Text inside an input field is content, not interface: not an anchor
+        assertEquals(Anchors("com.notes", listOf("New note", "Done")), d.interfaces.actionAfter())
     }
 }

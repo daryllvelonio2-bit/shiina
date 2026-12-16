@@ -59,23 +59,23 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * 内置助手的真实现:配对、经本机 adbd 或 su 起助手、看门狗。由 [com.example.shiina.cap.phone.PhoneServices] 建一份,
- * App 启动时由 [start] 开始看着助手;[hub] 是助手交来 Binder 的落点;[consent] 是用户对那几项能力的选择(「自动打开无线调试」看它)。
+ * Real implementation of the built-in helper: pairing, starting the helper via on-device adbd or su, and the watchdog. Built by [com.example.shiina.cap.phone.PhoneServices];
+ * [start] watches the helper from app start; [hub] is where the helper hands over its Binder; [consent] is the user's choice for those capabilities (it gates "turn on wireless debugging automatically").
  */
 class BuiltinShellManager(context: Context, private val hub: HelperHub, private val consent: () -> RecoveryConsent) {
     private val app = context.applicationContext
     private var started = false
 
     private val _scanningPorts = MutableStateFlow(false)
-    /** 正在扫本机找无线调试端口(引导页显示「正在本机查找…」)。 */
+    /** Scanning this device for the wireless debugging port (the guide shows 'Searching on this device...'). */
     val scanningPorts: StateFlow<Boolean> = _scanningPorts.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    /** 已 root 的手机上「用 root 启动手机助手」「允许 Mika 执行 root 命令」两个开关;变了就让看门狗按新的情况再试。 */
+    /** On a rooted phone, the two switches 'Start phone helper with root' and 'Allow Shiina to run root commands'; when they change, let the watchdog retry with the new settings. */
     val root = RootControl(app, scope) { engine.rootChanged() }
 
-    /** Shizuku 官方 API 通道:检查安装/运行/授权并绑定 UserService。 */
+    /** Official Shizuku API channel: check install/run/authorization and bind the UserService. */
     val shizuku = ShizukuController(app, hub, scope) { engine.shizukuChanged() }
 
     private val _transport = MutableStateFlow(
@@ -93,15 +93,15 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
         )
     }
 
-    /** 最近一次找连接端口时各来源给了几个候选(诊断信息用);这次进程里还没连过为 null。 */
+    /** How many candidates each source offered at the last port lookup (for diagnostics); null if this process has not connected yet. */
     @Volatile var lastConnectCandidates: ConnectCandidates? = null
         private set
 
-    /** 最近一次启动助手走到的确定阶段;不包含口令、地址、命令行或异常原文。 */
+    /** The furthest definite stage the last helper launch reached; excludes passwords, addresses, command lines, and raw exception text. */
     @Volatile var lastHelperLaunchStage: String? = null
         private set
 
-    /** 要起助手时替用户打开无线调试:只由 App 自己写系统设置(要起助手时没有别的连接可用)。 */
+    /** Turn on wireless debugging for the user when starting the helper: only the app itself writes system settings (no other connection is available then). */
     val wirelessAutoOn: WirelessDebuggingAutoOn by lazy {
         WirelessDebuggingAutoOn(
             wants = { consent().wants(RecoveryCapability.AutoWirelessDebugging) },
@@ -111,7 +111,7 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
         )
     }
 
-    /** 配对客户端 + 看门狗。 */
+    /** Pairing client + watchdog. */
     val engine: BuiltinShellEngine by lazy {
         BuiltinShellEngine(
             platform, hub.shell, scope, Dispatchers.IO, autoOn = wirelessAutoOn,
@@ -119,8 +119,8 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
     }
 
     /**
-     * 恢复和授权开关用:助手在就经它跑(电脑经 USB 起的助手没有配对的连接也能用);
-     * 不在才每条命令单独连一次已配对的 adbd,跑完就断。
+     * Used by restore and the authorization switches: run through it while the helper is up (a helper started from a computer over USB works without a paired connection);
+     * only when it is absent does each command connect separately to the paired adbd and disconnect afterwards.
      */
     val commandRunner = ShellCommandRunner { command ->
         withContext(Dispatchers.IO) {
@@ -139,16 +139,16 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
         }
     }
 
-    /** 「用电脑启动」的脚本:跟着助手在不在重写。 */
+    /** The "start from a computer" script: rewritten whenever the helper comes and goes. */
     val usbScript = UsbStartScript(app, hub)
 
-    /** 有人要用助手却没有:看门狗起一个(配对过才行),脚本也备好给电脑用。 */
+    /** Someone needs the helper but there is none: the watchdog starts one (only if paired), and the script is also prepared for use from a computer. */
     fun need() {
         engine.need()
         usbScript.refresh()
     }
 
-    /** 刷新 Shizuku 状态;若有变化立即通知引擎。 */
+    /** Refresh Shizuku status; notify the engine at once if it changed. */
     fun refreshShizuku(): ShizukuPlatformState {
         val before = shizuku.state.value
         val after = shizuku.refresh()
@@ -156,12 +156,12 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
         return after
     }
 
-    /** 在后台线程刷新 Shizuku 状态;若有变化立即通知引擎。 */
+    /** Refresh Shizuku status on a background thread; notify the engine at once if it changed. */
     fun refreshShizukuAsync() {
         scope.launch(Dispatchers.IO) { refreshShizuku() }
     }
 
-    /** 用户在引导页填了无线调试的端口:下一次连接带上它(只用这一次,连上了就记作缓存),然后重试。 */
+    /** The user entered a wireless debugging port on the guide page: carry it into the next connection (used once, then cached once connected) and retry. */
     suspend fun connectWithPort(port: Int) {
         platform.manualPort.set(port)
         engine.retry()
@@ -175,14 +175,14 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
         root.refresh()
         refreshShizukuAsync()
         val e = engine
-        // 无线调试一打开就试着连回去;关掉时状态马上变成「无线调试已关」
+        // Try to reconnect as soon as wireless debugging turns on; when it turns off the state immediately becomes "wireless debugging off"
         app.contentResolver.registerContentObserver(
             DeveloperSettings.wirelessDebuggingUri, false,
             object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean) = e.wirelessDebuggingChanged()
             },
         )
-        // 卡在「没有 Wi-Fi」或无线调试关着时,一连上任意 Wi-Fi(不用能上网)就再试
+        // When stuck on "no Wi-Fi" or with wireless debugging off, retry as soon as any Wi-Fi connects (internet access not required)
         runCatching {
             app.getSystemService(ConnectivityManager::class.java).registerNetworkCallback(
                 NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
@@ -207,7 +207,7 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
         private val scanning: (Boolean) -> Unit,
         private val launchStage: (String) -> Unit,
     ) : BuiltinShellPlatform {
-        /** 用户填的端口,下一次连接取走。 */
+        /** The port the user entered, consumed by the next connection. */
         val manualPort = AtomicReference<Int?>(null)
         private val scan = LocalPortScan(NioPortScanner(), ::localHosts, { LocalPortScan.parseRange(portRangeText()) })
         private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -233,7 +233,7 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
         }
 
         override fun transport(): ShellTransport =
-            // 设置里不再选:Shizuku 就绪就优先用,用不了退回无线调试
+            // No longer chosen in Settings: prefer Shizuku when ready, fall back to wireless debugging when unusable
             ShellTransport.Auto
 
         override fun setTransport(transport: ShellTransport) {
@@ -250,9 +250,9 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
         }
 
         /**
-         * Shizuku 的 root 模式下 UserService 是 uid 0,建不了虚拟屏(见 [HelperHandoff.mustDropRoot])。
-         * 请它起一个内置助手:那个助手和 adbd 是 root 时一样先降成 shell 再起,经 provider 交接(口令、APK、签名照旧核对)。
-         * 交接到了就放掉 Shizuku 的这一个;没起成、没交接到就照旧用 root 的这一个。
+         * In Shizuku root mode the UserService runs as uid 0 and cannot create virtual displays (see [HelperHandoff.mustDropRoot]).
+         * Ask it to start a built-in helper: as with adbd under root, that helper first drops to shell, then hands over via the provider (password, APK, and signature still checked).
+         * Once handed over, drop the Shizuku one; if starting or handover fails, keep using the root one as before.
          */
         private suspend fun dropRootShizukuHelper() {
             val bound = withTimeoutOrNull(HANDOFF_WAIT_MS) { hub.shell.first { it != null } } ?: return
@@ -274,9 +274,9 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
         }
 
         /**
-         * 经 su 以 shell 身份起同一个助手:`su 2000 -c '<id -u; 和无线调试同样的命令>'`。先读到 2000(su 答应了、也切到了 shell)
-         * 才把口令写进标准输入;交接核对和无线调试起的完全一样(shell 身份、APK、口令、签名指纹)。
-         * 交接到了(或超时)再关标准输入,sh 读到结尾就退出;助手在 setsid 另起的会话里,不受影响。
+         * Start the same helper via su as the shell user: `su 2000 -c '<id -u; same command as wireless debugging>'`. Only after reading 2000
+         * (su agreed and switched to shell) write the password to standard input; handover checks are identical to the wireless-debugging path (shell identity, APK, password, signature fingerprint).
+         * Close standard input after handover (or on timeout); sh exits at end of input, and the helper, in its own setsid session, is unaffected.
          */
         override suspend fun launchHelperAsRoot(): SuAnswer? {
             val su = RootShell.su() ?: return null.also { root.suGone() }
@@ -335,7 +335,7 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
             prefs.edit().putBoolean("usbStarted", on).apply()
         }
 
-        // 这一项没写过时读出 null:看不清就不拦着
+        // Reads null when this setting was never written: when unsure, do not block
         override fun wirelessDebugging(): Boolean? =
             Settings.Global.getString(app.contentResolver, DeveloperSettings.ADB_WIFI_ENABLED)?.let { it == "1" }
 
@@ -359,14 +359,14 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
             launchOver { connect(tls) }
         }
 
-        /** 拿到一条到 adbd 的连接后起助手:无线调试和本机 adb tcpip 端口共用。 */
+        /** Start the helper once a connection to adbd is obtained: shared by wireless debugging and the on-device adb tcpip port. */
         private suspend fun launchOver(open: suspend () -> AdbConnection) {
-            // 助手每次交接前都核对 Mika 的签名
+            // The helper verifies Shiina's signature before every handover
             val command = HelperHandoff.command(app.applicationInfo.sourceDir, app.packageName, Process.myUid(), ownCertPin(app))
             launchStage("adb_connecting")
             val connection = open()
             launchStage("adb_connected")
-            // 流开着 sh 就一直等;交接到了(或超时)再关,交接结果仍由引擎从 HelperHub 判断
+            // While the stream is open sh keeps waiting; close it after handover (or on timeout); the engine still judges the handover result from HelperHub
             val before = hub.shell.value
             connection.use {
                 val stream = it.exec(command)
@@ -383,7 +383,7 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
                 ::tlsPort, finder, portCache, report = candidates, scan = scan, manual = { manualPort.getAndSet(null) }, scanning = scanning,
             ).connect { host, port -> AdbConnection.open(host, port, tls) }
 
-        /** 扫端口时只扫本机自己:127.0.0.1 和 Wi-Fi 上的 IPv4 地址。 */
+        /** When scanning ports, scan only this device itself: 127.0.0.1 and the Wi-Fi IPv4 address. */
         private fun localHosts(): List<String> = listOf(LOCALHOST) + runCatching {
             val cm = app.getSystemService(ConnectivityManager::class.java)
             @Suppress("DEPRECATION")
@@ -392,7 +392,7 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
                 .mapNotNull { (it.address as? Inet4Address)?.hostAddress }
         }.getOrDefault(emptyList())
 
-        /** 系统分配临时端口的范围;有的系统不让 App 读,读不到就扫默认的一段。 */
+        /** The system's ephemeral port range; some systems deny apps reading it, so fall back to a default range when unreadable. */
         private fun portRangeText(): String? = runCatching { File(PORT_RANGE_FILE).readText() }.getOrNull()
 
         override fun stopHelper() {
@@ -402,7 +402,7 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
             if (unbind || remaining != null) {
                 scope.launch(Dispatchers.IO) {
                     if (unbind) shizuku.unbindService()
-                    // destroy 会让助手进程当场退出,这一调用多半以 DeadObjectException 结束
+                    // destroy exits the helper process on the spot, so this call usually ends with DeadObjectException
                     if (remaining != null) runCatching { remaining.destroy() }
                 }
             }
@@ -423,22 +423,22 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
     }
 
     companion object {
-        /** 内置助手从安卓 12 起启用;旧系统使用不带较新屏幕标志的兼容路径。 */
+        /** The built-in helper is enabled from Android 12; older systems use a compatibility path without the newer display flags. */
         const val MIN_SDK = Build.VERSION_CODES.S
         private const val PREFS = "builtin_shell"
         private const val KEY_TRANSPORT = "transport"
         private const val SHIZUKU_COMMAND_WAIT_MS = 5_000L
-        /** 和配对其余几处(PairingCoordinator、PairingCodeReader)用同一个,按它一条命令就能看完配对经过。 */
+        /** Shared with the other pairing sites (PairingCoordinator, PairingCodeReader), so one command shows the whole pairing story. */
         private const val PAIRING_TAG = "ShiinaPairing"
         private const val TAG = "ShiinaBuiltinShell"
-        /** 安卓原版 adbd 把无线调试的连接端口写在这个系统属性里;读不到时靠缓存、mDNS、扫本机端口和用户填的端口。 */
+        /** AOSP adbd writes the wireless debugging connection port in this system property; when unreadable, rely on the cache, mDNS, scanning local ports, and the user-entered port. */
         private const val TLS_PORT_PROPERTY = "service.adb.tls.port"
         private const val LOCALHOST = AdbConnectPort.LOCALHOST
         private const val KEY_LOCAL_PORT = "localPortAuthorized"
         private const val LOCAL_PORT_TIMEOUT_MS = 3_000
         private const val PORT_RANGE_FILE = "/proc/sys/net/ipv4/ip_local_port_range"
         private const val HANDOFF_WAIT_MS = 15_000L
-        /** 看门狗经 su 起助手时等 su 回话(授权过的马上回;要弹授权框时给用户一点时间)。 */
+        /** When the watchdog starts the helper via su, how long to wait for su to answer (immediate if already authorized; give the user time if an authorization dialog appears). */
         private const val ROOT_ASK_MS = 45_000L
     }
 }

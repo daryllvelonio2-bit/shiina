@@ -18,13 +18,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-/** 每个请求都带的头:三种协议的适配器(一次性和流式)、列模型都带上,Key 的头不被盖掉;会话号由对话 id 推出。 */
+/** Headers carried on every request: all three protocol adapters (one-shot and streaming) and model listing carry them, without covering the Key's headers; the session id derives from the conversation id. */
 class ClientHeadersTest {
     private lateinit var server: MockWebServer
     private val caps = Capabilities(toolCalls = true, vision = false, contextTokens = 64_000, reasoning = false)
-    private val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.Mika))
+    private val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.Shiina))
     private val session = ModelSession.of("conversation-1")
-    private val headers = ClientHeaders.of("Mika/9.9.9", "x-test-session", session)
+    private val headers = ClientHeaders.of("Shiina/9.9.9", "x-test-session", session)
 
     @Before fun setUp() { server = MockWebServer().also { it.start() } }
     @After fun tearDown() { server.shutdown() }
@@ -35,7 +35,7 @@ class ClientHeadersTest {
         .setBody(events.joinToString("") { "data: $it\n\n" })
 
     private fun RecordedRequest.assertCarries() {
-        assertEquals("Mika/9.9.9", getHeader("User-Agent"))
+        assertEquals("Shiina/9.9.9", getHeader("User-Agent"))
         assertEquals(session.id, getHeader("x-test-session"))
     }
 
@@ -47,9 +47,9 @@ class ClientHeadersTest {
     }
 
     @Test fun noSessionHeaderUnlessDeclared() {
-        assertEquals(mapOf("User-Agent" to "Mika/1"), ClientHeaders.of("Mika/1", null, session))
-        assertEquals(mapOf("User-Agent" to "Mika/1"), ClientHeaders.of("Mika/1", " ", session))
-        assertEquals(session.id, ClientHeaders.of("Mika/1", "x-s", session)["x-s"])
+        assertEquals(mapOf("User-Agent" to "Shiina/1"), ClientHeaders.of("Shiina/1", null, session))
+        assertEquals(mapOf("User-Agent" to "Shiina/1"), ClientHeaders.of("Shiina/1", " ", session))
+        assertEquals(session.id, ClientHeaders.of("Shiina/1", "x-s", session)["x-s"])
     }
 
     @Test fun chatCompletionsCarriesHeaders() = runTest {

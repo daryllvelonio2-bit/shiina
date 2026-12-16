@@ -36,20 +36,20 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 internal object SpawnAgent : AgentTool {
-    /** 子任务默认的步数、步数上限。 */
+    /** Default steps for a subtask, and the step cap. */
     const val DEFAULT_STEPS = 15
     const val MAX_STEPS = 40
-    /** 子任务结果默认留多少字、最多留多少字、最少留多少字。 */
+    /** Characters kept from a subtask result by default, the maximum, and the minimum. */
     const val DEFAULT_RESULT_CHARS = 4_000
     const val MAX_RESULT_CHARS = 8_000
     const val MIN_RESULT_CHARS = 500
-    /** 一次最多并排派几个。再多分几次调用,免得一轮的 token 预算被一次吃光。 */
+    /** How many can be dispatched side by side at once. Split further calls to avoid one round's token budget being spent all at once. */
     const val MAX_BATCH = 20
 
     override val verb = Verb.SpawnAgent
     override val risk = Risk.Write
     override val offScreen = true
-    /** 子任务自己跑完整的任务循环,步数有上限,每一步动作各有时限。 */
+    /** A subtask runs the full task loop itself, with a step cap and a time limit per action step. */
     override val boundedInside = true
     override val def = ToolDef("spawn_agent", Prompts.tool("spawn_agent",
         "steps" to DEFAULT_STEPS, "maxSteps" to MAX_STEPS, "chars" to DEFAULT_RESULT_CHARS, "maxChars" to MAX_RESULT_CHARS), mapOf(
@@ -66,14 +66,14 @@ internal object SpawnAgent : AgentTool {
         val parent = ctx.config.runSpec ?: error("no parent RunSpec")
         val host = ctx.config.childHost ?: error("no child host")
         val format = a.str("format")
-        // 只校验是整数;超出范围的拉回范围内,不当错误(子任务照样能派)
+        // Only validate that it is an integer; out-of-range values are clamped into range instead of being an error (the subtask can still be dispatched)
         val steps = (a.int("maxSteps", Int.MIN_VALUE, Int.MAX_VALUE) ?: DEFAULT_STEPS).coerceIn(1, MAX_STEPS)
         val limit = (a.int("maxResultChars", Int.MIN_VALUE, Int.MAX_VALUE) ?: DEFAULT_RESULT_CHARS).coerceIn(MIN_RESULT_CHARS, MAX_RESULT_CHARS)
         val goals = a.strList("tasks", min = 1, max = MAX_BATCH, itemMax = 4000)
             ?: listOfNotNull(a.str("goal", max = 4000)).takeIf { it.isNotEmpty() }
-            ?: return failure("给一个 goal,或用 tasks 一次派几个")
+            ?: return failure("Give a goal, or dispatch several at once with tasks")
         if (goals.size == 1) return runOne(goals[0], parent, host, format, steps, limit)
-        // 多个:同时开跑,全等完成再回;任何一个失败都不影响别的,各自结果单独报
+        // Multiple: start all at once, wait for all to finish before replying; any one failing does not affect the others, and each result is reported separately
         val results = coroutineScope {
             goals.map { goal ->
                 async {
@@ -82,7 +82,7 @@ internal object SpawnAgent : AgentTool {
                     }
                     catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
-                        val message = Redactor.text("子任务起不来: ${e.message ?: e::class.simpleName}").take(limit)
+                        val message = Redactor.text("Subtask failed to start: ${e.message ?: e::class.simpleName}").take(limit)
                         ToolExecution(buildJsonObject {
                             put("ok", false)
                             put("goal", goal.take(200))
@@ -101,8 +101,8 @@ internal object SpawnAgent : AgentTool {
         val child = RunSpec(RunId(UUID.randomUUID().toString()), goal, parent.threadId,
             provenance = RunProvenance(RunOrigin.Child, Attendance.Unattended,
                 groupChat = parent.provenance.groupChat, ownerParent = parent.provenance.ownerTask),
-            // 和主任务一样能操作(点、滑、填、跑命令),确认照主任务那一套。一次只派一个时主任务在等它,手机屏借给它;
-            // 并排派的几个各开一个网页标签页,手机屏只有一块,不给。数据来源的 Run 派出的子任务也只能看它那一个小应用(设计稿 §10.1)
+            // It can operate like the main task (tap, swipe, type, run commands), with confirmation following the main task's rules. When only one is dispatched the main task waits for it, so the phone screen is lent to it;
+            // several dispatched side by side each get a web tab instead, since there is only one phone screen. Subtasks from a data-source Run can also only see that one small app (design doc section 10.1)
             capabilities = if (parallelChild) setOf("web", "sandbox", MINIAPP) else setOf("phone", "web", "sandbox", MINIAPP),
             parent = parent.id, stepBudget = steps,
             parallelChild = parallelChild, miniappScope = parent.miniappScope)
@@ -122,7 +122,7 @@ internal object SpawnAgent : AgentTool {
         }, observations = listOf(Observation(ObsKind.Reply, text, source = "child", trust = Trust.Untrusted)))
     }
 
-    /** 合并正文，并按同一顺序返回每项的状态等元数据。 */
+    /** Merge the bodies, and return each item's status and other metadata in the same order. */
     private fun merge(results: List<Pair<String, ToolExecution>>): ToolExecution {
         val okAll = results.all { (_, r) -> r.content["ok"] == JsonPrimitive(true) }
         val text = results.joinToString("\n\n") { (goal, r) ->

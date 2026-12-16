@@ -9,12 +9,12 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
 /**
- * 前台用哪一套工具:和用户本人说话时派单、补充、转达回答、取消、读一件任务的完整结果;在电话里替用户说话时只能请示主人。
- * 前台没有查询类工具:任务状态和相关记忆由代码每轮放进上下文(见 [DeskBackground]),要查资料、上网的派给后台。
+ * Which set of tools the front desk uses: when speaking to the user directly it dispatches, adds to, relays answers for, cancels, and reads one task's full result; when speaking on the phone for the user it may only ask the owner.
+ * The front desk has no lookup tools: task status and relevant memories are put into the context each turn by code (see [DeskBackground]), and anything needing research or the web is dispatched to the background.
  */
 enum class DeskToolSet { User, Phone }
 
-/** 前台的工具定义(名字、说明、参数的 JSON Schema),形状和实时语音协议的工具一致,[LlmBrain.toolSpec] 能直接转换。 */
+/** The front desk tool definitions (name, description, parameter JSON Schema), shaped like the real-time voice protocol tools so [LlmBrain.toolSpec] can convert them directly. */
 object DeskTools {
     const val DISPATCH = "dispatch_task"
     const val ADD = "add_to_task"
@@ -23,17 +23,17 @@ object DeskTools {
     const val READ_RESULT = "read_task_result"
     const val ASK_OWNER = "ask_owner"
 
-    /** 用户定的原文,逐字使用。 */
-    private const val WORDS_DESCRIPTION = "用户说过的原话，逐字照抄，不要改写"
+    /** The user's own words, used verbatim. */
+    private const val WORDS_DESCRIPTION = "the user's exact words, copied verbatim, not reworded"
 
-    /** 把一件已办完的任务的完整结果一并交过去的参数(见 [DeskToolExecutor])。 */
+    /** The parameter that hands over a finished task's full result along with the call (see [DeskToolExecutor]). */
     const val RESULT_OF = "result_of"
     private const val RESULT_OF_DESCRIPTION = "Optional. The task id of a finished task whose full result this work needs " +
         "(to continue from it or act on it). Its complete result is attached as is; never paste it into words or note."
 
     /**
-     * 派出去的任务实际能做的事。前台手上只有这几个工具,不写明的话模型会以为整个环境没有执行能力(#1131)。
-     * 后台任务的工具随设置变,这里写的是每件任务都有的那些;提示词 `roles/front_desk.md` 里有同样的一段。
+     * What a dispatched task can actually do. The front desk holds only these tools, and without saying so the model assumes the whole environment has no execution ability (#1131).
+     * Background task tools vary with settings, so this lists the ones every task has; the prompt `roles/front_desk.md` carries the same paragraph.
      */
     private const val WORK_CAN = "The work you start runs with far more tools than you have here: it operates apps " +
         "and the user's accounts on the phone, browses the web (search, read pages, download files), runs commands in " +
@@ -70,7 +70,8 @@ object DeskTools {
 
     private fun answer() = tool(
         ANSWER,
-        "Answer the question a task is waiting on, with the user's reply.",
+        "Answer the question a task is waiting on, with the user's reply. While a task is waiting on the user, " +
+            "their next message is that reply, even when it reads like a new request; use this, not dispatch_task.",
         required = listOf("task_id", "words"),
     ) {
         string("task_id", "The task id of the task that asked.")

@@ -18,7 +18,7 @@ class SettingsPrefsTest {
             connectComputer = true,
             readNotifications = true,
             language = "Español",
-            personaName = "Mika",
+            personaName = "Shiina",
             personaText = "Be concise and warm",
             visionChoice = "None",
             lightModel = "gpt-5-mini",

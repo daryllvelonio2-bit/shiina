@@ -6,11 +6,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * 任务要用手机、内置助手却没在运行时举一下手:对话页在那轮问答下面放一行「去设置」。
- * 网页、文件类任务不会碰到这里。由 [com.example.shiina.cap.phone.PhoneServices] 建一份,任务与对话页共用。
+ * Raise a hand when a task needs the phone but the built-in helper is not running: the chat page puts a 'Go to setup' line under that exchange.
+ * Web and file tasks never reach this. Built by [com.example.shiina.cap.phone.PhoneServices], shared by tasks and the chat page.
  */
 class PhoneSetupPrompt(context: Context) {
-    /** 发现手机没就绪的那次运行:它所在的对话,和(运行记录开得出来时)它的编号;对话页据此把提示挂在那轮下面。 */
+    /** The run that found the phone not ready: its conversation, and (when the run record can be opened) its id; the chat page hangs the prompt under that exchange. */
     data class Need(val conversationId: String?, val runId: String?)
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -26,7 +26,7 @@ class PhoneSetupPrompt(context: Context) {
         _needed.value = null
     }
 
-    /** 首次打开时自动进引导;看过(完成或点了「稍后」)就不再自动进。 */
+    /** Auto-enter the guide on first open; once seen (finished, or tapped 'Later'), never auto-enter again. */
     fun guideSeen(): Boolean = prefs.getBoolean(SEEN, false)
 
     fun markGuideSeen() {

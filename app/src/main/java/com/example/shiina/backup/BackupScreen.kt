@@ -326,6 +326,9 @@ fun BackupScreen(onBack: () -> Unit) {
                                     if (report.skippedSealed.isNotEmpty()) {
                                         append("\nSkipped (not sealed): ${report.skippedSealed.joinToString(", ")}")
                                     }
+                                    if (report.skippedKeys.isNotEmpty()) {
+                                        append("\nDropped media service keys (could not be re-sealed here): ${report.skippedKeys.joinToString(", ")}")
+                                    }
                                     append("\nRestart Shiina to reload restored data everywhere.")
                                 }
                             }

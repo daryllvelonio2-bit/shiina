@@ -1,8 +1,8 @@
 package com.example.shiina.core.frontdesk
 
-/** 前台的任务板:把这次对话派过的任务列成几行字,每轮放进前台的上下文,前台看着说,不用自己去查。 */
+/** The front desk's task board: lists the tasks dispatched in this conversation as a few lines, put into the front desk's context every turn so it can talk from it without looking things up itself. */
 object DeskBoard {
-    /** 每件任务一行:编号、标题、状态(排队时带排第几)、进展;没有任务时为 null。 */
+    /** One line per task: id, title, state (with queue position when queued), and progress; null when there are no tasks. */
     fun render(views: List<DeskTaskView>): String? = views.takeIf { it.isNotEmpty() }?.joinToString("\n") { view ->
         val state = when (view.state) {
             DeskTaskPhase.Queued -> view.position?.let { "queued (position $it)" } ?: "queued"
@@ -12,8 +12,11 @@ object DeskBoard {
     }
 
     /**
-     * 等用户的那件事原文照列(问题、要接手做的、要先办的前提;带选项时连选项):进展行剥了引号、截到 40 字,
-     * 问题里「开启」这类引起来的按钮名、名字正好是用户要照着做的,剥掉前台就只能猜着转述(真机 27e:说成了去系统设置开)。
+     * The thing waiting on the user is listed verbatim (the question, what to take over, or the
+     * prerequisite to handle first; including options when present): progress lines strip quotes
+     * and truncate to 40 chars, but a quoted button name in a question, like "Enable", is exactly
+     * what the user is told to follow, so stripping it would leave the front desk guessing
+     * (on a real device, case 27e: it was paraphrased as going to turn it on in system settings).
      */
     private fun need(need: DeskNeed?): String? {
         val prompt = need?.prompt?.take(DESK_RESULT_MAX_CHARS) ?: return null
@@ -21,7 +24,7 @@ object DeskBoard {
         return "waiting on the user for: $prompt$options"
     }
 
-    /** 在做、要你处理的列出最近几条进展(旧的在前);其余状态只列当前一句。 */
+    /** For running and needs-you tasks, list the most recent progress lines (oldest first); for other states, only the current line. */
     private fun progress(view: DeskTaskView): String? = when (view.state) {
         DeskTaskPhase.Running, DeskTaskPhase.NeedsYou -> view.recent.takeIf { it.isNotEmpty() }?.joinToString(" → ") ?: view.line
         else -> view.line

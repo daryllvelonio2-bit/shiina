@@ -104,7 +104,7 @@ class SelfCheckRunnerTest {
     fun githubIssueUrlPrefillsTitleAndBody() {
         val report = "Shiina self-check\n[fail] Notification listener — not listed\n"
         val url = SelfCheckRunner.githubIssueUrl(report)
-        assertTrue(url.startsWith("https://github.com/wangzan101/Mika/issues/new?title="))
+        assertTrue(url.startsWith("https://github.com/daryllvelonio2-bit/shiina/issues/new?title="))
         assertTrue(url.contains("title=Shiina+self-check+report"))
         assertTrue(url.contains("body=Shiina+self-check%0A"))
         assertTrue(url.contains("%5Bfail%5D"))

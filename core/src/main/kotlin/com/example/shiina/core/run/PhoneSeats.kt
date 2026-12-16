@@ -3,35 +3,35 @@ package com.example.shiina.core.run
 import kotlinx.coroutines.CompletableDeferred
 
 /**
- * 手机座位:「同时操作手机」的名额(见 docs/design/specs/2026-11-28-phone-seats-design.md)。
- * 聊天、查网页、跑沙箱不占座位;任务第一次碰手机时 [take],收尾时 [release]。
+ * Phone seats: slots for "operating the phone at the same time" (see docs/design/specs/2026-11-28-phone-seats-design.md).
+ * Chat, web lookups, and sandbox runs do not take a seat; a task [take]s one the first time it touches the phone, and [release]s it at finish.
  *
- * - 座位数由 [count] 每次现读,设置改小时不抢已占的座位,只是放出来的座位不再补给等待者,直到持有数降到新上限以下。
- * - 满了按先来先等排队;等待者被取消时从队里移出,座位若已交给它就转给下一位,不会被吞掉。
- * - 所有查与改都在 `synchronized(this)` 里;[take] 的 onWait 在锁外调用(调用方会在里面发布界面状态)。
- * P26 (core copy; Mika keeps seats in app/task, Shiina core owns the pure queue).
+ * - - The seat count is read fresh from [count] each time; lowering it in settings does not seize occupied seats, it only stops released seats being refilled for waiters until the held count drops below the new cap.
+ * - - When full, waiters queue first-come-first-served; a cancelled waiter leaves the queue, and a seat already handed to it passes to the next waiter instead of vanishing.
+ * - - Every check and change is inside `synchronized(this)`; [take]'s onWait runs outside the lock (the caller publishes UI state inside it).
+ * P26 (core copy; Shiina keeps seats in app/task, Shiina core owns the pure queue).
  */
 class PhoneSeats(private val count: () -> Int) {
     private class Waiter(val owner: String) {
         val granted = CompletableDeferred<Unit>()
     }
 
-    /** 按占座先后排列。 */
+    /** Ordered by seat-taking order. */
     private val holding = LinkedHashSet<String>()
     private val queue = ArrayDeque<Waiter>()
 
     /**
-     * 为 [owner] 取一个座位。已持有直接返回;有空座(且没人在排)立即占下;
-     * 否则以当时的持有者(按占座先后)调一次 [onWait],然后挂起排队,轮到时返回。
+     * Take a seat for [owner]. Already holding one returns immediately; a free seat (and nobody queuing) is taken at once;
+     * otherwise call [onWait] once with the current holders (in seat-taking order), then suspend in the queue and return when one's turn comes.
      */
     suspend fun take(owner: String, onWait: (holders: List<String>) -> Unit) {
         val woken: List<Waiter>
-        // 为空表示已经拿到座位;否则是排进队里的等待者和当时的持有者。
+        // Null means a seat was already obtained; otherwise the queued waiter and the holders at that moment.
         val queued: Pair<Waiter, List<String>>?
         synchronized(this) {
             if (owner in holding) return
             woken = fill()
-            // fill 可能正好让排在队里的同一个 owner 拿到了座位。
+            // fill fill may have just handed a seat to the same owner queued in line.
             queued = if (owner in holding) {
                 null
             } else if (queue.isEmpty() && holding.size < count()) {
@@ -52,7 +52,7 @@ class PhoneSeats(private val count: () -> Int) {
             got = true
         } finally {
             if (!got) {
-                // 被取消(或 onWait 抛错):还在队里就移出;座位已交给它就放掉,转给下一位。
+                // Cancelled (or onWait threw): leave the queue if still in it; if a seat was already handed over, release it to the next waiter.
                 val next = synchronized(this) {
                     if (!queue.remove(waiter) && holding.remove(waiter.owner)) fill() else emptyList()
                 }
@@ -61,7 +61,7 @@ class PhoneSeats(private val count: () -> Int) {
         }
     }
 
-    /** 放掉 [owner] 的座位(不持有也不报错),空出的座位按先来先等交给等待者。 */
+    /** Release [owner]'s seat (no error if not holding one); the freed seat goes to waiters first-come-first-served. */
     fun release(owner: String) {
         val woken = synchronized(this) {
             if (holding.remove(owner)) fill() else emptyList()
@@ -75,12 +75,12 @@ class PhoneSeats(private val count: () -> Int) {
 
     fun holds(owner: String): Boolean = synchronized(this) { owner in holding }
 
-    /** 在锁内把空座按队列顺序记给等待者,返回要唤醒的那些;唤醒放到锁外做。 */
+    /** Under the lock, record free seats for waiters in queue order and return those to wake; waking happens outside the lock. */
     private fun fill(): List<Waiter> {
         val woken = mutableListOf<Waiter>()
         while (queue.isNotEmpty()) {
             val head = queue.first()
-            // 同一 owner 已持有时不再多占一座,直接放行。
+            // The same owner already holds a seat, so take no extra one and pass straight through.
             if (head.owner !in holding) {
                 if (holding.size >= count()) break
                 holding += head.owner
@@ -96,20 +96,20 @@ class PhoneSeats(private val count: () -> Int) {
     }
 }
 
-/** 等手机座位时写的那句:说出在用手机的那个对话;取不到标题就说「另一个任务」。 */
+/** The line written while waiting for a phone seat: names the conversation using the phone; without a title, says "another task". */
 fun seatWaitCopy(title: String?): String =
     if (title.isNullOrBlank()) "Another task is using the phone" else "Waiting for the phone — $title is using it"
 
-/** 点这件任务的提示时打开哪个对话:等手机座位时是占着手机的那个对话,其余是它自己的对话 [own]。 */
+/** Which conversation opens when this task's prompt is tapped: while waiting for a phone seat, the conversation holding the phone; otherwise its own [own]. */
 fun jumpTarget(state: com.example.shiina.core.agent.TaskState, own: String): String =
     (state as? com.example.shiina.core.agent.TaskState.Held)?.reason?.ref ?: own
 
-/** 此刻最多能同时操作手机的任务数(手机座位);[reason] 说明为什么只能一个(设置页显示),没有限制时为空。 */
+/** How many tasks may operate the phone at once right now (phone seats); [reason] explains why only one (shown on the settings page), empty when unlimited. */
 data class ParallelLimit(val max: Int, val reason: String?)
 
 /**
- * 任务总数上限:宽的常量,只防一下子开太多;同时操作手机的任务数另由手机座位([ParallelCapability])限制。
- * 低内存设备放得更紧。
+ * Overall task cap: a wide constant that only guards against opening too many at once; how many may operate the phone simultaneously is separately limited by phone seats ([ParallelCapability]).
+ * Low-memory devices are held tighter.
  */
 object TaskCapacity {
     const val TOTAL = 4
@@ -119,8 +119,8 @@ object TaskCapacity {
 }
 
 /**
- * 按设备能力决定手机座位数(同时操作手机的任务数):每块虚拟屏要有独立焦点(安卓 14+);低内存设备只一个;
- * 其余按用户设定的上限,限定在 1–3。[sdk]/[lowRam] 由宿主现读设备后传入,核心不碰 Android。
+ * Decide the phone seat count (how many tasks operate the phone at once) from device capability: each virtual display needs its own focus (Android 14+); a low-memory device gets only one;
+ * the rest use the user-set cap, limited to 1-3. [sdk]/[lowRam] are read live by the host and passed in; core does not touch Android.
  */
 object ParallelCapability {
     const val MIN_SDK = 34

@@ -26,7 +26,7 @@ class SecretEnvelopeTest {
     @Test
     fun sealedTextRoundTripsIncludingEmptyAndNonAscii() {
         val cipher = cipher()
-        val values = listOf("", "sk-live-0123456789", "ключ-🔑-钥匙", "line1\nline2")
+        val values = listOf("", "sk-live-0123456789", "ключ-🔑-key", "line1\nline2")
 
         for (value in values) {
             val sealed = SecretEnvelope.sealText(cipher, value)
@@ -42,7 +42,7 @@ class SecretEnvelopeTest {
 
         assertTrue(sealed.startsWith(SecretEnvelope.TEXT_PREFIX))
         assertFalse(sealed.contains("sk-live"))
-        // 两个密封值不会相同:GCM 的 IV 每次都随机,连空值也不例外
+        // Two sealed values never match: the GCM IV is random each time, empty values included.
         assertFalse(SecretEnvelope.sealText(cipher, "") == SecretEnvelope.sealText(cipher, ""))
     }
 
@@ -76,12 +76,12 @@ class SecretEnvelopeTest {
         val cipher = cipher()
         val sealed = SecretEnvelope.sealText(cipher, "sk-live-0123456789")
         val body = sealed.substring(SecretEnvelope.TEXT_PREFIX.length).toCharArray()
-        // 把中间一个 base64 字符换成另一个合法字符:密文变了,认证就不过
+        // Swap one base64 character in the middle for another valid one: the ciphertext changed, authentication fails.
         val at = body.size / 2
         body[at] = if (body[at] == 'A') 'B' else 'A'
 
         assertNull(SecretEnvelope.openText(cipher, SecretEnvelope.TEXT_PREFIX + String(body)))
-        // 坏值不影响原值
+        // The bad value does not affect the original.
         assertEquals("sk-live-0123456789", SecretEnvelope.openText(cipher, sealed))
     }
 
@@ -100,7 +100,7 @@ class SecretEnvelopeTest {
 
         val truncated = sealed.copyOf(sealed.size - 4)
         assertNull(SecretEnvelope.openBytes(cipher, truncated))
-        // 坏值只在读的时候被拒:密封好的那份没被改动
+        // The bad value is rejected only when read: the sealed copy was not modified.
         assertArrayEquals(untouched, sealed)
         assertArrayEquals(plain, SecretEnvelope.openBytes(cipher, sealed))
     }
@@ -127,7 +127,7 @@ class SecretEnvelopeTest {
 
         assertTrue(text.isFailure)
         assertTrue(bytes.isFailure)
-        // 抛异常而不是退回明文:这两处一旦写出去,就是明文落盘
+        // Throws instead of falling back to plaintext: once written out, these would be plaintext on disk.
         assertNull(text.getOrNull())
         assertNull(bytes.getOrNull())
     }
@@ -139,7 +139,7 @@ class SecretEnvelopeTest {
             override fun decrypt(data: ByteArray): ByteArray = throw ProviderException("keystore busy")
         }
 
-        // 密钥库一时不可用 ≠ 内容坏了:调用方要能重试,不能把文件当坏文件挪走
+        // The keystore being temporarily unavailable is not the same as corrupt content: the caller must be able to retry, not move the file away as broken.
         org.junit.Assert.assertThrows(ProviderException::class.java) {
             SecretEnvelope.openBytes(busy, SecretEnvelope.FILE_MAGIC + ByteArray(32))
         }

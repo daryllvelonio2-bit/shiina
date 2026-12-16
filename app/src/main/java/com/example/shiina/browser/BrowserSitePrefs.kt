@@ -23,7 +23,7 @@ import org.json.JSONObject
  *   `toolDispatcher(webPlacePace = …)` / `webPacing` in ChatLoopRunner.
  * - **Site mode (P134).** Per-host mobile/desktop UA choice, persisted so
  *   WebPortImpl's site-mode reload survives a restart; desktop is the
- *   default for new hosts (Mika behaviour).
+ *   default for new hosts (Shiina behaviour).
  */
 data class SitePrefs(
     val host: String,

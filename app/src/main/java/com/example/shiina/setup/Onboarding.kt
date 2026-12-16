@@ -143,7 +143,7 @@ fun ModelSetupPage(
             Text("Back", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onBack() }.padding(8.dp))
         }
         Text(
-            "Shiina thinks with your own model service. Connect a provider first, then pick a model for each job.",
+            "Shiina thinks with your own model service. Connect a provider first; once it's connected, the main model is picked for you.",
             style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(bottom = 12.dp),
         )
         // providers first (onboarding order)
@@ -151,22 +151,34 @@ fun ModelSetupPage(
             ListRow("Providers", value = "${state.providers.size} providers", first = true) { onProviders() }
             ListRow("Token usage", value = null) { onOpenUsage() }
         }
-        GroupCard {
-            if (state.mainModel != null) {
-                ListRow("Main model", subtitle = state.mainModel, icon = Icons.Filled.AutoAwesome, first = true) { onOpenRole("Main model") }
-            } else {
-                ListRow("Main model", icon = Icons.Filled.AutoAwesome, value = "Not set", first = true) { onOpenRole("Main model") }
+        // M18: with no provider yet the role card cannot be used, so it is not shown —
+        // this step is only "connect one"; once a provider exists the card follows the
+        // provider card (onDone/pick auto-selects the main model).
+        if (state.providers.isNotEmpty()) {
+            GroupCard {
+                if (state.mainModel != null) {
+                    ListRow("Main model", subtitle = state.mainModel, icon = Icons.Filled.AutoAwesome, first = true) { onOpenRole("Main model") }
+                } else {
+                    ListRow("Main model", icon = Icons.Filled.AutoAwesome, value = "Not set", first = true) { onOpenRole("Main model") }
+                }
+                ListRow("Vision model", icon = Icons.Filled.Visibility, value = state.visionChoice) { onOpenRole("Vision model") }
             }
-            ListRow("Vision model", icon = Icons.Filled.Visibility, value = state.visionChoice) { onOpenRole("Vision model") }
+            Text("Only the main model is required; the vision model can wait.", style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        } else {
+            Text(
+                "No provider yet. Add one whenever you like — chat will say a model is still missing until then.",
+                style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
         }
-        Text("Only the main model is required; the vision model can wait.", style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         Spacer(Modifier.height(16.dp))
         ProgressDots(current = 1)
         Spacer(Modifier.height(12.dp))
         ShiinaButton("Next", onNext, enabled = state.mainModel != null)
         Spacer(Modifier.height(8.dp))
+        // M18: no key and no account still gets you into the app — "Later" walks on
+        // like "Next" does, and chat then warns that a model is still missing.
         Text(
-            "Skip setup", style = ShiinaType.Body, color = c.ink2,
+            "Later", style = ShiinaType.Body, color = c.ink2,
             modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onSkipSetup() }.padding(10.dp),
         )
         Spacer(Modifier.height(24.dp))

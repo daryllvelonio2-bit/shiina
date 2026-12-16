@@ -1,8 +1,8 @@
 package com.example.shiina.core.cap.sandbox
 
 /**
- * 一条沙箱命令的结果。[output] 是合并后的标准输出与标准错误(最多 1 MB),
- * 更多的丢掉并计入 [droppedBytes];[killedBySystem]:被系统杀掉(多半是内存不足);[network]:运行时是否联网。
+ * Result of one sandbox command. [output] is merged stdout and stderr (at most 1 MB),
+ * excess dropped and counted in [droppedBytes]; [killedBySystem]: killed by the system (usually OOM); [network]: whether networking was on at runtime.
  */
 data class CommandResult(
     val exitCode: Int, val timedOut: Boolean, val killedBySystem: Boolean, val durationMs: Long,

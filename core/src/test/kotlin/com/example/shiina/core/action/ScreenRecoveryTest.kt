@@ -16,7 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 锁屏周期后准备好但还没执行的动作不再执行:模型收到一条说明结果,先重读屏再决定下一步。 */
+/** An action prepared but not yet executed after a lock-screen cycle is no longer executed: the model receives an explanatory result and re-reads the screen before deciding the next step. */
 class ScreenRecoveryTest {
     @Test fun lockedMidRunDoesNotExecutePendingTap() = runTest {
         val content = tapBlockedBy(ScreenRecoveryRequired())

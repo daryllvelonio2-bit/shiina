@@ -2,30 +2,30 @@ package com.example.shiina.core.screen.uistate
 
 
 /**
- * 一种屏幕(手机、网页……)的一套同名动词工具:名字是 `<id>_<动词>`,参数结构相同,说明与允许的取值各自给。
- * 有屏幕的能力各给一份;没接端口时工具照样登记(按名字查得到),只是不提供。
+ * One set of same-named verb tools for a kind of screen (phone, web...): names are `<id>_<verb>`, parameter shapes are the same, and descriptions and allowed values are given per set.
+ * Each surfaced capability provides one set; with no port attached, the tools are still registered (findable by name), just not offered.
  */
 class ScreenFamily(
-    /** 能力的 id,也是这一套工具名字的前缀。 */
+    /** The capability's id, also the prefix of this set's tool names. */
     val id: String,
-    /** 这块屏读屏编号的前缀;编号认不出属于哪块屏时按它判。 */
+    /** This screen's read-ref prefix; used to judge refs whose screen cannot be recognized. */
     val snapshotPrefix: String,
-    /** 读屏结果里报「在哪」的字段。 */
+    /** The field reporting "where" in read results. */
     val placeKey: String = APP_PLACE,
-    /** press_key 能按的键;null 不限。 */
+    /** Keys press_key can press; null means unrestricted. */
     val keys: Set<Int>? = null,
-    /** [keys] 不允许时给模型的说明。 */
+    /** Explanation to the model when [keys] are not allowed. */
     val keysHint: String? = null,
-    /** 经验路线记它的动作、回放它们。 */
+    /** Experience routes record its actions and replay them. */
     val routable: Boolean = false,
-    /** 这一套里结果是文字的工具,沙箱里的 `mika phone` 能调。 */
+    /** Tools in this set whose results are text, callable by `shiina phone` in the sandbox. */
     val sandboxCallable: Boolean = false,
-    /** 这些动词的说明用本屏自己的一份(prompts/tools/<id>_<动词>.md),其余用共用的模板。 */
+    /** Descriptions for these verbs use this screen's own copies (prompts/tools/<id>_<verb>.md); the rest use shared templates. */
     val ownPrompts: Set<String> = emptySet(),
-    /** 这块屏上什么都还没打开时给模型的说明(反馈的键)。 */
+    /** Explanation to the model when nothing is open on this screen yet (a feedback key). */
     val emptyHint: String = "empty_screen",
 ) {
-    /** 这一套里做 [base] 动作的工具名。 */
+    /** Tool name in this set that performs the [base] action. */
     fun tool(base: String) = "${id}_$base"
 
     companion object {
@@ -34,31 +34,31 @@ class ScreenFamily(
     }
 }
 
-/** 一块接上了端口的屏幕,由有屏幕的能力提供。 */
+/** A screen with an attached port, provided by a surfaced capability. */
 class Surface(
     val family: ScreenFamily,
-    /** 这块屏的读屏与动作经它。 */
+    /** This screen's reads and actions go through it. */
     val screen: ScreenPort,
-    /** 确认申报的 app 字段在这块屏上该怎么写:不对抛 ArgError,对了返回规范写法。 */
+    /** How the confirmation declaration's app field should be written on this screen: throws ArgError when wrong, returns the canonical form when right. */
     val declaredTarget: (String) -> String,
-    /** 确认申报的 app 字段在这块屏上写什么(工具参数说明里用)。 */
+    /** What the declaration's app field says on this screen (used in tool parameter descriptions). */
     val targetNote: String,
-    /** 运行状态里写的这块屏此刻的版本(如网页的手机版、电脑版);没有为 null。 */
+    /** This screen's current variant as written in the run state (such as a web page's mobile or desktop variant); null when absent. */
     val mode: (suspend () -> String?)? = null,
 ) {
     val id: String get() = family.id
 }
 
 /**
- * 在操作哪块屏:一次调用进行中是它作用的那块([enter] 到 [leave]);没有调用在进行时是最近一次成功操作的那块,任务开始时是第一块。
- * 只用于不点名屏幕的地方取默认值(确认、接管、核查证据、等界面稳定);不转发任何调用。调用可以嵌套(页面脚本里的动作)。
+ * Which screen is being operated on: during a call, the screen it acts on ([enter] to [leave]); with no call in progress, the most recently successfully operated screen, and the first screen at task start.
+ * Only used to default where a screen is not named (confirmation, takeover, verification evidence, waiting for UI stability); forwards no calls. Calls may nest (actions inside page scripts).
  */
 class SurfaceFocus(val surfaces: List<Surface>) {
     init {
         require(surfaces.isNotEmpty()) { "need at least one surface" }
     }
 
-    /** 最近一次成功操作的那块屏。 */
+    /** The most recently successfully operated screen. */
     @Volatile private var settled: Surface = surfaces.first()
     private val acting = ArrayDeque<Surface>()
 
@@ -66,13 +66,13 @@ class SurfaceFocus(val surfaces: List<Surface>) {
 
     operator fun get(id: String): Surface? = surfaces.firstOrNull { it.id == id }
 
-    /** 一次调用开始,作用在 [id] 那块屏上;不是屏或没给时沿用此刻那块。 */
+    /** A call begins, acting on screen [id]; when it is not a screen or none is given, keep the current one. */
     fun enter(id: String?) {
         val s = id?.let(::get) ?: current
         synchronized(acting) { acting.addLast(s) }
     }
 
-    /** 那次调用结束;[succeeded] 时它那块屏成为最近操作的屏,失败的不算。 */
+    /** That call ends; when [succeeded], its screen becomes the most recently operated one -- failures do not count. */
     fun leave(succeeded: Boolean) {
         val s = synchronized(acting) { acting.removeLastOrNull() } ?: return
         if (succeeded) settled = s

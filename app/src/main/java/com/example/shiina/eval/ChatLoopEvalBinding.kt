@@ -36,7 +36,7 @@ import kotlin.coroutines.resume
  * entry point (chat/ChatLoopRunner.kt, `start(model, goal, priorTurns,
  * onState, onActivity, onFinished, onEvent, onRunId)`) and maps the
  * terminal `TaskState` plus the run's `RunEvent`s to a core `Observed`
- * (the same event-derived facts Mika's EvalRunTest.observe collects:
+ * (the same event-derived facts Shiina's EvalRunTest.observe collects:
  * evidence ledger texts, tokens, confirmation card, takeover barrier,
  * judged outcome, metrics) via `Scoring.failReason` where core owns
  * the mapping.
@@ -57,7 +57,7 @@ import kotlin.coroutines.resume
  * `com.example.shiina.eval.ChatLoopEvalBinding`.)
  *
  * Auto-answer (public `ChatLoopRunner.send`/`activeAskId`/`stop` only,
- * mirroring Mika's EvalHooks/EvalRunTest):
+ * mirroring Shiina's EvalHooks/EvalRunTest):
  * - `WaitingInput`: answer with the first `EvalTask.answers` entry whose
  *   key appears in the prompt (blank/missing = no answer, the task parks
  *   until the caller's `EvalTask.timeoutSec` harness timeout).
@@ -296,7 +296,7 @@ object ChatLoopEvalBinding {
     /**
      * P32: the eval confirmation choice — the test-installed EvalHooks
      * auto-decide when set, else deny (eval never performs the gated
-     * action; Mika's EvalHooks doc fixes the hook itself at false).
+     * action; Shiina's EvalHooks doc fixes the hook itself at false).
      */
     internal fun autoConfirmChoice(request: ConfirmationRequest): ConfirmChoice {
         val decided = com.example.shiina.core.run.EvalHooksHolder.current

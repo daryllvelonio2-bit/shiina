@@ -13,47 +13,47 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 各家模型交回 JSON 的样子不同:一个容忍的读法,读不出再问一次只要 JSON。 */
+/** Providers hand back JSON in different shapes: one tolerant reading, and when it cannot be read, ask again for JSON only. */
 class ModelJsonTest {
-    private val verdict = """{"checks": [{"criterion": "电量", "status": "met", "quote": "86%"}], "verdict": "pass", "reason": "屏上有"}"""
+    private val verdict = """{"checks": [{"criterion": "battery level", "status": "met", "quote": "86%"}], "verdict": "pass", "reason": "visible on screen"}"""
 
     @Test fun readsObjectsInTheShapesModelsReplyIn() {
         val shapes = listOf(
             verdict,
             "```json\n$verdict\n```",
-            "好的,核对结果如下:\n$verdict\n以上。",
-            // 对象后面又跟一段带花括号的说明:不能从第一个 { 取到最后一个 }
-            "$verdict\n注:引用格式为 {原文}。",
-            // 前面先有一段不是 JSON 的花括号
-            "按 {checks, verdict} 的格式回答:$verdict",
-            // 字符串里的括号不打乱配平
-            """{"checks": [{"criterion": "标题含 } 和 {", "status": "met", "quote": "a}b{"}], "verdict": "pass", "reason": "x"}""",
+            "OK, here is the check result:\n$verdict\nEnd.",
+            // Text after the object that itself contains braces: must not take from the first { to the last }
+            "$verdict\nNote: the quote format is {original}.",
+            // A non-JSON brace pair first
+            "Answer in the {checks, verdict} format: $verdict",
+            // Braces inside strings do not upset balancing
+            """{"checks": [{"criterion": "title contains } and {", "status": "met", "quote": "a}b{"}], "verdict": "pass", "reason": "x"}""",
         )
         for (s in shapes) assertTrue(s, Verifier.parse(s)?.verdict == Verdict.Pass)
-        assertNull(ModelJson.firstObject("没有 JSON"))
-        assertNull(ModelJson.firstObject("{坏的"))
+        assertNull(ModelJson.firstObject("no JSON here"))
+        assertNull(ModelJson.firstObject("{broken"))
     }
 
     @Test fun keyVariantsAreAccepted() {
         val o = ModelJson.firstObject("""{"Final_Verdict": "x", "VERDICT": "pass"}""")!!
         assertEquals("pass", o.field("verdict")!!.jsonPrimitive.content)
-        val v = Verifier.parse("""{"Checks": [{"Criterion": "电量", "Status": "MET", "Quote": "86%"}], "Verdict": "Pass", "Reason": "ok"}""")!!
+        val v = Verifier.parse("""{"Checks": [{"Criterion": "battery level", "Status": "MET", "Quote": "86%"}], "Verdict": "Pass", "Reason": "ok"}""")!!
         assertEquals(Verdict.Pass, v.verdict)
         assertEquals("met", v.checks.single().status)
     }
 
     @Test fun verifierRetriesOnceAskingForJsonOnly() = runTest {
-        val criteria = Criteria(listOf("电量"), "read", fallback = false)
-        val ev = Evidence(com.example.shiina.core.safety.verify.freshOf("当前 App:设置\n电量 86%"), null, com.example.shiina.core.safety.verify.EvidenceLedger(), emptyList(), protected = false)
+        val criteria = Criteria(listOf("battery level"), "read", fallback = false)
+        val ev = Evidence(com.example.shiina.core.safety.verify.freshOf("Current app: Settings\nbattery level 86%"), null, com.example.shiina.core.safety.verify.EvidenceLedger(), emptyList(), protected = false)
         fun reply(s: String) = ModelReply(listOf(Part.Text(s)), StopReason.EndTurn, null)
-        val m = FakeModel(reply("我认为通过了。"), reply(verdict))
-        val v = Verifier(m, null).verify("看电量", criteria, "电量 86%\n依据: 「电量 86%」", ev)
+        val m = FakeModel(reply("I think it passed."), reply(verdict))
+        val v = Verifier(m, null).verify("check the battery level", criteria, "battery level 86%\nEvidence: \"battery level 86%\"", ev)
         assertEquals(Verdict.Pass, v.verdict)
         assertEquals(2, m.requests.size)
         assertEquals(ModelJson.JSON_ONLY, (m.requests[1].last().parts.single() as Part.Text).text)
-        // 两次都读不出:没能核实,原因照实说
-        val bad = Verifier(FakeModel(reply("通过"), reply("还是通过")), null).verify("看电量", criteria, "电量 86%\n依据: 「电量 86%」", ev)
+        // Still unreadable twice: verification could not be done, and the reason says so honestly
+        val bad = Verifier(FakeModel(reply("passed"), reply("still passed")), null).verify("check the battery level", criteria, "battery level 86%\nEvidence: \"battery level 86%\"", ev)
         assertEquals(Verdict.CannotVerify, bad.verdict)
-        assertEquals("核查器的回复无法解析", bad.reason)
+        assertEquals("The checker's reply could not be parsed", bad.reason)
     }
 }

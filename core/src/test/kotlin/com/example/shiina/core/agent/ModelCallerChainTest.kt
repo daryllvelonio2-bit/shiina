@@ -20,7 +20,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 项目 3 的链行为:主模型失败自动换备援、换过去就留在备援、不该换的原样失败。 */
+/** Project 3 chain behavior: primary model failures automatically fail over to the fallback and stay there; non-failover errors fail as-is. */
 class ModelCallerChainTest {
     private class Scripted(override val name: String, var fail: ModelError?) : ChatModel {
         override val capabilities = Capabilities(toolCalls = true, vision = true, contextTokens = 32_000, reasoning = false)
@@ -32,11 +32,11 @@ class ModelCallerChainTest {
         }
     }
 
-    private val history = listOf(Message(Role.User, listOf(Part.Text("你好")), Author.User))
+    private val history = listOf(Message(Role.User, listOf(Part.Text("Hello")), Author.User))
 
-    private fun caller(main: ChatModel, fallbacks: List<ChatModel>, tags: List<String?> = emptyList()) =
+    private fun caller(main: ChatModel, fallbacks: List<ChatModel>) =
         ModelCaller(main, toolDispatcher(FakeScreen()), null, SpeedFlags.OFF, RetryPolicy.NONE, {}, { 0 },
-            fallbacks = fallbacks, chainProviderIds = tags).also { it.reset("") }
+            fallbacks = fallbacks).also { it.reset("") }
 
     @Test fun quotaFallsToFallbackAndSticks() = runTest {
         val main = Scripted("main", ModelError.QuotaExceeded())
@@ -46,7 +46,7 @@ class ModelCallerChainTest {
         assertSame(backup, caller.lastMainUsed)
         assertEquals(1, main.calls)
         assertEquals(1, backup.calls)
-        // 切过去之后下一步直接问备援,不再先撞一次坏掉的主模型
+        // After failing over, the next step asks the fallback directly instead of hitting the broken primary again first
         caller.ask(history, emptyList(), step = 2)
         assertEquals(1, main.calls)
         assertEquals(2, backup.calls)
@@ -94,7 +94,7 @@ class ModelCallerChainTest {
     }
 
     @Test fun rateLimitWithoutFallbackRetriesUpToThePolicyLimit() = runTest {
-        // 单模型、没有备援:限流照策略的次数重试(1 次请求 + 3 次重试),用完原样交出。
+        // Single model, no fallback: rate limits retry per policy (1 request + 3 retries), then fail as-is.
         RateLimitGovernor.reset()
         val err = ModelError.RateLimited(1L)
         val main = Scripted("main-rate-limit-single", err)
@@ -108,7 +108,7 @@ class ModelCallerChainTest {
         assertEquals(4, main.calls)
     }
 
-    /** 任务主循环和前台同一条规则:主模型在别处撞了限流还在冷却,新任务先问备援、不干等;备援答不出再回头等主模型。 */
+    /** The task main loop and the front desk share one rule: when the primary is rate-limited and cooling down elsewhere, a new task asks the fallback first instead of idle-waiting; if the fallback cannot answer, wait for the primary. */
     @Test fun coolingPrimaryIsSkippedForBackupThenRevisited() = runTest {
         RateLimitGovernor.reset { testScheduler.currentTime }
         try {
@@ -121,7 +121,7 @@ class ModelCallerChainTest {
             assertEquals(0, main.calls)
             assertSame(backup, caller.lastMainUsed)
 
-            // 备援答不出:回头等主模型冷却完再问它
+            // Fallback cannot answer: wait for the primary's cooldown to finish, then ask it
             caller.reset("")
             backup.fail = ModelError.QuotaExceeded()
             caller.ask(history, emptyList(), step = 1)
@@ -135,7 +135,7 @@ class ModelCallerChainTest {
     }
 
     @Test fun chainExhaustionSurfacesPrimaryError() = runTest {
-        // 整条链都失败:主消息是主模型最初的错误,备援的错误进记录(MK-1 第 2 批;第 1 批是直接交出主错误)。
+        // Whole chain failed: the headline message is the primary's original error, fallback errors go into the record (MK-1 batch 2; batch 1 returned the primary error directly).
         val mainErr = ModelError.Server(500)
         val main = Scripted("main", mainErr)
         val backup = Scripted("backup", ModelError.Server(503))
@@ -149,7 +149,7 @@ class ModelCallerChainTest {
     }
 
     @Test fun mixedFailureSurfacesPrimaryWithTrail() = runTest {
-        // 主模型是可切换的错、备援是不可切换的错:照样以主模型的错领头,备援的错进记录(MK-1 第 2 批)。
+        // Primary fails with a failover-able error and the fallback with a non-failover-able one: still headline the primary's error, fallback error into the record (MK-1 batch 2).
         val mainErr = ModelError.RateLimited(null)
         val main = Scripted("main", mainErr)
         val backup = Scripted("backup", ModelError.BadResponse("HTTP 400 wrapped"))
@@ -163,7 +163,7 @@ class ModelCallerChainTest {
     }
 
     @Test fun laterStepFailureStillSurfacesPrimary() = runTest {
-        // 第一步切到备援并成功,第二步备援自己失败:主模型的错靠任务级记录还在,仍由它领头(MK-1 第 2 批)。
+        // Step 1 failed over and succeeded, step 2 the fallback itself failed: the primary's error survives in the task-level record and still headlines (MK-1 batch 2).
         val mainErr = ModelError.QuotaExceeded()
         val main = Scripted("main", mainErr)
         val backup = Scripted("backup", null)
@@ -178,7 +178,7 @@ class ModelCallerChainTest {
     }
 
     @Test fun singleModelFailureIsNotWrapped() = runTest {
-        // 没有备援、只试过一个模型:原样交出,不包 ChainFailed。
+        // No fallback, only one model tried: fail as-is, unwrapped in ChainFailed.
         val err = ModelError.BadResponse("HTTP 400 wrapped")
         val main = Scripted("main", err)
         val caller = caller(main, emptyList())
@@ -187,29 +187,8 @@ class ModelCallerChainTest {
         assertSame(err, thrown)
     }
 
-    @Test fun primaryBudgetErrorSurfacesOverFallbackFailure() = runTest {
-        val budget = ModelError.DailyBudgetExceeded("Gateway", 100, 100, providerId = "primary-id")
-        val main = Scripted("main", budget)
-        val backup = Scripted("backup", ModelError.BadResponse("bad"))
-        val caller = caller(main, listOf(backup), tags = listOf("primary-id", "backup-id"))
-        var thrown: Throwable? = null
-        try { caller.ask(history, emptyList(), step = 1) } catch (e: ModelError) { thrown = e }
-        assertSame(budget, thrown)
-        assertEquals(1, backup.calls)
-    }
-
-    @Test fun currentBudgetErrorWinsOverEarlierDailyBudget() = runTest {
-        val main = Scripted("main", ModelError.DailyBudgetExceeded("Gateway", 100, 100, providerId = "primary-id"))
-        val taskBudget = ModelError.TaskBudgetExceeded(100, 100)
-        val backup = Scripted("backup", taskBudget)
-        val caller = caller(main, listOf(backup), tags = listOf("primary-id", "backup-id"))
-        var thrown: Throwable? = null
-        try { caller.ask(history, emptyList(), step = 1) } catch (e: ModelError) { thrown = e }
-        assertSame(taskBudget, thrown)
-    }
-
     @Test fun fallbackBudgetErrorPropagatesAsItself() = runTest {
-        // 备援报的是任务级预算:说的是整个任务,照它自己交出,不被主模型的错盖掉。
+        // The fallback reports a task-level budget: it speaks for the whole task, so it is returned as-is instead of being masked by the primary's error.
         val budgetErr = ModelError.TaskBudgetExceeded(100, 100)
         val main = Scripted("main", ModelError.QuotaExceeded())
         val backup = Scripted("backup", budgetErr)
@@ -220,7 +199,7 @@ class ModelCallerChainTest {
     }
 
     @Test fun server4xxSwitchesWithoutSameModelRetry() = runTest {
-        // 4xx 是这份请求本身被拒:同一家重试也没用,直接换下一家(MK-1 A-D1 第一点)。
+        // 4xx means this very request was rejected: retrying with the same provider is useless, fail over directly (MK-1 A-D1 point 1).
         val main = Scripted("main", ModelError.Server(400))
         val backup = Scripted("backup", null)
         val caller = ModelCaller(main, toolDispatcher(FakeScreen()), null, SpeedFlags.OFF,
@@ -232,7 +211,7 @@ class ModelCallerChainTest {
     }
 
     @Test fun server5xxRetriesSameModelFirst() = runTest {
-        // 5xx 是一时的故障:先在同一家把重试用完,才换备援。
+        // 5xx is a transient failure: exhaust retries with the same provider first, then fail over.
         val main = Scripted("main", ModelError.Server(500))
         val backup = Scripted("backup", null)
         val caller = ModelCaller(main, toolDispatcher(FakeScreen()), null, SpeedFlags.OFF,
@@ -241,17 +220,6 @@ class ModelCallerChainTest {
         assertEquals(4, main.calls)
         assertEquals(1, backup.calls)
         assertSame(backup, caller.lastMainUsed)
-    }
-
-    @Test fun dailyBudgetSkipsSameProvider() = runTest {
-        val main = Scripted("main", ModelError.DailyBudgetExceeded("Gateway", 100, 100, providerId = "primary-id"))
-        val same = Scripted("same", null)
-        val other = Scripted("other", null)
-        val caller = caller(main, listOf(same, other), tags = listOf("primary-id", "primary-id", "backup-id"))
-        caller.ask(history, emptyList(), step = 1)
-        assertSame(other, caller.lastMainUsed)
-        assertEquals(0, same.calls)
-        assertEquals(1, other.calls)
     }
 
     @Test fun nonSwitchableErrorPropagates() = runTest {
@@ -276,7 +244,7 @@ class ModelCallerChainTest {
         assertSame(main, caller.lastMainUsed)
     }
 
-    /** 先给一条带私有字段的回复、之后按 [thenFail] 失败的假模型;顺手记下最后一次收到的历史。 */
+    /** A fake model that first returns a reply carrying private fields, then fails per [thenFail]; also records the last history it received. */
     private class Recorder(override val name: String, val first: ModelReply?, val thenFail: ModelError?) : ChatModel {
         override val capabilities = Capabilities(toolCalls = true, vision = true, contextTokens = 32_000, reasoning = false)
         var calls = 0
@@ -302,7 +270,7 @@ class ModelCallerChainTest {
         val backup = Recorder("backup", null, null)
         val caller = caller(main, listOf(backup))
         val first = caller.ask(history, emptyList(), step = 1)
-        val h2 = history + Message(Role.Assistant, first.parts, Author.Mika)
+        val h2 = history + Message(Role.Assistant, first.parts, Author.Shiina)
             .also { caller.noteReply(it, caller.lastMainUsed, first.usage) }
         caller.ask(h2, emptyList(), step = 2)
         assertSame(backup, caller.lastMainUsed)
@@ -316,7 +284,7 @@ class ModelCallerChainTest {
         val main = Recorder("main", richReply, null)
         val caller = caller(main, emptyList())
         val first = caller.ask(history, emptyList(), step = 1)
-        val h2 = history + Message(Role.Assistant, first.parts, Author.Mika)
+        val h2 = history + Message(Role.Assistant, first.parts, Author.Shiina)
             .also { caller.noteReply(it, caller.lastMainUsed, first.usage) }
         caller.ask(h2, emptyList(), step = 2)
         val sent = main.seen.single { it.role == Role.Assistant }
@@ -325,12 +293,12 @@ class ModelCallerChainTest {
     }
 
     @Test fun firstFailoverStripsUnrecordedReplies() = runTest {
-        // 任务第一次调用就 fallover:history 里有一条未记录来源的 assistant 回复(视同主模型给的),
-        // 发给备援时必须剥除私有字段,不能因为 replyOrigin 为空就整份原样直送(审查 T-1112-b649d2 第 3 轮 D1)。
+        // The task's first call falls over: history holds an assistant reply with no recorded origin (treated as primary-given),
+        // when sending to the fallback, private fields must be stripped; an empty replyOrigin must not pass the whole thing through verbatim (review T-1112-b649d2 round 3 D1).
         val main = Recorder("main", null, ModelError.QuotaExceeded())
         val backup = Recorder("backup", null, null)
         val caller = caller(main, listOf(backup))
-        val h = history + Message(Role.Assistant, richReply.parts, Author.Mika)
+        val h = history + Message(Role.Assistant, richReply.parts, Author.Shiina)
         caller.ask(h, emptyList(), step = 1)
         assertSame(backup, caller.lastMainUsed)
         val sent = backup.seen.single { it.role == Role.Assistant }
@@ -340,13 +308,13 @@ class ModelCallerChainTest {
     }
 
     @Test fun lightViewStripsUnrecordedReplies() = runTest {
-        // 一条来源未被记录的 assistant 回复(任务刚开始、replyOrigin 还是空的)发给轻量模型时,
-        // 仍须剥除私有字段,不能因为 map 为空就原样直送(审查 T-1112-b649d2 第 2 轮 D1)。
+        // An assistant reply with no recorded origin (task just started, replyOrigin still empty) sent to the lightweight model
+        // must still have private fields stripped; an empty map must not pass it through verbatim (review T-1112-b649d2 round 2 D1).
         val main = Recorder("main", null, null)
         val light = Recorder("light", null, null)
         val caller = ModelCaller(main, toolDispatcher(FakeScreen()), ModelRouter(main, light),
             SpeedFlags.OFF, RetryPolicy.NONE, {}, { 0 }).also { it.reset("") }
-        val h = history + Message(Role.Assistant, richReply.parts, Author.Mika)
+        val h = history + Message(Role.Assistant, richReply.parts, Author.Shiina)
         caller.ask(h, emptyList(), step = 1, using = light)
         val sent = light.seen.single { it.role == Role.Assistant }
         assertEquals(false, sent.parts.any { it is Part.Thinking })

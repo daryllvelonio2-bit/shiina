@@ -1,8 +1,8 @@
 package com.example.shiina.core.proactive
 
 /**
- * 解锁后补收:通知栏里还在的通知,只取锁屏之后(且在打开功能之后)发出的。
- * 锁屏前发出的在解锁状态下已经实时收过;打开功能之前就在的积压一条都不收。
+ * Catch-up after unlock: notifications still in the notification shade, only those posted after the lock-screen period (and after the feature was enabled).
+ * Ones posted before the lock screen were already received live while unlocked; a backlog that existed before the feature was enabled is not taken at all.
  */
 object CatchUp {
     fun select(active: List<NoticeRecord>, enabledAtMs: Long, lastLockedAtMs: Long): List<NoticeRecord> {

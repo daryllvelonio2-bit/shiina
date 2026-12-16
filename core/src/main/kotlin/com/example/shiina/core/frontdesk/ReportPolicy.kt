@@ -3,9 +3,9 @@ package com.example.shiina.core.frontdesk
 import com.example.shiina.core.agent.TaskState
 
 /**
- * 哪些任务事件前台要主动说:开始、排队、要用户回答或动手、收尾一律说(派单当场就开始的不报开始,由 [FrontDesk] 滤掉);用户自己取消的只在有交代时说(把交代带回聊天);
- * 进度在同一任务上次汇报后 [progressQuietMs] 内不说,免得一直念叨;用户问起进展时前台照任务板答,不靠这里放行。
- * [shouldReport] 返回 true 即视为这次已汇报,从这一刻重新计时。
+ * Which task events the front desk should proactively speak: always speak start, queued, needs user answer or action, and finish (a task that starts immediately at dispatch does not report start; [FrontDesk] filters that out); a user-cancelled task is spoken only when there is a handover note (bringing the note back to chat);
+ * Progress is not spoken within [progressQuietMs] of the last report for the same task, to avoid nagging; when the user asks about progress, the front desk answers from the task board instead of relying on this gate.
+ * Returning true from [shouldReport] counts as reported this time; the timer restarts from this moment.
  */
 class ReportPolicy(private val clock: () -> Long, private val progressQuietMs: Long = 90_000) {
     private val lastReportAt = HashMap<String, Long>()
@@ -13,7 +13,7 @@ class ReportPolicy(private val clock: () -> Long, private val progressQuietMs: L
     @Synchronized
     fun shouldReport(event: DeskEvent): Boolean {
         val report = when (event) {
-            // 用户自己停下的:有交代(停下前做到了哪)才带回聊天,没有就不说
+            // Stopped by the user: bring it back to chat only with a handover note (what was done before stopping); otherwise stay silent
             is DeskEvent.Cancelled -> event.note != null
             is DeskEvent.Progress -> quietPassed(event.taskId)
             else -> true
@@ -30,27 +30,27 @@ class ReportPolicy(private val clock: () -> Long, private val progressQuietMs: L
         return clock() - last >= progressQuietMs
     }
 
-    /** 收尾了的任务不会再有进度,记录清掉。 */
+    /** A finished task will have no more progress; clear its record. */
     private fun forget(taskId: String) {
         lastReportAt -= taskId
     }
 
     companion object {
         /**
-         * 没有入口接着(没人在看这条会话)、汇报只能走兜底时,这一条要不要发成通知:办好了、没办成、前置条件不满足的发,用户自己停下的不发;
-         * 开始、排队、进度不发,不打扰用户(会话里写哪些行由兜底自己定)。要用户回答、确认、接管的也只写回会话:任务自己会发那条带回复框和
-         * 确认、接管按钮的「需要你处理」通知,前台再发就是同一件事两条;前置条件任务不另发提醒,所以由前台发。
+         * When no entry is connected (nobody is viewing this conversation) and the report can only go through the fallback: post notifications for done, failed, and precondition-unmet outcomes, but not for user-stopped tasks;
+         * Start, queued, and progress are not posted, to avoid disturbing the user (the fallback decides which lines to write in the conversation). Tasks needing a user answer, confirmation, or takeover are also only written back to the conversation: the task itself posts the notification with the reply box and the
+         * confirm/takeover buttons; posting it again from the front desk would duplicate the same thing; precondition tasks do not send a separate reminder, so the front desk posts it.
          */
         fun notifies(event: DeskEvent): Boolean = when (event) {
             is DeskEvent.Started, is DeskEvent.Queued, is DeskEvent.Progress -> false
             is DeskEvent.NeedsAnswer -> false
             is DeskEvent.NeedsAction -> event.kind == ActionKind.Prerequisite
             is DeskEvent.Succeeded, is DeskEvent.Failed -> true
-            // 是用户自己停的:交代只写回会话,不另发通知
+            // Stopped by the user: the handover note is only written back to the conversation, no separate notification
             is DeskEvent.Cancelled -> false
         }
 
-        /** 前台跟着的任务以 [end] 收尾时,前台会不会把这个结局说出来:用户自己取消的不说,其余都说(和 [shouldReport] 一致)。 */
+        /** Whether the front desk speaks the outcome when a followed task finishes with [end]: user-cancelled tasks are not spoken, all others are (consistent with [shouldReport]). */
         fun saysEnding(end: TaskState.Terminal): Boolean = end != TaskState.Cancelled
     }
 }

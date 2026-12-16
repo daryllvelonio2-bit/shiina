@@ -1,11 +1,11 @@
 package com.example.shiina.core.cap.sandbox
 
 /**
- * 运行环境里装的包,大致几类:Python 与 Node 运行环境(连同 pip、npm 等打包工具);处理文档和图片的包
- * (技能脚本清单里 `apk:` 需要的都在这里,如 PDF 取字用的 py3-pypdf,另有 poppler-utils、py3-pillow 和中文字体);
- * 常用命令行工具(curl、zip、git、jq 等);以及跟随手机时区所需的 tzdata。清单就是下面这份,注释不逐个列。
- * 都在 Alpine 3.22 的 main/community 里,构建时装进自带的运行环境
- * (tools/sandbox/build-runtime.py 的 WANT 与此一致,BundledRuntimeTest 核对)。
+ * Packages installed in the runtime, roughly: Python and Node runtimes (with pip, npm, and other packaging tools); document/image packages
+ * (everything skill manifests need via `apk:`, e.g. py3-pypdf for PDF text extraction, plus poppler-utils, py3-pillow, and CJK fonts);
+ * common command-line tools (curl, zip, git, jq, etc.); and tzdata for following the phone timezone. The list below is the manifest; comments do not enumerate items.
+ * All from Alpine 3.22 main/community, installed into the bundled runtime at build time
+ * (matching WANT in tools/sandbox/build-runtime.py; BundledRuntimeTest verifies).
  */
 val SANDBOX_PACKAGES: List<String> = listOf(
     "python3", "nodejs", "npm", "py3-pillow", "py3-pypdf", "tzdata",

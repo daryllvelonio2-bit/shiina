@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * P199 app-side: [ChannelTaskRoute] backed by the live [ChatState]
- * (Mika `channelTaskGateway` analogue over Shiina's chat):
+ * (Shiina `channelTaskGateway` analogue over Shiina's chat):
  * - Each channel threadId maps to its own conversation (persisted in
  *   `filesDir/channels/thread-map.json` via [ThreadConversationMap]);
  *   a new owner message opens/creates that conversation and sends it
@@ -68,7 +68,7 @@ class ChatChannelTaskRoute(
     }
 
     override suspend fun newTask(peer: ChannelPeer, messageId: String, text: String) {
-        // P194 guest parity (Mika TaskRun.guest): a group non-owner the
+        // P194 guest parity (Shiina TaskRun.guest): a group non-owner the
         // switches keep off phone tasks gets a chat-only guest turn
         // instead of no turn at all — the conversation is marked guest
         // and ChatState.send runs it as a RunSpec.guest run (no phone

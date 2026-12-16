@@ -172,6 +172,10 @@ fun FeaturePage(
     // composer from the last user instruction); null keeps the honest
     // unavailable label on the Skills page.
     onDraftFromChat: ((String) -> Unit)? = null,
+    /** D3/M15-M16: the media model pages open the shared add-provider catalogue here. */
+    onOpenAddProvider: (() -> Unit)? = null,
+    /** D3/M16: "open the generate page" from a media model page. */
+    onOpenFeature: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     when (feature) {
@@ -193,8 +197,19 @@ fun FeaturePage(
         // plus endpoint + search-service/key store ChatLoopRunner builds from).
         Feature.WEB_SEARCH -> com.example.shiina.settings2.WebSearchRoot(onBack = onBack)
         Feature.ENV_VARS -> com.example.shiina.settings2.EnvVarsRoot(onBack = onBack)
-        Feature.IMAGE_MODEL -> ImageGenRoot(onBack = onBack, provider = remember(context) { MediaSettingsPorts.imagePort(context) })
-        Feature.VIDEO_MODEL -> VideoGenRoot(onBack = onBack, provider = remember(context) { MediaSettingsPorts.videoPort(context) })
+        // M16: the image/video rows open the model pages (one group per provider,
+        // a try action per model, and the media-only vendors' own key page); the
+        // generation roots stay reachable from there (IMAGE_GEN / VIDEO_GEN).
+        Feature.IMAGE_MODEL -> com.example.shiina.media.ImageModelPage(
+            onBack = onBack,
+            onAddProvider = onOpenAddProvider,
+            onGenerate = onOpenFeature?.let { open -> { open(Feature.IMAGE_GEN) } },
+        )
+        Feature.VIDEO_MODEL -> com.example.shiina.media.VideoModelPage(
+            onBack = onBack,
+            onAddProvider = onOpenAddProvider,
+            onGenerate = onOpenFeature?.let { open -> { open(Feature.VIDEO_GEN) } },
+        )
         Feature.IMAGE_GEN -> ImageGenRoot(onBack = onBack, provider = remember(context) { MediaSettingsPorts.imagePort(context) })
         Feature.VIDEO_GEN -> VideoGenRoot(onBack = onBack, provider = remember(context) { MediaSettingsPorts.videoPort(context) })
         Feature.VISION_ROUTING -> VisionRoutingRoot(onBack)
@@ -218,8 +233,11 @@ fun FeaturePage(
         Feature.TOKEN -> TokenUsagePage(context, onBack)
         Feature.VOICE -> VoiceCatalogPage(context, onBack)
         Feature.VOICE_HUB -> VoiceHubPage(onBack)
-        Feature.SPEECH_MODELS -> com.example.shiina.voice.SpeechModelScreen(onBack)
-        Feature.VOICE_MODEL -> com.example.shiina.voice.VoiceModelScreen(onBack)
+        // M20: the speech page is the redesigned Off / This phone / one group per
+        // provider list; M19: read aloud is its own page (off, this phone,
+        // providers, add provider, when to read, plus the reader).
+        Feature.SPEECH_MODELS -> com.example.shiina.voice.SpeechInputScreen(onBack)
+        Feature.VOICE_MODEL -> com.example.shiina.voice.ReadAloudScreen(onBack)
         Feature.VOICE_SERVICES -> com.example.shiina.voice.VoiceServicesScreen(onBack)
         Feature.VOICE_PACKS -> com.example.shiina.voice.VoicePacksScreen(onBack)
         Feature.REALTIME_VOICE -> com.example.shiina.voice.RealtimeVoiceScreen(onBack)
@@ -559,7 +577,7 @@ private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: ()
             }
         }
         // P58 global thinking effort: the default every chat follows; the
-        // in-chat dialog (＋ sheet) overrides it for the next task only.
+        // in-chat dialog (+ sheet) overrides it for the next task only.
         GroupLabel("Thinking effort")
         GroupCard {
             val levels = listOf<String?>(
@@ -577,7 +595,7 @@ private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: ()
                 }
             }
         }
-        FooterNote("Applies to the main model by default. A chat can pick a different effort for its next task from the ＋ sheet; Anthropic/Gemini models only take levels their provider declares.")
+        FooterNote("Applies to the main model by default. A chat can pick a different effort for its next task from the + sheet; Anthropic/Gemini models only take levels their provider declares.")
         Spacer(Modifier.height(12.dp))
         ShiinaButton("Save persona", {
             SettingsPrefs.setPersonaName(context, persona.ifBlank { "Default" })
@@ -1036,8 +1054,8 @@ private fun PrefTextField(label: String, value: String, singleLine: Boolean = tr
 private fun VoiceHubPage(onBack: () -> Unit) {
     var section by remember { mutableStateOf<String?>(null) }
     when (section) {
-        Feature.SPEECH_MODELS -> { com.example.shiina.voice.SpeechModelScreen { section = null }; return }
-        Feature.VOICE_MODEL -> { com.example.shiina.voice.VoiceModelScreen { section = null }; return }
+        Feature.SPEECH_MODELS -> { com.example.shiina.voice.SpeechInputScreen { section = null }; return }
+        Feature.VOICE_MODEL -> { com.example.shiina.voice.ReadAloudScreen { section = null }; return }
         Feature.VOICE_SERVICES -> { com.example.shiina.voice.VoiceServicesScreen { section = null }; return }
         Feature.VOICE_PACKS -> { com.example.shiina.voice.VoicePacksScreen { section = null }; return }
         Feature.REALTIME_VOICE -> { com.example.shiina.voice.RealtimeVoiceScreen { section = null }; return }
@@ -1045,10 +1063,10 @@ private fun VoiceHubPage(onBack: () -> Unit) {
     }
     PlainPage(title = "Voice", onBack = onBack) {
         GroupCard {
-            ListRow(title = "Speech models", subtitle = "Phone recognizer, vendor STT, language", first = true, showIcon = false) { section = Feature.SPEECH_MODELS }
-            ListRow(title = "Voice model", subtitle = "Speech engine, voices, rate and pitch", showIcon = false) { section = Feature.VOICE_MODEL }
+            ListRow(title = "Speech input", subtitle = "Off, this phone (recognizer and packs) or a provider", first = true, showIcon = false) { section = Feature.SPEECH_MODELS }
+            ListRow(title = "Read aloud", subtitle = "This phone or a provider, voice, speed, when to read", showIcon = false) { section = Feature.VOICE_MODEL }
             ListRow(title = "Voice services", subtitle = "Custom STT/TTS services and fallback", showIcon = false) { section = Feature.VOICE_SERVICES }
-            ListRow(title = "Voice packs", subtitle = "On-device packs: download, import, delete", showIcon = false) { section = Feature.VOICE_PACKS }
+            ListRow(title = "Voice packs", subtitle = "On-device packs: download and delete", showIcon = false) { section = Feature.VOICE_PACKS }
             ListRow(title = "Realtime voice", subtitle = "Realtime provider configuration", showIcon = false) { section = Feature.REALTIME_VOICE }
             ListRow(title = "Voice catalog", subtitle = "Installed speech engines on this phone", showIcon = false) { section = Feature.VOICE }
         }

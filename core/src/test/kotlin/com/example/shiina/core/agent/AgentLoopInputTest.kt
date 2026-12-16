@@ -27,8 +27,8 @@ private var seq = 0
 private fun call(name: String, args: String = "{}") = Part.ToolCall("i${++seq}", name, args)
 private fun tools(vararg calls: Part.ToolCall) = ModelReply(calls.toList(), StopReason.ToolUse, null)
 private fun text(s: String) = ModelReply(listOf(Part.Text(s)), StopReason.EndTurn, null)
-private const val DONE = "好了"
-private fun finish() = com.example.shiina.core.testing.answerReply("好了")
+private const val DONE = "Done"
+private fun finish() = com.example.shiina.core.testing.answerReply("Done")
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AgentLoopInputTest {
@@ -37,11 +37,11 @@ class AgentLoopInputTest {
         override fun event(e: RunEvent) { events += e }
     }
 
-    private fun ask(options: String = ""","options":["同事张伟","同学张伟"]""") = call("ask_user", """{"prompt":"发给哪个张伟?"$options}""")
+    private fun ask(options: String = ""","options":["Colleague Zhang Wei","Classmate Zhang Wei"]""") = call("ask_user", """{"prompt":"Which Zhang Wei should I send it to?"$options}""")
     private fun loop(m: FakeModel, timeoutMs: Long = 15 * 60_000L, sink: RunSink = RunSink.NONE) =
         AgentLoop(m, toolDispatcher(FakeScreen()), "BASE", sink = sink, inputTimeoutMs = timeoutMs)
 
-    /** 第 [i] 次请求里配对 [c] 的工具结果,并断言后面没有另起的用户消息。 */
+    /** The tool result paired with [c] in request [i], asserting no separate user message follows. */
     private fun FakeModel.resultFor(c: Part.ToolCall, i: Int = 1): JsonObject {
         val h = requests[i].withoutRuntime()
         val at = h.indexOfFirst { m -> m.parts.any { it is Part.ToolCall && it.id == c.id } }
@@ -58,16 +58,16 @@ class AgentLoopInputTest {
         val m = FakeModel(tools(c), finish(), finish())
         val l = loop(m)
         val run = async { l.run("t") }
-        runCurrent() // advanceUntilIdle 会把虚拟时间推过追问时限
-        assertEquals(TaskState.WaitingInput("发给哪个张伟?", listOf("同事张伟", "同学张伟")), l.state.value)
-        assertTrue(l.answerInput("就第一个吧"))
+        runCurrent() // advanceUntilIdle would push virtual time past the follow-up deadline
+        assertEquals(TaskState.WaitingInput("Which Zhang Wei should I send it to?", listOf("Colleague Zhang Wei", "Classmate Zhang Wei")), l.state.value)
+        assertTrue(l.answerInput("The first one"))
         com.example.shiina.core.testing.assertAnswered(DONE, run.await())
-        // 用户答了、模型什么也没做就要交回答:提醒一次照做(或说明为什么不做),第二次照常收下
+        // The user answered and the model tries to submit an answer without doing anything: nudge once to carry it out (or explain why not); accept on the second time
         val nudge = com.example.shiina.core.agent.ContextBuilder.bodyOf(m.requests[2].last()).orEmpty()
-        assertTrue(nudge, "发给哪个张伟?" in nudge && "Carry it out" in nudge)
+        assertTrue(nudge, "Which Zhang Wei should I send it to?" in nudge && "Carry it out" in nudge)
         assertEquals(3, m.requests.size)
         val r = m.resultFor(c)
-        assertEquals("true", r.s("ok")); assertEquals("就第一个吧", r.s("answer"))
+        assertEquals("true", r.s("ok")); assertEquals("The first one", r.s("answer"))
         assertEquals(Role.Tool, m.requests[1].withoutRuntime().last().role)
     }
 
@@ -76,10 +76,10 @@ class AgentLoopInputTest {
         val m = FakeModel(tools(c), finish())
         val l = loop(m)
         val run = async { l.run("t") }
-        runCurrent() // advanceUntilIdle 会把虚拟时间推过追问时限
-        l.answerInput("同学张伟")
+        runCurrent() // advanceUntilIdle would push virtual time past the follow-up deadline
+        l.answerInput("Classmate Zhang Wei")
         run.await()
-        assertEquals("同学张伟", m.resultFor(c).s("answer"))
+        assertEquals("Classmate Zhang Wei", m.resultFor(c).s("answer"))
     }
 
     @Test fun timeoutIsErrorNotEmptyAnswer() = runTest {
@@ -97,8 +97,8 @@ class AgentLoopInputTest {
         assertEquals("No answer came within the time limit.", r.s("message")); assertEquals("true", r.s("recoverable"))
         assertEquals("false", r.s("counts_as_failure"))
         assertNull(r["answer"])
-        // 超时后才到的回答不算数,界面据此告诉用户来晚了
-        assertFalse(l.answerInput("晚了"))
+        // An answer arriving after the deadline does not count; the UI tells the user it came too late on this basis
+        assertFalse(l.answerInput("Too late"))
     }
 
     @Test fun defaultTimeoutIsFifteenMinutes() = runTest {
@@ -131,8 +131,8 @@ class AgentLoopInputTest {
         val m = FakeModel(tools(ask(options = "")), finish())
         val l = loop(m, sink = sink)
         val run = async { l.run("t") }
-        runCurrent() // advanceUntilIdle 会把虚拟时间推过追问时限
-        l.answerInput("验证码 834921")
+        runCurrent() // advanceUntilIdle would push virtual time past the follow-up deadline
+        l.answerInput("Verification code 834921")
         run.await()
         assertFalse(sink.events.toString(), "834921" in sink.events.toString())
         assertTrue(sink.events.any { it is RunEvent.ToolResult && it.tool == "ask_user" })

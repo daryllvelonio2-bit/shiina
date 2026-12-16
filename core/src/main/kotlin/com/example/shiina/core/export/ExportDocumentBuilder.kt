@@ -12,8 +12,8 @@ import com.example.shiina.core.screen.user.UserScreenMessage
 import java.util.Locale
 
 /**
- * 把对话、运行记录和资产解析成与渲染无关的 [ExportDocument]。
- * 内容过滤只在这里做一次:后端拿到的就是最终要导出的内容。
+ * Resolve a conversation, run records and assets into a render-independent [ExportDocument].
+ * Content filtering happens only here, once: what the backend receives is exactly what will be exported.
  */
 class ExportDocumentBuilder(
     private val source: ExportSource,
@@ -86,11 +86,11 @@ class ExportDocumentBuilder(
                 turn.runId?.let { source.run(it) }
             } else null
             if (content.includeToolSteps && turn.runId != null && run == null) {
-                warnings += ExportWarning("run_record_missing", "turn ${turn.index}")
+                warnings += ExportWarning(ExportWarning.Code.RunRecordMissing, "turn ${turn.index}")
             }
             val atMs = if (content.includeTimestamps) {
                 val t = turn.atMs ?: run?.startedAtMs
-                if (t == null) warnings += ExportWarning("timestamp_unknown", "turn ${turn.index}")
+                if (t == null) warnings += ExportWarning(ExportWarning.Code.TimestampUnknown, "turn ${turn.index}")
                 t
             } else null
             val steps = if (content.includeToolSteps) {
@@ -116,7 +116,7 @@ class ExportDocumentBuilder(
             )
         }
 
-        val finalTitle = redact(title.trim().ifEmpty { turns.firstOrNull()?.userText?.take(80) ?: "Mika" }, content)
+        val finalTitle = redact(title.trim().ifEmpty { turns.firstOrNull()?.userText?.take(80) ?: "Shiina" }, content)
         return ExportDocument(
             meta = ExportMeta(
                 conversationId = conversationId,
@@ -134,7 +134,7 @@ class ExportDocumentBuilder(
     private fun selected(id: ExportBlockId, selection: ExportSelection) = selection.allSelected || id in selection.blocks
 
     private fun outcomeOf(turn: ExportTurnRecord, content: ExportContent): AnswerOutcome = when (turn.status) {
-        // 前台回的话、前台的汇报都是正常的回话
+        // Foreground replies and foreground reports are ordinary replies
         "succeeded", DeskTurn.STATUS, DeskTurn.REPORT_STATUS -> AnswerOutcome.Succeeded
         "unverified" -> AnswerOutcome.Unverified(
             turn.note?.let { redact(it, content) },
@@ -155,7 +155,7 @@ class ExportDocumentBuilder(
         assets[key]?.let { return it }
         val resolved = source.resolve(request)
         if (resolved == null) {
-            warnings += ExportWarning("asset_missing", redact(preferredName, content))
+            warnings += ExportWarning(ExportWarning.Code.AssetMissing, redact(preferredName, content))
             return null
         }
         val rawName = resolved.fileName.ifEmpty { preferredName }
@@ -165,7 +165,7 @@ class ExportDocumentBuilder(
         return asset
     }
 
-    /** 失败/取消的原因已经放在 outcome 里,正文不重复;成功的回答和未核实的回答保留原文。 */
+    /** The failure/cancellation reason is already in the outcome and is not repeated in the body; successful and unverified answers keep their original text. */
     private fun answerMarkdown(turn: ExportTurnRecord): String = when (turn.status) {
         "failed", "cancelled" -> ""
         else -> turn.outcome
@@ -192,12 +192,12 @@ class ExportDocumentBuilder(
         val attachments: List<Pair<String, String>>,
     )
 
-    /** 组合消息按 网页来源 → 引用 → 屏幕 → 附件 → 正文 的顺序拆,后面的解析只看剩下的字。 */
+    /** A composite message is split in the order web source -> quote -> screen -> attachments -> body, and later parsing looks only at the remaining text. */
     private fun parseMessage(raw: String): ParsedMessage {
         var text = PageValues.plain(raw)
         val page = AttachedPage.parse(text).let { p -> p.page?.also { text = p.words } }
         val quote = QuoteMessage.parse(text).let { p ->
-            p.quote?.also { text = p.words }?.let { q -> (if (q.from == QuoteMessage.From.Mika) QuoteSource.Mika else QuoteSource.User) to q.text }
+            p.quote?.also { text = p.words }?.let { q -> (if (q.from == QuoteMessage.From.Shiina) QuoteSource.Shiina else QuoteSource.User) to q.text }
         }
         val screens = UserScreenMessage.parse(text).let { p -> p.screens.also { if (it.isNotEmpty()) text = p.words } }
         val attachments = AttachmentLines.parse(text).let { p -> p.files.also { text = p.words } }

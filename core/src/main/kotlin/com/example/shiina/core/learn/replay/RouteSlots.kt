@@ -3,8 +3,8 @@ package com.example.shiina.core.learn.replay
 import com.example.shiina.core.miniapp.PageValues
 
 /**
- * 从模板的固定字面片段之间取参数,保留完整原文(包括参数首尾的空白)。只接受唯一的分法。
- * 不做语义改写;复杂/歧义模板交还原模型,且两条路径都经 RouteMatcher.validated 校验。
+ * Take parameters from between the fixed literal fragments of a template, preserving the complete original text (including whitespace at the parameter's edges). Only a unique split is accepted.
+ * No semantic rewriting; complex/ambiguous templates go back to the original model, and both paths pass RouteMatcher.validated checks.
  */
 internal object RouteSlots {
     private val SLOT = Regex("\\{(\\d+)\\}")
@@ -13,20 +13,20 @@ internal object RouteSlots {
     private const val MAX_SEARCH = 128
 
     fun extract(route: Route, said: String): List<String>? {
-        // 原话和模板都按原字比(去掉小应用页面值的标记,见 PageValues)
+        // Original words and template are both compared in the original characters (miniapp page-value markers removed, see PageValues)
         val goal = PageValues.plain(said)
         val template = PageValues.plain(route.template)
         if (goal.length > MAX_CHARS || template.length > MAX_CHARS || route.slots !in 0..MAX_SLOTS) return null
         val holes = SLOT.findAll(template).toList()
         val ids = holes.map { it.groupValues[1].toIntOrNull() ?: return null }
-        // 记录器按操作先后编号,不一定按原话顺序;重复或缺少编号的模板不猜。
+        // The recorder numbers slots by operation order, not necessarily by order in the original words; templates with duplicate or missing numbers are not guessed at.
         if (ids.sorted() != (1..route.slots).toList()) return null
         val parts = SLOT.split(template)
         if (holes.isEmpty()) return emptyList<String>().takeIf {
             goal.filterNot(Char::isWhitespace) == parts.single().filterNot(Char::isWhitespace)
         }
-        // 参数边界按原始固定文字匹配,不能先删空白再把缩进或结尾换行丢掉。
-        // 固定片段的空白写法不同就交还原模型,不猜哪些空白属于参数。
+        // Parameter boundaries match on the original fixed text; whitespace is not deleted first, or indentation and trailing newlines would be lost.
+        // When fixed fragments differ in whitespace, hand back to the original model rather than guessing which whitespace belongs to the parameter.
         if (!goal.startsWith(parts.first())) return null
         if (parts.drop(1).dropLast(1).any(String::isBlank)) return null
         val slots = MutableList(route.slots) { "" }

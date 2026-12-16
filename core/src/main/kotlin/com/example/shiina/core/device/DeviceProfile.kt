@@ -3,8 +3,8 @@ package com.example.shiina.core.device
 import java.util.Locale
 
 /**
- * 厂商族:同一家公司、同一套系统皮肤的几个品牌算一族。按 Build.MANUFACTURER 认,认不出再看 Build.BRAND;
- * 都认不出是 [Generic],走通用(AOSP)做法。续加品牌:往对应一族的 [names] 里加。
+ * Vendor family: several brands from one company running the same system skin count as one family. Recognized by Build.MANUFACTURER, falling back to Build.BRAND;
+ * unrecognized on both is [Generic] and uses the generic (AOSP) approach. To add a brand, add it to the corresponding family's [names].
  */
 enum class VendorFamily(vararg val names: String) {
     Google("google"),
@@ -17,14 +17,14 @@ enum class VendorFamily(vararg val names: String) {
     Generic;
 
     /**
-     * 通话中静音手机麦克风(Telecom setMuted)会把整条上行静掉,连 AI 注入上行的音频也发不出去,对方整通无声。
-     * 这些机型 AI 通话时不静音手机麦克风;通用做法照旧静音,免得手机周围的声音进上行。
-     * 华为(EMUI / HarmonyOS)有真机依据。荣耀 2020 年后是 MagicOS,和华为不是一套,待荣耀测试机确认后再定是否入列。
+     * Muting the phone microphone during a call (Telecom setMuted) silences the whole uplink, so audio the AI injects uplink cannot go out either and the other party hears silence for the whole call.
+     * These models do not mute the phone microphone during AI calls; the generic approach still mutes, lest surrounding sound enter the uplink.
+     * Huawei (EMUI / HarmonyOS) is backed by real devices. Honor after 2020 is MagicOS, not the same system as Huawei, and joins only after confirmation on a Honor test device.
      */
     val callMuteSilencesInjectedUplink: Boolean get() = this == Huawei
 }
 
-/** 系统皮肤(厂商在安卓上改的那一层),[label] 是写进报告的名字。 */
+/** System skin (the vendor's layer over Android); [label] is the name written into reports. */
 enum class SystemSkin(val label: String) {
     HyperOS("HyperOS"),
     MIUI("MIUI"),
@@ -39,9 +39,9 @@ enum class SystemSkin(val label: String) {
 }
 
 /**
- * 设备档案:厂商族、系统皮肤名、皮肤版本(原文)和大版本。输入只用公开信息:Build 字段和系统属性,
- * 由 App 读好传进来(这里不碰安卓接口)。认不出皮肤时 [skin] 为 null,按 [family] 走;族也认不出是 [VendorFamily.Generic]。
- * 各处按品牌分别适配(开发者选项引导、调试安全开关提示、通话音频提示……)都查这里,不再各自维护品牌名单。
+ * Device profile: vendor family, system skin name, skin version (verbatim) and major version. Inputs use only public information: Build fields and system properties,
+ * read by the App and passed in (no Android APIs touched here). When the skin is unrecognized [skin] is null and [family] governs; an unrecognized family is [VendorFamily.Generic].
+ * Every per-brand adaptation (developer-options guidance, debug safety-switch hints, call-audio hints, ...) consults here instead of each keeping its own brand list.
  */
 data class DeviceProfile(
     val family: VendorFamily,
@@ -49,7 +49,7 @@ data class DeviceProfile(
     val skinVersion: String? = null,
     val skinMajor: Int? = null,
 ) {
-    /** 报告里的一行 ROM:`Xiaomi, HyperOS OS2.0.5 (major 2)`;认不出皮肤写 `skin unknown`。 */
+    /** One report line for the ROM: `Xiaomi, HyperOS OS2.0.5 (major 2)`; `skin unknown` when the skin is unrecognized. */
     val rom: String
         get() {
             val s = skin ?: return "${family.name}, skin unknown"
@@ -85,7 +85,7 @@ data class DeviceProfile(
         private val versionPrefix = Regex("""^(?:V|OS)?\s*([0-9]{1,2})(?:$|[.\s_-])""", RegexOption.IGNORE_CASE)
         private val originOcean = Regex("""^OriginOS[\s_-]+Ocean(?:$|[.\s_-])""", RegexOption.IGNORE_CASE)
 
-        /** 只认厂商族,不读系统属性,随处可调。官方模拟器(product 是 sdk_gphone…/sdk_phone…)算 Google。 */
+        /** Recognize only the vendor family, reading no system properties; callable anywhere. Official emulators (product sdk_gphone.../sdk_phone...) count as Google. */
         fun family(manufacturer: String?, brand: String?, product: String? = null): VendorFamily {
             val p = product?.trim().orEmpty()
             if (p.startsWith("sdk_gphone") || p.startsWith("sdk_phone")) return VendorFamily.Google
@@ -97,8 +97,8 @@ data class DeviceProfile(
         }
 
         /**
-         * 认厂商族,再按这一族的系统属性和 Build.DISPLAY 认皮肤与版本。[property] 只对认出的那一族读,读不到返回 null。
-         * 读系统属性要起进程,在后台线程调。
+         * Recognize the vendor family, then the skin and version from that family's system properties and Build.DISPLAY. [property] is read only for the recognized family; null when unreadable.
+         * Reading system properties starts a process; call on a background thread.
          */
         fun resolve(
             manufacturer: String?,
@@ -137,7 +137,7 @@ data class DeviceProfile(
                     skin(SystemSkin.OriginOS, origin, if (originOcean.containsMatchIn(origin)) 2 else major(origin, "OriginOS"))
                 }
                 VendorFamily.Samsung -> {
-                    // ro.build.version.oneui 是 60101 这种:大版本 × 10000 + 小版本 × 100 + 补丁
+                    // ro.build.version.oneui like 60101: major version x 10000 + minor version x 100 + patch
                     val code = value(ONE_UI)?.toIntOrNull() ?: return none
                     skin(SystemSkin.OneUI, "${code / 10000}.${code / 100 % 100}", code / 10000)
                 }

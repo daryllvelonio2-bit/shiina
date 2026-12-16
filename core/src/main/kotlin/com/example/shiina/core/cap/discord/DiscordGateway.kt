@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicReference
  * (DMs always; server channels only when [runSession] is called with `includeGuilds`).
  */
 class DiscordGateway(
-    /** 调用方给:走 NetProxy 的代理设置,readTimeout 设 0、带 ping(长连接)。 */
+    /** Supplied by the caller: NetProxy proxy settings, readTimeout 0, with ping (long-lived connection). */
     private val http: OkHttpClient,
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
@@ -183,7 +183,7 @@ class DiscordGateway(
                             "MESSAGE_CREATE" -> {
                                 val d = frame.d ?: continue
                                 val msg = runCatching { json.decodeFromJsonElement(DiscordMessage.serializer(), d) }.getOrNull() ?: continue
-                                // 没订服务器消息时只交私信;订了(群聊开关打开)服务器频道里的也交,收不收由渠道按 @ 标记和开关决定
+                                // Without a server-message subscription, only DMs are delivered; subscribed (group toggle on), server-channel messages too, and the channel decides acceptance by @ mention and toggles.
                                 if (!msg.author.bot && (msg.guildId == null || includeGuilds)) {
                                     onEvent(Event.Message(msg))
                                 }
@@ -213,8 +213,8 @@ class DiscordGateway(
             put("intents", if (includeGuilds) GATEWAY_INTENTS or INTENT_GUILD_MESSAGES else GATEWAY_INTENTS)
             put("properties", buildJsonObject {
                 put("os", "android")
-                put("browser", "mika")
-                put("device", "mika")
+                put("browser", "shiina")
+                put("device", "shiina")
             })
         })
     }.toString()
@@ -249,8 +249,8 @@ class DiscordGateway(
         private const val OP_HEARTBEAT_ACK = 11
 
         /**
-         * 只要 DIRECT_MESSAGES(1 shl 12)。私信里的消息正文不受 MESSAGE_CONTENT 特权 intent 限制,
-         * 不必让用户去开发者后台打开它;申请没开的特权 intent 反而会被网关以 4014 断开。
+         * Only DIRECT_MESSAGES (1 shl 12). DM bodies are exempt from the MESSAGE_CONTENT privileged intent,
+         * so users need not enable it in the developer portal; requesting a privileged intent that is off gets the gateway disconnecting with 4014.
          */
         const val GATEWAY_INTENTS = 1 shl 12
         const val INTENT_GUILD_MESSAGES = 1 shl 9

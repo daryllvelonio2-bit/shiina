@@ -745,7 +745,7 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
     override suspend fun openAppCopy(packageName: String, userId: Int, cold: Boolean): ActionResult =
         ActionResult.Failed("unsupported")
 
-    // P26 honest Unsupported: Mika's awaitAppFree waits on its virtual-
+    // P26 honest Unsupported: Shiina's awaitAppFree waits on its virtual-
     // display reservation registry (checkOtherTasks gate in AppOpening.kt)
     // and only matters when openApp can fail with APP_IN_USE_BY_OTHER_TASK.
     // This main-screen port has no displays/reservations and openApp above
@@ -1327,9 +1327,9 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
             val root = svc.rootInActiveWindow ?: return@withContext null
             val pkg = root.packageName?.toString()
             val words = if (thorough) {
-                listOf("跳过", "跳過頁", "skip", "Skip", "SKIP", "关闭广告", "关闭", "×", "✕")
+                listOf("Skip", "Skip page", "skip", "Skip", "SKIP", "Close ad", "Close", "×", "✕")
             } else {
-                listOf("跳过", "skip", "Skip")
+                listOf("Skip", "skip", "Skip")
             }
             val found = mutableListOf<SkipNode>()
             fun visit(node: AccessibilityNodeInfo, depth: Int) {

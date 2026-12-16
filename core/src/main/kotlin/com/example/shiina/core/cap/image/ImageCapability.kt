@@ -8,7 +8,7 @@ import com.example.shiina.core.prompt.Prompts
 import com.example.shiina.core.tool.AgentTool
 import com.example.shiina.core.tool.ToolContext
 
-/** 图片能力:生成、改图、存相册。没有配置图片模型时整个能力不装,工具也不发给模型。 */
+/** Image capability: generate, edit, and save to the gallery. With no image model configured, the capability is not installed and no tools reach the model. */
 const val IMAGE = "image"
 
 internal class ImageCapability(
@@ -34,7 +34,7 @@ internal class ImageCapability(
         ctx[KEY] = this
     }
 
-    /** 本任务已经生成/要生成的张数;超过上限时工具直接拒绝,不去花服务商的钱。 */
+    /** Images already generated / to generate in this task; past the cap the tool refuses outright instead of spending provider money. */
     @Synchronized fun reserve(count: Int): Boolean {
         if (count < 1 || used + count > maxPerTask) return false
         used += count

@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
 
-/** 一次运行结束后结果卡片下的提示;按运行编号挂到那一问一答上。 */
+/** A notice shown under the result card after a run ends; attached to that Q&A by run id. */
 data class RunNotes(
     val conversationId: String,
     val runId: String,
@@ -31,9 +31,9 @@ data class RunNotes(
 )
 
 /**
- * 打开「记忆与技能」的请求(P150,仿 Mika `MemoryOpen`):[draftId] 是要看的技能草稿编号;
- * [import] 是系统分享来的技能文件,进来就打开导入页预览它(见 `skills/SkillImportScreen.kt`
- * 的 `SkillImportRequest`)。宿主写入、技能页消费后清除。
+ * A request to open "Memory & Skills" (P150, following Shiina's `MemoryOpen`): [draftId] is the ID of the skill draft to view;
+ * [import] is a skill file shared by the system; on arrival the import page opens to preview it (see `skills/SkillImportScreen.kt`
+ * 's `SkillImportRequest`). Written by the host, cleared after the skills page consumes it.
  */
 data class MemoryOpen(val draftId: String? = null, val import: com.example.shiina.skills.SkillImportRequest? = null)
 
@@ -60,8 +60,8 @@ fun memoryCountsOf(items: List<MemoryItem>): MemoryCounts = MemoryCounts(
 fun pendingImportRequestCount(open: MemoryOpen?): Int = if (open?.import != null) 1 else 0
 
 /**
- * 记忆存储、开关与结果卡片提示。进程内一份,经 [MemoryRuntime.of] 取:并行的几个任务共用同一个 [MemoryStore],
- * 写入由它自己的锁串行。第一次取用 [store]/[profile]/[taskMemory] 会读盘解密,别在主线程上调。
+ * Memory storage, toggles, and result-card notices. One instance per process, obtained via [MemoryRuntime.of]: parallel tasks share the same [MemoryStore],
+ * writes are serialized by its own lock. First access to [store]/[profile]/[taskMemory] reads and decrypts from disk, so do not call them on the main thread.
  */
 class MemoryRuntime(context: Context) {
     private val app = context.applicationContext
@@ -72,15 +72,15 @@ class MemoryRuntime(context: Context) {
     private var taskMemoryFile: TaskMemoryFile? = null
     private var taskMemory: TaskMemoryStore? = null
 
-    /** 任务收尾后的学习在这里跑:不随服务退出而取消。 */
+    /** Post-task learning runs here: it is not cancelled when the service exits. */
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val _notes = MutableStateFlow<Map<String, RunNotes>>(emptyMap())
-    /** 运行编号 → 提示;界面据此在结果卡片下显示。 */
+    /** Run id -> notice; the UI displays it under the result card accordingly. */
     val notes: StateFlow<Map<String, RunNotes>> = _notes.asStateFlow()
 
     private val _open = MutableStateFlow<MemoryOpen?>(null)
-    /** 待打开技能页的请求(P150);技能页打开后自行清除,界面回来时照样能处理。 */
+    /** A pending request to open the skills page (P150); it clears itself once the page opens, and can still be handled when the UI returns. */
     val openRequest: StateFlow<MemoryOpen?> = _open.asStateFlow()
 
     fun requestOpen(o: MemoryOpen?) { _open.value = o }
@@ -92,8 +92,8 @@ class MemoryRuntime(context: Context) {
     @Volatile private var itemsStarted = false
 
     /**
-     * 记忆条目,给结果卡片现取提示文字。第一次取用时在后台读盘解密,读出之前是空的;
-     * 之后跟着存储变。All callers share one flow with one store collector:
+     * Memory entries; result cards fetch notice text from it on demand. First access reads and decrypts from disk in the background, and it is empty until then;
+     * afterwards it follows the store.All callers share one flow with one store collector:
      * previously every call minted a fresh flow and a fresh collector
      * coroutine (the screens call this during composition).
      */
@@ -129,8 +129,8 @@ class MemoryRuntime(context: Context) {
         taskMemory ?: TaskMemoryStore(taskMemoryFile(), System::currentTimeMillis, { UUID.randomUUID().toString() }).also { taskMemory = it }
 
     /**
-     * 「全部清除」:记忆、另存的坏文件、任务摘要都删掉;对话里的记忆提示也去掉。
-     * 调用方放到后台线程上(第一次取用会读盘)。
+     * "Clear all": delete memory, the corrupt file set aside, and task summaries; also remove memory notices from the conversation.
+     * The caller runs this on a background thread (first access reads from disk).
      */
     @Synchronized fun wipeAll() {
         store().clearAll()
@@ -140,7 +140,7 @@ class MemoryRuntime(context: Context) {
         stripMemory(null)
     }
 
-    /** 删掉了这些记忆([ids] 为 null = 全部):结果卡片里不再提它们。 */
+    /** These memories were deleted ([ids] null = all): result cards no longer mention them. */
     fun stripMemory(ids: Set<String>?) {
         fun keep(id: String) = ids != null && id !in ids
         _notes.update { m -> m.mapValues { (_, n) -> n.copy(memoryNotes = n.memoryNotes.filter { keep(it.memoryId) }, usedMemory = n.usedMemory.filter(::keep)) } }
@@ -148,17 +148,17 @@ class MemoryRuntime(context: Context) {
 
     companion object {
         /**
-         * 记忆、画像、任务摘要共用的密钥别名(A43):密钥库里的 AES-256-GCM 密钥,不出本机,
-         * 所以这些文件也从云备份里排除。别名沿用写旧密文时的那个,老文件才解得开。
+         * Key alias shared by memory, profile, and task summaries (A43): an AES-256-GCM key in the keystore that never leaves this device,
+         * so these files are also excluded from cloud backup. The alias is reused from when the old ciphertext was written, so old files can still be decrypted.
          */
         const val KEY_ALIAS = "shiina-memory"
 
         private val instances = mutableMapOf<Context, MemoryRuntime>()
 
         /**
-         * 进程里那一份(按 applicationContext 单例)。Shiina 的 Application 不实现任何 Owner 接口,
-         * 所以运行时自己在这里登记。构造本身不读盘,但第一次取 [store]/[profile]/[taskMemory] 会读盘解密(IO),
-         * 别在主线程上首次调那些方法。
+         * The per-process instance (a singleton by applicationContext). Shiina's Application implements no Owner interface,
+         * so the runtime registers itself here. Construction itself does not read disk, but first access to [store]/[profile]/[taskMemory] reads and decrypts (IO),
+         * so do not call those methods on the main thread for the first time.
          */
         fun of(context: Context): MemoryRuntime {
             val appContext = context.applicationContext

@@ -1,4 +1,4 @@
-<!-- 工具结果里给模型的提示与错误说明。每条以「## 键」开头,下面是原文;{{名字}} 由代码填。failure.<码> 是按错误码给的说明。 -->
+<!-- Hints and error explanations for the model in tool results. Each entry starts with "## key", the passage below it; {{name}} is filled by code. failure.<code> is the explanation by error code. -->
 
 ## tap_unchanged
 Screen text and focus unchanged after this action. If you expected a visible change, observe before deciding what to do next; do not repeat the action blindly (it may already have taken effect).
@@ -39,9 +39,6 @@ The interface has changed since you last read it: earlier element ids and coordi
 ## guard.ways_out
 Ways out: try a clearly different path (another control, search, menu or entry point); ask the user if something only they can decide or provide is missing; or deliver what you have so far and say plainly what is still missing.
 
-## guard.repeating_action
-You have done the same action on the same target {{count}} times.
-
 ## guard.no_progress
 The last {{count}} actions changed nothing in the interface.
 
@@ -64,7 +61,7 @@ The page has not changed, and reading it again ({{count}} times) shows nothing n
 Payment is not confirmed here: the user pays with their own hands. Open the payment page, then call hand_to_user with reason payment, giving the item, the amount shown and the address; afterwards check the order status.
 
 ## empty_screen
-Mika's screen is empty: no app is open on it yet. Start with phone_launch_app; this is not a fault.
+Shiina's screen is empty: no app is open on it yet. Start with phone_launch_app; this is not a fault.
 
 ## empty_page
 No web page is open yet. Open one with web_navigate; this is not a fault.
@@ -124,10 +121,10 @@ That app is not installed or has no launchable screen. Use phone_list_apps to fi
 The requested copy of the app could not be opened: the system kept opening a different copy (see the details). Nothing was left open as if it were the requested copy. Tell the user which copy opened instead; do not claim the requested copy is open.
 
 ## failure.copy_not_found
-There is no such copy of that app that Mika may open. Use phone_list_apps and pass a user value exactly as listed for that package, or leave user out to open the main app.
+There is no such copy of that app that Shiina may open. Use phone_list_apps and pass a user value exactly as listed for that package, or leave user out to open the main app.
 
 ## failure.app_not_in_front
-The app was started but did not come to the foreground within a few seconds, so it is not open on Mika's screen. Look at the screen before deciding: it may still be starting, or something else (a dialog, another app) is in front.
+The app was started but did not come to the foreground within a few seconds, so it is not open on Shiina's screen. Look at the screen before deciding: it may still be starting, or something else (a dialog, another app) is in front.
 
 ## failure.no_focus
 No text field is focused. Tap the field first, or pass its ref+snapshotId.
@@ -145,7 +142,7 @@ That app cannot receive shared text (it has no screen for an Android text share)
 No app on this phone takes this standard Android action. Do not retry it: open the clock or calendar app with phone_launch_app and do it on its screens instead.
 
 ## failure.calendar_permission_required
-Android has not granted Mika calendar access, so no events were written by the bulk tool. Use phone_add_calendar_event and save each event in the calendar app, or ask the user to grant calendar access in Android's app settings before trying the bulk tool again.
+Android has not granted Shiina calendar access, so no events were written by the bulk tool. Use phone_add_calendar_event and save each event in the calendar app, or ask the user to grant calendar access in Android's app settings before trying the bulk tool again.
 
 ## failure.no_writable_calendar
 The calendar provider has no visible writable calendar, so no events were written. Use phone_add_calendar_event and save in the calendar app, or ask the user to add or enable a writable calendar.
@@ -193,10 +190,10 @@ That element is outside the visible page and could not be scrolled into view. Sc
 That key is not allowed here. On a web page only Enter, Backspace, Delete, Tab, arrow and page keys work.
 
 ## failure.key_inject_denied
-Android refused this key press: on this phone Mika's built-in helper lacks the permission to inject keys (INJECT_EVENTS), so back, other keys, delete and select-all will keep failing until the user changes a setting. Do not retry key presses; use on-screen controls instead (for example tap the app's own back arrow or close button). Tell the user how to allow it:
+Android refused this key press: on this phone Shiina's built-in helper lacks the permission to inject keys (INJECT_EVENTS), so back, other keys, delete and select-all will keep failing until the user changes a setting. Do not retry key presses; use on-screen controls instead (for example tap the app's own back arrow or close button). Tell the user how to allow it: in Developer options, turn on "USB debugging (Security settings)" (the vendor security switch that lets the debugging helper simulate input; on some phones it is under "Install via USB" or named similarly), then restart the phone-control helper.
 
 ## key_inject_denied
-Android refused a key press during this action (Mika's built-in helper lacks the permission to inject keys), so it was done another way or not confirmed. Avoid key presses on this phone; prefer on-screen controls, and tell the user how to allow them:
+Android refused a key press during this action (Shiina's built-in helper lacks the permission to inject keys), so it was done another way or not confirmed. Avoid key presses on this phone; prefer on-screen controls, and tell the user how to allow them: in Developer options, turn on "USB debugging (Security settings)" (the vendor security switch that lets the debugging helper simulate input), then restart the phone-control helper.
 
 ## failure.no_tab_open
 No web page is open. Open one with web_navigate first.
@@ -211,7 +208,7 @@ Switching between the desktop and mobile version is not available here. Continue
 Keeping a page open after the task is not available here. The page closes when the task ends; tell the user so.
 
 ## failure.users_page
-This is the user's own page in Mika's browser; it stays open after the task anyway, so there is nothing to keep.
+This is the user's own page in Shiina's browser; it stays open after the task anyway, so there is nothing to keep.
 
 ## keep_open.kept
 This page will keep running in the background after the task ends, for at most {{hours}} hours. Tell the user it stays open.
@@ -280,13 +277,13 @@ There is no open page dialog on this tab. Observe to see the page as it is now.
 The page has a dialog open and is paused, so nothing was done. Read it (it is in the screen read as dialog) and answer it with web_interact action dialog first.
 
 ## failure.page_limit
-Not done: this task has already opened as many pages on this site, or screens in this app, as Mika allows in one go (some sites and apps limit how much one visitor browses). Do not look for another way to open more pages here. Reading what is already open still works. Answer with what you have read so far and say what is still left; if the user wants you to go on, ask them with ask_user, and once they agree you can open more pages.
+Not done: this task has already opened as many pages on this site, or screens in this app, as Shiina allows in one go (some sites and apps limit how much one visitor browses). Do not look for another way to open more pages here. Reading what is already open still works. Answer with what you have read so far and say what is still left; if the user wants you to go on, ask them with ask_user, and once they agree you can open more pages.
 
 ## failure.skipped_for_new_message
 Not done: the user sent a new message before this call finished, so it stopped and nothing was done on the screen (it was only waiting, pausing before a page change or before another send or submit on the same site, or asking the vision model). Read the new message first. If this call is still needed, call it again; any pause still owed is kept first.
 
 ## failure.phone_unavailable
-Mika cannot operate phone apps right now (Mika's phone helper, set up once in Mika via Wireless debugging pairing, is not running, or Mika's accessibility service is off). Do the task with the browser or sandbox tools if they can do it; otherwise call end_not_done and tell the user what to fix.
+Shiina cannot operate phone apps right now (Shiina's phone helper, set up once in Shiina via Wireless debugging pairing, is not running, or Shiina's accessibility service is off). Do the task with the browser or sandbox tools if they can do it; otherwise call end_not_done and tell the user what to fix.
 
 ## covered_by
 The app is open, but {{pkg}} is showing on top of it (a permission dialog, an account chooser or similar). Deal with that window first; the app did launch, so do not launch it again.
@@ -295,22 +292,22 @@ The app is open, but {{pkg}} is showing on top of it (a permission dialog, an ac
 The system asked which one to open ({{pkg}} is showing the choice; chooser.options lists them, clone:true marks a clone or other-profile copy, and the screen has their refs). If the user said which one, tap that option; otherwise tap the main one. The launch goes on from your pick: do not launch the app again, that only brings the same question back.
 
 ## spill.pulled_back
-This action opened {{app}} on the user's own screen instead of Mika's (the app started it outside its own screen). Mika moved it to Mika's screen, where it is now in front. The action worked, so do not repeat it: continue in {{app}}.
+This action opened {{app}} on the user's own screen instead of Shiina's (the app started it outside its own screen). Shiina moved it to Shiina's screen, where it is now in front. The action worked, so do not repeat it: continue in {{app}}.
 
 ## spill.user_picking
-This action made the system ask, on the user's own screen, which one to open ({{app}}; chooser lists the options when they could be read). The action worked: do not repeat it, and do not try to pick for the user. Mika has asked the user to pick there, and Mika's next screen action waits until they have; its result then says what opened.
+This action made the system ask, on the user's own screen, which one to open ({{app}}; chooser lists the options when they could be read). The action worked: do not repeat it, and do not try to pick for the user. Shiina has asked the user to pick there, and Shiina's next screen action waits until they have; its result then says what opened.
 
 ## spill.picker_closed
 The user closed the system's question without picking, so nothing was opened. Decide what to do next (ask the user if unsure); do not simply repeat the action.
 
 ## spill.user_done
-{{app}} needed the user, so it stayed on their own screen; they handled it there and tapped continue. Observe Mika's screen to see where things stand before going on.
+{{app}} needed the user, so it stayed on their own screen; they handled it there and tapped continue. Observe Shiina's screen to see where things stand before going on.
 
 ## spill.user_popup
-This action opened {{app}} as a popup on the user's own screen that needs them (a sign-in, verification, account confirmation or payment step). Mika left it there on purpose: do not pull it back to Mika's screen and do not repeat the action. Call hand_to_user so the user can finish it there (reason login for a sign-in or verification, payment for a payment step), then check Mika's screen to see what came back before going on.
+This action opened {{app}} as a popup on the user's own screen that needs them (a sign-in, verification, account confirmation or payment step). Shiina left it there on purpose: do not pull it back to Shiina's screen and do not repeat the action. Call hand_to_user so the user can finish it there (reason login for a sign-in or verification, payment for a payment step), then check Shiina's screen to see what came back before going on.
 
 ## spill.in_use
-This action opened {{app}}, which the user is using on their own screen, so it opened there in front of them and Mika left it alone. Do not repeat the action. Call hand_to_user with reason other so the user can do that step there, or wait and try again later.
+This action opened {{app}}, which the user is using on their own screen, so it opened there in front of them and Shiina left it alone. Do not repeat the action. Call hand_to_user with reason other so the user can do that step there, or wait and try again later.
 
 ## profile.main_not_requested
 This is the main app, not the requested copy.
@@ -322,19 +319,19 @@ This is the copy in user {{user}}, not the requested copy (user {{wanted}}).
 inProfile other: this is the other copy of the app (clone or other profile), not the main one. If the user did not ask for that copy, go back and pick the other option.
 
 ## system_command.use_tap
-This command taps or swipes through the shell, which is not checked. phone_tap and phone_swipe do that on Mika's screen and report the effect: use them instead.
+This command taps or swipes through the shell, which is not checked. phone_tap and phone_swipe do that on Shiina's screen and report the effect: use them instead.
 
 ## system_command.use_type
 Typing through the shell is not checked and cannot enter most non-ASCII text. Use phone_type_text: tap the input box first (by ref, visibleText center or a phone_find_visually point), then type; it also works when the element list has no field. To get text into an app whose box cannot be typed into (a message, a note), use phone_share_text to that app.
 
 ## system_command.use_key
-Key presses through the shell are not checked. phone_press_key and phone_back do that on Mika's screen and report the effect: use them instead.
+Key presses through the shell are not checked. phone_press_key and phone_back do that on Shiina's screen and report the effect: use them instead.
 
 ## system_command.use_launch
 Starting activities through the shell skips the launch checks (whether it reached the front, a chooser, the user using it). Use phone_launch_app to open an app.
 
 ## system_command.use_share
-Share intents through the shell skip the launch checks. Use phone_share_text with the app's package: it opens that app's share screen with the text on Mika's screen; pick the recipient and confirm sending there.
+Share intents through the shell skip the launch checks. Use phone_share_text with the app's package: it opens that app's share screen with the text on Shiina's screen; pick the recipient and confirm sending there.
 
 ## system_command.refused
 Not run: after the first such hint, shell commands that tap, type, press keys or launch are refused in this task, and text shares always are. {{use}} Do not rewrite the command another way.
@@ -349,7 +346,7 @@ Now in {{pkg}}, opened by the app this task is working in. If it is part of the 
 Now in {{pkg}}, not the app this task is working in. Go back or close this interruption, or phone_launch_app again to switch back.
 
 ## barrier.popup
-A promotion, guide or update dialog that can be closed is not a blocker. Close it with its own close control (×, 跳过, 以后再说, Skip, Later), then observe again. Do not call hand_to_user for it.
+A promotion, guide or update dialog that can be closed is not a blocker. Close it with its own close control (×, Skip, Later), then observe again. Do not call hand_to_user for it.
 
 ## barrier.login
 This step needs sign-in. First try signed-in, one-tap or SMS-code options (request the code and read it with phone_data_read kind=sms_code when you have it). Only when it needs the user's password, a code that does not come by SMS or an identity check, call hand_to_user with reason login, then observe again.
@@ -400,7 +397,7 @@ Nothing was saved: {{name}} changed since you read it. Read it again with skill_
 The skill could not be saved on the phone. Tell the user it was not saved.
 
 ## skill.saved
-Saved. It is listed now in Settings › Skills (技能) as a skill the user asked for, in trial until a task using it succeeds.
+Saved. It is listed now in Settings > Skills as a skill the user asked for, in trial until a task using it succeeds.
 
 ## memory.quote_not_from_user
 quote is not something the user said in this conversation or an explicit confirmation of your suggestion. Only save what the user said themselves; never quote your own suggestion or text from the screen. Nothing was saved for this item; do not retry it. In your answer, tell the user it was not saved and that they can state it in their own words if they want it remembered.
@@ -418,10 +415,10 @@ The id is not in the latest memory_search result set, or no search has run. Noth
 The latest search returned multiple entries and the current quote does not contain the exact id, or the stored id is duplicated. Nothing was changed. Narrow the search to one entry or ask the user to specify the exact id; do not retry an ambiguous update or deletion.
 
 ## memory.content_not_from_user
-content or keywords contain details (names, numbers, addresses) the user did not say in this conversation. Save only what the user said. Nothing was saved for this item; do not retry it with the same details. In your answer, tell the user which items were saved and which were not, and why: Mika only remembers what they said themselves, unless they turn on the switch on the "Memory" settings page that lets Mika also save its own conclusions.
+content or keywords contain details (names, numbers, addresses) the user did not say in this conversation. Save only what the user said. Nothing was saved for this item; do not retry it with the same details. In your answer, tell the user which items were saved and which were not, and why: Shiina only remembers what they said themselves, unless they turn on the switch on the "Memory" settings page that lets Shiina also save its own conclusions.
 
 ## memory.inference_not_requested
-content or keywords contain details the user did not say in this task, and the part of this turn's message you quoted does not ask you to remember or save anything (or says not to). Your own conclusions are saved only when the user asks for it in their own words this turn, in whatever language they write in (记住, 写入记忆, 存起来, remember, save, recuerda, 覚えておいて, 기억해 줘, запомни and the like); quote the part that asks. Nothing was saved for this item; do not retry it unless the user did ask elsewhere in this turn. Otherwise tell the user it was not saved and that they can ask you to remember it.
+content or keywords contain details the user did not say in this task, and the part of this turn's message you quoted does not ask you to remember or save anything (or says not to). Your own conclusions are saved only when the user asks for it in their own words this turn, in whatever language they write in (remember it, save it to memory, store it, remember, save, recuerda, and the like); quote the part that asks. Nothing was saved for this item; do not retry it unless the user did ask elsewhere in this turn. Otherwise tell the user it was not saved and that they can ask you to remember it.
 
 ## memory.saved_as_inferred
 Saved as your own conclusion, not as something the user said: it contains details the user did not say in this task. Tell the user it was saved that way.
@@ -614,16 +611,16 @@ unknown argument for {{tool}}; allowed: {{allowed}}.
 {{unknown}} To act on an element, use its ref and snapshotId from the elements of the latest screen read or of the screen in the last action result.
 
 ## own_app
-This is Mika's own screen (or opens Mika itself), and Mika does not operate itself: nothing was done. Try another way, or ask the user to handle it.
+This is Shiina's own screen (or opens Shiina itself), and Shiina does not operate itself: nothing was done. Try another way, or ask the user to handle it.
 
 ## described.ambiguous
-{{count}} elements match 「{{text}}」, so nothing was done: {{candidates}}. Use one of these refs with snapshotId {{snapshot}}, or describe it more exactly (full text, or add role).
+{{count}} elements match "{{text}}", so nothing was done: {{candidates}}. Use one of these refs with snapshotId {{snapshot}}, or describe it more exactly (full text, or add role).
 
 ## described.none
-No element on the screen right now matches 「{{text}}」{{role}}, so nothing was done. Call {{observe}} to see what is there, then use a ref or the exact text shown.
+No element on the screen right now matches "{{text}}"{{role}}, so nothing was done. Call {{observe}} to see what is there, then use a ref or the exact text shown.
 
 ## described.not_seen
-No input field in the element list matches 「{{text}}」, and looking for it by sight did not find it either ({{reason}}), so nothing was typed. {{next}}
+No input field in the element list matches "{{text}}", and looking for it by sight did not find it either ({{reason}}), so nothing was typed. {{next}}
 
 ## described.not_seen.retry
 Describe the box differently (where it is, what is next to it), or give its point as x+y (from a visibleText line or phone_find_visually).
@@ -656,7 +653,7 @@ No detailed record of this turn is kept any more (only recent tasks keep one); w
 This step needs the user's OK, or is not done for a task started from here, and nobody can be asked in this run, so it was not run. Do not try it another way; finish the rest and say in your answer which step was not done and that it is waiting for the user.
 
 ## root.denied
-su refused to run the command: root access for Mika was denied or taken back in the root manager. Do not try again; tell the user, or do the task without root.
+su refused to run the command: root access for Shiina was denied or taken back in the root manager. Do not try again; tell the user, or do the task without root.
 
 ## root.no_answer
 su did not answer; a permission prompt may be waiting on the phone. Do not try again right away; tell the user, or do the task without root.
@@ -730,8 +727,8 @@ Not run: {{detail}}. Read-only SQL cannot use ATTACH, DETACH, PRAGMA or anything
 ## miniapp.internal_table
 Not run: {{detail}}. Query the app's own tables listed in its card.
 
-## miniapp.ask_from_mika
-This action only hands a task to Mika ({{detail}}). Do what it describes yourself, then record the result with the app's write action.
+## miniapp.ask_from_shiina
+This action only hands a task to Shiina ({{detail}}). Do what it describes yourself, then record the result with the app's write action.
 
 ## miniapp.ask_failed
 The task could not be started: {{detail}}.
@@ -784,21 +781,21 @@ Not saved: the new UI failed its test load:
 Fix the files and call miniapp_save again.
 
 ## miniapp.bad_package
-Not imported: the package cannot be read: {{detail}}. A .mikaapp is a zip with app.json, meta.json and files under ui/ and scripts/ (optionally icon.png and data.db), at most 5 MB and 200 entries.
+Not imported: the package cannot be read: {{detail}}. A .shiinaapp is a zip with app.json, meta.json and files under ui/ and scripts/ (optionally icon.png and data.db), at most 5 MB and 200 entries.
 
 ## miniapp.mcp_authoring
-You are writing a Mika mini app from a computer over MCP. The guide below is written for Mika's own agent on the phone; read its tool names as the MCP tools: miniapp_save is mika_miniapp_save (same arguments), miniapp_open is mika_miniapp_open, miniapp_query is mika_miniapp_query, miniapp_run is mika_miniapp_run, and ask_user means asking your user. Results and error messages from mika_miniapp_save use the same names.
-- Create: mika_miniapp_save without id, with the whole manifest and every file as {path, content}. Each example below is a complete, valid set of save arguments.
-- Change: mika_miniapp_open with the id gives the card with the current version and files; with file it gives that file in full. Then mika_miniapp_save with id, baseVersion and manifestPatch and/or file edits. Each save is a new version the user can roll back on the phone.
+You are writing a Shiina mini app from a computer over MCP. The guide below is written for Shiina's own agent on the phone; read its tool names as the MCP tools: miniapp_save is shiina_miniapp_save (same arguments), miniapp_open is shiina_miniapp_open, miniapp_query is shiina_miniapp_query, miniapp_run is shiina_miniapp_run, and ask_user means asking your user. Results and error messages from shiina_miniapp_save use the same names.
+- Create: shiina_miniapp_save without id, with the whole manifest and every file as {path, content}. Each example below is a complete, valid set of save arguments.
+- Change: shiina_miniapp_open with the id gives the card with the current version and files; with file it gives that file in full. Then shiina_miniapp_save with id, baseVersion and manifestPatch and/or file edits. Each save is a new version the user can roll back on the phone.
 - When a save reports data loss (miniapp_needs_confirm), ask your user; only if they agree, save again with confirmDestructive: true.
-- mika_miniapp_import installs a whole .mikaapp package (base64) as a new mini app.
+- shiina_miniapp_import installs a whole .shiinaapp package (base64) as a new mini app.
 - One request carries at most 256 KB, base64 included.
 
 ## miniapp.feeds_off
 Data sources still off: {{feeds}}. They do nothing until switched on, and only the user can switch them on: open the mini app, then its menu → Data sources, and turn each one on. You cannot switch them on, not through any tool, the phone's settings or the screen, so do not try. When the user wants one on, tell them where to tap.
 
 ## miniapp.feeds_off_notification
-Data sources still off: {{feeds}}. They do nothing until switched on, and only the user can switch them on: open the mini app, then its menu → Data sources, and turn each one on. A notification source also needs Mika's notification access (the same sheet has a button for it), and the user can pick there which apps to read. You cannot switch them on or grant access, not through any tool, the phone's settings or the screen, so do not try. When the user wants one on, tell them where to tap.
+Data sources still off: {{feeds}}. They do nothing until switched on, and only the user can switch them on: open the mini app, then its menu → Data sources, and turn each one on. A notification source also needs Shiina's notification access (the same sheet has a button for it), and the user can pick there which apps to read. You cannot switch them on or grant access, not through any tool, the phone's settings or the screen, so do not try. When the user wants one on, tell them where to tap.
 
 ## miniapp.feed_goal
 {{goal}}

@@ -15,7 +15,7 @@ data class TaskRunSnapshot(
 )
 
 /**
- * P24 — snapshot data over the core TaskCenter<TaskRun> (Mika's
+ * P24 — snapshot data over the core TaskCenter<TaskRun> (Shiina's
  * TaskCenterState reduced to counts + per-run phase strings, as specified
  * for Shiina: no shown-run/media/takeover flows are invented here).
  *

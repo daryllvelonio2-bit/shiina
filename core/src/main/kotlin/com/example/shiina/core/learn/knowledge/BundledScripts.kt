@@ -1,16 +1,16 @@
 package com.example.shiina.core.learn.knowledge
 
-/** 知识或技能目录里的一个脚本此刻能不能跑;不能跑时 [reason] 写原因。 */
+/** Whether a script in a knowledge or skill directory can run right now; when it cannot, [reason] states why. */
 data class ScriptState(val file: String, val runnable: Boolean, val reason: String?)
 
-/** 能跑自带脚本的能力交给 knowledge_read、skill_read 与参考资料附注的。 */
+/** Capabilities that can run bundled scripts, for knowledge_read, skill_read, and reference-material notes. */
 interface BundledScripts {
-    /** 本任务提供跑脚本的工具(运行环境可能还在准备)。 */
+    /** This task provides script-running tools (the runtime may still be preparing). */
     fun offered(): Boolean
 
-    /** 运行环境此刻就绪时先把技能目录核对成打包的那份,返回 true;没就绪为 false。 */
+    /** When the runtime is ready, first reconcile the skill directory with the bundled copy and return true; false when not ready. */
     suspend fun ready(): Boolean
 
-    /** [skillDir] 下清单里的脚本与此刻能不能跑。 */
+    /** [skillDir] Scripts in the manifest under [skillDir] and whether each can run now. */
     fun scripts(skillDir: String): List<ScriptState>
 }

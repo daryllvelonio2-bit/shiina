@@ -63,7 +63,7 @@ class TaskChipTest {
         assertEquals("Step 2: why", TaskChip.detail(running(reason = "why")))
         assertEquals("Step 2: Tap", TaskChip.detail(running(tool = "tap"), toolLabel = { "Tap" }))
         assertEquals("Step 2: Running", TaskChip.detail(running(tool = "tap")))
-        // 空白旁白不算数,落到 reason
+        // Blank narration does not count; fall back to reason
         assertEquals("Step 2: why", TaskChip.detail(running(narration = "  ", reason = "why")))
     }
 

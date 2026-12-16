@@ -2,7 +2,7 @@ package com.example.shiina.cap.phone.shell
 
 import android.content.pm.ActivityInfo
 
-/** 后台屏不抢主屏焦点时,系统可能把横屏 Activity 缩在竖屏顶部。按系统报告的应用窗口比例纠正屏方向。 */
+/** When a background display does not grab main-screen focus, the system may shrink landscape activities into the top of a portrait display. Correct the display orientation from the system-reported app window aspect. */
 internal object DisplayOrientation {
     fun rotation(
         bufferWidth: Int,

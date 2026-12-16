@@ -11,7 +11,7 @@ import org.junit.Test
 /**
  * P238 JVM tests for the pure halves of [RunEventsStore] (events.jsonl
  * encoding round-trip through the playback parser, run.json folding in
- * Mika's `RunSummary.with` order, frame path shape, prune selection) and
+ * Shiina's `RunSummary.with` order, frame path shape, prune selection) and
  * the metrics aggregate rows ([runMetricsStatRows]/[runMetricsSplitRows]
  * over core [CoreRunStats]). File-backed persist/load needs a Context and
  * is harness-only, like RunRecordStoreTest.
@@ -83,7 +83,7 @@ class RunEventsStoreTest {
     }
 
     @Test
-    fun screenPathMatchesMikaFrameLayout() {
+    fun screenPathMatchesShiinaFrameLayout() {
         assertEquals("screens/0001.jpg", RunEventsStore.screenPath(1))
         assertEquals("screens/0123.jpg", RunEventsStore.screenPath(123))
     }

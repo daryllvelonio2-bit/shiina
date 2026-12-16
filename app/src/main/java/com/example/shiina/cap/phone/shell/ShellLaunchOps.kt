@@ -31,14 +31,14 @@ import com.example.shiina.cap.phone.shell.ShellService.Companion.TASK_INFO
 import com.example.shiina.cap.phone.shell.ShellService.Companion.USER_CURRENT
 import com.example.shiina.cap.phone.shell.ShellService.Companion.sameCopy
 
-// 助手服务:启动应用、链接与分享、系统动作、分身与多用户、自家页面
+// Helper service: launching apps, links and sharing, system actions, clones and multi-user, own pages
 /**
- * 以 shell 包名调 IActivityTaskManager.startActivityAsUser([ShellService.startActivityAsUser]),带 [options](落在哪块屏)。
- * 系统接下了(结果 >= 0)为 true;拒绝时记下结果码([what] 标明是哪一次启动)、返回 false。接口不可用时抛出,由调用方退回别的路。
+ * Call IActivityTaskManager.startActivityAsUser ([ShellService.startActivityAsUser]) under the shell package name, with [options] (which display it lands on).
+ * True when the system accepted it (result >= 0); on refusal, record the result code ([what] marks which launch) and return false. Throws when the interface is unavailable, and the caller falls back to another route.
  */
 /**
- * 往 [displayId] 启动用的 ActivityOptions。主屏灭着时先唤醒 Mika 这块屏所在的组(见 [DisplayAwake.beforeUse]),
- * 不然 App 落在睡着的屏上,启动后点不动。
+ * ActivityOptions for launching onto [displayId]. While the main screen is off, first wake the group holding Shiina's display (see [DisplayAwake.beforeUse]),
+ * otherwise the app lands on a sleeping display and cannot be tapped after launch.
  */
 internal fun ShellService.launchOptions(displayId: Int): ActivityOptions {
     awake.beforeUse(displayId)
@@ -57,9 +57,9 @@ internal fun ShellService.startAsShell(intent: Intent, resolvedType: String?, op
 }
 
 /**
- * 启动前的占用检查:[onMain] 为真(用户在主屏用着)→ [START_IN_USE_ON_MAIN];[packages] 在 Mika 另一块屏上
- * ([userId] 不为空时只看那份用户里的)→ [START_IN_USE_BY_OTHER];都没有为 null。
- * 看不清任务状态时为 [START_ERROR]:宁可不启动,也不冒险打扰用户。
+ * Pre-launch occupancy check: [onMain] true (the user is using it on the main screen) -> [START_IN_USE_ON_MAIN]; [packages] on another Shiina display
+ * (only within [userId]'s user when non-null) -> [START_IN_USE_BY_OTHER]; neither gives null.
+ * Unreadable task state gives [START_ERROR]: rather not launch than risk disturbing the user.
  */
 internal inline fun ShellService.inUseCode(packages: Collection<String>, displayId: Int, userId: Int? = null, onMain: () -> Boolean): Int? = try {
     when {
@@ -72,24 +72,24 @@ internal inline fun ShellService.inUseCode(packages: Collection<String>, display
     START_ERROR
 }
 
-/** 能接链接或系统动作的这些包里,有一个在主屏有任务(规则见 [ShellLinks.inUse])。 */
+/** Among the packages that can handle a link or system action, one has a task on the main screen (see [ShellLinks.inUse] for the rule). */
 internal fun ShellService.linkInUseOnMain(packages: List<String>): Boolean =
     ShellLinks.inUse(packages, tasksOn(Display.DEFAULT_DISPLAY).flatMap(::packagesOf).toSet())
 
 /**
- * 在 [userId] 那份用户里启动 [packageName](见 [startApp]);占用只看这一份(包名 + 用户)。
- * [userId] 是 Mika 自己的用户时按原来的方式启动(USER_CURRENT、包管理器给的入口);别的用户先在那份用户里查启动入口,
- * 再以那份用户启动,接口不可用时退回 `am start --user`。
+ * Launch [packageName] in [userId]'s user (see [startApp]); occupancy looks only at that copy (package + user).
+ * For Shiina's own user, launch as before (USER_CURRENT, the PackageManager entry); for another user, first resolve its launch entry within that user,
+ * then launch as that user, falling back to `am start --user` when the interface is unavailable.
  */
 internal fun ShellService.start(displayId: Int, packageName: String, userId: Int): Int = synchronized(launchLock) {
     if (!ownDisplay(displayId)) return START_ERROR
     inUseCode(listOf(packageName), displayId, userId) { inUseOnMainScreen(packageName, userId) }?.let { return it }
-    // 上次任务留下的那个任务还在主屏后面:整个挪回来,接着那一页做,不另开一个从头来
+    // The task the last run left behind is still at the back of the main screen: move the whole task back and continue on that page instead of opening a fresh one from the start
     if (resumeKept(displayId, packageName, userId)) return START_OK
     val intent = launchIntent(packageName, userId) ?: return START_NOT_FOUND
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     val options = launchOptions(displayId).toBundle()
-    // 另一份用户里的先走桌面打开图标的那条路:有的系统对程序启动的另一份先弹「用哪一个打开」,桌面这条路不弹
+    // For another user's copy, first use the launcher-icon route: some systems prompt 'open with which one' for programmatically started copies, while this route never prompts
     val component = intent.component
     if (userId != myUser && component != null && startAsLauncher(component, userId, options)) return START_OK
     val ok = try {
@@ -104,14 +104,14 @@ internal fun ShellService.start(displayId: Int, packageName: String, userId: Int
 }
 
 /**
- * 像桌面那样打开另一份用户 [userId] 里的启动页 [component]:ILauncherApps.startActivityAsUser(LauncherApps.startMainActivity
- * 背后的接口),带同样的 [options](启动到 Mika 的屏)。系统那边按调用方查能不能碰那份用户:shell 有跨用户的权限,
- * 包名也对得上自己的 uid。接口不在、或被拒(抛错)返回 false,调用方改走 startActivityAsUser。
+ * Open [component], a launch page in another user [userId], the way the launcher would: ILauncherApps.startActivityAsUser (the interface behind LauncherApps.startMainActivity),
+ * with the same [options] (launching onto Shiina's display). The system checks the caller against that user: shell holds cross-user permission,
+ * and the package name matches its own uid. False when the interface is absent or refused (throws), and the caller switches to startActivityAsUser.
  */
 internal fun ShellService.startAsLauncher(component: ComponentName, userId: Int, options: Bundle): Boolean = try {
     val la = launcherApps ?: throw IllegalStateException("no launcherapps service")
     val user = UserHandle.getUserHandleForUid(userId * PER_USER_RANGE)
-    // 安卓 11 起:(caller, callingPackage, callingFeatureId, component, sourceBounds, opts, user);更早没有 callingFeatureId
+    // From Android 11: (caller, callingPackage, callingFeatureId, component, sourceBounds, opts, user); earlier versions lack callingFeatureId
     val m = la.javaClass.methods.first { it.name == "startActivityAsUser" && it.parameterTypes.size in 6..7 && ComponentName::class.java in it.parameterTypes }
     val args: Array<Any?> = if (m.parameterTypes.size == 7) arrayOf(null, ShellContext.SHELL_PACKAGE, null, component, null, options, user)
     else arrayOf(null, ShellContext.SHELL_PACKAGE, component, null, options, user)
@@ -123,8 +123,8 @@ internal fun ShellService.startAsLauncher(component: ComponentName, userId: Int,
 }
 
 /**
- * 打开 [packageName] 用的 intent:Mika 自己的用户里就是包管理器给的入口;别的用户里查那份用户的启动页
- * (隐藏接口 queryIntentActivitiesAsUser,不行改问 `cmd package query-activities --user`)。查不到为 null。
+ * The intent used to open [packageName]: in Shiina's own user, the PackageManager launch entry; in another user, that user's launch activity
+ * (the hidden queryIntentActivitiesAsUser interface, falling back to `cmd package query-activities --user`). Null when none is found.
  */
 @SuppressLint("PrivateApi")
 internal fun ShellService.launchIntent(packageName: String, userId: Int): Intent? {
@@ -143,7 +143,7 @@ internal fun ShellService.launchIntent(packageName: String, userId: Int): Intent
     return Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(ComponentName(pkg, cls))
 }
 
-/** 这些包里有在 Mika 另一块屏(不是 [displayId])上的任务:那是别的任务正在用的 App。[userId] 不为空时只看那份用户里的。 */
+/** Any of these packages has a task on another Shiina display (not [displayId]): an app another task is using. With [userId] non-null, only that user's copy counts. */
 internal fun ShellService.onOtherOwnDisplay(packages: Collection<String>, displayId: Int, userId: Int? = null): Boolean {
     val others = synchronized(displays) { displays.keys.toSet() } - displayId
     if (others.isEmpty()) return false
@@ -151,18 +151,18 @@ internal fun ShellService.onOtherOwnDisplay(packages: Collection<String>, displa
     return allTasks().any { t -> displayField.getInt(t) in others && packages.any { isCopy(t, it, userId) } }
 }
 
-/** 任务是 [packageName] 在 [userId] 那份用户里的那份(规则见 [sameCopy])。 */
+/** The task is [packageName]'s copy in [userId]'s user (see [sameCopy] for the rule). */
 internal fun ShellService.isCopy(task: Any, packageName: String, userId: Int?): Boolean =
     sameCopy(packagesOf(task), runCatching { TASK_INFO.getField("userId").getInt(task) }.getOrNull(), packageName, userId)
 
-/** [restartApp] 作用在 [userId] 那份用户里的那份:只看这一份的任务、只结束这份用户里的进程,装在别的用户里的另一份不动。 */
+/** [restartApp] acts on the copy in [userId]'s user: only that copy's tasks are considered and only that user's process is ended; a copy installed in another user is untouched. */
 internal fun ShellService.restart(displayId: Int, packageName: String, userId: Int): Int = synchronized(launchLock) {
-    // 不是自己建的屏(含主屏)一律不动,更不能先结束进程
+    // Displays this service did not create (including the main screen) are never touched, and their processes are never ended first either
     if (!ownDisplay(displayId)) return START_ERROR
     val decision = try {
-        // 别的任务正在 Mika 另一块屏上用它:绝不结束它的进程
+        // Another task is using it on another Shiina display: never end its process
         if (onOtherOwnDisplay(listOf(packageName), displayId, userId)) return START_IN_USE_BY_OTHER
-        // 要从头开:上次任务留在主屏后面的那份是 Mika 自己留下的,先关掉,不算用户的状态
+        // Restarting from scratch: the copy the last task left at the back of the main screen is Shiina's own leftover, so close it first; it does not count as user state
         dropKept(packageName, userId)
         val displayField = TASK_INFO.getField("displayId")
         val taskDisplays = allTasks().filter { isCopy(it, packageName, userId) }.map { displayField.getInt(it) }
@@ -184,8 +184,8 @@ internal fun ShellService.restart(displayId: Int, packageName: String, userId: I
 }
 
 /**
- * 这台手机的用户,按安卓原版的 UserInfo / UserProperties 读(隐藏接口反射):标记、类型、资料组、是否在运行、安静模式、
- * 是否和当前用户共用媒体、是否对别的 App 隐藏。读不到用户列表为 null;单项读不到的留空(按不满足算,见 [AppCopies])。
+ * This phone's users, read via stock Android's UserInfo / UserProperties (hidden-interface reflection): flags, type, profile group, whether running, quiet mode,
+ * whether media is shared with the current user, whether hidden from other apps. Null when the user list is unreadable; individually unreadable fields stay empty (counted as unsatisfied; see [AppCopies]).
  */
 @SuppressLint("PrivateApi")
 internal fun ShellService.users(): List<AppCopies.User>? {
@@ -194,7 +194,7 @@ internal fun ShellService.users(): List<AppCopies.User>? {
     val list = (runCatching { um.javaClass.getMethod("getAliveUsers").invoke(um) }.getOrNull()
         ?: runCatching { um.javaClass.getMethod("getUsers").invoke(um) }.getOrNull()) as? List<*> ?: return null
     val info = Class.forName("android.content.pm.UserInfo")
-    // 系统自己给标记起的名字(dumpsys user 用的同一个 UserInfo.flagsToString,含系统自定义的标记);反射不行时读 dumpsys user
+    // The system's own names for the flags (the same UserInfo.flagsToString dumpsys user uses, including system-custom flags); when reflection fails, read dumpsys user
     val flagsToString = runCatching { info.getMethod("flagsToString", Int::class.javaPrimitiveType) }.getOrNull()
     val dumped by lazy { sh("dumpsys", "user").takeIf { it.first == 0 }?.second?.let(AppCopies::parseDumpsys).orEmpty() }
     return list.filterNotNull().map { u ->
@@ -218,26 +218,26 @@ internal fun ShellService.users(): List<AppCopies.User>? {
             mediaShared = prop("isMediaSharedWithParent") as? Boolean,
             hidden = (prop("getProfileApiVisibility") as? Int)?.let { it == PROFILE_API_VISIBILITY_HIDDEN },
             flagNames = names,
-            // dumpsys 里的 parentId 就是资料组(不是自己、也不是「不在组里」时才写);读到了一并带上
+            // parentId in dumpsys is the profile group (written only when it is neither itself nor 'no group'); include it when read
             parentId = group.takeIf { it != id && it != AppCopies.NO_PROFILE_GROUP } ?: if (flagsToString == null) dumped[id]?.parentId else null,
         )
     }
 }
 
-/** flagsToString 的结果(如 "CLONED_PROFILE|FULL|INITIALIZED",有的版本带花括号)拆成名字。 */
+/** Split a flagsToString result (such as "CLONED_PROFILE|FULL|INITIALIZED", braces on some versions) into names. */
 internal fun ShellService.flagNames(s: String): List<String> = s.trim('{', '}', ' ').split('|', ' ', ',').map(String::trim).filter(String::isNotEmpty)
 
 /**
- * 以 shell 身份把 Mika 的兼容性自检页([SystemIntents.OWN_PAGE_CLASS])开到这块屏,和 [startApp] 同一条路
- * (startActivityAsUser 带 setLaunchDisplayId,不行退回 `am start --display`)。那一页只对持有 INTERACT_ACROSS_USERS_FULL 的
- * 调用方开放(shell 有,普通 App 没有);shell 启动不受后台启动页面的限制。包名必须是 Mika 自己的,别的组件一律不开。
+ * Open Shiina's compatibility self-check page ([SystemIntents.OWN_PAGE_CLASS]) on this display as the shell user, via the same route as [startApp]
+ * (startActivityAsUser with setLaunchDisplayId, falling back to `am start --display`). That page is open only to holders of INTERACT_ACROSS_USERS_FULL
+ * (shell has it, ordinary apps do not); shell launches are exempt from background-activity-start limits. The package must be Shiina's own; no other component is ever opened.
  */
 internal fun ShellService.startOwnPage(displayId: Int, intent: Intent): Int {
     val component = intent.component ?: return START_INVALID_LINK
     val mine = runCatching { context.packageManager.getPackagesForUid(allowedUid)?.toList() }.getOrNull().orEmpty()
-    // 只有 Mika 调得到这个服务;包名再核一次(查不到 Mika 的包名时只认类名)
+    // Only Shiina can reach this service; verify the package once more (when Shiina's package is unknown, recognize the class name only)
     if (component.className != SystemIntents.OWN_PAGE_CLASS || (mine.isNotEmpty() && component.packageName !in mine)) return START_INVALID_LINK
-    // 每次都从头开一页:旧的那一页连同它的任务清掉,新的一定在 Mika 屏的最上面
+    // Open a fresh page every time: clear the old page with its task, so the new one is certainly on top of Shiina's display
     val page = Intent().setComponent(component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
     val options = launchOptions(displayId).toBundle()
     val ok = try {
@@ -250,11 +250,11 @@ internal fun ShellService.startOwnPage(displayId: Int, intent: Intent): Int {
 }
 
 /**
- * 能接 [intent] 的页面,(包名, 完整类名)。系统接口在这一侧查不了时改问系统服务(见 [ActivityQuery]);都不行时为 null。
- * [type] 是 intent 的数据类型(命令里要单独给)。
+ * Activities that can handle [intent], as (package name, full class name). When the system API cannot answer on this side, ask the system service instead (see [ActivityQuery]); null when neither works.
+ * [type] is the intent's data type (supplied separately in the command).
  */
 internal fun ShellService.activitiesFor(intent: Intent, type: String?): List<Pair<String, String>>? = try {
-    // 没导出的页面查得到却启动不了(带包名查时会混进来,如淘宝的搜索结果页):当作没人接
+    // Non-exported activities resolve but cannot be started (they sneak in when querying by package, such as Taobao's search-result page): treat them as no handler
     context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
         .filter { it.activityInfo.exported }
         .map { it.activityInfo.packageName to it.activityInfo.name }
@@ -269,14 +269,14 @@ internal fun ShellService.packagesOf(task: Any): List<String> = listOf("baseActi
     (TASK_INFO.getField(it).get(task) as? ComponentName)?.packageName
 }
 
-/** [ShellService.startView] 的实现。 */
+/** Implementation of [ShellService.startView]. */
 internal fun ShellService.launchView(displayId: Int, action: String?, uri: String?, packageName: String?): Int = synchronized(launchLock) {
     if (!ownDisplay(displayId)) return START_ERROR
     ShellLinks.refuse(action, uri, packageName)?.let { return it }
     val intent = Intent(action ?: Intent.ACTION_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     uri?.let { intent.data = Uri.parse(it) }
     packageName?.let { intent.setPackage(it) }
-    // 网页式链接只交给声明了可从链接打开的页面,不碰 App 的内部页面
+    // Web-style links go only to activities declared openable from a link, never to an app's internal pages
     if (action == null) intent.addCategory(Intent.CATEGORY_BROWSABLE)
     val candidates = activitiesFor(intent, null) ?: return START_ERROR
     if (candidates.isEmpty()) return START_UNRESOLVED
@@ -296,7 +296,7 @@ internal fun ShellService.launchView(displayId: Int, action: String?, uri: Strin
     if (ok) START_OK else START_ERROR
 }
 
-/** [ShellService.startShare] 的实现。 */
+/** Implementation of [ShellService.startShare]. */
 internal fun ShellService.launchShare(displayId: Int, packageName: String, text: String): Int = synchronized(launchLock) {
     if (!ownDisplay(displayId)) return START_ERROR
     val intent = ShareIntent.of(packageName, text)
@@ -314,7 +314,7 @@ internal fun ShellService.launchShare(displayId: Int, packageName: String, text:
     if (ok) START_OK else START_ERROR
 }
 
-/** [ShellService.startShareFile] 的实现。 */
+/** Implementation of [ShellService.startShareFile]. */
 internal fun ShellService.launchShareFile(displayId: Int, packageName: String, uri: String, mime: String, text: String): Int = synchronized(launchLock) {
     if (!ownDisplay(displayId)) return START_ERROR
     val target = Uri.parse(uri)
@@ -333,10 +333,10 @@ internal fun ShellService.launchShareFile(displayId: Int, packageName: String, u
     if (ok) START_OK else START_ERROR
 }
 
-/** [ShellService.startSystemAction] 的实现。 */
-internal fun ShellService.launchSystemAction(displayId: Int, intent: Intent, asMika: PendingIntent?): Int = synchronized(launchLock) {
+/** Implementation of [ShellService.startSystemAction]. */
+internal fun ShellService.launchSystemAction(displayId: Int, intent: Intent, asShiina: PendingIntent?): Int = synchronized(launchLock) {
     if (!ownDisplay(displayId)) return START_ERROR
-    // Mika 自己的兼容性自检页:以 shell 身份直接开到这块屏
+    // Shiina's own compatibility self-check page: open it directly on this display as the shell user
     if (intent.component?.className == SystemIntents.OWN_PAGE_CLASS) return startOwnPage(displayId, intent)
     if (!SystemIntents.allowed(intent.action, intent.dataString)) return START_INVALID_LINK
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -352,16 +352,16 @@ internal fun ShellService.launchSystemAction(displayId: Int, intent: Intent, asM
         false
     }
     if (asShell) return START_OK
-    if (asMika == null) return START_ERROR
-    // 安卓 14 起 PendingIntent 的发出方要明说允许它从后台启动页面
+    if (asShiina == null) return START_ERROR
+    // From Android 14, a PendingIntent's sender must explicitly allow it to start an activity from the background
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         options.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
     }
     return try {
-        asMika.send(context, 0, null, null, null, null, options.toBundle())
+        asShiina.send(context, 0, null, null, null, null, options.toBundle())
         START_OK
     } catch (t: Throwable) {
-        Log.w(TAG, "sending ${intent.action} as Mika failed", t)
+        Log.w(TAG, "sending ${intent.action} as Shiina failed", t)
         START_ERROR
     }
 }

@@ -24,9 +24,9 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 
 /**
- * OpenAI Images 兼容接口（`/images/generations` 与 `/images/edits`）。
- * 结果既认 `b64_json` 也认 `url`：有的服务商默认回链接，链接按同一个 [http] 在进程里下载，不交给 WebView/网页。
- * 能力（尺寸、能不能改图、一次几张）由调用方按实测填，不按模型名猜。
+ * OpenAI Images compatible endpoints (`/images/generations` and `/images/edits`).
+ * Results accept both `b64_json` and `url`: some providers reply with URLs by default, and those URLs are downloaded in-process through the same [http], never handed to a WebView/page.
+ * Capabilities (sizes, edit support, count per request) are filled by the caller from verified behavior, never guessed from the model name.
  */
 class OpenAiImagesModel(
     baseUrl: String,
@@ -34,10 +34,10 @@ class OpenAiImagesModel(
     private val model: String,
     override val capabilities: ImageCapabilities,
     private val http: OkHttpClient,
-    /** 每个请求都带的头（客户端标识、服务商会话号等，见 [ClientHeaders]）；Key 的头由这里自己加。 */
+    /** Headers sent with every request (client identity, provider session header, etc., see [ClientHeaders]); the Key header is added here. */
     private val headers: Map<String, String> = emptyMap(),
     private val keySupplier: (() -> String?)? = null,
-    /** 每把密钥的结果交给密钥池记账:被拒(429/401/403)带上 HTTP 状态码,用成功了报一声(见 [KeyLedger])。 */
+    /** Each key's result is reported to the key pool for accounting: rejections (429/401/403) carry the HTTP status code, a success is reported too (see [KeyLedger]). */
     private val keyLedger: KeyLedger? = null,
 ) : ImageModel {
     override val name: String get() = model
@@ -106,7 +106,7 @@ class OpenAiImagesModel(
             .build()
     }
 
-    /** OpenAI 的尺寸枚举；标准三档。比例不在表里的模型能力里本来就不会有。 */
+    /** OpenAI's size enum; the standard three tiers. Ratios outside the table never appear in a model's capability list anyway. */
     private fun openAiSize(aspect: ImageAspect): String? = when (aspect) {
         ImageAspect.Square -> "1024x1024"
         ImageAspect.Portrait -> "1024x1536"
@@ -136,7 +136,7 @@ class OpenAiImagesModel(
 
     private suspend fun downloadImage(url: String, revisedPrompt: String?): GeneratedImage = downloadImageUrl(http, url, revisedPrompt)
 
-    /** 服务商报的用量口径不完全一样：OpenAI 是 input/output_tokens，兼容服务有时用 prompt/completion_tokens。 */
+    /** Providers report usage in slightly different units: OpenAI uses input/output_tokens, compatible services sometimes prompt/completion_tokens. */
     private fun usageOf(el: JsonObject?): Usage? {
         val u = el ?: return null
         fun n(vararg keys: String): Int? = keys.firstNotNullOfOrNull { (u[it] as? JsonPrimitive)?.intOrNull }

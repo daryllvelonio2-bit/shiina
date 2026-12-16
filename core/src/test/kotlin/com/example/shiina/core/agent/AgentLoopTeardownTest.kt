@@ -24,14 +24,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 收尾接线:回答交出后判结局([OutcomeJudge]→[RunEvent.OutcomeJudged])、用户停止后拼交代
- * ([StopSummary]→[AgentLoop.stopSummaryText]+stop_summary 事件)。纯 JVM,假模型脚本回放。
+ * Teardown wiring: the outcome is judged after the answer is handed over ([OutcomeJudge]→[RunEvent.OutcomeJudged]), and the account is
+ * written after a user stop ([StopSummary]→[AgentLoop.stopSummaryText] + the stop_summary event). Pure JVM, fake model script replay.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AgentLoopTeardownTest {
     private fun call(name: String, args: String = "{}") = Part.ToolCall("c-${idSeq++}", name, args)
     private fun tools(vararg calls: Part.ToolCall) = ModelReply(calls.toList(), StopReason.ToolUse, null)
-    private fun finish(answer: String = "好了") = answerReply(answer)
+    private fun finish(answer: String = "done") = answerReply(answer)
 
     private companion object { var idSeq = 0 }
 
@@ -43,58 +43,58 @@ class AgentLoopTeardownTest {
         sink = sink, outcomeJudge = judge, stopSummaryWriter = stop,
     )
 
-    /** 动过手才判:先调一个工具再交回答,判官回 done,结果记进运行记录。 */
+    /** Judged only after acting: one tool call, then the answer; the judge replies done and the result goes into the run record. */
     @Test fun handsOnSuccessIsJudgedAndRecorded() = runTest {
         val events = mutableListOf<RunEvent>()
         val sink = object : RunSink { override fun event(e: RunEvent) { events += e } }
         val judgeModel = FakeModel(answerReply("""{"outcome":"done","reason":""}"""))
         val l = loop(
-            FakeModel(tools(call("phone_list_apps")), finish("装了这些")),
+            FakeModel(tools(call("phone_list_apps")), finish("installed these")),
             judge = OutcomeJudge(judgeModel), sink = sink,
         )
-        val end = l.run("看看装了什么")
+        val end = l.run("see what is installed")
         assertTrue(end is TaskState.Succeeded)
         val judged = events.filterIsInstance<RunEvent.OutcomeJudged>()
         assertEquals(listOf("done"), judged.map { it.outcome })
         assertEquals(RunOutcome.Done, RunOutcome.recorded(events))
     }
 
-    /** 纯问答(没调工具)不判结局:判官模型一次也不被问。 */
+    /** A pure chat (no tool call) is not judged: the judge model is never asked. */
     @Test fun chatOnlyRunIsNotJudged() = runTest {
         val judgeModel = FakeModel(answerReply("""{"outcome":"done"}"""))
-        val l = loop(FakeModel(finish("闲聊")), judge = OutcomeJudge(judgeModel))
-        l.run("你好")
+        val l = loop(FakeModel(finish("small talk")), judge = OutcomeJudge(judgeModel))
+        l.run("hello")
         assertEquals(0, judgeModel.requests.size)
     }
 
-    /** 判官读不懂回_unknown_,不影响已交出的回答。 */
+    /** A verdict the judge cannot read becomes _unknown_ and leaves the answer already handed over alone. */
     @Test fun unreadableVerdictLeavesUnknown() = runTest {
         val events = mutableListOf<RunEvent>()
         val sink = object : RunSink { override fun event(e: RunEvent) { events += e } }
         val l = loop(
-            FakeModel(tools(call("phone_list_apps")), finish("好了")),
-            judge = OutcomeJudge(FakeModel(answerReply("嗯")), FakeModel(answerReply("好的"))),
+            FakeModel(tools(call("phone_list_apps")), finish("done")),
+            judge = OutcomeJudge(FakeModel(answerReply("hmm")), FakeModel(answerReply("ok"))),
             sink = sink,
         )
-        val end = l.run("看看")
+        val end = l.run("look")
         assertTrue(end is TaskState.Succeeded)
         assertEquals(listOf("unknown"), events.filterIsInstance<RunEvent.OutcomeJudged>().map { it.outcome })
     }
 
-    /** 没给判官(默认 null)照旧交回答,不记 OutcomeJudged。 */
+    /** With no judge configured (null by default) the answer is handed over as before and no OutcomeJudged is recorded. */
     @Test fun noJudgeConfiguredKeepsOldBehavior() = runTest {
         val events = mutableListOf<RunEvent>()
         val sink = object : RunSink { override fun event(e: RunEvent) { events += e } }
-        val l = loop(FakeModel(tools(call("phone_list_apps")), finish("好了")), sink = sink)
-        assertTrue(l.run("看看") is TaskState.Succeeded)
+        val l = loop(FakeModel(tools(call("phone_list_apps")), finish("done")), sink = sink)
+        assertTrue(l.run("look") is TaskState.Succeeded)
         assertTrue(events.none { it is RunEvent.OutcomeJudged })
     }
 
-    /** 停的时候拼交代:做了事才有交代文本,并记一条 stop_summary 事件(StopSummary.plain 代码拼,不问模型)。 */
+    /** A stop writes the account: text only after acting, plus one stop_summary event (StopSummary.plain builds it in code, no model asked). */
     @Test fun cancelAfterActingWritesStopSummary() = runTest {
         val events = mutableListOf<RunEvent>()
         val sink = object : RunSink { override fun event(e: RunEvent) { events += e } }
-        // 第一轮真调 phone_list_apps(产生 Activity),第二轮挂住等取消。
+        // The first round really calls phone_list_apps (producing an Activity), the second hangs waiting for the cancel.
         val base = FakeModel(tools(call("phone_list_apps")))
         val scripted = object : ChatModel {
             override val capabilities get() = base.capabilities
@@ -103,7 +103,7 @@ class AgentLoopTeardownTest {
                 if (first) { first = false; base.complete(system, messages, tools) } else awaitCancellation()
         }
         val l = loop(scripted, stop = StopSummary(null), sink = sink)
-        val run = async { l.run("看看装了什么") }
+        val run = async { l.run("see what is installed") }
         advanceUntilIdle()
         l.cancel()
         assertEquals(TaskState.Cancelled, run.await())
@@ -111,7 +111,7 @@ class AgentLoopTeardownTest {
         assertTrue(events.any { it is RunEvent.State && it.name == AgentLoop.STOP_SUMMARY_STATE })
     }
 
-    /** 没做过事就停:没什么可交代,文本为 null。 */
+    /** Stopped before doing anything: nothing to account for, the text is null. */
     @Test fun cancelBeforeAnythingHasNoSummary() = runTest {
         val hang = object : ChatModel {
             override val capabilities = Capabilities(true, false, 1000, false)

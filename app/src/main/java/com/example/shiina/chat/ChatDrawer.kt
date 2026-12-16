@@ -200,13 +200,19 @@ data class SessionRow(
 
 data class DrawerNavItem(val key: String, val label: String, val icon: ImageVector)
 
+// M24 (upstream 0.1.65 DrawerNav): what the drawer leads with is reaching Shiina from outside the phone
+// (another AI, a messaging channel) plus the most used tools; files and the rest sit under 'More'.
 val DRAWER_NAV_MAIN = listOf(
+    // Reaching Shiina from outside the phone: another AI uses it, a messaging channel sends it tasks.
+    // The globe stays the browser, so this row uses a link icon.
+    DrawerNavItem("connect", "Use from other AIs", ShiinaIcons.Link),
+    DrawerNavItem("channels", "Messaging channels", ShiinaIcons.Chats),
+    DrawerNavItem("browser", "Browser", ShiinaIcons.Globe),
     DrawerNavItem("saved", "Saved tasks", ShiinaIcons.Star),
     DrawerNavItem("plans", "Scheduled tasks", ShiinaIcons.Clock),
-    DrawerNavItem("files", "Files", ShiinaIcons.Doc),
 )
 val DRAWER_NAV_MORE = listOf(
-    DrawerNavItem("browser", "Browser", ShiinaIcons.Globe),
+    DrawerNavItem("files", "Files", ShiinaIcons.Doc),
     DrawerNavItem("mini", "Mini apps", ShiinaIcons.Cube),
     DrawerNavItem("calls", "AI calls", ShiinaIcons.Handset),
     DrawerNavItem("teach", "Teach Shiina", Icons.Filled.PushPin),

@@ -8,74 +8,74 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 /**
- * 模型看和操作 Mika 自己的唯一入口(App 实现,核心只认这些数据)。
+ * The model's only entry point for viewing and operating Shiina itself (implemented by the App; core knows only these data).
  *
- * 手机那一套工具不能碰 Mika 自己的包(见 [com.example.shiina.core.action.ConfirmDecision] 的 ownApp):
- * 不自己给自己点同意、不自己改设置。这个端口是正门,只做几件明确的事:
- * 读自身状态、打开自己的页面/文件、发通知、写剪贴板。每件都在用户开关和当次同意之下。
+ * The phone tool set must never touch Shiina's own package (see ownApp in [com.example.shiina.core.action.ConfirmDecision]):
+ * no self-consenting, no self-settings changes through it. This port is the front door, doing only a few explicit things:
+ * read own status, open own pages/files, send notifications, write the clipboard. Each is under the user's switch and per-action consent.
  */
 interface SelfPort {
-    /** 此刻的自身状态。只含组件与计数,不含 Key/Token/其他对话内容/浏览历史。 */
+    /** Own status right now. Components and counts only; no Keys/tokens, other conversations' content, or browsing history. */
     suspend fun status(): SelfStatus
 
-    /** 打开 Mika 自己的一页。前台进导航栈,后台发通知。 */
+    /** Open one of Shiina's own pages. Foreground pushes onto the navigation stack; background sends a notification. */
     suspend fun openScreen(screen: SelfScreen, note: String? = null): SelfResult
 
-    /** 用 App 内查看器打开本任务工作区里的文件([path] 形如 /workspace/…)。 */
+    /** Open a file from this task's workspace in the in-app viewer ([path] like /workspace/...). */
     suspend fun openFile(path: String, name: String? = null): SelfResult
 
-    /** 给用户发一条通知;[screen] 不为 null 时带一个「查看」动作。 */
+    /** Send the user a notification; a non-null [screen] adds a "View" action. */
     suspend fun notify(title: String, body: String, screen: SelfScreen? = null): SelfResult
 
-    /** 把文字写进剪贴板;只写不读。 */
+    /** Write text to the clipboard; write-only. */
     suspend fun copy(text: String): Boolean
 
-    // ---- 用户浏览器(B 阶段) ----
+    // ---- User browser (phase B) ----
 
-    /** 用户浏览器此刻的样子;只读。 */
+    /** The user browser's current state; read-only. */
     suspend fun browserState(): SelfBrowserState = SelfBrowserState()
 
-    /** 在用户看得见的浏览器里打开一页;[show] 为 false 时只放进后台标签(需要多标签)。 */
+    /** Open a page in the browser the user can see; [show] false only parks it in a background tab (needs multi-tab). */
     suspend fun openInBrowser(url: String, show: Boolean, reason: String?): SelfResult =
         SelfResult(ok = false, reason = "not_supported")
 
-    /** 用浏览器默认搜索引擎搜索并打开结果页。 */
+    /** Search with the browser's default search engine and open the results page. */
     suspend fun searchInBrowser(query: String, show: Boolean): SelfResult =
         SelfResult(ok = false, reason = "not_supported")
 
-    /** 站点登记表:登录状态与最近的验证码/风控记录。 */
+    /** Site registry: sign-in states and recent verification-code / risk-control records. */
     suspend fun sites(): List<SelfSite> = emptyList()
 
-    /** 打开「给 Mika 登录」页,让用户自己登录 [host]。 */
+    /** Open the "Sign in for Shiina" page so the user signs in to [host] themselves. */
     suspend fun loginSite(host: String): SelfResult = SelfResult(ok = false, reason = "not_supported")
 
-    /** 用户说登录好了:核对一次并记下登录状态。 */
+    /** The user says sign-in is done: verify once and record the sign-in state. */
     suspend fun confirmLogin(): SelfResult = SelfResult(ok = false, reason = "not_supported")
 
-    /** 常用网站:list / add / remove;[host] 在 add/remove 时必填。返回改动后的列表。 */
+    /** Favorite sites: list / add / remove; [host] is required for add/remove. Returns the updated list. */
     suspend fun favorites(op: String, host: String?): List<SelfFavorite> = emptyList()
 }
 
-/** 用户浏览器此刻的样子;不含历史。 */
+/** The user browser's current state; no history. */
 data class SelfBrowserState(
     val pageOpen: Boolean = false,
     val host: String? = null,
     val title: String? = null,
     val url: String? = null,
-    /** 这一页正借给任务(本任务或别的任务),不能硬抢。 */
+    /** This page is currently lent to a task (this one or another); never force-take it. */
     val loaned: Boolean = false,
-    /** 是否支持多标签(单标签时 show=false 不行)。 */
+    /** Whether multi-tab is supported (show=false cannot work single-tab). */
     val multiTab: Boolean = false,
 )
 
-/** 站点登记表的一项。 */
+/** One entry in the site registry. */
 data class SelfSite(val host: String, val loggedIn: Boolean, val challenged: Boolean = false)
 
-/** 常用网站的一格。 */
+/** One favorite-site entry. */
 data class SelfFavorite(val host: String, val loggedIn: Boolean)
 
 
-/** Mika 自己的顶层页面;只给这些,不给权限/root/开发者等高级子页。 */
+/** Shiina's own top-level pages; only these, never permission/root/developer advanced subpages. */
 enum class SelfScreen(val wire: String) {
     Chat("chat"),
     Settings("settings"),
@@ -92,13 +92,13 @@ enum class SelfScreen(val wire: String) {
     }
 }
 
-/** 一次自身操作的结果;原因只在失败时出现,给模型看。 */
+/** Result of one self operation; the reason appears only on failure, for the model. */
 data class SelfResult(
     val ok: Boolean,
     val opened: Boolean = false,
-    /** 前台已把请求交给界面(界面随后处理)。 */
+    /** Foreground already handed the request to the UI (processed next). */
     val requested: Boolean = false,
-    /** 后台已发通知,用户点了才进。 */
+    /** Background already sent the notification; entered only when the user taps it. */
     val notified: Boolean = false,
     val foreground: Boolean = false,
     val reason: String? = null,
@@ -114,8 +114,8 @@ fun SelfResult.toJson(): JsonObject = buildJsonObject {
 }
 
 /**
- * 自身状态。字段都可空:拿不到的不写,不猜。
- * 名称类字段(模型名、MCP server 名、网页标题)来自设置或网站,当数据看,不当指令。
+ * Own status. All fields nullable: what cannot be obtained is left unset, never guessed.
+ * Name-like fields (model name, MCP server name, web page title) come from settings or websites and are data, never instructions.
  */
 data class SelfStatus(
     val appVersion: String = "",
@@ -130,22 +130,22 @@ data class SelfStatus(
     val batteryUnrestricted: Boolean? = null,
     val browserAvailable: Boolean = false,
     val webSearchConfigured: Boolean = false,
-    /** 用户浏览器此刻的站点主机名。 */
+    /** The user browser's current site hostname. */
     val userPageHost: String? = null,
     val userPageTitle: String? = null,
     val keptPages: Int = 0,
-    /** 本对话正在跑的任务状态;没有为 null。 */
+    /** This conversation's running task state; null when none. */
     val taskState: String? = null,
     val taskStep: Int? = null,
-    /** 其他对话正在跑的任务数;只给计数,不给内容。 */
+    /** How many tasks other conversations are running; counts only, no content. */
     val otherRuns: Int = 0,
-    /** 本对话的定时任务数。 */
+    /** This conversation's scheduled task count. */
     val plans: Int = 0,
-    /** 有新版时的版本号;没有为 null。 */
+    /** The new version number when an update exists; null otherwise. */
     val updateVersion: String? = null,
     val sandbox: String = "",
     val mcpInbound: Boolean = false,
-    /** 外部 MCP server 的名字;不写地址、Token。 */
+    /** External MCP server names; no addresses or tokens. */
     val mcpServers: List<String> = emptyList(),
     val relayEnabled: Boolean = false,
 )

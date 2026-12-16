@@ -47,7 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-/** 打开导入页时带的东西(P150):输入框预填的文字,或系统分享来的一个文件。 */
+/** What is carried into the import page (P150): prefilled text for the input box, or a file shared from the system. */
 data class SkillImportRequest(val text: String? = null, val fileName: String? = null, val bytes: ByteArray? = null)
 
 /**
@@ -62,7 +62,7 @@ data class SkillImportRequest(val text: String? = null, val fileName: String? = 
  * the stored names after a successful add so the host can refresh Skills.
  * P150: [request] carries a skill shared into the app (see [SkillImportRequest]):
  * its bytes are loaded straight into the preview below, its text prefills the
- * paste tab — mirroring Mika's `SkillImportScreen(request=…)`.
+ * paste tab — mirroring Shiina's `SkillImportScreen(request=…)`.
  */
 @Composable
 fun SkillImportRoot(
@@ -118,7 +118,7 @@ fun SkillImportRoot(
         @Suppress("UNUSED_EXPRESSION") f
     }
 
-    // P150: a shared-in skill (bytes) previews immediately, like Mika's request handling.
+    // P150: a shared-in skill (bytes) previews immediately, like Shiina's request handling.
     LaunchedEffect(flow, request) {
         val f = flow ?: return@LaunchedEffect
         val r = request ?: return@LaunchedEffect

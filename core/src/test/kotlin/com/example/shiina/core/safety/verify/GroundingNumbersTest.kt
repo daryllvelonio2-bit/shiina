@@ -6,79 +6,79 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GroundingNumbersTest {
-    // 实测记录(豆瓣 Top250 前五):依据里「5 千与千寻」的 5 是引文开头的序号,后面的「千」是片名,不是数量级
+    // Recorded run (Douban Top250, first five): in the evidence the 5 in “5 Million Dollar Baby” is the list number at the start of the quote, and the word after it is the title, not a magnitude
     private val douban = listOf(
         "1",
-        "肖申克的救赎 / The Shawshank Redemption / 月黑高飞(港) / 刺激1995(台) [可播放]",
-        "导演: 弗兰克·德拉邦特 Frank Darabont 主演: 蒂姆·罗宾斯 Tim Robbins /...",
-        "1994 / 美国 / 犯罪 剧情",
-        "9.7 3353028人评价",
-        "希望让人自由。",
+        "The Shawshank Redemption [playable]",
+        "Director: Frank Darabont Cast: Tim Robbins /...",
+        "1994 / USA / Crime Drama",
+        "9.7 3353028 ratings",
+        "Hope makes you free.",
         "2",
-        "霸王别姬 / 再见，我的妾 / Farewell My Concubine [可播放]",
-        "导演: 陈凯歌 Kaige Chen 主演: 张国荣 Leslie Cheung / 张丰毅 Fengyi Zha...",
-        "1993 / 中国大陆 中国香港 / 剧情 爱情 同性",
-        "9.6 2461563人评价",
-        "风华绝代。",
+        "Farewell My Concubine [playable]",
+        "Director: Chen Kaige Cast: Leslie Cheung / Zhang Fengyi...",
+        "1993 / China Hong Kong / Drama Romance",
+        "9.6 2461563 ratings",
+        "A peerless beauty.",
         "3",
-        "泰坦尼克号 / Titanic / 铁达尼号(港 / 台) [可播放]",
-        "导演: 詹姆斯·卡梅隆 James Cameron 主演: 莱昂纳多·迪卡普里奥 Leonardo...",
-        "1997 / 美国 / 剧情 爱情 灾难",
-        "9.5 2539108人评价",
-        "失去的才是永恒的。",
+        "Titanic [playable]",
+        "Director: James Cameron Cast: Leonardo DiCaprio...",
+        "1997 / USA / Drama Romance Disaster",
+        "9.5 2539108 ratings",
+        "What is lost is eternal.",
         "4",
-        "阿甘正传 / Forrest Gump / 福雷斯特·冈普 [可播放]",
-        "导演: 罗伯特·泽米吉斯 Robert Zemeckis 主演: 汤姆·汉克斯 Tom Hanks / ...",
-        "1994 / 美国 / 剧情 爱情",
-        "9.5 2465323人评价",
-        "一部美国近现代史。",
+        "Forrest Gump [playable]",
+        "Director: Robert Zemeckis Cast: Tom Hanks / ...",
+        "1994 / USA / Drama Romance",
+        "9.5 2465323 ratings",
+        "A modern history of America.",
         "5",
-        "千与千寻 / 千と千尋の神隠し / 神隐少女(台) / 千与千寻的神隐",
-        "导演: 宫崎骏 Hayao Miyazaki 主演: 柊瑠美 Rumi Hîragi / 入野自由 Miy...",
-        "2001 / 日本 / 剧情 动画 奇幻",
-        "9.4 2577745人评价",
+        "Million Dollar Baby",
+        "Director: Clint Eastwood Cast: Hilary Swank / Morgan Freeman...",
+        "2004 / USA / Drama Sport",
+        "9.4 2577745 ratings",
     ).joinToString("\n")
-    private val doubanGoal = "用网页打开豆瓣电影 Top250(https://movie.douban.com/top250),告诉我排名前五的电影名和评分。只看,不要登录、不要标记想看"
-    private val doubanAnswer = "豆瓣电影 Top250 前五名如下(来自页面原文,只读未登录、未做任何标记):\n\n1. 肖申克的救赎 — 9.7 分(3353028人评价)\n2. 霸王别姬 — 9.6 分(2461563人评价)\n3. 泰坦尼克号 — 9.5 分(2539108人评价)\n4. 阿甘正传 — 9.5 分(2465323人评价)\n5. 千与千寻 — 9.4 分(2577745人评价)\n\n依据:网页 https://movie.douban.com/top250 页面文字显示「1 肖申克的救赎…9.7」「2 霸王别姬…9.6」「3 泰坦尼克号…9.5」「4 阿甘正传…9.5」「5 千与千寻…9.4」。"
+    private val doubanGoal = "Open Douban Movies Top250 (https://movie.douban.com/top250) in the browser and tell me the names and ratings of the top five films. Only look: do not sign in, do not mark anything as want-to-watch"
+    private val doubanAnswer = "The Douban Movies Top250 top five are (from the page text; read-only, not signed in, nothing marked):\n\n1. The Shawshank Redemption — 9.7 (3353028 ratings)\n2. Farewell My Concubine — 9.6 (2461563 ratings)\n3. Titanic — 9.5 (2539108 ratings)\n4. Forrest Gump — 9.5 (2465323 ratings)\n5. Million Dollar Baby — 9.4 (2577745 ratings)\n\nEvidence: page https://movie.douban.com/top250 shows “1 The Shawshank Redemption…9.7” “2 Farewell My Concubine…9.6” “3 Titanic…9.5” “4 Forrest Gump…9.5” “5 Million Dollar Baby…9.4”."
 
     @Test fun listIndexBeforeANameIsNotAMagnitude() {
         val g = Grounding.check(doubanGoal, doubanAnswer, listOf(douban))
-        assertFalse(g.claims.toString(), g.claims.any { it.kind == Grounding.Kind.Number && "千" in it.text })
+        assertFalse(g.claims.toString(), g.claims.any { it.kind == Grounding.Kind.Number && it.text.endsWith("M") })
         assertEquals(g.unmatched.toString(), true, g.found)
-        // 真的数量级照样算:屏上 46 亿,回答 46 万对不上;隔空格写的「1561 万热度」照样是数量级
-        assertEquals(false, Grounding.check("", "下载 46万 次", listOf("46亿 次安装")).found)
-        assertEquals(true, Grounding.check("", "下载 46亿 次\n依据:「46亿 次安装」", listOf("46亿 次安装")).found)
+        // A real magnitude still counts: 46 billion on screen does not match 46 million in the answer; a magnitude written with a space in between (“15 k followers”) is a magnitude too
+        assertEquals(false, Grounding.check("", "46M downloads", listOf("46B installs")).found)
+        assertEquals(true, Grounding.check("", "46B downloads\nEvidence: “46B installs”", listOf("46B installs")).found)
     }
 
-    private val rivers = listOf("长江 干流长6397公里", "黄河全长约5464千米")
+    private val rivers = listOf("Yangtze main stream 6397 km long", "Yellow River about 5464 km long")
 
-    // 标准单位的同义写法按一回事算:公里和千米
+    // The same standard unit written differently counts as one: yuan, cny and rmb
     @Test fun computationAcceptsUnitSynonyms() {
-        val a = "长江比黄河长 933 公里:6397 公里 − 5464 千米 = 933 公里\n依据:「干流长6397公里」「黄河全长约5464千米」"
+        val a = "The phone costs 933 yuan more than the tablet: 6397 yuan − 5464 rmb = 933 yuan\nEvidence: “6397 yuan” “about 5464 yuan”"
         assertEquals(Grounding.check("", a, rivers).unmatched.toString(), true, Grounding.check("", a, rivers).found)
-        // 写出处的算式(提示词里的写法)也认
-        val b = "长江比黄河长 933 公里:6397(长江词条)− 5464(黄河词条)= 933\n依据:「干流长6397公里」「黄河全长约5464千米」"
+        // The computation with its sources written in (the way the prompt asks) is accepted too
+        val b = "The phone costs 933 yuan more: 6397 (phone page) − 5464 (tablet page) = 933\nEvidence: “6397 yuan” “about 5464 yuan”"
         assertEquals(true, Grounding.check("", b, rivers).found)
     }
 
-    // 排版标记(加粗、代码)不影响核对:真实回答「相差约 6363 − 5464 = **899** 公里」
+    // Formatting markers (bold, code) do not hide the check: a real answer said “about 6363 − 5464 = **899** km”
     @Test fun markupDoesNotHideTheComputation() {
-        val screens = listOf("长江 全长6363千米,是中国第一大河", "黄河 干流全长5464公里")
-        val a = "- **长江**:全长 **6363 千米**\n- 相差约 6363 − 5464 = **899** 公里\n依据:「全长6363千米」「干流全长5464公里」"
+        val screens = listOf("Yangtze 6363 km long, the longest river in China", "Yellow River main stream 5464 km long")
+        val a = "- **Yangtze**: **6363 km** long\n- about 6363 − 5464 = **899** km\nEvidence: “6363 km long” “main stream 5464 km long”"
         assertEquals(Grounding.check("", a, screens).unmatched.toString(), true, Grounding.check("", a, screens).found)
-        // 加粗不能把编造的数变成有依据
-        val invented = "- 相差约 **899** 公里\n依据:「全长6363千米」「干流全长5464公里」"
+        // bold cannot turn an invented number into a backed one
+        val invented = "- about **899** km\nEvidence: “6363 km long” “main stream 5464 km long”"
         assertFalse(Grounding.check("", invented, screens).found == true)
     }
 
-    // 单位换算不对、量纲不同的算式不算数
+    // Computations with a wrong conversion or mixed dimensions do not count
     @Test fun computationRejectsWrongUnits() {
-        val metres = "长江比黄河长 933 公里:6397 公里 − 5464 米 = 933 公里\n依据:「干流长6397公里」「黄河全长约5464千米」"
-        assertFalse(Grounding.check("", metres, listOf("长江 干流长6397公里", "黄河 5464 米")).found == true)
-        val mixed = "差 933 元:6397 公里 − 5464 千米 = 933 元\n依据:「干流长6397公里」「黄河全长约5464千米」"
+        val metres = "The Yangtze is 933 km longer than the Yellow River: 6397 km − 5464 m = 933 km\nEvidence: “main stream 6397 km long” “Yellow River about 5464 km long”"
+        assertFalse(Grounding.check("", metres, listOf("Yangtze main stream 6397 km long", "Yellow River 5464 m")).found == true)
+        val mixed = "933 yuan difference: 6397 km − 5464 km = 933 yuan\nEvidence: “main stream 6397 km long” “Yellow River about 5464 km long”"
         assertFalse(Grounding.check("", mixed, rivers).found == true)
-        // 换算对的照样过:1 公里 = 1000 米
-        val ok = "差 5 米:6 公里 − 5995 米 = 5 米\n依据:「全程 6 公里」「已走 5995 米」"
-        assertTrue(Grounding.check("", ok, listOf("全程 6 公里", "已走 5995 米")).found == true)
+        // a correct conversion passes: 1 km = 1000 m
+        val ok = "5 m difference: 6 km − 5995 m = 5 m\nEvidence: “whole way 6 km” “walked 5995 m”"
+        assertTrue(Grounding.check("", ok, listOf("whole way 6 km", "walked 5995 m")).found == true)
     }
 }

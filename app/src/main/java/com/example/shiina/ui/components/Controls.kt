@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -149,6 +148,8 @@ fun ListRow(
     enabled: Boolean = true,
     danger: Boolean = false,
     valueDot: Boolean = false,
+    /** M26: a small tag after the title (e.g. the access path "Remote" / "USB"); a long title is ellipsised, the tag stays. */
+    titleTag: String? = null,
     trailing: @Composable () -> Unit = {},
     onClick: (() -> Unit)? = null,
 ) {
@@ -160,49 +161,71 @@ fun ListRow(
                     .height(0.5.dp).background(c.hair),
             )
         }
-        Row(
+        // M25: three slots (icon, title, trailing) measured against their own demands, so a short title
+        // next to a long value keeps the whole value instead of a fixed 52% cut of the row.
+        RowSlots(
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 .then(if (onClick != null && enabled) Modifier.clickable { onClick() } else Modifier)
                 .padding(horizontal = 16.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (icon != null && showIcon) {
-                // Bare outline icon in a 30dp slot (no tile fill in plain lists);
-                // text then starts at 60dp, aligned with the hairline above.
-                Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
-                    Icon(
-                        icon, contentDescription = null, tint = if (danger) c.bad else c.ink2,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-                Spacer(Modifier.width(14.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    title, style = ShiinaType.Body,
-                    color = if (danger) c.bad else if (enabled) c.ink else c.ink3,
-                )
-                if (subtitle != null) {
-                    Text(subtitle, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 2.dp))
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Box(Modifier.widthIn(max = 180.dp)) {
-                if (value != null) {
+            icon = {
+                if (icon != null && showIcon) {
+                    // Bare outline icon in a 30dp slot (no tile fill in plain lists);
+                    // text then starts at 60dp, aligned with the hairline above.
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                icon, contentDescription = null, tint = if (danger) c.bad else c.ink2,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(RowGap))
+                    }
+                }
+            },
+            title = {
+                Column(Modifier.fillMaxWidth()) {
+                    if (titleTag == null) {
+                        Text(
+                            title, style = ShiinaType.Body,
+                            color = if (danger) c.bad else if (enabled) c.ink else c.ink3,
+                        )
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                title, Modifier.weight(1f, fill = false), style = ShiinaType.Body,
+                                color = if (danger) c.bad else if (enabled) c.ink else c.ink3,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                titleTag, Modifier.padding(start = 8.dp).clip(RoundedCornerShape(5.dp))
+                                    .background(c.fill).padding(horizontal = 6.dp, vertical = 1.dp),
+                                style = ShiinaType.Caption, color = c.ink2, maxLines = 1,
+                            )
+                        }
+                    }
+                    if (subtitle != null) {
+                        Text(subtitle, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 2.dp))
+                    }
+                }
+            },
+            trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (value != null) {
                         if (valueDot) {
                             Box(Modifier.size(8.dp).clip(CircleShape).background(c.bad))
                             Spacer(Modifier.width(6.dp))
                         }
                         RowValue(value, valueTone)
+                    } else {
+                        trailing()
                     }
-                } else trailing()
-            }
-            if (chevron) {
-                Spacer(Modifier.width(4.dp))
-                Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = c.ink3.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
-            }
-        }
+                    if (chevron) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = c.ink3.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
+                    }
+                }
+            },
+        )
     }
 }
 

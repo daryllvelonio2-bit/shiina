@@ -8,11 +8,11 @@ import kotlinx.serialization.json.put
 
 object ScreenJson {
     /**
-     * observe 的元素数组;center 换成与 tap 坐标相同的 0–999(像素只在端口内部用);bounds 换成 size=[宽,高](同一网格,省两个冗余角坐标);返回数组与被截掉的元素数。
-     * 状态位(states、editable、scrollable、focused、secret)平时由窗口树([UiTreeJson])带着;快照没有窗口树时(网页)写在元素上,
-     * 否则模型分不清勾没勾、能不能点、哪块能滚。链接目标 href 只有网页有,一直写。
-     * 只能长按的行(#1242 起也建条目、窗口树里带 ref)自己也留在表里,树里的 ref 才都对得上;
-     * 它没名字也不可点,[UiElement.meaningful] 不算它(效果判定、质量判定的元素数不变)。
+     * The element array for observe; center is converted to the same 0-999 grid as tap coordinates (pixels are used only inside the port); bounds becomes size=[width,height] (same grid, saving two redundant corner coordinates); returns the array and how many elements were truncated.
+     * State bits (states, editable, scrollable, focused, secret) normally ride along with the window tree ([UiTreeJson]); when a snapshot has no window tree (web), they are written on the elements,
+     * otherwise the model cannot tell what is checked, what is tappable, or what scrolls. Link targets (href) exist only on the web and are always written.
+     * Long-press-only rows (#1242 onwards also get entries, carrying refs in the window tree) stay in the table themselves, so refs in the tree all line up;
+     * they have no name and are not tappable, and [UiElement.meaningful] does not count them (element counts for effect and quality judgments are unchanged).
      */
     fun elements(s: ScreenSnapshot, maxElements: Int): Pair<JsonArray, Int> {
         val all = s.elements.filter { it.meaningful || it.longClickable }

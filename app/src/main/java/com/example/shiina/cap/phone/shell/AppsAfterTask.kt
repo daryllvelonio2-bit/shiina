@@ -1,36 +1,36 @@
 package com.example.shiina.cap.phone.shell
 
 /**
- * 任务结束时 Mika 屏上的 App 怎么办(外壳一侧的规则,不碰系统接口,单元测试直接测)。
+ * What happens to apps on Shiina's display when a task ends (shell-side rules, no system APIs touched, unit-tested directly).
  *
- * 默认留下:挪到主屏、排在最后面,用户在最近任务里看得到它停在 Mika 做完的那一页,下次 Mika 打开它也接着这一页。
- * 此刻正在出声(播放音视频)的默认关掉,免得任务结束、静音还原时突然响起来。模型按用户的话标过的([keep] / [close])
- * 优先于默认。Mika 自己的页面、不是普通 App 页面的(桌面、最近任务一类)一律随屏关掉。
+ * By default an app stays: it moves to the main screen at the back, visible in recents on the page Shiina finished on, and the next time Shiina opens it, it resumes there.
+ * One currently audible (playing audio or video) closes by default, so it cannot suddenly sound when the task ends and muting is restored. Marks the model made from the user's words ([keep] / [close])
+ * outrank the default. Shiina's own pages and non-app pages (launcher, recents, and the like) always close with the display.
  */
 object AppsAfterTask {
-    /** 一个任务的去留为什么这样定;[wire] 写进结果和运行记录。 */
+    /** Why a task stays or closes; [wire] goes into the result and the run record. */
     enum class Why(val wire: String) {
-        /** 模型标过。 */
+        /** Marked by the model. */
         Marked("marked"),
-        /** 此刻正在出声。 */
+        /** Audible right now. */
         Playing("playing"),
-        /** 读不到在不在出声,而它正被 Mika 静着:还原静音时可能突然响,按出声算。 */
+        /** Audibility unreadable, but Shiina is muting it: restoring unmute might suddenly make it sound, so count it as audible. */
         PlaybackUnknown("playback_unknown"),
-        /** 默认:留下。 */
+        /** Default: keep. */
         Default("default"),
-        /** Mika 自己的页面。 */
-        Own("mika"),
-        /** 不是普通 App 的页面。 */
+        /** One of Shiina's own pages. */
+        Own("shiina"),
+        /** Not a normal app page. */
         NotApp("not_app"),
-        /** 这台系统挪不了任务,照旧随屏关掉。 */
+        /** This system cannot move tasks, so close with the display as before. */
         MoveUnsupported("move_not_supported"),
-        /** 挪到主屏后等到超时还看得见:不能留在用户眼前,挪回 Mika 的屏随屏关掉。 */
+        /** Still visible after moving to the main screen and waiting out the timeout: it must not stay in front of the user, so move it back to Shiina's display and close it with that display. */
         StillInFront("still_in_front"),
     }
 
     /**
-     * 屏上的一个任务:[keys] 是它的页面所属的包换成的键(见 [keyOf]),[playing] 读不到时为 null,
-     * [muted] 是它此刻正被 Mika 静着(收尾时会还原)。
+     * A task on a display: [keys] is the key derived from its top activity's package (see [keyOf]); [playing] is null when unreadable,
+     * [muted] says Shiina is currently muting it (restored at teardown).
      */
     data class Task(val id: Int, val keys: List<String>, val standard: Boolean, val own: Boolean, val playing: Boolean?, val muted: Boolean = false)
 
@@ -38,11 +38,11 @@ object AppsAfterTask {
         val key: String get() = task.keys.firstOrNull().orEmpty()
     }
 
-    /** 键:本来那份(Mika 所在的用户)就是包名,另一份是 包名@用户,和静音记录同一种写法([AppAudioKey])。 */
+    /** Key: the primary user (Shiina's user) is just the package name; another user is package@user, the same spelling as mute records ([AppAudioKey]). */
     fun keyOf(packageName: String, userId: Int, myUser: Int): String =
         AppAudioKey.of(packageName, userId.takeIf { it != myUser && it >= 0 })
 
-    /** 模型标的键换成同一种写法:写成 Mika 所在用户的另一份等于本来那份;不合格式的丢掉。 */
+    /** Convert a model-marked key to the same spelling: another user of Shiina's user equals the primary one; malformed keys are dropped. */
     fun normalize(keys: Array<String>?, myUser: Int): Set<String> = keys.orEmpty().mapNotNull { k ->
         AppAudioKey.parse(k)?.let { (pkg, user) -> AppAudioKey.of(pkg, user?.takeIf { it != myUser }) }
     }.toSet()
@@ -54,21 +54,21 @@ object AppsAfterTask {
             t.keys.any { it in close } -> Fate(t, false, Why.Marked)
             t.keys.any { it in keep } -> Fate(t, true, Why.Marked)
             t.playing == true -> Fate(t, false, Why.Playing)
-            // 读不到在不在出声:没被静着的留下(它要出声早就有声了,收尾不改变什么);静着的按出声算,免得还原时突然响
+            // Audibility unreadable: an unmuted one stays (if it were sounding it would already sound, and teardown changes nothing); a muted one counts as audible so unmuting cannot make it suddenly sound
             t.playing == null && t.muted -> Fate(t, false, Why.PlaybackUnknown)
             else -> Fate(t, true, Why.Default)
         }
     }
 
     /**
-     * 挪过去之后再看一眼:没标过 keep、这会儿开始出声的,改成关掉(静音一还原就会响)。标过 keep 的照留。
+     * Look again after moving: one not marked keep that has started sounding now closes instead (unmuting would make it sound). Marks of keep stay.
      */
     fun recheck(fate: Fate, playingNow: Boolean?): Fate =
         if (fate.keep && fate.why != Why.Marked && playingNow == true) fate.copy(keep = false, why = Why.Playing) else fate
 
     /**
-     * `dumpsys audio` 里正在播放的那些 uid:每个播放器一行 `AudioPlaybackConfiguration piid:.. u/pid:<uid>/<pid> state:started ..`。
-     * 认不出是音频服务的输出(没有播放记录那一段)时为 null,调用方按「读不到」处理。
+     * Uids currently playing in `dumpsys audio`: one line per player, `AudioPlaybackConfiguration piid:.. u/pid:<uid>/<pid> state:started ..`.
+     * Null when the output is not recognizable as the audio service's (no playback section); the caller treats it as unreadable.
      */
     fun playingUids(dumpsys: String): Set<Int>? {
         if (!dumpsys.contains(PLAYBACK_SECTION)) return null
@@ -80,12 +80,12 @@ object AppsAfterTask {
             .toSet()
     }
 
-    /** 结果里关掉的那一项:键:原因。 */
+    /** One closed entry in the result: key: reason. */
     fun closedEntry(f: Fate): String = "${f.key}:${f.why.wire}"
 
     /**
-     * 诊断信息里的一行:只数个数,不列包名(诊断信息不写装了什么、开过什么)。
-     * 如「kept 1, closed 1 (playing 1)」「closed 2 (move not supported)」「none」。
+     * One line of diagnostics: counts only, no package names (diagnostics never say what is installed or was opened).
+     * Such as 'kept 1, closed 1 (playing 1)', 'closed 2 (move not supported)', 'none'.
      */
     fun diagnosticsLine(kept: Int, closed: List<String>, note: String?): String {
         if (kept == 0 && closed.isEmpty()) return note?.let { "none ($it)" } ?: "none"
@@ -98,19 +98,19 @@ object AppsAfterTask {
         return parts.joinToString(", ") + (note?.let { "; $it" } ?: "")
     }
 
-    // finishDisplay 的 Bundle
+    // Bundle for finishDisplay
     const val KEY_KEPT = "kept"
     const val KEY_CLOSED = "closed"
     const val KEY_NOTE = "note"
 
-    /** 挪不了时写进 note 的话。 */
+    /** What goes into the note when a task cannot be moved. */
     const val NOTE_MOVE_UNSUPPORTED = "move not supported"
     const val NOTE_PLAYBACK_UNKNOWN = "playback unknown"
-    /** 有任务挪过去以后一直看得见,没留下。 */
+    /** A task stayed visible after being moved, so it was not kept. */
     const val NOTE_STILL_IN_FRONT = "still visible on main, closed"
-    /** 前面带个数:挪过去了却没能取消隐藏,最近任务里看不见,下次打开同一份时挪回来补上。 */
+    /** Prefixed with a count: moved over but the hidden state could not be cleared, so it is invisible in recents; next time the same user copy opens, move it back and make up for it. */
     const val NOTE_LEFT_HIDDEN = "left hidden on main"
-    /** 读不了主屏的任务列表,没核对上留下的是不是已退到后面。 */
+    /** The main screen's task list could not be read, so kept tasks could not be verified as pushed to the back. */
     const val NOTE_SETTLE_UNKNOWN = "behind check unavailable"
 
     // AudioPlaybackConfiguration.PLAYER_STATE_STARTED
@@ -120,12 +120,12 @@ object AppsAfterTask {
 }
 
 /**
- * 任务结束时留在主屏后面的一个任务([ShellService.kept]):键和留下时刻([android.os.SystemClock.elapsedRealtime])。
+ * A task left at the back of the main screen when a task ends ([ShellService.kept]): its key and the moment it was kept ([android.os.SystemClock.elapsedRealtime]).
  */
 internal data class KeptTask(val key: String, val keptAt: Long) {
     /**
-     * 留下之后用户自己把它拉到过前台(系统记的最后活跃时刻 [lastActiveTime] 晚于留下时刻)就是用户的了:
-     * Mika 再开这个 App 不挪它、重开不关它。读不到最后活跃时刻(null)照旧算 Mika 留下的。
+     * If the user afterwards brought it to the foreground themselves (the system's last-active time [lastActiveTime] is later than when it was kept), it belongs to the user:
+     * Shiina opening this app again does not move it, and reopening does not close it. An unreadable last-active time (null) still counts as kept by Shiina.
      */
     fun userTookOver(lastActiveTime: Long?): Boolean = lastActiveTime != null && lastActiveTime > keptAt
 }

@@ -40,7 +40,7 @@ data class ChannelConnection(
 
 /**
  * The channels Shiina can bind, from the channel list this repo already plans for
- * (`docs/mika-parity-todo.md`, P195–P198: Telegram, Discord, Slack, WeChat). None of
+ * (`docs/shiina-parity-todo.md`, P195–P198: Telegram, Discord, Slack, WeChat). None of
  * them is implemented in this build, so every channel's default state is disconnected.
  */
 val SHIINA_CHANNELS: List<ChannelConnection> = listOf(

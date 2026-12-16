@@ -23,17 +23,17 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * 不开浏览器把一页取成文字(见 [WebFetch]);长页分段,用 offset 接着读。
- * 取不到正文时明确让模型改用内置浏览器读这一页,不自己去开。
+ * Fetch a page as text without opening the browser (see [WebFetch]); long pages are chunked, continue with offset.
+ * When the body cannot be fetched, explicitly tell the model to use the built-in browser for this page instead of opening one itself.
  */
 internal object WebFetchTool : AgentTool {
-    /** 一次最多带这么多正文字符:不把整页不可信内容一次送进模型上下文。 */
+    /** Maximum body characters returned at once: do not send a whole page of untrusted content into the model context at once. */
     const val MAX_CHARS = 30_000
     private const val DEFAULT_CHARS = 12_000
     private const val MAX_LINKS = 30
 
     override val verb = Verb.WebFetch
-    override val label = "读网页"
+    override val label = "Read web page"
     override val risk = Risk.Read
     override val offScreen = true
     override val concurrency = Concurrency.ParallelSafe

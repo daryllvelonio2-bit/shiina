@@ -6,27 +6,27 @@ data class Capabilities(
     val contextTokens: Int,
     val reasoning: Boolean,
     /**
-     * 看图定位(在截图上框出元素)的准度已经过验证。没验证的模型框出来的点,find_visually 要另有佐证才交出去。
+     * Accuracy at locating by sight (boxing an element on a screenshot) is verified. For unverified models, a point from find_visually is only handed over when corroborated another way.
      */
     val groundingVerified: Boolean = false,
-    /** 服务端怎样复用相同的提示词开头(省钱、提速);由适配器按它决定请求里带不带缓存标记。 */
+    /** How the server reuses an identical prompt prefix (saving money and time); the adapter decides from it whether to mark caching in the request. */
     val promptCaching: PromptCaching = PromptCaching.Implicit,
-    /** 服务商明确公布的一次请求图片上限;未知时不猜。 */
+    /** The provider's stated per-request image limit; never guessed when unknown. */
     val maxImages: Int = Int.MAX_VALUE,
-    /** 可选的本地压缩触发点，按整份请求的 token 数计。 */
+    /** Optional local compaction trigger, counted in tokens over the whole request. */
     val compactionTriggerTokens: Int? = null,
-    /** 按往返轮数触发压缩:活着的工具往返超过 keepRecent + 这个值就折(null=不按轮数,只按大小)。 */
+    /** Compaction trigger by round trips: fold when live tool round trips exceed keepRecent + this value (null = not by rounds, by size only). */
     val compactionEveryRounds: Int? = null,
     /**
-     * 这个模型一次回复最多多少 token(内置模型资料的 `limit.output`,见 [ModelFacts]);null 是不知道。
-     * 适配器和上下文预留都经 [OutputLimit] 取用,不直接读它。
+     * The most tokens this model can reply with at once (the built-in model facts' `limit.output`, see [ModelFacts]); null means unknown.
+     * Adapters and the context reservation both go through [OutputLimit] and never read it directly.
      */
     val maxOutputTokens: Int? = null,
 )
 
 /**
- * [Implicit]:服务端自动按相同开头复用,请求里不用标。[Explicit]:要在消息上标出缓存到哪里(cache_control),
- * 不标就不复用。[None]:不复用。
+ * [Implicit]: the server automatically reuses an identical prefix; nothing is marked in the request. [Explicit]: messages must mark how far to cache (cache_control),
+ * and nothing is reused when unmarked. [None]: never reused.
  */
 enum class PromptCaching(val wire: String) {
     Implicit("implicit"), Explicit("explicit"), None("none");

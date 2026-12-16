@@ -4,38 +4,38 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * 导入的技能从哪儿来(存在 meta.json 的 `origin` 里):来源地址、分支或标签、commit、技能在来源里的路径、
- * 导入时的整棵目录指纹([SkillTree.hash])、许可、导入时做过的修正。以后查上游更新、在界面上写明来源都靠它。
+ * Where an imported skill came from (stored in meta.json's `origin`): the source address, branch or tag, commit, the skill's path in the source,
+ * the whole-tree fingerprint at import time ([SkillTree.hash]), licence, and fixes made at import. Later upstream-update checks and showing provenance in the UI rely on it.
  */
 @Serializable
 data class SkillOrigin(
-    /** [KIND_GITHUB]、[KIND_URL]、[KIND_FILE]、[KIND_FOLDER]、[KIND_PASTE]、[KIND_SHARE]、[KIND_MARKET]、[KIND_CHAT]。 */
+    /** [KIND_GITHUB], [KIND_URL], [KIND_FILE], [KIND_FOLDER], [KIND_PASTE], [KIND_SHARE], [KIND_MARKET], [KIND_CHAT]. */
     val kind: String,
-    /** 来源地址:GitHub 仓库地址、下载链接、文件名。 */
+    /** Source address: GitHub repository address, download link, file name. */
     val url: String? = null,
     val ref: String? = null,
     val commit: String? = null,
-    /** 技能目录在来源里的路径(根目录为空)。 */
+    /** The skill directory's path in the source (empty for the root). */
     val path: String? = null,
     val importedAt: Long = 0,
     val treeHash: String? = null,
     val license: String? = null,
-    /** 导入时做过的修正([SkillDiscovery] 的修正码)。 */
+    /** Fixes made at import time ([SkillDiscovery] fix codes). */
     val adapters: List<String> = emptyList(),
-    /** [FORMAT_STANDARD]:别家的标准技能,原样保存、读取时加附注;[FORMAT_MIKA]:本来就是 Mika 的格式。 */
+    /** [FORMAT_STANDARD]: another family's standard skill, stored as-is with a note added at read time; [FORMAT_SHIINA]: already in Shiina format. */
     val format: String = FORMAT_STANDARD,
-    /** 导入后用户在本机改过。 */
+    /** Edited locally by the user after import. */
     val edited: Boolean = false,
-    /** 来源里另写的显示名(Codex `agents/openai.yaml` 的 interface.display_name)。 */
+    /** A display name written elsewhere in the source (Codex `agents/openai.yaml` interface.display_name). */
     val display: String? = null,
-    /** 原文标了只能手动调用(Claude `disable-model-invocation`、Codex `allow_implicit_invocation: false`):不进开局索引。 */
+    /** The original marks it manual-only (Claude `disable-model-invocation`, Codex `allow_implicit_invocation: false`): kept out of the opening index. */
     val manualOnly: Boolean = false,
-    /** 声明要用的 MCP 服务器。 */
+    /** The MCP servers it declares it needs. */
     val mcp: List<String> = emptyList(),
 ) {
     val standard: Boolean get() = format == FORMAT_STANDARD
 
-    /** 给人看的一行来源,如 `github.com/anthropics/skills · skills/pdf`。 */
+    /** One human-readable provenance line, e.g. `github.com/anthropics/skills - skills/pdf`. */
     fun label(): String {
         val where = url?.removePrefix("https://")?.removePrefix("http://")?.removeSuffix(".git")?.trimEnd('/') ?: kind
         return listOfNotNull(where, path?.takeIf { it.isNotEmpty() }).joinToString(" · ")
@@ -53,7 +53,7 @@ data class SkillOrigin(
         const val KIND_MARKET = "market"
         const val KIND_CHAT = "chat"
         const val FORMAT_STANDARD = "standard"
-        const val FORMAT_MIKA = "mika"
+        const val FORMAT_SHIINA = "shiina"
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 
         fun decode(text: String): SkillOrigin? = runCatching { json.decodeFromString(serializer(), text) }.getOrNull()

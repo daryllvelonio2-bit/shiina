@@ -64,11 +64,9 @@ class PhoneSetupCopyTest {
     }
 
     @Test
-    fun connectPortAcceptsPastedIpPortAndFullWidthDigits() {
+    fun connectPortAcceptsPastedIpPort() {
         assertEquals(41235, ConnectPortInput.parse("192.168.1.5:41235"))
-        assertEquals(41235, ConnectPortInput.parse("192.168.1.5：41235"))
         assertEquals(41235, ConnectPortInput.parse(" 41235 "))
-        assertEquals(41235, ConnectPortInput.parse("４１２３５"))
         assertEquals(null, ConnectPortInput.parse(""))
         assertEquals(null, ConnectPortInput.parse("99999"))
         assertEquals(null, ConnectPortInput.parse("abc"))

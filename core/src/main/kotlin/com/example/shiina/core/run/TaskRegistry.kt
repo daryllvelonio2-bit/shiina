@@ -4,50 +4,50 @@ import com.example.shiina.core.screen.uistate.AppWait
 
 sealed interface StartResult<out R> {
     data class Started<R>(val run: R) : StartResult<R>
-    /** 超出任务总数上限,排在队里第 [position] 个。 */
+    /** Beyond the total task cap, queued at position [position] in line. */
     data class Queued<R>(val run: R, val position: Int) : StartResult<R>
-    /** 已登记过的渠道消息不再次执行,包括进程重启后服务端重投的消息。 */
+    /** An already-registered channel message is never executed again, including server redeliveries after a process restart. */
     data object DuplicateChannelMessage : StartResult<Nothing>
-    /** 这个排队项已经登记过运行;无论运行后来是中断、取消还是结束,都不能再次执行。 */
+    /** This queued item has already had a run registered; whatever later happens to that run (interrupted, cancelled, ended), it must never execute again. */
     data object DuplicateFollowUp : StartResult<Nothing>
-    /** 这个对话已经有任务(在跑或在排队):不收,由对话自己的持久队列排队。 */
+    /** This conversation already has a task (running or queued): not accepted; the conversation's own persistent queue queues it instead. */
     data object AlreadyRunningInConversation : StartResult<Nothing>
 }
 
 /**
- * 按对话索引的运行中任务、任务总数上限、手机座位([seats])与跨任务的 App 争用([resources])。
- * [limit] 只是总数上限(宽的常量,见 [TaskCapacity]);同时操作手机的任务数由座位限制,聊天不受它影响。
- * [create] 在登记时建任务对象;R 在产品里是宿主的任务类型(本文件不认识它),测试里换成普通对象。
+ * Running tasks indexed by conversation, the total task cap, phone seats ([seats]) and cross-task app contention ([resources]).
+ * [limit] [limit] is only the total cap (a wide constant, see [TaskCapacity]); how many tasks operate the phone at once is limited by seats, and chat is unaffected by it.
+ * [create] [create] builds the task object at registration time; R in the product is the host's task type (this file does not know it), replaced by a plain object in tests.
  *
- * 这是 Mika app 层 TaskCenter 的纯核心版:泛型 + lambda 注入,全部状态在内存与 [store]/[followUps] 里,
- * 没有 Android 类型。宿主的前台服务(TaskService)仍在 app 层,P24。默认参数顺序与 Mika 一致。
+ * This is the pure-core version of the app layer's TaskCenter: generics + lambda injection, all state in memory and in [store]/[followUps],
+ * with no Android types. The host's foreground service (TaskService) stays in the app layer, P24. Default parameter order matches Shiina's.
  */
 class TaskCenter<R : Any>(
     private val limit: () -> ParallelLimit,
     private val conversationOf: (R) -> String,
-    /** 任务的唯一编号(通知按钮带着它);同一对话前后两个任务的编号不同。 */
+    /** The task's unique id (notification buttons carry it); two consecutive tasks in one conversation have different ids. */
     private val keyOf: (R) -> String,
     val store: RunStore = MemoryRunStore(),
     val resources: ResourceScheduler = ResourceScheduler(),
-    /** 同对话下一件任务的持久队列;测试里换成内存实现。 */
+    /** Persistent queue for the next task in the same conversation; tests swap in an in-memory implementation. */
     val followUps: FollowUpQueue = FollowUpQueue(),
-    /** 同工作区串行化使用的键;默认按对话各自隔离,传入工作区解析器后同项目对话会排队串行。 */
+    /** Serialization key per workspace; isolated per conversation by default, and conversations of the same project queue serially when a workspace resolver is passed. */
     private val workspaceOf: (R) -> String = conversationOf,
     private val resolveWorkspace: (String) -> String = { it },
-    /** 手机座位数,每次现读;在 [PhoneSeats] 的锁里调用,必须便宜、不拿别的锁。 */
+    /** Phone seat count, read fresh each time; called under [PhoneSeats]' lock, so it must be cheap and take no other lock. */
     seatCount: () -> Int = { 1 },
     private val create: (conversationId: String, goal: String) -> R,
 ) {
     private val running = mutableListOf<R>()
     private val queued = mutableListOf<R>()
-    /** 同时操作手机的名额,按任务编号([keyOf])占;任务收尾时在 [onEnded] 里放掉。 */
+    /** Slots for operating the phone at the same time, taken by task id ([keyOf]); released in [onEnded] when a task finishes. */
     val seats = PhoneSeats(seatCount)
-    /** 迁移中的调用方继续从这里拿资源,实际所有权归 [resources]。 */
+    /** Migrating callers keep taking resources from here; actual ownership belongs to [resources]. */
     val clipLock get() = resources.clipboard
 
     /**
-     * [epoch] 是创建/入队这一刻对话的持久代次(由调用方从宿主的对话存储取),随运行账本一起存下;
-     * 对话随后被删时它的代次加一,这次运行的收尾写回就成了过期的,不会再写回来。
+     * [epoch] [epoch] is the conversation's persistent generation (taken by the caller from host conversation storage) at creation/enqueue time, stored with the run ledger;
+     * when the conversation is later deleted its generation bumps, and this run's finish write-back becomes expired and does not write it back.
      */
     @Synchronized
     fun tryStart(conversationId: String, goal: String, queueInConversation: Boolean = false,
@@ -67,7 +67,7 @@ class TaskCenter<R : Any>(
         val workspace = resolveWorkspace(conversationId)
         val sameConversation = byConversation(conversationId) != null
         if (sameConversation && !queueInConversation) {
-            // 点发送和任务收尾撞在一起:在同一个锁里放回队列,调用方据此知道下一件还排着
+            // Send tap and task finish collided: put it back in the queue under the same lock, so the caller knows the next item is still queued
             followUp?.let { followUps.add(it) }
             return StartResult.AlreadyRunningInConversation
         }
@@ -81,7 +81,7 @@ class TaskCenter<R : Any>(
             running += run
             StartResult.Started(run)
         } else {
-            // 容量队列也保留持久排队项,真正 markRunning 时才移除;进程死亡不会留下无法恢复的空档。
+            // The capacity queue also keeps the persistent queued item, removed only when truly markRunning; process death leaves no unrecoverable gap.
             store.save(record.copy(phase = RunPhase.Queued))
             queued += run
             StartResult.Queued(run, queued.size)
@@ -96,8 +96,8 @@ class TaskCenter<R : Any>(
     @Synchronized fun byKey(key: String): R? = runs().firstOrNull { keyOf(it) == key }
 
     /**
-     * 占着或等着手机座位的任务(不含 [ignore]);只聊天、没碰手机的不算。
-     * 锁序是 TaskCenter → [PhoneSeats],座位那边不回调这里。
+     * Tasks holding or waiting for a phone seat (excluding [ignore]); ones that only chat and never touched the phone do not count.
+     * Lock order is TaskCenter -> [PhoneSeats]; the seat side never calls back here.
      */
     @Synchronized fun phoneUsers(ignore: R? = null): List<R> {
         val keys = seats.holders().toSet() + seats.waiting()
@@ -105,28 +105,28 @@ class TaskCenter<R : Any>(
     }
 
     /**
-     * 任务 [owner] 要在自己的屏上开 [pkg]:没人占、自己占着、或占着的任务已经不在用它([stillUsed] 为假,
-     * 比如 App 自己关掉了)时占下并返回 true;否则另一个任务正在用,返回 false。查与占在同一把锁里,两个任务同时开同一个 App 只有一个能成。
+     * Task [owner] wants to open [pkg] on its own screen: take it and return true when nobody holds it, it holds it itself, or the holding task no longer uses it ([stillUsed] false,
+     * e.g. the app closed itself); otherwise another task is using it and returns false. Check and take share one lock, so of two tasks opening the same app at once only one succeeds.
      */
     @Synchronized
     fun reserve(pkg: String, owner: String, stillUsed: () -> Boolean): Boolean =
         resources.reserveApp(pkg, owner, { byKey(it) != null }, stillUsed)
 
-    /** 任务 [owner] 此刻能不能占 [pkg](只查不占,规则同 [reserve])。 */
+    /** Whether task [owner] can now take [pkg] (check only, same rules as [reserve]). */
     @Synchronized
     fun appFree(pkg: String, owner: String, stillUsed: () -> Boolean): Boolean =
         resources.appFree(pkg, owner, { byKey(it) != null }, stillUsed)
 
     /**
-     * 任务 [owner] 等别的任务放开 [pkg],最多 [timeoutMs](见 [ResourceScheduler.awaitApp]:互相等的不等)。
-     * 挂起着等,不拿这里的锁;在不在跑按开始等那一刻的任务名单认。
+     * Task [owner] waits for another task to release [pkg], at most [timeoutMs] (see [ResourceScheduler.awaitApp]: mutually waiting tasks do not wait).
+     * Suspends waiting without holding this lock; whether it is still running is judged by the task list at the moment waiting began.
      */
     suspend fun awaitApp(pkg: String, owner: String, timeoutMs: Long, free: suspend () -> Boolean): AppWait {
         val active = synchronized(this) { runs().map(keyOf).toSet() }
         return resources.awaitApp(pkg, owner, timeoutMs, { it in active }, free)
     }
 
-    /** 还在排队就移出队伍并返回 true(调用方记为已取消);已经开跑返回 false,由任务自己取消。 */
+    /** Still queued: leave the queue and return true (the caller records it as cancelled); already running returns false, and the task cancels itself. */
     @Synchronized
     fun cancelIfQueued(run: R): Boolean {
         if (queued.none { it === run }) return false
@@ -136,7 +136,7 @@ class TaskCenter<R : Any>(
         return queued.removeAll { it === run }
     }
 
-    /** 任务结束(或排队时被取消);返回因此从队里放出来、该开始跑的任务。 */
+    /** Task ended (or cancelled while queued); returns the tasks released from the queue by this and due to start. */
     @Synchronized
     fun onEnded(run: R): List<R> {
         if (queued.removeAll { it === run }) return emptyList()
@@ -165,11 +165,11 @@ class TaskCenter<R : Any>(
     @Synchronized fun markRunning(run: R) {
         val record = store.get(RunId(keyOf(run)))
         record?.let { store.save(it.copy(phase = RunPhase.Running, roundInProgress = true)) }
-        // 到这一步才结束排队项的持久生命周期;此前崩溃由运行账本去重并报告中断。
+        // Only at this step does the queued item's persistent lifecycle end; a crash before this is deduped and reported interrupted by the run ledger.
         record?.followUpId?.let(followUps::remove)
     }
 
-    /** 详细记录已经开出:账本只存它的编号,进程重启后可以读取事件生成交代。 */
+    /** The detailed record is already opened: the ledger stores only its id, readable after a process restart to generate the account from events. */
     @Synchronized fun markRecord(run: R, recordId: String) {
         store.get(RunId(keyOf(run)))?.let { store.save(it.copy(recordId = recordId)) }
     }
@@ -184,17 +184,17 @@ class TaskCenter<R : Any>(
     }
 
     /**
-     * 收尾边界收到、已经不能注入原 Run 的用户原话:这个对话此刻没有任务就返回 true(调用方尝试开始);
-     * 还有就先写持久队列,写成功返回 false,写失败也返回 true 让调用方走带并发保护的持久化重试。
-     * 查与留在同一把锁里,和 [onEnded] 不会错开。
+     * User words received at the finish boundary that can no longer be injected into the original Run: with no task in this conversation now, return true (the caller tries to start);
+     * with one, write the persistent queue first - on success return false, on write failure also return true so the caller takes the concurrency-protected persistence-retry path.
+     * Check and stay share one lock and cannot interleave with [onEnded].
      */
     @Synchronized fun deferOrStart(threadId: String, text: String, id: String, source: QueuedSource = QueuedSource.Fallback): Boolean {
         if (byConversation(threadId) == null) return true
-        // 写失败也交给 startFollowUp 再试一次;tryStart 会在同一把锁里阻止并发,绝不把未落盘项报告成已排队。
+        // On write failure, also hand to startFollowUp to retry; tryStart blocks concurrency under the same lock and never reports an unpersisted item as queued.
         return !followUps.add(QueuedFollowUp(id, threadId, text, System.currentTimeMillis(), source))
     }
 
-    /** 开始之前先确认排队项已持久化;已经在账本里的 claimed 项不需要重写。 */
+    /** Before starting, confirm the queued item is persisted; an already-in-ledger claimed item need not be rewritten. */
     @Synchronized fun persistFollowUp(item: QueuedFollowUp): Boolean {
         if (store.all().any { it.followUpId == item.id }) {
             followUps.remove(item.id)
@@ -203,7 +203,7 @@ class TaskCenter<R : Any>(
         return followUps.containsId(item.id) || followUps.add(item)
     }
 
-    /** 这个对话的下一件;只取一件,所在对话没有任务时才取。 */
+    /** This conversation's next item; takes only one, and only when its conversation has no task. */
     @Synchronized fun takeReady(conversationId: String? = null): List<QueuedFollowUp> {
         val started = store.all().mapNotNull { it.followUpId }.toSet()
         started.forEach(followUps::remove)
@@ -213,5 +213,5 @@ class TaskCenter<R : Any>(
     @Synchronized fun cancelFollowUp(id: String): Boolean = followUps.cancel(id) != null
 }
 
-/** 迁移期旧名称,现有调用方和测试仍可逐步转到 TaskCenter。 */
+/** Legacy name from the migration period; existing callers and tests may still gradually move to TaskCenter. */
 typealias TaskRegistry<R> = TaskCenter<R>

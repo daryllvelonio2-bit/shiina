@@ -23,11 +23,11 @@ import kotlinx.coroutines.selects.select
 import com.example.shiina.core.agent.AgentLoop.Companion.VERIFYING_NOTE
 import com.example.shiina.core.agent.AgentLoop.Companion.UNCONFIRMED_NOTE
 
-// Agent 循环:结束、中断、改道与收尾轮
+// Agent loop: finishing, interruption, steering, and the closing turn
 /**
- * 不带调用的回复已经记进历史、也显示出来了,这时有插话:接上插话接着做(返回 true)。
- * 屏幕上那段回复要留着:下一步一开始界面上的实时文字就清掉了,所以发 `reply_finished_before_steer` 把它挂到插话上方。
- * 没有插话返回 false,什么也不动。
+ * A reply without calls is already in history and shown, and now a steer arrives: continue with the steer (return true).
+ * Keep that reply on screen: the live text on the UI is cleared at the next step, so emit `reply_finished_before_steer` to hang it above the steer.
+ * No steer: return false and change nothing.
  */
 internal suspend fun AgentLoop.keepFinished(history: MutableList<Message>, inbox: RunInbox?): Boolean {
     val steers = inbox?.takeSteers().orEmpty()
@@ -35,13 +35,13 @@ internal suspend fun AgentLoop.keepFinished(history: MutableList<Message>, inbox
     val current = _state.value as? TaskState.Running
     val shown = current?.preview?.trim()
     if (current?.preview != null) _state.value = current.copy(preview = null)
-    // 不截短:这是一段完整的回答,界面要和没插话时一样显示全文(长度本来就受模型输出上限约束)
+    // Do not truncate: this is a complete answer, and the UI must show it in full just as without a steer (its length is already bounded by the model output limit)
     if (!shown.isNullOrEmpty()) emit(RunEvent.State(now(), "reply_finished_before_steer", Redactor.text(shown)))
     appendSteers(history, steers)
     return true
 }
 
-/** 插话只取消正在等待的模型请求(本步不写进历史,下一步带着插话重问);工具调用进入执行入口后由它自己做完。 */
+/** A steer only cancels the model request currently being waited on (this step is not written to history; the next step re-asks with the steer); once a tool call enters the execution entry it finishes by itself. */
 internal suspend fun AgentLoop.routedOrRedirect(
     inbox: RunInbox?, history: List<Message>, specs: List<ToolSpec>, track: StepTrack, step: Int, restarted: (Long) -> Unit,
     onText: ((String) -> Unit)?,
@@ -60,9 +60,9 @@ internal suspend fun AgentLoop.routedOrRedirect(
 }
 
 /**
- * 插话撤掉了第 [step] 步的请求:用户已经看到的那段字(界面上的 preview)作为一条只有文字的回复记进历史,
- * 接着才是插话,模型下一次看到的和用户看到的一样。没看到字、或没有插话时什么也不记。
- * 思考内容和半截工具调用本来就不在 preview 里。界面上的那段字在这里清掉,改由 `reply_interrupted` 事件挂到插话上方。
+ * A steer withdrew step [step]'s request: the text the user already saw (the UI preview) is recorded in history as a text-only reply,
+ * followed by the steer, so what the model sees next matches what the user saw. Nothing is recorded when no text was seen or there is no steer.
+ * Thinking content and half tool calls were never in the preview. The on-screen text is cleared here and hung above the steer by the `reply_interrupted` event instead.
  */
 internal suspend fun AgentLoop.keepInterrupted(history: MutableList<Message>, inbox: RunInbox?, step: Int) {
     val steers = inbox?.takeSteers().orEmpty()
@@ -71,31 +71,31 @@ internal suspend fun AgentLoop.keepInterrupted(history: MutableList<Message>, in
     val partial = current?.takeIf { it.step == step }?.preview?.trim()
     if (current?.preview != null) _state.value = current.copy(preview = null)
     if (!partial.isNullOrEmpty() && steers.isNotEmpty()) {
-        history += Message(Role.Assistant, listOf(Part.Text(partial)), Author.Mika)
+        history += Message(Role.Assistant, listOf(Part.Text(partial)), Author.Shiina)
         emit(RunEvent.State(now(), "reply_interrupted", RunEvent.clip(Redactor.text(partial))))
     }
     appendSteers(history, steers)
 }
 
 /**
- * 用户同意了、还没用掉的那次操作,或回答了的追问([answered] 是那个问题,之后又做了别的就是 null):回答交出前还欠着的下文;
- * 都没有为 null。
+ * The operation the user agreed to but that is not yet used, or an answered follow-up ([answered] is that question, null if something else was done afterwards): follow-through still owed before delivering the answer;
+ * null when there is neither.
  */
 internal fun AgentLoop.owedFollowUp(answered: String?): String? {
     confirmations?.granted?.let { r ->
-        val what = listOfNotNull(r.action.name, r.target.takeIf(String::isNotBlank), r.content.takeIf(String::isNotBlank)?.let { "「$it」" }).joinToString(" ")
+        val what = listOfNotNull(r.action.name, r.target.takeIf(String::isNotBlank), r.content.takeIf(String::isNotBlank)?.let { "\"$it\"" }).joinToString(" ")
         return Feedback.format("followup_approved", "action" to what)
     }
     return answered?.let { Feedback.format("followup_answered", "prompt" to it.take(200)) }
 }
 
 /**
- * 第 [step] 步的回复没调工具,文字 [reply] 就是最终回答:按风险核对([AnswerReview]),来源由代码找。
- * 核对没对上:能退回([history] 不为 null,而且本任务还没退回过)就提醒模型一次、返回 null 接着做;
- * 否则照样交出,没对上的几处标成未确认。[facts] 是核对要看的任务情况(见 [ReviewFacts])。
+ * Step [step]'s reply called no tools, so its text [reply] is the final answer: review by risk ([AnswerReview]); code finds sources.
+ * Review failed: when it can be sent back ([history] non-null and this task has not sent one back yet), remind the model once and return null to continue;
+ * otherwise deliver anyway with the mismatched parts marked unconfirmed. [facts] is the task situation the review looks at (see [ReviewFacts]).
  */
 internal suspend fun AgentLoop.conclude(task: String, reply: String, step: Int, facts: ReviewFacts, history: MutableList<Message>?): TaskState? {
-    // 正文写在了上一次调用旁边、回答里只剩一句「如上」:接回来一起交出(见 [AnswerCarry])
+    // The body was written alongside the previous call and only "as above" remains in the answer: stitch it back and deliver together (see [AnswerCarry])
     val answer = AnswerCarry.merge(carriedBody, reply)
     if (!reviewFinalAnswer) {
         val sources = review.sourcesOnly(task, answer, media)
@@ -115,12 +115,12 @@ internal suspend fun AgentLoop.conclude(task: String, reply: String, step: Int, 
     if (missing.isNotEmpty()) emit(RunEvent.Unconfirmed(now(), step, missing.map(::detail)))
     if (r.sources.isNotEmpty()) emit(RunEvent.Sources(now(), r.sources))
     return if (missing.isEmpty()) TaskState.Succeeded(answer, r.verified, r.note, r.sources, reviewed = r.reviewed)
-    else TaskState.Succeeded(answer, verified = false, note = UNCONFIRMED_NOTE + missing.joinToString("、"), sources = r.sources, unconfirmed = missing)
+    else TaskState.Succeeded(answer, verified = false, note = UNCONFIRMED_NOTE + missing.joinToString(", "), sources = r.sources, unconfirmed = missing)
 }
 
 /**
- * 步数用完后最后给一轮,工具只剩 end_not_done:做完了就用文字回答(照样核对,但不再退回,没对上的标成未确认),
- * 做不成就如实说查过什么。这一轮什么也没给(或被截断)仍算步数用完。
+ * After steps run out, one final turn whose only tool is end_not_done: if done, answer in text (still reviewed, but no send-back; mismatches marked unconfirmed),
+ * if not done, honestly say what was checked. A turn that gives nothing (or is truncated) still counts as steps exhausted.
  */
 internal suspend fun AgentLoop.finalTurn(
     task: String, history: MutableList<Message>, specs: List<ToolSpec>, step: Int, labels: Map<String, String>, place: Place?, recorder: ActionRecorder,
@@ -139,8 +139,6 @@ internal suspend fun AgentLoop.finalTurn(
             throw e
         } catch (e: ModelError.TaskBudgetExceeded) {
             return StopRules.modelFailed(e)
-        } catch (e: ModelError.DailyBudgetExceeded) {
-            return StopRules.modelFailed(e)
         } catch (e: Exception) {
             return StopRules.closeoutFailed(closeout, maxSteps)
         }
@@ -149,7 +147,7 @@ internal suspend fun AgentLoop.finalTurn(
         parsed.stage?.let { stages?.reported(it) }
         acceptProgress(parsed)
         val text = parsed.text
-        history += Message(Role.Assistant, cleanReplyParts(reply.parts, text), Author.Mika)
+        history += Message(Role.Assistant, cleanReplyParts(reply.parts, text), Author.Shiina)
             .also { caller.noteReply(it, used, reply.usage) }
         val calls = ReplyCalls(reply.parts, ::acceptProgress)
         val call = calls.actions.firstOrNull { tools.verb(it.name) in TurnPolicy.FINAL_VERBS }
@@ -162,7 +160,7 @@ internal suspend fun AgentLoop.finalTurn(
             model = used.name, role = if (caller.recordRoles) caller.roleOf(used) else null,
             group = caller.groupOf(used), repliedAtMs = repliedAtMs,
         ))
-        // 收尾模型也可能正在生成时收到插话。最多重答两次，其余交给下一任务。
+        // The closing model may also receive a steer while generating. Re-answer at most twice; the rest goes to the next task.
         if (attempt < 2 && inbox?.hasSteers() == true) {
             if (!calls.isEmpty) history += calls.results()
             if (keepFinished(history, inbox)) return@repeat
@@ -176,7 +174,7 @@ internal suspend fun AgentLoop.finalTurn(
             return conclude(task, text, step, facts, history = null)!!
         }
         val started = now()
-        // 只剩放弃,不改变手机
+        // Only giving up remains; nothing on the phone changes
         val exec = tools.executeRead(call)
         recorder.result(step, call.name, tools.verb(call.name), exec.content, exec.record, null, null, now() - started, "model", call.id)
         return StopRules.afterFinalTurn(exec.outcome, maxSteps)

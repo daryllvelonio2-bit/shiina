@@ -1,149 +1,149 @@
 package com.example.shiina.core.proactive
 
 /**
- * 「从通知里归纳」的所有可调的数,集中在这里。都是暂定的:先上真机看攒出来的东西像不像样,再改。
+ * All tunable numbers for "learning from notifications", gathered here. All provisional: get them on a real device first to see whether what accumulates looks right, then adjust.
  */
 object LearnTuning {
-    // ---- 收集与发送 ----
-    /** 内存里最多留多少条事件(满了先丢已归纳过的最旧的)。 */
+    // ---- Collection and sending ----
+    /** At most this many events kept in memory (when full, drop the oldest already-digested ones first). */
     const val BUFFER_CAP = 200
-    /** 一批最多几条(只有一个 App,最旧的先发)。 */
+    /** At most this many items per batch (one app only, oldest sent first). */
     const val BATCH_MAX = 12
-    /** 一个 App 攒到这么多条没归纳的,就该发了。 */
+    /** When an app accumulates this many undigested items, it is due to send. */
     const val DUE_COUNT = 12
-    /** 或者它最旧的一条没归纳的已经过了这么久(只在有事发生时才看,不定时)。 */
+    /** Or when its oldest undigested item has been waiting this long (only checked when something happens, no timer). */
     const val DUE_AGE_MS = 30 * 60_000L
-    /** 一次请求最多等多久。 */
+    /** How long one request may wait at most. */
     const val TIMEOUT_MS = 30_000L
     /**
-     * 一批没归纳成之后,停多久再发下一批:按连续失败的次数逐级拉长,之后都是最后一级(和判定用同一组时长)。
-     * 不定时:到点后也要等下一件事发生才看。
+     * How long to pause after a batch fails to digest, before sending the next: lengthened step by step by consecutive failure count, then held at the last step (same durations as triage).
+     * No timer: after the pause expires it still waits for the next event before being checked.
      */
     val FAILURE_HOLD_MS: List<Long> = listOf(2 * 60_000L, 5 * 60_000L, 15 * 60_000L, 30 * 60_000L)
 
-    /** 连续第 [failures] 次(从 1 起)失败之后停多久。 */
+    /** How long to pause after the [failures]-th consecutive failure (counting from 1). */
     fun failureHoldMs(failures: Int): Long = FAILURE_HOLD_MS[(failures - 1).coerceIn(0, FAILURE_HOLD_MS.lastIndex)]
 
-    /** 发给模型的通知标题、正文各截到多长。 */
+    /** Notification titles and bodies sent to the model are each capped at these lengths. */
     const val TITLE_MAX = 120
     const val TEXT_MAX = 200
     /**
-     * 同一条通知(同一个键)同样的文字,安静了这么久再出现就算新的一次。聊天 App 每来一句会把同一条通知原样重发一遍,
-     * 那不算新的;但第二天又发来的同一句话(每天的问候、固定的服务提醒)是新的一次,话题和联系人要靠它攒「出现了几天」。
-     * 半天:比一条通知被反复重发的间隔长得多,又比「每天一次」短。归纳的缓冲从最近一次出现算起(一直被重发的不算);
-     * 通知原文从上一次记下算起(没有地方记「最近一次出现」)。
+     * The same text of the same notification (same key), quiet for this long before reappearing, counts as a new occurrence. Chat apps repost the same notification verbatim on every incoming message,
+     * which does not count as new; but the same sentence arriving again the next day (a daily greeting, a fixed service reminder) is a new occurrence, and topics and contacts accumulate "days appeared" from it.
+     * Half a day: far longer than the interval at which one notification is repeatedly reposted, yet shorter than "once a day". The digestion buffer counts from the most recent appearance (endlessly reposted ones do not count);
+     * raw notification text counts from the last time it was recorded (there is nowhere to record "most recent appearance").
      */
     const val REPEAT_WINDOW_MS = 12 * 3_600_000L
-    /** 一条通知的消息列表里,这回才见到的最多拿几条去归纳(新的优先)。 */
+    /** Of one notification's message list, at most this many newly-seen ones go to digestion (newest preferred). */
     const val NEW_LINES_MAX = 5
 
-    // ---- 回复校验 ----
-    /** 一次请求里给模型看的已有话题最多几个(按强度×留存从高到低)。 */
+    // ---- Reply validation ----
+    /** At most this many existing topics shown to the model in one request (by strength x retention, high to low). */
     const val EXISTING_MAX = 30
-    /** 一次回复最多认几条。 */
+    /** At most this many entries accepted from one reply. */
     const val SIGNALS_MAX = 8
-    /** 话题名最长多少(UTF-16 单位)。 */
+    /** Maximum topic-name length (UTF-16 units). */
     const val LABEL_MAX = 24
 
-    // ---- 话题池 ----
-    /** 每个 App 下最多记多少个不同的日子(只留最近的)。 */
+    // ---- Topic pool ----
+    /** At most this many distinct days recorded per app (newest kept). */
     const val DAYS_PER_APP = 60
-    /** 一个话题最多记几个 App 的证据(多了丢最久没出现的那个 App)。 */
+    /** At most this many apps' evidence per topic (beyond that, drop the app unseen longest). */
     const val APPS_PER_TOPIC = 20
-    /** 用户点开过一次,强度加多少。 */
+    /** How much strength one user opening adds. */
     const val OPENED_BONUS = 0.5
-    /** 用户划掉过一次,强度减多少(强度不低于 0)。 */
+    /** How much strength one user dismissal subtracts (strength never below 0). */
     const val DISMISSED_PENALTY = 0.25
-    /** 遗忘的时间尺度:S = 这么多天 × (1 + 强度);越常被印证的忘得越慢(艾宾浩斯 / MemoryBank 的想法)。 */
+    /** Forgetting timescale: S = this many days x (1 + strength); the more often corroborated, the slower the forgetting (the Ebbinghaus / MemoryBank idea). */
     const val STABILITY_DAYS = 7.0
-    /** 留存 exp(-Δt / S) 低于这个数的,下次整理时丢掉。 */
+    /** Retention exp(-dt / S) below this is dropped at the next maintenance. */
     const val FORGET_BELOW = 0.1
-    /** 话题池最多留多少个;多了先丢强度×留存最低的。 */
+    /** At most this many topics in the pool; beyond that drop lowest strength x retention first. */
     const val POOL_CAP = 300
-    /** 至少在几个不同的日子里出现过,才算「已确立」。 */
+    /** Appeared on at least this many distinct days to count as "established". */
     const val ESTABLISHED_DAYS = 2
 
-    // ---- 联系人与关系 ----
+    // ---- Contacts and relationships ----
     /**
-     * 联系人身份怎么算(见 [ContactIdentity]):只看会话名。真机上核实过,通知键不是一个会话一个——有的聊天 App 的通知 id
-     * 是顺着往上加的,同一个群隔一会儿就换一个键;带着键算的话,同一个群每换一次键就多出一个联系人,谁也攒不够天数。
+     * How contact identity is computed (see [ContactIdentity]): conversation name only. Verified on a real device: the notification key is not one-per-conversation -- some chat apps' notification ids
+     * increment upward, so the same group gets a new key after a while; computing with the key included would add a contact per key change for the same group, and none would ever accumulate enough days.
      */
     val CONTACT_ID = ContactIdStrategy.Title
-    /** 一次回复最多认几条联系人。 */
+    /** At most this many contacts accepted from one reply. */
     const val CONTACTS_MAX = 6
-    /** 显示名最长多少(UTF-16 单位)。 */
+    /** Maximum display-name length (UTF-16 units). */
     const val CONTACT_NAME_MAX = 40
-    /** 每个联系人最多记多少个不同的日子(只留最近的;每种类型、每种关系的票也各按天记,同样只留这么多)。 */
+    /** At most this many distinct days recorded per contact (newest kept; each type and relationship vote is likewise recorded per day and keeps only this many). */
     const val CONTACT_DAYS = 60
-    /** 每个联系人最多连着几个话题(多了丢最早连上的)。 */
+    /** At most this many topics linked per contact (beyond that, drop the earliest linked). */
     const val CONTACT_TOPICS = 12
-    /** 至少在几个不同的日子里出现过,才算「已确立」的联系人。 */
+    /** Appeared on at least this many distinct days to count as an "established" contact. */
     const val CONTACT_ESTABLISHED_DAYS = 3
-    /** 显示猜出的关系,至少要有几个不同的日子投过它。 */
+    /** To display a guessed relationship, it must have been voted on at least this many distinct days. */
     const val RELATION_MIN_DAYS = 2
-    /** 联系人最多留多少个;多了先丢强度×留存最低的(用户设过关系的不丢)。 */
+    /** At most this many contacts kept; beyond that drop lowest strength x retention first (user-set relationships are never dropped). */
     const val CONTACT_CAP = 300
-    /** 删掉后「不再记录」的话题名最多记多少个(多了丢最早的)。 */
+    /** At most this many topic names recorded after deletion as "never record again" (beyond that, drop the earliest). */
     const val TOPIC_BLOCKED_CAP = 500
-    /** 并掉的话题名最多记多少个(多了丢最早的;见 [TopicPool.merge])。 */
+    /** At most this many merged topic names recorded (beyond that, drop the earliest; see [TopicPool.merge]). */
     const val TOPIC_MERGED_CAP = 500
-    /** 「不再记录」的身份 id 最多记多少个(多了丢最早的)。 */
+    /** At most this many "never record again" identity ids recorded (beyond that, drop the earliest). */
     const val CONTACT_BLOCKED_CAP = 500
 
-    // ---- 当日消息归纳:第 1 级,分段归纳 ----
-    /** 一批最多几段通知原文(只有一个 App,最旧的先发)。比归纳话题的一批大:这里只要几句话。 */
+    // ---- Day-message digests: level 1, span digests ----
+    /** At most this many stretches of notification raw text per batch (one app only, oldest sent first). Larger than a topic-learning batch: only a few sentences are needed here. */
     const val NOTES_BATCH_MAX = 20
-    /** 一个 App 攒到这么多段没归纳过的,就该发了。 */
+    /** When an app accumulates this many undigested stretches, it is due to send. */
     const val NOTES_DUE_COUNT = 20
-    /** 或者它最旧的一段已经过了这么久(只在有事发生时才看,不定时)。 */
+    /** Or when its oldest stretch has been waiting this long (only checked when something happens, no timer). */
     const val NOTES_DUE_AGE_MS = 2 * 3_600_000L
-    /** 一次回复最多认几句。 */
+    /** At most this many sentences accepted from one reply. */
     const val NOTES_MAX = 10
-    /** 一句最长多少(UTF-16 单位)。真机上 120 太短:一个群里的讨论只剩「在聊某某」,要留得下谁说了什么、结论是什么。 */
+    /** Maximum sentence length (UTF-16 units). On a real device 120 was too short: a group discussion was left as merely "chatting about something", with who said what and what the conclusion was lost. */
     const val NOTE_MAX = 240
-    /** 分段归纳留多少天(周归纳做完之前要用)。 */
+    /** How many days span digests are kept (needed until weekly digests are made). */
     const val NOTES_KEEP_DAYS = 8L
 
-    // ---- 当日消息归纳:第 2 级,当日归纳 ----
-    /** 一次请求最多放多少句分段归纳(多了只放最新的这么多)。 */
+    // ---- Day-message digests: level 2, daily digests ----
+    /** At most this many span-digest sentences in one request (beyond that only the newest this many). */
     const val DAY_NOTES_MAX = 60
-    /** 当日归纳最多几句、每句最长多少。 */
+    /** At most this many sentences in a daily digest, each at most this long. */
     const val DAY_LINES_MAX = 15
     const val DAY_LINE_MAX = 300
     /**
-     * 一份归纳(当日、周、月)的一句概述最长多少:主要是中日韩文字的按 [BRIEF_MAX_CJK] 个字,别的文字一个词占好几个字母,
-     * 放宽到 [BRIEF_MAX]。超了就截。
+     * Maximum length of one copy's overview sentence (day, week, month): mainly CJK text at [BRIEF_MAX_CJK] characters; other scripts' words take several letters each,
+     * relaxed to [BRIEF_MAX]. Truncated when longer.
      */
     const val BRIEF_MAX_CJK = 50
     const val BRIEF_MAX = 120
-    /** 当日归纳留多少天(周、月归纳要用)。 */
+    /** How many days daily digests are kept (needed by week and month digests). */
     const val DAYS_KEEP = 35L
     /**
-     * 今天还没过完时,「到现在为止」的当日归纳什么时候自动做(用户不必去点):上一份之后新写下的句子至少
-     * [TODAY_AUTO_MIN_NOTES] 句,并且要么已经有 [TODAY_AUTO_READY_NOTES] 句、要么其中最早的一句等了
-     * [TODAY_AUTO_WAIT_MS];离上一份至少 [TODAY_AUTO_INTERVAL_MS](一天也就做三四次,不把预算花在反复重写上)。
-     * 和别的一样只在有事发生时看一眼,没有定时器。
+     * When today has not ended yet, when the "up to now" daily digest is made automatically (the user need not tap): sentences newly written since the previous copy at least
+     * [TODAY_AUTO_MIN_NOTES], and either already [TODAY_AUTO_READY_NOTES] of them, or the earliest of them has waited
+     * [TODAY_AUTO_WAIT_MS]; and at least [TODAY_AUTO_INTERVAL_MS] since the previous copy (three or four times a day at most, not spending budget on repeated rewrites).
+     * Like everything else, only glimpsed when something happens; no timer.
      */
     const val TODAY_AUTO_MIN_NOTES = 2
     const val TODAY_AUTO_READY_NOTES = 5
     const val TODAY_AUTO_WAIT_MS = 2 * 3_600_000L
     const val TODAY_AUTO_INTERVAL_MS = 4 * 3_600_000L
-    /** 同一天的当日归纳在一个进程里最多试几次(回复总读不懂时不一直试下去)。 */
+    /** At most this many tries per process for the same day's daily digest (do not keep trying when replies stay unreadable). */
     const val DAY_TRIES_MAX = 3
 
-    // ---- 当日消息归纳:第 3 级(周)、第 4 级(月) ----
-    /** 一次请求里下一级的句子加起来最多多少字;超了各份轮流取,每份留住排在前面的。 */
+    // ---- Day-message digests: level 3 (week), level 4 (month) ----
+    /** At most this many characters of lower-level sentences combined in one request; beyond that copies take turns, each keeping its earlier-ranked ones. */
     const val SPAN_INPUT_CHARS = 16_000
-    /** 周、月归纳最多几句、每句最长多少。 */
+    /** At most this many sentences in week/month digests, each at most this long. */
     const val SPAN_LINES_MAX = 20
     const val SPAN_LINE_MAX = 300
-    /** 周、月归纳的请求等多久:输入比别的批长得多,30 秒不够慢一点的模型读完。 */
+    /** How long a week/month digest request waits: input is far longer than other batches; 30 seconds is not enough for a slower model to finish reading. */
     const val SPAN_TIMEOUT_MS = 90_000L
-    /** 周归纳留多少天(26 周)。 */
+    /** How many days weekly digests are kept (26 weeks). */
     const val WEEKS_KEEP_DAYS = 182L
-    /** 月归纳留多少天(两年)。 */
+    /** How many days monthly digests are kept (two years). */
     const val MONTHS_KEEP_DAYS = 730L
-    /** 同一周(同一个月)的归纳在一个进程里最多试几次。 */
+    /** At most this many tries per process for the same week's (month's) digest. */
     const val SPAN_TRIES_MAX = 3
 
     const val DAY_MS = 86_400_000L

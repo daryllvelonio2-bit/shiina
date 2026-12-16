@@ -22,18 +22,18 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * P131 — one tab's network record (adapted from Mika's app-side
+ * P131 — one tab's network record (Shiina's app-side
  * `cap/web/cdp/NetworkTracker.kt`, Apache-2.0): on first use it subscribes
  * to the tab session's `Network.*` events and feeds core's pure
  * [NetworkLedger], after `Network.enable`. Session death or explicit
  * [close] stops it; the next use rebuilds it on the new session.
  *
- * Shiina subset vs Mika: no settle/await-quiet consumer exists in the
+ * Shiina subset vs Shiina: no settle/await-quiet consumer exists in the
  * WebView port, so this keeps only [list]/[get] (the `web_captures` /
  * `web_capture` tools), [markAction] (called at navigate/evaluate/hover/
  * drag entry points, so `sinceLastAction` boundaries are those) and
  * [awaitIdle] (the `NETWORK_IDLE` wait). Rendering-process response-body
- * buffering is capped exactly like Mika's (single body = ledger cap,
+ * buffering is capped exactly like Shiina's (single body = ledger cap,
  * total = ledger total × 2).
  */
 internal class NetworkTracker(

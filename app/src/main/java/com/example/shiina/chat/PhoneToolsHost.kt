@@ -32,6 +32,7 @@ import com.example.shiina.browser.BrowserStore
 import com.example.shiina.core.agent.GeneratedAudio
 import com.example.shiina.core.agent.GeneratedPhoto
 import com.example.shiina.core.agent.GeneratedVideo
+import com.example.shiina.device.SystemPackages
 import com.example.shiina.core.cap.audio.AudioPort
 import com.example.shiina.core.cap.devicefiles.DeviceDirectoryHint
 import com.example.shiina.core.cap.devicefiles.DeviceFilePage
@@ -204,7 +205,7 @@ class AndroidSelfPort(private val context: Context) : SelfPort {
             builtinShell = "none",
             notificationsAllowed = notificationsAllowed,
             batteryUnrestricted = null,
-            // Mika probes the WebView provider via androidx.webkit (not in
+            // Shiina probes the WebView provider via androidx.webkit (not in
             // Shiina's catalog); the platform equivalent is an ACTION_VIEW
             // resolve for https plus a live store tab. Report available only
             // when both hold, never fake it.
@@ -328,7 +329,7 @@ class AndroidSelfPort(private val context: Context) : SelfPort {
 
         const val CHANNEL_ID = "shiina_self"
 
-        /** Core sandbox status name for `self_status` (Mika sandboxName parity). */
+        /** Core sandbox status name for `self_status` (Shiina sandboxName parity). */
         fun sandboxStatusName(context: Context): String {
             val status = runCatching {
                 com.example.shiina.files.SandboxPortImpl(context.applicationContext).status()
@@ -433,9 +434,9 @@ object PhoneToolsHost {
 // Shared workspace plumbing for the media/device ports: every read/write goes
 // through core's WorkspaceFileGate on the real per-conversation workspace dir
 // (SandboxWorkspaceDirs.dirFor), under the sandbox tree's shared lease when
-// the host supplied a SandboxPortImpl — the same gate Mika's Android*Port
-// classes use, with paths translated 1:1 (Mika SandboxDirs → Shiina's
-// SandboxWorkspaceDirs, Mika WorkspaceKey → the conversation id string).
+// the host supplied a SandboxPortImpl — the same gate Shiina's Android*Port
+// classes use, with paths translated 1:1 (Shiina SandboxDirs → Shiina's
+// SandboxWorkspaceDirs, Shiina WorkspaceKey → the conversation id string).
 // ============================================================================
 
 /** `/workspace/...` → relative path inside the workspace; null when outside/unsafe. */
@@ -483,7 +484,7 @@ internal class WorkspaceIo(
 
 // ----------------------------------------------------------------------------
 // P116 self-config: settings_list / settings_set over Shiina's real stores.
-// Whitelist mirrors Mika's SelfConfigImpl (reversible preferences only — never
+// Whitelist mirrors Shiina's SelfConfigImpl (reversible preferences only — never
 // model/key, never destructive, never network/proxy). Shiina has no
 // operating-pace enum beyond the persisted label and no capsule-mode enum
 // (only the floating-capsule switch), so the offered keys map onto what
@@ -566,7 +567,7 @@ class AndroidAudioPort(
     override suspend fun synthesize(request: TtsRequest): TtsResponse = model.synthesize(request)
 
     override suspend fun speak(request: TtsRequest) {
-        // On-device utterance of the synthesized text (Mika plays the bytes;
+        // On-device utterance of the synthesized text (Shiina plays the bytes;
         // Shiina's TtsEngine speaks text and owns the chosen engine/voice).
         val engine = TtsEngine(ioAppContext(context))
         try {
@@ -1152,7 +1153,7 @@ class AndroidTranscribePort(
 
 // ----------------------------------------------------------------------------
 // MediaStore exporters (Music/Shiina, Pictures/Shiina, Movies/Shiina) — the
-// Shiina-named counterparts of Mika's exporters; no storage permission needed
+// Shiina-named counterparts of Shiina's exporters; no storage permission needed
 // for own inserts on minSdk 29 (RELATIVE_PATH + IS_PENDING).
 // ----------------------------------------------------------------------------
 
@@ -1262,9 +1263,9 @@ internal object MediaExporters {
 
 // ----------------------------------------------------------------------------
 // P119 granted folders (SAF): FolderFiles over persisted tree grants — the
-// Shiina counterpart of Mika's GrantedFolderFiles. SAF grants are the
+// Shiina counterpart of Shiina's GrantedFolderFiles. SAF grants are the
 // authority; display locations are never used for access. Tree-doc ids and
-// root paths (`/folders/<hash>`) mirror Mika so ids stay stable.
+// root paths (`/folders/<hash>`) mirror Shiina so ids stay stable.
 // ----------------------------------------------------------------------------
 
 class GrantedFolderFiles(private val context: Context) : FolderFiles {
@@ -1649,7 +1650,7 @@ class GrantedFolderFiles(private val context: Context) : FolderFiles {
 
 // ----------------------------------------------------------------------------
 // P119 device files: granted-folder roots + directory hints persisted here
-// (SharedPreferences JSON, same shape as Mika's DeviceDirectoryStore but
+// (SharedPreferences JSON, same shape as Shiina's DeviceDirectoryStore but
 // keyed to the SAF display locations). There is no phone helper/shell in
 // Shiina, so every non-/folders path that is not a granted display location
 // fails `helper_unavailable` honestly instead of inventing a read.
@@ -1713,7 +1714,7 @@ class AndroidDeviceFiles(
         val rows = currentHints()
         val index = rows.indexOfFirst { it.path == path }
         if (index < 0) throw SandboxError("not_found", "Directory hint not found.", true)
-        val updated = rows[index].copy(description = description.trim(), source = "mika")
+        val updated = rows[index].copy(description = description.trim(), source = "shiina")
         saveHints(rows.toMutableList().apply { this[index] = updated })
         val viaFolders = folderPathForDisplay(updated.path) != null
         DeviceDirectoryHint(updated.path, updated.name, updated.description, updated.source, if (viaFolders) "ok" else "helper_unavailable")
@@ -1818,7 +1819,7 @@ class AndroidDeviceFiles(
 
 // ----------------------------------------------------------------------------
 // P115 general: schedule trigger/admin over the real PlanStore + scheduler.
-// Mika's TriggerRuntime also claims windows and executes due plans; Shiina's
+// Shiina's TriggerRuntime also claims windows and executes due plans; Shiina's
 // PlanScheduler only records due ids + rearms (execution is a separate host
 // contract — see PlanScheduler KDoc), so `runNow` here records the due entry
 // honestly instead of claiming a run started.
@@ -1895,9 +1896,9 @@ fun schedulePlanTrigger(context: Context): (com.example.shiina.core.trigger.Trig
 
 // ----------------------------------------------------------------------------
 // P115 general: personal skills store (filesDir/skills/personal|pending).
-// Mika parity layout (PersonalSkillFiles): SKILL.md + meta.json per skill,
+// Shiina parity layout (PersonalSkillFiles): SKILL.md + meta.json per skill,
 // archive/journal/revisions kept so drafts/revisions behave the same. Written
-// fresh here against Shiina's filesDir (no shared code with Mika's file).
+// fresh here against Shiina's filesDir (no shared code with Shiina's file).
 // ----------------------------------------------------------------------------
 
 class AndroidPersonalSkills(context: Context) : com.example.shiina.core.learn.skills.PersonalSkills {
@@ -2231,7 +2232,7 @@ class AndroidPersonalSkills(context: Context) : com.example.shiina.core.learn.sk
  *   otherwise fails `nothing_to_present`. Neither pretends a task moved
  *   between displays. A later wave with a virtual display + shell helper
  *   replaces these with real task moves; the error codes already match
- *   core/Mika (`no_user_app`, `nothing_to_present`).
+ *   core/Shiina (`no_user_app`, `nothing_to_present`).
  * - `appCopies()`: copies in other usable users (clones / work profiles),
  *   judged by core's [AppCopies] rules from real `UserManager` reads.
  *   `openAppCopy` stays the inner port's honest `unsupported` (no way to
@@ -2313,7 +2314,7 @@ class PhoneScreenPort(
             return ActionResult.Failed("no_user_app", "The user's screen shows no app right now (home screen or nothing readable). Ask which app they mean, then open it with phone_launch_app.")
         }
         val shown = pkg ?: unreadable!!
-        if (shown == appContext.packageName || shown == "android" || shown == "com.android.systemui" || shown in homePackages()) {
+        if (shown == appContext.packageName || shown == "android" || shown == SystemPackages.SYSTEM_UI || shown in homePackages()) {
             return ActionResult.Failed("no_user_app", "The user's screen shows no app right now (home screen, Shiina itself, or system UI). Ask which app they mean, then open it with phone_launch_app.")
         }
         // Single real display: the user's app is already on Shiina's screen.

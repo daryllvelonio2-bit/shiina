@@ -40,12 +40,12 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * P211: page bridge (`MikaBridge.call(id, method, argsJson)` ->
- * `window.__mikaReply(id, json)`), only over core `MiniAppPort` methods that
+ * P211: page bridge (`ShiinaBridge.call(id, method, argsJson)` ->
+ * `window.__shiinaReply(id, json)`), only over core `MiniAppPort` methods that
  * exist: `run`, `query`, `undo`, `batchOf`, `file("app.json")` for schema.
  * `toast/share/openFile/pickFile` go to [Ui]; without a Ui they reply
  * `unsupported` instead of faking. `source` is fixed `user`, `allowAsk=true`,
- * page caller carries the native touch (ask_mika gesture gate in core).
+ * page caller carries the native touch (ask_shiina gesture gate in core).
  */
 class MiniAppBridge(
     private val appId: String,
@@ -206,7 +206,7 @@ class MiniAppBridge(
             return start >= 0 && text[start] == '<'
         }
 
-        internal const val CHANGED = "window.__mikaChanged && window.__mikaChanged()"
+        internal const val CHANGED = "window.__shiinaChanged && window.__shiinaChanged()"
         internal const val NO_SANDBOX = "no_sandbox"
 
         private fun ok(value: JsonElement) = buildJsonObject {
@@ -222,16 +222,16 @@ class MiniAppBridge(
             })
         }
 
-        /** `window.__mikaReply(id, "json")` with both args as JS string literals. */
+        /** `window.__shiinaReply(id, "json")` with both args as JS string literals. */
         internal fun replyScript(id: String, reply: JsonObject): String =
-            "window.__mikaReply(${jsString(id)}, ${jsString(reply.toString())})"
+            "window.__shiinaReply(${jsString(id)}, ${jsString(reply.toString())})"
 
         private fun jsString(s: String): String = JsonPrimitive(s).toString()
             .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029").replace("</", "<\\/")
     }
 }
 
-/** Native-only "user just tapped" record for the ask_mika gesture gate. */
+/** Native-only "user just tapped" record for the ask_shiina gesture gate. */
 class PageTouch(private val now: () -> Long = SystemClock::uptimeMillis) : PageCaller {
     private val last = AtomicLong(NONE)
 
@@ -252,16 +252,16 @@ class PageTouch(private val now: () -> Long = SystemClock::uptimeMillis) : PageC
 
 /**
  * P211 WebView setup without `androidx.webkit` (Shiina has no webkit dep):
- * serves the version dir on `https://app.mika.local/` by hand, blocks file
+ * serves the version dir on `https://app.shiina.local/` by hand, blocks file
  * URLs and external loads unless the manifest declares `uses: net` (then
- * https only), same CSP idea as Mika. `lib.mika.local` has no bundled
+ * https only), same CSP idea as Shiina. `lib.shiina.local` has no bundled
  * component library in Shiina (no assets), so it returns 404 honestly.
- * Probe mode (`bridge == null`) installs fake `window.mika` at page start.
+ * Probe mode (`bridge == null`) installs fake `window.shiina` at page start.
  */
 object MiniAppWebSetup {
-    const val APP_HOST = "app.mika.local"
-    const val LIB_HOST = "lib.mika.local"
-    const val BRIDGE_NAME = "MikaBridge"
+    const val APP_HOST = "app.shiina.local"
+    const val LIB_HOST = "lib.shiina.local"
+    const val BRIDGE_NAME = "ShiinaBridge"
 
     fun entryUrl(manifest: MiniAppManifest): String = "https://$APP_HOST/" + manifest.ui.trimStart('/')
 
@@ -292,7 +292,7 @@ object MiniAppWebSetup {
         val net = "net" in manifest.uses
         val csp = contentSecurityPolicy(net)
         if (bridge != null) web.addJavascriptInterface(bridge, BRIDGE_NAME)
-        val fake = if (bridge == null) fakeMika(manifest) else null
+        val fake = if (bridge == null) fakeShiina(manifest) else null
 
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -391,16 +391,16 @@ object MiniAppWebSetup {
         responseHeaders = responseHeaders.orEmpty() + (CSP_HEADER to csp) + (DNS_PREFETCH_HEADER to "off")
     }
 
-    /** Fake `window.mika` for probe mode: same promise shape, never touches a DB. */
-    internal fun fakeMika(manifest: MiniAppManifest): String {
+    /** Fake `window.shiina` for probe mode: same promise shape, never touches a DB. */
+    internal fun fakeShiina(manifest: MiniAppManifest): String {
         val schema = miniAppSchemaJson(manifest)
         val kinds = buildJsonObject { manifest.actions.forEach { (name, a) -> put(name, JsonPrimitive(a.kind.name)) } }
         return """
             (function () {
-              if (window.mika) return;
+              if (window.shiina) return;
               var SCHEMA = $schema;
               var KINDS = $kinds;
-              var errors = window.__mikaProbeErrors = [];
+              var errors = window.__shiinaProbeErrors = [];
               function fail(code, detail) {
                 errors.push(code + ': ' + detail);
                 var e = new Error(code + ': ' + detail);
@@ -408,7 +408,7 @@ object MiniAppWebSetup {
                 return Promise.reject(e);
               }
               function done(v) { return Promise.resolve(v === undefined ? null : v); }
-              window.mika = {
+              window.shiina = {
                 run: function (action, params) {
                   var kind = KINDS[action];
                   if (!kind) return fail('no_action', String(action));

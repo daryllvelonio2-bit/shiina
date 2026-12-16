@@ -11,21 +11,7 @@ class SystemPromptLanguageTest {
         val directive = SystemPrompt.languageDirective("en")
         assertTrue(directive.contains("Communication & Reasoning Language"))
         assertTrue(directive.contains("formulate all progress notes, tool call reasons, and final replies in English"))
-        assertFalse(directive.contains("所有思考过程"))
-    }
-
-    @Test
-    fun testLanguageDirectiveChinese() {
-        val directive = SystemPrompt.languageDirective("zh-CN")
-        assertTrue(directive.contains("语言设定"))
-        assertTrue(directive.contains("所有思考过程、动作用意、执行进度与最终回复均使用中文"))
-    }
-
-    @Test
-    fun testLanguageDirectiveJapanese() {
-        val directive = SystemPrompt.languageDirective("ja")
-        assertTrue(directive.contains("言語設定"))
-        assertTrue(directive.contains("日本語"))
+        assertFalse(directive.contains("Always mirror the language"))
     }
 
     @Test
@@ -42,9 +28,6 @@ class SystemPromptLanguageTest {
     fun allLocalesUseTheirDirectiveAndUnsupportedOnesMirrorThePrompt() {
         val expected = mapOf(
             "en" to "final replies in English",
-            "zh-Hans" to "所有思考过程",
-            "zh-Hant" to "所有思考过程",
-            "ja" to "日本語",
             "ko" to "한국어",
             "es" to "español",
             "pt" to "português",
@@ -62,9 +45,9 @@ class SystemPromptLanguageTest {
 
     @Test
     fun testWithLanguageAppendsToPrompt() {
-        val base = "You are Mika."
+        val base = "You are Shiina."
         val withEn = SystemPrompt.withLanguage(base, "en")
-        assertTrue(withEn.startsWith("You are Mika."))
+        assertTrue(withEn.startsWith("You are Shiina."))
         assertTrue(withEn.contains("Communication & Reasoning Language"))
     }
 }

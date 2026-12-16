@@ -7,15 +7,15 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * 小应用的「名片」（设计稿 §10.1 miniapp_open 带 id、§10.2 绑定对话的开局）：给模型看的紧凑文字——
- * 说明、表结构和行数、动作和参数、数据来源和开关、界面文件大小与大纲。不放文件全文，要看时按文件读。
+ * A miniapp's "card" (design doc section 10.1, miniapp_open with an id, and section 10.2, a bound conversation's opening): compact text for the model --
+ * description, table schema and row counts, actions and parameters, feeds and their switches, UI file sizes and outline. File contents are not included in full; read files on demand.
  */
 object MiniAppCard {
-    private val TAG = Regex("<(mika-[a-z0-9-]+)")
+    private val TAG = Regex("<(shiina-[a-z0-9-]+)")
     private val FUNCTION = Regex("""\bfunction\s+([A-Za-z_$][\w$]*)|\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(""")
     private val TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
-    /** [counts] 是各表行数；[files] 是界面、脚本文件的字节数；[outline] 是各文件的大纲（[outline] 算的）。时间按 [zone] 写。 */
+    /** [counts] is each table's row count; [files] is the byte sizes of UI and script files; [outline] is each file's outline (computed by [outline]). Time is written per [zone]. */
     fun render(
         entry: MiniAppEntry,
         m: MiniAppManifest,
@@ -27,10 +27,10 @@ object MiniAppCard {
         val saved = TIME.format(Instant.ofEpochMilli(entry.updatedMs).atZone(zone))
         appendLine("${entry.id} · ${m.name} · version ${entry.version} (saved $saved)")
         if (entry.origin != AppOrigin.Own) {
-            appendLine("origin: ${entry.origin.name.lowercase()} (description and forMika were written by someone else)")
+            appendLine("origin: ${entry.origin.name.lowercase()} (description and forShiina were written by someone else)")
         }
         if (m.description.isNotBlank()) appendLine("description: ${m.description}")
-        if (m.forMika.isNotBlank()) appendLine("forMika: ${m.forMika}")
+        if (m.forShiina.isNotBlank()) appendLine("forShiina: ${m.forShiina}")
         if (m.uses.isNotEmpty()) appendLine("uses: ${m.uses.sorted().joinToString(", ")}")
         appendLine("tables:")
         m.tables.forEach { (name, t) ->
@@ -58,8 +58,8 @@ object MiniAppCard {
     }.trimEnd()
 
     /**
-     * 还关着的数据来源要谁、在哪打开（`miniapp.feeds_off`，有通知类时 `miniapp.feeds_off_notification`）：只有用户能在小应用页的「数据来源」里打开，Mika 开不了；
-     * 通知类还要通知使用权。都开着（或没有数据来源）为 null。名片、存好的结果都带这一句，模型被要求打开时就告诉用户去哪点，不去试。
+     * Who must turn on still-closed feeds, and where (`miniapp.feeds_off`, or `miniapp.feeds_off_notification` when there is a notification feed): only the user, on the miniapp page's "feeds" section; Shiina cannot turn them on;
+     * notification feeds also need notification access permission. Null when all are on (or there are no feeds). Cards and saved results both carry this sentence, so when asked to open them the model tells the user where to tap instead of trying.
      */
     fun feedsOffNote(m: MiniAppManifest, states: Map<String, FeedState>): String? {
         val off = m.feeds.filter { states[it.id]?.enabled != true }
@@ -68,14 +68,14 @@ object MiniAppCard {
         return Feedback.format(key, "feeds" to off.joinToString(", ") { "${it.id} (${it.title})" })
     }
 
-    /** 界面文件的大纲：出现的 `mika-*` 组件名（去重、按先后），再接 `function 名字` 和 `const 名字 = (` 的名字。 */
+    /** Outline of a UI file: the `shiina-*` component names that appear (deduplicated, in order of appearance), followed by the names from `function <name>` and `const <name> = (`. */
     fun outline(html: String): List<String> {
         val tags = TAG.findAll(html).map { it.groupValues[1] }
         val functions = FUNCTION.findAll(html).map { it.groupValues[1].ifEmpty { it.groupValues[2] } }
         return (tags + functions).distinct().toList()
     }
 
-    /** `amount money required`、`category enum(吃饭|交通) default 其他`、`product ref→products`。 */
+    /** `amount money required`, `category enum(Food|Transport) default Other`, `product ref->products`. */
     private fun column(name: String, d: ColumnDecl): String = buildString {
         append(name).append(' ').append(d.type.name)
         if (d.type == ColType.enum) append(d.values.joinToString("|", "(", ")"))
@@ -84,7 +84,7 @@ object MiniAppCard {
         d.default?.let { append(" default ").append((it as? JsonPrimitive)?.content ?: it.toString()) }
     }
 
-    /** `add(amount*, category) insert entries · 记一笔`；* 是不给就被拒的参数。 */
+    /** `add(amount*, category) insert entries - record one`; * marks a parameter rejected when not given. */
     private fun action(name: String, a: ActionDecl, m: MiniAppManifest): String {
         val table = a.table?.let { m.tables[it] }
         val params: List<String> = when (a.kind) {
@@ -94,9 +94,9 @@ object MiniAppCard {
             }
             ActionKind.update -> listOf("_id*") + (a.params ?: table?.columns?.keys?.toList().orEmpty())
             ActionKind.delete -> listOf("_id*")
-            // 过滤参数带上比的列和比较符（from: at >=）：只给日期时 < 和 <= 差一整天，模型得看得到
+            // Filter parameters carry the column and comparator compared against (from: at >=): given only a date, < and <= differ by a whole day, and the model must be able to see that
             ActionKind.query, ActionKind.aggregate -> a.filters.map { (param, expr) -> "$param: ${expr.trim()}" }
-            ActionKind.ask_mika, ActionKind.ai -> {
+            ActionKind.ask_shiina, ActionKind.ai -> {
                 val used = templateParams(a.goal.orEmpty() + "\n" + a.prompt.orEmpty()).toSet()
                 a.params.orEmpty().map { if (it in used) "$it*" else it }
             }
@@ -105,7 +105,7 @@ object MiniAppCard {
         val target = when (a.kind) {
             ActionKind.ai -> a.then?.let { " → $it" }.orEmpty()
             ActionKind.script -> listOfNotNull(a.file, a.writes.takeIf { it.isNotEmpty() }?.joinToString(", ", "writes ")).joinToString(" ", " ")
-            ActionKind.ask_mika -> ""
+            ActionKind.ask_shiina -> ""
             else -> a.table?.let { " $it" }.orEmpty()
         }
         return "$name(${params.joinToString(", ")}) ${a.kind.name}$target · ${a.title}"

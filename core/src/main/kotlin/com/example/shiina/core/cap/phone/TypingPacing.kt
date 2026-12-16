@@ -8,20 +8,20 @@ import kotlin.math.roundToLong
 import kotlin.random.Random
 
 /**
- * 往输入框里打字的节奏(纯逻辑,不碰输入框):人打字是一个字一个字出来的,中日韩文字经输入法一个词一个词地上屏,
- * 字与字之间快慢不一,标点、空格之后偶尔停一下。[plan] 把一段字排成一串越来越长的前缀和每一段之前等多久;
- * 最后一段总是全文。
+ * Typing pace into input boxes (pure logic, never touches the box): people type character by character, and CJK text commits word by word through the IME,
+ * with varying gaps between characters and occasional pauses after punctuation and spaces. [plan] lays text out as growing prefixes with the wait before each;
+ * The last chunk is always the full text.
  *
- * - 拉丁字母、数字、标点每个字等 [Limits.latinMs] 里随机取的一段;中日韩文字每个字等 [Limits.cjkMs],
- *   连着的几个([Limits.cjkGroup])一起上屏;
- * - 每一段之后有机会([Limits.pauseChance],标点、空格之后加倍)多停 [Limits.pauseMs];
- * - 字多时几个字并成一段,至多 [Limits.maxSteps] 段;总时长超过 [Limits.maxTotalMs] 时每段按比例缩短,长消息也不会打上几分钟。
- * - 一个字不拆开:代理对、组合附加符号、变体选择符、零宽连接的表情序列都和前面的字算一个。
+ * - each Latin letter, digit, and punctuation waits a random span in [Limits.latinMs]; each CJK character waits [Limits.cjkMs],
+ *   with consecutive runs ([Limits.cjkGroup]) committing together;
+ * - after each chunk there is a chance ([Limits.pauseChance], doubled after punctuation/spaces) to pause [Limits.pauseMs] more;
+ * - with much text, characters merge into chunks, at most [Limits.maxSteps]; past [Limits.maxTotalMs] each chunk scales down, so long messages never type for minutes.
+ * - A character is never split: surrogate pairs, combining marks, variation selectors, and ZWJ emoji sequences count as one with the preceding character.
  *
- * [Instant] 一次写入全文、不等待(「快」、测试、不需要节奏的调用方用它)。
+ * [Instant] writes the whole text at once with no waiting ("fast", tests, and paceless callers use it).
  */
 class TypingPacing(private val random: Random?, val limits: Limits = Limits()) {
-    /** 时长单位毫秒。 */
+    /** Durations are in milliseconds. */
     data class Limits(
         val latinMs: LongRange = 60L..170L,
         val cjkMs: LongRange = 160L..380L,
@@ -32,20 +32,20 @@ class TypingPacing(private val random: Random?, val limits: Limits = Limits()) {
         val maxTotalMs: Long = 6_000L,
     ) {
         companion object {
-            /** 限制浏览快慢的 App(和「像人」时所有 App):打得更慢、停得更多,长消息至多 12 秒。 */
+            /** Browsing-capped apps (and all apps under "human"): type slower, pause more, long messages at most 12 seconds. */
             val CAREFUL = Limits(
                 latinMs = 90L..230L, cjkMs = 220L..520L, pauseChance = 0.1, pauseMs = 500L..1_400L, maxSteps = 60, maxTotalMs = 12_000L,
             )
         }
     }
 
-    /** 一段:等 [delayMs] 之后,输入框里是全文的前 [end] 个 UTF-16 单位。 */
+    /** One chunk: after waiting [delayMs], the box holds the first [end] UTF-16 units of the full text. */
     data class Step(val end: Int, val delayMs: Long)
 
-    /** 有节奏(不是 [Instant])。 */
+    /** Has pacing (not [Instant]). */
     val paced: Boolean get() = random != null
 
-    /** 把 [text] 排成一段一段;[Instant]、空串时只有一段(全文、不等)。 */
+    /** Lay [text] out in chunks; [Instant] and empty text yield a single chunk (full text, no wait). */
     fun plan(text: String): List<Step> {
         val r = random ?: return listOf(Step(text.length, 0))
         val units = units(text)
@@ -54,7 +54,7 @@ class TypingPacing(private val random: Random?, val limits: Limits = Limits()) {
         val steps = mutableListOf<Step>()
         var i = 0
         while (i < units.size) {
-            // 中日韩文字按输入法一个词一个词上屏(连着的几个,不跨到别的文字);字多时至少 per 个字一段
+            // CJK text commits word by word through the IME (consecutive runs, never crossing into other scripts); with much text, at least per characters per chunk.
             val group = if (isCjk(text, units[i])) {
                 val want = Pace.pick(r, limits.cjkGroup)
                 var k = 1
@@ -78,15 +78,15 @@ class TypingPacing(private val random: Random?, val limits: Limits = Limits()) {
     }
 
     /**
-     * 对这个输入框用的节奏:密码框([secret])不分段(读不回原文,核对不了半截字);要粘贴才收得到输入的网页框([web])
-     * 不分段(写进去的字 App 收不到)。这两种照旧一次写入([Instant]),其余照这个节奏。
+     * Pacing for this box: password boxes ([secret]) are unchunked (the original is unreadable, partial text unverifiable); web boxes that only accept pasted input ([web])
+     * are unchunked too (typed text never reaches the app). Both use one-shot writes ([Instant]) as before; everything else follows this pacing.
      */
     fun forField(web: Boolean, secret: Boolean): TypingPacing = if (web || secret) Instant else this
 
     /**
-     * 按 [plan] 一段一段把 [text] 的前缀写进 [field],全文那一段留给调用方(照旧整段写入并读回核对),等完最后一段的停顿再返回。
-     * 写第一段后读回核对:框不接受半截字(读回对不上、读不出)或写不进时立刻停下,返回 false,调用方照旧一次写入全文。
-     * 写完了所有前缀返回 true;不分段([Instant]、只有一个字)时什么也不写,返回 false。
+     * Write [text] prefixes into [field] chunk by chunk per [plan], leaving the full-text chunk to the caller (whole write plus read-back verification as before), returning after the last chunk's pause.
+     * After the first chunk, read back and verify: if the box rejects partial text (mismatch or unreadable) or the write fails, stop at once, return false, and the caller writes the full text in one shot as before.
+     * All prefixes written returns true; unchunked ([Instant], single character) writes nothing and returns false.
      */
     suspend fun leadIn(field: TextField, text: String, sleep: suspend (Long) -> Unit = { delay(it) }): Boolean {
         val steps = plan(text)
@@ -105,13 +105,13 @@ class TypingPacing(private val random: Random?, val limits: Limits = Limits()) {
     }
 
     companion object {
-        /** 一次写入全文。 */
+        /** Write the full text at once. */
         val Instant = TypingPacing(null)
 
-        /** 像人打字的节奏;[random] 可换成固定种子(测试)。 */
+        /** Human-like typing pace; [random] may use a fixed seed (tests). */
         fun human(random: Random = Random.Default, limits: Limits = Limits()) = TypingPacing(random, limits)
 
-        /** [text] 里每个字的起点(UTF-16 下标):代理对、附加符号、变体选择符、零宽连接的序列和前面的字算一个。 */
+        /** Start index of each character in [text] (UTF-16 index): surrogate pairs, combining marks, variation selectors, and ZWJ sequences count as one with the preceding character. */
         internal fun units(text: String): List<Int> {
             val out = mutableListOf<Int>()
             var i = 0

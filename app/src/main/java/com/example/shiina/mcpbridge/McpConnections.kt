@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit
  * (isError result text) lives in core, so a dead server degrades to error
  * results instead of breaking the run.
  *
- * Failure contract (Mika connectionsFor parity): a server that cannot
+ * Failure contract (Shiina connectionsFor parity): a server that cannot
  * connect within [CONNECT_TIMEOUT_MS] is skipped and named in
  * [McpRunConnections.failures] (server id → reason); other servers and the
  * run itself proceed. Headers: the configured header values plus the

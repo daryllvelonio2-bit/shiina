@@ -1,9 +1,9 @@
 package com.example.shiina.core.frontdesk
 
-/** 前台派出去的一件任务:[words] 是派单时的用户原话,[at] 是派单时刻。 */
+/** A task dispatched by the front desk: [words] is the user's original words at dispatch time, [at] is the dispatch time. */
 data class DeskTaskEntry(val taskId: String, val title: String, val words: String, val at: Long)
 
-/** 这次对话里前台派过的任务,按派单先后;防重复派单、核对任务编号都看它。线程安全。 */
+/** Tasks the front desk has dispatched in this conversation, in dispatch order; used to prevent duplicate dispatch and to check task numbers. Thread-safe. */
 class DeskLedger {
     private val entries = mutableListOf<DeskTaskEntry>()
 
@@ -18,7 +18,7 @@ class DeskLedger {
     @Synchronized
     fun get(taskId: String): DeskTaskEntry? = entries.firstOrNull { it.taskId == taskId }
 
-    /** [since] 及之后派过的、原话相同(忽略首尾空白)的最近一件;没有时为 null。 */
+    /** The most recent task dispatched at or after [since] with the same verbatim wording (ignoring leading/trailing whitespace); null when there is none. */
     @Synchronized
     fun find(words: String, since: Long): DeskTaskEntry? {
         val key = words.trim()

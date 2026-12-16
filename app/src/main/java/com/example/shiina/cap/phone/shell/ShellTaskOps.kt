@@ -21,8 +21,8 @@ import com.example.shiina.cap.phone.shell.ShellService.Companion.ACTIVITY_TYPE_S
 import com.example.shiina.cap.phone.shell.ShellService.Companion.resolveTargetUid
 import com.example.shiina.cap.phone.shell.ShellService.Companion.sameCopy
 
-// 助手服务:任务栈查询、挪屏、留在后台与收尾关闭
-/** 该包在主屏有可见任务,或者就是主屏最上面的任务。[userId] 不为空时只看那份用户里的(见 [sameCopy])。 */
+// Helper service: task-stack queries, moving displays, staying in the background, and closing out.
+/** Whether this package has a visible task on the main screen, or is the main screen's top task. When [userId] is non-null only that user's copy counts (see [sameCopy]). */
 internal fun ShellService.inUseOnMainScreen(packageName: String, userId: Int? = null): Boolean {
     val visibleField = runCatching { TASK_INFO.getField("isVisible") }.getOrNull()
     return tasksOn(Display.DEFAULT_DISPLAY).withIndex().any { (index, task) ->
@@ -31,8 +31,8 @@ internal fun ShellService.inUseOnMainScreen(packageName: String, userId: Int? = 
 }
 
 /**
- * IActivityTaskManager.getTasks:按最近使用排序,shell 持有 REAL_GET_TASKS,能看到所有 App 的任务。
- * API 33+ 有带 displayId 的重载,优先用它;更早的版本取全部再按 TaskInfo.displayId 过滤。
+ * IActivityTaskManager.getTasks: sorted by recency; shell holds REAL_GET_TASKS and can see every app's tasks.
+ * API 33+ has an overload taking displayId, preferred; older versions take everything and filter by TaskInfo.displayId.
  */
 internal fun ShellService.tasksOn(displayId: Int): List<Any> {
     val methods = taskManager.javaClass.methods.filter { it.name == "getTasks" }
@@ -46,7 +46,7 @@ internal fun ShellService.tasksOn(displayId: Int): List<Any> {
     return tasks.filterNotNull().filter { displayField.getInt(it) == displayId }
 }
 
-/** 所有屏上的任务:带屏号的重载传 INVALID_DISPLAY 即不按屏过滤。 */
+/** Tasks on every display: passing INVALID_DISPLAY to the displayId overload means no display filtering. */
 internal fun ShellService.allTasks(): List<Any> {
     val methods = taskManager.javaClass.methods.filter { it.name == "getTasks" }
     val withDisplay = methods.firstOrNull { it.parameterTypes.size == 4 }
@@ -66,7 +66,7 @@ internal fun ShellService.task(taskId: Int): Any? {
 internal fun ShellService.sortAndMove(displayId: Int, keep: Array<String>?, close: Array<String>?): Sorting {
     val closed = ArrayList<String>()
     val notes = LinkedHashSet<String>()
-    // 已挪到主屏后面的;中途出错也照记,下次打开接得上
+    // Already moved behind on the main screen; recorded even if an error occurs midway, so the next launch can pick up.
     val moved = ArrayList<AppsAfterTask.Fate>()
     val hidden = HashSet<Int>()
     try {
@@ -91,7 +91,7 @@ internal fun ShellService.sortAndMove(displayId: Int, keep: Array<String>?, clos
                 }
             }
         }
-        // 挪过去之后又出声的(没标过 keep):挪回这块屏,随屏关掉;挪不回就直接关
+        // Became audible again after being moved (never marked keep): move back to this display and close with it; if it cannot move back, close directly.
         val playingNow = if (moved.isEmpty()) null else playingUids()
         val nowLoud = moved.map { f -> AppsAfterTask.recheck(f, task(f.task.id)?.let { playingIn(it, playingNow) }) }.filter { !it.keep }
         for (f in nowLoud) {
@@ -107,15 +107,15 @@ internal fun ShellService.sortAndMove(displayId: Int, keep: Array<String>?, clos
 }
 
 /**
- * [finishDisplay] 的最后一段,在锁里:按 [SettleBehind.closeOut] 再定一次。等到超时还看得见的挪回这块屏随屏关掉
- * (和挪过去又出声的同一条路,不留在用户眼前),记成没留下([AppsAfterTask.Why.StillInFront]);已不在主屏的不再记;
- * 记下留下的,释放屏。没能等(读不了任务列表,[settled] 为 null)时照留,结果里写明没核对上。
+ * The last stretch of [finishDisplay], under lock: re-decides by [SettleBehind.closeOut]. Ones still visible after the wait timeout are moved back to this display and closed with it
+ * (same path as ones audible again after moving, not left in front of the user), recorded as not kept ([AppsAfterTask.Why.StillInFront]); ones no longer on the main screen are no longer recorded;
+ * records the kept ones and releases the display. When waiting was impossible (tasks unreadable, [settled] null) keep as-is and state in the result that it was not checked.
  */
 internal fun ShellService.closeOut(displayId: Int, sorting: Sorting, settled: SettleBehind.Plan.Done?): Bundle {
     val (moved, closed, notes) = Triple(sorting.moved, sorting.closed, sorting.notes)
     if (settled == null) notes += AppsAfterTask.NOTE_SETTLE_UNKNOWN
     else try {
-        // 等的时候不占锁:回到锁里再看一次,别的任务这会儿把它拿走了、或已经落定的,都不动
+        // Do not hold the lock while waiting: back under lock, look again; ones taken by another task meanwhile, or already settled, are untouched.
         val ids = moved.mapTo(LinkedHashSet()) { it.task.id }
         val final = SettleBehind.closeOut(ids, settled.fallback, seenOnMain(ids))
         for (f in moved.filter { it.task.id in final.fallback }) {
@@ -130,7 +130,7 @@ internal fun ShellService.closeOut(displayId: Int, sorting: Sorting, settled: Se
         Log.e(TAG, "finishDisplay: cannot recheck the main screen", t)
         notes += "error ${t.javaClass.simpleName}"
     }
-    // 取消隐藏没做成的:留在主屏但最近任务里看不见,下次打开同一份时 resumeKept 挪回来补上取消隐藏
+    // Ones whose unhiding did not succeed: left on the main screen but invisible in recents; next time the same copy opens, resumeKept moves it back and unhides as a make-up.
     val hidden = moved.count { it.task.id in sorting.hidden }
     if (hidden > 0) notes += "$hidden ${AppsAfterTask.NOTE_LEFT_HIDDEN}"
     val keptAt = SystemClock.elapsedRealtime()
@@ -143,12 +143,12 @@ internal fun ShellService.closeOut(displayId: Int, sorting: Sorting, settled: Se
     }
 }
 
-/** 不留的任务挪回 Mika 的屏 [displayId],随屏关掉;挪不回就直接关。 */
+/** Tasks not kept are moved back to Shiina's display [displayId] and closed with it; if they cannot move back, closed directly. */
 internal fun ShellService.sendBackToClose(taskId: Int, displayId: Int) {
     if (!moveRoot(taskId, displayId)) removeTask(taskId)
 }
 
-/** 任务的一行给 [AppsAfterTask.decide]:键、是不是普通 App 的页面、是不是 Mika 自己的、此刻出不出声。 */
+/** One task row for [AppsAfterTask.decide]: key, whether it is an ordinary app page, whether it is Shiina's own, whether it is audible right now. */
 internal fun ShellService.afterTaskRow(t: Any, playing: Map<Int, Set<String>>?): AppsAfterTask.Task {
     val user = runCatching { TASK_INFO.getField("userId").getInt(t) }.getOrDefault(myUser)
     val pkgs = packagesOf(t).distinct()
@@ -163,7 +163,7 @@ internal fun ShellService.afterTaskRow(t: Any, playing: Map<Int, Set<String>>?):
     )
 }
 
-/** 这个任务的 App(同一份用户里的)此刻在出声;读不到为 null。 */
+/** This task's app (of the same user's copy) is audible right now; null when unreadable. */
 internal fun ShellService.playingIn(task: Any, playing: Map<Int, Set<String>>?): Boolean? {
     playing ?: return null
     val user = runCatching { TASK_INFO.getField("userId").getInt(task) }.getOrNull()
@@ -172,9 +172,9 @@ internal fun ShellService.playingIn(task: Any, playing: Map<Int, Set<String>>?):
 }
 
 /**
- * 此刻正在播放的 uid → 这个 uid 的包。先问音频服务(AudioManager.getActivePlaybackConfigurations,
- * 带 MODIFY_AUDIO_ROUTING 时才给出 uid);拿到的 uid 被隐去时改读 `dumpsys audio`。只认播放器状态为 started 的
- * (被 Mika 静音的照样算在播:静音只是没声,还原就响)。都读不到为 null。
+ * UIDs currently playing -> each UID's packages. First ask the audio service (AudioManager.getActivePlaybackConfigurations,
+ * which only gives UIDs with MODIFY_AUDIO_ROUTING); when the UIDs obtained are redacted, fall back to `dumpsys audio`. Only player state started counts
+ * (ones muted by Shiina still count as playing: muting is only silence, unmuting plays again). Null when neither can be read.
  */
 internal fun ShellService.playingUids(): Map<Int, Set<String>>? {
     val uids = runCatching {
@@ -193,8 +193,8 @@ internal fun ShellService.playingUids(): Map<Int, Set<String>>? {
 }
 
 /**
- * 把 Mika 屏上的任务 [row] 挪到主屏最后面。移动成功后 reorder/取消隐藏没做成也不删任务:还看得见的交给 [settleBehind] 等过渡、
- * 再排到后面;一直藏着的返回 [Behind.HIDDEN],结果里写明,下次 [resumeKept] 挪回来时取消隐藏。
+ * Moves task [row] on Shiina's display to the back of the main screen. After a successful move, a failed reorder/unhide never deletes the task: still-visible ones go to [settleBehind] to wait out the transition,
+ * then get reordered to the back; ones hidden throughout return [Behind.HIDDEN], stated in the result, and unhidden when [resumeKept] moves them back next time.
  */
 internal fun ShellService.keepBehind(row: Any): Behind {
     val id = TASK_INFO.getField("taskId").getInt(row)
@@ -204,19 +204,19 @@ internal fun ShellService.keepBehind(row: Any): Behind {
         transact { wct -> wctCall(wct, "setHidden", token, false) }
         return Behind.UNSUPPORTED
     }
-    // 隐藏着 reorder 再取消隐藏,否则系统不挪它;两步放在同一个事务里。
+    // Reorder while hidden, then unhide, otherwise the system will not move it; both steps in one transaction.
     val placed = transact { wct ->
         wctCall(wct, "reorder", token, false)
         wctCall(wct, "setHidden", token, false)
     }
     if (placed) return Behind.OK
-    // 别把它留在隐藏状态;取消隐藏后在上面的,交给 settleBehind 再排到后面。
+    // Do not leave it hidden; after unhiding, ones on top go to settleBehind to be reordered to the back.
     if (transact { wct -> wctCall(wct, "setHidden", token, false) }) return Behind.OK
     Log.w(TAG, "task $id is still hidden on the main screen; resumeKept will unhide it")
     return Behind.HIDDEN
 }
 
-/** [ids] 里此刻还在主屏上的任务,和它们看不看得见;读不到 isVisible 时按「是不是主屏最上面的任务」看(那里的任务按最近使用排,只作退路)。 */
+/** Tasks in [ids] still on the main screen right now, and whether they are visible; when isVisible is unreadable, judge by "is it the main screen's top task" (tasks there are recency-ordered, fallback only). */
 internal fun ShellService.seenOnMain(ids: Set<Int>): List<SettleBehind.Seen> {
     if (ids.isEmpty()) return emptyList()
     val idField = TASK_INFO.getField("taskId")
@@ -228,8 +228,8 @@ internal fun ShellService.seenOnMain(ids: Set<Int>): List<SettleBehind.Seen> {
 }
 
 /**
- * 等挪到主屏的任务 [moved] 退到用户看不见的地方,规则见 [SettleBehind]。不在 [launchLock] 里调:要等最多 [SettleBehind.TIMEOUT_MS]。
- * 读不了任务列表时返回 null(调用方照留,结果里写明没核对上)。
+ * Waits for tasks [moved] to the main screen to retreat out of the user's sight, rules in [SettleBehind]. Not called under [launchLock]: waits up to [SettleBehind.TIMEOUT_MS].
+ * Returns null when the task list is unreadable (the caller keeps them as-is and states in the result that it was not checked).
  */
 internal fun ShellService.settleBehind(moved: Set<Int>): SettleBehind.Plan.Done? = try {
     val start = SystemClock.uptimeMillis()
@@ -259,7 +259,7 @@ internal fun ShellService.settleBehind(moved: Set<Int>): SettleBehind.Plan.Done?
     null
 }
 
-/** 把主屏上的这些任务再排到最后面(过渡还没完的不算失败,下一轮再看)。 */
+/** Reorders these tasks on the main screen to the very back (ones whose transition is unfinished are not failures; looked at again next round). */
 internal fun ShellService.sendToBack(ids: Set<Int>) {
     val idField = TASK_INFO.getField("taskId")
     for (row in tasksOn(Display.DEFAULT_DISPLAY)) {
@@ -271,10 +271,10 @@ internal fun ShellService.sendToBack(ids: Set<Int>) {
     }
 }
 
-/** IActivityTaskManager.moveRootTaskToDisplay;接口不在时退回 `am display move-stack`(同一个调用)。 */
+/** IActivityTaskManager.moveRootTaskToDisplay; falls back to `am display move-stack` (the same call) when the interface is absent. */
 internal fun ShellService.moveRoot(taskId: Int, displayId: Int): Boolean = moveTask(taskId, displayId)
 
-/** IActivityTaskManager.removeTask(关掉任务,和最近任务里划掉一样);不行退回 `am stack remove`。 */
+/** IActivityTaskManager.removeTask (close the task, like swiping it away in recents); falls back to `am stack remove` when unavailable. */
 internal fun ShellService.removeTask(taskId: Int): Boolean = try {
     taskManager.javaClass.getMethod("removeTask", Int::class.java).invoke(taskManager, taskId) as Boolean
 } catch (t: Throwable) {
@@ -282,7 +282,7 @@ internal fun ShellService.removeTask(taskId: Int): Boolean = try {
     exec("am", "stack", "remove", "$taskId") == 0
 }
 
-/** 建一个 WindowContainerTransaction,经 IWindowOrganizerController.applyTransaction 交给系统;哪一步不行返回 false。 */
+/** Builds a WindowContainerTransaction and hands it to the system via IWindowOrganizerController.applyTransaction; returns false when any step fails. */
 @SuppressLint("PrivateApi")
 internal fun ShellService.transact(build: (Any) -> Unit): Boolean = try {
     val wct = WCT.getConstructor().newInstance()
@@ -300,7 +300,7 @@ internal fun ShellService.wctCall(wct: Any, method: String, token: Any, flag: Bo
     WCT.getMethod(method, Class.forName("android.window.WindowContainerToken"), Boolean::class.javaPrimitiveType).invoke(wct, token, flag)
 }
 
-/** 主屏上(没在用户眼前)的、上次任务留下的这份 App 的任务。用户之后自己用过的不算,也不再记着。 */
+/** This copy of the app's tasks left on the main screen (not in front of the user) by the last task. Ones the user has since used themselves do not count and are no longer remembered. */
 internal fun ShellService.keptOnMain(packageName: String, userId: Int): List<Any> {
     if (synchronized(kept) { kept.isEmpty() }) return emptyList()
     val idField = TASK_INFO.getField("taskId")
@@ -309,7 +309,7 @@ internal fun ShellService.keptOnMain(packageName: String, userId: Int): List<Any
     val activeField = runCatching { TASK_INFO.getField("lastActiveTime") }.getOrNull()
     val all = allTasks()
     val ids = synchronized(kept) {
-        // 已经不在的任务、用户自己拉到过前台的任务不再记着
+        // Tasks already gone, and tasks the user themselves pulled to the foreground, are no longer remembered.
         val alive = all.associateBy { idField.getInt(it) }
         kept.entries.removeAll { (id, k) ->
             val t = alive[id] ?: return@removeAll true
@@ -324,12 +324,12 @@ internal fun ShellService.keptOnMain(packageName: String, userId: Int): List<Any
     }
 }
 
-/** 把留在主屏后面的那个任务挪回 Mika 的屏;没有、或挪不了返回 false(调用方照常启动)。 */
+/** Moves the task left behind on the main screen back to Shiina's display; returns false when there is none, or it cannot move (the caller launches as usual). */
 internal fun ShellService.resumeKept(displayId: Int, packageName: String, userId: Int): Boolean {
     val row = runCatching { keptOnMain(packageName, userId).firstOrNull() }.getOrNull() ?: return false
     val id = TASK_INFO.getField("taskId").getInt(row)
     if (!moveRoot(id, displayId)) return false
-    // 收尾时没来得及取消隐藏的,挪回来补一次。
+    // Ones that did not get unhidden at close-out: moving back makes up the unhide once more.
     val token = runCatching { TASK_INFO.getField("token").get(row) }.getOrNull()
     if (token != null && !transact { wct -> wctCall(wct, "setHidden", token, false) }) {
         Log.w(TAG, "task $id is still hidden after moving it back to display $displayId")
@@ -338,7 +338,7 @@ internal fun ShellService.resumeKept(displayId: Int, packageName: String, userId
     return true
 }
 
-/** 冷启动前关掉上次任务留在主屏后面的那份(Mika 自己留下的,不是用户的状态)。 */
+/** Before a cold start, closes this copy left behind on the main screen by the last task (left by Shiina itself, not user state). */
 internal fun ShellService.dropKept(packageName: String, userId: Int) {
     keptOnMain(packageName, userId).forEach { t ->
         val id = TASK_INFO.getField("taskId").getInt(t)
@@ -346,7 +346,7 @@ internal fun ShellService.dropKept(packageName: String, userId: Int) {
     }
 }
 
-/** 所有屏上的任务,换成 [MainScreenLog.Task];页面种类读不到时当作普通 App 的页面。 */
+/** All displays' tasks, converted to [MainScreenLog.Task]; an unreadable page kind counts as an ordinary app page. */
 internal fun ShellService.taskRows(): List<MainScreenLog.Task> {
     val id = TASK_INFO.getField("taskId")
     val display = TASK_INFO.getField("displayId")
@@ -365,7 +365,7 @@ internal fun ShellService.taskRows(): List<MainScreenLog.Task> {
     }
 }
 
-/** 虚拟屏顶部任务的 uid(定向注入的目标);解析不到返回 null(退回非定向注入)。 */
+/** The uid of the virtual display's top task (the target of directed injection); null when unresolvable (falls back to undirected injection). */
 internal fun ShellService.topTaskUid(displayId: Int): Int? = try {
     val task = tasksOn(displayId).firstOrNull() ?: return null
     val top = TASK_INFO.getField("topActivity").get(task) as? ComponentName

@@ -23,7 +23,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 private const val DEFAULT_BASE_URL = "https://api.telegram.org"
-/** 被限流(429)后最多等多久;服务端没说等多久时按这个数。 */
+/** Maximum wait after rate limiting (429); used when the server names no wait. */
 private const val RATE_LIMIT_MAX_SEC = 15
 private const val RATE_LIMIT_DEFAULT_SEC = 2
 private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
@@ -97,10 +97,10 @@ data class TelegramMessage(
     val caption: String? = null,
     val photo: List<TelegramPhotoSize>? = null,
     val document: TelegramDocument? = null,
-    /** 一次相册(多选图片一起发)的几条消息共用它;单发一条时为 null。Bot API 里是字符串。 */
+    /** Shared by the messages of one album (multiple images sent together); null for single messages. A string in the Bot API. */
     @SerialName("media_group_id") val mediaGroupId: String? = null,
     @SerialName("reply_to_message") val replyToMessage: TelegramMessage? = null,
-    // 下面几种 Mika 收不了,只看有没有,内容不解析
+    // The following Shiina cannot receive; only presence is checked, contents unparsed.
     val voice: JsonElement? = null,
     val audio: JsonElement? = null,
     val video: JsonElement? = null,
@@ -110,7 +110,7 @@ data class TelegramMessage(
 ) {
     fun userText(): String = (text ?: caption).orEmpty().trim()
 
-    /** 带了图片以外的附件(语音、音频、视频、动图、贴纸、不是图片的文件)。 */
+    /** Carries attachments beyond images (voice, audio, video, animation, sticker, non-image files). */
     fun hasNonImageAttachment(): Boolean =
         voice != null || audio != null || video != null || videoNote != null || animation != null || sticker != null ||
             (document != null && !document.mimeType.orEmpty().lowercase().startsWith("image/"))
@@ -135,7 +135,7 @@ private data class TelegramEnvelope<T>(
     val result: T? = null,
     @SerialName("error_code") val errorCode: Int? = null,
     val description: String? = null,
-    /** 被限流(429)时才带。 */
+    /** Present only when rate-limited (429). */
     val parameters: TelegramErrorParameters? = null,
 )
 
@@ -172,18 +172,18 @@ private data class SendChatActionRequest(
     val action: String,
 )
 
-/** [retryAfterSec]:被限流(429)时服务端让等多少秒;别的错误、它没说时为 null。 */
+/** [retryAfterSec]: seconds the server asks to wait when rate-limited (429); null for other errors or when unspecified. */
 class TelegramApiException(val code: Int, message: String, val retryAfterSec: Int? = null) :
     IOException(message), com.example.shiina.core.run.ChannelRejection
 
-/** 被限流后等多久:服务端说了按它说的秒数,限在 1 到 [RATE_LIMIT_MAX_SEC] 秒;没说按 [RATE_LIMIT_DEFAULT_SEC] 秒(和 Slack 那边同一个取值)。 */
+/** Wait after rate limiting: the server's seconds when given, clamped to 1..[RATE_LIMIT_MAX_SEC]; otherwise [RATE_LIMIT_DEFAULT_SEC] (same value as Slack). */
 internal fun telegramRetryDelayMs(retryAfterSec: Int?): Long =
     (retryAfterSec ?: RATE_LIMIT_DEFAULT_SEC).coerceIn(1, RATE_LIMIT_MAX_SEC) * 1_000L
 class TelegramHttpException(val httpCode: Int) : IOException("Telegram HTTP $httpCode")
 
 /**
- * Bot API 拒绝了这个 token(401 撤销、404 作废):重试不会好,要用户重新绑定。
- * 错误体能解析时是 [TelegramApiException],解析不了时是 [TelegramHttpException],两种都算。
+ * The Bot API rejected this token (401 revoked, 404 invalidated): retrying cannot help; the user must rebind.
+ * A parseable error body is [TelegramApiException], unparseable is [TelegramHttpException]; both count.
  */
 fun Throwable.isRevokedToken(): Boolean = when (this) {
     is TelegramApiException -> code == 401 || code == 404
@@ -343,9 +343,9 @@ class TelegramApi(
     }
 
     /**
-     * 被限流(HTTP 429)时按服务端给的秒数等一次、把同一个请求重发一次;别的错误、重发还被拒照旧抛。
-     * 长回复分片连着发时同一个会话大约只放行每秒一条,不等的话第二条起整份回复记成发送失败。
-     * Discord、Slack 的出口也是这么做的。OkHttp 的 Call 不能提交两次,重试要新建,所以这里收 [Request]。
+     * When rate-limited (HTTP 429), wait the server-given seconds once and resend the same request once; other errors, or a refused resend, throw as usual.
+     * Long-reply fragments sent back-to-back get roughly one message per second per conversation; without waiting, parts from the second onward record as send failures.
+     * Discord and Slack outlets do the same. An OkHttp Call cannot be submitted twice, so retries build a new one; hence [Request] here.
      */
     private suspend fun executeCall(request: Request): String {
         var attempt = 0
@@ -438,7 +438,7 @@ class TelegramApi(
         const val MAX_CAPTION_CHARS = 1024
         const val MAX_DOWNLOAD_BYTES = 20L * 1024 * 1024
         const val DEFAULT_POLL_TIMEOUT_SEC = 30
-        /** Telegram getUpdates 默认和最大分页大小。 */
+        /** Telegram getUpdates default and maximum page sizes. */
         const val MAX_UPDATE_PAGE_SIZE = 100
 
         fun sanitizeToken(raw: String): String {
@@ -451,15 +451,5 @@ class TelegramApi(
         }
 
         fun isValidTokenFormat(raw: String): Boolean = TOKEN_REGEX.matches(sanitizeToken(raw))
-
-        /** Extracts the payload from `/start <code>` or `/start@botname <code>`. */
-        fun extractStartPayload(text: String): String? {
-            val trimmed = text.trim()
-            if (!trimmed.startsWith("/start")) return null
-            val parts = trimmed.split(Regex("\\s+"), limit = 2)
-            val cmd = parts[0]
-            if (cmd != "/start" && !cmd.startsWith("/start@")) return null
-            return parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
-        }
     }
 }

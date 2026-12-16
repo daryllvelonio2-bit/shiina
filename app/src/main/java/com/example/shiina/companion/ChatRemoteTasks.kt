@@ -59,7 +59,7 @@ import java.util.concurrent.ConcurrentHashMap
  *   card's answer is the next assistant bubble after it (empty if none).
  * - Attachments/uploads ride core `PendingUploads` through
  *   [ChatRemoteTaskFiles]: each upload is copied into the conversation
- *   workspace inbox and its `附件:` line is appended to the goal text
+ *   workspace inbox and its `Attachment:` line is appended to the goal text
  *   before dispatch, exactly like a picked chat attachment. Downloads
  *   list only this task's generated media (audio/video paths recorded
  *   on its card/result bubble) and only while its conversation is the

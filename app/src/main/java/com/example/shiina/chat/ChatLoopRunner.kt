@@ -122,16 +122,16 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Phase-1-minimal wiring of the core AgentLoop into Shiina chat, mirroring
- * Mika's RunAgentStage/RunToolStage assembly with every capability off:
+ * Shiina's RunAgentStage/RunToolStage assembly with every capability off:
  *
  * - Model: built by ProviderModelFactory from the persisted provider.
  * - Tools: `toolDispatcher` with [PhoneScreenPort] wrapping the real
  *   [AnyAppScreenPort], so the phone capability opens whenever the
  *   accessibility service is on (the assembler drops it when the service
- *   is off). Capabilities are `null` on the spec: that is Mika's default
+ *   is off). Capabilities are `null` on the spec: that is Shiina's default
  *   set.
  * - Web (P113): the built-in browser port ([BrowserStore.webPort]) plus
- *   [DirectFetch] for `web_fetch` (Mika's always-direct fallback when no
+ *   [DirectFetch] for `web_fetch` (Shiina's always-direct fallback when no
  *   Ollama search is configured; Shiina has no search-provider store yet,
  *   so `web_search` tool stays absent and core's fetch failure text points
  *   the model at the browser). Sandbox (P114): the shared [sandbox] port
@@ -150,15 +150,15 @@ import java.util.concurrent.TimeUnit
  *   calendar, take/present, other-user copies) run through the wrapped
  *   port; `phone_system_command` stays honestly `no_app_open` (no shell
  *   helper this wave) and `phone_ask_app_ai` is retired in core.
- * - Memory: Mika's RunPrepStages wiring — the shared core MemoryStore +
+ * - Memory: Shiina's RunPrepStages wiring — the shared core MemoryStore +
  *   ProfileStore + TaskMemoryStore from [MemoryRuntime] go into both the
  *   tool config (memory_search/save/edit, profile_edit) and the AgentLoop
  *   (memory retrieve/inject + profile snapshot), with a fresh
- *   [UserUtterances] per run. After a succeeded run, Mika's auto-extract
+ *   [UserUtterances] per run. After a succeeded run, Shiina's auto-extract
  *   ([MemoryExtractor]) runs in the background and publishes RunNotes.
- * - AgentLoop: Mika's product settings reduced to what text chat needs —
+ * - AgentLoop: Shiina's product settings reduced to what text chat needs —
  *   knowledge/screenMaps null, confirmations gate present,
- *   reviewFinalAnswer off with verifier null (Mika's own product path: with
+ *   reviewFinalAnswer off with verifier null (Shiina's own product path: with
  *   review off, conclude() only collects sources and never consults a
  *   verifier), streamed replies on so preview text reaches the UI, no step
  *   limit, 5-minute input/confirm timeouts matching the chat card copy.
@@ -177,7 +177,7 @@ import java.util.concurrent.TimeUnit
  *   (the takeover UI in RunDetailPage calls begin/end/userInput on it —
  *   see [manualControl]).
  * - Run entry: [AgentLoop.start] (RunHandle) so steer/answer/confirm/cancel
- *   all go through the one RunInbox, like Mika.
+ *   all go through the one RunInbox, like Shiina.
  */
 class ChatLoopRunner(
     private val scope: CoroutineScope,
@@ -203,11 +203,11 @@ class ChatLoopRunner(
     private val onGeneratedVideo: (GeneratedVideo) -> Unit = {},
     /**
      * P194 guest run (group non-owner with phone tasks off): chat-only,
-     * fixed at construction like Mika's TaskRun.guest. Propagated into
+     * fixed at construction like Shiina's TaskRun.guest. Propagated into
      * RunSpec.guest in start() (core RunAssembler then offers no
      * capability and only GUEST_VERBS general tools), and the owner-data
      * wiring in start() (memory/profile, personal knowledge/skills, MCP,
-     * learning, replay) is withheld to match Mika's guest execution.
+     * learning, replay) is withheld to match Shiina's guest execution.
      */
     private val guest: Boolean = false,
     /** P194: the group member this guest turn speaks for (group prompt section); null = unnamed. */
@@ -287,17 +287,17 @@ class ChatLoopRunner(
             threadId = effectiveConversationId,
             priorTurns = priorTurns,
             provenance = RunProvenance(), // Ui + Present: ask_user stays available
-            capabilities = null, // Mika's default set; emptySet() would open nothing at all
+            capabilities = null, // Shiina's default set; emptySet() would open nothing at all
             // P194: guest runs are chat-only — RunAssembler drops every
             // capability provider and keeps only GUEST_VERBS general tools.
             guest = guest,
         )
-        // Memory wiring mirrors Mika's RunPrepStages: the stores are read off
+        // Memory wiring mirrors Shiina's RunPrepStages: the stores are read off
         // the main thread (first access decrypts the memory file), then the
         // same instances go to the tools and to the AgentLoop.
         return scope.launch(Dispatchers.IO) {
             val runtime = MemoryRuntime.of(context)
-            // P194: a guest turn gets no owner memory/profile at all (Mika:
+            // P194: a guest turn gets no owner memory/profile at all (Shiina:
             // useMemory off — no retrieval, no injection, no profile snapshot).
             val memory = if (guest) null else runtime.store()
             val profileSnapshot = if (guest) emptyList()
@@ -306,9 +306,9 @@ class ChatLoopRunner(
             priorTurns.forEach { utterances.addEarlier(it.userText) }
             // Bundled knowledge/skills catalog (disk read — on IO here).
             // P115: personal skills merge into the catalog (same store the
-            // skill_save/skill_import tools write), with Mika's legacy-name
+            // skill_save/skill_import tools write), with Shiina's legacy-name
             // rewrite for older skill bodies.
-            // P194: guest runs see the bundled catalog only (Mika RunPrepStages).
+            // P194: guest runs see the bundled catalog only (Shiina RunPrepStages).
             val personalSkills = if (guest) null else runCatching { AndroidPersonalSkills(context) }.getOrNull()
             val bundledSkills = runCatching { GuideCatalog.loadBundled() }.getOrNull()
             val skills = when {
@@ -319,13 +319,13 @@ class ChatLoopRunner(
                 }.getOrDefault(bundledSkills)
                 else -> bundledSkills
             }
-            // P149: knowledge store for prompt assembly (Mika
+            // P149: knowledge store for prompt assembly (Shiina
             // RunPrepStages essence): bundled entries + the user's own
             // notes (personal/apps|sites/NOTES.md) + learned app notes
             // (legacy tool names rewritten). Any failure -> null, and
             // AgentLoop simply injects no knowledge lines.
             // P194: bundled knowledge only for guest runs — the owner's notes
-            // and learned app notes never enter a guest prompt (Mika).
+            // and learned app notes never enter a guest prompt (Shiina).
             val knowledgeStore = if (guest) runCatching {
                 KnowledgeStore(KnowledgeStore.loadBundled())
             }.getOrNull() else runCatching {
@@ -338,7 +338,7 @@ class ChatLoopRunner(
                 )
             }.getOrNull()
             // P17/P38: route store + decision model for replay matching
-            // (Mika RunAgentStage essence). The store is the process-wide
+            // (Shiina RunAgentStage essence). The store is the process-wide
             // file store; the decision client is null when its settings say
             // off/incomplete (RouteMatcher then keeps the light/main model
             // extraction path, exactly as core documents).
@@ -348,7 +348,7 @@ class ChatLoopRunner(
             }.getOrNull()
             // P115–P119 setup (all on IO; every failure degrades to
             // "capability absent", never to a broken run):
-            // - media ports: built only for a configured model (Mika parity:
+            // - media ports: built only for a configured model (Shiina parity:
             //   no image/voice/video choice → no capability at all).
             val mediaPorts = runCatching {
                 buildMediaPorts(
@@ -368,7 +368,7 @@ class ChatLoopRunner(
             }
             val folderImporter = grantedFolders?.let { AndroidDeviceFiles.folderImporter(context.applicationContext, it) }
             // - miniapps (P118): the process-wide runtime port; the runtime's
-            //   host callbacks (askMika/ai/script) stay honestly unwired
+            //   host callbacks (askShiina/ai/script) stay honestly unwired
             //   inside MiniAppsRuntime until a host trigger store exists.
             val miniAppPort = runCatching {
                 com.example.shiina.miniapps.MiniAppsRuntime.get(context.applicationContext).port
@@ -403,7 +403,7 @@ class ChatLoopRunner(
             // P120–P122 wiring (setup reads + MCP connects happen here, on
             // IO, before the dispatcher is built; every failure degrades to
             // "capability absent", never to a broken run):
-            // - channelOwner: only when a channel is bound (Mika parity) —
+            // - channelOwner: only when a channel is bound (Shiina parity) —
             //   snapshot + mid-run recheck live in AndroidChannelOwnerPort.
             val channelOwner = runCatching {
                 com.example.shiina.channels.AndroidChannelOwnerPort(context, spec.id.value)
@@ -425,7 +425,7 @@ class ChatLoopRunner(
             }.getOrNull()
             // - MCP: connect every enabled server once (≤15s each); failures
             //   are named in the log, the run proceeds without that server.
-            //   P194: guest runs connect none (Mika RunToolStage).
+            //   P194: guest runs connect none (Shiina RunToolStage).
             val mcpConnections = if (guest) null else runCatching {
                 com.example.shiina.mcpbridge.McpConnections.connectEnabled(context, effectiveConversationId)
             }.getOrNull()
@@ -561,14 +561,14 @@ class ChatLoopRunner(
                 accountPick != null -> directChain(accountPick.model)
                 else -> directChain(model.name)
             }
-            // Mika routes light steps separately only when light is a different
+            // Shiina routes light steps separately only when light is a different
             // config from main (`routeLightSeparately`). Identity is the
             // resolved (provider, model) pair (P4): the same model id served
             // by two providers is two different configs.
             val routedLight = lightBuilt?.takeIf { (lm, lp) ->
                 !(lp == effectiveProviderName && lm.name == effectiveMainModelId) && lm.capabilities.toolCalls
             }?.first
-            // Light waterfall (Mika lightFallbackChain): the light role's own
+            // Light waterfall (Shiina lightFallbackChain): the light role's own
             // fallback chain, built exactly like the main direct chain
             // (ProviderStore.fallbackChain excluding the light model itself),
             // gated to tools-capable models and never the running main model.
@@ -579,9 +579,8 @@ class ChatLoopRunner(
                     .filter { it.name != lm.name && it.name != effectiveMainModelId && it.capabilities.toolCalls }
             }.orEmpty()
             val fallbackModels = fallbackBuilt.map { it.first }
-            val fallbackProviderIds = fallbackBuilt.map { it.second }
             val basePrompt = SystemPrompt.withLanguage(
-                // P194: guest turns get Mika's group-member prompt section
+                // P194: guest turns get Shiina's group-member prompt section
                 // (not the owner; the member id fills {{member}}).
                 if (guest) SystemPrompt.inGroup(
                     SystemPrompt.identity("Shiina"), false, guestMemberId.orEmpty(),
@@ -601,11 +600,11 @@ class ChatLoopRunner(
                 context, spec.id.value, runManualControl,
             )
             // P4 vision: persisted vision pick (RoleChoices Vision role) built
-            // like Mika's snapshot.vision; only models whose capabilities say
+            // like Shiina's snapshot.vision; only models whose capabilities say
             // they can see images enter the chain (plus fallback-chain models
-            // that can). Mika's RunToolStage shares one service with children;
+            // that can). Shiina's RunToolStage shares one service with children;
             // visionEnabled on the dispatcher follows the main model's
-            // capability, exactly as Mika's child assembly does.
+            // capability, exactly as Shiina's child assembly does.
             val visionService = runCatching {
                 val visionPick = RoleChoices.effectiveRoles(appCtx)[ModelRole.Vision]
                 val visionModel = visionPick?.let { pick ->
@@ -631,15 +630,15 @@ class ChatLoopRunner(
             // P28: spawn_agent host. Children get a slim dispatcher (phone /
             // web / sandbox only, no memory/self/media ports, no child host
             // of their own) over the same model and screen/web ports, like
-            // Mika's child assembly. Records live in the one process-wide
+            // Shiina's child assembly. Records live in the one process-wide
             // file ledger (core FileChildRunStore over filesDir/children-v3.json,
-            // MikaApp.childRuns parity — shared so concurrent parents never
+            // ShiinaApp.childRuns parity — shared so concurrent parents never
             // rewrite each other's ledger).
             val childHost = ChildAgentRunner(
                 create = { childSpec, _ ->
                     val childTools = toolDispatcher(
                         PhoneScreenPort(com.example.shiina.a11y.AnyAppScreenPort(context), context, muter = runMuter),
-                        // P4: children share the main run's vision service (Mika parity).
+                        // P4: children share the main run's vision service (Shiina parity).
                         visionEnabled = effectiveModel.capabilities.vision,
                         vision = visionService,
                         imageOps = com.example.shiina.media.BitmapImageOps,
@@ -679,7 +678,7 @@ class ChatLoopRunner(
                 // other-user app copies. deepLinks=true opens phone_open_link.
                 PhoneScreenPort(com.example.shiina.a11y.AnyAppScreenPort(context), context, muter = runMuter),
                 // P4 vision: enabled follows the main model's capability
-                // (Mika RunToolStage); the service is the persisted vision
+                // (Shiina RunToolStage); the service is the persisted vision
                 // pick + its vision-capable fallback chain, or null when no
                 // configured model can see images (tools then gate honestly).
                 visionEnabled = effectiveModel.capabilities.vision,
@@ -691,7 +690,7 @@ class ChatLoopRunner(
                 runSpec = spec,
                 userScreens = userScreens,
                 memory = memory,
-                // P194: no owner profile/task-memory for guest runs (Mika keys
+                // P194: no owner profile/task-memory for guest runs (Shiina keys
                 // both off the memory switch); the assembler drops their
                 // tools for guest anyway, but the config must not carry them.
                 profile = if (memory != null) runtime.profile() else null,
@@ -719,7 +718,7 @@ class ChatLoopRunner(
                 webFetch = WebSearchStore.buildWebFetch(context),
                 skills = skills,
                 // Web-upload path gate: only this conversation's own workspace
-                // dir, symlink-resolved (Mika uploadCheck semantics).
+                // dir, symlink-resolved (Shiina uploadCheck semantics).
                 workspacePath = { path -> workspaceUploadCheck(context, effectiveConversationId, path) },
                 // Shared sandbox port (also TerminalRoot's); null = no sandbox tools.
                 sandbox = sandbox,
@@ -806,7 +805,7 @@ class ChatLoopRunner(
             // ParallelCapability); the gate below takes this run's seat at
             // its first gated write and the teardown paths release it.
             val phoneSeats = sharedPhoneSeats(context)
-            // P14: task stages for the capsule chip (Mika chipStages); the
+            // P14: task stages for the capsule chip (Shiina chipStages); the
             // planner model below is the light pick, else the main model.
             var taskStages: TaskStages? = null
             taskStages = TaskStages {
@@ -835,7 +834,7 @@ class ChatLoopRunner(
             // replay gate below and terminal route recording share them.
             val speedFlags = com.example.shiina.settings.FeatureFlags.speedFlags(context)
                 .copy(lightSteps = routedLight != null)
-            // Opening facts on this IO setup (Mika RunPrepStages parity):
+            // Opening facts on this IO setup (Shiina RunPrepStages parity):
             // - installedApps: launchable apps (package, display name) for
             //   AppCandidates — the same PackageManager read the phone
             //   port's listApps does; failure reads as no candidates.
@@ -843,7 +842,7 @@ class ChatLoopRunner(
             //   records "name · revision"; Shiina prefs carry no revision and
             //   the persona text never enters the label). Guest turns carry
             //   no owner persona.
-            // - one-shot chains (Mika LearnKit): the outcome judge and the
+            // - one-shot chains (Shiina LearnKit): the outcome judge and the
             //   stop-summary writer share RetryingChatModel over this run's
             //   own main/light chains, light first.
             val installedAppsList = runCatching {
@@ -904,13 +903,13 @@ class ChatLoopRunner(
                     }
                     setWaiting(null)
                 },
-                // P10/P16: persisted speed flags (FeatureFlags, Mika defaults
+                // P10/P16: persisted speed flags (FeatureFlags, Shiina defaults
                 // v2-v6 applied once). lightSteps additionally requires a real
                 // distinct light pick above — without one it would idle.
                 flags = speedFlags,
                 // P17/P38 replay matching: only when the replay speed flag is
                 // on and a route store exists; matcher model is the light
-                // pick else the running model (Mika RunAgentStage).
+                // pick else the running model (Shiina RunAgentStage).
                 // P194: no owner recorded routes replay into a guest run.
                 routes = if (!guest && speedFlags.replay && routeStore != null) {
                     RouteMatcher(lightModel ?: effectiveModel, routeStore, knowledgeStore, decisionBuilt) { detail ->
@@ -922,15 +921,10 @@ class ChatLoopRunner(
                 stages = taskStages,
                 trace = runTrace,
                 modelFallbacks = fallbackModels,
-                // Parallel to [model] + fallbacks: slot 0 is the RUNNING
-                // model's provider (null when it came from no saved
-                // provider), not the persisted primary's — the two differ
-                // under a per-chat override.
-                modelChainProviderIds = listOf(effectiveProviderName) + fallbackProviderIds,
                 // Opening-fact seams (see the setup block above): installed
                 // apps for candidate matching, the persona label, and the
                 // post-run judge/stop writer over the one-shot chains.
-                // P13: stop summaries label tools via Mika's ToolLabels table
+                // P13: stop summaries label tools via Shiina's ToolLabels table
                 // (app/ui/ToolLabels.kt), as core's default identity would
                 // otherwise leak raw tool names into the wrap-up text.
                 stopLabel = com.example.shiina.ui.ToolLabels()::label,
@@ -940,7 +934,7 @@ class ChatLoopRunner(
                     oneShotLight ?: oneShotMain, oneShotMain,
                     language = Locale.getDefault().toLanguageTag(),
                 ),
-                // Mika ConfirmationNotifier.appLabel: display name, else the
+                // Shiina ConfirmationNotifier.appLabel: display name, else the
                 // package name itself (root commands are worded by core).
                 stopAppLabel = { pkg ->
                     runCatching {
@@ -1046,19 +1040,19 @@ class ChatLoopRunner(
                 memory?.let { mem ->
                     learnAftermath(runtime, mem, utterances, spec, goal, terminal, effectiveModel, tools.savedChanges, agent.usedMemoryIds)
                 }
-                // P146+P144 terminal learning (Mika RunLearning subsets;
+                // P146+P144 terminal learning (Shiina RunLearning subsets;
                 // skill drafting/app-knowledge drafting stay unported in
                 // learnAftermath's note). Runs on this IO dispatcher and
                 // can never change the run's outcome.
                 runCatching {
                     // P194: guest turns learn nothing — no skill outcomes, no
-                    // task-memory summary, no recorded route (Mika switches
+                    // task-memory summary, no recorded route (Shiina switches
                     // every learning switch off for guest runs).
                     if (guest) return@runCatching
                     val eventsSnap = accumulatedEvents.toList()
                     // P146: record the outcome on the one personal skill
                     // actually followed (read-only uses and ambiguous
-                    // multi-skill runs record nothing, per Mika #569).
+                    // multi-skill runs record nothing, per Shiina #569).
                     val outcome = RunOutcome.recorded(eventsSnap) ?: RunOutcome.Unknown
                     val skillResult = SkillOutcomes.resultOf(terminal, outcome)
                     val store = personalSkills
@@ -1088,7 +1082,7 @@ class ChatLoopRunner(
                         runHandle.id.value,
                     )
                     if (summary != null) runtime.taskMemory().add(summary)
-                    // P17 route recording (Mika RunTeardown.saveRoute): a
+                    // P17 route recording (Shiina RunTeardown.saveRoute): a
                     // succeeded run worth replaying (core RouteRecorder
                     // decides — spoiled/interactive/protected runs return
                     // null) is stored with its app versions for the next
@@ -1156,7 +1150,7 @@ class ChatLoopRunner(
                 runCatching { mcpConnections?.close() }
                 phoneSeats.release(spec.id.value)
                 // P238: a cancelled job still leaves its persisted files +
-                // record behind (Mika closes its RunHandle on every path);
+                // record behind (Shiina closes its RunHandle on every path);
                 // best-effort only — the cancellation itself always propagates.
                 if (devOptions.recordRunHistory) {
                     runCatching {
@@ -1229,7 +1223,7 @@ class ChatLoopRunner(
     }
 
     /**
-     * Mika's post-run memory learning (RunLearning.learn, memory part only —
+     * Shiina's post-run memory learning (RunLearning.learn, memory part only —
      * Shiina has no skill drafting): after a succeeded UI run that did not
      * read the web, extract durable facts from what the user said and
      * publish RunNotes for the result card. Runs on the IO dispatcher the
@@ -1247,11 +1241,11 @@ class ChatLoopRunner(
         usedMemory: List<String>,
     ) {
         if (end !is TaskState.Succeeded) return
-        // Mika's learnable gate (RunLearning): a Ui run that succeeded, with a
+        // Shiina's learnable gate (RunLearning): a Ui run that succeeded, with a
         // run id to hang the notes on. The phone capability may have read the
-        // screen, so Mika's readWeb/readNotices exclusions apply to memory
+        // screen, so Shiina's readWeb/readNotices exclusions apply to memory
         // extraction only when the run actually read the web; web reads are
-        // visible in toolNames, and memory is always on (Mika's
+        // visible in toolNames, and memory is always on (Shiina's
         // MemorySwitches defaults, no user switch).
         val changes = saved.toMutableList()
         val said = utterances.all
@@ -1313,7 +1307,7 @@ class ChatLoopRunner(
         private var sharedChildStore: FileChildRunStore? = null
 
         /**
-         * P28: the one process-wide child-run ledger (MikaApp.childRuns):
+         * P28: the one process-wide child-run ledger (ShiinaApp.childRuns):
          * `filesDir/children-v3.json`. A per-run instance would re-read the
          * file each run and whole-file rewrites from concurrent parents
          * would drop each other's records.
@@ -1329,9 +1323,9 @@ class ChatLoopRunner(
 
         /**
          * P26: the one process-wide phone-seat pool every runner shares
-         * (Mika keeps this in its task registry). The seat count is read
+         * (Shiina keeps this in its task registry). The seat count is read
          * once from [ParallelCapability] for this device (SDK + low-RAM),
-         * with Mika's internal default max, which is not a user setting.
+         * with Shiina's internal default max, which is not a user setting.
          */
         private fun sharedPhoneSeats(context: Context): PhoneSeats {
             sharedSeats?.let { return it }
@@ -1349,7 +1343,7 @@ class ChatLoopRunner(
         }
 
         /**
-         * Web-upload gate (Mika `uploadCheck`): the path must normalize
+         * Web-upload gate (Shiina `uploadCheck`): the path must normalize
          * inside this conversation's workspace, resolve (symlinks followed,
          * canonical form still inside) to a real regular file there — Ok;
          * anything escaping the workspace (incl. the read-only skills tree)
@@ -1369,7 +1363,7 @@ class ChatLoopRunner(
 // ============================================================================
 // P117 model routing (ChatLoopRunner-owned): build the media models from the
 // persisted provider + the user's image/video model choices, mirroring
-// Mika's ProviderServices routing on Shiina's slimmer provider shape.
+// Shiina's ProviderServices routing on Shiina's slimmer provider shape.
 // No choice / unrecognized provider → null (capability stays absent).
 // ============================================================================
 
@@ -1500,7 +1494,7 @@ internal fun buildMediaPorts(
 }
 
 /**
- * Image capabilities for a provider+model, by vendor URL first (Mika's
+ * Image capabilities for a provider+model, by vendor URL first (Shiina's
  * vendor table, reduced to URL recognition) then by preset dialect caps.
  * Anthropic-kind providers cannot generate images → null.
  */

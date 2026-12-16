@@ -6,7 +6,7 @@ Your reply was cut off by the output limit before it was complete. Continue the 
 Before this answer goes to the user:
 These items in your answer do not appear in anything you read during this task:
 - ¥89
-- 「已发送」
+- "Sent"
 Check this: read the place again if you can, then reply with your corrected final answer. Anything you still cannot confirm, say plainly in the answer that you could not confirm it instead of stating it as fact. This check happens once; your next answer goes to the user.
 ### language_nudge
 Before this answer goes to the user: it is written mostly in Chinese, but the user's latest message is in Latin script. Rewrite the whole answer in the language of the user's latest message. Translate what you read; keep the original only for proper names, or for labels the user must find on the screen, written as "translation (original)". Do not change any value: numbers, dates, amounts, units and names stay exactly as read. This check happens once; your next answer goes to the user.
@@ -17,7 +17,7 @@ If the result the task asks for needs a feature, menu, setting, page, item or va
 ### give_up_advice
 You keep repeating without progress. Stop revisiting the same places. If a specific missing choice or detail from the user would decide the next route, call ask_user and ask it once. Otherwise, continue only with a concrete untried route; if there is none, call end_not_done with the confirmed partial result, what is still missing and what you checked. If the result the task asks for needs a feature, menu, setting, page, item or value that is not there, call end_not_done listing what you checked. Only a yes/no question about whether something exists is answered by its absence: if the app's own search gave a definitive none, reply that it does not exist, quoting the text it showed.
 ### repeated_input_advice
-You have already typed "外卖" 3 times in this task; typing it again will show the same result. If what you have checked shows the target is not there, stop. If the result the task asks for needs a feature, menu, setting, page, item or value that is not there, call end_not_done listing what you checked. Only a yes/no question about whether something exists is answered by its absence: if the app's own search gave a definitive none, reply that it does not exist, quoting the text it showed.
+You have already typed "takeout" 3 times in this task; typing it again will show the same result. If what you have checked shows the target is not there, stop. If the result the task asks for needs a feature, menu, setting, page, item or value that is not there, call end_not_done listing what you checked. Only a yes/no question about whether something exists is answered by its absence: if the app's own search gave a definitive none, reply that it does not exist, quoting the text it showed.
 ### progress_check
 Progress check: 10 of 20 steps used and the task is not finished. If what you have checked so far (search inside the app, its main menus) shows the target is not there or cannot be reached, stop now. If the result the task asks for needs a feature, menu, setting, page, item or value that is not there, call end_not_done listing what you checked. Only a yes/no question about whether something exists is answered by its absence: if the app's own search gave a definitive none, reply that it does not exist, quoting the text it showed. Continue only if you have a concrete, untried next place to look.
 ### final_turn
@@ -26,7 +26,7 @@ You are out of steps; no more phone actions are possible. If the task is done, r
 Your acceptance criteria are satisfied or the confirmed count has reached its total. Do not do more work, repeat checks or prove the result again. Reply to the user now with the confirmed result. If the progress report was wrong, call end_not_done with what is actually missing; do not call any other tool.
 ### no_new_data_closeout
 The last 5 data-collection results contained no new content. Stop scrolling, rereading and collecting. Reply with the requested result if the collected data is complete. Otherwise call end_not_done with the confirmed partial result, the latest boundary reached, and what is still missing. Do not call any other tool.
-Latest confirmed progress: 已收集 · 12 · 2026-10-31
+Latest confirmed progress: collected · 12 · 2026-10-31
 ### screenshot_note
 Current screenshot for the observation above.
 ### file_image_note
@@ -77,7 +77,7 @@ The user says they finished it themselves. Only observe to read the app's curren
 ### loop.repeating_items
 Your last steps repeat the same cycle — open an item, act on it, go back — 3 times in a row. If items remain, finish them in one do_each call instead of one item per turn: item says how to recognize one entry (role/text/resourceId), body is the steps for ONE item with "@item" as targetText, ending with back.
 ### loop result 1.o1
-{"ok":true,"currentApp":"com.x","snapshotId":"snap1","screenshotId":1,"screenChangedDuringRead":false,"viewport":{"width":1080,"height":2400},"elements":[{"ref":"@e1","role":"button","name":"搜索","center":{"x":500,"y":50},"size":[999,100],"resourceId":"a:id/s"}],"truncated":false,"moreTools":"From your next call on you also have the full phone tools (phone_observe, phone_list_elements, phone_tap, phone_scroll and the rest), with their descriptions and how to use them."}
+{"ok":true,"currentApp":"com.x","snapshotId":"snap1","screenshotId":1,"screenChangedDuringRead":false,"viewport":{"width":1080,"height":2400},"elements":[{"ref":"@e1","role":"button","name":"Search","center":{"x":500,"y":50},"size":[999,100],"resourceId":"a:id/s"}],"truncated":false,"moreTools":"From your next call on you also have the full phone tools (phone_observe, phone_list_elements, phone_tap, phone_scroll and the rest), with their descriptions and how to use them."}
 ### loop result 1.o2
 {"ok":false,"error":"parallel_tool_call_skipped","message":"Phone actions run one at a time. Observe the result of the first action, then try again."}
 ### loop result 1.c

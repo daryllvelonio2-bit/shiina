@@ -36,7 +36,7 @@ sealed interface Picked {
 }
 
 /**
- * Reads what the ＋ sheet's Camera / Photos / Files flows hand back, and keeps
+ * Reads what the  +  sheet's Camera / Photos / Files flows hand back, and keeps
  * the picked metadata the composer's chips and thumbnails need.
  *
  * The state's [Attachment] only carries a name and a kind today, so the real
@@ -167,7 +167,7 @@ sealed interface CaptureTarget {
 }
 
 /**
- * Camera hand-off for the ＋ sheet. Shiina's preferred target is a
+ * Camera hand-off for the  +  sheet. Shiina's preferred target is a
  * FileProvider-backed cache file; because the provider lives in the manifest
  * (owned elsewhere in this repo), the capture falls back to a pending
  * MediaStore image, which needs no manifest entry at all. Both are real

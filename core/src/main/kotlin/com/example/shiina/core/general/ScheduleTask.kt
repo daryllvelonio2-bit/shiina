@@ -139,15 +139,15 @@ internal object ScheduleTask : AgentTool {
                 }
                 else -> return ToolExecution(okObj { put("changed", false); put("reason", "invalid_op") })
             }
-            // 立即跑一次(run_now)只是让计划现在开跑,不是改了计划本身
+            // Running once now (run_now) only starts the schedule now; it does not change the schedule itself
             return ToolExecution(committed = changed && op != "run_now", content = okObj {
                 put("changed", changed)
-                // 改时间不一定动开关(用户暂停的仍暂停,跑完的一次性计划重新打开):和 edit 一样说清现在开着没有
+                // Changing the time does not necessarily touch the on/off switch (a paused schedule stays paused, a finished one-off schedule reopens): as with edit, state clearly whether it is on now
                 if (changed && op == "reschedule") admin.list(thread).firstOrNull { it.id == id }?.let { plan ->
                     put("enabled", plan.enabled)
                     stillOffNote(null, plan.enabled)?.let { put("note", it) }
                 }
-                // 计划在、却没改成:只有恢复认领过(跑过或正在跑)的一次性计划会这样
+                // The schedule exists but was not changed: only a one-off schedule that was claimed for resumption (already ran or is running) ends up like this
                 if (!changed) put("reason", if (op == "resume" && admin.list(thread).any { it.id == id }) "already_ran" else "plan_not_found")
             })
         }
@@ -177,8 +177,8 @@ internal object ScheduleTask : AgentTool {
                 nextCalendarAt(clocks, zone, days, maxOf(System.currentTimeMillis(), (firstMs ?: 0) - 1))
             }
         }.getOrElse { return ToolExecution(okObj { put("scheduled", false); put("reason", "invalid_time") }) }
-        // 一次性计划的时间已过就拒绝,和 reschedule、手动编辑、外部广播一致;否则存下后马上执行。
-        // 固定间隔的照收:模型常把 `at` 填成现在表示「从现在开始每 N 分钟」,马上跑第一次正是用户要的
+        // Reject a one-off schedule whose time has already passed, consistently with reschedule, manual edits, and external broadcasts; otherwise it would run immediately after being saved.
+        // Fixed-interval schedules are accepted as-is: the model often fills `at` with now to mean "every N minutes from now", and running the first time immediately is exactly what the user wants
         if (clocks == null && interval == null && at <= System.currentTimeMillis()) return ToolExecution(okObj {
             put("scheduled", false); put("reason", "time_not_future")
         })
@@ -215,18 +215,18 @@ internal object ScheduleTask : AgentTool {
             if (!saved.onTime) {
                 put("exactAlarm", false)
                 put("userNotified", saved.userNotified)
-                put("message", "Saved, but the phone has not granted Mika the alarms & reminders permission, so this task may run late or not start at all. " +
-                    (if (saved.userNotified) "Mika has just shown the user a notification that opens the setting. "
+                put("message", "Saved, but the phone has not granted Shiina the alarms & reminders permission, so this task may run late or not start at all. " +
+                    (if (saved.userNotified) "Shiina has just shown the user a notification that opens the setting. "
                     else "The user has not been shown a prompt for it this time. ") +
-                    "Tell the user plainly that scheduled tasks need this permission and that it can be turned on from Mika's scheduled tasks page.")
+                    "Tell the user plainly that scheduled tasks need this permission and that it can be turned on from Shiina's scheduled tasks page.")
             }
         })
     }
 
     /**
-     * 改完(edit / reschedule)计划仍关着时给模型的话:对话里先前的回复可能还说它开着(用户是在计划页暂停的),
-     * 光一个 enabled:false 会被当成自己改坏了、接着去 resume。[requested] 是模型在 edit 里带的 enabled(没带为 null),
-     * 和结果不一致时说明 edit 不管开关。开着且没带 enabled 时不说话。
+     * What to tell the model when, after an edit/reschedule, the schedule is still off: an earlier reply in the conversation may still say it is on (the user paused it on the schedules page),
+     * and a bare enabled:false may be taken as "I broke it myself" and followed by a resume. [requested] is the enabled the model passed in edit (null if not passed),
+     * and a mismatch with the result means edit does not touch the switch. Say nothing when it is on and enabled was not passed.
      */
     private fun stillOffNote(requested: Boolean?, enabled: Boolean): String? = buildList {
         if (requested != null && requested != enabled) add("edit does not turn plans on or off, so enabled was not changed; " +
@@ -249,7 +249,7 @@ internal object ScheduleTask : AgentTool {
 
     private fun invalidWindow(): Nothing = throw PlanValidationException(PlanValidation.InvalidExecutionWindow)
 
-    /** 省略时编辑保留原窗口；自定义时间、时区与手动编辑器共用解析规则。 */
+    /** When omitted, editing keeps the original window; custom times and time zones share the manual editor's parsing rules. */
     private fun executionSpec(a: Args, original: TriggerDefinition? = null): ExecutionSpec {
         val previous = original?.toPlanDraft()
         val raw = a.str("executionWindow")
@@ -287,7 +287,7 @@ internal object ScheduleTask : AgentTool {
         PlanExecutionWindow.Custom -> "custom"
     }
 
-    /** 缺省字段保留；清空钟点/间隔、条件、提醒和冷却有显式的空值语义。验证与页面共用。 */
+    /** Default fields are kept; clearing hour/interval, condition, reminder, and cooldown have explicit empty-value semantics. Validation is shared with the page. */
     private fun editedPlan(a: Args, original: TriggerDefinition): TriggerDefinition {
         val goal = a.str("goal", max = 4000) ?: original.goal
         val reminder = a.str("reminder", min = 0, max = 2000)?.trim()?.ifEmpty { null }
@@ -324,8 +324,8 @@ internal object ScheduleTask : AgentTool {
             weekdays = weekdays.toSet(),
             repeat = when { clocks.isNotEmpty() -> if (weekdays.isEmpty()) PlanRepeat.Daily else PlanRepeat.Weekly
                 interval != null -> PlanRepeat.Interval; else -> PlanRepeat.Once },
-            // 开关不归 edit 管:模型常按对话里过时的「已启用」把 enabled 一并带上,用户在计划页暂停的计划就被悄悄打开。
-            // 开 / 关只走 pause / resume;跑完自动关掉的一次性计划改了时间要重新打开,由宿主按执行账本判断(rescheduledTo 同一规则)
+            // The switch is not edit's business: the model often includes enabled following a stale "enabled" in the conversation, silently reopening a schedule the user paused on the schedules page.
+            // On/off only goes through pause/resume; a one-off schedule that auto-closed after running must reopen when its time changes, judged by the host from the execution ledger (same rule as rescheduledTo)
             whenIdle = a.bool("whenIdle", original.idleOnly), enabled = original.enabled, notifyWhen = notify,
             cooldownMinutes = cooldown?.takeIf { it > 0 }?.toString() ?: if (cooldown == null) original.cooldownMs?.let { (it / 60_000).toString() }.orEmpty() else "",
             executionWindow = execution.mode, windowStart = execution.start, windowEnd = execution.end,
@@ -335,9 +335,9 @@ internal object ScheduleTask : AgentTool {
             val first = runCatching { Instant.parse(at).toEpochMilli() }.getOrElse { throw ArgError("at", "must be ISO 8601 with timezone") }
             maxOf(now, first - 1)
         } else now
-        // 预授权的号码是用户为这件事、这个时机同意的:模型改了目标或条件就作废,要用户回编辑界面重新开
+        // The pre-authorized number was agreed by the user for this matter at this timing: if the model changes the target or condition it is void, and the user must reopen it in the edit UI
         val keepsCallAuthorization = goal == original.goal && reminder == null && draft.condition.trim().ifEmpty { null } == original.conditionGoal
-        // 模型编辑根据是否提交了排期字段决定是否重算，显式的 at 可以把首次时段提前。
+        // Model edits decide whether to recompute based on whether schedule fields were submitted; an explicit at can bring the first period earlier.
         val updated = editedTrigger(draft, original, original.id, original.threadId, floor, preserveFutureCalendarStart = false)
             .copy(
                 goal = goal, reminderText = reminder,

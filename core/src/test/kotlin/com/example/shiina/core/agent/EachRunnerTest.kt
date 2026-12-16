@@ -9,7 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * Q3+Q4 原型验证：就地循环与失败语义。
+ * Q3+Q4 prototype verification: in-place loop and failure semantics.
  */
 class EachRunnerTest {
 
@@ -19,7 +19,7 @@ class EachRunnerTest {
         put("name", JsonPrimitive(name))
     }
 
-    /** Q3：就地循环（做一条就地移除一条，列表上移）与「打开→返回」对执行器无差别，contentKey 照常去重。 */
+    /** Q3: in-place loop (process one, remove it in place, list shifts up); "open -> back" makes no difference to the executor, contentKey dedupes as usual. */
     @Test
     fun inPlaceRemovalDedupsWhenItemsShiftUp() = runBlocking {
         val list = mutableListOf("A", "B", "C")
@@ -28,17 +28,17 @@ class EachRunnerTest {
 
         val summary = runner.run(
             read = { list.mapIndexed { i, n -> el("@e$i", "ViewGroup", n) } },
-            scroll = { /* 就地循环没有滚动 */ },
+            scroll = { /* in-place loop has no scrolling */ },
             doItem = { item -> processed += item.name; list.remove(item.name); true },
         )
 
-        assertEquals(listOf("A", "B", "C"), processed)  // 每条恰好一次，尽管列表逐条上移
+        assertEquals(listOf("A", "B", "C"), processed)  // each item exactly once, even though the list shifts up item by item
         assertEquals(3, summary.done)
         assertEquals(0, summary.failed)
         assertNull(summary.stoppedAt)
     }
 
-    /** Q4 Stop（安全默认）：第一条失败就停，失败那条不记 done（留给上层决定重试），后面的不再做。 */
+    /** Q4 Stop (safe default): stop at the first failure; the failed item is not marked done (left for the upper layer to decide on retry), and later items are not processed. */
     @Test
     fun stopHaltsAtFirstFailure() = runBlocking {
         val items = listOf("A", "B", "C", "D", "E")
@@ -46,15 +46,15 @@ class EachRunnerTest {
         val summary = runner.run(
             read = { items.mapIndexed { i, n -> el("@e$i", "ViewGroup", n) } },
             scroll = { },
-            doItem = { it.name != "B" },   // B 失败
+            doItem = { it.name != "B" },   // B fails
         )
-        assertEquals(1, summary.done)                    // 只有 A
+        assertEquals(1, summary.done)                    // only A
         assertEquals(1, summary.failed)                  // B
-        assertEquals("ViewGroup|B", summary.stoppedAt)   // 停在 B
+        assertEquals("ViewGroup|B", summary.stoppedAt)   // stops at B
         assertEquals(listOf("ViewGroup|A", "ViewGroup|B"), summary.perItem.map { it.contentKey })
     }
 
-    /** Q4 Skip：失败也记 done、继续做后面的，投递类「一条失败不挡一屏」用这个。 */
+    /** Q4 Skip: failures still mark done and processing continues; delivery-style "one failure must not block a whole screen" uses this. */
     @Test
     fun skipContinuesPastFailure() = runBlocking {
         val items = listOf("A", "B", "C", "D", "E")
@@ -66,7 +66,7 @@ class EachRunnerTest {
         )
         assertEquals(4, summary.done)                    // A,C,D,E
         assertEquals(1, summary.failed)                  // B
-        assertNull(summary.stoppedAt)                    // 跑完，没停
+        assertNull(summary.stoppedAt)                    // Completed, did not stop
         assertEquals(5, summary.perItem.size)
         assertEquals(
             listOf(true, false, true, true, true),

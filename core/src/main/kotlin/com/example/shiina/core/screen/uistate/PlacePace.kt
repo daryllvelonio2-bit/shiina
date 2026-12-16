@@ -1,14 +1,14 @@
 package com.example.shiina.core.screen.uistate
 
-/** 站点知识、App 知识里 `pace` 说的这个网站或 App 对浏览快慢的要求(App 里的节奏见 [com.example.shiina.core.cap.phone.AppPacing])。 */
+/** What `pace` in site knowledge or app knowledge requires of browsing speed for this site or app (in-app pacing is in [com.example.shiina.core.cap.phone.AppPacing]). */
 enum class PlacePace {
-    /** 没有特别说法。 */
+    /** Nothing special. */
     NORMAL,
-    /** 这个网站或 App 限制浏览快慢(看得太快、太多会被拦):每页停得更久、一个任务里看的页、屏更少。 */
+    /** This site or app limits browsing speed (looking too fast or too much gets blocked): dwell longer per page, and view fewer pages/screens per task. */
     CAREFUL;
 
     companion object {
-        /** 站点知识头部的值(`careful`;不写为 null)。 */
+        /** The value in the site-knowledge header (`careful`; null when not written). */
         fun of(value: String?): PlacePace = if (value == "careful") CAREFUL else NORMAL
     }
 }

@@ -34,8 +34,8 @@ import java.util.zip.ZipOutputStream
  * trial ([SkillImporter]). Also per-skill upstream update check/apply and
  * standard-directory zip export (P145).
  *
- * Adapted from Mika's `skills/SkillImportFlow.kt` (Apache-2.0,
- * `wangzan101/Mika`): the flow logic is Mika's; the store is Shiina's real
+ * Shiina's `skills/SkillImportFlow.kt` (Apache-2.0,
+ * `daryllvelonio2-bit/shiina`): the flow logic is Shiina's; the store is Shiina's real
  * [AndroidPersonalSkills] (filesDir/skills) and the HTTP client is a plain
  * one — no proxy settings are applied here yet.
  */
@@ -78,8 +78,8 @@ class SkillImportFlow(
         return candidates.filter { it.blocked == null }.map { c ->
             val place = SkillImporter.place(c, origin, store, builtinNames, reserved)
             reserved += place.name
-            val mika = SkillImporter.isMikaFormat(c, toolNames, scriptTool, runnableScripts)
-            val (skill, files) = SkillImporter.build(c, origin, place.name, SkillStatus.trial, clock(), mika)
+            val shiina = SkillImporter.isShiinaFormat(c, toolNames, scriptTool, runnableScripts)
+            val (skill, files) = SkillImporter.build(c, origin, place.name, SkillStatus.trial, clock(), shiina)
             store.putImported(skill, files)
             place.name
         }
@@ -118,7 +118,7 @@ class SkillImportFlow(
     fun applyUpdate(skill: PersonalSkill, u: Update) {
         val (next, files) = SkillImporter.build(
             u.candidate, u.origin, skill.name, skill.status, clock(),
-            mikaFormat = skill.origin?.standard == false,
+            shiinaFormat = skill.origin?.standard == false,
         )
         store.putImported(next.copy(createdAt = skill.createdAt, outcomes = skill.outcomes), files)
     }
@@ -207,7 +207,7 @@ class SkillImportFlow(
 /**
  * Builds the flow over the real on-device stores: [AndroidPersonalSkills]
  * plus the bundled catalog's builtin names and runnable scripts, and the
- * known tool index used to validate Mika-format bodies. Callers keep one
+ * known tool index used to validate Shiina-format bodies. Callers keep one
  * instance per composition (`remember`); construction reads the bundled
  * catalog index, so call it off the main thread.
  */

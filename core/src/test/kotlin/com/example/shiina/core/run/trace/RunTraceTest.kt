@@ -35,12 +35,12 @@ class RunTraceTest {
             val model = ResponsesModel(server.url("/v1").toString(), BearerToken.fixed("dummy-auth-for-test"),
                 "trace-test", Capabilities(true, false, 4096, false), OkHttpClient())
             val store = TraceStore(temp.newFolder())
-            val goal = "列出应用 PRIVATE_GOAL"
+            val goal = "List apps PRIVATE_GOAL"
             suspend fun replay(trace: RunTrace?): Pair<List<String>, List<String>> {
                 fun json(s: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(s)
                 server.enqueue(json("""{"status":"completed","output":[{"type":"function_call","call_id":"call_apps","name":"phone_list_apps","arguments":"{}"}],"usage":{"input_tokens":3800,"output_tokens":4}}"""))
                 server.enqueue(json("""{"error":{"param":"include","message":"unsupported"}}""").setResponseCode(400))
-                server.enqueue(json("""{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"好了"}]}],"usage":{"input_tokens":1100,"input_tokens_details":{"cached_tokens":0},"output_tokens":2}}"""))
+                server.enqueue(json("""{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Done"}]}],"usage":{"input_tokens":1100,"input_tokens_details":{"cached_tokens":0},"output_tokens":2}}"""))
                 val tools = mutableListOf<String>()
                 val screen = object : ScreenPort by FakeScreen() {
                     override suspend fun listApps() = listOf("com.example" to ("very long application label ".repeat(5000)))
@@ -160,7 +160,7 @@ class RunTraceTest {
         store.stopAll()
         assertNull(TraceCall(other, 1, model, { null }, null).begin(JsonObject(emptyMap()), emptyList()))
         assertEquals("partial", store.archive("stopped")!!.rows().single().status)
-        assertEquals("recording_disabled", store.archive("stopped")!!.exported().single().attr("mika.trace.stop_reason").stringValue)
+        assertEquals("recording_disabled", store.archive("stopped")!!.exported().single().attr("shiina.trace.stop_reason").stringValue)
         assertNull(store.archive("../limited"))
         assertNull(store.archive("older-run"))
     }
@@ -171,9 +171,9 @@ class RunTraceTest {
 
     private fun Span.attr(name: String) = attributesList.single { it.key == name }.value
 
-    private fun Span.cuts() = eventsList.filter { it.name == "mika.trace.truncated" }.associate { event ->
+    private fun Span.cuts() = eventsList.filter { it.name == "shiina.trace.truncated" }.associate { event ->
         val attrs = event.attributesList.associate { it.key to it.value.stringValue }
-        attrs.getValue("mika.block.path") to attrs.getValue("mika.truncation.reason")
+        attrs.getValue("shiina.block.path") to attrs.getValue("shiina.truncation.reason")
     }
 
     @Test fun protobufLocatesEachRequestAndReplyCutAndCanReexportALegacyManifest() {
@@ -194,11 +194,11 @@ class RunTraceTest {
         store.finish(trace)
         val archive = store.archive("case")!!
         val (root, child) = archive.exported()
-        assertEquals("partial", root.attr("mika.status").stringValue)
-        assertEquals("succeeded", root.attr("mika.run.outcome").stringValue)
-        assertEquals(setOf("block_size_limit", "nesting_limit"), root.attr("mika.trace.partial_reasons").arrayValue.valuesList.map { it.stringValue }.toSet())
-        assertEquals(7L, child.attr("mika.step.index").intValue)
-        assertEquals(1L, child.attr("mika.attempt").intValue)
+        assertEquals("partial", root.attr("shiina.status").stringValue)
+        assertEquals("succeeded", root.attr("shiina.run.outcome").stringValue)
+        assertEquals(setOf("block_size_limit", "nesting_limit"), root.attr("shiina.trace.partial_reasons").arrayValue.valuesList.map { it.stringValue }.toSet())
+        assertEquals(7L, child.attr("shiina.step.index").intValue)
+        assertEquals(1L, child.attr("shiina.attempt").intValue)
         assertEquals(mapOf("input[1]" to "block_size_limit", "input[2]" to "nesting_limit", "response" to "block_size_limit"), child.cuts())
         assertFalse(child.toString().contains("private-body"))
 
@@ -208,9 +208,9 @@ class RunTraceTest {
             b.removeAttributes(b.attributesList.indexOfFirst { it.key == key })
             file.writeBytes(b.build().toByteArray())
         }
-        strip(File(dir, "case/root.pb"), "mika.trace.format_version")
+        strip(File(dir, "case/root.pb"), "shiina.trace.format_version")
         val id = attempt.id
-        strip(File(dir, "case/spans/$id.pb"), "mika.trace.reply_truncation")
+        strip(File(dir, "case/spans/$id.pb"), "shiina.trace.reply_truncation")
         val manifest = File(dir, "case/requests/$id.json")
         manifest.writeText(JsonArray(Json.parseToJsonElement(manifest.readText()).jsonArray.map {
             JsonObject(it.jsonObject - "reason")
@@ -254,9 +254,9 @@ class RunTraceTest {
         assertNull(TraceCall(trace, 4, model, { null }, null).begin(body, emptyList()))
         store.finish(trace)
         val root = store.archive("full")!!.exported().first()
-        assertEquals(listOf("storage_limit"), root.attr("mika.trace.partial_reasons").arrayValue.valuesList.map { it.stringValue })
-        assertEquals(4L, root.attr("mika.trace.stopped_step").intValue)
-        assertEquals("input[0]", root.attr("mika.trace.stopped_block").stringValue)
+        assertEquals(listOf("storage_limit"), root.attr("shiina.trace.partial_reasons").arrayValue.valuesList.map { it.stringValue })
+        assertEquals(4L, root.attr("shiina.trace.stopped_step").intValue)
+        assertEquals("input[0]", root.attr("shiina.trace.stopped_block").stringValue)
         assertTrue(dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } <= 2_000)
     }
 
@@ -297,7 +297,7 @@ class RunTraceTest {
 
             val binary = ByteArrayOutputStream().also { archive.save(it, false) }.toByteArray()
             val pbText = ExportTraceServiceRequest.parseFrom(binary).toString()
-            assertFalse(pbText.contains("mika.http.error_detail"))
+            assertFalse(pbText.contains("shiina.http.error_detail"))
             assertFalse(pbText.contains("PRIVATE_GOAL"))
             assertFalse(pbText.contains("secret_tok"))
             assertFalse(pbText.contains("sk-1234567890abcdef123456"))

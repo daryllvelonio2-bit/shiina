@@ -65,16 +65,14 @@ class AllowanceTest {
         val openRouter = allowanceRouteFor(provider("OpenRouter", "https://openrouter.ai/api/v1", "m"))
         assertEquals(AllowanceSource.OpenRouter, openRouter.source)
         val anthropic = allowanceRouteFor(provider("Anthropic", "https://api.anthropic.com", "claude-sonnet-4-5"))
-        assertNull(anthropic.source)
-        assertEquals("https://platform.claude.com/cost", anthropic.dashboard)
+        assertNull("no dashboard-only routes left", anthropic.source)
         // A local/self-hosted endpoint is its own route, never a queried source.
         val local = allowanceRouteFor(provider("Local", "http://192.168.1.5:11434/v1", "llama"))
         assertTrue(local.selfHosted)
         assertNull(local.source)
-        // Unknown public providers get the empty route, not an invented dashboard.
+        // Unknown public providers get the empty route, not an invented source.
         val unknown = allowanceRouteFor(provider("Mystery", "https://example.invalid/v1", "m"))
         assertFalse(unknown.selfHosted)
         assertNull(unknown.source)
-        assertNull(unknown.dashboard)
     }
 }

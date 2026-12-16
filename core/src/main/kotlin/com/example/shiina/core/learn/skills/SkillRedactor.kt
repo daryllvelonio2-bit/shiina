@@ -4,25 +4,25 @@ import com.example.shiina.core.learn.memory.NumberText
 import com.example.shiina.core.miniapp.PageValues
 
 /**
- * 沉淀技能时去掉这一次的具体值:目标与回答里引号内的内容、2 位以上的数字串、金额;
- * 起草时另把核查引用的屏幕原文、这次输入的文字也当作具体值。中文人名不做识别——靠引号与用户过目。
- * 所有文字先统一写法(NFKC;中文数字、分隔开的数字并成一串阿拉伯数字),比较与替换按同一口径。
+ * Remove this run's specific values when distilling a skill: quoted content in the goal and answer, digit runs of 2+, and amounts;
+ * when drafting, the screen text quoted by verification and this run's typed text are also treated as specific values. Chinese personal names are not detected -- quotes and the user's review cover those.
+ * All text is first normalised (NFKC; separated digits are merged into one run of ASCII digits), and comparison and replacement use the same basis.
  */
 object SkillRedactor {
-    const val PLACEHOLDER = "<参数>"
+    const val PLACEHOLDER = "<parameter>"
 
-    private val QUOTED = listOf("「", "」", "『", "』", "“", "”", "\"", "\"", "‘", "’", "《", "》")
+    private val QUOTED = listOf("\u201c", "\u201d", "\u2018", "\u2019", "\"", "'", "\u00ab", "\u00bb")
         .chunked(2).map { (open, close) -> Regex(Regex.escape(open) + "([^" + Regex.escape(close) + "\\n]+)" + Regex.escape(close)) }
-    private val AMOUNT = Regex("[¥$]\\s*\\d+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?\\s*(?:元|块钱|块|万元|万|美元)")
+    private val AMOUNT = Regex("[¥$]\\s*\\d+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?\\s*(?:yuan|dollars?)")
     private val DIGITS = Regex("\\d{2,}")
     private val ONLY_DIGITS = Regex("\\d+")
-    private val PIECE_SPLIT = Regex("[\\s,.:;!?、。·]+")
-    /** 草稿头部的这些行是标识,不扫数字(运行编号、包名);只在头部内豁免。 */
+    private val PIECE_SPLIT = Regex("[\\s,.:;!?]+")
+    /** These header lines of a draft are identifiers and digits in them are not scanned (run id, package name); exempted only inside the header. */
     private val KEEP_LINES = Regex("^(?:name|apps|packages|domains|learned_from|source):")
 
     /**
-     * 比对用的键:按原字(去掉小应用页面值的标记,见 [PageValues]),引号里的值、模型抄去的那份才认得是同一个。
-     * 只用来算键;[redact]、[scrubNumbers] 交回的字(起草请求要交给模型)保留标记,页面值出口处照样包成数据。
+     * The comparison key: in the original characters (miniapp page-value markers removed, see [PageValues]), so a quoted value and the copy the model carried away are recognised as the same.
+     * Used only to compute keys; text returned by [redact] and [scrubNumbers] (drafting requests handed to the model) keeps markers, and page values are still wrapped as data at the exit.
      */
     fun norm(s: String): String = PageValues.plain(NumberText.collapse(s))
 
@@ -37,15 +37,15 @@ object SkillRedactor {
     }
 
     /**
-     * 整段文字(核查引用的屏幕原文、输入的文字)连同其中的数字、金额,以及按空白和标点切开的各段都算具体值
-     * (「王小明:明天见」里的人名单独出现也要换掉)。
+     * Whole texts (screen text quoted by verification, typed text) together with the digits, amounts inside them, and the pieces obtained by splitting on whitespace and punctuation all count as specific values
+     * (a name inside "Wang Xiaoming: see you tomorrow" must be replaced even when it appears alone).
      */
     fun textLiterals(texts: List<String>): Set<String> =
         keep(texts.map(::norm).flatMap { t -> listOf(t.trim()) + numbers(t) + t.split(PIECE_SPLIT) })
 
     /**
-     * 长的先换,免得短值把长值拆开;纯数字只换整段数字(「12」不动「12306」)。
-     * 按原字找、在带标记的字里换([PageValues.replace]):占位符是 Mika 自己的字,别的页面值照样标着。
+     * Longer ones are replaced first, so a short value does not break a long one apart; pure digits are only replaced as a whole run ("12" does not touch "12306").
+     * Found in the original characters and replaced inside marked text ([PageValues.replace]): the placeholder is Shiina's own text, other page values stay marked.
      */
     fun redact(md: String, literals: Set<String>): String {
         var out = NumberText.collapse(md)
@@ -57,11 +57,11 @@ object SkillRedactor {
     }
 
     /**
-     * 草稿全文再扫一遍:剩下的金额、2 位以上数字串一律换掉(单号、电话、价格多半是这一次的值);
-     * [keepDigits] 是 App 名字里自带的数字(内置技能的名字、别名里出现的),保留。
+     * Scan the whole draft once more: any remaining amounts and digit runs of 2+ are replaced (order numbers, phone numbers and prices are mostly this run's values);
+     * [keepDigits] are digits intrinsic to app names (in built-in skill names and aliases) and are kept.
      */
     fun scrubNumbers(md: String, keepDigits: Set<String>): String {
-        // 按原字认行、找数字,在带标记的字里换(见 [redact])
+        // Recognise lines and find digits in the original characters, replaced inside marked text (see [redact])
         val lines = NumberText.collapse(md).lines()
         val words = lines.map(PageValues::plain)
         val frontEnd = if (words.firstOrNull()?.trimEnd() == "---") (1 until words.size).firstOrNull { words[it].trimEnd() == "---" } ?: -1 else -1
@@ -75,7 +75,7 @@ object SkillRedactor {
 
     private fun numbers(t: String) = AMOUNT.findAll(t).map { it.value.trim() } + DIGITS.findAll(t).map { it.value }
 
-    // 一个字的值换掉会把正文搅乱(「妈」「号」);纯数字不受此限
+    // Replacing a one-character value would scramble the body; pure digits are exempt
     private fun keep(values: Iterable<String>) =
         values.map { it.trim() }.filter { it.isNotEmpty() && (it.length >= 2 || ONLY_DIGITS.matches(it)) }.toSet()
 }

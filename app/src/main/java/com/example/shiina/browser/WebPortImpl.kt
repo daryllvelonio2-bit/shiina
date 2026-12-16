@@ -107,7 +107,7 @@ import kotlin.math.roundToInt
  *   fed by `Network.*` events ([NetworkTracker]), fetching one response
  *   body on demand, and `runScript` (`web_script`) runs in core's
  *   page-script world over the same session via [PageScriptRunner]:
- *   every `mika.*` call returns through core's [ScriptBridge] action
+ *   every `shiina.*` call returns through core's [ScriptBridge] action
  *   path, and query/read calls are answered from the reader world.
  *   `selectOption`/`pressCombo` stay native (JS select / dispatched
  *   KeyEvents).
@@ -162,11 +162,11 @@ class WebPortImpl(private val store: BrowserStore) :
     // captures/capture/NETWORK_IDLE; closed on tab close.
     private val networkTrackers = HashMap<String, Pair<CdpSession, NetworkTracker>>()
 
-    // P131: the helper relay (shell-uid `openDevtoolsSocket`, Mika's second
+    // P131: the helper relay (shell-uid `openDevtoolsSocket`, Shiina's second
     // route when the app sandbox refuses the direct abstract-socket connect)
     // is installed lazily on first attach from the process's single
     // PhoneServices hub. ShiinaApplication may instead set
-    // WebDevtoolsHost.relay directly at process start (Mika's wiring); then
+    // WebDevtoolsHost.relay directly at process start (Shiina's wiring); then
     // this is a no-op. When it cannot be installed the relay stays null and
     // attach is direct-only — still honest, never a fake session.
     private val relayLock = Any()
@@ -492,7 +492,7 @@ class WebPortImpl(private val store: BrowserStore) :
         // with core's codes below; the rest runs in the isolated world
         // behind the attached CDP session, never in the page's own world.
         // A page dialog pauses the page: report dialog_open at once instead
-        // of queueing a script behind a page that cannot answer (Mika's guard).
+        // of queueing a script behind a page that cannot answer (Shiina's guard).
         if (tab.pendingDialog != null) throw WebDialogOpen(tab.id)
         val refusal = evaluateRefusal(script)
         if (refusal != null) return refusal
@@ -523,7 +523,7 @@ class WebPortImpl(private val store: BrowserStore) :
         markActionIfTracked(tab)
         // P131: consume the CDP port for real — the same per-tab session
         // evaluate/hover/drag use, driven by PageScriptRunner: model code
-        // runs in the page-script world, each mika.* call goes through
+        // runs in the page-script world, each shiina.* call goes through
         // core's ScriptBridge (guards/limits/counting live there), and
         // query/read calls are answered from the reader world. When no
         // DevTools route connects, fail devtools_unavailable honestly and
@@ -534,7 +534,7 @@ class WebPortImpl(private val store: BrowserStore) :
                 "Page scripts need the page's DevTools connection, which this tab does not have right now.",
             )
         return try {
-            // Re-checked before every mika action: the tab may crash, change
+            // Re-checked before every shiina action: the tab may crash, change
             // or grow a page dialog while the script is running.
             PageScriptRunner(session, preflight = {
                 when {
@@ -1361,7 +1361,7 @@ class WebPortImpl(private val store: BrowserStore) :
         const val NAV_SETTLE_MS = 3_000L
         const val READ_WAIT_MS = 10_000L
         const val READ_SCRIPT_TIMEOUT_MS = 10_000L
-        /** Per-command cap for CDP mouse input (Mika's INPUT_TIMEOUT_MS): a stuck page must not hang the action. */
+        /** Per-command cap for CDP mouse input (Shiina's INPUT_TIMEOUT_MS): a stuck page must not hang the action. */
         const val INPUT_TIMEOUT_MS = 3_000L
         /** DevTools input failed after events may already have reached the page; the action is not retried blindly. */
         const val INPUT_UNCERTAIN = "input_uncertain"
@@ -1656,7 +1656,7 @@ private const val DIGEST_JS = """
   const passwordInputs = Array.from(document.querySelectorAll('input[type="password"]')).length;
   const secretInputs = Array.from(document.querySelectorAll('input,textarea')).filter(isSecretInput).length;
   const titleText = (document.title || '').toLowerCase();
-  const signInWords = ['登录','登入','登陆','signin','login','logon','账号','帐号','密码','password'];
+  const signInWords = ['sign in','log in','signin','login','logon','account','password'];
   const signInText = [];
   if (signInWords.some((w) => titleText.includes(w))) signInText.push(document.title || '');
   const h = document.querySelector('h1,h2,h3');

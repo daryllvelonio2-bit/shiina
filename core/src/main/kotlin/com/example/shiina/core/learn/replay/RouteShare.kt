@@ -9,19 +9,19 @@ import kotlinx.serialization.json.JsonObject
 import java.security.MessageDigest
 
 /**
- * 分享出去的一条路线:本地路线原样([route]),外加给人看的名字与说明。
- * 路线格式本身不带个人数据(见 [RouteAnchors]:输入框只存提示语、原话里的可变部分参数化成槽位、
- * 锚点排除数字金额),分享前由界面把整份内容展示给用户确认;导入时先过 [RouteShareLint],
- * 能在导入时就拒绝的(不认识或不可回放的工具、指纹对不上、超限),不等到运行时。
+ * A route shared out: the local route as-is ([route]), plus a human-readable name and description.
+ * The route format itself carries no personal data (see [RouteAnchors]: input boxes store only hint text, variable parts of the original words are parameterised into slots,
+ * anchors exclude numbers and amounts); before sharing, the UI shows the whole content to the user for confirmation; on import it first passes [RouteShareLint],
+ * so what can be rejected at import time (unknown or unreplayable tools, fingerprint mismatch, over limits) does not wait until runtime.
  */
 @Serializable
 data class RouteShare(
-    /** 共享格式的版本;导入只认自己认识的版本。 */
+    /** The shared format version; import only recognises versions it knows. */
     val schema: Int = SCHEMA,
     val route: Route,
     val title: String,
     val summary: String = "",
-    /** [RouteFingerprint] 算出的路径指纹:发布端按它查重(已有人分享过就不必再传),导入端核对内容没有被改过。 */
+    /** The path fingerprint computed by [RouteFingerprint]: the publishing side deduplicates by it (already shared by someone, no need to upload again), and the importing side checks the content was not altered. */
     val fingerprint: String,
 ) {
     init {
@@ -34,7 +34,7 @@ data class RouteShare(
         const val SCHEMA = 1
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-        /** 分享出 App 的是原字:模板里页面值的标记(见 [PageValues])去掉。 */
+        /** What leaves the app in a share is the original text: miniapp page-value markers in the template (see [PageValues]) are removed. */
         fun of(route: Route, title: String, summary: String = ""): RouteShare {
             val shared = route.copy(template = PageValues.plain(route.template))
             return RouteShare(route = shared, title = title, summary = summary, fingerprint = RouteFingerprint.of(shared))
@@ -45,10 +45,10 @@ data class RouteShare(
 }
 
 /**
- * 路径指纹:[samePath] 语义的哈希化——每步的工具、参数、目标,加上模板、槽位数与涉及的 App。
- * 锚点不进指纹(每次读屏略有出入,不算不同;与 [samePath] 的取舍一致),所以不同设备、不同系统上
- * 录出的同一条路,指纹一致,发布端据此去重。编码逐字段写死,不依赖 data class 的 toString,
- * 保证跨版本稳定。
+ * Path fingerprint: a hashed form of [samePath] semantics -- each step's tool, parameters and target, plus the template, slot count and apps involved.
+ * Anchors are not in the fingerprint (screen reads vary slightly each time, which does not count as different; consistent with [samePath]), so the same route recorded
+ * on different devices and systems has the same fingerprint, and the publishing side deduplicates by it. The encoding is written field by field, not relying on a data class toString,
+ * guaranteeing stability across versions.
  */
 object RouteFingerprint {
     fun of(r: Route): String {
@@ -58,7 +58,7 @@ object RouteFingerprint {
             d.update(LINE)
         }
         line(*r.packages.sorted().toTypedArray())
-        // 模板按原字算(页面值的标记不算不同,见 PageValues)
+        // The template is computed in the original characters (miniapp page-value markers do not count as different, see PageValues)
         line(PageValues.plain(r.template), r.slots.toString())
         r.steps.forEach { s -> line(s.tool, s.argsJson, s.target?.encoded().orEmpty()) }
         return d.digest().joinToString("") { "%02x".format(it) }
@@ -72,8 +72,8 @@ object RouteFingerprint {
 }
 
 /**
- * 导入校验:结构性硬约束在这里拒绝;软性的(界面改版导致锚点对不上)由运行时的失配回退
- * 与「有人跑通了就更新」的版本演进处理,不在这里拦。返回的问题列表为空表示可收下。
+ * Import validation: structural hard constraints are rejected here; soft ones (anchors mismatching after a UI redesign) are handled by runtime mismatch fallback
+ * and by version evolution of "whoever got it working updates it", and are not blocked here. An empty returned problem list means it can be accepted.
  */
 object RouteShareLint {
     fun check(share: RouteShare, tools: ToolIndex): List<String> {
@@ -98,9 +98,9 @@ object RouteShareLint {
     }
 
     /**
-     * 路线实际会碰到的 App(锚点里记下的包名):审核「是否就是这个声明的任务」时,
-     * 声明里写的 App 必须盖住它,步骤走到了声明之外的 App 就该拦下。每步动作前、后两屏的包名都算(和录路线时
-     * [Route.packages] 里取锚点包名的那部分一样):一步点完跳进别的 App 时,那个 App 只出现在这一步的 after 里(最后一步之后没有下一步的 before)。
+     * The apps a route will actually touch (package names recorded in anchors): when reviewing "is this exactly the declared task",
+     * the apps written in the declaration must cover it, and a step reaching an app outside the declaration must be blocked. Package names on the screens before and after every step count (as in
+     * the part of [Route.packages] that takes anchor package names): when a tap jumps into another app, that app appears only in this step's after screen (there is no next step's before after the last step).
      */
     fun touchedPackages(share: RouteShare): Set<String> =
         share.route.steps.flatMap { listOfNotNull(it.before.packageName, it.after.packageName) }.toSet()

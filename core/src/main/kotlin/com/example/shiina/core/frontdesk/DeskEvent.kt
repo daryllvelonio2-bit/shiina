@@ -2,35 +2,37 @@ package com.example.shiina.core.frontdesk
 
 import com.example.shiina.core.agent.TaskState
 
-/** 后台任务一次值得前台知道的变化;[taskId] 是这件任务的编号。 */
+/** A change in a background task worth the front desk knowing about; [taskId] is the task's id. */
 sealed interface DeskEvent {
     val taskId: String
 
-    /** 开始做了(包括排队轮到)。 */
+    /** Started running (including reaching the front of the queue). */
     data class Started(override val taskId: String) : DeskEvent
-    /** 排在后面,[position] 从 1 起,表示前面还有几件。 */
+    /** Queued behind other tasks; [position] starts at 1 and counts how many tasks are ahead. */
     data class Queued(override val taskId: String, val position: Int) : DeskEvent
-    /** 在做什么的一句话,已剥掉细节并截短。 */
+    /** One line on what it is doing, with details stripped and truncated. */
     data class Progress(override val taskId: String, val line: String) : DeskEvent
-    /** 任务在问用户一个问题,[options] 非空时是可选的几项。 */
+    /** The task is asking the user a question; [options] non-empty means a choice among them. */
     data class NeedsAnswer(override val taskId: String, val prompt: String, val options: List<String>?) : DeskEvent
-    /** 要用户在手机上动手(确认、接管、满足前置条件)。 */
+    /** Needs the user to act on the phone (confirm, take over, or satisfy a prerequisite). */
     data class NeedsAction(override val taskId: String, val kind: ActionKind) : DeskEvent
-    /** 后台已经收尾并给出回答,[answer] 是完整原文(交给模型、读出来时各自再截到 [DESK_RESULT_MAX_CHARS] 字内)。 */
+    /** The background task finished and gave an answer; [answer] is the full original text (clipped again to [DESK_RESULT_MAX_CHARS] chars when handed to the model and when read aloud). */
     data class Succeeded(override val taskId: String, val answer: String) : DeskEvent
-    /** 没办成;[progress] 是收尾后补写的、失败前已确认做完的进度,没有为 null。 */
+    /** Did not succeed; [progress] is written after finishing, recording progress confirmed done before the failure, or null when there is none. */
     data class Failed(override val taskId: String, val reason: String, val progress: String? = null) : DeskEvent
-    /** 被停下了;[note] 是收尾后补写的交代(停下前做到了哪一步),原文;什么都还没做、没写成时为 null。 */
+    /** Was stopped; [note] is written after finishing, explaining how far it got before stopping, in the original words; null when nothing was done or nothing was written. */
     data class Cancelled(override val taskId: String, val note: String? = null) : DeskEvent
 }
 
-/** 要用户动手的几类:同意一次不可逆操作、接管手机、让前置条件满足。 */
+/** The kinds of things that need the user to act: agree to an irreversible operation, take over the phone, or satisfy a prerequisite. */
 enum class ActionKind { Confirm, Takeover, Prerequisite }
 
 object DeskEvents {
     /**
-     * 把任务状态从 [previous] 变到 [next] 归成一个前台事件;没变、或者这次变化不用前台知道时为 null。
-     * [previous] 为 null 表示第一次看到这件任务。排队不从状态里判:排第几只有发起时知道,由发起方给出 [DeskEvent.Queued]。
+     * Classifies a task state change from [previous] to [next] as a front-desk event; null when
+     * nothing changed or this change does not need the front desk to know. [previous] null means
+     * this task is seen for the first time. Queuing is not judged from state: only the dispatcher
+     * knows the position, and it supplies [DeskEvent.Queued].
      */
     fun classify(taskId: String, previous: TaskState?, next: TaskState): DeskEvent? {
         if (previous == next) return null
@@ -52,7 +54,7 @@ object DeskEvents {
         }
     }
 
-    /** 进度说明清洗后有字、且和上一句清洗后不同时才算新进度(只差坐标、引号里的细节不算变了)。 */
+    /** Only counts as new progress when the cleaned progress text is non-empty and differs from the previous cleaned line (differences only in coordinates or quoted details do not count). */
     private fun progressLine(before: String?, after: String?): String? {
         val line = deskLine(after) ?: return null
         return line.takeIf { it != deskLine(before) }

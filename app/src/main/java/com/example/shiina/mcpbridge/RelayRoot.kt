@@ -36,7 +36,7 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
-import com.example.shiina.ui.components.ShiinaButton
+import com.example.shiina.ui.components.RowPill
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
@@ -120,7 +120,7 @@ fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
                 )
                 Spacer(Modifier.height(10.dp))
                 Row {
-                    ShiinaButton(
+                    RowPill(
                         "Save",
                         {
                             val next = RelayConfig(
@@ -138,19 +138,17 @@ fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
                             )
                             message = if (ok) "Saved relay config." else "Could not seal the token; nothing was written."
                         },
-                        large = false,
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(8.dp))
-                    ShiinaButton(
-                        if (pairingBusy) "Pairing…" else "Pair",
+                    RowPill(
+                        if (pairingBusy) "Pairing\u2026" else "Pair",
                         {
-                            if (pairingBusy) return@ShiinaButton
                             val code = pairCode.trim()
                             val origin = gateway.trim()
                             if (origin.isBlank() || code.length !in 8..64) {
-                                message = "Enter the gateway URL and a pairing code (8–64 characters)."
-                                return@ShiinaButton
+                                message = "Enter the gateway URL and a pairing code (8\u201364 characters)."
+                                return@RowPill
                             }
                             pairingBusy = true
                             scope.launch {
@@ -199,17 +197,16 @@ fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
                                 )
                             }
                         },
-                        large = false,
                         enabled = !pairingBusy && gateway.isNotBlank() && pairCode.trim().length in 8..64,
                         modifier = Modifier.weight(1f),
                     )
                 }
                 Spacer(Modifier.height(8.dp))
                 Row {
-                    ShiinaButton(
-                        if (probing) "Probing…" else "Probe gateway",
+                    RowPill(
+                        if (probing) "Probing\u2026" else "Probe gateway",
                         {
-                            if (probing) return@ShiinaButton
+                            if (probing) return@RowPill
                             probing = true
                             message = null
                             val url = gateway.trim()
@@ -224,7 +221,6 @@ fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
                                 message = result
                             }
                         },
-                        large = false,
                         enabled = !probing,
                         modifier = Modifier.weight(1f),
                     )
@@ -317,10 +313,10 @@ fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
                 )
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Row {
-                        ShiinaButton(
+                        RowPill(
                             "Start server",
                             {
-                                if (hostBusy) return@ShiinaButton
+                                if (hostBusy) return@RowPill
                                 hostBusy = true
                                 scope.launch {
                                     val result = withContext(Dispatchers.IO) { remoteHost.start() }
@@ -338,14 +334,14 @@ fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
                                     hostBusy = false
                                 }
                             },
-                            large = false, enabled = !hostBusy && !remoteHost.running,
+                            enabled = !hostBusy && !remoteHost.running,
                             modifier = Modifier.weight(1f),
                         )
                         Spacer(Modifier.width(8.dp))
-                        ShiinaButton(
+                        RowPill(
                             "Stop server",
                             {
-                                if (hostBusy) return@ShiinaButton
+                                if (hostBusy) return@RowPill
                                 hostBusy = true
                                 scope.launch {
                                     withContext(Dispatchers.IO) { remoteHost.stop() }
@@ -354,7 +350,7 @@ fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
                                     hostBusy = false
                                 }
                             },
-                            large = false, enabled = !hostBusy && remoteHost.running,
+                            enabled = !hostBusy && remoteHost.running,
                             modifier = Modifier.weight(1f),
                         )
                     }

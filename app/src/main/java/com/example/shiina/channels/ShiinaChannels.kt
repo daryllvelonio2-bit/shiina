@@ -5,7 +5,7 @@ import com.example.shiina.core.run.Channel
 import com.example.shiina.core.run.Outbox
 
 /**
- * P199 app-side registry of the four channel runtimes (Mika
+ * P199 app-side registry of the four channel runtimes (Shiina
  * `RemoteChannels`, trimmed: no remote-unlock — Shiina has no unlock
  * capability wired; named for the host).
  *
@@ -94,7 +94,7 @@ object ShiinaChannels {
 
     /**
      * Owner-delivery targets (bound + enabled), most-recently-active
-     * first (Mika ownerTargets): the default channel for owner pushes
+     * first (Shiina ownerTargets): the default channel for owner pushes
      * when the model names none.
      */
     fun ownerTargets(context: Context): List<com.example.shiina.core.run.ChannelPeer> {

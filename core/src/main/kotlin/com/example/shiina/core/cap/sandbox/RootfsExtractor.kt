@@ -23,7 +23,7 @@ data class ExtractReport(
     val dirs: Int,
     val symlinks: Int,
     val hardlinksCopied: Int,
-    /** 最多 [RootfsExtractor.MAX_SKIPPED_NAMES] 个名字;总数看 [skippedTotal]。 */
+    /** At most [RootfsExtractor.MAX_SKIPPED_NAMES] names; see [skippedTotal] for the total. */
     val skipped: List<String>,
     val skippedTotal: Int = skipped.size,
 )
@@ -31,14 +31,14 @@ data class ExtractReport(
 class UnsafeArchiveException(msg: String) : Exception(msg)
 
 /**
- * 把根文件系统 tar.gz 流式解到 dest。
+ * Stream-extract the rootfs tar.gz into dest.
  *
- * - 符号链接的目标原样保留(哪怕是绝对路径,它在 PRoot 里按根文件系统解释)。
- * - 安卓上 App 不能建硬链接,硬链接改为复制已解出的目标。
- * - 设备文件、FIFO 跳过,记进 skipped。
- * - 任何条目(以及硬链接目标)规范化后不在 dest 里,或要穿过一个已解出的符号链接,抛 UnsafeArchiveException;
- *   已解出的内容由调用方用 [deleteTree] 删除——不能用 File.deleteRecursively,它会跟随(绝对)符号链接删到 dest 外面。
- * - 条目数超过 maxEntries,或普通文件与硬链接副本的总字节数超过 maxBytes,同样抛 UnsafeArchiveException。
+ * - Symlink targets are preserved as-is (even absolute ones, interpreted against the rootfs under PRoot).
+ * - Android apps cannot create hard links, so hard links copy the already-extracted target instead.
+ * - Device files and FIFOs are skipped into skipped.
+ * - Any entry (and hard-link target) normalizing outside dest, or needing to pass through an extracted symlink, throws UnsafeArchiveException;
+ *   the caller deletes extracted content with [deleteTree] -- never File.deleteRecursively, which would follow (absolute) symlinks outside dest.
+ * - Entry counts over maxEntries, or total bytes of regular files and hard-link copies over maxBytes, likewise throw UnsafeArchiveException.
  */
 object RootfsExtractor {
     const val MAX_SKIPPED_NAMES = 1000
@@ -50,7 +50,7 @@ object RootfsExtractor {
         maxEntries: Int = 200_000,
     ): ExtractReport = extractTar(GzipCompressorInputStream(BufferedInputStream(tarGz), true), dest, maxBytes, maxEntries)
 
-    /** 同 [extract],输入是已解压的 tar 流(调用方自己解 xz 等)。 */
+    /** As [extract], but the input is an already-decompressed tar stream (the caller handles xz etc.). */
     fun extractTar(
         input: InputStream,
         dest: File,
@@ -81,7 +81,7 @@ object RootfsExtractor {
                 val entry = tar.nextEntry ?: break
                 if (++entries > maxEntries) throw UnsafeArchiveException("archive has more than $maxEntries entries")
                 val rel = relativeName(entry.name)
-                if (rel.isEmpty()) continue // "./" 本身就是 dest
+                if (rel.isEmpty()) continue // "./" itself is dest
                 val target = resolveInside(root, rel, entry.name)
                 when {
                     entry.isDirectory -> {
@@ -107,23 +107,23 @@ object RootfsExtractor {
                         if (attrs.isRegularFile) addBytes(attrs.size(), rel)
                         prepareParent(target)
                         removeIfLinkOrFile(target, dirOk = false)
-                        // NOFOLLOW_LINKS:目标若是符号链接,复制链接本身而不是它指向的东西
+                        // NOFOLLOW_LINKS: if the target is a symlink, copy the link itself, not what it points to.
                         Files.copy(source, target, LinkOption.NOFOLLOW_LINKS, StandardCopyOption.COPY_ATTRIBUTES)
                         hardlinks++
                     }
-                    // 放在 isFile 之前:Commons Compress 对设备条目的 isFile 也可能为真
+                    // Before isFile: Commons Compress may also report device entries as files.
                     entry.isCharacterDevice || entry.isBlockDevice || entry.isFIFO -> skip(rel)
                     entry.isFile -> {
-                        // 库只会读出条目声明的字节数,所以按声明大小卡上限就够了
+                        // The library reads only the declared byte count, so capping by declared size suffices.
                         addBytes(entry.size, rel)
                         prepareParent(target)
                         removeIfLinkOrFile(target, dirOk = false)
-                        // CREATE_NEW:路径上若冒出符号链接,宁可失败也不跟过去写
+                        // CREATE_NEW: if a symlink appears on the path, fail rather than follow it.
                         Files.newOutputStream(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { tar.copyTo(it) }
                         setMode(target, entry.mode, isDir = false)
                         files++
                     }
-                    else -> skip(rel) // 其他不认识的类型
+                    else -> skip(rel) // Any other unknown type.
                 }
             }
         }
@@ -131,13 +131,13 @@ object RootfsExtractor {
     }
 
     /**
-     * 删除整棵树,绝不跟随符号链接(链接本身被删,指向的东西不动);删之前把每个目录改成属主可读写可进入,
-     * 否则只读目录里的东西删不掉。dest 不存在时什么也不做。
+     * Delete the whole tree, never following symlinks (the link is deleted, its target untouched); first make every directory owner-writable and traversable,
+     * or read-only directory contents cannot be deleted. A missing dest does nothing.
      */
     fun deleteTree(dest: File) {
         val root = dest.toPath()
         if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return
-        // 不传 FOLLOW_LINKS:符号链接(包括 root 本身是链接时)按普通文件交给 visitFile
+        // Without FOLLOW_LINKS: symlinks (including a linked root itself) go to visitFile as plain files.
         Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
                 val perms = Files.getPosixFilePermissions(dir, LinkOption.NOFOLLOW_LINKS).toMutableSet()
@@ -166,7 +166,7 @@ object RootfsExtractor {
             throw UnsafeArchiveException("invalid symlink target: ${e.message}")
         }
 
-    /** 去掉开头的 "./" 与末尾的 "/";绝对路径直接拒绝。 */
+    /** Strip a leading "./" and trailing "/"; absolute paths are refused outright. */
     private fun relativeName(name: String): String {
         if (name.startsWith("/")) throw UnsafeArchiveException("absolute path in archive: $name")
         var n = name
@@ -182,7 +182,7 @@ object RootfsExtractor {
             throw UnsafeArchiveException("invalid path in archive: ${e.message}")
         }
         if (!p.startsWith(root)) throw UnsafeArchiveException("path escapes destination: $original")
-        // 中间某一级若是已解出的符号链接,写进去就可能落到 dest 外面
+        // If any middle component is an extracted symlink, writing through it could land outside dest.
         var cur = root
         for (part in root.relativize(p).toList().dropLast(1)) {
             cur = cur.resolve(part)
@@ -199,13 +199,13 @@ object RootfsExtractor {
         if (Files.isSymbolicLink(target)) {
             Files.delete(target)
         } else if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
-            if (!dirOk) Files.delete(target) // 非空目录会抛 IOException,交给调用方
+            if (!dirOk) Files.delete(target) // A non-empty directory throws IOException to the caller.
         } else if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             Files.delete(target)
         }
     }
 
-    /** 只取 0777;属主始终可读写,目录始终可进入,否则之后写不进、删不掉。 */
+    /** Keep only 0777; the owner always gets read/write and directories always traversable, or later writes/deletes fail. */
     private fun setMode(target: Path, tarMode: Int, isDir: Boolean) {
         var m = (tarMode and 0x1ff) or 0x180
         if (isDir) m = m or 0x40

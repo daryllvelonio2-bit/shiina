@@ -18,7 +18,7 @@ import java.util.UUID
 /**
  * P191 app-side: the hint talk. When the user opens flagged items (capsule
  * count tap, or the Notifications page row), the unseen ones are written as
- * ONE Shiina message into today's hint-talk conversation (Mika `NoticeTalks`
+ * ONE Shiina message into today's hint-talk conversation (Shiina `NoticeTalks`
  * + core `NoticeTalk` composition):
  *
  * - One talk per local day; a same-day second open appends to it, a deleted

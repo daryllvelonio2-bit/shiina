@@ -1,8 +1,8 @@
 package com.example.shiina.core.agent
 
 /**
- * 一段不带调用的回复被当作最终回答收下之前的那一刻(接缝):外部在这里还能插一句,例如任务进行中用户又发来的话。
- * [Accept] 照常收下(再去核对);[Continue] 不收,把 [note] 作为一条提醒交给模型,任务接着做。
+ * The moment before a reply without calls is accepted as the final answer (the seam): externally, one more sentence can still be inserted here, e.g. words the user sent again mid-task.
+ * [Accept] accepts as usual (then goes to review); [Continue] does not accept, gives [note] to the model as a reminder, and the task continues.
  */
 sealed interface BeforeAccept {
     data object Accept : BeforeAccept

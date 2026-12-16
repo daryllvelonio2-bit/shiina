@@ -11,7 +11,7 @@ import android.graphics.Typeface
 import java.io.ByteArrayOutputStream
 private const val MARK_INK = 0xFFE23B2F.toInt()
 
-/** 把标注画进截图,马赛克和涂抹改掉像素,再只留下选区。整屏那张用完由调用方回收,这里不另存一份。 */
+/** Draw marks into the screenshot, replace pixels for mosaic and smear, then keep only the selection. The caller recycles the full-screen image when done; no extra copy is kept here. */
 internal object RegionBitmap {
     const val JPEG_QUALITY = 88
 

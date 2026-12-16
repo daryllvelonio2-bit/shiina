@@ -164,7 +164,7 @@ object VoiceCallStore {
  * `Route.VoiceCall -> VoiceCallRoot(onBack = { pop() }, host = ChatVoiceCallHost(chat))`,
  * so the assistant turn runs through the bridge; with no host supplied the
  * screen still says so while recording the user's words only. Realtime
- * streaming voices are blocked (P160: Mika's realtime session client is
+ * streaming voices are blocked (P160: Shiina's realtime session client is
  * not self-contained in Shiina — exact missing files are named in
  * `RealtimeVoice.kt`) — this page is turn-by-turn push-to-talk, never a
  * live duplex session.

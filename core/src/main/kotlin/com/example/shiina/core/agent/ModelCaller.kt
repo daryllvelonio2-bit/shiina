@@ -31,11 +31,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /**
- * 一次模型调用:历史只追加,估算越过触发点才压缩一次([ContextCompressor],完整历史不动)、主模型一时的故障按 [retry] 重试、上下文超长时压得更狠再发一次,
- * lightSteps 打开时按 [router] 在大小模型之间分工(轻量模型出错不重试,这一步直接改问主模型)。每个任务开始时 [reset]。
+ * One model call: history is append-only, compacting once only when the estimate crosses the trigger ([ContextCompressor], full history untouched), retrying transient main-model failures by [retry], and resending harder-compacted on context-too-long,
+ * splitting between large and small models by [router] when lightSteps is on (a lightweight-model error is not retried; this step goes straight to the main model). [reset] at each task start.
  *
- * 主模型、轻量模型都可以是模型组([ModelPool]):一次调用按成员能力和策略选一个,失败按 [FailoverPolicy] 换下一个;
- * 每个成员各有一份压缩状态、用量锚点,换成员时用 [viewFor] 去掉别家模型的私有数据。
+ * Both the main and lightweight models may be model groups ([ModelPool]): one call picks a member by capability and policy, failures switch to the next by [FailoverPolicy];
+ * each member has its own compaction state and usage anchor, and switching members uses [viewFor] to strip other models' private data.
  */
 internal class ModelCaller(
     private val model: ChatModel,
@@ -47,51 +47,49 @@ internal class ModelCaller(
     private val now: () -> Long,
     private val autonomous: Boolean = false,
     private val trace: RunTrace? = null,
-    /** 主模型的备援(项目 3):主模型这一步失败且 [Failover] 说换,就按序接手;默认没有,行为和原来一样。 */
+    /** Main-model fallback (project 3): when the main model fails this step and [Failover] says switch, take over in order; none by default, behaviour as before. */
     private val fallbacks: List<ChatModel> = emptyList(),
-    /** 与主模型链平行的服务商 ID，用来判断每日预算是否适用于备援。 */
-    private val chainProviderIds: List<String?> = emptyList(),
 ) {
-    /** 每个模型一份压缩状态:各自的上下文、各自发出的那份历史,轻量模型那次压缩不连累主模型的请求前缀。 */
+    /** One compaction state per model: its own context and its own sent history, so lightweight-model compaction never drags in the main model's request prefix. */
     private val compressors = java.util.IdentityHashMap<ChatModel, ContextCompressor>()
     private fun compressorFor(m: ChatModel) =
         compressors.getOrPut(m) { ContextCompressor(tools.index,
             diffScreens = tools.inlineScreen, triggerOverride = m.capabilities.compactionTriggerTokens,
             foldEvery = m.capabilities.compactionEveryRounds, maxOutput = m.capabilities.maxOutputTokens) }
     private val compactions = java.util.IdentityHashMap<ChatModel, CompactionState>()
-    /** 本任务里已为重试等过的时间(对着 [RetryPolicy.taskWaitBudgetMs])。 */
+    /** Time already waited for retries in this task (against [RetryPolicy.taskWaitBudgetMs]). */
     private var taskRetryWaitMs = 0L
 
-    /** 主模型链:[model] 加上备援。切过去之后本任务余下都用它(和轻量模型停用一个道理),[reset] 回到主模型。 */
+    /** Main-model chain: [model] plus fallbacks. After switching, the rest of this task uses it (like disabling the lightweight model); [reset] returns to the main model. */
     private val chain: List<ChatModel> = listOf(model) + fallbacks
     private var chainIndex = 0
 
-    /** 本任务里主模型最初的错误、和每个链上模型先犯的错误(整条链失败时的说法用,MK-1 第 2 批);[reset] 清空。 */
+    /** This task's main model's first error, and each chain model's first error (used for the whole-chain-failed wording, MK-1 batch 2); [reset] clears. */
     private var headError: ModelError? = null
     private val trialLog = ArrayList<Pair<Int, ModelError>>()
-    /** 本任务里因限流冷却先跳过、还没回头问的链上下标([ModelRetry.skipCooling]);[reset] 清空。 */
+    /** Chain indexes skipped for rate-limit cooling in this task and not yet revisited ([ModelRetry.skipCooling]); [reset] clears. */
     private val skippedCooling = ArrayList<Int>()
 
-    /** 最近一次主模型调用实际用的模型:切到备援后就是备援;[routed] 按它记账。 */
+    /** Model actually used by the latest main-model call: the fallback after switching; [routed] books against it. */
     var lastMainUsed: ChatModel = model
         private set
 
-    /** 本任务的系统提示词:开工时按发给模型的同一份工具列表拼([SystemPrompt.assemble]),任务内不变。 */
+    /** This task's system prompt: assembled at start from the same tool list sent to the model ([SystemPrompt.assemble]), fixed within the task. */
     var systemPrompt: String = ""
 
-    /** 插件提示词钩子:拼好的系统提示词发模型前过它;为 null 时原样发。 */
+    /** Plugin prompt hook: the assembled system prompt passes through it before being sent; null sends as-is. */
     var promptTransform: (suspend (String) -> String)? = null
 
-    /** 最近一次调用在成功那次请求之前花掉的时间(失败的请求、退避、换成员);从第一次真正发出请求起算。 */
+    /** Time spent by the latest call before its successful request (failed requests, backoff, member switches); counted from the first request actually sent. */
     var lastRetryWaitMs = 0L
         private set
 
-    /** 每条已进历史的回复是哪个模型给的(按消息身份);换模型时按它去掉别家模型的私有数据。没记到的(任务开始前就在历史里的)视同主模型给的。 */
+    /** Which model gave each reply already in history (by message identity); switching models strips other models' private data by it. Unrecorded replies (already in history before the task started) count as main-model replies. */
     private val producers = java.util.IdentityHashMap<Message, ChatModel>()
 
-    /** 带真实用量的回复(按消息身份)和给出它的模型,是量请求大小的锚点([UsageMeter]);压缩改写前缀后清空。 */
+    /** Replies carrying actual usage (by message identity) and their model are the request-size anchors ([UsageMeter]); cleared when compaction rewrites the prefix. */
     private val anchors = java.util.IdentityHashMap<Message, Pair<ChatModel, UsageMeter.Anchor>>()
-    /** 每个模型最近一次请求的固定开销估算;回复进历史时和用量一起记进锚点。 */
+    /** Each model's latest request fixed-overhead estimate; recorded into the anchor with usage when a reply enters history. */
     private val lastOverhead = java.util.IdentityHashMap<ChatModel, Int>()
 
     fun reset(prompt: String) {
@@ -109,26 +107,26 @@ internal class ModelCaller(
         lastOverhead.clear()
     }
 
-    /** 回复进了历史:记下是哪个模型给的;有真实 usage 的记成上下文大小的锚点。 */
+    /** A reply entered history: record which model gave it; with actual usage, record it as a context-size anchor. */
     fun noteReply(m: Message, used: ChatModel, usage: Usage?) {
         if (m.role == Role.Assistant) producers[m] = used
         val overhead = lastOverhead[used]
         if (usage != null && overhead != null) anchors[m] = used to UsageMeter.Anchor(usage, overhead)
     }
 
-    /** 发给 [using] 的整份请求有多大:最近一条它给的、带真实用量的回复作锚点,没有就全量估算(见 [UsageMeter])。 */
+    /** Whole-request size sent to [using]: anchor on its latest reply carrying actual usage, otherwise estimate in full (see [UsageMeter]). */
     private fun requestTokens(messages: List<Message>, using: ChatModel, overhead: Int, scale: Double): Int =
         UsageMeter.of(messages, overhead, scale) { m -> anchors[m]?.takeIf { it.first === using }?.second }
 
-    /** 本任务里分工是否在起作用:开关打开、轻量模型能接手机步、没因不可恢复的错误停用。 */
+    /** Whether the split is active in this task: switch on, lightweight model can take phone steps, not disabled by an unrecoverable error. */
     private val routing: Boolean get() = flags.lightSteps && router?.active == true
 
-    /** 开了分工就在运行记录里记每次调用的模型和角色(停用之后也记,便于对比)。 */
+    /** When the split is on, record each call's model and role in the run record (also after disabling, for comparison). */
     val recordRoles: Boolean get() = flags.lightSteps && router != null
 
     fun roleOf(m: ChatModel) = if (router?.isLight(m) == true) ROLE_LIGHT else ROLE_MAIN
 
-    /** 这次调用用的成员属于哪个模型组;单模型为 null。子任务没有 router 时回退到主池。 */
+    /** Which model group this call's member belongs to; null for a single model. Subtasks without a router fall back to the main pool. */
     fun groupOf(m: ChatModel): String? {
         router?.groupOf(m)?.let { return it }
         val mainPool = model.asPool()
@@ -136,9 +134,9 @@ internal class ModelCaller(
     }
 
     /**
-     * 按 [router] 选模型。轻量模型出错、没调工具(不带调用的回复是最终回答,只由主模型给),或要放弃、确认、接管、追问、做不可逆的事,
-     * 它的回复不执行(作为 [ROLE_LIGHT_REJECTED] 记下用量),这一步改问主模型,改问前用 [restarted] 报新的起问时刻。
-     * 返回回复和实际用的模型。
+     * Pick a model by [router]. When the lightweight model errors, calls no tools (a call-less reply is the final answer, given only by the main model), or wants to give up, confirm, hand over, follow up, or do something irreversible,
+     * its reply is not executed (usage recorded as [ROLE_LIGHT_REJECTED]); this step re-asks the main model, reporting the new ask time via [restarted] before re-asking.
+     * Returns the reply and the model actually used.
      */
     suspend fun routed(
         history: List<Message>, specs: List<ToolSpec>, track: StepTrack, step: Int, restarted: (Long) -> Unit,
@@ -147,18 +145,18 @@ internal class ModelCaller(
         val r = router?.takeIf { routing } ?: return askRouted(history, specs, step, onText = onText)
         val picked = r.pick(track.context(step, history.any { m -> m.parts.any { it is Part.Image } }).copy(userSpoke = userSpokeSinceReply(history)))
         if (!r.isLight(picked)) return askRouted(history, specs, step, onText = onText)
-        // 轻量模型的上下文可能更小:它报超长、它那次折叠多少,都不连累主模型(压缩状态按模型分开记)
+        // The lightweight model's context may be smaller: its too-long reports and fold amounts never drag in the main model (compaction state is per-model)
         val asked = now()
         val light = try {
             complete(history, specs, picked.asPool(), RetryPolicy.NONE, step, onText)
         } catch (e: CancellationException) {
             throw e
         } catch (e: ModelError.TaskBudgetExceeded) {
-            // 整个运行共用一份预算；轻量失败后不能再改问主模型。
+            // The whole run shares one budget; after a lightweight failure the main model cannot be re-asked.
             throw e
         } catch (e: Exception) {
-            // Key、额度、模型名、请求本身不对,重试也没用:本任务余下的步都用主模型
-            if (e is ModelError.Auth || e is ModelError.IllegalHeader || e is ModelError.QuotaExceeded || e is ModelError.DailyBudgetExceeded || e is ModelError.ModelNotFound ||
+            // Key, quota, model name, or the request itself is wrong - retries will not help: all remaining steps of this task use the main model
+            if (e is ModelError.Auth || e is ModelError.IllegalHeader || e is ModelError.QuotaExceeded || e is ModelError.ModelNotFound ||
                 e is ModelError.ModelNotAvailable || e is ModelError.ToolsUnsupported ||
                 e is ModelError.ChatGptLimitReached || e is ModelError.ChatGptNotEligible || e is ModelError.SignInExpired || e is ModelError.AccountPlanNotAllowed ||
                 e is ModelError.GroupUnavailable || e is ModelError.GroupExhausted ||
@@ -182,7 +180,7 @@ internal class ModelCaller(
         return askRouted(history, specs, step, onText = onText)
     }
 
-    /** 最后一条模型回复之后有用户自己的话(插话,见 [Author.User]);开局那句在第一条回复之前,不算。 */
+    /** The user's own words after the last model reply (a steer, see [Author.User]); the opening sentence sits before the first reply and does not count. */
     private fun userSpokeSinceReply(history: List<Message>): Boolean {
         val last = history.indexOfLast { it.role == Role.Assistant }
         return last >= 0 && (last + 1 until history.size).any { history[it].author == Author.User }
@@ -193,26 +191,26 @@ internal class ModelCaller(
             (!autonomous && ConfirmDecision.mayBeIrreversible(tools, call.name, parseArgs(call.argsJson)))
 
     /**
-     * 问 [using](默认主模型):发出的是给它看的那份历史([viewFor])压缩后的副本。
-     * 问主模型时走主模型链:[complete] 放弃(重试耗尽或不可重试)且 [Failover] 说换,就换链上下一个再问;
-     * 链用完、或 [Failover] 说不换,原样抛出,失败说法和没有备援时一样。问别的模型照旧单发。
-     * 链上的模型还在限流冷却时先跳过、问后面的,规则和前台 [RetryingChatModel] 共用 [ModelRetry.skipCooling]。
+     * Ask [using] (the main model by default): send the compressed copy of the history view prepared for it ([viewFor]).
+     * Asking the main model walks the main-model chain: when [complete] gives up (retries exhausted or unretryable) and [Failover] says switch, switch to the next in the chain and ask again;
+     * when the chain is exhausted or [Failover] says no switch, throw as-is with failure wording matching the no-fallback case. Other models are asked singly as before.
+     * Chain models still in rate-limit cooldown are skipped in favour of later ones, sharing [ModelRetry.skipCooling] with the foreground [RetryingChatModel].
      */
     suspend fun ask(history: List<Message>, specs: List<ToolSpec>, step: Int, using: ChatModel = model, onText: ((String) -> Unit)? = null): ModelReply =
         askRouted(history, specs, step, using, onText).first
 
-    /** 同 [ask],返回实际回答的模型(组里可能是任一个成员)。问主模型时同样走主模型链。 */
+    /** Like [ask], but returns the model that actually answered (any member when grouped). Asking the main model likewise walks the main-model chain. */
     suspend fun askRouted(
         history: List<Message>, specs: List<ToolSpec>, step: Int, using: ChatModel = model, onText: ((String) -> Unit)? = null,
     ): Pair<ModelReply, ChatModel> {
         if (using !== model) return complete(viewFor(history, using), specs, using.asPool(), retry, step, onText)
-        // 整条链都失败时的说法(MK-1 第 2 批):以主模型最初的错误为主、附每个备援错在哪(见 [terminalError]);
-        // 只试过一个模型就原样交出,和没有备援时一致。每步先把错误记进 [trialLog]:切过去之后,
-        // 后面的步直接由备援起问,主模型的错不在手边,靠这份记录才拼得回整条链的说法。
+        // Wording when the whole chain fails (MK-1 batch 2): led by the main model's first error, with where each fallback went wrong attached (see [terminalError]);
+        // when only one model was tried, deliver as-is, matching the no-fallback case. Record each error in [trialLog] first at every step: after switching,
+        // later steps start from the fallback directly, and only this record can reassemble the whole-chain wording since the main model's error is no longer at hand.
         while (true) {
             val current = chain[chainIndex]
-            // 和前台同一条规则([ModelRetry.skipCooling]):它还在限流冷却、要等的超过换模型的门槛,
-            // 后面还没问过的里有不用等这么久的,先问后面的;后面的都没答出来再回头问它
+            // Same rule as the foreground ([ModelRetry.skipCooling]): it is still in rate-limit cooldown and the wait exceeds the switch threshold,
+            // and among later unasked models some need a shorter wait, so ask those first; if none of them answer, come back to it
             val untried = (chainIndex + 1 until chain.size).filter { i -> trialLog.none { it.first == i } }
             if (ModelRetry.skipCooling(current.name, untried.map { chain[it].name })) {
                 skippedCooling += chainIndex
@@ -230,9 +228,9 @@ internal class ModelCaller(
             } catch (e: ModelError) {
                 if (trialLog.none { it.first == chainIndex }) trialLog += chainIndex to e
                 if (chainIndex == 0 && headError == null) headError = e
-                val next = Failover.nextIndex(e, chainIndex, chainProviderIds, chain.size)
-                    // 链走到头:回头问因冷却跳过的,这个错误允许换到它才换
-                    ?: skippedCooling.firstOrNull { Failover.nextIndex(e, it - 1, chainProviderIds, it + 1) == it }
+                val next = Failover.nextIndex(e, chainIndex, chain.size)
+                    // Chain exhausted: revisit the cooling-skipped ones; switch to them only when this error permits failover to them
+                    ?: skippedCooling.firstOrNull { Failover.nextIndex(e, it - 1, it + 1) == it }
                         ?.also { skippedCooling.remove(it) }
                     ?: throw terminalError(e)
                 onText?.invoke("")
@@ -242,20 +240,18 @@ internal class ModelCaller(
         }
     }
 
-    /** 链上不再换了,决定交出哪个错误:预算错误原样;只试过一个模型原样;试过整条链包成 [ModelError.ChainFailed]。 */
+    /** No more switching in the chain; decide which error to deliver: a task-budget error as-is; a single tried model as-is; a whole tried chain wrapped as [ModelError.ChainFailed]. */
     private fun terminalError(e: ModelError): ModelError {
-        // 当前错误就是预算错误时以它为准;否则链上较早的预算错误优先于包装(审 T-1112-74a8f2 D1):预算错误不包 ChainFailed,原样交出
-        if (e is ModelError.TaskBudgetExceeded || e is ModelError.DailyBudgetExceeded) return e
-        trialLog.map { it.second }.firstOrNull {
-            it is ModelError.TaskBudgetExceeded || it is ModelError.DailyBudgetExceeded
-        }?.let { return it }
+        // When the current error is itself a task-budget error it wins; otherwise an earlier budget error in the chain beats wrapping (review T-1112-74a8f2 D1): budget errors are never wrapped in ChainFailed, delivered as-is
+        if (e is ModelError.TaskBudgetExceeded) return e
+        trialLog.map { it.second }.firstOrNull { it is ModelError.TaskBudgetExceeded }?.let { return it }
         return if (trialLog.size < 2) e
         else ModelError.ChainFailed(headError ?: e, trialLog.map { (index, err) -> chain[index].name to err })
     }
 
     /**
-     * 发给 [to] 的历史:不是 [to] 给出的回复去掉思考内容和调用上的私有数据(这些只能原样回给产生它的那个模型)。
-     * 没记到来源的回复视同主模型给的:发给主模型(或含主模型的组)时留着,发给轻量模型或备援时都剥。只看字段在不在,不分服务商。
+     * History sent to [to]: replies not given by [to] lose thinking content and call private data (those may only go back verbatim to the model that produced them).
+     * Replies with no recorded source count as main-model replies: kept for the main model (or a group containing it), stripped for the lightweight model or fallbacks. Only field presence matters, not provider.
      */
     private fun viewFor(history: List<Message>, to: ChatModel): List<Message> {
         if (producers.isEmpty() && to === model) return history
@@ -273,26 +269,26 @@ internal class ModelCaller(
         }
     }
 
-    /** [from] 是不是 [to] 这个池里的成员;单模型按对象相同。 */
+    /** Whether [from] is a member of [to]'s pool; single models compare by identity. */
     private fun belongsTo(to: ChatModel, from: ChatModel): Boolean =
         (to as? ModelPool)?.owns(from) ?: (to === from)
 
-    /** 一次调用里第一次真正发出请求的时刻;换成员后也保留,等待时长从它起算。 */
+    /** The moment the first request was actually sent in this call; kept across member switches, wait durations count from it. */
     private class AttemptClock { var firstAttemptAt: Long? = null }
 
     /**
-     * 一次调用:按策略排好成员,逐个尝试;成功返回回复和实际用的模型。
-     * 组里有多个候选时,同一成员最多只重试一次,把机会留给下一个;单模型保持原来的重试次数。
-     * 限流要等得久时([ModelRetry]),后面还有成员就不等、直接换;最后一个成员看 [hasFallback](主模型链上还有没有备援,由 [askRouted] 给)。
+     * One call: members ordered by policy, tried in turn; on success return the reply and the model actually used.
+     * With multiple group candidates, each member retries at most once, leaving chances for the next; a single model keeps its original retry count.
+     * When a rate limit needs a long wait ([ModelRetry]) and more members follow, do not wait - switch directly; for the last member see [hasFallback] (whether the main-model chain still has fallbacks, given by [askRouted]).
      */
     private suspend fun complete(
         history: List<Message>, specs: List<ToolSpec>, pool: ModelPool, policy: RetryPolicy, step: Int,
         onText: ((String) -> Unit)? = null, hasFallback: Boolean = false,
     ): Pair<ModelReply, ChatModel> {
         lastRetryWaitMs = 0
-        // 单模型池不看选择条件:不必为它整份估算历史(长对话下这一步很贵)
+        // A single-model pool ignores selection criteria: no need to estimate the whole history for it (expensive in long conversations)
         val candidates = if (pool is SingleMemberPool) pool.members else pool.ordered(needOf(history, specs))
-        if (candidates.isEmpty()) throw ModelError.GroupUnavailable(pool.groupName ?: "", "没有可用成员")
+        if (candidates.isEmpty()) throw ModelError.GroupUnavailable(pool.groupName ?: "", "no available member")
         val clock = AttemptClock()
         var last: Throwable? = null
         for ((index, member) in candidates.withIndex()) {
@@ -328,7 +324,7 @@ internal class ModelCaller(
         throw last ?: ModelError.GroupUnavailable(pool.groupName ?: "")
     }
 
-    /** 对 [using] 的一次完整尝试:压缩、发请求、同成员重试、超长再压。[hasNext]:它放弃之后还有组里下一个成员或链上的备援可换。 */
+    /** One complete attempt against [using]: compact, send, same-member retries, harder compaction on too-long. [hasNext]: after it gives up, a next group member or chain fallback remains to switch to. */
     private suspend fun attemptMember(
         history: List<Message>, specs: List<ToolSpec>, using: ChatModel, policy: RetryPolicy, step: Int,
         onText: ((String) -> Unit)?, clock: AttemptClock, maxRetries: Int, hasNext: Boolean,
@@ -352,15 +348,15 @@ internal class ModelCaller(
             compaction = next
             compactions[using] = compaction
             try {
-                // 差异的 base 被裁掉或折叠时,下一次写操作要发全量
+                // When a diff's base was trimmed or folded away, the next write operation must send in full
                 if (tools.inlineScreen) tools.setVisibleObservations(visibleReads(sent.messages))
-                // 撞过 429 的话等全局冷却窗口过去再发(不在冷却立即返回,零开销)
+                // After a 429, wait out the global cooldown window before sending (immediate return when not cooling, zero cost)
                 ModelRetry.beforeSend(using.name)
-                // 从第一次发出请求起算:失败的请求、退避和换成员都算重试等待,第一次发出之前的准备不算
+                // Counted from the first request sent: failed requests, backoff, and member switches all count as retry waiting; preparation before the first send does not
                 val sentAt = now()
                 lastRetryWaitMs = clock.firstAttemptAt?.let { sentAt - it } ?: 0L
                 if (clock.firstAttemptAt == null) clock.firstAttemptAt = sentAt
-                // 主循环每轮只执行第一个工具调用(其余回 parallel_tool_call_skipped):请适配器在支持的协议上关掉并行调用
+                // The main loop executes only the first tool call each turn (the rest get parallel_tool_call_skipped): adapters should disable parallel calls on supporting protocols
                 // P18: leaked tool-call markup is repaired here for every adapter (OpenAI-compat
                 // adapters already repair; repair() is a no-op without markers, so this is safe
                 // to apply uniformly at the single choke point all adapters pass through).
@@ -404,17 +400,17 @@ internal class ModelCaller(
                 if (!again) throw e
             } catch (e: ModelError) {
                 onText?.invoke("")
-                // 限流记进全局冷却、其余按退避,规则和前台共用 [ModelRetry]
+                // Rate limits go into global cooldown, the rest back off, sharing [ModelRetry] with the foreground
                 val wait = retrier.waitAfter(e, using.name, taskRetryWaitMs) ?: throw e
                 taskRetryWaitMs += wait
                 emit(RunEvent.State(now(), "model_retry", "${roleOf(using)} ${RetryPolicy.label(e)} #${retrier.retries} ${wait}ms"))
-                // 等待中取消任务就此结束
+                // Cancelling the task while waiting ends it here
                 retrier.pause(e, wait)
             }
         }
     }
 
-    /** 这次请求对成员的要求:要不要工具、有没有图、估算多大。 */
+    /** This request's requirements on a member: tools needed or not, images present or not, estimated size. */
     private fun needOf(history: List<Message>, specs: List<ToolSpec>): ModelNeed {
         val images = history.sumOf { m -> m.parts.count { it is Part.Image } }
         val overhead = TokenEstimate.of(systemPrompt) + specs.sumOf { TokenEstimate.of(it.name + it.description + it.parametersJsonSchema) }
@@ -425,15 +421,15 @@ internal class ModelCaller(
     }
 
     companion object {
-        /** [RunEvent.ModelReply.role] 的取值;分工没起作用时为 null。 */
+        /** Value of [RunEvent.ModelReply.role]; null when the split is inactive. */
         const val ROLE_MAIN = "main"
         const val ROLE_LIGHT = "light"
-        /** 轻量模型的回复没执行,这一步改问了主模型;仍是一次模型调用,用量照记。 */
+        /** The lightweight model's reply was not executed and this step re-asked the main model; still one model call, usage recorded. */
         const val ROLE_LIGHT_REJECTED = "light_rejected"
     }
 }
 
-/** 发出的历史里还完整可见的读取(按编号):带元素列表的读取结果与带 screen 对象的动作结果。 */
+/** Reads still fully visible in the sent history (by id): read results carrying element lists and action results carrying screen objects. */
 internal fun visibleReads(messages: List<Message>): Set<String> {
     val out = HashSet<String>()
     for (m in messages) for (p in m.parts) {

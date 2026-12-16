@@ -18,9 +18,9 @@ import okhttp3.Request
 import java.util.Base64
 
 /**
- * Gemini 图像模型（`gemini-*-image*`）的 generateContent 接口：要求 `responseModalities` 含 IMAGE，
- * 参考图用 inlineData 放在同一轮 parts 里，比例走 `generationConfig.imageConfig.aspectRatio`。
- * 文本模型不会走这个适配器；设置页单独选图片模型。
+ * The generateContent endpoint of the Gemini image model (`gemini-*-image*`): requires `responseModalities` to include IMAGE,
+ * reference images go in the same turn's parts as inlineData, and the aspect ratio goes through `generationConfig.imageConfig.aspectRatio`.
+ * Text models never use this adapter; the image model is picked separately on the settings page.
  */
 class GeminiImageModel(
     baseUrl: String = "https://generativelanguage.googleapis.com",
@@ -28,14 +28,14 @@ class GeminiImageModel(
     private val model: String,
     override val capabilities: ImageCapabilities,
     private val http: OkHttpClient,
-    /** 每个请求都带的头（见 [ClientHeaders]）；Key 的头由这里自己加。 */
+    /** Headers sent with every request (see [ClientHeaders]); the Key header is added here. */
     private val headers: Map<String, String> = emptyMap(),
     private val keySupplier: (() -> String?)? = null,
-    /** 每把密钥的结果交给密钥池记账:被拒(429/401/403)带上 HTTP 状态码,用成功了报一声(见 [KeyLedger])。 */
+    /** Each key's result is reported to the key pool for accounting: rejections (429/401/403) carry the HTTP status code, a success is reported too (see [KeyLedger]). */
     private val keyLedger: KeyLedger? = null,
 ) : ImageModel {
     override val name: String get() = model
-    // 地址末尾带了 /v1beta 的去掉，免得拼成 /v1beta/v1beta/models/…
+    // Strip a trailing /v1beta from the endpoint, so it does not become /v1beta/v1beta/models/...
     private val endpoint = baseUrl.trim().trimEnd('/').removeSuffix("/v1beta") + "/v1beta/models/$model:generateContent"
     private val json = Json { ignoreUnknownKeys = true }
 

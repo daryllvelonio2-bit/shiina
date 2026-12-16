@@ -140,7 +140,7 @@ object ProviderStore {
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
                 val sealed = o.optString(FIELD_KEY_SEALED).takeIf { it.isNotBlank() }
-                // 有旧字段(哪怕值是空的)就算还没迁移:迁移后整份 JSON 重写,那个字段就没了
+                // An old field existing (even with an empty value) means not yet migrated: migration rewrites the whole JSON, so that field disappears.
                 val hasLegacy = o.has(FIELD_KEY_LEGACY)
                 if (hasLegacy) legacyKeys = true
                 val apiKey = when {
@@ -186,7 +186,7 @@ object ProviderStore {
         return keys.distinct()
     }
 
-    /** 一次性迁移:读完旧明文就把整份文档改写成密文;走 commit,好让这件事立刻落定,下次不再做。 */
+    /** One-time migration: after reading the old plaintext, rewrite the whole document as ciphertext; use commit so it takes effect immediately and never runs again. */
     private fun migrateToSealed(context: Context, providers: List<StoredProvider>) {
         writeDocument(context, providers, commit = true)
     }

@@ -21,19 +21,19 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
- * OpenAI Chat Completions 兼容端点(DeepSeek/Qwen/Kimi/GLM/OpenRouter/本地服务等)。差异只放在 [capabilities]。
+ * OpenAI Chat Completions compatible endpoints (DeepSeek/Qwen/Kimi/GLM/OpenRouter/local services, etc.). Differences live only in [capabilities].
  *
- * 思考内容各家放的地方不同:`reasoning_content`、`reasoning`,或者 `content` 是分块数组、思考在 `thinking` 块里。
- * 收到的思考记下从哪个地址、哪个位置来的([ReasoningVia],存在 [Part.Thinking.opaque]),带工具的请求原样放回原处:
- * 有的服务商要求工具调用前后的思考接着回传,不回传就拒绝。只回传从这个地址收到的,别家给的思考不发
- * (不认这个字段的服务商不会收到它)。[reasoningField] 是模型列表里写明的思考字段(`reasoning_content` 或
- * `reasoning`):写明了的,来历不明的思考(旧版本存下的历史)也按它回传。
- * 选了思考强度时另发 `reasoning_effort`;服务商没在列表里写档位的,这里不会收到值。
+ * Providers place thinking content differently: `reasoning_content`, `reasoning`, or `content` as a chunked array with thinking in `thinking` blocks.
+ * Received thinking records which endpoint and position it came from ([ReasoningVia], stored in [Part.Thinking.opaque]), and a request with tools puts it back exactly there:
+ * some providers require thinking around tool calls to be replayed and reject requests without it. Only thinking received from this endpoint is replayed; other providers' thinking is never sent
+ * (a provider that does not recognize the field never receives it). [reasoningField] is the thinking field stated in the model listing (`reasoning_content` or
+ * `reasoning`): when stated, thinking of unknown origin (history stored by an older version) is replayed by it too.
+ * With a thinking level selected, `reasoning_effort` is also sent; when the provider states no levels in its listing, no value is received here.
  *
- * 回复上限只在模型资料写明了上限时发 `max_tokens`([OutputLimit.known]),没写明的按服务端默认。各家对它认法不一
- * (o 系列只认 `max_completion_tokens`,有的服务商有自己的上限)。调用方每轮只执行一个工具调用时([SingleToolCall])
- * 带工具的请求发 `parallel_tool_calls: false`,不少非官方服务商不认。这类可有可无的字段([OPTIONAL_FIELDS])服务端回 400
- * 点了名时去掉再发一次,这个模型之后都不带(见 [withoutRejectedFields]),不会因为它们让请求失败。
+ * The reply limit sends `max_tokens` only when the model facts state a limit ([OutputLimit.known]); unstated means the server default. Providers differ in what they accept
+ * (the o-series accept only `max_completion_tokens`, some providers have their own caps). When the caller runs only one tool call per turn ([SingleToolCall])
+ * a request with tools sends `parallel_tool_calls: false`, which many unofficial providers do not accept. When the server replies 400 naming such an optional field ([OPTIONAL_FIELDS]),
+ * it is dropped and the request resent, and this model never sends it again (see [withoutRejectedFields]), so optional fields never fail a request.
  */
 class OpenAiCompatModel(
     baseUrl: String,
@@ -42,12 +42,12 @@ class OpenAiCompatModel(
     override val capabilities: Capabilities,
     private val http: OkHttpClient,
     reasoningField: String? = null,
-    /** 每个请求都带的头(客户端标识、服务商要的会话号等,见 [ClientHeaders]);Key 的头由适配器自己加。 */
+    /** Headers sent with every request (client identity, the provider's session header, etc., see [ClientHeaders]); the adapter adds the Key header itself. */
     private val headers: Map<String, String> = emptyMap(),
-    /** 用户选的思考强度(`reasoning_effort`);null 不发。 */
+    /** The thinking level the user selected (`reasoning_effort`); null sends nothing. */
     private val reasoningEffort: String? = null,
     private val keySupplier: (() -> String?)? = null,
-    /** 每把密钥的结果交给密钥池记账:被拒(429/401/403)带上 HTTP 状态码,用成功了报一声(见 [KeyLedger])。 */
+    /** Each key's result is reported to the key pool for accounting: rejections (429/401/403) carry the HTTP status code, a success is reported too (see [KeyLedger]). */
     private val keyLedger: KeyLedger? = null,
 ) : StreamingChatModel {
     override val name: String get() = model
@@ -55,11 +55,11 @@ class OpenAiCompatModel(
     private val declaredVia = ReasoningVia.ofField(reasoningField)
     private val json = Json { ignoreUnknownKeys = true }
     private val maxTokens = OutputLimit.known(capabilities)
-    /** 服务端拒过的可选字段([OPTIONAL_FIELDS]),之后不再发。每个任务建一个模型,可能几个协程同时用。 */
+    /** Optional fields ([OPTIONAL_FIELDS]) the server rejected; never sent again. One model is built per task and may be used by several coroutines at once. */
     private val rejectedFields: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     /**
-     * 这个端点的非流式回复认了「要调用工具」(`finishReason: tool_calls`)却给不出 `tool_calls`
-     * (AgentScope Platform 一类兼容端点的非流式通道转换有缺陷)。置位后所有请求都走流式,流式通道是完整的。
+     * This endpoint's non-streamed reply accepts "tool call intended" (`finishReason: tool_calls`) but cannot produce `tool_calls`
+     * (the non-streamed channel conversion of compatible endpoints like AgentScope Platform is broken). Once set, all requests stream; the streamed channel is complete.
      */
     private val streamForToolCalls = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -68,17 +68,17 @@ class OpenAiCompatModel(
     private companion object {
         val MARKABLE_ROLES = setOf("system", "user", "tool")
         val EPHEMERAL = buildJsonObject { put("type", "ephemeral") }
-        /** SSE 的最后一件:收到它才算说完。 */
+        /** The last SSE item: only receiving it counts as finished. */
         const val STREAM_DONE = "[DONE]"
         const val MAX_TOKENS = "max_tokens"
         const val PARALLEL_TOOL_CALLS = "parallel_tool_calls"
-        /** 不发也能用、服务端不认时可以去掉的字段。 */
+        /** Fields that are not needed to work and can be dropped when the server does not accept them. */
         val OPTIONAL_FIELDS = listOf(MAX_TOKENS, PARALLEL_TOOL_CALLS)
     }
 
     override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
-        // 这个端点认了「要调用工具」却不给 tool_calls(见 [streamForToolCalls]):流式通道是完整的,
-        // 改用流式重发一次,并把这点的请求都改走流式,之后不再浪费这一次非流式请求。
+        // This endpoint accepts "tool call intended" but gives no tool_calls (see [streamForToolCalls]): the streamed channel is complete,
+        // so resend streamed once and switch all later requests to streaming, wasting no more non-streamed requests.
         if (streamForToolCalls.get()) return completeStreaming(system, messages, tools) {}
         val reply = completeOnce(system, messages, tools)
         if (reply.stopReason == StopReason.ToolUse && reply.parts.none { it is Part.ToolCall }) {
@@ -88,7 +88,7 @@ class OpenAiCompatModel(
         return reply
     }
 
-    /** 一次非流式请求;回复其实是 SSE 时按流读完再拼。 */
+    /** One non-streamed request; when the reply is actually SSE, read it as a stream and reassemble. */
     private suspend fun completeOnce(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
         val single = SingleToolCall.active()
         val response = requestWithKeyRotation(::resolveKey, keyLedger, ::mapError) { key ->
@@ -96,7 +96,7 @@ class OpenAiCompatModel(
         }
         val (status, retryAfter, text) = response
         if (status !in 200..299) throw mapError(status, retryAfter, text)
-        // 有的兼容端点不守 OpenAI 的默认值:没让流式也照样回 SSE(本地、局域网上的自建服务常见)。按流读完再拼,别把 `data:` 当成坏 JSON。
+        // Some compatible endpoints ignore OpenAI's defaults: they reply SSE even when streaming was not requested (common for self-hosted local/LAN services). Read as a stream and reassemble; never treat `data:` lines as bad JSON.
         if (!looksLikeEvents(text)) return parse(text)
         val stream = OpenAiStream({}, ::parseUsage, ::thinking)
         response.replay(eventsOf(text), stream::accept)
@@ -113,7 +113,7 @@ class OpenAiCompatModel(
                 stream = OpenAiStream(onText, ::parseUsage, ::thinking)
                 var raw = HttpSupport.stream(http, request(system, messages, tools, stream = true, omit = omit, single = single, key = key), stream::accept)
                 if (raw.status == 400 && raw.body.contains("stream_options")) {
-                    // 一些兼容端点能流式生成，却没有用量选项。
+                    // Some compatible endpoints can stream generation but have no usage option.
                     stream = OpenAiStream(onText, ::parseUsage, ::thinking)
                     raw = HttpSupport.stream(http, request(system, messages, tools, stream = true, includeUsage = false, omit = omit, single = single, key = key), stream::accept)
                 }
@@ -122,8 +122,8 @@ class OpenAiCompatModel(
         }
         val (status, retryAfter, text) = response
         if (status !in 200..299) {
-            // 不支持流式传输的兼容端点仍可按原接口完成任务;但已经因为非流式缺 tool_calls 改用流式的端点
-            // 两条路都不成,直接报错,别在两者之间来回重发
+            // A compatible endpoint without streaming support can still complete tasks on the original path; but an endpoint already switched to streaming over missing non-streamed tool_calls
+            // that fails on both paths reports the error directly -- never bounce between the two resending
             if (status == 400 && text.contains("stream", ignoreCase = true) && !streamForToolCalls.get()) {
                 return complete(system, messages, tools).also {
                     it.parts.filterIsInstance<Part.Text>().joinToString("") { part -> part.text }.takeIf(String::isNotEmpty)?.let(onText)
@@ -138,8 +138,8 @@ class OpenAiCompatModel(
     }
 
     /**
-     * 发一次;这次带了的可选字段([OPTIONAL_FIELDS])被服务端回 400 点了名(不认这个字段,或数超过这个模型的上限)时,
-     * 去掉它再发,之后的请求都不带,按服务端默认。每个字段最多去一次。[send] 收到的是这次不发的字段。
+     * Send once; when the server replies 400 naming an optional field carried this time ([OPTIONAL_FIELDS]) -- it does not accept the field, or a number exceeds this model's limit --
+     * drop it and resend, never carrying it again and leaving the server default to apply. Each field is dropped at most once. [send] receives the fields to omit this time.
      */
     private suspend fun withoutRejectedFields(
         tools: List<ToolSpec>, single: Boolean, send: suspend (omit: Set<String>) -> RawResponse,
@@ -168,9 +168,9 @@ class OpenAiCompatModel(
             put("model", model)
             if (MAX_TOKENS !in omit) maxTokens?.let { put(MAX_TOKENS, it) }
             reasoningEffort?.let { put("reasoning_effort", it) }
-            // 思考只在带工具的请求里回传(工具调用一步接一步时要接着想);不带工具的旁路调用不需要
+            // Thinking is replayed only in requests with tools (thinking must continue step by step between tool calls); tool-free side calls do not need it
             val replayReasoning = tools.isNotEmpty()
-            // 末尾每次都变的 uncached 消息不参与标记:移动的缓存标记落在它们前面
+            // Trailing uncached messages that change every time take no part in marking: the moving cache marker lands before them
             val stable = messages.size - messages.takeLastWhile { it.uncached }.size
             val wire = listOf(buildJsonObject { put("role", "system"); put("content", system) }) +
                 messages.take(stable).flatMap { serialize(it, replayReasoning) }
@@ -182,7 +182,7 @@ class OpenAiCompatModel(
                 put("stream", true)
                 if (includeUsage) putJsonObject("stream_options") { put("include_usage", true) }
             } else {
-                // 写明不要流式:省掉这一项时有的兼容端点默认按 SSE 回
+                // State non-streaming explicitly: omitting it makes some compatible endpoints default to SSE replies
                 put("stream", false)
             }
         }
@@ -195,9 +195,9 @@ class OpenAiCompatModel(
     }
 
     /**
-     * 显式缓存:标在系统提示词上(每次都一样),再标在最后一条能标的消息上(缓存到这次为止的整段对话,
-     * 下一次请求的开头与它相同时就从缓存取)。服务端从标记往回找相同的开头,所以较早的消息不能被改写。
-     * 内容是字符串的换成一段文字块再标;助手消息(可能只有工具调用)不标。
+     * Explicit caching: mark the system prompt (identical every time), then the last markable message (caching the whole conversation up to here,
+     * so the next request reuses the cache when its start matches). The server looks backward from the mark for a matching prefix, so earlier messages must never be rewritten.
+     * String content is turned into a text block before marking; assistant messages (possibly tool calls only) are not marked.
      */
     private fun withCacheMarks(wire: List<JsonObject>): List<JsonObject> {
         val last = wire.indexOfLast { (it["role"] as? JsonPrimitive)?.contentOrNull in MARKABLE_ROLES && it["content"] !is JsonNull }
@@ -223,12 +223,12 @@ class OpenAiCompatModel(
             put("name", t.name)
             put("description", t.description)
             put("parameters", try { json.parseToJsonElement(t.parametersJsonSchema) } catch (e: Exception) {
-                throw IllegalArgumentException("工具 ${t.name} 的参数 schema 不是合法 JSON", e)
+                throw IllegalArgumentException("The parameter schema of tool ${t.name} is not valid JSON", e)
             })
         }
     }
 
-    /** 一条内部消息可能展开成多条线上消息(tool 结果各占一条,图片只能放 user 消息)。 */
+    /** One internal message may expand into several wire messages (each tool result gets its own; images can only go in user messages). */
     private fun serialize(m: Message, replayReasoning: Boolean): List<JsonObject> {
         if (m.role == Role.Assistant) return listOf(assistantJson(m, replayReasoning))
         val out = mutableListOf<JsonObject>()
@@ -270,10 +270,10 @@ class OpenAiCompatModel(
         else -> ""
     }
 
-    /** 收到的一段思考:记下这个地址和收到它的位置,回放时认得。 */
+    /** A piece of received thinking: records this endpoint and the position it arrived in, so replay recognizes it. */
     private fun thinking(text: String, via: ReasoningVia) = Part.Thinking(text, via.tag(endpoint))
 
-    /** 这条助手消息里能回传给这个地址的思考和放回哪里:从这里收到的按收到的位置;来历不明的按列表写明的字段;都没有为 null。 */
+    /** The thinking in this assistant message that can be replayed to this endpoint, and where to put it back: received-here thinking by received position; unknown-origin thinking by the listing's stated field; null when neither. */
     private fun replayable(m: Message): Pair<String, ReasoningVia>? {
         val parts = m.parts.filterIsInstance<Part.Thinking>()
         val own = parts.mapNotNull { p -> ReasoningVia.of(p.opaque, endpoint)?.let { p.text to it } }
@@ -290,7 +290,7 @@ class OpenAiCompatModel(
         return buildJsonObject {
             put("role", "assistant")
             when {
-                // 分块的那家要整条原样放回:思考块在前,文字块在后
+                // The chunked provider needs the whole message back verbatim: thinking blocks first, text blocks after
                 replay?.second == ReasoningVia.ThinkingChunks -> putJsonArray("content") {
                     addJsonObject {
                         put("type", "thinking")
@@ -313,13 +313,13 @@ class OpenAiCompatModel(
         }
     }
 
-    /** 整份回复是 SSE(`data: …` 一件件)还是一份 JSON。 */
+    /** Whether the whole reply is SSE (item by item `data: ...`) or one JSON document. */
     private fun looksLikeEvents(body: String): Boolean {
         val head = body.trimStart()
         return head.startsWith("data:") || head.startsWith("event:")
     }
 
-    /** 把整份 SSE 回复拆成一件件事件;内容已经收完,缺结束标记时补一个,当作正常说完。 */
+    /** Split a whole SSE reply into per-item events; content is already complete, so a missing end marker is synthesized and treated as a normal finish. */
     private fun eventsOf(body: String): List<String> {
         val out = mutableListOf<String>()
         val framer = SseFramer()
@@ -333,14 +333,14 @@ class OpenAiCompatModel(
         try {
             val root = json.parseToJsonElement(text).jsonObject
             val choice = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
-                ?: throw ModelError.BadResponse("缺少 choices")
-            val msg = choice["message"]?.jsonObject ?: throw ModelError.BadResponse("缺少 message")
+                ?: throw ModelError.BadResponse("Missing choices")
+            val msg = choice["message"]?.jsonObject ?: throw ModelError.BadResponse("Missing message")
             val parts = mutableListOf<Part>()
             ReasoningVia.fields.firstNotNullOfOrNull { via ->
                 (msg[via.field!!] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }?.let { it to via }
             }?.let { (t, via) -> parts += thinking(t, via) }
-            // 有的兼容端点(AgentScope Platform)的非流式回复用 camelCase 字段:正文在 `stringContent`,
-            // `content` 给的是空串(不是 null),所以按「空就换下一个」取
+            // Some compatible endpoints (AgentScope Platform) use camelCase fields in non-streamed replies: the text is in `stringContent`,
+            // and `content` is an empty string (not null), so take the first non-empty field
             val content = when (val c = msg["content"]) {
                 is JsonPrimitive -> c.takeIf { !it.contentOrNull.isNullOrEmpty() } ?: msg["stringContent"]
                 else -> c ?: msg["stringContent"]
@@ -360,11 +360,11 @@ class OpenAiCompatModel(
                 parts += Part.ToolCall(
                     c["id"]!!.jsonPrimitive.content,
                     fn["name"]!!.jsonPrimitive.content,
-                    // 有的适配器对没有参数的工具给空串:当成 `{}`,否则调用方按 JSON 解析会失败
+                    // Some adapters give an empty string for a parameterless tool: treat it as `{}`, or the caller's JSON parsing fails
                     fn["arguments"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "{}",
                 )
             }
-            // 同上:认 `finish_reason`,也认 camelCase 的 `finishReason`
+            // Same as above: accept `finish_reason` and camelCase `finishReason`
             val finish = ((choice["finish_reason"] ?: choice["finishReason"]) as? JsonPrimitive)?.contentOrNull
             Refusal.check(finish == Refusal.CHAT_FINISH || !(msg["refusal"] as? JsonPrimitive)?.contentOrNull.isNullOrEmpty())
             val stop = when (finish) {
@@ -373,7 +373,7 @@ class OpenAiCompatModel(
                 "length" -> StopReason.MaxTokens
                 else -> if (parts.any { it is Part.ToolCall }) StopReason.ToolUse else StopReason.Other
             }
-            // 有的模型会把工具调用标记直接吐进正文:先还原成调用,还原不了就剥掉,别把乱码交给界面(见 LeakedToolMarkup)
+            // Some models spit tool-call markup straight into the text: restore it to calls first, strip what cannot be restored, never hand markup garbage to the UI (see LeakedToolMarkup)
             return LeakedToolMarkup.repair(ModelReply(parts, stop, parseUsage(root["usage"])))
         } catch (e: ModelError) {
             throw e
@@ -384,23 +384,23 @@ class OpenAiCompatModel(
 
     private fun parseUsage(el: JsonElement?): Usage? {
         val u = el as? JsonObject ?: return null
-        // snake_case 是 OpenAI 的写法,camelCase(AgentScope Platform 一类的非流式回复)一起认
+        // snake_case is OpenAI's spelling; camelCase (non-streamed replies like AgentScope Platform's) is accepted too
         fun int(o: JsonObject?, vararg keys: String): Int? =
             keys.firstNotNullOfOrNull { k -> (o?.get(k) as? JsonPrimitive)?.intOrNull }
-        // 兼容接口有两种命中字段名;按字段是否存在取值
+        // Compatible APIs hit two field-name spellings; take whichever field is present
         val hit = int(u, "prompt_cache_hit_tokens")
         val miss = int(u, "prompt_cache_miss_tokens")
         val inT = int(u, "prompt_tokens", "promptTokens") ?: if (hit != null && miss != null) hit + miss else return null
         val outT = int(u, "completion_tokens", "completionTokens") ?: 0
         val detail = int(u["prompt_tokens_details"] as? JsonObject ?: u["promptTokensDetails"] as? JsonObject, "cached_tokens", "cachedTokens")
         val cached = maxOf(detail ?: 0, hit ?: 0).coerceAtMost(inT)
-        // completion_tokens 含思考;有的服务商在 completion_tokens_details.reasoning_tokens 里单独报
+        // completion_tokens includes thinking; some providers report it separately in completion_tokens_details.reasoning_tokens
         val reasoning = (int(u["completion_tokens_details"] as? JsonObject ?: u["completionTokensDetails"] as? JsonObject, "reasoning_tokens", "reasoningTokens") ?: 0).coerceIn(0, outT)
         return Usage(inT, outT, cached, reasoning, cacheReported = detail != null || hit != null)
     }
 }
 
-/** Chat Completions 的 delta 可以把同一个工具的名称与参数拆成多帧。 */
+/** A Chat Completions delta may split one tool's name and arguments across several frames. */
 private class OpenAiStream(
     private val onText: (String) -> Unit,
     private val usageOf: (JsonElement?) -> Usage?,
@@ -423,8 +423,8 @@ private class OpenAiStream(
     fun accept(data: String): Boolean {
         if (data == "[DONE]") { done = true; return true }
         val root = try { json.parseToJsonElement(data).jsonObject }
-        catch (e: Exception) { throw ModelError.BadResponse("流式响应不是合法 JSON", e, inStream = true) }
-        // 有的服务流式请求一开头就出错时回 200,也要按错误类型接入重试与备援
+        catch (e: Exception) { throw ModelError.BadResponse("Streamed response is not valid JSON", e, inStream = true) }
+        // Some services reply 200 to a streamed request that fails right at the start; those must also join retries and failover by error type
         ModelHttp.streamError(root)?.let { throw it }
         chunks++
         usageOf(root["usage"])?.let { usage = it }
@@ -456,7 +456,7 @@ private class OpenAiStream(
         return done
     }
 
-    /** 一次回复里思考只按最先收到的位置记(同一家不会换位置;两个字段都给时只记一份)。 */
+    /** Within one reply, thinking is recorded only at the first position it arrives in (one provider never moves it; when both fields are given, only one copy is kept). */
     private fun appendThinking(t: String, via: ReasoningVia) {
         if (t.isEmpty()) return
         if (thinkingVia == null) thinkingVia = via
@@ -466,20 +466,20 @@ private class OpenAiStream(
     private fun appendVisible(t: String) {
         if (t.isEmpty()) return
         visible.append(t)
-        // 预览也先剥一遍:模型把工具调用标记吐进正文时,别让用户看着乱码流过去
+        // Previews are stripped too: when the model spits tool-call markup into the text, the user must not watch garbage stream past
         onText(LeakedToolMarkup.stripMarkup(visible.toString()))
     }
 
     fun finish(): ModelReply {
-        // 收到 finish_reason 就算回复完整:有的兼容端点不发 [DONE]。两样都没有是连接中途被断开
+        // Receiving finish_reason completes the reply: some compatible endpoints never send [DONE]. Neither means the connection dropped midway
         if (!done && reason == null) throw ModelError.StreamCut()
-        if (chunks == 0) throw ModelError.BadResponse("流式响应没有内容", inStream = true)
+        if (chunks == 0) throw ModelError.BadResponse("Streamed response has no content", inStream = true)
         Refusal.check(refused || reason == Refusal.CHAT_FINISH)
         val parts = buildList<Part> {
             thinkingVia?.takeIf { thinking.isNotEmpty() }?.let { add(thinkingOf(thinking.toString(), it)) }
             if (visible.isNotEmpty()) add(Part.Text(visible.toString()))
             calls.values.forEach { c ->
-                if (c.name.isEmpty() || c.id.isEmpty()) throw ModelError.BadResponse("工具调用流缺少名称或编号", inStream = true)
+                if (c.name.isEmpty() || c.id.isEmpty()) throw ModelError.BadResponse("Tool call stream is missing a name or id", inStream = true)
                 add(Part.ToolCall(c.id.toString(), c.name.toString(), c.args.toString().ifEmpty { "{}" }))
             }
         }
@@ -494,8 +494,8 @@ private class OpenAiStream(
 }
 
 /**
- * 兼容接口把思考放在哪:[field] 是助手消息上的字段名;[ThinkingChunks] 是 `content` 为分块数组、思考在 `thinking` 块里。
- * 记在 [Part.Thinking.opaque] 里的是 `{"endpoint":…,"via":…}`。
+ * Where a compatible API puts thinking: [field] is the field name on the assistant message; [ThinkingChunks] means `content` is a chunked array with thinking in `thinking` blocks.
+ * Stored in [Part.Thinking.opaque] as `{"endpoint":...,"via":...}`.
  */
 internal enum class ReasoningVia(val wire: String, val field: String?) {
     ReasoningContent("reasoning_content", "reasoning_content"),
@@ -505,12 +505,12 @@ internal enum class ReasoningVia(val wire: String, val field: String?) {
     fun tag(endpoint: String): String = buildJsonObject { put("endpoint", endpoint); put("via", wire) }.toString()
 
     companion object {
-        /** 放在消息字段上的几种,按这个次序认(两个都给时取 `reasoning_content`)。 */
+        /** The message-field placements, recognized in this order (when both are given, `reasoning_content` wins). */
         val fields = listOf(ReasoningContent, Reasoning)
 
         fun ofField(name: String?): ReasoningVia? = fields.firstOrNull { it.field == name }
 
-        /** [opaque] 是从 [endpoint] 收到的思考时给出它的位置;别处来的、认不出的为 null。 */
+        /** When [opaque] is thinking received from [endpoint], gives its position; null for thinking from elsewhere or unrecognized. */
         fun of(opaque: String?, endpoint: String): ReasoningVia? {
             val o = opaque?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: return null
             if ((o["endpoint"] as? JsonPrimitive)?.contentOrNull != endpoint) return null
@@ -520,7 +520,7 @@ internal enum class ReasoningVia(val wire: String, val field: String?) {
     }
 }
 
-/** `content` 是分块数组时:`text` 块拼成回答,`thinking` 块(里面又是 `text` 块)拼成思考。别的块不认。 */
+/** When `content` is a chunked array: `text` blocks join into the reply, `thinking` blocks (containing `text` blocks) join into thinking. Other blocks are ignored. */
 private class ContentChunks(val text: String, val thinking: String) {
     companion object {
         fun of(content: JsonArray): ContentChunks {

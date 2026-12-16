@@ -2,17 +2,17 @@ package com.example.shiina.settings
 
 import java.net.URLEncoder
 
-/** Shiina is derived from Mika (wangzan101/Mika); its repo is the public source. */
-const val SOURCE_URL = "https://github.com/wangzan101/Mika"
+/** Shiina's public source repository. */
+const val SOURCE_URL = "https://github.com/daryllvelonio2-bit/shiina"
 
-/** Mika/Shiina are Apache-2.0 licensed. */
+/** Shiina is Apache-2.0 licensed. */
 const val LICENSE_URL = "https://www.apache.org/licenses/LICENSE-2.0"
 
-/** The upstream README, used as the in-app guide. */
-const val GUIDE_URL = "https://github.com/wangzan101/Mika#readme"
+/** The Shiina README, used as the in-app guide. */
+const val GUIDE_URL = "https://github.com/daryllvelonio2-bit/shiina#readme"
 
-/** Upstream releases, used for release notes. */
-const val RELEASES_URL = "https://github.com/wangzan101/Mika/releases"
+/** Shiina releases, used for release notes. */
+const val RELEASES_URL = "https://github.com/daryllvelonio2-bit/shiina/releases"
 
 /** Where model downloads originate (NVIDIA NIM catalogue). */
 const val NIM_URL = "https://build.nvidia.com/explore/discover"
@@ -45,10 +45,10 @@ object SettingsLinks {
 
     // Expose the constants in the object namespace as well, for callers that
     // prefer `SettingsLinks.SOURCE_URL` over the package-level `SOURCE_URL`.
-    const val SOURCE_URL = "https://github.com/wangzan101/Mika"
+    const val SOURCE_URL = "https://github.com/daryllvelonio2-bit/shiina"
     const val LICENSE_URL = "https://www.apache.org/licenses/LICENSE-2.0"
-    const val GUIDE_URL = "https://github.com/wangzan101/Mika#readme"
-    const val RELEASES_URL = "https://github.com/wangzan101/Mika/releases"
+    const val GUIDE_URL = "https://github.com/daryllvelonio2-bit/shiina#readme"
+    const val RELEASES_URL = "https://github.com/daryllvelonio2-bit/shiina/releases"
     const val NIM_URL = "https://build.nvidia.com/explore/discover"
     const val FEEDBACK_ADDRESS = "daryllvelonio2@gmail.com"
     const val FEEDBACK_SUBJECT = "Shiina feedback"

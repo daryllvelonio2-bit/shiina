@@ -20,8 +20,8 @@ class UpdaterTest {
     @Test
     fun githubReleasePageBecomesLatestApiUrl() {
         assertEquals(
-            "https://api.github.com/repos/wangzan101/Mika/releases/latest",
-            Updater.apiUrlFor("https://github.com/wangzan101/Mika/releases"),
+            "https://api.github.com/repos/daryllvelonio2-bit/shiina/releases/latest",
+            Updater.apiUrlFor("https://github.com/daryllvelonio2-bit/shiina/releases"),
         )
         assertEquals(
             "https://api.github.com/repos/o/r/releases/latest",

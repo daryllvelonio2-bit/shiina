@@ -63,7 +63,7 @@ object SecretEnvelope {
         val blob = try {
             Base64.getDecoder().decode(value.substring(TEXT_PREFIX.length))
         } catch (e: IllegalArgumentException) {
-            return null // 标记对、base64 坏:当读不出来,不当明文
+            return null // marker matches but base64 is bad: treat as unreadable, not as plaintext
         }
         return open(cipher, blob)?.toString(Charsets.UTF_8)
     }
@@ -92,8 +92,8 @@ object SecretEnvelope {
     private fun open(cipher: SecretCipher, blob: ByteArray): ByteArray? = try {
         cipher.decrypt(blob)
     } catch (e: AEADBadTagException) {
-        null // 认证不过:被改过 / 换了密钥 / 根本不是我们写的
+        null // authentication failed: tampered with, wrong key, or never written by us at all
     } catch (e: IllegalArgumentException) {
-        null // 短得不像密文
+        null // too short to look like ciphertext
     }
 }

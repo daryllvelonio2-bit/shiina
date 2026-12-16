@@ -8,7 +8,7 @@ import com.example.shiina.core.model.ModelFacts
  * P37 per-account model pick (providerId -> modelId), persisted
  * non-secret in plain SharedPreferences and loadable synchronously.
  *
- * Mika's pattern is sign-in-time listing: after ChatGPT/xAI/OpenRouter
+ * Shiina's pattern is sign-in-time listing: after ChatGPT/xAI/OpenRouter
  * sign-in it lists the account's models (`ModelCatalog`) and stores
  * them on the account provider, which then feeds the normal role
  * pickers and an automatic main pick when none exists. Shiina's
@@ -16,7 +16,7 @@ import com.example.shiina.core.model.ModelFacts
  * `ProviderModelFactory.accountProvider` carries `models = emptyList()`,
  * so candidates here come read-only from the bundled core catalogue
  * ([ModelFacts.listed] at the account's base URL — the same built-in
- * list Mika falls back to when a provider lists none). A catalogue
+ * list Shiina falls back to when a provider lists none). A catalogue
  * with no entry for the base URL yields no candidates; ids are never
  * invented (in particular the Responses-kind defaults are NOT offered
  * for xAI/OpenRouter accounts, whose ids they are not).

@@ -3,8 +3,8 @@ package com.example.shiina.core.agent
 import com.example.shiina.core.tool.Verb
 
 /**
- * 逐条干活的识别:最近动词序列里「开详情→动作→返回」的 motif 完整重复 [REPEATS] 次时提醒一次 do_each。
- * 只看形状不看内容;失败、非屏动词都打断;模型自己用了 do_each 就解除武装。纯状态机,每任务一个实例。
+ * Detecting one-by-one work: when the "open detail -> act -> back" motif in the recent verb sequence repeats in full [REPEATS] times, suggest do_each once.
+ * Shape only, never content; failures and non-screen verbs break the pattern; the model using do_each itself disarms it. Pure state machine, one instance per task.
  */
 internal class EachLoopDetector {
     private val seq = ArrayDeque<Verb>()
@@ -13,7 +13,7 @@ internal class EachLoopDetector {
 
     fun reset() = seq.clear()
 
-    /** 喂一轮的动词([ok] 为这轮成功);该提醒返回 true(每任务最多一次)。 */
+    /** Feed one turn's verb ([ok] = this turn succeeded); return true when a reminder is due (at most once per task). */
     fun feed(verb: Verb?, ok: Boolean): Boolean {
         if (verb == Verb.DoEach) disarmed = true
         if (verb == null || !ok || verb !in COUNTED) { reset(); return false }
@@ -25,7 +25,7 @@ internal class EachLoopDetector {
         return true
     }
 
-    /** 最近 [REPEATS]×l 个动词呈 l 周期,motif 恰含一个 Back 且至少一个 Tap(开详情→动作→返回的签名)。 */
+    /** The latest [REPEATS]x l verbs are l-periodic, the motif contains exactly one Back and at least one Tap (the open-detail -> act -> back signature). */
     private fun repeating(): Boolean {
         for (l in 2..MAX_MOTIF) {
             if (seq.size < REPEATS * l) continue

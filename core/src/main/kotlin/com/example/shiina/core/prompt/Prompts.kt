@@ -3,15 +3,15 @@ package com.example.shiina.core.prompt
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 随 App 发布的提示词,都在资源目录 prompts/ 下,分层见 prompts/README.md:
- * system/ 身份(L0)、capabilities/ 各能力一段(L1)、tools/ 每个工具的说明、feedback/ 工具与主循环给模型的反馈、
- * roles/ 内部角色(列标准、核查、描述、定位……)。
- * 文字里的 {{name}} 由调用方填;漏填的直接报错,不把占位符发给模型。
+ * Prompts shipped with the app, all under the resource directory prompts/, layered as in prompts/README.md:
+ * system/ identity (L0), capabilities/ one section per capability (L1), tools/ description of each tool, feedback/ feedback from tools and the main loop to the model,
+ * roles/ internal roles (grading criteria, verification, description, localization...).
+ * {{name}} in the text is filled by the caller; unfilled placeholders error directly and are not sent to the model.
  */
 object Prompts {
     private val cache = ConcurrentHashMap<String, String>()
 
-    /** 资源原文(去掉首尾空白)。 */
+    /** Resource text as-is (leading and trailing whitespace removed). */
     fun read(path: String): String = cache.getOrPut(path) {
         checkNotNull(Prompts::class.java.getResourceAsStream("/prompts/$path")) { "missing prompts/$path" }
             .bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
@@ -23,13 +23,13 @@ object Prompts {
 
     fun role(name: String): String = read("roles/$name.md")
 
-    /** 入口工具那一组收着时的短说明(prompts/entries/<工具名>.md)。 */
+    /** Short description when the entry tool group is folded (prompts/entries/<tool name>.md). */
     fun entry(tool: String): String = read("entries/$tool.md")
 
-    /** 一个工具发给模型的说明(prompts/tools/<file>.md),填好占位符。 */
+    /** Description of a tool sent to the model (prompts/tools/<file>.md), with placeholders filled. */
     fun tool(file: String, vararg vars: Pair<String, Any?>): String = fill(read("tools/$file.md"), vars.toMap())
 
-    /** 一遍替换:填进去的值(屏上的字、用户的话)里即使有 {{…}} 也原样保留。 */
+    /** Single-pass replacement: values filled in (on-screen text, the user's words) keep any {{...}} inside them as-is. */
     fun fill(template: String, vars: Map<String, Any?>): String = PLACEHOLDER.replace(template) { m ->
         val k = m.groupValues[1]
         check(k in vars) { "unfilled placeholder {{$k}} in: ${template.take(80)}" }

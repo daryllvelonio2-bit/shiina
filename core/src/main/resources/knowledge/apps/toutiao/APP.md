@@ -1,30 +1,30 @@
 ---
 name: toutiao
-display: 今日头条
+display: Toutiao
 packages: ["com.ss.android.article.news"]
-aliases: ["今日头条", "头条", "Toutiao", "toutiao"]
+aliases: ["Toutiao", "TouTiao", "toutiao"]
 sites: []
-open: 今日头条
-description: 新闻资讯信息流、短视频和商城
+open: Toutiao
+description: News information feed, short videos and a mall
 ---
-## 是什么
-今日头条是新闻资讯 App,包名 `com.ss.android.article.news`。有图文信息流、竖屏视频和商城。
+## What it is
+Toutiao is a news app, package name `com.ss.android.article.news`. It has an article feed, vertical videos and a mall.
 
-## 界面
-底部标签:首页、视频、中间的「+」(发布)、商城、最右边是个人页(没登录时显示「未登录」)。
-- **首页**:顶部是搜索框(框里轮换显示推荐的热门词)和右边的「豆包 AI」;下面一排频道:关注、推荐、热榜、发现、所在城市、视频等,最右是「听一听开关」。内容是推荐信息流,每条有标题、来源、评论数。
-- **视频**:全屏竖屏视频,上下滑切换;顶部有搜索按钮、频道(关注、精选、推荐、找短剧)、发布、更多面板;右侧是作者头像(加关注)、点赞、评论、收藏、分享。
-- **商城**:顶部频道是直播、商城、国家补贴,下面有商品搜索框、购物车和我的订单、签到、领券、关注店铺、购物消息等入口,再往下是商品流。
-- **个人页**:没登录时点进去是登录页,右上角有「设置」。
+## Interface
+Bottom tabs: Home, Videos, the centre "+" (publish), Mall, and furthest right the Profile page (shows "Not signed in" when signed out).
+- **Home**: at the top is a search box (rotating recommended hot words shown in the box) and "Doubao AI" on the right; below a row of channels: Following, Recommended, Hot List, Discover, Current City, Videos, etc., and furthest right the "Listen mode switch". Content is a recommended feed; each item has a title, source and comment count.
+- **Videos**: full-screen vertical videos, switch by swiping up/down; at the top are a search button, channels (Following, Featured, Recommended, Find Short Dramas), publish, more panel; on the right are author avatar (add follow), like, comment, favourite, share.
+- **Mall**: the top channels are Livestream, Mall, National Subsidies, below there is a product search box, cart and my orders, check-in, claim coupons, followed stores, shopping messages and other entries, and further below a product feed.
+- **Profile page**: when signed out, tapping in goes to the sign-in page, with "Settings" at the top right.
 
-## 功能
-- **搜索**:点首页搜索框进入。顶部有返回、输入框、相机图标、「搜索」按钮;下面是推荐词、搜索历史(带删除)、「猜你想搜」「头条热榜」「影视热搜榜」几组,底部有「AI 搜索」开关、「语音搜索」和「无痕搜索模式」开关。
-- **设置**:扫一扫、隐私设置、深色模式、长辈模式、字体大小、图文详情滑动方式、自动开启阅读模式、清除缓存、音频设置、播放与网络设置、推送通知设置、安全浏览设置。没登录时从登录页右上角进入。
+## Features
+- **Search**: enter via the Home search box. At the top are back, an input box, camera icon, "Search" button; below are recommended words, search history (with delete), and groups "Guess what you want to search", "Toutiao Hot List", "Film and TV Hot Search", and at the bottom an "AI Search" switch, "Voice Search" and an incognito-search-mode switch.
+- **Settings**: scan, privacy settings, dark mode, elder mode, font size, article-detail swipe method, auto-enable reading mode, clear cache, audio settings, playback and network settings, push-notification settings, safe-browsing settings. When signed out, enter from the top right of the sign-in page.
 
-## 已知现象
-- 没登录时打开会出现登录页(「一键登录」用抖音账号,另有「其他登录方式」),左上角「关闭」可以关掉,不登录也能看首页和视频。
-- 刚打开可能叠着 App 自己的通知询问「是否允许"今日头条"发送通知?」,按钮是「始终允许」「暂不开启」。
-- 搜索框的元素名是当前轮换到的热门词,不是用户输入的内容。搜索页输入框里预先显示的也是推荐词。
-- 首页信息流里标题常被拆成一个字一个元素,整条的标题在外层可点的那个元素名里。
-- 进商城可能弹出领签到现金的大弹窗(「关联抖音并领取」),下方有关闭的「×」;这个弹窗读不到元素。
-- 商城页的元素列表基本只有顶部频道和底部标签,搜索框、入口和商品要看画面。没登录时商品价格显示不全,底部提示「登录查看商品价格」。
+## Known quirks
+- When signed out, opening it shows a sign-in page ("One-tap sign-in" using a Douyin account, plus "Other sign-in methods"); the top-left "Close" can dismiss it, and Home and Videos work without signing in.
+- Just after opening, the app's own notification prompt "Allow Toutiao to send notifications?" may be stacked on top, with buttons "Always allow" and "Not now".
+- The Home search box's element name is the currently rotating hot word, not user input. The search page input box also pre-shows a recommended word.
+- In the Home feed, titles are often split one character per element; the whole title is in the name of the outer tappable element.
+- Entering the mall may pop up a large check-in-cash popup ("Link Douyin and claim"), with a closing "x" below; this popup exposes no readable elements.
+- The mall page's element list is basically only the top channels and bottom tabs; the search box, entries and products must be viewed on screen. When signed out, product prices are incomplete, with a bottom prompt "Sign in to view product prices".

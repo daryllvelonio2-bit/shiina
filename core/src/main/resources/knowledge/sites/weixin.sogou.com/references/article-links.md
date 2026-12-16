@@ -1,7 +1,7 @@
-# 卡片与链接的结构
+# Card and link structure
 
-文章卡片在页面的 `.news-list li` 里(取不到时退到 `ul li`),每张卡片含公众号名和一个跳转 href。
+Article cards are in the page's `.news-list li` (fall back to `ul li` if unavailable); each card contains an official-account name and a redirect href.
 
-一批结果里,如果至少有两条非空且互不相同的链接,链接可以作为区分各卡片的入口;出现重复,或者整批只有一条,链接就区分不了卡片,这时只能用搜索页地址、关键词和卡片文字来定位一条结果。
+In a batch of results, if there are at least two non-empty, mutually distinct links, links can serve as the entry to distinguish cards; if duplicates appear, or the whole batch has only one, links cannot distinguish cards, and a result can then be located only by the search-page address, keywords and card text.
 
-跳转 href 是加密的,有效期短,同一个地址可能被多条重复使用。账号名是自称的名字,不代表实名主体。
+Redirect hrefs are encrypted, short-lived, and the same address may be reused by multiple items. Account names are self-claimed names and do not represent real-name entities.

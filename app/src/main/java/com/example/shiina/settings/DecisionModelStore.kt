@@ -152,7 +152,7 @@ object DecisionModelStore {
         }.getOrNull() ?: return null
         // P4: decision prompts carry the model's own ids/values (route keys,
         // knowledge ids); wrap so string values are identifier-rendered
-        // before sending, exactly like Mika's factory (core PageValues).
+        // before sending, exactly like Shiina's factory (core PageValues).
         return com.example.shiina.core.miniapp.PageValues.rendering(raw)
     }
 

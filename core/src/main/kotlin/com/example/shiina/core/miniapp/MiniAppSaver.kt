@@ -9,15 +9,15 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import java.time.ZoneId
 
-/** 试跑新版界面（设计稿 §11.3 第 4 步）：返回脚本错误、桥调用失败等的原文，空列表即没问题。 */
+/** Trial-runs a new UI version (design doc section 11.3 step 4): returns script errors, bridge call failures and the like verbatim; an empty list means no problem. */
 fun interface UiProbe {
     suspend fun probe(manifest: MiniAppManifest, files: Map<String, ByteArray>): List<String>
 }
 
 /**
- * miniapp_save 的一次保存。[id] 为 null 是新建：要整份 [manifest]，[files] 全是 content；
- * 改已有的要 [baseVersion] 等于当前版本，清单给整份、给 [manifestPatch] 或都不给（只改界面）。
- * app.json 只能经清单改，不能出现在 [files] 里。[conversationId] 只在新建时记成绑定的对话。
+ * One miniapp_save save. [id] null means create: the whole [manifest] is required, [files] are all content;
+ * changing an existing one requires [baseVersion] to equal the current version; the manifest is given whole, as [manifestPatch], or not at all (UI-only change).
+ * app.json can only change via the manifest and must not appear in [files]. [conversationId] is recorded as the bound conversation only at creation.
  */
 data class SaveRequest(
     val id: String?,
@@ -32,28 +32,28 @@ data class SaveRequest(
 )
 
 sealed interface SaveOutcome {
-    /** 建好或存成了新版本；[steps] 是做了的迁移，每步一句英文，没迁移为空。 */
+    /** Built, or saved as a new version; [steps] is what migration did, one English sentence per step, empty when there was no migration. */
     data class Saved(val entry: MiniAppEntry, val created: Boolean, val steps: List<String>) : SaveOutcome
 
-    /** 请求本身或清单有错，逐条英文原话（补丁、清单检查的消息原样转出）。 */
+    /** The request itself or the manifest is at fault, each English message verbatim (patch and manifest-check messages passed through as-is). */
     data class Invalid(val issues: List<String>) : SaveOutcome
 
-    /** 会丢数据：先用 ask_user 问过用户，再带 confirmDestructive 重存。 */
+    /** Data would be lost: ask the user with ask_user first, then re-save with confirmDestructive. */
     data class NeedsConfirm(val destructive: List<Destructive>) : SaveOutcome
 
-    /** baseVersion 对不上：中途被别处改过，让模型重新 open。 */
+    /** baseVersion mismatch: changed elsewhere midway, have the model re-open. */
     data class Conflict(val current: Int) : SaveOutcome
 
-    /** 试跑出错，没生成新版本。 */
+    /** Trial run failed; no new version was made. */
     data class ProbeFailed(val errors: List<String>) : SaveOutcome
 }
 
 /**
- * 保存流程（设计稿 §11.1、§11.3）：合成新清单与新文件 → [ManifestCheck] → [SchemaDiff.plan] →
- * 会丢数据且没确认就停 → 试跑 → [MiniAppStore.create] 或 [MiniAppStore.commit]（快照、迁移、写版本都在存储里）。
- * 迁移缺省值里的本地时间按 [zone] 解释。
- * 已有的小应用换了当前版本（存了新版本、回退成功）后调 [onVersionChanged]（app 侧据此按新清单重排数据来源）；
- * 它抛出只算它自己的：版本已经换了，结果照旧返回。
+ * The save flow (design doc sections 11.1, 11.3): compose the new manifest and files -> [ManifestCheck] -> [SchemaDiff.plan] ->
+ * stop when data would be lost without confirmation -> trial run -> [MiniAppStore.create] or [MiniAppStore.commit] (snapshots, migration and version writing all live in the store).
+ * Local times in migration defaults are interpreted per [zone].
+ * After an existing miniapp's current version changes (new version saved, rollback succeeded), [onVersionChanged] is called (the app side re-aligns feeds to the new manifest from this);
+ * if it throws, that counts as its own problem only: the version has already changed and the result is still returned.
  */
 class MiniAppSaver(
     private val store: MiniAppStore,
@@ -61,8 +61,8 @@ class MiniAppSaver(
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val onVersionChanged: (id: String) -> Unit = {},
 ) {
-    // 一次只存一个：两次保存都按同一个 baseVersion 算迁移、先后提交，第二次的迁移会作用在已经变了的库上。
-    // 回退也拿这把锁：不然试跑后核对版本和提交之间回退进来，迁移就作用在回退后的库上
+    // Only one save at a time: two saves would both compute migration from the same baseVersion and commit in sequence, and the second migration would act on an already-changed database.
+    // Rollback takes the same lock: otherwise a rollback arriving between the trial run's version check and the commit would make the migration act on the rolled-back database
     private val mutex = Mutex()
 
     suspend fun save(req: SaveRequest): SaveOutcome = mutex.withLock {
@@ -71,9 +71,9 @@ class MiniAppSaver(
     }
 
     /**
-     * 装一个导入的包（设计稿 §12.2 第 3 步）：和新建走同一条路——路径检查、[ManifestCheck]（含文件在不在）、试跑、
-     * [MiniAppStore.create]；不绑对话。文件按字节收（[FileChange] 只装得下文字，图标这类二进制文件走它会坏掉）。
-     * 清单的绑定项由调用方先清掉。
+     * Installs an imported package (design doc section 12.2 step 3): the same path as creating -- path checks, [ManifestCheck] (including file presence), trial run,
+     * [MiniAppStore.create]; binds no conversation. Files are taken by bytes ([FileChange] only holds text; binary files like icons would corrupt going through it).
+     * The manifest's binding items are cleared by the caller beforehand.
      */
     suspend fun install(m: MiniAppManifest, files: Map<String, ByteArray>, origin: AppOrigin, note: String): SaveOutcome = mutex.withLock {
         files.keys.firstNotNullOfOrNull { p -> MiniAppStore.pathIssue(p)?.let { "files: bad path \"$p\": $it" } }
@@ -81,19 +81,19 @@ class MiniAppSaver(
         createChecked(m, files, origin, conversationId = null, note = note)
     }
 
-    /** 回到第 [version] 版（[MiniAppStore.rollback]），和保存排队：正在存的那次存完才回退。 */
+    /** Rolls back to version [version] ([MiniAppStore.rollback]), queued with saves: an in-progress save finishes before the rollback. */
     suspend fun rollback(id: String, version: Int, useSnapshot: Boolean): RollbackResult = mutex.withLock {
         store.rollback(id, version, useSnapshot).also { if (it == RollbackResult.Done) versionChanged(id) }
     }
 
-    /** 在锁里调：下一次保存或回退要等数据来源对齐了这一版。 */
+    /** Called under the lock: the next save or rollback waits until feeds are aligned to this version. */
     private fun versionChanged(id: String) {
         try {
             onVersionChanged(id)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // 由回调自己记日志；版本已经换了，不能报成没换
+            // The callback logs for itself; the version has already changed and must not be reported as unchanged
         }
     }
 
@@ -107,7 +107,7 @@ class MiniAppSaver(
         return createChecked(m, files, req.origin, req.conversationId, req.note)
     }
 
-    /** 新建和导入共用：清单检查 → 试跑 → 建。 */
+    /** Shared by create and import: manifest check -> trial run -> create. */
     private suspend fun createChecked(
         m: MiniAppManifest,
         files: Map<String, ByteArray>,
@@ -132,7 +132,7 @@ class MiniAppSaver(
                 val base = MiniAppJson.encodeToJsonElement(MiniAppManifest.serializer(), old).jsonObject
                 PackagePatch.manifest(base, req.manifestPatch).getOrElse { return invalid(it) }
             }
-            // 都不给：只改界面，清单照旧
+            // Neither given: UI-only change, manifest unchanged
             else -> null to emptyList()
         }
         val m = if (json == null) old else decode(json).getOrElse { return invalid(it) }
@@ -148,7 +148,7 @@ class MiniAppSaver(
         }
         if (plan.destructive.isNotEmpty() && !req.confirmDestructive) return SaveOutcome.NeedsConfirm(plan.destructive)
         probe.probe(m, files).ifNotEmpty { return SaveOutcome.ProbeFailed(it) }
-        // 试跑那几秒里用户可能在版本列表里回退过：迁移是按旧版本算的，版本变了就不能用
+        // During the trial run the user may have rolled back in the version list: migration was computed for the old version and is unusable once the version changed
         val now = store.entry(id)?.version ?: return invalid("id: no mini app \"$id\"")
         if (now != current) return SaveOutcome.Conflict(now)
         val entry = store.commit(id, m, files, plan, req.note, zone)
@@ -156,15 +156,15 @@ class MiniAppSaver(
         return SaveOutcome.Saved(entry, created = false, steps = plan.steps.map(::describe))
     }
 
-    /** 和新建、修改都有关的请求形状问题；null 表示没问题。 */
+    /** Request-shape problems relevant to both create and modify; null means none. */
     private fun requestIssue(req: SaveRequest): String? {
         if (req.manifest != null && req.manifestPatch != null) return "give either manifest or manifestPatch, not both"
         if (req.files.any { it.path == APP_JSON }) return "files: app.json must be changed through manifest or manifestPatch"
-        // 路径在试跑前就要查：试跑会把文件写到临时目录里
+        // Paths must be checked before the trial run: the trial run writes files to a temporary directory
         return req.files.firstNotNullOfOrNull { c -> MiniAppStore.pathIssue(c.path)?.let { "files: bad path \"${c.path}\": $it" } }
     }
 
-    /** 清单的 JSON 转成 [MiniAppManifest]；失败消息只留第一行（kotlinx 后面附的「改 Json 配置」之类的提示对模型没用）。 */
+    /** Converts the manifest JSON to [MiniAppManifest]; failure messages keep only the first line (kotlinx's trailing "fix the Json config" hints are useless to the model). */
     private fun decode(json: JsonObject): Result<MiniAppManifest> = try {
         Result.success(MiniAppJson.decodeFromJsonElement(MiniAppManifest.serializer(), json))
     } catch (e: SerializationException) {
@@ -182,7 +182,7 @@ class MiniAppSaver(
     private companion object {
         const val APP_JSON = "app.json"
 
-        /** 一步迁移的英文说明。 */
+        /** One migration step's English explanation. */
         fun describe(step: SchemaStep): String = when (step) {
             is SchemaStep.AddTable -> "add table ${step.name}"
             is SchemaStep.AddColumn -> "add column ${step.table}.${step.column}"

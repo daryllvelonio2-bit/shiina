@@ -37,7 +37,7 @@ class PluginScriptToolTest {
         }
     }
 
-    private fun spec(name: String = "plugin_mika_translate_translate", risk: Risk = Risk.Read) = PluginToolSpec(
+    private fun spec(name: String = "plugin_shiina_translate_translate", risk: Risk = Risk.Read) = PluginToolSpec(
         name = name,
         description = "translate text",
         scriptPath = "scripts/translate.sh",
@@ -56,17 +56,17 @@ class PluginScriptToolTest {
     private fun call(name: String, args: String) = Part.ToolCall("c1", name, args)
 
     @Test fun executesScriptAndParsesJsonResult() = runTest {
-        val runner = FakeRunner(ScriptResult(0, """{"ok":true,"translation":"你好"}""", "", false))
+        val runner = FakeRunner(ScriptResult(0, """{"ok":true,"translation":"Hello"}""", "", false))
         val d = toolDispatcher(FakeScreen(), pluginTools = listOf(spec()), pluginScriptRunner = runner)
-        val r = d.execute(call("plugin_mika_translate_translate", """{"text":"hi"}"""), ActionPass()).content
-        assertEquals("你好", (r["translation"] as JsonPrimitive).content)
+        val r = d.execute(call("plugin_shiina_translate_translate", """{"text":"hi"}"""), ActionPass()).content
+        assertEquals("Hello", (r["translation"] as JsonPrimitive).content)
         assertEquals("true", (r["ok"] as JsonPrimitive).content)
     }
 
     @Test fun argsWrittenToFileAndPassed() = runTest {
         val runner = FakeRunner(ScriptResult(0, """{"ok":true}""", "", false))
         val d = toolDispatcher(FakeScreen(), pluginTools = listOf(spec()), pluginScriptRunner = runner)
-        d.execute(call("plugin_mika_translate_translate", """{"text":"hi"}"""), ActionPass())
+        d.execute(call("plugin_shiina_translate_translate", """{"text":"hi"}"""), ActionPass())
         val parsed = Json.parseToJsonElement(runner.argsContent!!) as JsonObject
         assertEquals("hi", parsed["text"]!!.jsonPrimitive.content)
         assertEquals("translate.sh", runner.script!!.name)
@@ -75,14 +75,14 @@ class PluginScriptToolTest {
     @Test fun argsFileWrittenToProvidedDir() = runTest {
         val runner = FakeRunner(ScriptResult(0, """{"ok":true}""", "", false))
         val d = toolDispatcher(FakeScreen(), pluginTools = listOf(spec()), pluginScriptRunner = runner, pluginArgsDir = tmp.root)
-        d.execute(call("plugin_mika_translate_translate", """{"text":"hi"}"""), ActionPass())
+        d.execute(call("plugin_shiina_translate_translate", """{"text":"hi"}"""), ActionPass())
         assertTrue(runner.argsPath!!.startsWith(tmp.root.absolutePath + File.separator))
     }
 
     @Test fun nonJsonStdoutIsCleanFailure() = runTest {
         val runner = FakeRunner(ScriptResult(0, "garbage", "", false))
         val d = toolDispatcher(FakeScreen(), pluginTools = listOf(spec()), pluginScriptRunner = runner)
-        val r = d.execute(call("plugin_mika_translate_translate", """{"text":"hi"}"""), ActionPass()).content
+        val r = d.execute(call("plugin_shiina_translate_translate", """{"text":"hi"}"""), ActionPass()).content
         assertEquals("false", (r["ok"] as JsonPrimitive).content)
         assertEquals("bad_output", (r["error"] as JsonPrimitive).content)
     }
@@ -90,7 +90,7 @@ class PluginScriptToolTest {
     @Test fun timeoutReported() = runTest {
         val runner = FakeRunner(ScriptResult(124, "", "", timedOut = true))
         val d = toolDispatcher(FakeScreen(), pluginTools = listOf(spec()), pluginScriptRunner = runner)
-        val r = d.execute(call("plugin_mika_translate_translate", """{"text":"hi"}"""), ActionPass()).content
+        val r = d.execute(call("plugin_shiina_translate_translate", """{"text":"hi"}"""), ActionPass()).content
         assertEquals("false", (r["ok"] as JsonPrimitive).content)
         assertEquals("timed_out", (r["error"] as JsonPrimitive).content)
     }
@@ -114,7 +114,7 @@ class PluginScriptToolTest {
             }
         """.trimIndent()) as JsonObject
         val pluginSpec = PluginToolSpec(
-            name = "plugin_mika_demo_lookup",
+            name = "plugin_shiina_demo_lookup",
             description = "lookup item",
             scriptPath = "scripts/lookup.sh",
             scriptDir = tmp.root,
@@ -124,7 +124,7 @@ class PluginScriptToolTest {
         )
         val runner = FakeRunner(ScriptResult(0, """{"ok":true}""", "", false))
         val d = toolDispatcher(FakeScreen(), pluginTools = listOf(pluginSpec), pluginScriptRunner = runner)
-        val defSpec = d.definitions().first { it.name == "plugin_mika_demo_lookup" }
+        val defSpec = d.definitions().first { it.name == "plugin_shiina_demo_lookup" }
         val parsed = Json.parseToJsonElement(defSpec.parametersJsonSchema).jsonObject
         val rawText = parsed.toString()
         assertFalse(rawText.contains("\$defs"))
@@ -139,6 +139,6 @@ class PluginScriptToolTest {
     @Test fun toolNamePrefixedAndOffered() = runTest {
         val runner = FakeRunner(ScriptResult(0, """{"ok":true}""", "", false))
         val d = toolDispatcher(FakeScreen(), pluginTools = listOf(spec()), pluginScriptRunner = runner)
-        assertTrue(d.definitions().any { it.name == "plugin_mika_translate_translate" })
+        assertTrue(d.definitions().any { it.name == "plugin_shiina_translate_translate" })
     }
 }

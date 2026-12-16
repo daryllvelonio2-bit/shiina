@@ -112,7 +112,7 @@ class ChatLoopEvalBindingEvidenceTest {
 
     private fun richEvents(): List<RunEvent> = listOf(
         RunEvent.TaskStarted(atMs = 1_000, goal = "do the thing", model = "m"),
-        RunEvent.Observed(atMs = 1_100, step = 1, text = "蓝色雨伞在桌上"),
+        RunEvent.Observed(atMs = 1_100, step = 1, text = "the blue umbrella is on the table"),
         RunEvent.ModelReply(
             atMs = 1_200, step = 1, text = "", tool = "ask_user", argsJson = "{}",
             inputTokens = 10, outputTokens = 5, cachedTokens = 2, latencyMs = 100,
@@ -127,19 +127,19 @@ class ChatLoopEvalBindingEvidenceTest {
         RunEvent.Replay(atMs = 1_700, routeId = "r1", step = 1, total = 3, matched = false, detail = "miss"),
         RunEvent.Verifier(atMs = 1_800, verdict = "pass", detailJson = "{}"),
         RunEvent.OutcomeJudged(atMs = 1_900, outcome = "done"),
-        RunEvent.TaskEnded(atMs = 2_000, outcome = "succeeded", answerOrReason = "蓝色雨伞在桌上"),
+        RunEvent.TaskEnded(atMs = 2_000, outcome = "succeeded", answerOrReason = "the blue umbrella is on the table"),
     )
 
     @Test
     fun eventsFeedEvidenceTokensAndFacts() {
-        val state = TaskState.Succeeded(answer = "蓝色雨伞在桌上", verified = true, reviewed = true)
+        val state = TaskState.Succeeded(answer = "the blue umbrella is on the table", verified = true, reviewed = true)
         val observed = ChatLoopEvalBinding.toObserved(
             task(), state, steps = 99, wallMs = 42,
             events = richEvents(), runId = "run-1",
             probesAfter = mapOf("wifi_on" to "1"),
         )
         assertEquals("succeeded", observed.outcome)
-        assertEquals(listOf("蓝色雨伞在桌上"), observed.evidence)
+        assertEquals(listOf("the blue umbrella is on the table"), observed.evidence)
         assertEquals(1, observed.steps) // acted ModelReply count beats the state fallback (99)
         assertEquals(10L, observed.inputTokens)
         assertEquals(5L, observed.outputTokens)

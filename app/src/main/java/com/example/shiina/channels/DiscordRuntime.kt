@@ -8,6 +8,7 @@ import com.example.shiina.core.cap.discord.DiscordGateway
 import com.example.shiina.core.cap.discord.DiscordMessage
 import com.example.shiina.core.net.NetProxy
 import com.example.shiina.core.run.ChannelPeer
+import com.example.shiina.core.run.ChannelPairing as Pairing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
@@ -16,7 +17,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
 data class DiscordPairingSession(
@@ -26,12 +26,12 @@ data class DiscordPairingSession(
 )
 
 /**
- * P199 app-side Discord runtime (Mika `DiscordRuntime`): gateway WebSocket
+ * P199 app-side Discord runtime (Shiina `DiscordRuntime`): gateway WebSocket
  * session (DM intents; guild intents only when group mentions are on),
  * resume state reset per monitor start, pairing by DM code.
  *
  * HTTP clients go through NetProxy.shared (the settings proxy): REST
- * 20s/30s, socket readTimeout=0 + ping 30s, same shape as Mika.
+ * 20s/30s, socket readTimeout=0 + ping 30s, same shape as Shiina.
  */
 class DiscordRuntime(
     context: Context,
@@ -97,9 +97,7 @@ class DiscordRuntime(
         withContext(kotlinx.coroutines.Dispatchers.IO) { api.verifyBot(rawToken) }
 
     fun generatePairingSession(identity: DiscordBotIdentity): DiscordPairingSession {
-        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        val rnd = SecureRandom()
-        val code = buildString(6) { repeat(6) { append(alphabet[rnd.nextInt(alphabet.length)]) } }
+        val code = Pairing.generate()
         return DiscordPairingSession(
             code = code,
             inviteUrl = DiscordApi.botInviteUrl(identity.application.id),
@@ -121,7 +119,7 @@ class DiscordRuntime(
         val paired = CompletableDeferred<DiscordMessage>()
         val listener = launch {
             pairingSessions(token) { message ->
-                if (DiscordApi.extractPairCode(message.content, code)) paired.complete(message)
+                if (Pairing.matches(message.content, code)) paired.complete(message)
             }
         }
         val message = paired.await()

@@ -1,0 +1,40 @@
+name: regen-goldens
+
+# Regenerates the golden/snapshot test resources online (update mode) and commits
+# them back. Manual trigger only; the regular build compares against the committed
+# goldens. Needed whenever prompt/feedback text changes intentionally.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  regen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Regenerate goldens
+        run: |
+          ./gradlew :core:test \
+            --tests '*PromptSurfaceTest' \
+            --tests '*ReplayNoticeSurfaceTest' \
+            --tests '*LoopScenarioTest' \
+            --tests '*SystemPromptAssemblyTest' \
+            -PupdateSnapshots --continue --console=plain
+      - name: Commit regenerated goldens
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add core/src/test/resources
+          if git diff --cached --quiet; then
+            echo "No golden changes."
+          else
+            git commit -m "Regenerate golden/snapshot test resources"
+            git push
+          fi

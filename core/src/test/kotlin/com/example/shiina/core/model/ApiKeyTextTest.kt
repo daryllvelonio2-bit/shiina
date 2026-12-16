@@ -33,10 +33,10 @@ class ApiKeyTextTest {
     }
 
     @Test fun leavesIllegalCharactersInPlace() {
-        val chinese = ApiKeyText.accept("密钥：sk-abc123")
-        assertEquals("密钥：sk-abc123", chinese.text)
-        assertEquals(ApiKeyText.Notice.IllegalCharacters, chinese.notice)
-        assertFalse(ApiKeyText.isHeaderLegal(chinese.text))
+        val nonAscii = ApiKeyText.accept("clé:sk-abc123")
+        assertEquals("clé:sk-abc123", nonAscii.text)
+        assertEquals(ApiKeyText.Notice.IllegalCharacters, nonAscii.notice)
+        assertFalse(ApiKeyText.isHeaderLegal(nonAscii.text))
         val control = ApiKeyText.accept("sk-\u0001abc")
         assertEquals("sk-\u0001abc", control.text)
         assertEquals(ApiKeyText.Notice.IllegalCharacters, control.notice)
@@ -45,9 +45,9 @@ class ApiKeyTextTest {
         assertEquals(ApiKeyText.Notice.IllegalCharacters, emoji.notice)
     }
 
-    @Test fun newlineAndChineseBothStay() {
-        val mixed = ApiKeyText.accept("密钥：sk-\nabc")
-        assertEquals("密钥：sk-\nabc", mixed.text)
+    @Test fun newlineAndNonAsciiBothStay() {
+        val mixed = ApiKeyText.accept("clé:sk-\nabc")
+        assertEquals("clé:sk-\nabc", mixed.text)
         assertEquals(ApiKeyText.Notice.IllegalCharacters, mixed.notice)
     }
 

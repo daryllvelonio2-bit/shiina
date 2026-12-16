@@ -7,6 +7,7 @@ import com.example.shiina.core.cap.discord.DiscordMessage
 import com.example.shiina.core.run.Channel
 import com.example.shiina.core.run.ChannelInputSink
 import com.example.shiina.core.run.ChannelPeer
+import com.example.shiina.core.run.ChannelPairing as Pairing
 import com.example.shiina.core.run.Delivery
 import com.example.shiina.core.run.SendOutcome
 import com.example.shiina.core.run.sendOutcomeOf
@@ -16,7 +17,7 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 /**
- * P199 app-side Discord adapter (Mika `DiscordChannel`, adapted):
+ * P199 app-side Discord adapter (Shiina `DiscordChannel`, adapted):
  * DMs only from the bound owner; guild channels only @mentions the group
  * policy lets in. Inbound images land via [ChannelImages] (downloaded
  * with the bot token); outbound images verify-then-upload with the
@@ -51,7 +52,7 @@ class DiscordChannelAdapter(
     }
 
     override fun acknowledge(messageId: String) {
-        // Mika parity: the DM catch-up cursor advances when a DM is journaled
+        // Shiina parity: the DM catch-up cursor advances when a DM is journaled
         // (see handleIncoming), not here — ack only settles the journal.
         state.journal.acknowledge(messageId)
     }
@@ -131,7 +132,7 @@ class DiscordChannelAdapter(
             return
         }
         state.rememberSource(peer, message.id)
-        // DM cursor advances at journal time below (Mika store.journal), not at
+        // DM cursor advances at journal time below (Shiina store.journal), not at
         // receipt: a crash mid image-download must leave the cursor behind so
         // catch-up replays this message instead of losing it.
 
@@ -218,10 +219,7 @@ class DiscordChannelAdapter(
         return if (body.isEmpty()) quoted else "> $quoted\n\n$body"
     }
 
-    private fun isPairingCommand(text: String): Boolean {
-        val lower = text.trim().lowercase()
-        return lower.startsWith("!pair ") || lower.startsWith("/pair ")
-    }
+    private fun isPairingCommand(text: String): Boolean = Pairing.isPairingCommand(text)
 
     /** Own images; when the message carries none, fall back to the quoted
      *  (referenced) message's images — never silently drop a quoted image. */

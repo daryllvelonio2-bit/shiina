@@ -26,14 +26,14 @@ import com.example.shiina.core.assembly.toolDispatcher
 internal fun ui(ref: String, role: String, name: String, b: List<Int>, rid: String? = null, clickable: Boolean = true, editable: Boolean = false) =
     UiElement(ref, role, name, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, b, rid, clickable, editable, false)
 
-/** 按页面走的假手机:每页一组元素,动作按「当前页 + 点了谁」换页;记下所有输入的字。 */
+/** A page-by-page fake phone: each page has one set of elements, actions change pages by "current page + who was tapped"; every typed character is recorded. */
 internal class PagedScreen(pages: Map<String, List<UiElement>>, start: String = "launcher") : ScreenPort by FakeScreen() {
     val pages = pages.toMutableMap()
     var page = start
     var pkg: String? = null
     val typed = mutableListOf<String>()
     val taps = mutableListOf<String>()
-    /** (页, 被点元素名) → 新页 */
+    /** (page, name of tapped element) -> new page */
     val links = mutableMapOf<Pair<String, String>, String>()
     val log = mutableListOf<String>()
     var failReads = false
@@ -59,32 +59,32 @@ internal class PagedScreen(pages: Map<String, List<UiElement>>, start: String = 
 internal class Events : RunSink {
     val all = mutableListOf<RunEvent>()
     override fun event(e: RunEvent) { all += e }
-    override fun media(mediaId: Int, png: ByteArray) {}
+    override fun media(runId: String?, mediaId: Int, png: ByteArray) {}
 }
 
 internal object Notes {
     val home = listOf(
-        ui("@e1", "text", "备忘录", listOf(0, 0, 999, 60), clickable = false),
-        ui("@e2", "button", "新建", listOf(800, 900, 999, 999), rid = "n:id/new"),
-        ui("@e3", "text", "全部笔记", listOf(0, 60, 999, 120), clickable = false),
+        ui("@e1", "text", "Notepad", listOf(0, 0, 999, 60), clickable = false),
+        ui("@e2", "button", "New", listOf(800, 900, 999, 999), rid = "n:id/new"),
+        ui("@e3", "text", "All notes", listOf(0, 60, 999, 120), clickable = false),
     )
     val editor = listOf(
-        ui("@e1", "text", "新笔记", listOf(0, 0, 700, 60), clickable = false),
-        ui("@e2", "button", "完成", listOf(800, 0, 999, 60)),
+        ui("@e1", "text", "New note", listOf(0, 0, 700, 60), clickable = false),
+        ui("@e2", "button", "Done", listOf(800, 0, 999, 60)),
         ui("@e3", "edit", "", listOf(0, 100, 999, 900), rid = "n:id/body", editable = true),
     )
-    val homeA = Anchors("com.notes", listOf("备忘录", "全部笔记"))
-    val editorA = Anchors("com.notes", listOf("新笔记", "完成"))
+    val homeA = Anchors("com.notes", listOf("Notepad", "All notes"))
+    val editorA = Anchors("com.notes", listOf("New note", "Done"))
     val steps = listOf(
         RouteStep("phone_launch_app", """{"package":"com.notes"}""", null, Anchors(null, emptyList()), homeA),
-        RouteStep("phone_tap", "{}", Selector("button", "新建", "n:id/new", listOf(800, 900, 999, 999), 0, true), homeA, editorA),
+        RouteStep("phone_tap", "{}", Selector("button", "New", "n:id/new", listOf(800, 900, 999, 999), 0, true), homeA, editorA),
         RouteStep("phone_type_text", """{"text":"{1}"}""", Selector("edit", "", "n:id/body", listOf(0, 100, 999, 900), 0, true), editorA, Anchors("com.notes", emptyList())),
     )
-    fun route(steps: List<RouteStep> = this.steps) = Route("r1", "在备忘录里写{1}", 1, listOf("com.notes"), emptyMap(), steps, lastUsedMs = 0)
-    fun screen() = PagedScreen(mapOf("home" to home, "editor" to editor)).apply { links["home" to "新建"] = "editor" }
+    fun route(steps: List<RouteStep> = this.steps) = Route("r1", "Write {1} in the notepad", 1, listOf("com.notes"), emptyMap(), steps, lastUsedMs = 0)
+    fun screen() = PagedScreen(mapOf("home" to home, "editor" to editor)).apply { links["home" to "New"] = "editor" }
 }
 
-/** 回放和循环里一样:动作经执行入口,同一份守卫、确认关卡与记录。 */
+/** Replays exactly as the loop does: actions go through the execution entry, with the same guards, confirmation gate and recording. */
 internal fun replayerOn(d: ToolDispatcher, sink: RunSink, gate: suspend () -> Unit = {}) =
     Replayer(d, ActionExecutor(d, OperationGuards(), ConfirmationGate(), gate, ActionRecorder(sink)), gate = gate, sink = sink)
 
@@ -95,13 +95,13 @@ class ReplayerTest {
 
     @Test fun completesWhenAllAnchorsMatch() = runTest {
         val s = Notes.screen(); val sink = Events()
-        val out = replayer(s, sink).run(RouteChoice(Notes.route(), listOf("今天天气不错")))
+        val out = replayer(s, sink).run(RouteChoice(Notes.route(), listOf("nice weather today")))
         assertEquals(ReplayOutcome.Completed(3), out)
-        assertEquals(listOf("今天天气不错"), s.typed)
-        assertEquals(listOf("新建"), s.taps)
+        assertEquals(listOf("nice weather today"), s.typed)
+        assertEquals(listOf("New"), s.taps)
         val replays = sink.all.filterIsInstance<RunEvent.Replay>()
         assertEquals(3, replays.size); assertTrue(replays.all { it.matched })
-        // 回放的动作也留下路线所需的记录,和工具结果按调用 id 配对
+        // Replayed actions also leave the records the route needs, paired with tool results by call id
         val targets = sink.all.filterIsInstance<RunEvent.ActionTarget>()
         assertEquals(3, targets.size)
         assertTrue(targets.all { t -> sink.all.filterIsInstance<RunEvent.ToolResult>().any { it.callId == t.callId && it.source == "replay" } })
@@ -109,28 +109,28 @@ class ReplayerTest {
 
     @Test fun divergesOnMissingAnchor() = runTest {
         val s = Notes.screen()
-        s.pages["home"] = listOf(Notes.home[1], ui("@e4", "text", "登录", listOf(0, 0, 999, 60), clickable = false))
-        val out = replayer(s).run(RouteChoice(Notes.route(), listOf("x天气"))) as ReplayOutcome.Diverged
+        s.pages["home"] = listOf(Notes.home[1], ui("@e4", "text", "Sign in", listOf(0, 0, 999, 60), clickable = false))
+        val out = replayer(s).run(RouteChoice(Notes.route(), listOf("xweather"))) as ReplayOutcome.Diverged
         assertEquals(1, out.done)
         assertFalse(out.executed)
-        // 页面和记录对不上:路线本身的问题,算一次对不上
+        // Page and record disagree: a problem of the route itself, counted as one miss
         assertFalse(out.blocked)
         assertTrue(s.taps.isEmpty()); assertTrue(s.typed.isEmpty())
     }
 
     @Test fun stopsWhenTargetNotUnique() = runTest {
-        // 锚点都在,但同名同 ID 的「新建」有两个(像列表里另一个联系人的同名按钮):不能照点
+        // All anchors are present, but there are two "New" buttons with the same name and id (like another contact's same-named button in a list): it must not tap blindly
         val s = Notes.screen()
-        s.pages["home"] = Notes.home + ui("@e9", "button", "新建", listOf(820, 880, 999, 980), rid = "n:id/new")
-        val out = replayer(s).run(RouteChoice(Notes.route(), listOf("今天天气不错")))
+        s.pages["home"] = Notes.home + ui("@e9", "button", "New", listOf(820, 880, 999, 980), rid = "n:id/new")
+        val out = replayer(s).run(RouteChoice(Notes.route(), listOf("nice weather today")))
         assertTrue(out is ReplayOutcome.Diverged); assertEquals(1, out.done)
         assertTrue(s.taps.isEmpty())
     }
 
     @Test fun stopsBeforeIrreversible() = runTest {
         val s = Notes.screen()
-        s.pages["home"] = Notes.home + ui("@e5", "button", "提交订单", listOf(0, 900, 300, 999), rid = "n:id/send")
-        val steps = Notes.steps.take(1) + RouteStep("phone_tap", "{}", Selector("button", "提交订单", "n:id/send", listOf(0, 900, 300, 999), 0, true), Notes.homeA, Notes.editorA)
+        s.pages["home"] = Notes.home + ui("@e5", "button", "Place order", listOf(0, 900, 300, 999), rid = "n:id/send")
+        val steps = Notes.steps.take(1) + RouteStep("phone_tap", "{}", Selector("button", "Place order", "n:id/send", listOf(0, 900, 300, 999), 0, true), Notes.homeA, Notes.editorA)
         val out = replayer(s).run(RouteChoice(Notes.route(steps), listOf("x")))
         assertEquals(ReplayOutcome.StoppedForConfirmation(1), out)
         assertTrue(s.taps.isEmpty())
@@ -138,34 +138,34 @@ class ReplayerTest {
 
     @Test fun typedTextOnlyFromRouteOrGoal() = runTest {
         val s = Notes.screen()
-        val steps = Notes.steps + RouteStep("phone_type_text", """{"text":"固定词"}""", Notes.steps[2].target, Anchors("com.notes", listOf("新笔记")), Anchors("com.notes", emptyList()))
-        val out = replayer(s).run(RouteChoice(Notes.route(steps), listOf("周末去爬山")))
+        val steps = Notes.steps + RouteStep("phone_type_text", """{"text":"fixed phrase"}""", Notes.steps[2].target, Anchors("com.notes", listOf("New note")), Anchors("com.notes", emptyList()))
+        val out = replayer(s).run(RouteChoice(Notes.route(steps), listOf("hike this weekend")))
         assertEquals(ReplayOutcome.Completed(4), out)
-        // 端口收到的字只有两种来源:槽值(来自本次原话)与路线里的固定文字
-        assertEquals(listOf("周末去爬山", "固定词"), s.typed)
+        // The text the port receives has only two sources: slot values (from this utterance) and fixed text in the route
+        assertEquals(listOf("hike this weekend", "fixed phrase"), s.typed)
     }
 
     @Test fun slotNamedTargetResolvedFromNewGoal() = runTest {
         val s = Notes.screen()
-        s.pages["home"] = Notes.home + ui("@e6", "button", "购物", listOf(0, 200, 999, 260), rid = "n:id/folder") +
-            ui("@e7", "button", "工作", listOf(0, 260, 999, 320), rid = "n:id/folder")
-        s.links["home" to "工作"] = "editor"
+        s.pages["home"] = Notes.home + ui("@e6", "button", "Shopping", listOf(0, 200, 999, 260), rid = "n:id/folder") +
+            ui("@e7", "button", "Work", listOf(0, 260, 999, 320), rid = "n:id/folder")
+        s.links["home" to "Work"] = "editor"
         val steps = Notes.steps.take(1) + RouteStep("phone_tap", "{}", Selector("button", "{1}", "n:id/folder", listOf(0, 200, 999, 260), 0, true), Notes.homeA, Notes.editorA)
-        val route = Route("r2", "打开{1}文件夹", 1, listOf("com.notes"), emptyMap(), steps, lastUsedMs = 0)
-        assertEquals(ReplayOutcome.Completed(2), replayer(s).run(RouteChoice(route, listOf("工作"))))
-        assertEquals(listOf("工作"), s.taps)
+        val route = Route("r2", "Open the {1} folder", 1, listOf("com.notes"), emptyMap(), steps, lastUsedMs = 0)
+        assertEquals(ReplayOutcome.Completed(2), replayer(s).run(RouteChoice(route, listOf("Work"))))
+        assertEquals(listOf("Work"), s.taps)
     }
 
     @Test fun divergesWhenActionHasNoEffect() = runTest {
         val s = Notes.screen()
-        s.links.clear() // 点了「新建」没反应,动作后锚点也没出现
+        s.links.clear() // Tapping "New" does nothing, and the post-action anchors never appear
         val out = replayer(s).run(RouteChoice(Notes.route(), listOf("x")))
         assertTrue(out is ReplayOutcome.Diverged); assertEquals(1, out.done)
-        // 点下去了,只是没看到预期变化:交还时要让模型知道这一步已经执行过
+        // The tap went through, only the expected change was not seen: when handing back, the model must learn this step was executed
         assertTrue((out as ReplayOutcome.Diverged).executed)
-        // 页面是停着的,就是没出现预期变化:路线对不上
+        // The page stays put, the expected change just never appears: the route no longer matches
         assertFalse(out.blocked)
-        assertEquals(listOf("新建"), s.taps)
+        assertEquals(listOf("New"), s.taps)
     }
 
     @Test fun placeholderInAnyStringArgIsFilledOrRefused() = runTest {
@@ -182,10 +182,10 @@ class ReplayerTest {
 
     @Test fun gateBeforeReadAndProtectedPageSeenHidden() = runTest {
         val s = Notes.screen()
-        val out = replayer(s, gate = { s.log += "gate" }).run(RouteChoice(Notes.route(), listOf("今天天气不错")))
+        val out = replayer(s, gate = { s.log += "gate" }).run(RouteChoice(Notes.route(), listOf("nice weather today")))
         assertEquals(ReplayOutcome.Completed(3), out)
         assertEquals("gate", s.log.first())
-        // 每步都先过关卡再读屏
+        // Every step passes the gate before the screen read
         assertEquals(3, s.log.windowed(2).count { it == listOf("gate", "read") })
 
         val p = Notes.screen().apply { protectedPage = "home" }
@@ -194,19 +194,19 @@ class ReplayerTest {
     }
 
     @Test fun stableRefsTranslatedToPortRefs() = runTest {
-        // 稳定编号开着:回放读到的是模型编号(桌面先占了几个),点击要经分发器翻译回这一屏的端口编号
+        // Stable refs are on: what the replay reads are model refs (the desktop took a few first), and taps must be translated by the dispatcher back to this screen's port refs
         val s = Notes.screen().apply {
-            pages["launcher"] = listOf(ui("@e1", "text", "桌面", listOf(0, 0, 999, 60), clickable = false), ui("@e2", "button", "相机", listOf(0, 100, 200, 200)))
+            pages["launcher"] = listOf(ui("@e1", "text", "Home", listOf(0, 0, 999, 60), clickable = false), ui("@e2", "button", "Camera", listOf(0, 100, 200, 200)))
         }
         val sink = Events()
         val d = toolDispatcher(s, stableRefs = true).also { it.captureTargets = true }
         d.execute(com.example.shiina.core.model.Part.ToolCall("o", "phone_observe", "{}"))
         val out = replayerOn(d, sink)
-            .run(RouteChoice(Notes.route(), listOf("今天天气不错")))
+            .run(RouteChoice(Notes.route(), listOf("nice weather today")))
         assertEquals(ReplayOutcome.Completed(3), out)
-        assertEquals(listOf("新建"), s.taps)
-        assertEquals(listOf("今天天气不错"), s.typed)
-        // 运行记录里两套编号都有:模型编号不是端口编号
+        assertEquals(listOf("New"), s.taps)
+        assertEquals(listOf("nice weather today"), s.typed)
+        // Both ref sets are in the run record: model refs are not port refs
         val tap = sink.all.filterIsInstance<RunEvent.ToolResult>().single { it.tool == "phone_tap" && it.source == "replay" }
         assertTrue(tap.resultJson, "\"portRef\":\"@e2\"" in tap.resultJson)
     }
@@ -220,7 +220,7 @@ class ReplayerTest {
         override suspend fun openLink(action: String?, uri: String?, packageName: String?): ActionResult { opened++; return result }
     }
 
-    // 路线里记着的链接此刻不在参考资料里:不去开,交还时说明没执行
+    // The link recorded in the route is no longer in the references: do not open it; when handing back, say it was not executed
     @Test fun linkNoLongerAllowedStopsBeforeOpening() = runTest {
         val s = LinkScreen(ActionResult.Ok(changed = true))
         val d = toolDispatcher(s, deepLinks = true).also { it.captureTargets = true }
@@ -230,7 +230,7 @@ class ReplayerTest {
         assertEquals(0, s.opened)
     }
 
-    // 等待期间发生过锁屏周期:路线不再可信,一步也不执行就交还模型重读
+    // A lock cycle happened during the wait: the route is no longer trustworthy; hand back to the model to re-read without executing a single step
     @Test fun lockCycleDuringWaitDivergesBeforeAnyStep() = runTest {
         val s = Notes.screen()
         val out = replayer(s, gate = { throw com.example.shiina.core.safety.gate.ScreenRecoveryRequired() })
@@ -253,10 +253,10 @@ class ReplayerTest {
         assertTrue(s.taps.isEmpty())
     }
 
-    // 执行前就被拒(另一个任务占着 App):executed 为假,错误码交给模型
+    // Rejected before execution (another task holds the app): executed is false, the error code goes to the model
     @Test fun preExecutionRejectionIsNotExecuted() = runTest {
         val s = LinkScreen(ActionResult.Failed("app_in_use_by_other_task"))
-        val d = toolDispatcher(s, deepLinks = true).also { it.captureTargets = true; it.allowLinks(listOf(Link("新建笔记", "notes://new", "com.notes"))) }
+        val d = toolDispatcher(s, deepLinks = true).also { it.captureTargets = true; it.allowLinks(listOf(Link("New note", "notes://new", "com.notes"))) }
         val out = replayerOn(d, Events()).run(RouteChoice(linkRoute(), emptyList()))
         out as ReplayOutcome.Diverged
         assertFalse(out.executed)
@@ -264,15 +264,15 @@ class ReplayerTest {
         assertEquals(1, s.opened)
     }
 
-    // 执行前因环境原因被拒(用户正用着这个 App、别的任务占着等超时、动作前用户插了话):这一步没做,不说明路线对不上;
-    // App 没装这类不会自己好的,照旧算对不上
+    // Rejected before execution for environmental reasons (the user is using this app, another task holds it while waiting out a timeout, the user interjected before the action): the step was not done, which does not mean the route misses;
+    // app-not-installed kinds never heal on their own, so they still count as a miss
     @Test fun environmentalRejectionsAreBlockedNotMisses() = runTest {
         for ((code, blocked) in listOf("app_in_use_by_user" to true, "app_wait_timed_out" to true, "skipped_for_new_message" to true, "app_not_found" to false)) {
             val s = Notes.screen()
             val busy = object : ScreenPort by s {
                 override suspend fun openApp(packageName: String, cold: Boolean): ActionResult = ActionResult.Failed(code)
             }
-            val out = replayer(busy).run(RouteChoice(Notes.route(), listOf("今天天气不错"))) as ReplayOutcome.Diverged
+            val out = replayer(busy).run(RouteChoice(Notes.route(), listOf("nice weather today"))) as ReplayOutcome.Diverged
             assertEquals(code, 0, out.done)
             assertFalse(code, out.executed)
             assertEquals(code, blocked, out.blocked)
@@ -280,13 +280,13 @@ class ReplayerTest {
         }
     }
 
-    // 用户中途接管动过屏幕:执行入口以拒绝返回,回放交还模型(环境原因),不抛异常
+    // The user took over mid-run and touched the screen: the execution entry returns a rejection, the replay hands back to the model (environmental reason), no exception is thrown
     @Test fun manualTakeoverIsBlockedNotACrash() = kotlinx.coroutines.runBlocking {
         val s = Notes.screen().apply { page = "home"; pkg = "com.notes" }
         val control = com.example.shiina.core.run.ManualControl()
         var reads = 0
         val taken = object : ScreenPort by s {
-            // 回放核对这一步的那次读屏时,用户申请接管(读完就接管,再交回)
+            // While the replay verifies this step's screen read, the user requests takeover (take over right after the read, then hand back)
             override suspend fun snapshot(): ScreenSnapshot = s.snapshot().also {
                 if (++reads == 1) {
                     kotlin.concurrent.thread { kotlinx.coroutines.runBlocking { control.begin(); control.end() } }
@@ -302,7 +302,7 @@ class ReplayerTest {
         assertTrue(s.taps.isEmpty())
     }
 
-    // 读屏时页面还在变、核对没对上:等它稳定下来重读一次,对上了就照常往下做
+    // While reading, the page is still changing and verification does not match: wait for it to settle, read once more, and if it matches continue as usual
     @Test fun changingPageIsReadAgainAfterSettling() = runTest {
         val s = Notes.screen()
         var stable = false
@@ -312,20 +312,20 @@ class ReplayerTest {
             }
             override suspend fun waitStable(timeoutMs: Long): Boolean { stable = true; return true }
         }
-        val out = replayer(loading).run(RouteChoice(Notes.route(), listOf("今天天气不错")))
+        val out = replayer(loading).run(RouteChoice(Notes.route(), listOf("nice weather today")))
         assertEquals(ReplayOutcome.Completed(3), out)
         assertTrue(stable)
-        assertEquals(listOf("新建"), s.taps)
+        assertEquals(listOf("New"), s.taps)
     }
 
-    // 等过之后页面仍在变(动画、跑马灯一类)又对不上:判断不了,按环境原因算(连续太多次由 RouteReplay 停用)
+    // After waiting the page keeps changing (animations, marquee and the like) and still does not match: undecidable, counted as an environmental reason (too many in a row disables the route via RouteReplay)
     @Test fun pageStillLoadingBeforeActionIsBlocked() = runTest {
         val s = Notes.screen()
-        s.pages["home"] = listOf(Notes.home[1], ui("@e4", "text", "登录", listOf(0, 0, 999, 60), clickable = false))
+        s.pages["home"] = listOf(Notes.home[1], ui("@e4", "text", "Sign in", listOf(0, 0, 999, 60), clickable = false))
         val loading = object : ScreenPort by s {
             override suspend fun snapshot() = s.snapshot().copy(changedDuringRead = true)
         }
-        val out = replayer(loading).run(RouteChoice(Notes.route(), listOf("x天气"))) as ReplayOutcome.Diverged
+        val out = replayer(loading).run(RouteChoice(Notes.route(), listOf("xweather"))) as ReplayOutcome.Diverged
         assertEquals(1, out.done)
         assertFalse(out.executed)
         assertTrue(out.blocked)

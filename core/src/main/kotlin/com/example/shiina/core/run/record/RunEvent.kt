@@ -13,12 +13,12 @@ import com.example.shiina.core.screen.observation.Observation
 import com.example.shiina.core.screen.observation.Place
 import com.example.shiina.core.screen.observation.Trust
 
-/** 运行记录里的一个事件;落盘为 events.jsonl 的一行,`type` 字段区分种类。 */
+/** One event in a run record; persisted as one line of events.jsonl, with the `type` field distinguishing kinds. */
 @Serializable
 sealed interface RunEvent {
     val atMs: Long
 
-    /** 一次已执行屏幕动作的前后帧。缺图保留 null，不拿邻近截图冒充；与路线重新执行无关。 */
+    /** Before/after frames of an executed screen action. Missing images stay null; a neighboring screenshot is never passed off as one; unrelated to route replay. */
     @Serializable @SerialName("task_playback")
     data class TaskPlayback(
         override val atMs: Long, val step: Int, val tool: String, val callId: String,
@@ -26,24 +26,24 @@ sealed interface RunEvent {
         val succeeded: Boolean = true, val source: String = "model",
     ) : RunEvent
 
-    /** [origin] 是谁发起的这次运行(`RunOrigin` 的小写名);手机上发起的不写。两个预算不限制时都为 null。 */
+    /** [origin] [origin] is who started this run (the lowercase name of `RunOrigin`); phone-started runs are not written. Both null when neither budget is limited. */
     @Serializable @SerialName("task_started")
     data class TaskStarted(
         override val atMs: Long, val goal: String, val model: String,
         val origin: String? = null, val stepLimit: Int? = null, val tokenBudget: Long? = null,
     ) : RunEvent
 
-    /** 本任务发给模型的系统提示词与工具定义的摘要([com.example.shiina.core.prompt.PromptVersion])。 */
+    /** Summary of this task's system prompt and tool definitions sent to the model ([com.example.shiina.core.prompt.PromptVersion]). */
     @Serializable @SerialName("prompt_version")
     data class PromptVersion(override val atMs: Long, val hash: String) : RunEvent
 
-    /** 数量或边界进度;总数未知时 [total] 为 null,[boundary] 是最新确认的位置、日期或条目。 */
+    /** Count or boundary progress; [total] is null when the total is unknown, [boundary] is the latest confirmed position, date, or entry. */
     @Serializable
     data class Progress(val name: String, val done: Int? = null, val total: Int? = null, val boundary: String? = null)
 
     /**
-     * [fallback] 表示没能列出标准,[criteria] 只是用户原话。执行中的进度更新也复用这个事件:
-     * [progress] 是最近确认的数量/边界,[complete] 表示全部判据已满足或数量到达,主循环据此收尾。
+     * [fallback] [fallback] means no criteria could be listed, and [criteria] is just the user's own words. In-progress updates reuse this event too:
+     * [progress] [progress] is the latest confirmed count/boundary, [complete] means every criterion is met or the count reached, and the main loop finishes on it.
      */
     @Serializable @SerialName("criteria")
     data class Criteria(
@@ -57,7 +57,7 @@ sealed interface RunEvent {
         val confirmedIds: Set<Int>? = null,
     ) : RunEvent
 
-    /** [tool]/[argsJson] 是本轮实际执行的那一个调用;参数已脱敏。 */
+    /** [tool]/[argsJson] [tool]/[argsJson] is the one call actually executed this turn; arguments are already redacted. */
     @Serializable @SerialName("model_reply")
     data class ModelReply(
         override val atMs: Long,
@@ -68,27 +68,27 @@ sealed interface RunEvent {
         val inputTokens: Int?,
         val outputTokens: Int?,
         val cachedTokens: Int?,
-        /** 最后一次发请求到收完回复;之前失败的请求和退避另记在 [retryWaitMs]。 */
+        /** From the last request being sent until the reply completes; earlier failed requests and backoff are recorded separately in [retryWaitMs]. */
         val latencyMs: Long = 0,
-        /** 本次调用实际用的模型;null = 主模型。 */
+        /** The model this call actually used; null = the main model. */
         val model: String? = null,
-        /** 大小模型分工起作用时:main / light / light_rejected(轻量模型的回复没执行,改问了主模型);否则 null。 */
+        /** When the main/light model split took effect: main / light / light_rejected (the light model's reply was not executed; the main model was asked instead); otherwise null. */
         val role: String? = null,
-        /** 实际回答的成员属于哪个模型组;单模型为 null。 */
+        /** Which model group the actual answering member belongs to; null for a single model. */
         val group: String? = null,
-        /** 重试前花掉的时间:失败的那几次请求加退避等待。 */
+        /** Time spent before retrying: the failed requests plus backoff waits. */
         val retryWaitMs: Long = 0,
         /**
-         * 回复到手的时刻:界面上这一步的说明、要做的事或回答从这时显示出来(带调用的回复执行完才记,[atMs] 比它晚)。
-         * 改派掉的轻量模型回复和旧记录里没有。
+         * When the reply arrived: the UI shows this step's explanation, task, or answer from this moment (recorded after a reply carrying a call finishes executing; [atMs] is later than it).
+         * Reassigned light-model replies and old records do not have it.
          */
         val repliedAtMs: Long? = null,
     ) : RunEvent {
-        /** 这次回复真的驱动了这一步(改派掉的轻量模型回复不算)。 */
+        /** This reply really drove this step (a reassigned light-model reply does not count). */
         val acted: Boolean get() = role != "light_rejected"
     }
 
-    /** [resultJson] 含守卫结论,整条记下;只有超过 [MAX_RESULT] 字才截短并留标记。 */
+    /** [resultJson] [resultJson] contains the guard verdict and is recorded whole; only beyond [MAX_RESULT] characters is it truncated with a marker left. */
     @Serializable @SerialName("tool_result")
     data class ToolResult(
         override val atMs: Long,
@@ -97,30 +97,30 @@ sealed interface RunEvent {
         val resultJson: String,
         val changed: Boolean?,
         val screenshotId: Int?,
-        /** 工具执行耗时,含端口内等界面稳定;不含等用户(确认、追问、接管)。 */
+        /** Tool execution time, including waiting for the UI to settle inside the port; excluding waiting for the user (confirmation, follow-up questions, takeover). */
         val durationMs: Long = 0,
-        /** 其中等界面稳定的部分(端口能报时才有值),以及为节奏有意停下的时间(网页一页没看够就换页时补的停留)。 */
+        /** Of that, the part waiting for the UI to settle (when the port can report it), plus time deliberately paused for pacing (dwell topped up when a web page was turned before being viewed long enough). */
         val waitMs: Long = 0,
-        /** model | batch | replay | script(web_script 里的动作) */
+        /** model | batch | replay | script(web_script model | batch | replay | script (actions inside web_script) */
         val source: String = "model",
-        /** 模型这次调用的 id;路线据此把动作和它的结果配对。 */
+        /** This model call's id; routes pair an action with its result by it. */
         val callId: String? = null,
-        /** 这一步的耗时拆开看(经执行入口的调用才有;全是 0 不记)。 */
+        /** This step's duration, broken down (only for calls through the execution entry point; omitted when all zero). */
         val timing: StepTiming? = null,
     ) : RunEvent
 
-    /** 回放路线走到第 [step]/[total] 步;[matched] 为 false 表示在此交还给模型。 */
+    /** A replay route reached step [step]/[total]; [matched] false means control was handed back to the model here. */
     @Serializable @SerialName("replay")
     data class Replay(override val atMs: Long, val routeId: String, val step: Int, val total: Int, val matched: Boolean, val detail: String) : RunEvent
 
-    /** 一批动作走到第 [step]/[total] 步;[stopped] 时 [reason] 说明为何停在这里。 */
+    /** A batch of actions reached step [step]/[total]; when [stopped], [reason] explains why it stopped here. */
     @Serializable @SerialName("batch")
     data class Batch(override val atMs: Long, val step: Int, val total: Int, val stopped: Boolean, val reason: String?) : RunEvent
 
     /**
-     * 一次写操作当时的目标元素与前后锚点(工具结果截短后元素列表不全,路线靠它);[argsJson] 已脱敏。
-     * [effective]:ok 且界面变了,或输入回读一致,或启动成功。[callId] 与同一调用的 [ToolResult.callId] 相同;
-     * [protected]:动作前那一屏受系统防截屏保护。
+     * The target element and before/after anchors of one write action at the time (element lists are incomplete once tool results are truncated; routes rely on it); [argsJson] is already redacted.
+     * [effective]:ok [effective]: ok and the UI changed, or a typed value read back the same, or launch succeeded. [callId] is the same as that call's [ToolResult.callId];
+     * [protected]:[protected]: that screen was protected against screenshots by the system before the action.
      */
     @Serializable @SerialName("action_target")
     data class ActionTarget(
@@ -136,22 +136,22 @@ sealed interface RunEvent {
         val protected: Boolean = false,
         /** model | batch */
         val source: String = "model",
-        /** 取不到这一步的目标和锚点(批里的子步);路线不能缺步,整条不记。 */
+        /** This step's target and anchors could not be obtained (a substep in a batch); routes cannot skip steps, so the whole entry is not recorded. */
         val incomplete: Boolean = false,
     ) : RunEvent
 
     /**
-     * 存下了一帧画面(可视化用:回看、来源里的截图):第 [step] 步的第 [mediaId] 张,[place] 是那时在哪(包名或「网站 域名」)。
-     * 旧记录里是 screen_saved(读取时换成这一种)。
+     * A frame was stored (for visualization: review, screenshots in provenance): frame [mediaId] of step [step], [place] is where it was then (package name or "website <domain>").
+     * Old records have screen_saved (converted to this kind on read).
      */
     @Serializable @SerialName("media")
     data class Media(override val atMs: Long, val mediaId: Int, val step: Int, val place: String?) : RunEvent
 
     /**
-     * 记进证据账本的一条观察(见 [com.example.shiina.core.screen.observation.Observation]):原文已脱敏、截短,和运行时账本里那一条一样,
-     * 评测据此原样重建账本。[id] 是账本里的编号(回答的来源按它指回);[kind] 是观察的种类,[source] 是给出它的能力。
-     * [inputs]、[focused] 是那时输入框里的字(分辨输入框回显用;读页面内容时为 null)。
-     * 旧记录里是 screen_text(只记读界面与整页正文,读取时换成这一种,[id] 为 0)。
+     * An observation recorded into the evidence ledger (see [com.example.shiina.core.screen.observation.Observation]): raw text already redacted and truncated, identical to the runtime ledger's entry,
+     * so eval rebuilds the ledger as-is. [id] is the ledger number (answer provenance points back by it); [kind] is the observation kind, [source] the capability that produced it.
+     * [inputs][inputs] and [focused] are the text in the input box then (to tell input-box echo apart; null when reading page content).
+     * Old records have screen_text (recorded only UI reads and whole-page body text; converted to this kind on read, [id] 0).
      */
     @Serializable @SerialName("observed")
     data class Observed(
@@ -159,18 +159,18 @@ sealed interface RunEvent {
         val source: String? = null, val place: Place? = null, val title: String? = null,
         val inputs: List<String>? = null, val focused: String? = null, val untrusted: Boolean = false,
     ) : RunEvent {
-        /** 换回一条观察。 */
+        /** Convert back into an observation. */
         fun observation() = Observation(ObsKind.ofWire(kind) ?: ObsKind.Read, text, source, place, title,
             trust = if (untrusted) Trust.Untrusted else Trust.Trusted, inputs = inputs?.let { InputHints(it, focused) }, step = step, atMs = atMs, id = id)
 
         companion object {
-            /** 账本里记下的一条观察。 */
+            /** An observation recorded in the ledger. */
             fun of(o: Observation) = Observed(o.atMs, o.step, o.text, o.id, o.kind.wire, o.source, o.place, o.title,
                 o.inputs?.names, o.inputs?.focused, o.trust == Trust.Untrusted)
         }
     }
 
-    /** 一次实际工具调用的进度。读取类可合并展示,动作类逐条展示;[obsIds] 指向这一步读到的原文,[title] 是读到的那一页的标题。 */
+    /** Progress of one actual tool call. Reads may be merged for display, actions shown one by one; [obsIds] points to this step's raw reads, [title] is the title of the page read. */
     @Serializable @SerialName("activity")
     data class Activity(
         override val atMs: Long,
@@ -183,11 +183,11 @@ sealed interface RunEvent {
         val source: String = "model",
         val callId: String? = null,
         val title: String? = null,
-        /** 这次调用没成功([effect] 是错误码,只给开发看)。 */
+        /** This call did not succeed ([effect] is the error code, for developers only). */
         val failed: Boolean = false,
-        /** 不可逆判定认出这是一次对外动作(发送、提交);停止后交代做了什么时按它数发出了几次。 */
+        /** The irreversibility judgment recognized this as an outward action (send, submit); when accounting after a stop, count outward actions by it. */
         val outward: Boolean = false,
-        /** 这次调用走过的外部 MCP 连接器(配置里的名字);没走 MCP 为 null。 */
+        /** The external MCP connector this call went through (the configured name); null when it did not go through MCP. */
         val mcpConnector: String? = null,
     ) : RunEvent
 
@@ -205,8 +205,8 @@ sealed interface RunEvent {
     ) : RunEvent
 
     /**
-     * 一次对外、不可逆或要花钱的动作的审批结论(代码判的,不是模型自述)。[source] 是谁发起的(model / batch / script / replay);
-     * [payment] 为 true 时这一步要花钱(询问时只有它要用户同意);[decision] allowed / required / mismatch / denied。
+     * Approval verdict for one outward, irreversible, or money-costing action (judged by code, not the model's self-report). [source] is who initiated it (model / batch / script / replay);
+     * [payment] [payment] true means this step costs money (only it needs the user's consent when asked); [decision] allowed / required / mismatch / denied.
      */
     @Serializable @SerialName("approval")
     data class Approval(
@@ -221,62 +221,62 @@ sealed interface RunEvent {
     data class Barrier(override val atMs: Long, val kind: String) : RunEvent
 
     /**
-     * 最终回答的字面核对(第 [step] 步的回答):[claims] 是回答里可核对的事实数,[unmatched] 是在读到的材料里找不到的那几处;
-     * [outward] 表示本任务做过对外或不可逆的事(因此另请了核查模型)。
+     * Literal check of the final answer (the answer at step [step]): [claims] is the number of checkable facts in the answer, [unmatched] the places not found in the material read;
+     * [outward] [outward] means this task did outward or irreversible things (so a verification model was also consulted).
      */
     @Serializable @SerialName("answer_check")
     data class AnswerCheck(override val atMs: Long, val step: Int, val claims: Int, val unmatched: List<String>, val outward: Boolean = false) : RunEvent
 
-    /** 交出的回答里退回一次后仍没对上、标成未确认的几处。 */
+    /** Places in the handed-over answer still unmatched after one fallback round and marked unconfirmed. */
     @Serializable @SerialName("unconfirmed")
     data class Unconfirmed(override val atMs: Long, val step: Int, val items: List<String>) : RunEvent
 
-    /** 代码从证据账本里找到的回答来源(App 或网页、第几步、那一步的截图);界面上的「来源」用它。 */
+    /** Answer provenance found by code from the evidence ledger (app or web, which step, that step's screenshot); the UI's "provenance" uses it. */
     @Serializable @SerialName("sources")
     data class Sources(override val atMs: Long, val items: List<com.example.shiina.core.safety.verify.AnswerSource>) : RunEvent
 
-    /** [step]:核查的是哪一步的最终回答(旧记录里是 finish 调用;这条事件可能记在那次回复之前,也可能在之后);旧记录没有。 */
+    /** [step]:[step]: which step's final answer was checked (old records: the finish call; this event may be recorded before or after that reply); old records do not have it. */
     @Serializable @SerialName("verifier")
     data class Verifier(override val atMs: Long, val verdict: String, val detailJson: String, val step: Int? = null) : RunEvent
 
-    /** 本任务记忆块里实际列出的条目(代码记录,不是模型自述)。 */
+    /** Entries actually listed in this task's memory block (recorded by code, not the model's self-report). */
     @Serializable @SerialName("memory_used")
     data class MemoryUsed(override val atMs: Long, val ids: List<String>) : RunEvent
 
-    /** Agent 用 memory_save 存下了一条;[status] 为 active / pending。 */
+    /** Agent Agent saved one entry with memory_save; [status] active / pending. */
     @Serializable @SerialName("memory_saved")
     data class MemorySaved(override val atMs: Long, val id: String, val kind: String, val status: String) : RunEvent
 
-    /** 用到的个人技能:[how] = viewed(Agent 用 skill_read 看了它);旧记录里还有 injected(以前任务开始注入了全文),读时一样算用到。 */
+    /** Personal skills used: [how] = viewed (Agent viewed it with skill_read); old records also have injected (an earlier task injected the full text), counted as used on read alike. */
     @Serializable @SerialName("skill_used")
     data class SkillUsed(override val atMs: Long, val name: String, val how: String) : RunEvent
 
     @Serializable @SerialName("compressed")
     data class Compressed(override val atMs: Long, val foldedSteps: Int) : RunEvent
 
-    /** [outcome]:succeeded / unverified / failed / cancelled / error;[kind] 是失败的类别(FailKind 的小写名),其余为 null,旧记录没有。 */
+    /** [outcome]:succeeded / unverified / failed / cancelled / error;[kind] [outcome]: succeeded / unverified / failed / cancelled / error; [kind] is the failure category (the lowercase name of FailKind), the rest null; old records do not have it. */
     @Serializable @SerialName("task_ended")
     data class TaskEnded(override val atMs: Long, val outcome: String, val answerOrReason: String, val kind: String? = null) : RunEvent
 
     /**
-     * 本次运行期间经计量的模型调用合计(见 [com.example.shiina.core.model.usage.RunUsageTally])。
-     * [calls] 是外层逻辑调用数,包含意图判断、核查、看图、压缩等旁路调用和外层失败重试;
-     * [httpCalls] 是实际交给 HTTP 客户端的推理请求数,另含适配器内部的兼容重发。旧记录没有这项,不能由 [calls] 反推。
-     * [unreported] / [httpUnreported] 分别是没报用量的逻辑调用数、没有对应最终用量的实际请求数,不估算失败请求的 token。
-     * 收尾时记一条,在 [TaskEnded] 之后;交出回答后的结局判定、记忆提取不在其中(Token 用量页都算)。
+     * Metered model-call totals during this run (see [com.example.shiina.core.model.usage.RunUsageTally]).
+     * [calls] [calls] is the outer logical call count, including intent judging, verification, vision, compression and other side calls, plus outer retries on failure;
+     * [httpCalls] [httpCalls] is the number of inference requests actually handed to the HTTP client, additionally including adapter-internal compatibility resends. Old records lack it and it cannot be derived from [calls].
+     * [unreported] / [httpUnreported] [unreported] / [httpUnreported] are respectively the counts of logical calls with no reported usage and of actual requests with no corresponding final usage; failed-request tokens are not estimated.
+     * Recorded once at finish, after [TaskEnded]; outcome judging after handing over the answer and memory extraction are not included (the token-usage page counts them all).
      */
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @Serializable @SerialName("model_calls")
     data class ModelCalls(
         override val atMs: Long, val calls: Int, val unreported: Int, val inputTokens: Long, val outputTokens: Long, val cachedTokens: Long,
         val httpCalls: Int? = null, val httpUnreported: Int? = null,
-        /** 费用估算(见 [com.example.shiina.core.model.usage.RunCost]);旧记录里叫 deepSeekCost,照旧读出。 */
+        /** Cost estimate (see [com.example.shiina.core.model.usage.RunCost]); old records called it deepSeekCost and it is still read. */
         @kotlinx.serialization.json.JsonNames("deepSeekCost") val cost: TaskCost? = null,
     ) : RunEvent
 
     /**
-     * 回答交给用户之后,另请模型按用户要的结果给这次运行判的结局(见 [com.example.shiina.core.agent.OutcomeJudge]):
-     * [outcome] 为 done / partial / not_possible / unknown(没判成);[reason] 一句话说缺了什么。记在 [TaskEnded] 之后;旧记录没有。
+     * After the answer was handed to the user, another model judged this run's outcome against what the user asked for (see [com.example.shiina.core.agent.OutcomeJudge]):
+     * [outcome] [outcome] done / partial / not_possible / unknown (not judged); [reason] says in one line what was missing. Recorded after [TaskEnded]; old records do not have it.
      */
     @Serializable @SerialName("outcome")
     data class OutcomeJudged(override val atMs: Long, val outcome: String, val reason: String = "", val model: String? = null) : RunEvent
@@ -284,27 +284,27 @@ sealed interface RunEvent {
     companion object {
         const val MAX_FIELD = 2000
 
-        /** 工具结果的上限:远大于一屏元素列表,只为挡住异常大的输出撑爆记录文件和内存。 */
+        /** Cap on tool results: far larger than one screen's element list, only to stop abnormally large output from blowing up the record file and memory. */
         const val MAX_RESULT = 100_000
 
         val json = Json { classDiscriminator = "type"; ignoreUnknownKeys = true }
 
         fun encode(e: RunEvent): String = json.encodeToString(serializer(), e)
 
-        /** 一行记录;改名前的事件(screen_text、screen_saved)先换成现在的写法再读。 */
+        /** One record line; pre-rename events (screen_text, screen_saved) are first converted to current spellings, then read. */
         fun decode(line: String): RunEvent = json.decodeFromJsonElement(serializer(), LegacyEvents.upgrade(json.parseToJsonElement(line)))
 
-        /** 运行记录里写的地方:App 是包名,站点是「网站 域名」(和以往的记录同一写法)。 */
-        fun placeLabel(p: Place?): String? = p?.let { if (it.kind == com.example.shiina.core.screen.observation.PlaceKind.Site) "网站 ${it.name}" else it.name }
+        /** Places as written in run records: an app is its package name, a site is "website <domain>" (the same writing as past records). */
+        fun placeLabel(p: Place?): String? = p?.let { if (it.kind == com.example.shiina.core.screen.observation.PlaceKind.Site) "website ${it.name}" else it.name }
 
-        fun clip(s: String): String = if (s.length <= MAX_FIELD) s else s.takeWhole(MAX_FIELD) + "…(已截短)"
+        fun clip(s: String): String = if (s.length <= MAX_FIELD) s else s.takeWhole(MAX_FIELD) + "...(truncated)"
 
         fun clipResult(s: String): String =
-            if (s.length <= MAX_RESULT) s else s.takeWhole(MAX_RESULT) + "…(已截短,原长 ${s.length} 字)"
+            if (s.length <= MAX_RESULT) s else s.takeWhole(MAX_RESULT) + "...(truncated, original length ${s.length} chars)"
     }
 }
 
-/** run.json 的内容:一次运行的概要,由事件累计而来。 */
+/** run.json Contents of run.json: a summary of one run, accumulated from its events. */
 @Serializable
 data class RunSummary(
     val id: String,
@@ -316,18 +316,18 @@ data class RunSummary(
     val answerOrReason: String? = null,
     val criteria: List<String> = emptyList(),
     val verdict: String? = null,
-    /** 交出回答后判的结局([RunEvent.OutcomeJudged.outcome]);没判过(失败、取消、旧记录)为 null。 */
+    /** Outcome judged after handing over the answer ([RunEvent.OutcomeJudged.outcome]); null when never judged (failure, cancellation, old records). */
     val judged: String? = null,
     val steps: Int = 0,
-    /** 这次运行的步数上限(见 [RunEvent.TaskStarted.stepLimit]);旧记录或不限制为 null。 */
+    /** This run's step cap (see [RunEvent.TaskStarted.stepLimit]); null for old records or unlimited. */
     val stepLimit: Int? = null,
     val inputTokens: Int = 0,
     val outputTokens: Int = 0,
     val cachedTokens: Int = 0,
-    /** 谁发起的(见 [RunEvent.TaskStarted.origin]);手机上发起的为空。 */
+    /** Who started it (see [RunEvent.TaskStarted.origin]); empty for phone-started runs. */
     val origin: String? = null,
 ) {
-    /** 把一个事件计入概要。 */
+    /** Fold one event into the summary. */
     fun with(e: RunEvent): RunSummary = when (e) {
         is RunEvent.TaskStarted -> copy(model = e.model, origin = e.origin, stepLimit = e.stepLimit)
         is RunEvent.Criteria -> copy(criteria = e.criteria)
@@ -345,10 +345,10 @@ data class RunSummary(
 }
 
 /**
- * 一步工具调用的耗时里各段:[settleMs] 等界面稳定、等界面变化;[typeMs] 一段一段打字;[paceMs] 为节奏有意停的
- * (App 里动作前的停留、对外动作的间隔、网页补的停留,同 [RunEvent.ToolResult.waitMs]);[readMs] 读控件树;
- * [shotMs] 截图给模型;[ocrMs] 认屏上文字;[gestureMs] 动作本身(注入手势、按键)。都含在 durationMs 里、互不重叠
- * (等界面里的读屏只算等界面);剩下的是找控件、核对、拼结果。子步各记各的,外层不含子步的。
+ * [settleMs] waits for the UI to settle/change; [typeMs] types segment by segment; [paceMs] is deliberate pacing pauses
+ * (App (pre-action dwell in apps, spacing between outward actions, topped-up web dwell, same as [RunEvent.ToolResult.waitMs]); [readMs] reads the control tree;
+ * [shotMs] [shotMs] screenshots for the model; [ocrMs] recognizes on-screen text; [gestureMs] is the action itself (injected gestures, keys). All are inside durationMs and do not overlap
+ * ((a screen read while waiting for the UI counts only as waiting); the rest is finding controls, checking, and assembling results. Substeps record their own; the outer excludes substeps.
  */
 @Serializable
 data class StepTiming(
@@ -362,7 +362,7 @@ data class StepTiming(
 ) {
     val any: Boolean get() = settleMs > 0 || typeMs > 0 || paceMs > 0 || readMs > 0 || shotMs > 0 || ocrMs > 0 || gestureMs > 0
 
-    /** 逐段相加(负数当 0),小结用。 */
+    /** Sum segment by segment (negatives count as 0), for summaries. */
     fun plus(o: StepTiming) = StepTiming(
         settleMs + o.settleMs.coerceAtLeast(0), typeMs + o.typeMs.coerceAtLeast(0), paceMs + o.paceMs.coerceAtLeast(0),
         readMs + o.readMs.coerceAtLeast(0), shotMs + o.shotMs.coerceAtLeast(0), ocrMs + o.ocrMs.coerceAtLeast(0),

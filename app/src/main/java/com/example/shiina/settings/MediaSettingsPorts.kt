@@ -27,6 +27,7 @@ import com.example.shiina.core.workspace.SandboxPaths
 import com.example.shiina.files.SandboxWorkspaceDirs
 import com.example.shiina.media.ImageGenPort
 import com.example.shiina.media.ImageGenResult
+import com.example.shiina.media.MediaServiceKeys
 import com.example.shiina.media.VideoGenPort
 import com.example.shiina.media.VideoGenResult
 import com.example.shiina.media.VideoGenStage
@@ -58,46 +59,93 @@ object MediaSettingsPorts {
     /** Image provider for the settings screen, or null when no image model is configured. */
     fun imagePort(context: Context): ImageGenPort? {
         val app = context.applicationContext
-        val prefs = SettingsPrefs.load(app)
-        val modelId = prefs.imageModel?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val modelId = SettingsPrefs.load(app).imageModel?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val provider = ProviderStore.load(app).firstOrNull { modelId in it.models } ?: return null
-        val caps = imageCapabilitiesFor(provider, modelId) ?: return null
+        return imagePortFor(app, provider, modelId)
+    }
+
+    /**
+     * M16: the image port for one explicit provider + model, so the image model
+     * page can try a model on a row without first saving it as the pick.
+     */
+    fun imagePortFor(context: Context, provider: StoredProvider, modelId: String): ImageGenPort? {
+        val app = context.applicationContext
+        val id = modelId.trim().takeIf { it.isNotEmpty() } ?: return null
+        val caps = imageCapabilitiesFor(provider, id) ?: return null
         val kind = ProviderModelFactory.kindOf(provider)
         val model = when (kind) {
             ProviderModelFactory.KIND_GEMINI -> GeminiImageModel(
-                baseUrl = provider.baseUrl, apiKey = provider.apiKey, model = modelId,
+                baseUrl = provider.baseUrl, apiKey = provider.apiKey, model = id,
                 capabilities = caps, http = mediaHttp(180),
             )
             else -> when (val dialect = imageDialectFor(provider.baseUrl)) {
                 null -> OpenAiImagesModel(
                     baseUrl = provider.baseUrl, apiKey = provider.apiKey.ifBlank { null },
-                    model = modelId, capabilities = caps, http = mediaHttp(180),
+                    model = id, capabilities = caps, http = mediaHttp(180),
                 )
                 else -> VendorImageModel(
                     dialect = dialect, baseUrl = provider.baseUrl,
-                    apiKey = provider.apiKey.ifBlank { null }, model = modelId,
+                    apiKey = provider.apiKey.ifBlank { null }, model = id,
                     capabilities = caps, http = mediaHttp(180),
                 )
             }
         }
         val core: ImagePort = AndroidImagePort(app, WORKSPACE, model, caps)
-        return CoreImageGenAdapter(app, core, modelId)
+        return CoreImageGenAdapter(app, core, id)
+    }
+
+    /**
+     * M16: the image port for a media-only vendor (one whose key lives in
+     * [MediaServiceKeys] instead of the chat provider store), or null when no key
+     * is saved for it.
+     */
+    fun imagePortForService(context: Context, vendorId: String, modelId: String): ImageGenPort? {
+        val vendor = Vendors.byId(vendorId) ?: return null
+        val key = MediaServiceKeys.keyFor(context, vendorId) ?: return null
+        val baseUrl = vendor.baseUrl ?: return null
+        val provider = StoredProvider(
+            name = vendor.name, baseUrl = baseUrl, apiKey = key, models = listOf(modelId),
+            kind = ProviderModelFactory.KIND_OPENAI_COMPAT,
+        )
+        return imagePortFor(context, provider, modelId)
     }
 
     /** Video provider for the settings screen, or null when no video model is configured. */
     fun videoPort(context: Context): VideoGenPort? {
         val app = context.applicationContext
-        val prefs = SettingsPrefs.load(app)
-        val modelId = prefs.videoModel?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val modelId = SettingsPrefs.load(app).videoModel?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val provider = ProviderStore.load(app).firstOrNull { modelId in it.models } ?: return null
+        return videoPortFor(app, provider, modelId)
+    }
+
+    /**
+     * M16: the video port for one explicit provider + model, so the video model
+     * page can try a model on a row without first saving it as the pick.
+     */
+    fun videoPortFor(context: Context, provider: StoredProvider, modelId: String): VideoGenPort? {
+        val app = context.applicationContext
+        val id = modelId.trim().takeIf { it.isNotEmpty() } ?: return null
         val backend = VideoBackends.forBaseUrl(provider.baseUrl) ?: return null
         val key = provider.apiKey.trim()
         if (key.isEmpty() || key.any { it.code < 32 || it.code == 127 }) return null
         val model = backend.create(
-            VideoEndpoint(provider.baseUrl.trim(), key, modelId, mediaHttp(60)),
+            VideoEndpoint(provider.baseUrl.trim(), key, id, mediaHttp(60)),
         )
         val core: VideoGenerationPort = AndroidVideoGenerationPort(app, WORKSPACE, model, mediaHttp(180))
-        return CoreVideoGenAdapter(context.applicationContext, core, modelId)
+        return CoreVideoGenAdapter(app, core, id)
+    }
+
+    /** M16: the video port for a video-only vendor whose key is in [MediaServiceKeys]. */
+    fun videoPortForService(context: Context, vendorId: String, modelId: String): VideoGenPort? {
+        val vendor = Vendors.byId(vendorId) ?: return null
+        val backend = vendor.video.firstNotNullOfOrNull { VideoBackends.of(it) } ?: return null
+        val baseUrl = backend.defaultBaseUrl ?: vendor.baseUrl ?: return null
+        val key = MediaServiceKeys.keyFor(context, vendorId) ?: return null
+        val provider = StoredProvider(
+            name = vendor.name, baseUrl = baseUrl, apiKey = key, models = listOf(modelId),
+            kind = ProviderModelFactory.KIND_OPENAI_COMPAT,
+        )
+        return videoPortFor(context, provider, modelId)
     }
 
     /**

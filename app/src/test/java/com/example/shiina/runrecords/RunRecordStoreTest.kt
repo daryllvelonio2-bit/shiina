@@ -187,7 +187,7 @@ class RunRecordStoreTest {
         assertEquals("OTLP export available", OtlpExport.blockedLabel())
         assertEquals("traces", OtlpExport.TRACE_DIR)
         // Core TraceDisk run-id shape ([a-zA-Z0-9_-]{1,80}): Shiina run ids
-        // (shiina-<uuid>) and Mika timestamp ids both match; path-bearing
+        // (shiina-<uuid>) and Shiina timestamp ids both match; path-bearing
         // or empty ids never do (no context/filesDir touched here).
         assertTrue(OtlpExport.TRACE_ID.matches("20261215-143022-abc123"))
         assertTrue(OtlpExport.TRACE_ID.matches("shiina-123e4567-e89b-12d3-a456-426614174000"))

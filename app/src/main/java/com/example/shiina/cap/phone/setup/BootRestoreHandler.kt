@@ -7,9 +7,9 @@ import com.example.shiina.cap.phone.PhoneServices
 import kotlinx.coroutines.launch
 
 /**
- * 开机广播。只有用户打开了「重启后自动恢复」、并且 Shiina 还拿着修改系统设置的授权时才动手,
- * 其余情况什么都不做(判断在 [BuiltinShellRecovery.restoreAfterBoot])。
- * App 更新([Intent.ACTION_MY_PACKAGE_REPLACED])会杀掉进程、断掉内置助手,和开机走同一条恢复路径。
+ * Boot broadcast. Acts only when the user enabled "Restore after restart" and Shiina still holds permission to modify system settings;
+ * otherwise it does nothing (the decision is in [BuiltinShellRecovery.restoreAfterBoot]).
+ * An app update ([Intent.ACTION_MY_PACKAGE_REPLACED]) kills the process and drops the built-in helper, so it shares the boot restore path.
  */
 open class BootRestoreHandler : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -26,7 +26,7 @@ open class BootRestoreHandler : BroadcastReceiver() {
     }
 
     companion object {
-        /** 进程刚被系统重新拉起、之前开着的东西都没了:开机,或 App 刚被更新。两者走同一条恢复路径。 */
+        /** The process was just restarted by the system and everything it had open is gone: a boot, or the app was just updated. Both share one restore path. */
         fun isRestart(action: String?): Boolean =
             action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED
     }

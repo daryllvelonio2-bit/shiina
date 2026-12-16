@@ -6,19 +6,19 @@ import com.example.shiina.core.prompt.PersonaPrompt
 import com.example.shiina.core.prompt.Prompts
 
 /**
- * 系统提示词:P0 身份(prompts/system/identity.md)、P1 通用准则(system/principles.md,不点名工具),
- * 接通用工具的总规则(capabilities/general.md,通用工具一直都在),再接核心自己与各能力给的段落。
- * 段落只在那组工具出现在本任务发给模型的工具列表里时才有:说明和工具出自同一个判断。
- * 任务开始时拼一次,任务内一字不变。
+ * System prompt: P0 identity (prompts/system/identity.md), P1 general principles (system/principles.md, naming no tools),
+ * then the general-tool rules (capabilities/general.md, the general tools are always present), then the core's own sections and each capability's sections.
+ * A section is present only when that group of tools appears in this task's tool list sent to the model: the description and the tools come from the same decision.
+ * Assembled once at task start and unchanged within the task.
  */
 object SystemPrompt {
     /**
-     * [assistant] 是助理的自称(人格里的「称呼」),默认 Mika;进提示词前在这里由 [PersonaPrompt.nickname] 清洗。
-     * 不是 Mika 时身份句用它,并紧跟一段说明:Mika 是所在 App 的名字,后文和工具说明里的 Mika 指这个 App 和它自己。
-     * 是 Mika 时和没有这个参数之前逐字节一样。
+     * [assistant] is the assistant's self-name (the "what to call it" in the persona), Shiina by default; cleaned here by [PersonaPrompt.nickname] before entering the prompt.
+     * When it is not Shiina, the identity sentence uses it, immediately followed by a note: Shiina is the name of the app it lives in, and later Shiina mentions in the prompt and tool descriptions refer to that app and itself.
+     * When it is Shiina, byte-for-byte the same as before this parameter existed.
      */
     fun identity(assistant: String = PersonaPrompt.DEFAULT_NICKNAME): String {
-        // 称呼落在围栏之外,这里自己再清洗一遍,不指望调用方洗过
+        // The name lands outside the fence; clean it again here rather than trusting the caller to have cleaned it
         val name = PersonaPrompt.nickname(assistant)
         return listOfNotNull(
             Prompts.fill(Prompts.system("identity"), mapOf("assistant" to name)),
@@ -28,13 +28,13 @@ object SystemPrompt {
         ).joinToString("\n\n")
     }
 
-    /** 在身份、准则、通用规则之后接人格层;没有人格时原样返回。 */
+    /** Append the persona layer after identity, principles and general rules; return as-is when there is no persona. */
     fun withPersona(base: String, layer: String?): String = if (layer == null) base else "$base\n\n$layer"
 
     /**
-     * 根据语言偏好生成语言指令段落。
-     * 当选定特定语言时（如 English, 中文），指示模型思考、步骤说明、工具用意及最终回复均使用该语言。
-     * 为空或系统自适应时，指示模型严格跟随用户提示词的语言。
+     * Build the language-directive section from the language preference.
+     * When a specific language is selected (such as English or Chinese), instruct the model to think, write step notes, tool reasons and the final reply in that language.
+     * When empty or system-adaptive, instruct the model to mirror the language of the user's prompt exactly.
      */
     fun languageDirective(languageTag: String?): String {
         val tag = languageTag?.trim()?.lowercase()
@@ -44,9 +44,9 @@ object SystemPrompt {
             tag.startsWith("en") ->
                 "## Communication & Reasoning Language\nYou must think, formulate all progress notes, tool call reasons, and final replies in English."
             tag.startsWith("zh") ->
-                "## 语言设定\n所有思考过程、动作用意、执行进度与最终回复均使用中文。"
+                "## Communication & Reasoning Language\nYou must think, formulate all progress notes, tool call reasons, and final replies in Chinese."
             tag.startsWith("ja") ->
-                "## 言語設定\nすべての思考、進捗メモ、ツールの理由、および回答は日本語で行ってください。"
+                "## Communication & Reasoning Language\nYou must think, formulate all progress notes, tool call reasons, and final replies in Japanese."
             tag.startsWith("es") ->
                 "## Directiva de idioma\nDebes pensar, formular todas las notas de progreso, motivos de llamadas a herramientas y respuestas finales en español."
             tag.startsWith("ko") ->
@@ -68,15 +68,15 @@ object SystemPrompt {
         }
     }
 
-    /** 在 base 提示词后接语言指令层。 */
+    /** Append the language-directive layer after the base prompt. */
     fun withLanguage(base: String, languageTag: String?): String {
         val directive = languageDirective(languageTag)
         return if (directive.isBlank()) base else "$base\n\n$directive"
     }
 
     /**
-     * 群里那一轮:说明这是群聊、现在说话的是不是用户本人。不是本人时写上对方在这个群里的 id([member]),
-     * 模型才不会把群友当成用户、把用户的事讲给群友听。
+     * That turn in the group: explain this is a group chat and whether the current speaker is the user themself. When not the user,
+     * write the other party's id in the group ([member]) so the model does not mistake a group member for the user or tell group members the user's business.
      */
     fun inGroup(base: String, owner: Boolean, member: String): String = "$base\n\n" +
         if (owner) Prompts.system("group_owner") else Prompts.fill(Prompts.system("group_member"), mapOf("member" to member))
@@ -85,14 +85,14 @@ object SystemPrompt {
 
     private const val GENERAL = "general"
 
-    /** 一段能力说明。 */
+    /** One capability description section. */
     internal fun read(name: String): String = Prompts.capability(name)
 }
 
 /**
- * 核心自己的段落,排在各能力之前:用到才展开的几组从哪个入口进(groups,只列本任务给了入口的;展开后照旧留着,系统提示词少变);
- * 有两块以上的屏时怎么选、怎么在两块屏之间配合(channels);有屏展开后交给用户、下单发送前的核对(handover);
- * 动作结果自带屏幕时怎么读它(inline-screen);一次多步(batch)。
+ * The core's own sections, ahead of each capability's: which entry point the groups that expand only when used are reached from (groups, listing only groups opened in this task; kept after expansion so the system prompt changes less);
+ * how to choose between two or more screens and cooperate across them (channels); what to hand to the user once a screen is expanded, and the check before ordering or sending (handover);
+ * how to read a screen that an action result carries inline (inline-screen); doing many steps at once (batch).
  */
 internal object CoreSections : PromptSections {
     override fun sections(env: PromptEnv): List<String> = listOfNotNull(

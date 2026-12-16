@@ -12,7 +12,7 @@ import java.util.Locale
  *   owned-surface subset (settings/about/diagnostics/companion keys only;
  *   every other string falls back to `values/`). `ar`/`fa` are RTL dirs.
  * - `values-night/` — night-mode variant, NOT a locale.
- * - The other 10 Mika locales (zh-Hans/-Hant, ja, ko, es, pt, ru, id, tr,
+ * - The other 10 Shiina locales (zh-Hans/-Hant, ja, ko, es, pt, ru, id, tr,
  *   vi) ship no folder yet; picking them saves the choice only.
  *
  * [shippedLocales] encodes that enumeration; [enumerateResourceDirs]

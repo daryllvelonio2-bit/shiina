@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 /**
- * P199 app-side WeChat adapter (Mika `WechatChannel`, adapted):
+ * P199 app-side WeChat adapter (Shiina `WechatChannel`, adapted):
  * private owner messages only; images both ways (inbound downloaded via
  * the ilink media path, outbound uploaded then sent — never sent after
  * pause/unbind/rebind between upload and send); quoted images resolve

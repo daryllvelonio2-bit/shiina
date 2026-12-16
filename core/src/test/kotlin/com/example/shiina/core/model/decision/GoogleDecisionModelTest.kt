@@ -314,7 +314,7 @@ class GoogleDecisionModelTest {
         assertEquals(7, server.requestCount)
     }
 
-    /** Gemini 对失效 Key 回 HTTP 400 + API_KEY_INVALID:按鉴权失败处理,坏 Key 才会被耗尽、换下一把。 */
+    /** Gemini replies HTTP 400 + API_KEY_INVALID for a dead Key: treat it as an auth failure, so the bad Key is exhausted and the next one is tried. */
     @Test fun treatsHttp400ApiKeyInvalidAsAuthButLeavesOther400sAsHttp() = runBlocking {
         val decision = model()
         enqueue(
@@ -322,7 +322,7 @@ class GoogleDecisionModelTest {
             400,
         )
         val invalidKey = failure { decision.choose(state, "Choose", options, null) }
-        assertTrue("期望 Auth,实际 $invalidKey", invalidKey is ModelError.Auth)
+        assertTrue("expected Auth, got $invalidKey", invalidKey is ModelError.Auth)
         noSecrets(invalidKey)
 
         enqueue("""{"error":{"code":400,"message":"Invalid value at 'input'","status":"INVALID_ARGUMENT"}}""", 400)
@@ -331,7 +331,7 @@ class GoogleDecisionModelTest {
         assertEquals(2, server.requestCount)
     }
 
-    /** 借用 Gemini 服务商密钥池时,失效 Key 回 400 API_KEY_INVALID 也要被耗尽并换下一把。 */
+    /** When borrowing a Gemini provider key pool, a dead Key's 400 API_KEY_INVALID must also exhaust it and rotate to the next Key. */
     @Test fun http400ApiKeyInvalidExhaustsThatPoolKeyAndRotates() = runBlocking {
         var seen = 0
         val rejected = mutableListOf<Pair<String, Int>>()
@@ -368,8 +368,8 @@ class GoogleDecisionModelTest {
     }
 
     /**
-     * 403 说的是「这个账号用不了这个模型」(多把 Key 常来自不同账号,有的没开通决策模型):这次换下一把就成,
-     * 第一把不记账——借用的是 Gemini 服务商的池,记成鉴权失败会把对话、生图还能用的 Key 标成耗尽。和对话、搜索接地同一条判定。
+     * A 403 here says "this account cannot use this model" (many Keys come from different accounts, some without the decision model enabled): just rotate to the next Key this time,
+     * and do not book the first Key — the pool lent here is the Gemini provider's, and recording it as an auth failure would mark a Key that still works for chat and image generation as exhausted. Same judgement as chat and search grounding.
      */
     @Test fun http403ModelNotAvailableSwitchesKeyWithoutMarkingIt() = runBlocking {
         val rejected = mutableListOf<Pair<String, Int>>()
@@ -378,27 +378,27 @@ class GoogleDecisionModelTest {
         enqueue(choiceResponse())
 
         assertEquals(DecisionChoice("open", 0.9), decision.choose(state, "Choose", options, null))
-        assertTrue("不该记账:$rejected", rejected.isEmpty())
+        assertTrue("must not be booked: $rejected", rejected.isEmpty())
         assertEquals(2, server.requestCount)
         assertEquals("AIza-first", server.takeRequest(2, TimeUnit.SECONDS)!!.getHeader("x-goog-api-key"))
         assertEquals("AIza-second", server.takeRequest(2, TimeUnit.SECONDS)!!.getHeader("x-goog-api-key"))
     }
 
-    /** 池里每把都没开通决策模型:每把试一次,报最后一个错误(账号用不了模型,不是鉴权失败),都不记账。 */
+    /** No Key in the pool has the decision model enabled: try each Key once, report the last error (the account cannot use the model, not an auth failure), and book none of them. */
     @Test fun http403ModelNotAvailableOnEveryKeyIsReportedWithoutMarkingAny() = runBlocking {
         val rejected = mutableListOf<Pair<String, Int>>()
         val decision = pooled(rejected)
         repeat(2) { enqueue(noAccessBody(), 403) }
 
         val error = failure { decision.choose(state, "Choose", options, null) }
-        assertTrue("期望 ModelNotAvailable,实际 $error", error is ModelError.ModelNotAvailable)
+        assertTrue("expected ModelNotAvailable, got $error", error is ModelError.ModelNotAvailable)
         assertEquals(403, (error as ModelError.ModelNotAvailable).status)
-        assertTrue("不该记账:$rejected", rejected.isEmpty())
+        assertTrue("must not be booked: $rejected", rejected.isEmpty())
         assertEquals(2, server.requestCount)
         noSecrets(error)
     }
 
-    /** 403 说的是 Key 本身的问题(这种 Key 不能走这个接口):照旧当鉴权失败,标耗尽并换下一把。 */
+    /** A 403 about the Key itself (this kind of Key must not use this API): still treat it as an auth failure, mark it exhausted, and rotate to the next Key. */
     @Test fun http403AboutTheKeyStillExhaustsThatPoolKeyAndRotates() = runBlocking {
         val rejected = mutableListOf<Pair<String, Int>>()
         val decision = pooled(rejected)

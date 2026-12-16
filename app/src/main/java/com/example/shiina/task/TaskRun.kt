@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * TaskCenter keys on ([keyOf] in core/run/TaskRegistry.kt) plus the live
  * host runner once the run actually begins.
  *
- * Mirrors Mika's TaskRun identity (conversationId/goal/key/slot) reduced to
+ * Mirrors Shiina's TaskRun identity (conversationId/goal/key/slot) reduced to
  * what Shiina's public ChatLoopRunner API exposes: the runner's own internal
  * RunId is captured from its `onRunId` callback into [runnerRunId]; [key]
  * stays the registry/notification key because ChatLoopRunner mints its id
@@ -27,7 +27,7 @@ class TaskRun(
     val goal: String,
     /** Registry key: notification PendingIntents and TaskCenter.byKey() carry this. */
     val key: String = "shiina-task-${UUID.randomUUID()}",
-    /** Notification-id/request-code stride slot (Mika TaskRun.slot equivalent). */
+    /** Notification-id/request-code stride slot (Shiina TaskRun.slot equivalent). */
     val slot: Int = 0,
 ) {
     @Volatile var runner: ChatLoopRunner? = null

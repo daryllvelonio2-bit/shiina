@@ -46,7 +46,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * P24 — foreground task service (Mika's TaskService shape, reduced to
+ * P24 — foreground task service (Shiina's TaskService shape, reduced to
  * Shiina's public ChatLoopRunner API): owns the core
  * `TaskCenter<TaskRun>` (capacity queue/promotion/dedup in
  * core/run/TaskRegistry.kt), a handlers registry keyed by run key, the
@@ -89,9 +89,9 @@ import java.util.concurrent.ConcurrentHashMap
  * that, logs, and returns false — the goal is NOT queued by the service in
  * that case. Hosts that must accept work from the background persist it
  * first with `FollowUpHostGlue.defer(...)` and call [drainFollowUps] when
- * the app next comes forward (Mika's enqueueFollowUp pattern).
+ * the app next comes forward (Shiina's enqueueFollowUp pattern).
  *
- * RunStore: core's file ledger (`filesDir/runs-v3.json`, MikaApp parity),
+ * RunStore: core's file ledger (`filesDir/runs-v3.json`, ShiinaApp parity),
  * so StoredRun records survive process death. On service create,
  * [RunRecovery.recover] settles runs a dead process left interrupted
  * (once per recovery instance; the told-checks in the durable outbox
@@ -112,7 +112,7 @@ class TaskService : Service() {
     /** P32 relock host (see [evaluateRelockAfterFinish]); created on first finish that reaches it. */
     private val relockHost: TaskRelockHost by lazy { TaskRelockHost.create(applicationContext) }
 
-    /** Serializes concurrent finish-path relock evaluations (Mika relockMutex analogue). */
+    /** Serializes concurrent finish-path relock evaluations (Shiina relockMutex analogue). */
     private val relockMutex = Mutex()
 
     private val lowRam: Boolean by lazy {
@@ -131,7 +131,7 @@ class TaskService : Service() {
 
     /**
      * Recovery scope: deliberately NOT [serviceScope] (cancelled in
-     * onDestroy) — MikaApp's app scope survives service teardown so a
+     * onDestroy) — ShiinaApp's app scope survives service teardown so a
      * settle launched from onDestroy still runs. Process death is the
      * only bound, same as the app scope's.
      */
@@ -139,12 +139,12 @@ class TaskService : Service() {
 
     /**
      * Core interrupted-run settlement, built over this center's file
-     * store + the host's durable outbox (MikaApp.runRecovery shape):
+     * store + the host's durable outbox (ShiinaApp.runRecovery shape):
      * - channels: real channel by id; the local peer resolves to null
      *   (no app LocalChannel yet — see class KDoc), localPeer keeps
      *   core's default.
      * - triggers: TriggerRuntime.mark (Unknown/Delivered/Failed) with
-     *   Mika's retire/rearm follow-through on delivered/failed.
+     *   Shiina's retire/rearm follow-through on delivered/failed.
      * - hasTurn/appendTurn: the shared ConversationStore. Its
      *   appendTurn already refuses a missing (deleted) conversation, so
      *   the epoch only guards reuse of an id this store never reuses;
@@ -200,7 +200,7 @@ class TaskService : Service() {
             limit = { ParallelLimit(TaskCapacity.max(lowRam), null) },
             conversationOf = { it.conversationId },
             keyOf = { it.key },
-            // File ledger (MikaApp.runStore: filesDir/runs-v3.json): the
+            // File ledger (ShiinaApp.runStore: filesDir/runs-v3.json): the
             // same file every service instance reopens, so StoredRuns —
             // and therefore RunRecovery's interrupted sweep — see runs a
             // previous process started.
@@ -253,7 +253,7 @@ class TaskService : Service() {
     override fun onCreate() {
         super.onCreate()
         notifications = TaskNotifications(applicationContext).also { it.ensureChannels() }
-        // Process-start recovery (Mika TaskService.onCreate): runs a dead
+        // Process-start recovery (Shiina TaskService.onCreate): runs a dead
         // process left unfinished in the file ledger are marked
         // interrupted and settled once; runs this process already drives
         // (none at service create) are passed live so they are untouched.
@@ -506,7 +506,7 @@ class TaskService : Service() {
 
     /**
      * P32 — production caller for keepalive's [TaskRelockHost] (core
-     * TaskRelock policy; Mika TaskRelockOps mirror): after a run ends,
+     * TaskRelock policy; Shiina TaskRelockOps mirror): after a run ends,
      * evaluate the relock obligation. The live inputs are read inside
      * [TaskRelockHost.create] — main-screen interaction count
      * (ScreenAccessibility.mainInteractionCount) and keyguard lock state —
@@ -525,7 +525,7 @@ class TaskService : Service() {
      * NONE and invents nothing — it must never fake an obligation at
      * finish, which would relock a phone the user unlocked themselves.
      *
-     * WAIT_IDLE gets Mika's idle grace: capture the interaction count,
+     * WAIT_IDLE gets Shiina's idle grace: capture the interaction count,
      * suspend-delay, [TaskRelockHost.idleElapsed] re-baselines only if
      * nobody interacted in between, then re-evaluate. LOCK is returned only
      * after the host's locker ran AND keyguard actually reads locked;
@@ -710,7 +710,7 @@ class TaskService : Service() {
     companion object {
         private const val TAG = "ShiinaTask"
 
-        /** Mika RELOCK_IDLE_GRACE_MS: how long to wait out a user's last interaction before re-baselining (see [evaluateRelockAfterFinish]). */
+        /** Shiina RELOCK_IDLE_GRACE_MS: how long to wait out a user's last interaction before re-baselining (see [evaluateRelockAfterFinish]). */
         private const val RELOCK_IDLE_GRACE_MS = 5_000L
 
         /** Host registration seam (see class KDoc for the exact adoption lines). */

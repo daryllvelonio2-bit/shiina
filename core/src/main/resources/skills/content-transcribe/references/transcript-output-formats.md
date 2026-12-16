@@ -1,47 +1,47 @@
-# 几种整理结果的写法
+# How to write each kind of organized result
 
-时间一律写成「分:秒」,超过一小时写「时:分:秒」。估出来的时间前面加「约」。
+Always write times as 'minutes:seconds'; over one hour, write 'hours:minutes:seconds'. Prefix estimated times with 'about'.
 
-## 摘要
+## Summary
 
-五到十句,第三人称、现在时,讲清这期内容的主题、主要论点和结论。不加评价。
+Five to ten sentences, third person, present tense, clearly covering this episode's theme, main arguments, and conclusion. Add no evaluation.
 
-## 章节目录
+## Chapter list
 
-每行一个时间加一个短标题,标题不超过十五个字:
-
-```
-00:00 开场与话题
-03:40 为什么会有这个问题
-09:15 两种做法的对比
-21:30 实际数据
-35:05 听众提问
-```
-
-## 分章节摘要
-
-章节标题后面括号写这一章大约多长,下面两三句写这一章实际讲了什么:
+One time plus a short title per line; titles at most 15 characters:
 
 ```
-### 03:40 为什么会有这个问题(约 5 分钟)
-主讲人回顾了这个问题的由来,举了两个常见的例子。
-
-### 09:15 两种做法的对比(约 12 分钟)
-比较了做法甲和做法乙的成本和效果,结论是……
+00:00 Opening and topic
+03:40 Why this question arises
+09:15 Comparing two approaches
+21:30 The actual data
+35:05 Audience questions
 ```
 
-## 引文
+## Per-chapter summary
 
-原话照录,后面写出现的时间;是字幕原文还是翻译,要注明:
+After the chapter title, note in parentheses roughly how long the chapter is, then two or three sentences on what it actually covers:
 
 ```
-「先把数据弄干净,比换模型更重要。」—— 12:18
+### 03:40 Why this question arises (about 5 minutes)
+The speaker reviewed how this question came about, giving two familiar examples.
+
+### 09:15 Comparing two approaches (about 12 minutes)
+Compared the cost and effect of approach A and approach B, concluding that ...
 ```
 
-## 改写成文章
+## Quotations
 
-- 一个标题
-- 一段开头,说这是根据哪一期内容整理的
-- 每个主要话题一个小标题,下面成段叙述
-- 关键原话用引文格式,带时间
-- 结尾一段:要点或可以照着做的建议
+Quote verbatim, followed by the time it occurs; note whether it is the original subtitles or a translation:
+
+```
+"Cleaning the data first matters more than changing the model." -- 12:18
+```
+
+## Rewritten as an article
+
+- One title
+- An opening paragraph saying which episode this was organized from
+- One subheading per main topic, with narrative paragraphs below it
+- Key quotes in quotation format, with times
+- A closing paragraph: key points or actionable suggestions

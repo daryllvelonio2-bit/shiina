@@ -25,12 +25,12 @@ import com.example.shiina.core.safety.gate.IrrevAction
  * posting helper, so — as instructed — the posting lives here: genuine
  * NotificationCompat builds posted through NotificationManager, channels
  * created before first use (API 26+), ids/request codes per run slot
- * (Mika's SLOT_STRIDE scheme, reduced).
+ * (Shiina's SLOT_STRIDE scheme, reduced).
  *
  * Buttons carry the run key ([TaskRun.key]) so a cancel/answer/confirm
  * intent only ever acts on its own run, and act through the service ->
  * TaskRunControl -> runner path. The RemoteInput reply action uses a
- * MUTABLE PendingIntent (system-filled input requires it, as in Mika).
+ * MUTABLE PendingIntent (system-filled input requires it, as in Shiina).
  */
 class TaskNotifications(private val context: Context) {
 
@@ -246,7 +246,7 @@ class TaskNotifications(private val context: Context) {
 
     /**
      * P31: confirmation wording delegates to [ConfirmationNotifier]
-     * (Mika parity); root confirmations are worded by core
+     * (Shiina parity); root confirmations are worded by core
      * ConfirmationCopy ("the whole phone") regardless of the app label.
      */
     private fun appLabel(pkg: String): String = ConfirmationNotifier.appLabel(context, pkg)

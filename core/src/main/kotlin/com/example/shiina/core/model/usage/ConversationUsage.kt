@@ -41,7 +41,7 @@ data class RequestComposition(
                     is Part.Text -> {
                         val size = TokenEstimate.of(part.text)
                         val kind = ContextBuilder.kindOf(part.text).takeIf {
-                            (message.role == Role.User && message.author == Author.Mika) ||
+                            (message.role == Role.User && message.author == Author.Shiina) ||
                                 (it == ContextKind.RuntimeState && part === message.parts.last() && message.parts.size > 1)
                         }
                         when (kind) {
@@ -52,10 +52,10 @@ data class RequestComposition(
                             null -> when {
                                 message.role == Role.System -> instructions += size
                                 message.role == Role.Tool -> toolsAndMedia += size
-                                message.role == Role.User && message.author == Author.Mika -> {
+                                message.role == Role.User && message.author == Author.Shiina -> {
                                     when {
                                         part.text.startsWith(LlmBrain.BACKGROUND_PREFIX) -> {
-                                            // 任务板之后的记忆、小应用两段都算参考资料
+                                            // The memory and miniapp sections after the task board both count as reference material
                                             val memoryAt = listOf(DeskBackground.MEMORY_HEADING, DeskBackground.miniAppsHeading())
                                                 .map(part.text::indexOf).filter { it >= 0 }.minOrNull() ?: -1
                                             if (memoryAt >= 0) {

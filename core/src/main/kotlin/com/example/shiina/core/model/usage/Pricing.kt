@@ -9,9 +9,9 @@ import java.math.BigDecimal
 import java.time.Instant
 
 /**
- * 一次任务的费用估算:[min]–[max] 按 [currency] 保留原始精度(时段不确定时是区间),没有可估的调用时金额为空;
- * [partial]:有调用没算进去(没报用量、价目表里没有这个模型、走的服务商没有价目……)。
- * 旧记录只有 DeepSeek 的人民币金额(minCny / maxCny),照旧读出。
+ * One task's cost estimate: [min]-[max] in [currency] at original precision (a range when the time bucket is uncertain), amounts empty when nothing was estimable;
+ * [partial]: some calls were not counted (no reported usage, model absent from the price table, provider without a tariff, ...).
+ * Old records hold only DeepSeek's CNY amounts (minCny / maxCny) and still read back.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -22,28 +22,28 @@ data class TaskCost(
     val currency: String = "CNY",
 )
 
-/** 每百万 token 的单价:缓存命中的输入、未命中的输入、输出。 */
+/** Per-million-token unit prices: cache-hit input, cache-miss input, output. */
 data class Rates(val hit: BigDecimal, val miss: BigDecimal, val output: BigDecimal) {
     fun cost(hitTokens: Long, missTokens: Long, outputTokens: Long): BigDecimal =
         (hit * hitTokens.toBigDecimal() + miss * missTokens.toBigDecimal() + output * outputTokens.toBigDecimal()).movePointLeft(6)
 }
 
-/** 一份价目:某个模型在某个时段([Tariff.bucket])可能的最低与最高单价;没有这个模型为 null。 */
+/** One price table: a model's possible low and high unit prices in a given time bucket ([Tariff.bucket]); null when the model is absent. */
 fun interface PriceTable {
     fun rates(model: String, bucket: Int): Pair<Rates, Rates>?
 }
 
 /**
- * 一家服务商怎么计价:认哪些接口地址、用什么币种、调用时刻落在哪个计价时段(同一时段价格区间相同),价目表从哪来。
- * 新服务商加一个实现、登记进 [Tariffs.all] 即可。
+ * How one provider bills: which endpoint addresses it recognizes, which currency, which pricing bucket a call time falls in (same bucket, same price range), and where its price table comes from.
+ * A new provider just adds an implementation and registers it in [Tariffs.all].
  */
 interface Tariff {
     val id: String
     val currency: String
-    /** [baseUrl] 是这家服务商官方的接口(只认官方地址:中转的价格不一样)。 */
+    /** [baseUrl] is this provider's official endpoint (only official addresses count: relay prices differ). */
     fun matches(baseUrl: String): Boolean
     fun bucket(time: Instant): Int = 0
-    /** 取价目表的来源;读不到时为 null。 */
+    /** Source of the price table; null when unreadable. */
     fun source(http: OkHttpClient): PriceSource
 }
 
@@ -57,14 +57,14 @@ object Tariffs {
     fun forEndpoint(baseUrl: String): Tariff? = all.firstOrNull { it.matches(baseUrl) }
 }
 
-/** 各家价目表的来源,一个进程一份(各自缓存)。 */
+/** Price-table sources per provider, one per process (each cached separately). */
 class PriceBook(http: OkHttpClient) {
     private val sources = Tariffs.all.associate { it.id to it.source(http) }
 
     suspend fun table(tariffId: String): PriceTable? = sources[tariffId]?.table()
 }
 
-/** 一次任务的用量:只按计价、模型和时段累计数字,不为长任务保留逐次调用数据。 */
+/** One task's usage: totals accumulated by tariff, model, and bucket only, keeping no per-call data for long tasks. */
 class RunCost {
     private data class Key(val tariff: String, val model: String, val bucket: Int)
     private data class Tokens(var hit: Long = 0, var miss: Long = 0, var output: Long = 0)
@@ -73,7 +73,7 @@ class RunCost {
     private val tariffs = linkedSetOf<String>()
     private var partial = false
 
-    /** [tariff] 为 null:这次调用的服务商没有价目,记成没算进去。 */
+    /** [tariff] null: this call's provider has no price list, recorded as uncounted. */
     @Synchronized
     internal fun add(tariff: Tariff?, model: String, time: Instant, usage: Usage?, httpAttempts: Int) {
         if (httpAttempts <= 0) return
@@ -81,7 +81,7 @@ class RunCost {
             partial = true
             return
         }
-        // 一次任务只按一种币种合计,别的币种的调用算没算进去
+        // One task totals in a single currency; calls in other currencies count as uncounted
         if (currency != null && currency != tariff.currency) {
             partial = true
             return
@@ -99,11 +99,11 @@ class RunCost {
         tokens.output += usage.outputTokens.toLong()
     }
 
-    /** 有算进来的用量的计价(要去取它们的价目表)。 */
+    /** Tariffs with counted usage (their price tables need fetching). */
     @Synchronized
     fun tariffsWithUsage(): Set<String> = calls.keys.mapTo(linkedSetOf()) { it.tariff }
 
-    /** [tables]:计价 → 价目表(取不到为 null)。没用过有价目的服务商为 null。 */
+    /** [tables]: tariff -> price table (null when unavailable). Null when no tariffed provider was used. */
     @Synchronized
     fun estimate(tables: Map<String, PriceTable?>): TaskCost? {
         val unit = currency ?: return null

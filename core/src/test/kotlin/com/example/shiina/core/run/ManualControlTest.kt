@@ -40,7 +40,7 @@ class ManualControlTest {
         runCurrent()
         assertTrue(control.begin())
         control.end()
-        // 别处的读屏也不能使接管之前准备的动作重新有效。
+        // A screen read elsewhere must not make an action prepared before the takeover valid again.
         control.automatic(observation = true) {}
         proceed.complete(Unit)
         assertTrue(plan.await() is ManualControl.Interrupted)
@@ -53,7 +53,7 @@ class ManualControlTest {
         assertTrue(runCatching { control.automatic {} }.exceptionOrNull() is ManualControl.Interrupted)
         control.automatic(observation = true, refreshed = { it: Boolean -> it }) { false }
         assertTrue(runCatching { control.automatic {} }.exceptionOrNull() is ManualControl.Interrupted)
-        control.automatic(observation = true, refresh = false) {} // 子任务的读不能替主任务确认画面。
+        control.automatic(observation = true, refresh = false) {} // A sub-task's read cannot confirm the screen for the main task.
         assertTrue(runCatching { control.automatic {} }.exceptionOrNull() is ManualControl.Interrupted)
         control.automatic(observation = true) {}
         assertEquals("done", control.automatic { "done" })
@@ -127,7 +127,7 @@ class ManualControlTest {
             }
             assertTrue(runCatching { control.automatic(observer = parentObservation) {} }.exceptionOrNull() is ManualControl.Interrupted)
         }
-        // 子任务的观察不能替父任务清除读屏要求；父任务的新计划也需自行读屏。
+        // A sub-task's observation cannot clear the main task's screen-read requirement; the main task's new plan must also read the screen itself.
         control.plan(parent) {
             assertTrue(runCatching { control.automatic(observer = parentObservation) {} }.exceptionOrNull() is ManualControl.Interrupted)
             control.automatic(observation = true, observer = parentObservation) {}
@@ -214,7 +214,7 @@ class ManualControlTest {
         control.end()
     }
 
-    /** 小窗在排队等接管时收起:这次申请作废,控制权留在自动这边,任务的动作照常进行。 */
+    /** When the mini window is queued waiting for a takeover, it folds away: this request is voided, control stays with automatic, and the task's actions proceed as usual. */
     @Test fun aCancelledQueuedRequestNeverTakesControl() = runTest {
         val control = ManualControl()
         val finish = CompletableDeferred<Unit>()
@@ -232,7 +232,7 @@ class ManualControlTest {
         assertNull(control.currentSession)
     }
 
-    /** 交还只交还自己这次取得的控制权;旧申请的触点也不会送进后来的接管。 */
+    /** Handing back returns only the control this request took; stale request touches are not delivered into a later takeover either. */
     @Test fun onlyTheSessionHoldingControlCanUseOrReturnIt() = runTest {
         val control = ManualControl()
         val old = ManualControl.Session()

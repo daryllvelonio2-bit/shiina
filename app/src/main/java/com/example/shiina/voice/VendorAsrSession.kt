@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import com.example.shiina.core.model.ModelError
+import com.example.shiina.core.model.Pcm16
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -31,20 +32,20 @@ import kotlinx.coroutines.withTimeout
  * Voice-local live vendor STT session (P153): config -> protocol ->
  * transport -> partials -> final callback contract.
  *
- * This replaces Mika's `StreamingAsrSession`/`LiveSpeech`/`DoubaoSpeech`
+ * This replaces Shiina's `StreamingAsrSession`/`LiveSpeech`/`DoubaoSpeech`
  * session layer (`voice/StreamingAsr.kt` lines 106-258, `voice/LiveAsr.kt`
  * `LiveSpeech`/`LiveAsrStream`, `voice/DoubaoSpeech.kt` `DoubaoSpeech`/
  * `DoubaoStream`) without porting `SpeechSession`/`SpeechServiceTarget`/
  * `SpeechEngineSpec` (`voice/SpeechSession.kt`, `voice/SpeechServiceMic.kt`,
  * `voice/SpeechResolver.kt` — none exist in Shiina): events go to
  * [VendorAsrCallbacks] instead of a `SpeechEvent` flow. The stream adapters
- * below are those Mika classes with the session/event plumbing swapped for
+ * below are those Shiina classes with the session/event plumbing swapped for
  * callbacks; the protocols, transports and socket are the already-ported
  * [DoubaoProtocol]/[FunAsrProtocol]/[BailianProtocol] (via [LiveAsrProtocol]
  * /[LiveAsrTransport]) and [DoubaoTransport] over [streamingAsrHttp].
  *
  * The microphone source is [VendorMicRecorder] (16 kHz mono PCM16
- * `AudioRecord`, adapted from Mika `voice/PcmRecorder.kt` streaming mode;
+ * `AudioRecord`, Shiina `voice/PcmRecorder.kt` streaming mode;
  * Shiina's `setup/VoiceInputController` is SpeechRecognizer-only and has no
  * PCM-chunk API, which is why the recorder lives here). RECORD_AUDIO
  * permission is the caller's surface: when it is missing, `AudioRecord`
@@ -78,7 +79,7 @@ internal interface StreamingPcmRecorder {
 
 /**
  * 16 kHz mono PCM16 microphone source (streaming, unbounded). Adapted from
- * Mika `voice/PcmRecorder.kt` (`streaming = true, unbounded = true`):
+ * Shiina `voice/PcmRecorder.kt` (`streaming = true, unbounded = true`):
  * [stop] closes [chunks] after the buffered audio drains, which is the
  * session's "release" signal; [cancel] discards everything. Permission is
  * checked by the caller before [start].
@@ -137,7 +138,7 @@ internal class VendorMicRecorder : StreamingPcmRecorder {
         while (scope.isActive) {
             val n = try { rec.read(buf, 0, buf.size) } catch (_: RuntimeException) { -1 }
             if (n <= 0) break
-            // Pcm16.level is RMS/32768; Mika normalises by 8000, i.e. about x4.
+            // Pcm16.level is RMS/32768; Shiina normalises by 8000, i.e. about x4.
             val lvl = (Pcm16.level(buf, n) * 4f).coerceIn(0f, 1f)
             val full = synchronized(lock) {
                 if (record !== rec) return
@@ -195,7 +196,7 @@ internal class VendorMicRecorder : StreamingPcmRecorder {
     }
 }
 
-/** One vendor protocol in a session (Mika `AsrStream`, `voice/StreamingAsr.kt` lines 106-147). */
+/** One vendor protocol in a session (Shiina `AsrStream`, `voice/StreamingAsr.kt` lines 106-147). */
 internal interface VendorAsrStream {
     val packetSamples: Int
     val packetGapMs: Long
@@ -213,7 +214,7 @@ internal interface VendorAsrStream {
     fun close()
 }
 
-/** [LiveAsrProtocol] (Fun-ASR / Bailian) on the shared session (Mika `LiveAsrStream`, `voice/LiveAsr.kt`). */
+/** [LiveAsrProtocol] (Fun-ASR / Bailian) on the shared session (Shiina `LiveAsrStream`, `voice/LiveAsr.kt`). */
 internal class LiveVendorStream(
     private val protocol: LiveAsrProtocol,
     private val connector: suspend () -> LiveAsrSocket,
@@ -264,7 +265,7 @@ internal class LiveVendorStream(
     }
 }
 
-/** Doubao v3 binary protocol on the shared session (Mika `DoubaoStream`, `voice/DoubaoSpeech.kt` lines 66-107). */
+/** Doubao v3 binary protocol on the shared session (Shiina `DoubaoStream`, `voice/DoubaoSpeech.kt` lines 66-107). */
 internal class DoubaoVendorStream(private val connector: suspend () -> DoubaoSocket) : VendorAsrStream {
     private var socket: DoubaoSocket? = null
     private var text = ""
@@ -308,7 +309,7 @@ internal class DoubaoVendorStream(private val connector: suspend () -> DoubaoSoc
 }
 
 /**
- * One hold-to-talk vendor session (Mika `StreamingAsrSession`,
+ * One hold-to-talk vendor session (Shiina `StreamingAsrSession`,
  * `voice/StreamingAsr.kt` lines 154-258, with [VendorAsrCallbacks] in place
  * of `SpeechSession` events): capture/upload and receive run concurrently;
  * [release] stops capture, drains the remaining audio, sends the protocol

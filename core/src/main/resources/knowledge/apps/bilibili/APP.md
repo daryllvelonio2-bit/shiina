@@ -1,19 +1,19 @@
 ---
 name: bilibili
-display: 哔哩哔哩
+display: Bilibili
 packages: ["tv.danmaku.bili"]
-aliases: ["B站", "哔哩哔哩", "bilibili", "b站"]
+aliases: ["Bilibili", "bilibili"]
 sites: ["bilibili.com"]
-open: 哔哩哔哩
-description: 视频社区 App,看视频、评论和实测内容
+open: Bilibili
+description: Video community app for watching videos, comments and hands-on reviews
 ---
-## 是什么
-哔哩哔哩,包名 `tv.danmaku.bili`。网站是 bilibili.com。
+## What it is
+Bilibili, package `tv.danmaku.bili`. Website: bilibili.com.
 
-## 界面
-首页有推荐流和搜索框,底部有首页、动态、我的等标签。视频页有播放器、简介和评论区。
+## Interface
+Home has a recommendation feed and a search box; the bottom has Home, Dynamics and Me tabs. The video page has a player, a description and a comments section.
 
-## 功能
-- **搜索视频**:得到视频链接、标题、发布日期。数码类拆机、横评、长期使用的内容较多,白电、家居、母婴相对少。
-- **视频简介**:视频页的正文说明,不含评论区。
-- **评论**:能看到作者、正文、点赞数、楼中楼回复数、日期、是否置顶和评论总数。读到的通常是排在前面的一批,不是全部。
+## Features
+- **Search videos**: yields video links, titles and publish dates. There is plenty of digital teardown, comparison and long-term-use content, and relatively little white-goods, home and baby content.
+- **Video description**: the body text on the video page, excluding the comments section.
+- **Comments**: shows author, body, like count, nested-reply count, date, pinned or not and total comment count. What is read is usually the front batch, not all of them.

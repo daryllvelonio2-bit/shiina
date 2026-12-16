@@ -7,9 +7,9 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 /**
- * 看哪段时间。[Last24Hours] 是滚动的最近 24 小时(含此刻所在的小时),按小时分;
- * [LastDays] 是含今天在内的最近几个本地日历日,[Custom] 是本地日期 [from]..[to](含两头),都按天分,
- * 超过 [UsageQuery.MAX_DAILY_BARS] 天时按周分。
+ * Which time span to view. [Last24Hours] is the rolling last 24 hours (including the current hour), bucketed hourly;
+ * [LastDays] is the most recent local calendar days including today, [Custom] is local dates [from]..[to] (both inclusive), both bucketed daily,
+ * and ranges over [UsageQuery.MAX_DAILY_BARS] days bucket weekly instead.
  */
 sealed interface UsageRange {
     data object Last24Hours : UsageRange
@@ -17,10 +17,10 @@ sealed interface UsageRange {
     data class Custom(val from: LocalDate, val to: LocalDate) : UsageRange
 }
 
-/** 趋势图一根柱子多长。 */
+/** The span of one trend-chart bar. */
 enum class UsageStep { Hour, Day, Week }
 
-/** 一段时间里的合计。[tokens] 是输入加输出(缓存命中算在输入里,不另加)。 */
+/** Totals over a span. [tokens] is input plus output (cache hits count inside input, never added again). */
 data class UsageTotals(
     val input: Long = 0,
     val output: Long = 0,
@@ -35,9 +35,9 @@ data class UsageTotals(
 }
 
 /**
- * 趋势图的一根:[start] 是这一格开始的本地时间(按小时时是整点,按天、按周时是第一天零点),
- * [lastDay] 是按周时这一格的最后一天(含;最后一格可能不满 7 天),其余为 null。
- * [byProvider] 是各服务商在这一格的 token(没有用量的不列)。
+ * One trend-chart bar: [start] is this bucket's local start time (on the hour for hourly, midnight of the first day for daily/weekly),
+ * [lastDay] is the bucket's last day when weekly (inclusive; the final bucket may span fewer than 7 days), null otherwise.
+ * [byProvider] is each provider's tokens in this bucket (providers without usage are omitted).
  */
 data class UsageBucket(
     val start: LocalDateTime,
@@ -46,16 +46,16 @@ data class UsageBucket(
     val lastDay: LocalDate? = null,
 )
 
-/** 一个模型里某个用途的用量;[share] 是占这个模型的比例(0..1)。用途只作统计的一个维度,界面上不分。 */
+/** One purpose's usage within a model; [share] is its fraction of the model (0..1). Purpose is only a statistics dimension; the UI does not split by it. */
 data class PurposeUsage(val purpose: UsagePurpose, val totals: UsageTotals, val share: Double)
 
-/** 一个服务商下一个模型的用量;[share] 是占这个服务商的比例。 */
+/** One model's usage under a provider; [share] is its fraction of the provider. */
 data class ModelUsage(val model: String, val totals: UsageTotals, val share: Double, val purposes: List<PurposeUsage>)
 
 /**
- * 一个服务商的用量;[share] 是占全部的比例。[name] 是现在的名字,服务商已删除([deleted])时是记账时留下的名字。
- * [order] 是这个服务商固定的先后(连着的按连接的先后,删掉的排在后面、按最早记账的时间),配色按它定,
- * 换时间范围也不变。
+ * One provider's usage; [share] is its fraction of the total. [name] is the current name, or the name kept at booking time when the provider was deleted ([deleted]).
+ * [order] is this provider's fixed position (connected providers by connection order, deleted ones last by earliest booking time); colors follow it,
+ * unchanged when the time range changes.
  */
 data class ProviderUsage(
     val id: String,
@@ -67,7 +67,7 @@ data class ProviderUsage(
     val order: Int = 0,
 )
 
-/** 一段时间的统计:合计、趋势图([step] 一格多长)、按服务商 › 模型 › 用途的分项,各层按 token 从多到少。 */
+/** Statistics over a span: totals, the trend chart ([step] per bucket), and provider > model > purpose breakdowns, each layer sorted by tokens descending. */
 data class UsageReport(
     val range: UsageRange,
     val step: UsageStep,
@@ -81,24 +81,24 @@ data class UsageReport(
 }
 
 /**
- * 从账本内容算统计。账本按 UTC 整点存,换成本地时间在这里做:一个整点桶按它开始的时刻落到本地的哪一天
- * (日期边界用 [LocalDate.atStartOfDay] 的规则,夏令时那天 23 或 25 小时也照样对);
- * 时区和 UTC 差半小时的地方,跨本地零点的那一个小时整个算到它开始的那天。
+ * Compute statistics from ledger contents. The ledger stores UTC hour buckets; conversion to local time happens here: an hour bucket lands on the local day of its start instant
+ * (date boundaries follow [LocalDate.atStartOfDay] rules, so 23- or 25-hour DST days work too);
+ * in zones offset from UTC by half an hour, the hour crossing local midnight counts wholly toward the day it starts in.
  */
 object UsageQuery {
     private const val HOUR_MS = UsageLedger.HOUR_MS
 
-    /** 按天分时最多几根;再长按周分(从第一天起每 7 天一根)。 */
+    /** Most daily bars; longer ranges bucket weekly (one bar per 7 days from the first day). */
     const val MAX_DAILY_BARS = 45
 
     /**
-     * [live] 是现在还连着的服务商(id → 名字),按连接的先后排(迭代顺序就是先后);
-     * 不在里面的算已删除,名字用账本留下的。
+     * [live] is the still-connected providers (id -> name), ordered by connection order (iteration order is the order);
+     * anything absent counts as deleted, with the ledger's kept name.
      */
     fun report(snapshot: UsageSnapshot, range: UsageRange, now: Instant, zone: ZoneId, live: Map<String, String>): UsageReport {
         val nowHour = Math.floorDiv(now.toEpochMilli(), HOUR_MS)
         val today = now.atZone(zone).toLocalDate()
-        // 每一行落到第几根柱子;不在范围里为 null
+        // Which bar each row lands in; null when out of range
         val slot: (Long) -> Int?
         val starts: List<LocalDateTime>
         val lastDays: List<LocalDate?>
@@ -141,7 +141,7 @@ object UsageQuery {
             total += row.counts
         }
 
-        // 固定先后:连着的按连接先后,删掉的排在后面、按最早记账的时间
+        // Fixed order: connected providers by connection order, deleted ones last by earliest booking time
         val liveOrder = live.keys.withIndex().associate { (i, id) -> id to i }
         val goneOrder = firstSeen.keys.filter { it !in live }.sortedWith(compareBy<String> { firstSeen.getValue(it) }.thenBy { it })
             .withIndex().associate { (i, id) -> id to live.size + i }
@@ -173,7 +173,7 @@ object UsageQuery {
         )
     }
 
-    /** 按天的范围落到哪几天(含两头);自定义的两头写反了就对调。 */
+    /** Which days a daily range covers (both ends inclusive); a reversed custom range is swapped. */
     fun days(range: UsageRange, today: LocalDate): Pair<LocalDate, LocalDate> = when (range) {
         is UsageRange.LastDays -> today.minusDays(range.days.coerceAtLeast(1) - 1L) to today
         is UsageRange.Custom -> if (range.from <= range.to) range.from to range.to else range.to to range.from

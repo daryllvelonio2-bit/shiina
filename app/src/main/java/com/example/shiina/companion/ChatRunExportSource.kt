@@ -30,7 +30,7 @@ internal data class RunCandidate(val runId: String, val redactedGoal: String, va
 /**
  * P203 — app-side [RunExportSource] over the persisted per-run files
  * (`runs/<runId>/run.json` + `events.jsonl` via [RunEventsStore]) for
- * `mika_export_task`, scoped per token owner like the tasks themselves:
+ * `shiina_export_task`, scoped per token owner like the tasks themselves:
  * only runs behind this owner's remote tasks export; phone-initiated runs
  * in other conversations are invisible here (core contract).
  *

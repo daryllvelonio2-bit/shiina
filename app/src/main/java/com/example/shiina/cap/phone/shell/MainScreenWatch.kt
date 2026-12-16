@@ -12,32 +12,32 @@ import android.util.Log
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 内置助手里盯着主屏的那一份:Agent 的动作前后一小段时间里,主屏最上面换了哪些任务([MainScreenLog])。
- * App 不是从自己在 Mika 屏上的页面、而是从后台(服务、通知的跳转、系统的选择器)打开另一个 App 时,系统把它放到主屏;
- * Mika 一侧据这份记录认出来、挪回去。
+ * The part inside the built-in helper that watches the main screen: for a short window around agent actions, which tasks rose to the top of the main screen ([MainScreenLog]).
+ * When an app opens another app not from its own page on Shiina's display but from the background (a service, a notification jump, a system picker), the system puts it on the main screen;
+ * the Shiina side recognizes that from this record and moves it back.
  *
- * 任务一变就看一次:向系统登记任务栈的监听(ITaskStackListener,shell 有管理任务的权限),
- * 监听只当「变了」的信号用,不解析参数(各版本的方法顺序不同),收到就重看一遍任务列表;
- * 登记不上时退回在盯着的那段时间里每 [POLL_MS] 看一次。查询时([arrivals])再当场看一次,不漏最后的样子。
- * 不在盯着的时候不看任务列表。
+ * Look once per task change: register an ITaskStackListener with the system (shell may manage tasks);
+ * treat the listener purely as a 'changed' signal without parsing arguments (method order differs across versions), and re-read the task list on each signal;
+ * when registration fails, fall back to looking every [POLL_MS] during the watched window. Querying ([arrivals]) also looks on the spot, so the final state is never missed.
+ * The task list is never read while not watching.
  */
 internal class MainScreenWatch(
     private val taskManager: () -> Any,
-    /** 此刻所有屏上的任务,按最近使用排。 */
+    /** All displays' tasks right now, most-recent-first. */
     private val tasks: () -> List<MainScreenLog.Task>,
 ) {
     private val log = MainScreenLog()
-    private val thread = HandlerThread("mika-main-watch").apply { start() }
+    private val thread = HandlerThread("shiina-main-watch").apply { start() }
     private val handler = Handler(thread.looper)
-    /** 盯到什么时候(uptimeMillis)。 */
+    /** Watch until when (uptimeMillis). */
     @Volatile private var until = 0L
-    /** 任务栈监听登记上了为 true,登记不上为 false,还没试过为 null。 */
+    /** True when the task-stack listener registered, false when it could not, null when not yet tried. */
     @Volatile private var listening: Boolean? = null
     private val queued = AtomicBoolean(false)
     private val polling = AtomicBoolean(false)
     private val signal = StackSignal()
 
-    /** 从现在起盯 [windowMs];返回此刻主屏最上面的任务(没有为 -1)。 */
+    /** Watch for [windowMs] from now; returns the main screen's current top task (-1 when none). */
     fun watch(windowMs: Int): Int {
         val now = SystemClock.uptimeMillis()
         val top = synchronized(log) {
@@ -51,8 +51,8 @@ internal class MainScreenWatch(
     }
 
     /**
-     * [since] 之后主屏冒到最上面的任务,先后排;每条另带此刻它在哪块屏(不在了为 -1),和这份记录是靠监听还是轮询得来的。
-     * 字段见 [toBundle]。
+     * Tasks that rose to the top of the main screen after [since], in order; each also carries which display it is on now (-1 when gone), and whether this record came from the listener or polling.
+     * Fields: see [toBundle].
      */
     fun arrivals(since: Long): Bundle = synchronized(log) {
         val now = SystemClock.uptimeMillis()
@@ -79,7 +79,7 @@ internal class MainScreenWatch(
         synchronized(log) { scanLocked(now, record = true) }
     }
 
-    /** 任务栈变了:合并一下再看,一连串变化只看一次。 */
+    /** The task stack changed: coalesce into one re-check, so a burst of changes is looked at once. */
     private fun onSignal() {
         if (SystemClock.uptimeMillis() >= until) return
         if (queued.compareAndSet(false, true)) handler.postDelayed({ queued.set(false); scan() }, COALESCE_MS)
@@ -106,8 +106,8 @@ internal class MainScreenWatch(
     }
 
     /**
-     * 系统按 ITaskStackListener 的接口回调过来的 Binder。只认「来了一次回调」,不读参数;
-     * 这些回调都是单向的,不用回话。描述符照接口的名字填,系统那边按它包装。
+     * A Binder the system calls back through the ITaskStackListener interface. Only 'a callback arrived' is recognized; arguments are never read;
+     * these callbacks are one-way and need no reply. The descriptor uses the interface's name, by which the system wraps it.
      */
     private inner class StackSignal : Binder() {
         init { attachInterface(null, DESCRIPTOR) }
@@ -122,11 +122,11 @@ internal class MainScreenWatch(
     }
 
     companion object {
-        private const val TAG = "MikaShell"
+        private const val TAG = "ShiinaShell"
         private const val DESCRIPTOR = "android.app.ITaskStackListener"
         const val POLL_MS = 100L
         private const val COALESCE_MS = 30L
-        /** 窗口过了之后再查,仍当场看一次:Mika 那边判完要一点时间。 */
+        /** Query again after the window passes, still looking on the spot: the Shiina side needs a little time to finish judging. */
         private const val GRACE_MS = 2_000L
         private const val MAX_WINDOW_MS = 30_000
 
@@ -141,7 +141,7 @@ internal class MainScreenWatch(
         const val KEY_NOW = "now"
         const val KEY_LISTENING = "listening"
 
-        /** 一组记录打成平行的数组(Bundle 里没有对象列表);[now] 是任务此刻在哪块屏。 */
+        /** Pack one record set into parallel arrays (Bundle has no object lists); [now] is which display each task is on now. */
         fun toBundle(list: List<MainScreenLog.Arrival>, now: (Int) -> Int, listening: Boolean): Bundle = Bundle().apply {
             putIntArray(KEY_TASK, list.map { it.taskId }.toIntArray())
             putStringArray(KEY_PACKAGE, list.map { it.packageName }.toTypedArray())

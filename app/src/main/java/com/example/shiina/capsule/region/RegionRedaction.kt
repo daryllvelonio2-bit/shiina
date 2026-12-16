@@ -9,7 +9,7 @@ import com.example.shiina.core.screen.user.UserScreenText
 import kotlin.math.max
 import kotlin.math.min
 
-/** 一行可读文字在截图像素里的范围。[secret] 的内容整行丢掉,不进模型。 */
+/** Range of one readable text line in screenshot pixels.[secret] whose content drops the whole line and never reaches the model. */
 internal data class RegionSpan(
     val text: String,
     val bounds: PxRect,
@@ -19,8 +19,8 @@ internal data class RegionSpan(
 )
 
 /**
- * 无障碍树的框是相对屏幕的 0–999,认出来的字是相对截图的 0–999。
- * 两边都换成截图像素,后面只按用户选区和马赛克决定留哪些。
+ * Accessibility tree boxes are screen-relative 0-999; recognized text is screenshot-relative 0-999.
+ * Convert both to screenshot pixels; afterwards keep only what the user's selection and mosaic decide.
  */
 internal fun spansOf(
     elements: List<UiElement>,
@@ -45,10 +45,10 @@ internal fun spansOf(
 }
 
 /**
- * 发给模型的字只留选区里的。跨出选区的整行丢掉(没有逐字边界,不能只切一半)。
- * 马赛克和涂抹按顺序盖住的行也丢掉;之后写在盖住区域上的字留下。
- * 框选只是矩形描边,不遮住里面的字。
- * 坐标换成选区自己的 0–999,不再用整屏的位置。
+ * Text sent to the model keeps only what is inside the selection. A line crossing the selection boundary is dropped whole (there are no per-character boundaries to cut at).
+ * Lines covered in order by mosaic and smear are also dropped; text written afterwards over a covered area is kept.
+ * A box selection is only a rectangular outline and does not hide text inside it.
+ * Coordinates are converted to the selection's own 0-999, no longer using full-screen positions.
  */
 internal object RegionText {
     const val TOLERANCE = 2
@@ -87,7 +87,7 @@ internal object RegionText {
         return lines.map { it.first } to lines.any { it.second }
     }
 
-    /** 名字只是把里面几段连起来时丢掉外框,避免同一句话留两份;马赛克打在内文上时外框也不会把原文带回去。 */
+    /** The name is used only to drop the outer frame when joining inner segments, avoiding keeping the same sentence twice; when mosaic covers the inner text, the outer frame does not bring the original text back. */
     private fun isContainer(span: RegionSpan, all: List<RegionSpan>): Boolean {
         if (span.authored) return false
         val inner = all.filter { other ->
@@ -108,7 +108,7 @@ internal object RegionText {
     private const val ROW = 12
 }
 
-/** 马赛克块有多大:小选区用小块,大选区用大块,块里的字不能再被认出来。 */
+/** Mosaic block size: small blocks for small selections, large blocks for large selections, so text inside a block can no longer be recognized. */
 internal fun mosaicBlock(width: Int, height: Int): Int {
     val side = min(width, height)
     if (side <= 2) return 1
@@ -116,8 +116,8 @@ internal fun mosaicBlock(width: Int, height: Int): Int {
 }
 
 /**
- * 把 [rect] 里的像素换成块平均色。块外一个像素不动。
- * 返回新数组,调用方用它覆盖画面,不另留原图。
+ * Replace the pixels in [rect] with block-average colors. Not a single pixel outside the block changes.
+ * Returns a new array; the caller uses it to cover the image and keeps no copy of the original.
  */
 internal fun mosaicPixels(pixels: IntArray, width: Int, height: Int, rect: PxRect, block: Int): IntArray {
     val out = pixels.copyOf()
@@ -157,12 +157,12 @@ internal fun mosaicPixels(pixels: IntArray, width: Int, height: Int, rect: PxRec
     return out
 }
 
-/** 涂抹盖住的颜色。不透明,盖住的原像素不再留在图里。 */
+/** The color smear paints over with. Opaque; covered original pixels no longer remain in the image. */
 internal const val SMEAR_INK = 0xFF1A1A1A.toInt()
 
 /**
- * 笔画是否擦过 [rect]：笔画上有一点离 [rect] 不超过笔半径。多出来的 [extra] 用来吸收坐标舍入。
- * 没擦到的字不会因为落在笔画外接矩形里就被丢掉。
+ * Whether a stroke brushes past [rect]: some point on the stroke is within [rect] of it, no more than the brush radius. The extra [extra] absorbs coordinate rounding.
+ * Text not brushed is not dropped merely for falling inside the stroke's bounding box.
  */
 internal fun strokeHits(rect: PxRect, points: List<Pair<Float, Float>>, radius: Float, extra: Float = 0f): Boolean {
     if (points.isEmpty() || rect.empty || radius < 0f) return false
@@ -182,9 +182,9 @@ internal fun strokeHits(rect: PxRect, points: List<Pair<Float, Float>>, radius: 
         return dx * dx + dy * dy <= reach2
     }
     if (points.size == 1) return near(points[0].first, points[0].second)
-    // 按线段到矩形的距离算，不按步长取样：一次移动事件划得很长时，取样点之间不会漏掉像素
+    // Use segment-to-rectangle distance, not step sampling: when one move event sweeps a long way, no pixels are missed between sample points
     fun nearSegment(ax: Float, ay: Float, bx: Float, by: Float): Boolean {
-        // 矩形在线段外接框加半径之外时不可能擦到，离笔画远的像素不用再算
+        // If the rectangle is outside the segment bounding box plus radius it cannot be brushed; pixels far from the stroke need no further computation
         if (rect.r < min(ax, bx) - reach || rect.l > max(ax, bx) + reach) return false
         if (rect.b < min(ay, by) - reach || rect.t > max(ay, by) + reach) return false
         if (near(ax, ay) || near(bx, by) || crosses(rect, ax, ay, bx, by)) return true
@@ -212,7 +212,7 @@ internal fun strokeHits(rect: PxRect, points: List<Pair<Float, Float>>, radius: 
     return false
 }
 
-/** 线段是否穿过 [rect]（Liang-Barsky 裁剪）。四条边展开写，热路径上不分配对象。 */
+/** Whether a segment crosses [rect](Liang-Barsky clipping). The four edges are written out unrolled; no objects are allocated on the hot path. */
 private fun crosses(rect: PxRect, ax: Float, ay: Float, bx: Float, by: Float): Boolean {
     val dx = bx - ax
     val dy = by - ay
@@ -233,7 +233,7 @@ private fun crosses(rect: PxRect, ax: Float, ay: Float, bx: Float, by: Float): B
     return true
 }
 
-/** 这一笔会碰到的像素范围。和 [mosaicStrokePixels] 用同一套边界，预览才能和导出对齐。 */
+/** Pixel range this stroke will touch. Uses the same bounds as [mosaicStrokePixels] so preview and export stay aligned. */
 internal fun mosaicStrokeBounds(
     width: Int,
     height: Int,
@@ -309,8 +309,8 @@ internal fun mosaicStrokePixels(
 }
 
 /**
- * 只算出这一笔改到的那一块，和在整张图上跑 [mosaicStrokePixels] 的结果一样。
- * 拖动时用它，避免每一帧都复制整张图。
+ * Compute only the region this stroke changes; the result matches running [mosaicStrokePixels] over the whole image.
+ * Used while dragging to avoid copying the whole image every frame.
  */
 internal fun mosaicPatch(
     source: IntArray,
@@ -331,7 +331,7 @@ internal fun mosaicPatch(
     return area to mosaicStrokePixels(patch, pw, ph, shifted, radius)
 }
 
-/** 沿笔画把像素涂成 [color]。笔迹外的像素原样留下。 */
+/** Paint pixels along the stroke with [color]. Pixels outside the stroke are left unchanged. */
 internal fun smearPixels(
     pixels: IntArray,
     width: Int,
@@ -366,7 +366,7 @@ internal fun smearPixels(
     return out
 }
 
-/** 只拷出选区里的像素。选区外的颜色不会出现在结果里。 */
+/** Copy only pixels inside the selection. Colors outside the selection never appear in the result. */
 internal fun cropPixels(pixels: IntArray, width: Int, height: Int, crop: PxRect): IntArray {
     val area = crop.intersect(PxRect(0, 0, width, height)) ?: return IntArray(0)
     val out = IntArray(area.width * area.height)

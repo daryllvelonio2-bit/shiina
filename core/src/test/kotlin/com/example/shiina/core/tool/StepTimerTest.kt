@@ -6,13 +6,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class StepTimerTest {
-    /** 手动推进的时钟:[pass] 走过多少毫秒。 */
+    /** A manually advanced clock: [pass] advances it by that many milliseconds. */
     private class Clock {
         var nanos = 0L
         fun pass(ms: Long) { nanos += ms * 1_000_000 }
     }
 
-    /** 等待套等待只量外层;没装计时器时照常执行、什么也不记;子步装自己的,不记进外层。 */
+    /** Nested waiting measures only the outer layer; with no timer installed it runs normally and records nothing; a substep installs its own and does not record into the outer one. */
     @Test fun nestedSettleCountedOnceAndInnerTimerShadowsOuter() = runBlocking {
         val clock = Clock()
         val outer = StepTimer { clock.nanos }
@@ -29,7 +29,7 @@ class StepTimerTest {
         assertEquals(0L, inner.typeMs)
     }
 
-    /** 各项互不重叠:等界面里的读屏只算等界面,单独的读屏、截图、认字、动作各记各的。 */
+    /** The parts do not overlap: a screen read inside a wait counts only as the wait, and a separate screen read, screenshot, OCR or gesture each counts on its own. */
     @Test fun partsDoNotOverlap() = runBlocking {
         val clock = Clock()
         val t = StepTimer { clock.nanos }

@@ -28,14 +28,14 @@ import kotlinx.coroutines.launch
 
 /**
  * What the triage runner needs from the app, supplied as lambdas so nothing
- * is touched while proactive reading is off (Mika `TriageHooks`): [target]
+ * is touched while proactive reading is off (Shiina `TriageHooks`): [target]
  * is the provider+model triage would use now (no model built);
  * [model] builds it together with its target from the same config read;
  * [busy] is "a task is running"; usage comes from the proactive ledger.
  *
  * Shiina note: there is no separate light-model role persisted yet
  * (SettingsPrefs has no light-model field — see AdvancedModelPage), so the
- * host build in [ProactiveRuntime] resolves the light model as Mika does
+ * host build in [ProactiveRuntime] resolves the light model as Shiina does
  * when no light role exists: the main-model pick if it is the configured
  * one, else null (gate NoModel). Wiring a real light-role store is host work.
  */
@@ -74,9 +74,9 @@ data class TriageState(
 )
 
 /**
- * P191 app-side triage scheduler (Mika `TriageRunner` without the LearnRunner
+ * P191 app-side triage scheduler (Shiina `TriageRunner` without the LearnRunner
  * request slot — Shiina has no learn runner yet; the one-batch-in-flight
- * rule and every failure/backoff rule are Mika's verbatim):
+ * rule and every failure/backoff rule are Shiina's verbatim):
  *
  * - Runs only while [ProactiveRuntime.watch] is active, on that serial
  *   coroutine. No polling: inbox/locked/busy changes and [poke] re-evaluate;

@@ -8,7 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * P199 app-side: the "thinking…" placeholder a channel posts when a task
  * registers (core [RunDeliveryIds.isAccepted]), deleted once the result or
- * an ask lands as its own message (Mika `ChannelPlaceholders`). Keyed by
+ * an ask lands as its own message (Shiina `ChannelPlaceholders`). Keyed by
  * run, so queued tasks in one thread each retire their own placeholder.
  * [T] is the channel's own message id type.
  */

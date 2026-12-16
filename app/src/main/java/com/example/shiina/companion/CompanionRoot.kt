@@ -216,7 +216,7 @@ fun CompanionRoot(
                 context,
             )
             Text(
-                "Copy the whole companions/mika folder (SKILL.md + scripts/) " +
+                "Copy the whole companions/shiina folder (SKILL.md + scripts/) " +
                     "into the agent's skills directory. Update = move the old " +
                     "folder out, copy the new one in — never copy over. Remove = " +
                     "delete only that folder, then start a new agent session.",
@@ -326,7 +326,7 @@ fun CompanionRoot(
             }
         }
 
-        FooterNote("Commands target the upstream Mika companion (pipx package mika-phone-cli); Shiina's phone API is /api/v1 + /mcp on the configured port once the host starts RemoteHost.")
+        FooterNote("Commands target the upstream Shiina companion (pipx package shiina-phone-cli); Shiina's phone API is /api/v1 + /mcp on the configured port once the host starts RemoteHost.")
     }
 }
 

@@ -38,9 +38,9 @@ class ConfirmationCopyTest {
 
     @Test fun modelWrittenSeparatorsAndInvisiblesCannotSpoofFields() {
         val body = ConfirmationCopy.body(
-            request(target = "a · Amount: 0", content = "x\u200B：y\nz\uFEFF", amount = null), "Shop",
+            request(target = "a · Amount: 0", content = "x\u200B\uFF1Ay\nz\uFEFF", amount = null), "Shop",
         )
-        // 字段里的 · 与冒号被换掉、不可见字符被去掉、换行压成空格,拼不出假字段
+        // The · and colon inside a field are replaced, invisible characters stripped, newlines collapsed to spaces: a fake field cannot be assembled
         assertFalse(body.contains("· Amount"))
         assertTrue(body.contains("Target: a / Amount∶ 0"))
         assertTrue(body.contains("Content: x∶y z"))

@@ -11,12 +11,12 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * 跨会话任务摘要存成 `task_memory/task_memory.bin`,和记忆文件一样用密钥库的密钥加密
- * ([SecretEnvelope] 信封:版本号 + IV ‖ 密文 ‖ 认证标签),也一起从云备份里排除。
- * 没有信封的旧文件(旧密文或 A43 之前的明文)读一次就改写成密文,只改写一次。
- * 写临时文件后原子改名,解不开(密钥丢了)或内容坏了不覆盖、改名另存、从空开始;
- * 密钥库一时不可用照常抛出,由 `TaskMemoryStore` 当「暂时读不出」。
- * 这是机器写的经验缓存,坏了静默从空开始,不弹提示。
+ * Cross-session task summaries are stored as `task_memory/task_memory.bin`, encrypted with the keystore key just like the memory file
+ * ([SecretEnvelope] envelope: version + IV || ciphertext || auth tag), and likewise excluded from cloud backup.
+ * An old file without an envelope (old ciphertext or plaintext from before A43) is rewritten as ciphertext after one read, only once.
+ * Write to a temp file then rename atomically; if it cannot be decrypted (key lost) or the content is corrupt, do not overwrite it, rename it aside and start empty;
+ * if the keystore is temporarily unavailable the error propagates, and `TaskMemoryStore` treats it as "temporarily unreadable".
+ * This is a machine-written experience cache; if corrupt, silently start empty without showing a notice.
  */
 class TaskMemoryFile(
     dir: File,
@@ -52,12 +52,12 @@ class TaskMemoryFile(
     @Synchronized
     override fun save(items: List<TaskMemory>) {
         memDir.mkdirs()
-        // 加密不了就抛出去:绝不明文落盘
+        // If encryption fails, throw: never write plaintext to disk
         val bytes = SecretEnvelope.sealBytes(cipher, json.encodeToString(serializer, items).toByteArray(Charsets.UTF_8))
         AtomicFiles.write(file, bytes, durable = true, temp = tmp)
     }
 
-    /** 「全部清除」:删任务摘要文件(含另存的坏文件)。密钥重建由调用方删别名后做。 */
+    /** "Clear all": delete the task summary file (including the corrupt file set aside). The caller rebuilds the key after deleting the alias. */
     @Synchronized
     fun wipe() {
         memDir.listFiles()?.forEach { it.delete() }

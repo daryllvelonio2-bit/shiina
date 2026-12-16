@@ -1,23 +1,23 @@
 ---
 name: baidu
-display: 百度
+display: Baidu
 packages: ["com.baidu.searchbox"]
-aliases: ["百度App", "百度搜索", "Baidu"]
+aliases: ["Baidu App", "Baidu Search", "Baidu"]
 sites: ["baidu.com", "top.baidu.com"]
-open: 百度
-description: 搜索、资讯、热搜、视频与小说等内容服务
+open: Baidu
+description: Search, news, trending searches, video, novels and other content services
 ---
-## 是什么
-百度 App 提供网页搜索、资讯与视频信息流、热搜榜单、小说和短剧等内容,安卓包名 `com.baidu.searchbox`。
+## What it is
+The Baidu App provides web search, a news and video feed, trending-search charts, novels and short dramas, Android package `com.baidu.searchbox`.
 
-## 界面
-首页顶部是搜索框,带语音、拍照搜索和搜索按钮。搜索框下方是横向频道栏,可见关注、热搜、发现、推荐、小说、短剧等频道,频道可以管理和调整。底部通常有百度、视频、消息、我的,中间还有语音入口。
+## Interface
+The search box sits at the top of Home, with voice, photo search and a search button. Below it is a horizontal channel bar showing Follow, Trending, Discover, Recommend, Novels, Short dramas and more; channels can be managed and rearranged. The bottom usually has Baidu, Video, Messages and Me, with a voice entry in the middle.
 
-## 功能
-- **搜索**:首页顶部输入关键词;也可使用语音或拍照搜索。
-- **热搜**:频道栏的「热搜」内有我的热搜、百度热搜及其他分类榜单入口。百度热搜条目显示排名和标题,部分条目标有新、热或直播中状态。
-- **发现与推荐**:以双列卡片展示图文和视频内容,卡片可见标题、来源和阅读量等信息。
-- **视频、消息与个人页**:底部标签分别进入视频内容、消息和个人功能。
+## Features
+- **Search**: enter a keyword at the top of Home; voice and photo search are also available.
+- **Trending searches**: the "Trending" channel holds My trending searches, Baidu trending searches and other chart entries. Baidu trending entries show rank and title, with some marked new, hot or live.
+- **Discover and Recommend**: image-and-text and video content in a two-column card layout; cards show title, source, read count and similar information.
+- **Video, Messages and Me**: the bottom tabs enter video content, messages and personal features respectively.
 
-## 已知现象
-百度热搜页可能先显示部分排名,列表下方有「展开更多」。频道名称、顺序和首页推荐内容会随频道设置、版本与账号状态变化。
+## Known quirks
+The Baidu trending page may show only some ranks first, with "Show more" below the list. Channel names, order and Home recommendations vary with channel settings, version and account state.

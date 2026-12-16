@@ -7,19 +7,19 @@ import java.io.File
 import java.time.ZoneId
 
 /**
- * 离线重算:用现在的 [Grounding] 重新核对录下来的运行(不调模型)。没设目录时跳过。
+ * Offline rescore: re-check recorded runs with the current [Grounding] (no model call). Skipped when no directory is set.
  *
- *   MIKA_RESCORE_DIR=/path/to/runs ./gradlew :core:test --tests '*RescoreRecordedRuns*' --rerun
+ *   SHIINA_RESCORE_DIR=/path/to/runs ./gradlew :core:test --tests '*RescoreRecordedRuns*' --rerun
  *
- * 递归找目录下所有 events.jsonl;每次核查(verifier 事件)按 [RecordedVerifications] 配上它核的那次 finish(不论先后)取回答,
- * 证据用核查之前的全部读屏文字和工具结果里的全部字符串(不含那次 finish 自己的),相对日期按那次核查的时刻换算(时区取
- * MIKA_RESCORE_ZONE,没设用本机的)。结果写到 <目录>/rescore.tsv:运行、当时的结论与理由、现在的兜底结论、找不到的事实。
+ * Walks the directory recursively for every events.jsonl; for each check (a verifier event) the answer is taken via [RecordedVerifications] from the finish it checked (either order),
+ * the evidence is every screen text read before the check plus every string in the tool results (excluding that finish's own), and relative dates are converted at the moment of that check
+ * (time zone from SHIINA_RESCORE_ZONE, the machine's own when unset). Results go to <dir>/rescore.tsv: the run, the verdict and reason then, the fallback verdict now, the facts not found.
  */
 class RescoreRecordedRuns {
     @Test fun rescore() {
-        val dir = (System.getenv("MIKA_RESCORE_DIR") ?: System.getProperty("mika.rescore.dir"))?.let(::File)
-        assumeTrue("MIKA_RESCORE_DIR not set", dir != null && dir.isDirectory)
-        val zone = System.getenv("MIKA_RESCORE_ZONE")?.let(ZoneId::of) ?: ZoneId.systemDefault()
+        val dir = (System.getenv("SHIINA_RESCORE_DIR") ?: System.getProperty("shiina.rescore.dir"))?.let(::File)
+        assumeTrue("SHIINA_RESCORE_DIR not set", dir != null && dir.isDirectory)
+        val zone = System.getenv("SHIINA_RESCORE_ZONE")?.let(ZoneId::of) ?: ZoneId.systemDefault()
         val rows = mutableListOf("run\tthen\tthen_reason\tnow\tnot_found")
         dir!!.walk().filter { it.name == "events.jsonl" }.sorted().forEach { f ->
             val events = f.readLines().mapNotNull { runCatching { RunEvent.decode(it) }.getOrNull() }

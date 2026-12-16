@@ -244,7 +244,7 @@
             android:name=".setup.PairingCodeReceiver"
             android:exported="false" />
 
-        <!-- Assistant activity entry (P235, verbatim Mika shape): systems that
+        <!-- Assistant activity entry (P235, verbatim Shiina shape): systems that
              launch the assistant by ACTION_ASSIST / VOICE_COMMAND instead of
              binding the voice-interaction service land here. -->
         <activity

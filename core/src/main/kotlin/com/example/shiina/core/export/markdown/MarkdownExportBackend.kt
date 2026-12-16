@@ -16,9 +16,6 @@ import com.example.shiina.core.export.ExportPresentation
 import com.example.shiina.core.export.ExportProgress
 import com.example.shiina.core.export.ExportSink
 import com.example.shiina.core.export.ToolStep
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 class MarkdownExportBackend(private val labels: ExportLabels = ExportLabels.English) : ExportBackend {
@@ -61,14 +58,7 @@ class MarkdownExportBackend(private val labels: ExportLabels = ExportLabels.Engl
             if (document.warnings.isNotEmpty()) {
                 out.appendLine("> ${labels.warnings}:")
                 document.warnings.forEach {
-                    val line = when (it.code) {
-                        "run_record_missing" -> labels.runRecordMissing
-                        "asset_missing", "asset_unreadable" -> labels.missingAsset.format(it.detail)
-                        "asset_too_large", "asset_total_too_large" -> labels.tooLarge.format(it.detail)
-                        "timestamp_unknown" -> "${labels.unknown}: ${it.detail}"
-                        else -> it.detail
-                    }
-                    out.appendLine("> - ${MarkdownText.plain(line)}")
+                    out.appendLine("> - ${MarkdownText.plain(labels.line(it))}")
                 }
             }
         }
@@ -108,7 +98,7 @@ class MarkdownExportBackend(private val labels: ExportLabels = ExportLabels.Engl
     }
 
     private fun answer(out: Appendable, block: ExportBlock.Answer) {
-        out.appendLine("## ${labels.mika}${block.atMs?.let { " · ${time(it)}" }.orEmpty()}")
+        out.appendLine("## ${labels.shiina}${block.atMs?.let { " · ${time(it)}" }.orEmpty()}")
         block.model?.takeIf { it.isNotBlank() }?.let { out.appendLine("*${labels.model}: ${MarkdownText.plain(oneLine(it))}*"); out.appendLine() }
         when (val o = block.outcome) {
             AnswerOutcome.Succeeded -> Unit
@@ -167,11 +157,7 @@ class MarkdownExportBackend(private val labels: ExportLabels = ExportLabels.Engl
         out.appendLine("- [${MarkdownText.plain(oneLine(asset.fileName))}](${MarkdownText.assetPath(asset.fileName)})")
     }
 
-    private fun time(ms: Long) = FORMAT.format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
+    private fun time(ms: Long) = labels.time(ms)
 
     private fun oneLine(text: String) = text.replace('\n', ' ').replace('\r', ' ').trim()
-
-    private companion object {
-        val FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
-    }
 }

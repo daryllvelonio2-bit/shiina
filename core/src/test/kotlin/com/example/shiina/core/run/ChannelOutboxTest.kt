@@ -69,7 +69,7 @@ class ChannelOutboxTest {
         assertEquals(emptyList<String>(), events)
     }
 
-    // 等机主同意(拨号、重置清空)时:回「1」同意,别的回复不同意,都不另开任务;陌生人的回复不算
+    // While waiting for the owner's approval (dialing, reset-and-clear): reply "1" approves, any other reply disapproves, neither opens a new task; a stranger's reply does not count
     @Test fun replyOneApprovesAnyOtherReplyDeclines() = runBlocking {
         val channel = FakeChannel(confirms = false)
         var active: Delivery.Ask? = null
@@ -82,11 +82,11 @@ class ChannelOutboxTest {
             override suspend fun cancelAsk(threadId: String) = Unit
         })
         gateway.start(channel)
-        active = Delivery.Ask("d", "thread", "a1", Delivery.Ask.Kind.Confirm, "拨打电话 10086")
+        active = Delivery.Ask("d", "thread", "a1", Delivery.Ask.Kind.Confirm, "Call 10086")
         channel.receive(ChannelInput.Text(peer, "m1", " 1 "))
         channel.receive(ChannelInput.Text(peer.copy(peerId = "stranger"), "m2", "1"))
-        active = Delivery.Ask("d", "thread", "a2", Delivery.Ask.Kind.Confirm, "拨打电话 10086")
-        channel.receive(ChannelInput.Text(peer, "m3", "算了"))
+        active = Delivery.Ask("d", "thread", "a2", Delivery.Ask.Kind.Confirm, "Call 10086")
+        channel.receive(ChannelInput.Text(peer, "m3", "no"))
         assertEquals(listOf("a1:Once", "a2:Deny"), events)
         assertEquals(listOf("m1", "m3"), channel.acknowledged)
     }
@@ -130,7 +130,7 @@ class ChannelOutboxTest {
         assertEquals(emptyList<String>(), channel.acknowledged)
     }
 
-    /** #861:前面的任务卡在等人到手机上处理时,主人发「停止」要能停掉这个对话的任务,而不是又排一个新任务。 */
+    /** #861: when the earlier task is stuck waiting for the owner to handle something on the phone, the owner sending "stop" must stop this conversation's task instead of queueing a new one. */
     @Test fun stopCommandStopsThreadInsteadOfQueueingANewTask() = runBlocking {
         val channel = FakeChannel()
         val events = mutableListOf<String>()
@@ -145,17 +145,17 @@ class ChannelOutboxTest {
         })
         gateway.start(channel)
 
-        channel.receive(ChannelInput.Text(peer, "m1", " 停止 "))
+        channel.receive(ChannelInput.Text(peer, "m1", " stop "))
         channel.receive(ChannelInput.Text(peer, "m2", "/STOP"))
         assertEquals(listOf("stop:thread", "stop:thread"), events)
         assertEquals(listOf("m1", "m2"), channel.acknowledged)
 
-        // 明确回复 Mika 的提问时仍是回答;句子里带「停止」的普通消息照常开任务
+        // Replying explicitly to Shiina's question still counts as an answer; an ordinary message containing "stop" still opens a task
         events.clear()
-        channel.receive(ChannelInput.Text(peer, "m3", "停止", replyToAskId = "a1"))
+        channel.receive(ChannelInput.Text(peer, "m3", "stop", replyToAskId = "a1"))
         ask = null
-        channel.receive(ChannelInput.Text(peer, "m4", "停止播放音乐"))
-        assertEquals(listOf("answer:停止", "new:停止播放音乐"), events)
+        channel.receive(ChannelInput.Text(peer, "m4", "stop the music"))
+        assertEquals(listOf("answer:stop", "new:stop the music"), events)
     }
 
     @Test fun stopCommandFromSomeoneElseIsIgnored() = runBlocking {
@@ -170,15 +170,15 @@ class ChannelOutboxTest {
             override suspend fun stopThread(peer: ChannelPeer, messageId: String, text: String) { events += "stop" }
         })
         gateway.start(channel)
-        channel.receive(ChannelInput.Text(ChannelPeer("fake", "stranger", "thread"), "m1", "停止"))
+        channel.receive(ChannelInput.Text(ChannelPeer("fake", "stranger", "thread"), "m1", "stop"))
         assertEquals(emptyList<String>(), events)
     }
 
     @Test fun stopWordsAreExactCommandsOnly() {
-        listOf("停止", "停止任务", "取消任务", "全部停止", "stop", "/stop", "/停止", "Stop ").forEach {
+        listOf("stop", "stop task", "cancel task", "stop all", "stop", "/stop", "/cancel", "Stop ").forEach {
             assertEquals(it, true, ChannelCommands.isStop(it))
         }
-        listOf("取消", "停", "停止播放", "please stop the music", "").forEach {
+        listOf("cancel", "sto", "stop playing music", "please stop the music", "").forEach {
             assertEquals(it, false, ChannelCommands.isStop(it))
         }
     }

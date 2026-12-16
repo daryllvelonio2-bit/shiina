@@ -20,6 +20,8 @@ import com.example.shiina.core.device.DeviceCredential
 import com.example.shiina.core.device.DeviceState
 import com.example.shiina.core.device.shell.KeyInjection
 import com.example.shiina.device.MainScreen
+import com.example.shiina.device.SystemPackages
+import com.example.shiina.device.UnlockSwitch
 import com.example.shiina.keepalive.RemoteUnlockStore
 import com.example.shiina.settings.PhoneOpsPrefs
 import com.example.shiina.shell.IShiinaShell
@@ -30,21 +32,21 @@ import java.security.MessageDigest
 
 /**
  * P203 — app-side core [DeviceAccess] for the computer-facing device tools
- * (`mika_device_state` / `mika_wake_device` / `mika_unlock_device` in core
- * McpDeviceTools): one process-wide instance shape mirroring Mika's
- * AndroidDeviceAccess, adapted to Shiina's pieces:
+ * (`shiina_device_state` / `shiina_wake_device` / `shiina_unlock_device` in core
+ * [com.example.shiina.core.remote.DeviceTools]): one process-wide instance shape mirroring Shiina's
+ * AndroidDeviceAccess, adapted for Shiina's pieces:
  * - main-screen on/off: [MainScreen] (`device/MainScreen.kt`).
  * - wake/dismiss/credential typing: the phone helper Binder
  *   ([IShiinaShell] via [PhoneServices] hub), live per call.
  * - credential-page scan: Shiina's [ScreenAccessibility] main-display
- *   windows, SystemUI only, simplified from Mika's scan (no
+ *   windows, SystemUI only, simplified from Shiina's scan (no
  *   KeyguardFields/KeyguardPinPad core helpers exist in Shiina): password
  *   nodes classify by input type, a full digit pad classifies as PIN.
  *
  * Honest bounds: credential typing needs Android 13+ targeted injection
  * ([CredentialUnlock.supported]); below that, secure-lock unlock reports
  * unsupported instead of typing blind. The fallback reveal tap
- * (Mika's largest-target click) is not ported — [revealCredentialFallback]
+ * (Shiina's largest-target click) is not ported — [revealCredentialFallback]
  * always returns false and the core flow simply proceeds without it.
  * Credentials themselves never leave the phone: the port hands the bytes
  * to the helper's Binder call and wipes its copy in a finally block;
@@ -62,7 +64,7 @@ object RemoteDeviceAccessFactory {
     }
 }
 
-/** Credential-page work needs Android 13 targeted injection (Mika CredentialUnlock parity). */
+/** Credential-page work needs Android 13 targeted injection (Shiina CredentialUnlock parity). */
 object CredentialUnlock {
     fun supported(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= Build.VERSION_CODES.TIRAMISU
 }
@@ -100,7 +102,7 @@ internal class AndroidDeviceAccessPort(
     /**
      * AOSP lockscreen panel scroll = showPrimaryBouncer, no touch injection
      * (wallpaper-synced touch would be refused for targeted injection).
-     * Simplified from Mika: single pass over SystemUI main-display windows,
+     * Simplified from Shiina: single pass over SystemUI main-display windows,
      * with a short poll right after a wake while the panel settles.
      */
     override suspend fun revealCredentialFromLockscreen(
@@ -134,7 +136,7 @@ internal class AndroidDeviceAccessPort(
         val panels = mutableListOf<AccessibilityNodeInfo>()
         for (window in service.windowsOn(Display.DEFAULT_DISPLAY)) {
             val root = runCatching { window.root }.getOrNull() ?: continue
-            if (root.packageName?.toString() != SYSTEM_UI) continue
+            if (root.packageName?.toString() != SystemPackages.SYSTEM_UI) continue
             val found = runCatching { root.findAccessibilityNodeInfosByViewId(NOTIFICATION_PANEL) }
                 .getOrNull().orEmpty()
             panels += found.filter { node ->
@@ -202,7 +204,7 @@ internal class AndroidDeviceAccessPort(
         val pinPads = mutableListOf<CredentialTarget>()
         for (window in windows) {
             val root = runCatching { window.root }.getOrNull() ?: continue
-            if (root.packageName?.toString() != SYSTEM_UI) continue
+            if (root.packageName?.toString() != SystemPackages.SYSTEM_UI) continue
             val focused = runCatching { window.isFocused }.getOrDefault(false)
             val passwords = mutableListOf<AccessibilityNodeInfo>()
             val digits = mutableSetOf<Char>()
@@ -279,8 +281,7 @@ internal class AndroidDeviceAccessPort(
 
     private companion object {
         const val TAG = "ShiinaDeviceAccess"
-        const val SYSTEM_UI = "com.android.systemui"
-        const val NOTIFICATION_PANEL = "$SYSTEM_UI:id/notification_panel"
+        const val NOTIFICATION_PANEL = "${SystemPackages.SYSTEM_UI}:id/notification_panel"
         /** Scroll-up first: on AOSP the panel's up/forward scroll shows the primary bouncer. */
         val PANEL_ACTIONS = listOf(
             AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id,
@@ -295,23 +296,25 @@ internal class AndroidDeviceAccessPort(
 
 /**
  * P32/P203 — [DeviceAccessStore] over Shiina's existing persisted pieces:
- * - remote lever: [RemoteUnlockStore.remoteEnabled] (default off);
- * - local lever: `PhoneOpsPrefs.wakeForTask` (the P103 screen-off switch);
+ * - the one M29 switch: [UnlockSwitch.enabled] ("Screen wake and unlock",
+ *   default on) governs the remote lever and the local lever alike;
  * - credential: the sealed PIN/password in `PhoneOpsPrefs`
  *   (`unlockCredentialKind`/`unlockCredentialSealed`, opened per read,
  *   never cached here beyond one call);
- * - attempt placeholders: [RemoteUnlockStore] booleans.
+ * - attempt placeholders: [RemoteUnlockStore] booleans (one failed guess
+ *   from the computer must not block the phone's own tasks, and the
+ *   reverse).
  *
  * Revision: the sealed blob's digest — re-saving the credential (even the
  * same PIN) reseals with a fresh IV, so the revision changes and stale
- * placeholders stop matching, like Mika's per-save UUID revision.
+ * placeholders stop matching, like Shiina's per-save UUID revision.
  */
 internal class RemoteDeviceAccessStore(private val context: Context) : DeviceAccessStore {
 
     private val app = context.applicationContext
 
-    override val enabled: Boolean get() = RemoteUnlockStore.remoteEnabled(app)
-    override val localEnabled: Boolean get() = PhoneOpsPrefs.getWakeForTask(app)
+    override val enabled: Boolean get() = UnlockSwitch.enabled(app)
+    override val localEnabled: Boolean get() = UnlockSwitch.enabled(app)
     override val credentialConfigured: Boolean get() = PhoneOpsPrefs.hasUnlockCredential(app)
     override val attemptBlocked: Boolean get() = RemoteUnlockStore.remoteAttemptBlocked(app)
 

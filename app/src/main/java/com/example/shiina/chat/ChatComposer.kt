@@ -572,7 +572,7 @@ private fun ThinkingChip(state: ChatState, onShowThinking: () -> Unit) {
 }
 
 /**
- * The ＋ sheet. Every entry does something real:
+ * The  +  sheet. Every entry does something real:
  *
  * - Camera / Photos / Files hand a real URI back into the chat
  *   (the launchers themselves live in [ChatScreen], which stays composed while
@@ -786,7 +786,7 @@ object ThinkingChoice {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
 
-/** Human label for a thinking effort id (Mika `reasoningLabel` English values). */
+/** Human label for a thinking effort id (Shiina `reasoningLabel` English values). */
 fun thinkingEffortLabel(effort: String?): String = when (effort) {
     null -> "Default"
     "none" -> "Off"
@@ -802,7 +802,7 @@ fun thinkingEffortLabel(effort: String?): String = when (effort) {
 /**
  * P58 ThinkingLevelDialog: this chat's effort. "Default" follows the global
  * ([ThinkingChoice]); the other rows are the current model's declared
- * levels, or — when the provider declared none — the manual levels Mika
+ * levels, or — when the provider declared none — the manual levels Shiina
  * offers for the manual protocols, labelled as not-from-provider.
  * Applies to the next task only ([ChatState.consumeNextTaskEffort]).
  */

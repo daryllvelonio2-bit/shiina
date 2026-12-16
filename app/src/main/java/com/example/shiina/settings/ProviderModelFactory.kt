@@ -7,6 +7,7 @@ import com.example.shiina.core.agent.ModelHealthRegistry
 import com.example.shiina.core.agent.PoolMember
 import com.example.shiina.core.agent.StickyTable
 import com.example.shiina.core.model.AnthropicModel
+import com.example.shiina.core.model.Author
 import com.example.shiina.core.model.BearerToken
 import com.example.shiina.core.model.Capabilities
 import com.example.shiina.core.model.ChatModel
@@ -21,18 +22,21 @@ import com.example.shiina.core.model.ModelGroup
 import com.example.shiina.core.model.ModelListResult
 import com.example.shiina.core.model.ModelSession
 import com.example.shiina.core.model.OpenAiCompatModel
+import com.example.shiina.core.model.Part
 import com.example.shiina.core.model.ResponsesModel
+import com.example.shiina.core.model.Role
+import com.example.shiina.core.model.Message
 import com.example.shiina.core.net.NetProxy
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 /**
- * Shiina's Phase-1 equivalent of Mika's ProviderModelFactory: builds a real
- * core [ChatModel] from a persisted [StoredProvider]. Mika's factory resolves
+ * Shiina's Phase-1 equivalent of Shiina's ProviderModelFactory: builds a real
+ * core [ChatModel] from a persisted [StoredProvider]. Shiina's factory resolves
  * roles, fallbacks, metering and key pools on top of the same adapters; here
  * there is one provider + one model, picked by [resolve] (or a saved model
  * group as a core pool via [buildGroupPool], P4/P39), and the adapter
- * mapping is copied straight from Mika's `adapter()`:
+ * mapping is copied straight from Shiina's `adapter()`:
  *
  * - Anthropic vendor  -> [AnthropicModel]        (Messages API)
  * - Google/Gemini     -> [GeminiModel]           (generateContent)
@@ -56,9 +60,9 @@ import java.util.concurrent.TimeUnit
  * (429/401/403) is cooled down or exhausted in the pool and the request
  * retries with the next key. One key keeps the old fixed-key behaviour.
  *
- * Capabilities come from Mika's ProviderPresets defaults per kind, with the
+ * Capabilities come from Shiina's ProviderPresets defaults per kind, with the
  * output-token limit filled from [ModelFacts] by base URL + model, exactly as
- * Mika's adapter() does when the config has none.
+ * Shiina's adapter() does when the config has none.
  */
 object ProviderModelFactory {
 
@@ -79,11 +83,11 @@ object ProviderModelFactory {
         "meta/llama-3.1-8b-instruct",
     )
 
-    /** Mika's global default read timeout (DEFAULT_MODEL_READ_TIMEOUT_SECONDS). */
+    /** Shiina's global default read timeout (DEFAULT_MODEL_READ_TIMEOUT_SECONDS). */
     private const val READ_TIMEOUT_SECONDS = 120L
 
     /**
-     * The one app HTTP client: the shared proxy-aware client (P48) with Mika's
+     * The one app HTTP client: the shared proxy-aware client (P48) with Shiina's
      * model timeouts. Built off [NetProxy.shared] so the persisted proxy
      * setting actually routes model/catalogue traffic; an unset proxy is a
      * plain direct connection.
@@ -413,6 +417,56 @@ object ProviderModelFactory {
     /** Default-effort build; delegates to the pooled effort-aware [build]. */
     fun build(provider: StoredProvider, model: String): ChatModel = build(provider, model, null)
 
+    /**
+     * D3/M15: the outcome of one trial call with a model the user typed in. A
+     * provider that cannot list its models (a relay, or an endpoint that
+     * answers 404/501 to GET /models) can still be saved after this succeeds.
+     */
+    sealed interface ProbeResult {
+        data object Ok : ProbeResult
+        data class Failed(val reason: String) : ProbeResult
+    }
+
+    /**
+     * Sends one real, minimal request to [baseUrl] with [model] and the [kind]'s
+     * adapter — the same adapter [build] hands to chat. Nothing else is sent:
+     * no conversation, no screen, no saved memory, and the reply is discarded
+     * (only "did the provider answer" is reported). A failed call reports the
+     * provider's own reason, never a guess.
+     */
+    suspend fun probeChat(baseUrl: String, apiKey: String, kind: String, model: String): ProbeResult {
+        val m = model.trim()
+        if (m.isEmpty()) return ProbeResult.Failed("Enter the model name to try.")
+        val provider = StoredProvider(
+            name = "probe", baseUrl = baseUrl, apiKey = apiKey, models = listOf(m), kind = kind,
+        )
+        return try {
+            val built = build(provider, m, null)
+            built.complete(
+                "Reply with the single word ok.",
+                listOf(Message(Role.User, listOf(Part.Text("ping")), Author.User)),
+                emptyList(),
+            )
+            ProbeResult.Ok
+        } catch (e: Throwable) {
+            ProbeResult.Failed(probeReason(e))
+        }
+    }
+
+    /** The provider's own wording for a failed trial call, mapped to one plain sentence. */
+    fun probeReason(e: Throwable): String = when (e) {
+        is com.example.shiina.core.model.ModelError.Auth -> "This key was rejected by the provider."
+        is com.example.shiina.core.model.ModelError.IllegalHeader -> "This key contains characters that cannot be sent. Paste only the key itself."
+        is com.example.shiina.core.model.ModelError.QuotaExceeded -> "This account is out of quota."
+        is com.example.shiina.core.model.ModelError.ModelNotFound -> "The provider does not know this model name."
+        is com.example.shiina.core.model.ModelError.ModelNotAvailable -> "This model is not available on this account."
+        is com.example.shiina.core.model.ModelError.RateLimited -> "Too many requests — try again in a moment."
+        is com.example.shiina.core.model.ModelError.Server -> "The provider had a server error — try again in a moment."
+        is com.example.shiina.core.model.ModelError.Proxy -> "Could not reach the provider through the network proxy."
+        is com.example.shiina.core.model.ModelError.Network -> "Could not reach this address. Check your network and the base URL."
+        else -> e.message?.take(200) ?: (e::class.simpleName ?: "error")
+    }
+
     // ------------------------------------------------------------------
     // P37 account sessions -> chat models (ChatGPT / xAI / OpenRouter)
     // ------------------------------------------------------------------
@@ -596,7 +650,7 @@ object ProviderModelFactory {
         }
     }
 
-    /** Mika ProviderPresets.caps() defaults per kind (vision/context), plus ModelFacts output limit. */
+    /** Shiina ProviderPresets.caps() defaults per kind (vision/context), plus ModelFacts output limit. */
     private fun capabilitiesFor(kind: String, baseUrl: String, model: String): Capabilities {
         val context = when (kind) {
             KIND_ANTHROPIC -> 200_000

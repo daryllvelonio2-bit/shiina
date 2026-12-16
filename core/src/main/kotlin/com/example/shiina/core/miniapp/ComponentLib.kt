@@ -1,22 +1,22 @@
 package com.example.shiina.core.miniapp
 
 /**
- * 随 APK 带的小应用组件库（设计稿 §8.2）的契约：版本号对应 `https://lib.mika.local/<版本>/` 下的 mika-ui.js、mika-ui.css，
- * [TAGS] 是这一版定义的全部自定义元素。小应用界面只该用这些标签；内置技能 miniapp-authoring 的例子按它检查。
+ * Contract for the mini app component library shipped with the APK (design draft §8.2): the version number corresponds to shiina-ui.js and shiina-ui.css under `https://lib.shiina.local/<version>/`,
+ * [TAGS] is every custom element defined in this version. Mini app interfaces should only use these tags; the built-in skill miniapp-authoring's examples are checked against it.
  */
 object ComponentLib {
     const val VERSION = 1
 
     val TAGS: Set<String> = setOf(
-        "mika-list",
-        "mika-form",
-        "mika-stat",
-        "mika-chart",
-        "mika-checklist",
-        "mika-calendar",
-        "mika-empty",
-        "mika-ask",
-        "mika-run",
-        "mika-source-badge",
+        "shiina-list",
+        "shiina-form",
+        "shiina-stat",
+        "shiina-chart",
+        "shiina-checklist",
+        "shiina-calendar",
+        "shiina-empty",
+        "shiina-ask",
+        "shiina-run",
+        "shiina-source-badge",
     )
 }

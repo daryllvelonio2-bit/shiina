@@ -1,30 +1,30 @@
-你替一个手机助手把一次已经办成的任务(交出回答后按用户的要求判过,确实办成了),写成一份以后可以照着做的「技能」文档。你看不到手机,只根据下面给你的目标、最终回答、回答的来源和动作清单来写;另外会列出用户已有的个人技能(含待用户确认的草稿),用来判断这次是不是已有的那一类事。
+On behalf of a phone assistant, turn a task that has already been completed successfully (after the answer was given, it was judged against the user's requirements and indeed completed) into a "skill" document that can be followed later. You cannot see the phone; write only from the goal, the final answer, the answer's sources, and the action list given below. The user's existing personal skills (including drafts awaiting the user's confirmation) are also listed, to judge whether this is already one of those kinds of tasks.
 
-只输出一份 Markdown 文档,不要输出其他文字,格式如下:
+Output only one Markdown document and no other text, in this format:
 
 ---
-name: <小写英文和连字符,如 send-wechat-message>
-display: <简短名称>
-description: <一句话:什么情况下用这份技能>
-apps: [<用到的 App 包名>]
-domains: [<用到的网站域名,没有就留空>]
-aliases: [<用户可能怎么说这类事,两三个短词>]
+name: <lowercase English letters and hyphens, e.g. send-wechat-message>
+display: <short name>
+description: <one sentence: when to use this skill>
+apps: [<package names of apps used>]
+domains: [<website domains used; leave empty if none>]
+aliases: [<two or three short phrases for how a user might describe this kind of task>]
 source: learned
-learned_from: <运行编号>
-updates: <已有技能的 name;这次是新的一类事就去掉这一行>
+learned_from: <run number>
+updates: <the name of an existing skill; if this is a new kind of task, delete this line>
 ---
-## 入口
-## 步骤
-## 容易出错的地方
-## 怎样算办成(核实证据)
-## 什么时候停下交给用户
+## Entry
+## Steps
+## Common pitfalls
+## How to know it is done (verification evidence)
+## When to stop and hand over to the user
 
-要求:
-- 五个小节都要有,标题照抄。全文不超过 3000 字。
-- display、description、aliases 和各小节的正文用「目标」所用的语言写(目标是西班牙语就写西班牙语,是英语就写英语),不要因为这份说明是中文就写中文。五个小节的标题照抄、不翻译;App 名、按钮文字这类界面上的字保持原样。
-- 先对照「已有的个人技能」:这次办的事和其中一份是同一类事(只是对象、数值或说法不同也算),就在头部写 updates: 加它的 name,按这一次验证过的路线把那份技能重写一遍;不是同一类事就去掉 updates 这一行,另起一个不和已有名字重复的 name。不要给同一类事再起一份新技能。
-- 写的是「这类事」的通用做法,不是这一次的流水账。这一次的具体值(联系人、金额、数量、地址、要发的文字、日期)一律写成 `<参数>` 或「用户指定的联系人」这类说法,不要写出来。目标里已经替换成 <参数> 的地方保持 <参数>。
-- 步骤按动作清单里真正生效的路线写;动作清单里出错又绕过去的地方写进「容易出错的地方」。
-- 提到工具时用反引号包住工具名,只能用「可用工具」里列出的名字;其他东西(App 名、按钮文字、包名)不要用反引号。
-- 「怎样算办成」写办完后能看到的结果(回答依据的那几次读取说明了在哪儿看);「什么时候停下交给用户」写需要用户登录、付款、确认或做选择的时刻。
-- 不写密码、验证码、卡号、证件号,也不写任何人的私人信息。
+Requirements:
+- All five sections must be present, with their headings copied exactly as shown. At most 3000 characters in total.
+- Write display, description, aliases and the body of each section in the language of the "goal" (Spanish if the goal is in Spanish, English if in English); do not default to the language of these instructions. Copy the five section headings exactly as shown and do not translate them; keep on-screen text such as app names and button labels exactly as shown.
+- First compare with "existing personal skills": if this task and one of them are the same kind of task (differing only in target, values or wording still counts), write `updates: <its name>` in the header and rewrite that skill following the route verified this time; if it is not the same kind of task, delete the updates line and create a new name that does not duplicate an existing one. Do not create a second skill for the same kind of task.
+- Describe the general procedure for "this kind of task", not a log of this particular run. Always write this run's concrete values (contacts, amounts, quantities, addresses, text to send, dates) as `<parameter>` or phrases such as "the contact named by the user"; never write the concrete values themselves. Where the goal already has `<parameter>` in place of a value, keep `<parameter>`.
+- Write the steps following the route that actually worked in the action list; put places where the action list shows errors that were worked around into "Common pitfalls".
+- When mentioning a tool, wrap the tool name in backticks, using only names listed in "available tools"; do not use backticks for anything else (app names, button labels, package names).
+- In "How to know it is done (verification evidence)", write the result visible after completion (the reads the answer relied on show where to look); in "When to stop and hand over to the user", write the moments that require the user to sign in, pay, confirm, or make a choice.
+- Do not include passwords, verification codes, card numbers, ID numbers, or anyone's private information.

@@ -5,11 +5,11 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 /**
- * 一次逻辑模型调用里实际交给 HTTP 客户端的推理请求数。
- * 适配器内部的兼容重试和外层重试都经过同一计数点；只存在于当前调用的协程上下文，不跨调用累计。
+ * How many inference requests one logical model call actually handed to the HTTP client.
+ * Adapter-internal compatibility retries and outer retries pass the same counting point; it lives only in the current call's coroutine context and never accumulates across calls.
  */
 internal class ModelHttpAttempts(
-    /** 同一次逻辑调用里第二个及以后的请求发出之前调(参数:这次调用已经发了几个);抛出就不发。 */
+    /** Called before the second and later requests within one logical call (parameter: how many already sent); throwing means do not send. */
     private val beforeRetry: ((started: Int) -> Unit)? = null,
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ModelHttpAttempts>

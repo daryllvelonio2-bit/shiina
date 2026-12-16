@@ -8,7 +8,7 @@ import com.example.shiina.core.prompt.Prompts
 import com.example.shiina.core.tool.AgentTool
 import com.example.shiina.core.tool.ToolContext
 
-/** 视频能力:看视频(元数据 + 抽帧)、把视频存进影片库。没有端口时不装。 */
+/** Video capability: watch videos (metadata + frame extraction) and save videos into the movie library. Not installed without a port. */
 const val VIDEO = "video"
 
 internal class VideoCapability(

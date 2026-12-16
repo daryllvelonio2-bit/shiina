@@ -9,22 +9,22 @@ import com.example.shiina.core.cap.telegram.TelegramBotInfo
 import com.example.shiina.core.cap.telegram.isRevokedToken
 import com.example.shiina.core.net.NetProxy
 import com.example.shiina.core.run.ChannelPeer
+import com.example.shiina.core.run.ChannelPairing as Pairing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
 /**
- * P199 app-side Telegram runtime (Mika `TelegramRuntime`): long-poll
+ * P199 app-side Telegram runtime (Shiina `TelegramRuntime`): long-poll
  * session over [TelegramChannelAdapter], keep-alive via
  * [TelegramKeepAliveService] (declared in AndroidManifest), pairing by
  * `/start <code>`.
  *
  * HTTP client: NetProxy.shared (the settings proxy, wired at app start)
- * with 15s connect / 20s write / 45s read timeouts — same shape as Mika.
+ * with 15s connect / 20s write / 45s read timeouts — same shape as Shiina.
  */
 class TelegramRuntime(
     context: Context,
@@ -90,15 +90,10 @@ class TelegramRuntime(
         info
     }
 
-    fun generatePairCode(): String {
-        val bytes = ByteArray(9)
-        SecureRandom().nextBytes(bytes)
-        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        return bytes.joinToString("") { b -> alphabet[(b.toInt() and 0xFF) % alphabet.length].toString() }
-    }
+    fun generatePairCode(): String = Pairing.generate(Pairing.TELEGRAM_CODE_LENGTH)
 
     /**
-     * Waits for the owner's `/start <code>` DM, then binds. Mirrors Mika:
+     * Waits for the owner's `/start <code>` DM, then binds. Mirrors Shiina:
      * offset advances past every seen update; on match, saves the account,
      * enables, welcomes, and starts the keep-alive monitor.
      */
@@ -118,7 +113,7 @@ class TelegramRuntime(
                 if (msg.chat.type != "private") continue
                 val sender = msg.from ?: continue
                 if (sender.isBot) continue
-                if (TelegramApi.extractStartPayload(msg.userText()) != pairCode) continue
+                if (Pairing.startPayload(msg.userText()) != pairCode) continue
 
                 val account = TelegramAccount(
                     botToken = token,

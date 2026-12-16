@@ -190,7 +190,7 @@ class ConversationStore private constructor(context: Context) {
         index.search(query)
     }
 
-    /** Attaches post-run memory notes to the report turn of [taskId] (Mika: notes ride the stored turn). */
+    /** Attaches post-run memory notes to the report turn of [taskId] (Shiina: notes ride the stored turn). */
     fun updateNotes(taskId: String, notes: List<MemoryNote>) {
         mutate { index ->
             var target: Pair<String, Int>? = null

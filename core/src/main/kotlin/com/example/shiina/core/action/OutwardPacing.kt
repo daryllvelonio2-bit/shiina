@@ -4,35 +4,35 @@ import com.example.shiina.core.net.UrlHost
 import kotlin.random.Random
 
 /**
- * 对外动作之间的间隔(纯逻辑,不碰时钟和界面):不可逆判定认出的发送、提交(联系别人、投申请)、删除、下单,
- * 在同一个网站或 App 里连着做时,两次之间隔一段随机的时间,像人一条条处理,不连着秒点。
- * 不管中间有没有换页:换页的停留另由网页的节奏管。手机和网页同一套,因为判定是同一个。
+ * Spacing between outward actions (pure logic; touches neither clock nor UI): sends and submits recognized by the irreversible judgment (contacting someone, submitting an application), deletes, and placing orders,
+ * done in a row on the same site or app are separated by a random interval, like a person handling them one by one, never tapped in rapid succession.
+ * Regardless of page changes in between: dwell on page changes is governed separately by the web pace. Phone and web share this, because the judgment is the same.
  *
- * - 一个网站(App)里的第一次不等;
- * - 之后每次和上一次至少隔 [Limits.firstGapMs] 里随机取的一段,这个窗口里做得越多,上下限各加一截([Limits.perActionMs]),
- *   都不超过 [Limits.maxGapMs];
- * - 间隔从上一次做完算起,中间读页面、想下一步花掉的时间都算在内,只补不够的部分;
- * - 网页按可注册域名认(www.example.com 和 m.example.com 是同一个),手机按包名;别的网站、App 各算各的。
+ * - The first one on a site (app) does not wait;
+ * - Each later one waits at least a random interval drawn from [Limits.firstGapMs] after the previous one; the more done in this window, the more both bounds grow ([Limits.perActionMs]),
+ *   but never exceeding [Limits.maxGapMs];
+ * - The interval counts from when the previous one finished; time spent reading the page or thinking about the next step in between counts too, and only the shortfall is waited out;
+ * - Web is identified by registrable domain (www.example.com and m.example.com are the same), phone by package name; other sites and apps are counted separately.
  *
- * - 只在用户选了慢一些的操作节奏的网站、App 里等([pacedAt] 为真;「快」的不等,见 [com.example.shiina.core.cap.phone.AppPacePlan.outwardPacing])。
+ * - Waits only on sites/apps where the user chose a slower operation pace ([pacedAt] is true; the "fast" pace does not wait, see [com.example.shiina.core.cap.phone.AppPacePlan.outwardPacing]).
  *
- * [Off] 从不等待(测试、不需要节奏的调用方用它)。
+ * [Off] never waits (used by tests and callers that need no pacing).
  */
 class OutwardPacing(
     private val random: Random?,
     val limits: Limits = Limits(),
-    /** 这个网站或 App 要不要隔开;默认都要。 */
+    /** Whether to space actions on this site or app; spacing by default. */
     private val pacedAt: (String) -> Boolean = { true },
 ) {
-    /** 时长单位毫秒。 */
+    /** Durations are in milliseconds. */
     data class Limits(
-        /** 第二次和第一次之间的间隔范围。 */
+        /** The interval range between the second and first actions. */
         val firstGapMs: LongRange = 8_000L..20_000L,
-        /** 之后每多做一次,上下限各加多少(下限、上限)。 */
+        /** How much both bounds grow for each additional action after that (lower bound, upper bound). */
         val perActionMs: Pair<Long, Long> = 500L to 1_000L,
-        /** 间隔的上限。 */
+        /** The maximum interval. */
         val maxGapMs: Long = 30_000L,
-        /** 算「最近做过几次」的时间窗。 */
+        /** The time window for counting "recent actions". */
         val windowMs: Long = 30 * 60_000L,
     )
 
@@ -40,10 +40,10 @@ class OutwardPacing(
 
     private val done = ArrayDeque<Done>()
 
-    /** 有节奏(不是 [Off])。 */
+    /** Has pacing (not [Off]). */
     val paced: Boolean get() = random != null
 
-    /** 在 [site] 上做下一次对外动作之前还要等多久:上一次之后还没隔够时是余下的时间,否则 0。 */
+    /** How much longer to wait before the next outward action on [site]: the remaining time if the gap since the last one is not yet met, otherwise 0. */
     @Synchronized
     fun waitBefore(site: String, nowMs: Long): Long {
         if (random == null || !pacedAt(site)) return 0
@@ -52,7 +52,7 @@ class OutwardPacing(
         return (last.gapMs - (nowMs - last.atMs)).coerceIn(0, limits.maxGapMs)
     }
 
-    /** 在 [site] 上做了一次对外动作:按这个窗口里做过几次定下离下一次至少要隔多久。 */
+    /** An outward action was done on [site]: set the minimum gap to the next one based on how many were done in this window. */
     @Synchronized
     fun noteDone(site: String, nowMs: Long) {
         if (random == null || !pacedAt(site)) return
@@ -61,7 +61,7 @@ class OutwardPacing(
         done.addLast(Done(site, nowMs, gapAfter(count)))
     }
 
-    /** 做过 [n] 次(n ≥ 1)之后到下一次的间隔。 */
+    /** The interval to the next action after [n] actions (n >= 1). */
     private fun gapAfter(n: Int): Long {
         val r = random ?: return 0
         val extra = (n - 1).toLong()
@@ -75,14 +75,14 @@ class OutwardPacing(
     }
 
     companion object {
-        /** 从不等待。 */
+        /** Never waits. */
         val Off = OutwardPacing(null)
 
-        /** 像人一条条处理的节奏;[random] 可换成固定种子(测试)。 */
+        /** A human-like one-by-one pace; [random] can be replaced with a fixed seed (tests). */
         fun human(random: Random = Random.Default, limits: Limits = Limits(), pacedAt: (String) -> Boolean = { true }) =
             OutwardPacing(random, limits, pacedAt)
 
-        /** 一屏属于哪个网站或 App:网页([web] 为 true)按可注册域名,手机按包名。 */
+        /** Which site or app a screen belongs to: web ([web] true) by registrable domain, phone by package name. */
         fun siteOf(packageName: String?, web: Boolean): String? {
             val p = packageName?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
             return if (web) UrlHost.registrable(p) ?: p else p

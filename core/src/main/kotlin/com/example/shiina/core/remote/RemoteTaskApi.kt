@@ -18,15 +18,15 @@ import java.net.URLDecoder
 import java.io.IOException
 import java.util.Base64
 
-/** 普通 HTTP/JSON 适配器。无需 MCP 握手、工具发现或 tools/call;认证由 RemoteHost 统一执行。 */
+/** Plain HTTP/JSON adapter. No MCP handshake, tool discovery or tools/call; authentication is carried out uniformly by RemoteHost. */
 class RemoteTaskApi(
     private val service: RemoteTaskService,
     private val serverVersion: String,
     private val device: DeviceAccess? = null,
     private val history: RemoteHistory? = null,
     private val companion: Boolean = false,
-    /** 亮屏/解锁、通话、小应用:和 MCP 同一份工具([PhoneTools.HTTP_ROUTES])。 */
-    private val phone: com.example.shiina.core.mcp.PhoneTools? = null,
+    /** Screen wake/unlock, calls and mini apps: the same tool set for MCP ([PhoneTools.HTTP_ROUTES]). */
+    private val phone: PhoneTools? = null,
 ) {
     fun handle(req: HttpRequest): HttpResponse = try {
         req.header("accept")?.lowercase()?.let {
@@ -37,7 +37,7 @@ class RemoteTaskApi(
         route(req)
     } catch (e: ApiError) {
         error(e.status, e.code, e.message.orEmpty(), e.headers)
-    } catch (e: com.example.shiina.core.mcp.McpTaskTools.ToolError) {
+    } catch (e: RemoteToolError) {
         error(400, "invalid_argument", e.message.orEmpty())
     } catch (e: RemoteTaskError) {
         val status = when (e.code) {
@@ -72,10 +72,8 @@ class RemoteTaskApi(
                 putJsonArray("capabilities") {
                     add("tasks"); add("task_steer"); add("task_recovery")
                     if (device != null) add("device_state")
-                    if (phone?.has(com.example.shiina.core.mcp.McpDeviceTools.WAKE) == true) add("device_control")
-                    if (phone?.has(com.example.shiina.core.mcp.McpCallTools.STATE) == true) add("calls")
-                    if (phone?.has(com.example.shiina.core.mcp.McpMiniAppTools.LIST) == true) add("miniapps")
-                    if (phone?.has(com.example.shiina.core.mcp.McpMiniAppTools.IMPORT) == true) add("miniapp_import")
+                    // One source for the capability names: the same map the connection page gates its rows on.
+                    PhoneTools.CAPABILITIES.forEach { (capability, tool) -> if (phone?.has(tool) == true) add(capability) }
                     if (service.fileAccess != null) add("task_files")
                     if (service.exportEnabled) { add("run_export"); add("run_export_chunks") }
                     if (history != null) add("history")
@@ -90,7 +88,7 @@ class RemoteTaskApi(
                 }
             })
         }
-        com.example.shiina.core.mcp.PhoneTools.HTTP_ROUTES[req.path.removePrefix(ROOT)]?.let { (verb, tool) ->
+        PhoneTools.HTTP_ROUTES[req.path.removePrefix(ROOT)]?.let { (verb, tool) ->
             val tools = phone?.takeIf { it.has(tool) } ?: throw ApiError(404, "not_found", "No such endpoint")
             method(req, verb)
             val args = if (verb == "GET") JsonObject(emptyMap()) else body(req, null)
@@ -238,7 +236,7 @@ class RemoteTaskApi(
         return ok(result)
     }
 
-    /** [allowed] 为 null:字段交给后面的工具自己核对(手机工具,和 MCP 同一套)。 */
+    /** [allowed] null: the fields are left for the tools that follow to check (phone tools, the same set as MCP). */
     private fun body(req: HttpRequest, allowed: Set<String>?): JsonObject {
         if (req.header("content-type")?.substringBefore(';')?.trim()?.lowercase() != "application/json")
             throw ApiError(415, "unsupported_media_type", "Content-Type must be application/json")
@@ -287,12 +285,12 @@ class RemoteTaskApi(
         private val HISTORY_ID = Regex("[A-Za-z0-9_-]{1,80}")
         private val SPAN_ID = Regex("[a-f0-9]{16}")
 
-        /** 结果文件的一块:HTTP 和 MCP mika_download_file 同样的字段。 */
+        /** One chunk of a result file: the same fields as HTTP and MCP shiina_download_file. */
         fun fileChunk(c: RemoteFileChunk): JsonObject = buildJsonObject {
             put("offset", c.offset); put("data", Base64.getEncoder().encodeToString(c.bytes))
             put("size", c.size); put("next_offset", c.nextOffset?.let(::JsonPrimitive) ?: JsonNull)
         }
-        /** 导出的一块:HTTP `export?offset=` 和 MCP mika_export_task 的 offset 同样的字段。 */
+        /** One exported chunk: the same fields as HTTP `export?offset=` and the MCP shiina_export_task offset. */
         fun exportChunk(c: RemoteExportChunk): JsonObject = buildJsonObject {
             fileChunk(c.chunk).forEach { (k, v) -> put(k, v) }
             put("sha256", c.sha256)

@@ -8,9 +8,9 @@ import org.snakeyaml.engine.v2.api.LoadSettings
 import org.snakeyaml.engine.v2.common.FlowStyle
 
 /**
- * 别家技能 SKILL.md 的头部:先按真正的 YAML 解析(块文本 `>` `|`、嵌套的 metadata、多行列表),
- * 解析失败退回 [FrontMatter] 的逐行解析(「描述里带冒号」这种常见写法它反而认得),再不行当作没有头部(Claude Code 也这样)。
- * 值统一成 String / List / Map,方便后面按字段取。
+ * The header of a foreign SKILL.md: first parse as real YAML (block scalars `>` `|`, nested metadata, multi-line lists),
+ * on failure fall back to [FrontMatter]'s line-by-line parsing (which actually recognises common forms like a colon inside the description), and if that fails too, treat it as having no header (Claude Code does the same).
+ * Values are unified to String / List / Map for easy field access later.
  */
 object SkillYaml {
     data class Parsed(val fields: Map<String, Any?>, val body: String, val hadHeader: Boolean, val lenient: Boolean)
@@ -32,7 +32,7 @@ object SkillYaml {
         return if (loose.isNotEmpty()) Parsed(loose, body, true, true) else Parsed(emptyMap(), text.trim(), false, true)
     }
 
-    /** 字段写回成头部(块样式,保持顺序)+ 正文。 */
+    /** Write fields back as a header (block style, order preserved) + body. */
     fun render(fields: Map<String, Any?>, body: String): String {
         val yaml = Dump(DumpSettings.builder().setDefaultFlowStyle(FlowStyle.BLOCK).setWidth(4096).build()).dumpToString(fields).trimEnd()
         return "---\n$yaml\n---\n\n$body\n"
@@ -46,7 +46,7 @@ object SkillYaml {
         else -> v.toString()
     }
 
-    /** 字段取成一段文字:列表用逗号连起来,Map 不算。 */
+    /** Get a field as one piece of text: lists joined with commas, Maps do not count. */
     fun text(fields: Map<String, Any?>, vararg keys: String): String? = keys.firstNotNullOfOrNull { k ->
         when (val v = fields[k]) {
             is String -> v.trim().takeIf { it.isNotEmpty() }
@@ -55,7 +55,7 @@ object SkillYaml {
         }
     }
 
-    /** 字段取成一串:列表照取,逗号或空格分隔的一段文字拆开。 */
+    /** Get a field as a list: lists taken as-is, comma- or space-separated text split apart. */
     fun list(fields: Map<String, Any?>, vararg keys: String): List<String> = keys.flatMap { k ->
         when (val v = fields[k]) {
             is List<*> -> v.filterNotNull().map { it.toString().trim() }

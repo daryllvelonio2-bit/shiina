@@ -11,7 +11,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** P32 core: 锁按任务状态拿放——在干活时持有,等你要处理时宽限后放开,结束立即释放。 */
+/** P32 core: the lock is taken and released by task state - held while working, released after a grace period while waiting for you to handle something, released immediately at the end. */
 class KeepAwakeTest {
     private class FakeLock : WakeLockPort {
         var acquires = 0
@@ -33,7 +33,7 @@ class KeepAwakeTest {
         keep.onState(TaskState.Succeeded("done"))
         assertFalse(lock.held)
         assertEquals(1, lock.releases)
-        // 还没开始(Idle)且没持有时不乱放
+        // Not started yet (Idle) and not held: do not release anything
         keep.onState(TaskState.Idle)
         assertEquals(1, lock.releases)
     }
@@ -49,7 +49,7 @@ class KeepAwakeTest {
         advanceTimeBy(1)
         runCurrent()
         assertFalse(lock.held)
-        // 宽限期内任务继续跑:重新持有,取消挂起的释放
+        // The task keeps running within the grace period: retake, cancelling the pending release
         keep.onState(running())
         assertTrue(lock.held)
         keep.onState(TaskState.WaitingInput("again?"))
@@ -59,7 +59,7 @@ class KeepAwakeTest {
         assertTrue(lock.held)
         keep.close()
         assertFalse(lock.held)
-        // close 之后迟到的状态发布不能重新拿锁
+        // A late state publish after close must not retake the lock
         keep.onState(running())
         assertFalse(lock.held)
     }

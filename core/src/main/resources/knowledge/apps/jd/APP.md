@@ -1,25 +1,25 @@
 ---
 name: jd
-display: 京东
+display: JD
 packages: ["com.jingdong.app.mall"]
-aliases: ["京东", "JD", "京东商城"]
+aliases: ["JD", "JD Mall"]
 sites: ["jd.com"]
-open: 京东
-description: 商品搜索、自营与第三方店铺、订单和物流的购物 App
+open: JD
+description: Shopping app for product search, self-operated and third-party stores, orders and logistics
 ---
-## 是什么
-京东旗下的购物 App,安卓包名 `com.jingdong.app.mall`。商品有京东自营和第三方店铺两种,账号下有购物车、订单、地址、优惠券和 Plus 会员信息。
+## What it is
+JD's shopping app, Android package name `com.jingdong.app.mall`. Products come in two kinds, JD self-operated and third-party stores, and the account holds the cart, orders, addresses, coupons and Plus membership information.
 
-## 界面
-首页顶部是搜索框,下面是频道入口和推荐信息流;底部标签通常有首页、分类、发现、购物车、我的。搜索结果页能按综合、销量、价格排序,也能筛「京东自营」「京东物流」等条件。
+## Interface
+At the top of Home is a search box, below are category entries and a recommended feed; the bottom tabs usually are Home, Categories, Discover, Cart, Mine. The search results page can sort by relevance, sales and price, and can filter conditions such as "JD self-operated" and "JD Logistics".
 
-## 功能
-- **搜索商品**:首页搜索框输入关键词,结果里显示商品图、标题、价格、评价数、店铺名和「自营」标记。
-- **商品详情**:规格选择、价格、评价、店铺入口、「加入购物车」「立即购买」;自营商品会标出发货与售后方。
-- **购物车**:底部「购物车」按店铺和促销分组,可勾选、改数量、看优惠后的合计。
-- **订单**:「我的」里的「我的订单」按状态分组;详情页有订单号、实付款、支付方式、发票信息和物流单号。
-- **物流**:订单详情里的「查看物流」显示配送员、运单号和逐条轨迹。
-- **价保**:部分自营订单在订单详情里能申请价格保护。
+## Features
+- **Search products**: type a keyword in the Home search box; results show product image, title, price, review count, store name and a "self-operated" mark.
+- **Product details**: specification choice, price, reviews, store entry, "Add to Cart" and "Buy Now"; self-operated products mark the shipper and after-sales provider.
+- **Cart**: the bottom "Cart" is grouped by store and promotion; you can tick items, change quantities, and see the discounted total.
+- **Orders**: "My Orders" under "Mine" is grouped by status; the details page has order number, amount actually paid, payment method, invoice information and tracking number.
+- **Logistics**: "View Logistics" in order details shows the courier, tracking number and itemised trajectory.
+- **Price protection**: some self-operated orders can apply for price protection in order details.
 
-## 已知现象
-同一商品常有自营和第三方两套链接,价格和配送时效不同。购物车里的促销活动会让勾选不同商品时合计金额变化。搜索结果里的「京东物流」标记不等于「京东自营」。
+## Known quirks
+The same product often has both a self-operated and a third-party listing, with different prices and delivery times. Promotions in the cart change the total when different items are ticked. The "JD Logistics" mark in search results does not mean "JD self-operated".

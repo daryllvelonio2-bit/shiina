@@ -5,12 +5,12 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class LeakedToolCallTest {
-    // 和真实工具列表一样,把 wait、find 这种也是常用词的工具名排在前面
+    // Like the real tool list, put tool names that are also common words such as wait and find first
     private val tools = listOf("wait", "find", "ask_user", "web_read_page", "phone_observe")
 
-    /** XML 写法的调用,服务端没解析,原样成了正文。 */
+    /** A call written in XML form that the server did not parse and that ended up verbatim in the body text. */
     @Test fun xmlStyleCallIsFound() {
-        val text = "<tool_call>\n<function=ask_user>\n<parameter=question>\n想先确认一下:是要开户,还是了解集合竞价?\n</parameter>\n</function>\n</tool_call>"
+        val text = "<tool_call>\n<function=ask_user>\n<parameter=question>\nLet me confirm first: do you want to open an account, or learn about call auctions?\n</parameter>\n</function>\n</tool_call>"
         assertEquals("ask_user", LeakedToolCall.find(text, tools))
     }
 
@@ -21,26 +21,26 @@ class LeakedToolCallTest {
 
     @Test fun otherMarkersAreFound() {
         assertEquals("phone_observe", LeakedToolCall.find("[TOOL_CALLS][{\"name\": \"phone_observe\", \"arguments\": {}}]", tools))
-        assertEquals("phone_observe", LeakedToolCall.find("<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>phone_observe", tools))
+        assertEquals("phone_observe", LeakedToolCall.find("<|tool▁calls▁begin|><|tool▁call▁begin|>function<|tool▁sep|>phone_observe", tools))
     }
 
-    /** 用户问的就是这些格式:回答里提到标记,但没提到这次的任何工具,是正常回答。 */
+    /** The user is asking about exactly these formats: the answer mentions the markers but none of this call's tools, so it is a normal answer. */
     @Test fun markupWithoutAKnownToolIsNotALeak() {
-        assertNull(LeakedToolCall.find("有的模型写工具调用时用 `<tool_call>` 包起来,里面是 `<function=名字>`。", tools))
+        assertNull(LeakedToolCall.find("Some models wrap tool calls in `<tool_call>` wrapped, with `<function=name>` inside.", tools))
     }
 
-    /** 回答里提到工具名(例如说明做过什么),没有调用标记,也不算。 */
+    /** The answer mentions a tool name (e.g. describing what was done) but has no call marker: that does not count either. */
     @Test fun toolNameWithoutMarkupIsNotALeak() {
-        assertNull(LeakedToolCall.find("我用 phone_observe 看过屏幕,安卓版本是 14。", tools))
+        assertNull(LeakedToolCall.find("I used phone_observe to look at the screen; the Android version is 14.", tools))
     }
 
-    /** 标记前面的话里出现和工具同名的常用词(wait、find)不算:报的是标记后面真正被调用的那个工具。 */
+    /** A common word matching a tool name (wait, find) appearing in text before the marker does not count: report the tool actually called after the marker. */
     @Test fun toolNameIsTakenAfterTheMarker() {
         val text = "Wait, let me find the page first.\n<tool_call>\n<function=web_read_page>\n</function>\n</tool_call>"
         assertEquals("web_read_page", LeakedToolCall.find(text, tools))
     }
 
-    /** 工具名只是别的词的一部分时不算提到了这个工具。 */
+    /** When a tool name is merely part of another word, that does not count as mentioning the tool. */
     @Test fun toolNameMustBeAWholeWord() {
         assertNull(LeakedToolCall.find("<tool_call>{\"name\": \"ask_user_later\"}</tool_call>", tools))
         assertNull(LeakedToolCall.find("<tool_call>{\"name\": \"my_ask_user\"}</tool_call>", tools))

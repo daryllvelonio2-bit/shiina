@@ -114,12 +114,14 @@ import com.example.shiina.settings.RolePickerPage
 import com.example.shiina.settings.SettingsHome
 import com.example.shiina.settings.SettingsRoute
 import com.example.shiina.settings.SettingsState
+import com.example.shiina.settings.VendorDetailPage
 import com.example.shiina.settings.VendorDirectoryPage
 import com.example.shiina.settings.VendorFormPage
 import com.example.shiina.setup.ModelSetupPage
 import com.example.shiina.setup.phoneReadyNow
 import com.example.shiina.setup.PhoneSetupPage
 import com.example.shiina.setup.WelcomePage
+import com.example.shiina.device.DeviceProfiles
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.ListRow
@@ -137,7 +139,7 @@ import com.example.shiina.ui.theme.rememberCustomBackground
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorForm, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, About, Licenses, Welcome, ModelSetup, PhoneSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, McpTaskLog }
+enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, About, Licenses, Welcome, ModelSetup, PhoneSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog }
 
 /** Intents MainActivity hands to the root (share-in, self-screen): set in onCreate/onNewIntent, consumed once. */
 object PendingIntents {
@@ -147,7 +149,7 @@ object PendingIntents {
 data class NavEntry(val route: Route, val param: String = "")
 
 private val PLAIN_ROUTES = setOf(
-    Route.Settings, Route.Advanced, Route.Models, Route.Providers, Route.AddProvider, Route.VendorForm,
+    Route.Settings, Route.Advanced, Route.Models, Route.Providers, Route.AddProvider, Route.VendorDetail, Route.VendorForm,
     Route.RolePicker, Route.Permissions, Route.PhoneControl, Route.PhoneOps, Route.AppAccess, Route.AppPace,
     Route.SelfCheck, Route.Appearance, Route.About, Route.Licenses,
     Route.PhoneSetup, Route.Feature,
@@ -301,6 +303,17 @@ fun ShiinaRoot() {
         while (true) {
             delay(30_000)
             sessionsTick++
+        }
+    }
+    // M33 — prewarm the one device-identity read: the first feedback/diagnostics/self-check/
+    // update-ABI consumer must not pay the Build + getprop reads later (off the main thread).
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                DeviceProfiles.identity
+                DeviceProfiles.family
+                DeviceProfiles.current
+            }
         }
     }
     val currentSessionId = chat.conversationId.orEmpty()
@@ -820,6 +833,9 @@ fun ShiinaRoot() {
                                 onNav = { key ->
                                     when (key) {
                                         "update" -> pushFromDrawer(Route.Feature, "Update")
+                                        // M24: reaching Shiina from outside the phone leads the drawer.
+                                        "connect" -> pushFromDrawer(Route.ConnectAi, "")
+                                        "channels" -> pushFromDrawer(Route.Feature, Feature.MESSAGING)
                                         "saved" -> pushFromDrawer(Route.SavedTasks, "")
                                         "plans" -> pushFromDrawer(Route.Plans, "")
                                         "files" -> pushFromDrawer(Route.Files, "")
@@ -904,6 +920,12 @@ fun ShiinaRoot() {
                     Route.Computer -> com.example.shiina.mcpbridge.ComputerRoot(
                         onBack = { pop() },
                         onOpenTaskLog = { push(Route.McpTaskLog) },
+                        remoteHost = remoteHost,
+                        onOpenConnectAi = { push(Route.ConnectAi) },
+                    )
+                    Route.ConnectAi -> com.example.shiina.mcpbridge.ConnectAiRoot(
+                        onBack = { pop() },
+                        holder = remoteHost,
                     )
                     Route.McpTaskLog -> com.example.shiina.mcpbridge.McpTaskLogRoot(
                         onBack = { pop() },
@@ -916,31 +938,50 @@ fun ShiinaRoot() {
                         onPlaceholder = { push(Route.Feature, it) },
                     )
                     Route.Providers -> ProvidersPage(settings, onBack = { pop() }, onAddProvider = { push(Route.AddProvider) }, onPlaceholder = { push(Route.Feature, it) })
-                    Route.AddProvider -> VendorDirectoryPage(settings, onBack = { pop() }, onPickVendor = { push(Route.VendorForm, it) }, onPlaceholder = { push(Route.Feature, it) })
-                    Route.VendorForm -> VendorFormPage(
-                        vendor = entry.param.ifBlank { "OpenAI" },
+                    Route.AddProvider -> VendorDirectoryPage(
+                        settings,
                         onBack = { pop() },
-                        onSaved = { p: ProviderInfo ->
-                            // Upsert in the live list (same display name replaces, like ProviderStore.save).
-                            val at = settings.providers.indexOfFirst { it.name == p.name }
-                            if (at >= 0) settings.providers[at] = p else settings.providers += p
-                            ProviderStore.save(
-                                context,
-                                StoredProvider(
-                                    name = p.name,
-                                    baseUrl = p.baseUrl,
-                                    apiKey = p.apiKey,
-                                    models = p.models,
-                                    kind = p.kind,
-                                ),
-                            )
-                        },
-                        onDone = {
-                            // pop back to Models hub if present, else pop
-                            val idx = stack.indexOfLast { it.route == Route.Models }
-                            if (idx >= 0) { while (stack.size > idx + 1) stack.removeAt(stack.lastIndex) } else pop()
-                        },
+                        onPickVendor = { push(Route.VendorDetail, it) },
+                        onPlaceholder = { push(Route.Feature, it) },
+                        onPickWay = { push(Route.VendorForm, it) },
                     )
+                    Route.VendorDetail -> VendorDetailPage(
+                        vendorName = entry.param,
+                        onBack = { pop() },
+                        onContinue = { name, url -> push(Route.VendorForm, if (url.isBlank()) name else "$name|$url") },
+                    )
+                    Route.VendorForm -> {
+                        // M15: the detail page hands over the address it picked as
+                        // "name|url"; a plain param stays the vendor name (older callers).
+                        val param = entry.param
+                        val vendorName = param.substringBefore('|').ifBlank { "OpenAI" }
+                        val pickedUrl = param.substringAfter('|', "").takeIf { it.isNotBlank() }
+                        VendorFormPage(
+                            vendor = vendorName,
+                            presetBaseUrl = pickedUrl,
+                            onBack = { pop() },
+                            onSaved = { p: ProviderInfo ->
+                                // Upsert in the live list (same display name replaces, like ProviderStore.save).
+                                val at = settings.providers.indexOfFirst { it.name == p.name }
+                                if (at >= 0) settings.providers[at] = p else settings.providers += p
+                                ProviderStore.save(
+                                    context,
+                                    StoredProvider(
+                                        name = p.name,
+                                        baseUrl = p.baseUrl,
+                                        apiKey = p.apiKey,
+                                        models = p.models,
+                                        kind = p.kind,
+                                    ),
+                                )
+                            },
+                            onDone = {
+                                // pop back to Models hub if present, else pop
+                                val idx = stack.indexOfLast { it.route == Route.Models }
+                                if (idx >= 0) { while (stack.size > idx + 1) stack.removeAt(stack.lastIndex) } else pop()
+                            },
+                        )
+                    }
                     Route.RolePicker -> RolePickerPage(
                         state = settings, role = entry.param.ifBlank { "Main model" },
                         onBack = { pop() }, onAddProvider = { push(Route.AddProvider) },
@@ -997,6 +1038,10 @@ fun ShiinaRoot() {
                                 }
                                 popToChat()
                             },
+                            // D3/M15-M16: the media model pages open the shared
+                            // add-provider catalogue and the generation roots.
+                            onOpenAddProvider = { push(Route.AddProvider) },
+                            onOpenFeature = { key -> push(Route.Feature, key) },
                         )
                     }
                     // Drawer destinations whose screens are built by other

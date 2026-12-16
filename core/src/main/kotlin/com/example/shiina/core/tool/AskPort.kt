@@ -1,8 +1,9 @@
 package com.example.shiina.core.tool
 
 /**
- * 工具在自己的 execute 里等用户回答一句话(自身操作的同一次同意)。
- * 没有可问的人(无人值守、超时、渠道无法回答)时返回 null;调用方必须按拒绝处理,绝不自动同意。
+ * A tool waits inside its own execute for the user to answer a question (the same consent as the operation itself).
+ * Returns null when there is nobody to ask (unattended, timed out, the channel cannot answer); the caller
+ * must treat that as a refusal and never auto-approve.
  */
 internal interface AskPort {
     suspend fun awaitAnswer(prompt: String, options: List<String>?): String?

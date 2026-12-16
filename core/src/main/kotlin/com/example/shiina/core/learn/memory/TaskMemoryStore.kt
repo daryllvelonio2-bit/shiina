@@ -4,16 +4,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** 整份读写;加密落盘由 app 层实现。 */
+/** Whole-file read/write; encrypted storage is implemented in the app layer. */
 interface TaskMemoryPersistence {
     fun load(): List<TaskMemory>
     fun save(items: List<TaskMemory>)
 }
 
 /**
- * 跨会话任务摘要的唯一写入口。和 [MemoryStore] 一样:所有写方法共用一把锁,并行任务的写入串行化;
- * 写之前先读盘解密,读不出(密钥库一时不可用)时不写,免得用空表盖掉真正的文件;超出上限丢最旧的。
- * 这类摘要是机器写的经验缓存,没有敏感过滤、待批准和撤销那些记忆才有的东西。
+ * The only write entry point for cross-session task summaries. Like [MemoryStore]: all write methods share one lock, serialising writes from parallel tasks;
+ * read and decrypt from disk before writing; if that fails (the keystore is temporarily unavailable) do not write, lest an empty table overwrite the real file; over the cap, drop the oldest.
+ * These summaries are machine-written experience caches, without the sensitive filtering, pending approval and undo that only memory has.
  */
 class TaskMemoryStore(
     private val persistence: TaskMemoryPersistence,
@@ -26,7 +26,7 @@ class TaskMemoryStore(
     private val _items = MutableStateFlow(tryLoad() ?: emptyList())
     val items: StateFlow<List<TaskMemory>> = _items.asStateFlow()
 
-    /** 文件这次读到了没有;false 时写入一律拒绝,下次再试。 */
+    /** Whether the file was read this time; when false, writes are refused and the next attempt retries. */
     val available: Boolean get() = loaded
 
     fun reloadIfNeeded(): Boolean = synchronized(lock) {
@@ -42,7 +42,7 @@ class TaskMemoryStore(
         null
     }
 
-    /** 写进一条摘要;读不出、编号重复、写盘失败都返回 false(调用方不依赖它成功)。 */
+    /** Write one summary; unreadable, duplicate id, or a failed disk write all return false (callers do not depend on its success). */
     fun add(task: TaskMemory): Boolean = synchronized(lock) {
         if (!reloadIfNeeded()) return false
         if (_items.value.any { it.id == task.id }) return false
@@ -57,7 +57,7 @@ class TaskMemoryStore(
         true
     }
 
-    /** 用户要全部清除:读不出的原文件也一并用空表覆盖。 */
+    /** The user wants everything cleared: an unreadable original file is overwritten with an empty table too. */
     fun clearAll(): Unit = synchronized(lock) {
         loaded = true
         commit(emptyList())

@@ -7,7 +7,7 @@ import kotlinx.serialization.json.Json
 
 @Serializable
 data class ExportManifest(
-    @SerialName("format") val format: String = "mika.conversation-export",
+    @SerialName("format") val format: String = "shiina.conversation-export",
     val version: Int = 1,
     val appVersion: String,
     val exportedAt: String,

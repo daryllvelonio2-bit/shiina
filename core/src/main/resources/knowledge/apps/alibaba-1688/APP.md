@@ -1,24 +1,24 @@
 ---
 name: alibaba-1688
-display: 阿里巴巴
+display: Alibaba
 packages: ["com.alibaba.wireless"]
-aliases: ["1688", "阿里巴巴", "阿里巴巴1688", "阿里1688"]
+aliases: ["1688", "Alibaba", "Alibaba 1688", "Ali 1688"]
 sites: ["1688.com"]
-open: 阿里巴巴
-description: 采购批发、找货源、找工厂、供应商与一件代发
+open: Alibaba
+description: Wholesale purchasing, sourcing goods, finding factories and suppliers, and dropshipping
 ---
-## 是什么
-阿里巴巴 App 是 1688 的移动端,安卓包名 `com.alibaba.wireless`,用于采购批发、查找商品货源、工厂及供应商。
+## What it is
+The Alibaba App is the mobile client for 1688, Android package `com.alibaba.wireless`, used for wholesale purchasing and finding products, factories and suppliers.
 
-## 界面
-未登录启动时可能直接进入登录页,页面提供淘宝快速登录和服务协议勾选项。首次启动还可能出现系统通知权限弹窗,登录页后方可能仍有其他系统提示。
+## Interface
+Launched signed out, it may go straight to the sign-in page, which offers Taobao quick sign-in and a service-agreement checkbox. First launch may also show a system notification-permission prompt, and other system prompts may still sit behind the sign-in page.
 
-## 功能
-- **找货源**:按商品关键词浏览采购商品,结果包含价格、销量、起订量及供应商等信息。
-- **找工厂与供应商**:搜索类型可区分商品、工厂及供应商,工厂或商家页面与单个商品详情不同。
-- **筛选**:采购结果可按价格、销量、起订量、地区、经营模式及商家特色等条件筛选。
-- **以图搜款**:通过图片查找相同或相似货源。
-- **代发与定制**:部分商品或供应商支持一件代发、定制及采购服务,具体标识取决于商品。
+## Features
+- **Source goods**: browse wholesale products by keyword; results include price, sales volume, minimum order quantity and supplier information.
+- **Find factories and suppliers**: search type can distinguish products, factories and suppliers; factory or merchant pages differ from a single product's details page.
+- **Filters**: wholesale results can be filtered by price, sales volume, minimum order quantity, region, business mode, merchant features and more.
+- **Search by image**: find the same or similar sourced goods through a picture.
+- **Dropshipping and customization**: some products or suppliers support one-piece dropshipping, customization and purchasing services; the exact markings depend on the product.
 
-## 已知现象
-设备上的应用名是「阿里巴巴」,1688 是其网站和常见叫法。启动登录页不等于所有公开货源都无法浏览;登录、通知权限和推荐活动可能叠加出现。商品价格常与采购数量及规格相关。
+## Known quirks
+The on-device app name is "Alibaba"; 1688 is its website and common name. Landing on the sign-in page at launch does not mean all public sourced goods are unbrowsable; sign-in, notification permission and recommendation campaigns may stack. Product prices often relate to purchase quantity and specifications.

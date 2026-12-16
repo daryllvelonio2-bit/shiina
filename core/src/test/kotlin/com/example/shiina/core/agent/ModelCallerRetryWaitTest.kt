@@ -17,8 +17,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * [ModelCaller.lastRetryWaitMs] 从第一次真正发出请求起算(失败的请求、退避才算重试等待);
- * 开工到第一次发出之间的准备(压缩、冷却等待)不算。钟每取一次走 10ms,模型调用按 [advanceMs] 走钟。
+ * [ModelCaller.lastRetryWaitMs] counts from the first request actually sent (failed requests and backoff count as retry wait);
+ * preparation between start and first send (compaction, cooldown waits) does not count. The clock advances 10ms per read; model calls advance it by [advanceMs].
  */
 class ModelCallerRetryWaitTest {
     private class Scripted(
@@ -34,14 +34,14 @@ class ModelCallerRetryWaitTest {
             calls++
             sentAt += t()
             failFirst?.takeIf { calls == 1 }?.let { advance(); throw it }
-            return answerReply("好")
+            return answerReply("OK")
         }
         private fun advance() { repeat((advanceMs / 10).toInt()) { t() } }
     }
 
     private var t = 0L
     private val now = { t += 10; t }
-    private val history = listOf(Message(Role.User, listOf(Part.Text("查一下")), Author.User))
+    private val history = listOf(Message(Role.User, listOf(Part.Text("look it up")), Author.User))
 
     private fun caller(model: ChatModel, retry: RetryPolicy) =
         ModelCaller(model, toolDispatcher(FakeScreen()), null, SpeedFlags.OFF, retry, {}, now).also { it.reset("") }
@@ -51,7 +51,7 @@ class ModelCallerRetryWaitTest {
         val caller = caller(model, RetryPolicy(maxRetries = 1, jitter = { 0.0 }))
         caller.ask(history, emptyList(), step = 1)
         assertEquals(2, model.calls)
-        // 两次真正发出之间走过的时间(失败那次的耗时 + 其间的退避);不含第一次发出之前的准备
+        // Time elapsed between the two real sends (the failed attempt's duration plus the backoff between them); excludes preparation before the first send
         assertEquals(model.sentAt[1] - model.sentAt[0], caller.lastRetryWaitMs)
     }
 

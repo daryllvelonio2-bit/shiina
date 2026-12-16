@@ -28,13 +28,13 @@ import kotlinx.serialization.json.put
 import java.io.IOException
 
 /**
- * 对话里一句话导入别人的技能:用户给的链接(GitHub 仓库或目录、SKILL.md、zip)下载下来,按 [SkillDiscovery] 找出技能,
- * 原样放进「记忆与技能 › 待确认」,用户在那里看过、点收下才用。链接必须出自用户本次说的话(和 skill_save 引用户原话同一个规则),
- * 页面、文件里写的链接不算。
+ * Import someone else's skill from a sentence in the conversation: download the link the user gave (a GitHub repo or directory, SKILL.md, zip), find the skills with [SkillDiscovery],
+ * put them as-is into "Memory & Skills > Pending confirmation", and use them only after the user has reviewed and accepted them there. The link must come from what the user said this turn (the same rule as skill_save quoting the user's own words),
+ * links written on pages or in files do not count.
  */
 internal object SkillImportTool : AgentTool {
     override val verb = Verb.SkillImport
-    override val label = "导入技能"
+    override val label = "Import skill"
     override val risk = Risk.Read
     private const val MAX_AT_ONCE = 30
 
@@ -81,8 +81,8 @@ internal object SkillImportTool : AgentTool {
         val imported = chosen.map { c ->
             val place = SkillImporter.place(c, fetched.origin, store, builtin, reserved)
             reserved += place.name
-            val mika = SkillImporter.isMikaFormat(c, ctx.tools.names + DO_STEPS_TOOL, scriptTool, catalog.runnableScripts())
-            val (skill, files) = SkillImporter.build(c, fetched.origin, place.name, SkillStatus.trial, now, mika)
+            val shiina = SkillImporter.isShiinaFormat(c, ctx.tools.names + DO_STEPS_TOOL, scriptTool, catalog.runnableScripts())
+            val (skill, files) = SkillImporter.build(c, fetched.origin, place.name, SkillStatus.trial, now, shiina)
             store.putImported(skill, files)
             buildJsonObject {
                 put("name", place.name); put("display", c.display); put("description", c.meta.description.take(300))

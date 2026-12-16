@@ -8,6 +8,5 @@ class ExampleUnitTest {
     @Test
     fun coreChatLogic_isAvailableToApp() {
         assertEquals("Good morning", ChatLogic.greetingForHour(7))
-        assertEquals("Just say it, and Shiina gets it done", ChatLogic.VALUE_LINE)
     }
 }

@@ -31,35 +31,35 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * P238 — OTLP export sender, mirrored from Mika's
+ * P238 — OTLP export sender, mirrored from Shiina's
  * `app/.../record/OtlpSender.kt` (same endpoint/header validation, same
  * no-redirect/no-retry 15s POST, same acknowledgement parsing).
  *
- * BYTE SHAPE: Mika does NOT wrap anything app-side. Core
+ * BYTE SHAPE: Shiina does NOT wrap anything app-side. Core
  * `TraceArchive.save(output, includeBody)` already serializes a full
  * `ExportTraceServiceRequest` protobuf (core TraceFiles.payload()), so the
  * app sender POSTs those bytes verbatim as `application/x-protobuf`. The
  * only protobuf type named here is `ExportTraceServiceResponse`, to parse
  * the receiver's acknowledgement — those generated lite classes ship in
  * `:core`, and `:app` now depends on `libs.protobuf.lite` for them, exactly
- * Mika's app dep (Mika app/build.gradle.kts:124; `libs.otel.proto` schemas
+ * Shiina's app dep (Shiina app/build.gradle.kts:124; `libs.otel.proto` schemas
  * stay build-time-only in :core via traceSchemas).
  *
- * includeBody: Mika hardcodes `includeBody = false` (OtlpSender.kt:60) —
+ * includeBody: Shiina hardcodes `includeBody = false` (OtlpSender.kt:60) —
  * chosen here too, deliberately. No prompt/response bodies leave the
  * device on the OTLP path; only span protobufs are sent.
  *
- * CLIENT: Mika deliberately bypasses its NetProxy for OTLP (plain client;
+ * CLIENT: Shiina deliberately bypasses its NetProxy for OTLP (plain client;
  * architecture.md:620). Shiina routes through
  * `NetProxy.shared.client(...)` like ProviderModelFactory, per P238 task
  * spec. Local/private hosts bypass the proxy in NetProxy's selector, and
- * the non-https branch additionally pins `Proxy.NO_PROXY` plus Mika's
+ * the non-https branch additionally pins `Proxy.NO_PROXY` plus Shiina's
  * local-only DNS filter, so an http-local endpoint still goes direct and
  * can never resolve to a public address.
  *
  * HONESTY: a blank endpoint returns [OtlpReceipt.NotConfigured] and sends
  * nothing. An invalid endpoint/header throws IllegalArgumentException
- * (Mika's `require` behaviour, surfaced by the UI as send-failed). Network
+ * (Shiina's `require` behaviour, surfaced by the UI as send-failed). Network
  * and acknowledgement failures propagate as IOException. Success is only
  * reported from a parsed 200 acknowledgement — never assumed.
  */
@@ -97,17 +97,17 @@ internal object OtlpSender {
         "connection", "proxy-connection", "proxy-authorization", "accept", "accept-encoding", "te", "trailer", "upgrade", "expect", "cookie",
     )
 
-    /** Mika's rule verbatim: https anywhere, or http only to a localhost/private/`.local` host; no credentials, no fragment. */
+    /** Shiina's rule verbatim: https anywhere, or http only to a localhost/private/`.local` host; no credentials, no fragment. */
     fun endpoint(text: String): HttpUrl? = text.trim().toHttpUrlOrNull()?.takeIf {
         it.username.isEmpty() && it.password.isEmpty() && it.fragment == null && (it.isHttps || LocalHosts.isLocal(it.host))
     }
 
-    /** Mika's rule verbatim: empty value = no header; otherwise token-shaped, non-reserved name and printable ASCII value. */
+    /** Shiina's rule verbatim: empty value = no header; otherwise token-shaped, non-reserved name and printable ASCII value. */
     fun validHeader(name: String, value: String): Boolean = value.isEmpty() ||
         (headerName.matches(name) && name.lowercase() !in reserved && value.isNotBlank() && value.all { it.code in 32..126 || it == '\t' })
 
     /**
-     * Sends [archive]'s spans (includeBody=false, Mika's default) to
+     * Sends [archive]'s spans (includeBody=false, Shiina's default) to
      * [address] with the optional single custom header ([name]/[value]
      * applied only when [value] is non-empty).
      *
@@ -120,7 +120,7 @@ internal object OtlpSender {
         if (address.isBlank()) return@withContext OtlpReceipt.NotConfigured
         val url = requireNotNull(endpoint(address)) { "Invalid traces endpoint" }
         require(validHeader(name, value)) { "Invalid authentication header" }
-        // Materialize the bytes first (as Mika does) so the archive's reader
+        // Materialize the bytes first (as Shiina does) so the archive's reader
         // claim is released before waiting on the receiver.
         val bytes = ByteArrayOutputStream().also { archive.save(it, includeBody = false) }.toByteArray()
         val body = object : RequestBody() {

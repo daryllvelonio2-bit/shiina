@@ -14,7 +14,7 @@ import org.junit.Test
 
 /**
  * Wave 11B wiring-readiness checks for the P5 context seams
- * (docs/mika-parity-todo.md P5). ContextBuilder/ContextCompressor/
+ * (docs/shiina-parity-todo.md P5). ContextBuilder/ContextCompressor/
  * ContextLimits/ContextRecovery/HistoryPruner/CompactionPolicy/
  * TokenEstimate already existed and were already chained inside
  * ModelCaller.attemptMember; this file pins the cross-class invariants
@@ -60,9 +60,9 @@ class ContextWiringTest {
         // must put user wording and pinned context (memory/knowledge
         // envelopes) back at their original positions — never appended blindly.
         val userWords = Message(Role.User, listOf(Part.Text("book the cheaper train please")), Author.User)
-        val memory = Message(Role.User, listOf(Part.Text(ContextBuilder.envelope(ContextKind.Memory, "memory", "user prefers window seats"))), Author.Mika)
-        val full = listOf(userWords, memory, Message(Role.Assistant, listOf(Part.Text("working on it")), Author.Mika))
-        val glossed = listOf(Message(Role.Assistant, listOf(Part.Text("summary of earlier steps")), Author.Mika))
+        val memory = Message(Role.User, listOf(Part.Text(ContextBuilder.envelope(ContextKind.Memory, "memory", "user prefers window seats"))), Author.Shiina)
+        val full = listOf(userWords, memory, Message(Role.Assistant, listOf(Part.Text("working on it")), Author.Shiina))
+        val glossed = listOf(Message(Role.Assistant, listOf(Part.Text("summary of earlier steps")), Author.Shiina))
 
         val restored = ContextRecovery.ensure(full, glossed)
         val texts = restored.flatMap { it.parts }.filterIsInstance<Part.Text>().map { it.text }
@@ -76,7 +76,7 @@ class ContextWiringTest {
     fun recoveryIsIdentityWhenNothingWasLost() {
         val full = listOf(
             Message(Role.User, listOf(Part.Text("first ask")), Author.User),
-            Message(Role.Assistant, listOf(Part.Text("done")), Author.Mika),
+            Message(Role.Assistant, listOf(Part.Text("done")), Author.Shiina),
         )
         assertEquals(full, ContextRecovery.ensure(full, full))
     }
@@ -89,8 +89,8 @@ class ContextWiringTest {
         val tools = com.example.shiina.core.testing.TOOLS
         val big = """{"ok":true,"currentApp":"com.x","snapshotId":"s1","elements":[{"ref":"@e1","name":"${"x".repeat(500)}"}]}"""
         fun round(id: String, result: String) = listOf(
-            Message(Role.Assistant, listOf(Part.ToolCall(id, "phone_observe", "{}")), Author.Mika),
-            Message(Role.Tool, listOf(Part.ToolResult(id, result, isError = false)), Author.Mika),
+            Message(Role.Assistant, listOf(Part.ToolCall(id, "phone_observe", "{}")), Author.Shiina),
+            Message(Role.Tool, listOf(Part.ToolResult(id, result, isError = false)), Author.Shiina),
         )
         val history = mutableListOf(Message(Role.User, listOf(Part.Text("look around")), Author.User))
         repeat(4) { history += round("c$it", big) }
@@ -185,7 +185,7 @@ class ContextWiringTest {
         // parsing back exactly what envelope() wrote (pinned-rule identity).
         val body = "reference facts\nsecond line"
         val text = ContextBuilder.envelope(ContextKind.AppKnowledge, "Example · com.example", body)
-        val message = Message(Role.User, listOf(Part.Text(text)), Author.Mika)
+        val message = Message(Role.User, listOf(Part.Text(text)), Author.Shiina)
         assertEquals(ContextKind.AppKnowledge, ContextBuilder.kindOf(message))
         assertEquals(ContextKind.AppKnowledge, ContextBuilder.kindOf(text))
         assertEquals("Example · com.example", ContextBuilder.sourceOf(message))

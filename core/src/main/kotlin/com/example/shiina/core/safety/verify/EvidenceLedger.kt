@@ -8,18 +8,18 @@ import com.example.shiina.core.screen.observation.Observation
 import com.example.shiina.core.run.record.Redactor
 
 /**
- * 一次任务里助手实际读到的全部材料(证据账本):读屏、读网页、命令输出与读到的文件、工具结果里的事实。
- * 运行时的核查器和评测的核对用的是同一套账本和同一个挑选规则([forAnswer]),两边不会各看各的。
+ * Everything the assistant actually read during a task (the evidence ledger): screen reads, web reads, command output and files read, facts from tool results.
+ * Runtime checking and evaluation scoring use the same ledger and the same picking rules ([forAnswer]), so the two sides never see different material.
  *
- * - 进账前遮掉形如 API Key 的串([Redactor.text];验证码、单号照原样留着,用户问的常常就是它们),每条按来源截短;同样的原文只留最近一次(来处跟着更新)。
- *   接管之后读到的输入框里不是助手打的字(用户在接管时填的)不记;命令输出里原样出现在命令本身里的行(回显)不记。
- * - 总量有上限([capChars]):超了从最早的丢起。这是内存上的安全上限,正常任务碰不到。
- * - 交给核对的条目([forAnswer]):含有回答里某条事实的每一条(一条也不丢)、这些条目和回答提到的每个 App 或网址最近的那一条
- *   (后来读到的可能和回答矛盾)、最近读到的 [RECENT] 条。按读到的先后排。代码的核对看这些条目的全文;
- *   核查模型只看它们的节选([excerpt]:对上事实的行和前后几行,总字数有上限),带着来处(第几步、哪种来源、哪个 App 或网址、网页标题)。
- *   挑选只决定给看哪些,核对规则([Grounding])不变:没读到过的东西,账本里没有,挑多少都证不了。
- * - 助手打进输入框的字不给回答作证:那个输入框里的字、输入框还有焦点时以这些字开头的联想行,挑选时去掉;
- *   结果里恰好和搜索词一样的标题照样留着。不知道哪些是输入框的(旧记录)按整行等于打进去的字去掉。
+ * - Before entry, mask API-Key-shaped strings ([Redactor.text]; verification codes and order numbers stay as-is, users often ask about exactly those); each entry is capped by source; identical original text keeps only the most recent copy (provenance updates along).
+ *   Text typed by the user during takeover (not the assistant's, in a field read after takeover) is not recorded; lines of command output appearing verbatim in the command itself (echoes) are not recorded.
+ * - Total size is capped ([capChars]): overflow drops the oldest first. This is an in-memory safety cap; normal tasks never reach it.
+ * - Entries handed to checking ([forAnswer]): every entry containing some fact from the answer (none dropped), and for each app or URL the answer mentions, the most recent entry mentioning it
+ *   ((which may contradict the answer), plus the most recent [RECENT] reads. Ordered by read time. Code checking looks at these entries in full;;
+ *   the checker model sees only excerpts ([excerpt]: fact-matching lines plus a few lines of context, total characters capped), with provenance (step, source kind, app or URL, web page title).
+ *   Picking only decides what is shown; checking rules ([Grounding]) do not change: something never read is not in the ledger, and no picking can prove it.
+ * - Text the assistant typed into a field does not vouch for the answer: the field's text, and suggestion lines starting with that text while the field still has focus, are removed when picking;;
+ *   a result title that happens to equal the search words stays. Unknown field text (old records) is removed when a whole line equals the typed text.
  */
 class EvidenceLedger(private val capChars: Int = STORE_CHARS) {
     private val entries = ArrayDeque<Observation>()
@@ -32,27 +32,27 @@ class EvidenceLedger(private val capChars: Int = STORE_CHARS) {
     val isEmpty: Boolean get() = entries.isEmpty()
 
     /**
-     * 记一条观察;脱敏、截短后为空的不记,返回记下的那一条(填好编号、第几步、时刻;[step]、[atMs] 是此刻的)。
-     * 观察里的 [Observation.inputs] 是那一次输入框里的字;[Observation.authored] 是助手自己写的东西(跑的命令):原样出现在里面的行是回显,不记。
+     * Record one observation; nothing left after masking and capping is not recorded; returns the recorded entry (numbered, stepped and timed; [step] and [atMs] are now).
+     * [Observation.inputs] are the field texts of that read; [Observation.authored] is what the assistant itself wrote (the command it ran): lines appearing verbatim inside it are echoes and are not recorded.
      */
     fun add(o: Observation, step: Int = o.step, atMs: Long = o.atMs): Observation? {
         val ins = o.inputs?.names?.map(::norm)?.filter { it.isNotEmpty() }
         var lines = Redactor.text(o.text).lines()
-        // 接管时用户自己填的字(输入框里不是助手打的)不留
+        // Text the user filled in during takeover (in a field, not typed by the assistant) is not kept
         if (afterTakeover && ins != null) lines = lines.filterNot { l -> norm(l).let { n -> n in ins && typed.none { it in n } } }
         o.authored?.let(::norm)?.takeIf { it.isNotEmpty() }?.let { a -> lines = lines.filterNot { l -> norm(l).let { it.isNotEmpty() && it in a } } }
         val t = clip(o.kind, lines.joinToString("\n"))
         if (t.isBlank()) return null
         val place = o.place?.let { it.copy(name = Redactor.text(it.name)) }
-        // 回显已经去掉了,记下的这条不再带着助手自己写的东西
+        // Echoes already removed; the recorded entry no longer carries what the assistant itself wrote
         return insert(o.copy(text = t, place = place, step = step, atMs = atMs, id = ++seq, authored = null,
             inputs = ins?.let { InputHints(it, o.inputs.focused?.let(::norm)?.takeIf { f -> f.isNotEmpty() }) },
             title = o.title?.let(Redactor::text)?.takeIf { it.isNotBlank() }))
     }
 
     /**
-     * 照原样放回一条运行时已经记下的观察(运行记录里的 observed,已脱敏、截短、去掉回显,编号也是那时的):
-     * 不再过滤,只照进账时一样去掉同样的旧一条、守住总量上限。离线重建账本用,和运行时的账本一样。
+     * Restore verbatim an observation recorded at runtime (observed in run records, already masked, capped and echo-stripped, with its then-current number):):
+     * no further filtering; only the entry-age dedup and the total cap apply, same as at entry. For offline ledger rebuilds, identical to the runtime ledger.
      */
     fun restore(o: Observation): Observation {
         seq = maxOf(seq, o.id)
@@ -67,25 +67,25 @@ class EvidenceLedger(private val capChars: Int = STORE_CHARS) {
         return stored
     }
 
-    /** 这段原文(按进账时一样处理、截短后)已经在账本里。 */
+    /** This original text (processed and capped as at entry) is already in the ledger. */
     fun has(kind: ObsKind, text: String): Boolean = clip(kind, Redactor.text(text)).let { t -> entries.any { it.text == t } }
 
-    /** 助手用 type_text 打进去的字;只记不是密码框的。 */
+    /** Text typed with type_text by the assistant; only non-password fields are recorded. */
     fun noteTyped(text: String) {
         norm(text).takeIf { it.isNotEmpty() }?.let { typed += it }
     }
 
-    /** 交给用户接管过:之后读屏里输入框中不是助手打的字不再进账。 */
+    /** Handed over to the user at some point: afterwards, field text in screen reads that the assistant did not type no longer enters the ledger. */
     fun noteTakeover() {
         afterTakeover = true
     }
 
-    /** 同一份账本的副本(运行时把账本交给核查器时用,之后的读屏不影响这份)。 */
+    /** A copy of the same ledger (used when the runtime hands the ledger to the checker; later reads do not affect this copy). */
     fun copy(): EvidenceLedger = EvidenceLedger(capChars).also { c ->
         c.entries.addAll(entries); c.typed.addAll(typed); c.total = total; c.seq = seq; c.afterTakeover = afterTakeover
     }
 
-    /** 交给核对的条目:见类说明。每条已去掉输入框回显;去掉后没字的不选。 */
+    /** Entries handed to checking: see the class doc. Field echoes removed from each; entries left empty by that are not picked. */
     fun forAnswer(goal: String, answer: String): List<Observation> {
         val cands = entries.mapNotNull(::withoutEcho)
         val holds = cands.indices.filter { i -> Grounding.check(goal, answer, listOf(cands[i].text)).let { it.claims.size > it.unmatched.size } }
@@ -96,13 +96,13 @@ class EvidenceLedger(private val capChars: Int = STORE_CHARS) {
         return (holds + latest + recent).distinct().sorted().map { cands[it] }
     }
 
-    /** 最近进账的那一条的编号(还没进账为 0);和 [readSince] 一起判断某个时刻之后有没有重新读过。 */
+    /** Number of the most recently entered entry (0 when none yet); with [readSince], judges whether anything was re-read after a moment in time. */
     val lastId: Int get() = seq
 
-    /** 编号 [id] 之后读到过东西(读屏、网页、命令输出与文件;工具报告的事实不算读)。 */
+    /** Something (screen read, web page, command output or file; tool-reported facts do not count as reading) was read after entry [id]. */
     fun readSince(id: Int): Boolean = entries.any { it.id > id && it.kind != ObsKind.Fact }
 
-    /** 回答里的事实在其中对得上的条目(已去掉输入框回显,按读到的先后);回答里没有可核对的事实时为空。回答的来源由它来找。 */
+    /** Entries in which answer facts match (field echoes removed, in read order); empty when the answer has no checkable fact. Answer provenance is found through these. */
     fun supporting(goal: String, answer: String): List<Observation> =
         entries.mapNotNull(::withoutEcho).filter { e -> Grounding.check(goal, answer, listOf(e.text)).let { it.claims.size > it.unmatched.size } }
 
@@ -111,9 +111,9 @@ class EvidenceLedger(private val capChars: Int = STORE_CHARS) {
         val lines = e.text.lines()
         val ins = e.inputs?.names
         val kept = if (ins == null) lines.filterNot { norm(it) in typed } else {
-            // 装着打进去的字的输入框,每个去掉一行(同样字的结果标题照样留着)
+            // Fields holding typed text: one line removed from each (result titles with the same text stay).)
             val left = ins.filter { n -> typed.any { it in n } }.groupingBy { it }.eachCount().toMutableMap()
-            // 还有焦点的输入框里是打进去的字:以这些字开头、更长的行是联想
+            // A focused field holds typed text: longer lines starting with that text are suggestions.
             val suggesting = e.inputs?.focused?.let { f -> typed.filter { it in f } }.orEmpty()
             lines.filterNot { l ->
                 val n = norm(l)
@@ -125,21 +125,21 @@ class EvidenceLedger(private val capChars: Int = STORE_CHARS) {
     }
 
     companion object {
-        /** 账本总字数的安全上限。 */
+        /** Safety cap on total ledger characters. */
         const val STORE_CHARS = 400_000
-        /** 交给核查模型的节选总字数的目标上限(含有回答事实的条目一条不丢,放不下时每条再缩短)。 */
+        /** Target cap on total excerpt characters for the checker model (entries holding answer facts are never dropped; when they do not fit, each shortens further). */
         const val EXCERPT_CHARS = 6_000
-        /** 节选时对上事实的行前后各留几行(放不下时逐步减到 0)。 */
+        /** Context lines kept on each side of a fact-matching line in excerpts (stepped down to 0 when they do not fit). */
         const val EXCERPT_CONTEXT = 2
-        /** 没有对上事实的条目(某处最近的一次、最近读的)只给开头这么多字。 */
+        /** Entries with no matching fact (the most recent mention, recent reads) show only this many head characters. */
         const val HEAD_CHARS = 600
-        /** 放不下时每条节选至少留这么多字。 */
+        /** Minimum characters kept per excerpt when things do not fit. */
         const val MIN_EXCERPT = 300
-        /** 交给核对的最近几条。 */
+        /** Most recent entries handed to checking. */
         const val RECENT = 1
-        /** 读屏、网页、别的 AI 的回答每条至多这么多字。 */
+        /** Per-entry character cap for screen reads, web pages and other AIs' answers. */
         const val READ_CHARS = 6_000
-        /** 命令输出、文件内容、工具事实每条至多这么多字(按头尾截短)。 */
+        /** Per-entry character cap for command output, file contents and tool facts (head-and-tail truncation). */
         const val OUTPUT_CHARS = 4_000
 
         private val WS = Regex("\\s+")
@@ -147,14 +147,14 @@ class EvidenceLedger(private val capChars: Int = STORE_CHARS) {
         private val PLACE_SPLIT = Regex("[^\\p{L}\\p{N}]+")
         private val PLACE_NOISE = setOf("com", "cn", "net", "org", "www", "http", "https", "android", "app", "html", "m")
 
-        /** App 或网址里能在题目、回答里提到的词(包名、域名的各段,太短太常见的不算)。 */
+        /** App Words from app or URL names that can be mentioned in task or answer (package segments, domain parts; too-short and too-common ones excluded). */
         private fun placeNames(where: String): List<String> =
             where.lowercase().split(PLACE_SPLIT).filter { it.length >= 3 && it !in PLACE_NOISE }
 
         /**
-         * 给核查模型看的节选:[text] 里 [hits] 这几行和前后各 [context] 行,省掉的地方写一行「[省略 N 行]」;没有对上的行时
-         * (或 [withHead])另给开头 [HEAD_CHARS] 字。
-         * [cap] 是这一条至多多少字(按行截,截掉的同样标出)。
+         * Excerpt for the checker model: the [hits] lines of [text] plus [context] lines on each side; skipped stretches are marked with an "[N lines omitted]" line; when nothing matches
+         * ((or with [withHead]), the first [HEAD_CHARS] characters are also given.
+         * [cap] [cap] is this entry's character limit (truncation per line, truncated lines marked the same way).
          */
         fun excerpt(text: String, hits: Set<Int>, context: Int, cap: Int = Int.MAX_VALUE, withHead: Boolean = false): String {
             val ls = text.lines()
@@ -164,14 +164,14 @@ class EvidenceLedger(private val capChars: Int = STORE_CHARS) {
             val keep = if (hits.isEmpty() || withHead) head + near else near
             val out = StringBuilder()
             var skipped = 0
-            fun flush() { if (skipped > 0) { out.append("[省略 $skipped 行]\n"); skipped = 0 } }
+            fun flush() { if (skipped > 0) { out.append("[... $skipped lines omitted]\n"); skipped = 0 } }
             var room = cap
             for (i in ls.indices) {
                 if (i !in keep || room <= 0) { skipped++; continue }
                 flush()
                 val l = ls[i]
                 if (l.length <= room) { out.append(l).append('\n'); room -= l.length + 1 }
-                else { out.append(l.take(room)).append("[本行后面省略 ${l.length - room} 字]\n"); room = 0 }
+                else { out.append(l.take(room)).append("[... ${l.length - room} more characters in this line omitted]\n"); room = 0 }
             }
             flush()
             return out.toString().trimEnd()
@@ -180,7 +180,7 @@ class EvidenceLedger(private val capChars: Int = STORE_CHARS) {
         private fun clip(kind: ObsKind, t: String): String = when (kind) {
             ObsKind.Read, ObsKind.Reply, ObsKind.UserSaid, ObsKind.Attachment -> t.take(READ_CHARS)
             ObsKind.Output, ObsKind.Fact ->
-                if (t.length <= OUTPUT_CHARS) t else t.takeWhole(OUTPUT_CHARS * 3 / 4) + "\n…(中间省略)…\n" + t.takeLastWhole(OUTPUT_CHARS / 4)
+                if (t.length <= OUTPUT_CHARS) t else t.takeWhole(OUTPUT_CHARS * 3 / 4) + "\n…(middle omitted)…\n" + t.takeLastWhole(OUTPUT_CHARS / 4)
         }
     }
 }

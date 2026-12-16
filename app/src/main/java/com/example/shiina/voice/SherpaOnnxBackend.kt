@@ -14,8 +14,8 @@ import kotlinx.coroutines.withContext
  * Offline sherpa-onnx recognizer over one Shiina voice-pack directory
  * (`filesDir/voice-packs/<name>/`, managed by [VoicePacksStore]).
  *
- * Ported from Mika `voice/ondevice/SherpaOnnxBackend.kt` (SenseVoice/Whisper
- * branches only; Mika's Dolphin branch is intentionally not ported), adapted
+ * Shiina `voice/ondevice/SherpaOnnxBackend.kt` (SenseVoice/Whisper
+ * branches only; Shiina's Dolphin branch is intentionally not ported), adapted
  * to Shiina packs, which carry no catalog roles: the model files are found by
  * filename inside the pack directory flat (top level only, regular files).
  *
@@ -93,14 +93,14 @@ class SherpaOfflineStt(packDir: File, threads: Int = 2) : AutoCloseable {
             modelConfig = modelConfig(detected, threads),
         )
         // Native side returns a null pointer (require -> IllegalArgumentException) when
-        // the files are unreadable/corrupt; let that propagate (Mika parity).
+        // the files are unreadable/corrupt; let that propagate (Shiina parity).
         recognizer = OfflineRecognizer(assetManager = null, config = config)
         senseVoiceLanguage = config.modelConfig.senseVoice.language
     }
 
     /**
      * Transcribe 16 kHz mono PCM16. [language] is "" for auto-detection
-     * (SenseVoice/Whisper both treat empty as auto, Mika parity).
+     * (SenseVoice/Whisper both treat empty as auto, Shiina parity).
      */
     suspend fun transcribe(pcm: ShortArray, language: String = ""): String =
         withContext(Dispatchers.Default) { synchronized(lock) { decode(pcm, language) } }
@@ -119,7 +119,7 @@ class SherpaOfflineStt(packDir: File, threads: Int = 2) : AutoCloseable {
         try {
             if (shape is Shape.Whisper) {
                 // Whisper takes its language per stream; empty is auto. The default
-                // cap of 6 tokens/second of audio truncates fast speech; Mika parity
+                // cap of 6 tokens/second of audio truncates fast speech; Shiina parity
                 // raises it to 25.
                 stream.setOption("language", language)
                 stream.setOption("max_tokens_per_second", "25")
@@ -180,7 +180,7 @@ class SherpaOfflineStt(packDir: File, threads: Int = 2) : AutoCloseable {
             return Shape.Unsupported(unsupportedReason(dir, files, tokens, encoder, decoder, senseVoiceModel))
         }
 
-        /** PCM16 samples scaled to float [-1, 1) for `acceptWaveform` (Mika parity). */
+        /** PCM16 samples scaled to float [-1, 1) for `acceptWaveform` (Shiina parity). */
         fun toFloat(pcm: ShortArray): FloatArray = FloatArray(pcm.size) { pcm[it] / 32768f }
 
         /** Build the sherpa model config for a detected (supported) shape; language starts auto. */

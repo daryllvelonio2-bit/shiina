@@ -3,10 +3,10 @@ package com.example.shiina.core.remote
 import kotlinx.coroutines.delay
 import java.util.UUID
 
-/** 远程入口共用的业务错误;HTTP 状态和 MCP isError 由各自适配器决定。 */
+/** Business errors shared by the remote entry points; HTTP status and MCP isError are decided by each adapter. */
 sealed class RemoteTaskError(val code: Code, message: String) : Exception(message) {
     enum class Code { INVALID_ARGUMENT, NOT_FOUND, GONE, CONFLICT, UNAVAILABLE }
-    /** [apiCode]:HTTP 错误里更具体的 code(不给就用 [code] 的小写名);MCP 只用消息。 */
+    /** [apiCode]: the more specific code in HTTP errors (falls back to the lowercase name of [code] if not given); MCP uses only the message. */
     class General(code: Code, message: String, val apiCode: String? = null) : RemoteTaskError(code, message)
     class NoSuchTask(val id: String) : RemoteTaskError(Code.NOT_FOUND, "No remote task with id $id")
     class NoSuchRecord(val id: String) : RemoteTaskError(Code.NOT_FOUND, "No remote task or run record with id $id")
@@ -19,15 +19,15 @@ sealed class RemoteTaskError(val code: Code, message: String) : Exception(messag
 data class RemoteWait(val task: RemoteTask, val changed: Boolean)
 data class RemoteCancellation(val taskId: String, val accepted: Boolean, val status: String? = null)
 data class RemoteSteerReceipt(val taskId: String, val messageId: String)
-/** 结果文件的一块:[offset] 起的 [bytes];[size] 是整个文件的字节数,读完时 [nextOffset] 为 null。 */
+/** One chunk of a result file: [bytes] from [offset]; [size] is the byte count of the whole file, and [nextOffset] is null when fully read. */
 data class RemoteFileChunk(val offset: Long, val bytes: ByteArray, val size: Long) {
     val nextOffset: Long? get() = (offset + bytes.size).takeIf { it < size }
 }
 
-/** 运行记录导出的一块(UTF-8 字节);[sha256] 是整份导出的摘要,前后块不一致说明记录变了,要从头再拉。 */
+/** One chunk of a run-record export (UTF-8 bytes); [sha256] is the digest of the whole export, and inconsistent chunks mean the record changed, so pull again from the start. */
 data class RemoteExportChunk(val chunk: RemoteFileChunk, val sha256: String)
 
-/** CLI API 与 MCP 共用的任务用例。归属由传入的已 scope 的 [tasks] 与 [records] 共同保证。 */
+/** Task use cases shared by the CLI API and MCP. Ownership is jointly guaranteed by the scoped [tasks] and [records] passed in. */
 class RemoteTaskService(
     private val tasks: RemoteTasks,
     private val pollMs: Long = 250,
@@ -51,15 +51,15 @@ class RemoteTaskService(
         }
     }
 
-    /** 附件上传第一步:登记文件名和字节数,拿一次性上传编号。HTTP POST /uploads 与 MCP mika_upload_file 共用。 */
+    /** Attachment upload step 1: register the file name and byte count and get a one-time upload ID. Shared by HTTP POST /uploads and MCP shiina_upload_file. */
     fun createUpload(name: String, size: Long): String = fileIO { files().uploads.create(name, size) }
 
-    /** 按顺序追加一块(原始数据至多 [PendingUploads.CHUNK_BYTES]),返回下一块的偏移。 */
+    /** Append one chunk in order (raw data at most [PendingUploads.CHUNK_BYTES]) and return the offset of the next chunk. */
     fun appendUpload(id: String, offset: Long, bytes: ByteArray): Long = fileIO { files().uploads.append(id, offset, bytes) }
 
     fun discardUpload(id: String) = files().uploads.discard(id)
 
-    /** 任务导出的结果文件自 [offset] 起的一块。HTTP GET /tasks/ID/files/FILE 与 MCP mika_download_file 共用。 */
+    /** One chunk of a task-exported result file from [offset]. Shared by HTTP GET /tasks/ID/files/FILE and MCP shiina_download_file. */
     fun readFile(taskId: String, fileId: String, offset: Long): RemoteFileChunk {
         val access = files()
         val task = get(taskId)
@@ -104,8 +104,8 @@ class RemoteTaskService(
     }
 
     /**
-     * 分块导出:中继单次回复上限 1 MiB,整份导出可能更大。每块最多 [EXPORT_CHUNK_BYTES] 字节,Base64 后仍在上限内;
-     * 局域网、USB、中继三种连接走同一条路。[jsonl] 为 false 时是整份 JSON 对象的文本。
+     * Chunked export: a single relay reply is capped at 1 MiB and a whole export may be larger. Each chunk is at most [EXPORT_CHUNK_BYTES] bytes, still within the cap after Base64;
+     * LAN, USB and relay connections all take the same path. When [jsonl] is false this is the text of a whole JSON object.
      */
     fun exportChunk(id: String, jsonl: Boolean, offset: Long): RemoteExportChunk {
         val payload = export(id)

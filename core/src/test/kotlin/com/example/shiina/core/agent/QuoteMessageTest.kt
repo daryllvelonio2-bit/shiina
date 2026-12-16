@@ -6,71 +6,71 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 引用前面的消息:写进话里给模型的样子、截断、拆回来,旧的话照原样;存下的轮次带着引用。 */
+/** Quoting an earlier message: the model-facing form written into the words, truncation, splitting back apart, old words as-is; stored turns carry the quote. */
 class QuoteMessageTest {
-    private val mika = QuoteMessage.Quote(QuoteMessage.From.Mika, "明天上午有小雨\n下午转晴")
+    private val shiina = QuoteMessage.Quote(QuoteMessage.From.Shiina, "Rain tomorrow morning\nafternoon turns clear")
 
     @Test fun theModelSeesWhoIsQuotedAndWhat() {
         assertEquals(
-            "> [Quoting your earlier reply]\n> 明天上午有小雨\n> 下午转晴\n\n那要带伞吗",
-            QuoteMessage.compose(mika, "那要带伞吗"),
+            "> [Quoting your earlier reply]\n> Rain tomorrow morning\n> afternoon turns clear\n\nShould I bring an umbrella?",
+            QuoteMessage.compose(shiina, "Should I bring an umbrella?"),
         )
         assertEquals(
-            "> [Quoting my earlier message]\n> 帮我查明天的天气\n\n换成后天",
-            QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.You, "帮我查明天的天气"), "换成后天"),
+            "> [Quoting my earlier message]\n> Check tomorrow's weather for me\n\nChange it to the day after tomorrow",
+            QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.You, "Check tomorrow's weather for me"), "Change it to the day after tomorrow"),
         )
-        // 引的内容里的空行写成单独一个「>」,整块仍连在一起
+        // Blank lines inside the quote become a lone ">", keeping the whole block connected
         assertEquals(
-            "> [Quoting your earlier reply]\n> 第一段\n>\n> 第二段\n\n继续",
-            QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.Mika, "第一段\n\n第二段"), "继续"),
+            "> [Quoting your earlier reply]\n> First paragraph\n>\n> Second paragraph\n\nContinue",
+            QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.Shiina, "First paragraph\n\nSecond paragraph"), "Continue"),
         )
     }
 
     @Test fun noQuoteLeavesTheWordsAlone() {
-        assertEquals("查天气", QuoteMessage.compose(null, "查天气"))
-        assertEquals("查天气", QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.Mika, "  "), "查天气"))
+        assertEquals("Check the weather", QuoteMessage.compose(null, "Check the weather"))
+        assertEquals("Check the weather", QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.Shiina, "  "), "Check the weather"))
     }
 
     @Test fun longQuotesAreClipped() {
-        val long = "字".repeat(QuoteMessage.MAX_CHARS + 50)
+        val long = "a".repeat(QuoteMessage.MAX_CHARS + 50)
         val clipped = QuoteMessage.clip(long)
         assertEquals(QuoteMessage.MAX_CHARS + 1, clipped.length)
         assertTrue(clipped.endsWith("…"))
-        assertEquals("短的", QuoteMessage.clip("  短的 \n"))
-        val sent = QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.Mika, long), "这段太长了")
+        assertEquals("Short one", QuoteMessage.clip("  Short one \n"))
+        val sent = QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.Shiina, long), "This passage is too long")
         assertEquals(clipped, QuoteMessage.parse(sent).quote?.text)
     }
 
-    /** 引用按单元截到 MAX_CHARS:切点落在 emoji 中间时退一格,不以半个代理结尾;emoji 整个在上限之内的照旧。 */
+    /** Quotes are clipped to MAX_CHARS units: when the cut lands mid-emoji, back off one unit and never end on a lone surrogate; an emoji wholly within the limit is kept as-is. */
     @Test fun aQuoteIsNotCutInsideAnEmoji() {
-        val long = "字".repeat(QuoteMessage.MAX_CHARS - 1) + "🎉后面还有"
-        assertEquals("字".repeat(QuoteMessage.MAX_CHARS - 1) + "…", QuoteMessage.clip(long))
-        val fits = "字".repeat(QuoteMessage.MAX_CHARS - 2) + "🎉"
+        val long = "a".repeat(QuoteMessage.MAX_CHARS - 1) + "🎉ed"
+        assertEquals("a".repeat(QuoteMessage.MAX_CHARS - 1) + "…", QuoteMessage.clip(long))
+        val fits = "a".repeat(QuoteMessage.MAX_CHARS - 2) + "🎉"
         assertEquals(fits, QuoteMessage.clip(fits))
     }
 
     @Test fun parsesBackWhatWasComposed() {
-        val p = QuoteMessage.parse(QuoteMessage.compose(mika, "那要带伞吗"))
-        assertEquals(mika, p.quote)
-        assertEquals("那要带伞吗", p.words)
+        val p = QuoteMessage.parse(QuoteMessage.compose(shiina, "Should I bring an umbrella?"))
+        assertEquals(shiina, p.quote)
+        assertEquals("Should I bring an umbrella?", p.words)
         val blank = QuoteMessage.parse(QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.You, "a\n\nb"), "c"))
         assertEquals("a\n\nb", blank.quote?.text)
         assertEquals("c", blank.words)
     }
 
-    // 旧对话里的话没有引用那一行:原样显示;以「>」开头的普通话也不当成引用
+    // Words from old conversations have no quote line: shown as-is; ordinary words starting with ">" are not treated as quotes either.
     @Test fun oldMessagesHaveNoQuote() {
-        assertNull(QuoteMessage.parse("查天气").quote)
-        assertEquals("查天气", QuoteMessage.parse("查天气").words)
-        assertNull(QuoteMessage.parse("> 这句是我自己写的\n后面").quote)
-        assertEquals("> 这句是我自己写的\n后面", QuoteMessage.words("> 这句是我自己写的\n后面"))
+        assertNull(QuoteMessage.parse("Check the weather").quote)
+        assertEquals("Check the weather", QuoteMessage.parse("Check the weather").words)
+        assertNull(QuoteMessage.parse("> I wrote this line myself\nthe rest").quote)
+        assertEquals("> I wrote this line myself\nthe rest", QuoteMessage.words("> I wrote this line myself\nthe rest"))
     }
 
-    // 存下的轮次原样带着引用;给模型的上文里也看得出引的是什么
+    // Stored turns carry the quote verbatim; the context given to the model also shows what was quoted.
     @Test fun storedTurnsKeepTheQuote() {
-        val goal = QuoteMessage.compose(mika, "那要带伞吗")
-        val context = (Conversation.context(listOf(Turn(goal, "要带", "succeeded")))!!.parts.single() as Part.Text).text
+        val goal = QuoteMessage.compose(shiina, "Should I bring an umbrella?")
+        val context = (Conversation.context(listOf(Turn(goal, "Yes, bring one", "succeeded")))!!.parts.single() as Part.Text).text
         assertTrue(context.contains("[Quoting your earlier reply]"))
-        assertTrue(context.contains("明天上午有小雨"))
+        assertTrue(context.contains("Rain tomorrow morning"))
     }
 }

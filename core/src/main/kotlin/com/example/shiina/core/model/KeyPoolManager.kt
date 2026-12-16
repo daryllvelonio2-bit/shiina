@@ -44,8 +44,8 @@ class KeyPoolManager(
 
     private val _rejected = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     /**
-     * 各服务商池里被上游拒绝过(401/403,标了 [KeyStatus.Exhausted])、不再参与轮换的密钥(服务商 id → 密钥),
-     * 界面据此标出是哪把;限流冷却中的密钥会自己回来,不在这里。
+     * Keys in each provider's pool that upstream rejected (401/403, marked [KeyStatus.Exhausted]) and no longer rotate (provider id -> key);
+     * the UI marks which key this is from it. Rate-limited keys cooling down come back on their own and are not here.
      */
     val rejected: StateFlow<Map<String, Set<String>>> = _rejected.asStateFlow()
 
@@ -100,7 +100,7 @@ class KeyPoolManager(
             return
         }
         val previous = providerPools[providerId]
-        // 请求时会反复注册同一份配置,不能重建池并把轮询计数归零。
+        // Requests repeatedly register the same config; rebuilding the pool would reset the rotation counters.
         if (previous?.keys?.map { it.key } == keys) return
         val existing = previous?.keys?.associateBy { it.key }.orEmpty()
         val entries = keys.map { k ->
@@ -170,8 +170,8 @@ class KeyPoolManager(
     }
 
     /**
-     * 上游拒绝密钥(429/401/403)后的池侧处理:429 是临时限流,按 [retryAfterMs](或默认)冷却;
-     * 401/403 是密钥无效或被封,标 [KeyStatus.Exhausted] 不再复活,免得坏密钥每轮冷却期满又被轮询选中。
+     * Pool-side handling after upstream rejects a key (429/401/403): 429 is temporary rate limiting, cooled down by [retryAfterMs] (or a default);
+     * 401/403 means the key is invalid or banned, marked [KeyStatus.Exhausted] and never revived, so a bad key is not picked again every cooldown cycle.
      */
     @Synchronized
     fun markRejected(providerId: String, key: String, status: Int, retryAfterMs: Long? = null) {
@@ -180,8 +180,8 @@ class KeyPoolManager(
     }
 
     /**
-     * 这把密钥刚用成功了:上游认它,之前被标成被拒绝(401/403)或还在冷却的,恢复成 [KeyStatus.Active] 重新参与轮换。
-     * 池里没有可用密钥时请求会落回被标过的那把,用成功了就不该还挂着「被拒绝」。
+     * This key just worked: upstream accepts it, so restore a key previously marked rejected (401/403) or still cooling down to [KeyStatus.Active] and back into rotation.
+     * When the pool has no usable key a request falls back to a marked one; once it works it should no longer carry a "rejected" mark.
      */
     @Synchronized
     fun recordSuccess(providerId: String, key: String) {
@@ -195,7 +195,7 @@ class KeyPoolManager(
         if (wasRejected) publish()
     }
 
-    /** 这个池的密钥结果记账:被拒按状态冷却或耗尽,用成功了恢复成可用。所有走密钥池的请求都经它记账。 */
+    /** Accounting for this pool's key results: rejections cool down or exhaust by status, a success restores usability. Every request through the key pool accounts here. */
     fun ledger(providerId: String): KeyLedger = object : KeyLedger {
         override fun rejected(key: String, retryAfterMs: Long?, status: Int) = markRejected(providerId, key, status, retryAfterMs)
         override fun accepted(key: String) = recordSuccess(providerId, key)
@@ -256,7 +256,7 @@ class KeyPoolManager(
         publish()
     }
 
-    /** 让 [providerId] 下被上游拒绝过的密钥重新参与轮换:轮到它时再试一次,又被拒就再标回去。 */
+    /** Let keys under [providerId] that upstream rejected rotate again: they get one more try when their turn comes, and are marked again if rejected again. */
     @Synchronized
     fun reactivate(providerId: String) {
         val pool = providerPools[providerId] ?: return
@@ -267,7 +267,7 @@ class KeyPoolManager(
         publish()
     }
 
-    /** 把各池里被拒绝的密钥交给 [rejected] 的订阅者;和上次一样时不算一次更新。 */
+    /** Hand the rejected keys from each pool to [rejected] subscribers; unchanged from last time does not count as an update. */
     private fun publish() {
         _rejected.value = buildMap {
             providerPools.forEach { (id, pool) ->

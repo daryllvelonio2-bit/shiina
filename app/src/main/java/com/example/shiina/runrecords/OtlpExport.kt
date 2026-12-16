@@ -10,7 +10,7 @@ import java.util.Locale
  * What exists in `:core` (verified by read):
  * - `core/run/trace/TraceStore.archive(id)` + `TraceArchive.save(output,
  *   includeBody)` — serializes spans to a full `ExportTraceServiceRequest`
- *   protobuf byte stream. This is the exact byte producer Mika's
+ *   protobuf byte stream. This is the exact byte producer Shiina's
  *   `OtlpSender` POSTs as `application/x-protobuf`; no app-side wrapping
  *   is needed or done.
  * - `core/run/trace/RunTrace` — the RunSink that writes those spans.
@@ -23,7 +23,7 @@ import java.util.Locale
  * exist at `traces/<runId>/root.pb` for recorded runs.
  *
  * The two pieces this object used to list as BLOCKED are now wired:
- * 1. PROTOBUF TYPES: `:app` depends on `libs.protobuf.lite` (Mika's exact
+ * 1. PROTOBUF TYPES: `:app` depends on `libs.protobuf.lite` (Shiina's exact
  *    app dep; catalog entries already existed for `:core`, reused
  *    verbatim, plus `libs.otel.proto` as the schema artifact) so
  *    [OtlpSender] can name `ExportTraceServiceResponse` — the generated
@@ -31,11 +31,11 @@ import java.util.Locale
  * 2. ENDPOINT/HEADER SETTINGS: `DevOptions.tracesEndpoint` /
  *    `tracesHeaderName` / `tracesHeaderValue` in
  *    `diag/dev-options.json`, edited on the Developer options screen and
- *    validated by Mika's rules (https-or-local endpoint, reserved-header
+ *    validated by Shiina's rules (https-or-local endpoint, reserved-header
  *    rejection) in [OtlpSender]. Blank endpoint = not-configured, nothing
  *    is sent.
  *
- * Sender: [OtlpSender.send] POSTs with `includeBody = false` (Mika's
+ * Sender: [OtlpSender.send] POSTs with `includeBody = false` (Shiina's
  * hardcoded default — no prompt/response bodies leave the device) via
  * `NetProxy.shared.client(...)` and reports only parsed receipts.
  *
@@ -47,7 +47,7 @@ import java.util.Locale
  * and saved frames under `runs/<id>/screens/` (both written at terminal
  * by RunEventsStore), and the
  * custom header value is persisted sealed in dev-options.json (P236:
- * `tracesHeaderValueSealed` via SecretEnvelope; Mika keeps its value
+ * `tracesHeaderValueSealed` via SecretEnvelope; Shiina keeps its value
  * dialog-only — see DevOptionsStore).
  */
 object OtlpExport {

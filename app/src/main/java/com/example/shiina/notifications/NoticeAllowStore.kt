@@ -14,7 +14,7 @@ import java.io.File
  * a package-name whitelist in `filesDir/notifications/proactive-allow.json`,
  * whole-file atomic replacement, default empty (read nothing).
  *
- * Ported from Mika's `NoticeAllowStore` (same semantics):
+ * Shiina's `NoticeAllowStore` (same semantics):
  * - A file that cannot be read (corrupt, a newer format) counts as empty but
  *   NOT as "the user chose nobody" ([readable] = false); callers must not
  *   purge stored data on the strength of an unreadable list.
@@ -99,8 +99,8 @@ class NoticeAllowStore(private val file: File) {
 }
 
 /**
- * P191 app-side: the automatic app picking Mika does while the user has
- * never edited the list (Mika `AppAutoPick`): on first enable, preselect the
+ * P191 app-side: the automatic app picking Shiina does while the user has
+ * never edited the list (Shiina `AppAutoPick`): on first enable, preselect the
  * default SMS app; afterwards, apps posting message-class notifications join
  * the list automatically until the user edits it.
  */

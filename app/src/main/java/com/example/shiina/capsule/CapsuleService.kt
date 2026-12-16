@@ -82,7 +82,7 @@ import kotlin.coroutines.resume
  *   they render only when this host supplies those callbacks, so no
  *   other host can fake a resize the window would ignore.
  * - P177 RegionCaptureOverlay IMPLEMENTED (capsule-local wiring up to
- *   the capture seam): Mika's `capsule/region/` module is ported to
+ *   the capture seam): Shiina's `capsule/region/` module is ported to
  *   `capsule/region/` (RegionCaptureOverlay, RegionEdit, RegionGeometry,
  *   RegionBitmap, RegionRedaction, RegionSession, PressOrHold) and its
  *   delivery logic to `capsule/RegionCapture.kt` (shot mapping,
@@ -94,12 +94,12 @@ import kotlin.coroutines.resume
  *   Host seam WIRED (verified 2026-12-16): ShiinaApp registers
  *   `onCaptureScreen` in its `CapsuleActions(...)` (ShiinaApp.kt:431-441),
  *   mapping `ScreenAccessibility.instance.value?.takeMainScreenshot()` (API 30+;
- *   NO MediaProjection consent flow exists or is needed — Mika's path is
+ *   NO MediaProjection consent flow exists or is needed — Shiina's path is
  *   the same a11y screenshot; null only when the a11y service is down, which
  *   maps to `CapsuleCaptureShot.Failed(-1)`). When no host registers the
  *   callback it stays null, requests note "not wired yet", and no bitmap is
  *   ever faked.
- *   Also not ported: Mika's a11y-tree/OCR span text (`RegionText.apply`
+ *   Also not ported: Shiina's a11y-tree/OCR span text (`RegionText.apply`
  *   exists in capsule/region/RegionRedaction.kt but Shiina has no OCR
  *   reader to feed it; a host supplying spans can compute lines there).
  * - P178 "Ask about this screen" IMPLEMENTED end to end: the full-screen
@@ -392,7 +392,7 @@ class CapsuleService : Service() {
     }
 
     private fun detachOverlay() {
-        // An in-flight capture ends with the window (Mika: capsule hide
+        // An in-flight capture ends with the window (Shiina: capsule hide
         // cancels the session, its finally restores and recycles).
         regionSession.end()
         val view = composeView ?: return
@@ -411,7 +411,7 @@ class CapsuleService : Service() {
     }
 
     /**
-     * One capture attempt, Mika `runRegionCapture` shape adapted to the
+     * One capture attempt, Shiina `runRegionCapture` shape adapted to the
      * window this service owns: hide window, host screenshot via
      * [CapsuleStateHolder.captureScreen] (null callback = honest note,
      * never a fake bitmap), restore visibility, then either stage the
@@ -427,7 +427,7 @@ class CapsuleService : Service() {
         val view = composeView
         var shotBitmap: Bitmap? = null
         try {
-            view?.visibility = View.INVISIBLE // concealed, as Mika's OverlayConceal does
+            view?.visibility = View.INVISIBLE // concealed, as Shiina's OverlayConceal does
             delay(50) // let the window manager drop the concealed window before the shot
             val shot = CapsuleStateHolder.captureScreen()
             when (shot) {

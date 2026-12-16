@@ -26,9 +26,9 @@ import com.example.shiina.core.assembly.toolDispatcher
 import com.example.shiina.core.learn.knowledge.KnowledgeStore
 
 /**
- * 模型能看到的全部提示词表面:每种能力组合的完整系统提示词、每个工具的定义(名字、说明、参数 schema)、
- * 内部角色的提示词。金样在 core/src/test/resources/prompt-surface/;重构前后必须一字不差。
- * 重新生成:./gradlew :core:test --tests '*PromptSurface*' -PupdateSnapshots
+ * The whole prompt surface the model can see: the full system prompt for each capability combination, every tool definition (name, description, parameter schema),
+ * and the prompts of the internal roles. The goldens live in core/src/test/resources/prompt-surface/ and must match word for word across refactors.
+ * Regenerate: ./gradlew :core:test --tests '*PromptSurface*' -PupdateSnapshots
  */
 class PromptSurfaceTest {
     private class Mem : MemoryPersistence {
@@ -36,7 +36,7 @@ class PromptSurfaceTest {
         override fun save(items: List<MemoryItem>) {}
     }
 
-    /** 有小应用能力、但一个小应用都没有:开局只多 miniapp_open 的入口。 */
+    /** Mini-app capability present but no mini-app exists: at the start only the miniapp_open entry is added. */
     private object NoMiniApps : com.example.shiina.core.miniapp.MiniAppPort {
         override fun list() = emptyList<com.example.shiina.core.miniapp.IndexApp>()
         override fun card(id: String): String? = null
@@ -65,7 +65,7 @@ class PromptSurfaceTest {
             toolDispatcher(FakeScreen(), web = FakeWebPort(), sandbox = FakeSandbox(SandboxStatus.Ready(network = true)), workspace = { "w" })
         }),
         "phone-sandbox-preparing" to Combo({ toolDispatcher(FakeScreen(), sandbox = FakeSandbox(SandboxStatus.NotInstalled), workspace = { "w" }) }),
-        // 已 root 的手机上用户打开了 root 命令
+        // on a rooted phone the user turned on root commands
         "phone-root" to Combo({ toolDispatcher(FakeScreen(), root = object : RootPort {
             override suspend fun run(command: String, timeoutMs: Long): RootRun = RootRun.Unavailable
         }) }),
@@ -76,9 +76,9 @@ class PromptSurfaceTest {
                     web = FakeWebPort(), inlineScreen = true, deepLinks = true,
                     memory = mem, utterances = UserUtterances(), sandbox = FakeSandbox(SandboxStatus.Ready(network = false)), workspace = { "w" },
                     personalSkills = com.example.shiina.core.learn.skills.InMemoryPersonalSkills(),
-                    // 子任务和之前几轮的记录:之前有记过运行的一轮时才有 history_read
+                    // subtasks and the records of earlier turns: history_read only exists once a previous turn was recorded
                     runSpec = com.example.shiina.core.run.RunSpec(com.example.shiina.core.run.RunId("t"), "t", "thread",
-                        priorTurns = listOf(Turn("之前", "好", "succeeded", runId = "r1"))),
+                        priorTurns = listOf(Turn("before", "ok", "succeeded", runId = "r1"))),
                     childHost = com.example.shiina.core.run.ChildRunHost { spec, _ ->
                         com.example.shiina.core.run.ChildResult(spec.id, com.example.shiina.core.run.ChildPhase.Completed, "") },
                     runRecords = NoRecords,
@@ -88,15 +88,15 @@ class PromptSurfaceTest {
         },
     )
 
-    /** [open] 时上一轮用过三组:开局都展开(本任务提供了的);否则都收着,只有入口。 */
+    /** With [open] the three groups were used in the previous turn: at the start they are all expanded (as provided by this task); otherwise they are all collapsed, leaving only the entries. */
     private fun offered(c: Combo, open: Boolean = true): FakeRequestCapture = runBlocking {
         val m = FakeRequestCapture()
         AgentLoop(m, c.tools(), SystemPrompt.identity(), flags = c.flags, memory = c.memory)
-            .run("t", if (open) listOf(Turn("之前", "好", "succeeded", groups = listOf("phone", "web", "sandbox"))) else emptyList())
+            .run("t", if (open) listOf(Turn("before", "ok", "succeeded", groups = listOf("phone", "web", "sandbox"))) else emptyList())
         m
     }
 
-    /** 每种组合各组都展开时的系统提示词(收着时的样子见 layeredSurfaces)。 */
+    /** The system prompt of each combination with every group expanded (for the collapsed wording see layeredSurfaces). */
     @Test fun systemPromptPerCombination() {
         for ((name, c) in combos) {
             val m = offered(c)
@@ -105,28 +105,28 @@ class PromptSurfaceTest {
     }
 
     @Test fun toolDefinitions() {
-        // 同名工具按本任务有几块屏可能有几种定义(多一个 surface 参数),入口工具收着时另有短说明:每种都列出
+        // a tool of the same name may have several definitions depending on how many screens this task has (one more surface parameter), and an entry tool has a short description while collapsed: list them all
         val all = combos.values.flatMap { offered(it).tools + offered(it, open = false).tools }
             .distinctBy { it.name + it.description + it.parametersJsonSchema }.sortedBy { it.name }
         PromptSurface.check("tools", PromptSurface.tools(all))
     }
 
     /**
-     * 分层之后各情形下第一次请求的全貌(系统提示词 + 每个工具的定义全文),组合同 everything、按产品路径不给确认工具:
-     * chat 只聊天(都收着)、phone / web 上一轮用过那一组(开局展开)、all 三组都展开。大小另写进 layers/sizes。
+     * The whole first request in each case after layering (system prompt + the full text of every tool definition), with the everything combination and no confirmation tools on the product path:
+     * chat talks only (all collapsed), phone / web the group used in the previous turn (expanded at the start), all all three expanded. Sizes are written separately to layers/sizes.
      */
     @Test fun layeredSurfaces() {
         val c = combos.getValue("everything")
         val sizes = StringBuilder()
         for ((name, groups) in LAYERS) {
             val m = FakeRequestCapture()
-            val prior = if (groups.isEmpty()) emptyList() else listOf(Turn("之前", "好", "succeeded", groups = groups))
+            val prior = if (groups.isEmpty()) emptyList() else listOf(Turn("before", "ok", "succeeded", groups = groups))
             runBlocking { AgentLoop(m, c.tools(), SystemPrompt.identity(), flags = c.flags, memory = c.memory, confirmations = null).run("t", prior) }
             PromptSurface.check("layers/$name", PromptSurface.layer(m.system!!, m.tools))
             val system = m.system!!.toByteArray().size
             val tools = m.tools.sumOf { (it.name + it.description + it.parametersJsonSchema).toByteArray().size }
             val tokens = TokenEstimate.of(listOf(com.example.shiina.core.model.Message(com.example.shiina.core.model.Role.User,
-                listOf(Part.Text(m.system!! + m.tools.joinToString("") { it.name + it.description + it.parametersJsonSchema })), com.example.shiina.core.model.Author.Mika)))
+                listOf(Part.Text(m.system!! + m.tools.joinToString("") { it.name + it.description + it.parametersJsonSchema })), com.example.shiina.core.model.Author.Shiina)))
             sizes.appendLine("$name: system $system bytes, ${m.tools.size} tools $tools bytes, total ${system + tools} bytes, ~$tokens tokens")
         }
         print(sizes)
@@ -137,19 +137,19 @@ class PromptSurfaceTest {
         PromptSurface.check("roles", PromptSurface.roles())
     }
 
-    /** 人格层:固定头尾和正文的全文,审改动时直接看差在哪。没有人格时其余金样不受影响。 */
+    /** The persona layer: the full text of the fixed head and tail plus the body, so a change can be seen directly when reviewing. With no persona the other goldens are unaffected. */
     @Test fun personaLayer() {
-        PromptSurface.check("persona/layer", com.example.shiina.core.prompt.PersonaPrompt.layer("测试人格", "先给结论,再展开;少用感叹号。")!!)
+        PromptSurface.check("persona/layer", com.example.shiina.core.prompt.PersonaPrompt.layer("Test persona", "lead with the conclusion, then expand; use few exclamation marks")!!)
     }
 
-    /** 改了称呼之后模型多看到、看到不一样的那几段:身份那一段、「Mika 是 App 的名字」的说明、人格层的固定头。 */
+    /** The sections the model sees more of, or differently, after the assistant is renamed: the identity section, the note that "Shiina is the app's name", and the persona layer's fixed head. */
     @Test fun personaRenamed() {
-        val identity = SystemPrompt.identity("辉夜").substringBefore("\n\nPrinciples:")
-        val layer = com.example.shiina.core.prompt.PersonaPrompt.layer("测试人格", "先给结论。", assistant = "辉夜")!!.substringBefore("\n\nWhat the persona may change")
+        val identity = SystemPrompt.identity("Kaguya").substringBefore("\n\nPrinciples:")
+        val layer = com.example.shiina.core.prompt.PersonaPrompt.layer("Test persona", "lead with the conclusion.", assistant = "Kaguya")!!.substringBefore("\n\nWhat the persona may change")
         PromptSurface.check("persona/renamed", identity + "\n\n---\n\n" + layer)
     }
 
-    /** 带选项的人格层:固定头尾 + 选项的句子 + 用户写的。 */
+    /** The persona layer with options: fixed head and tail + the option sentences + what the user wrote. */
     @Test fun personaLayerWithOptions() {
         val style = com.example.shiina.core.prompt.PersonaStyle(
             base = com.example.shiina.core.prompt.PersonaStyle.Base.Crisp,
@@ -157,7 +157,7 @@ class PromptSurfaceTest {
             length = com.example.shiina.core.prompt.PersonaStyle.Level.Less,
             progress = com.example.shiina.core.prompt.PersonaStyle.Level.Less,
         )
-        PromptSurface.check("persona/layer-options", com.example.shiina.core.prompt.PersonaPrompt.layer("测试人格", "先给结论,再展开;少用感叹号。", style)!!)
+        PromptSurface.check("persona/layer-options", com.example.shiina.core.prompt.PersonaPrompt.layer("Test persona", "lead with the conclusion, then expand; use few exclamation marks", style)!!)
     }
 
     @Test fun feedbackFromTools() {
@@ -173,7 +173,7 @@ class PromptSurfaceTest {
         override suspend fun events(runId: String) = emptyList<com.example.shiina.core.run.record.RunEvent>()
     }
 
-    /** 只回一个 finish:记下开工那次请求的系统提示词和工具。 */
+    /** Answers only with a finish: records the system prompt and tools of the request that started the run. */
     private class FakeRequestCapture : com.example.shiina.core.model.ChatModel {
         override val capabilities = com.example.shiina.core.model.Capabilities(toolCalls = true, vision = false, contextTokens = 128_000, reasoning = false)
         var system: String? = null

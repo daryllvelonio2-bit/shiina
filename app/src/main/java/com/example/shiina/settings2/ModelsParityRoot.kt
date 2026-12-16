@@ -55,7 +55,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * P228 — model sub-pages parity root (Mika `ModelSubPage`).
+ * P228 — model sub-pages parity root (Shiina `ModelSubPage`).
  *
  * Real today, all read from the persisted stores: Providers list + per-provider
  * detail (P42/P41: editable base URL, kind, the sealed key pool — masked
@@ -379,9 +379,18 @@ fun ModelsParityRoot(
             }
         }
         ParitySection("Roles", "Roles" in expanded, { toggle("Roles") }) {
+            // M18: with no provider saved there is nothing to pick, so the role rows
+            // (main model first) are replaced by the honest "connect one" line —
+            // the same rule the onboarding step follows.
+            if (providers.isEmpty()) {
+                HonestEmptyRow(
+                    "No provider yet",
+                    "Connect a provider and the main model is picked for you; the other roles stay on the main model until then.",
+                )
+            }
             ListRow(
                 "Main model", value = mainModel ?: "Not set",
-                first = true, chevron = false,
+                first = providers.isNotEmpty(), chevron = false,
             )
             ListRow("Vision model", value = vision, chevron = false)
             ListRow("Light model", value = light ?: "Use main model", chevron = false)

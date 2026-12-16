@@ -11,10 +11,10 @@ import java.io.File
 import kotlin.math.max
 
 /**
- * P177/P178 capture seam (capsule-local driver for Mika's
+ * P177/P178 capture seam (capsule-local driver for Shiina's
  * `capsule/RegionCapture.kt`).
  *
- * Mika's driver is a `CapsuleController` extension built on its overlay
+ * Shiina's driver is a `CapsuleController` extension built on its overlay
  * host (`takeFreshShot`/`OverlayConceal`), an a11y-tree snapshot plus OCR
  * (`MainScreenCapture.snapshot`/`PhoneOcr.read`), app-access share checks
  * and a chat-side `PendingScreen`. Shiina has no CapsuleController and no
@@ -25,7 +25,7 @@ import kotlin.math.max
  *   `ScreenAccessibility.MainShot` (API 30+ `takeScreenshot`; NO
  *   MediaProjection consent flow is involved on either side);
  * - the mostly-black secure-window check (sampled luma, ported from
- *   Mika `media/BitmapImageOps.isMostlyBlack`, which Shiina lacks);
+ *   Shiina `media/BitmapImageOps.isMostlyBlack`, which Shiina lacks);
  * - staging the finished image: render crop+marks to a bitmap
  *   ([RegionBitmap.render]), JPEG-encode, write a cache file, and hand
  *   the file path to [CapsuleStateHolder]'s pending-image slot.
@@ -39,7 +39,7 @@ import kotlin.math.max
  * itself only screenshots and maps the result.
  *
  * Deliberately NOT ported yet (no Shiina source exists to feed them):
- * the a11y-tree/OCR text spans Mika feeds to `RegionText.apply` (public
+ * the a11y-tree/OCR text spans Shiina feeds to `RegionText.apply` (public
  * in `capsule/region/RegionRedaction.kt`). A host that later supplies
  * spans can compute the crop-local lines there; the staged image file
  * does not depend on them.
@@ -99,7 +99,7 @@ private fun writeStagedImage(context: Context, bitmap: Bitmap, region: Boolean):
 }
 
 /**
- * Mostly-black frame check, ported from Mika `media/BitmapImageOps.isMostlyBlack`:
+ * Mostly-black frame check, Shiina `media/BitmapImageOps.isMostlyBlack`:
  * pre-API-34 secure windows screenshot as near-black frames instead of
  * failing, so the driver treats one as Secure rather than offering a
  * black frozen frame to crop.

@@ -15,28 +15,28 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 /**
- * 一次 web_read_page 要什么:[url] 为 null 读当前标签,给了在临时后台标签里读;[unfold] 为真时收起的列表块也全文给出
- * (分段的 offset 按同一种 unfold 算)。
+ * What one web_read_page wants: null [url] reads the current tab, a given url reads in a temporary background tab; [unfold] true also gives folded list blocks in full
+ * (segment offsets use the same unfold mode).
  */
 data class PageRead(
     val maxChars: Int,
     val offset: Int,
     val unfold: Boolean = false,
     val url: String? = null,
-    /** 读之前滚一遍触发懒加载、等正文稳定;核查取证时为 false,只读不动页面。 */
+    /** Scroll once before reading to trigger lazy loading and let the body settle; false for evidence checks, read-only. */
     val lazy: Boolean = true,
 )
 
-/** 分段读出的正文:[text] 是这一段,[nextOffset] 是下一段的起点,读完为 null。 */
+/** Body read in segments: [text] is this segment, [nextOffset] the next segment's start, null when finished. */
 data class PageSegment(val text: String, val nextOffset: Int?) {
-    /** 这一段后面还有字。 */
+    /** More text follows this segment. */
     val truncated: Boolean get() = nextOffset != null
 }
 
 /**
- * 整页正文里这一次要的那一段:从 [PageRead.offset] 起、至多 [PageRead.maxChars] 个 UTF-16 单元。
- * 切点落在一对代理中间时退一格,整个 emoji 留给下一段——不然这一段以半个字符结尾、下一段从另外半个开始,两段里它都是乱码,
- * 而 nextOffset 正指在它中间,哪一段都读不到完整的它。
+ * This round's segment of the full-page body: from [PageRead.offset], at most [PageRead.maxChars] UTF-16 units.
+ * A cut landing mid-surrogate steps back one, leaving the whole emoji to the next segment -- otherwise this segment ends mid-character, the next starts with the other half, and both garble it,
+ * with nextOffset pointing inside it so neither segment can read it whole.
  */
 fun PageRead.segment(text: String): PageSegment {
     val start = offset.coerceIn(0, text.length)
@@ -44,15 +44,15 @@ fun PageRead.segment(text: String): PageSegment {
     return PageSegment(text.substring(start, end), end.takeIf { it < text.length })
 }
 
-/** 这页读出来怎么样:正文够不够、要不要先登录、被不被拒、内容是不是主要在图里。[wire] 是给模型的写法。 */
+/** How this page read: enough body, sign-in needed, refusal, or content mainly in images. [wire] is the model-facing rendering. */
 enum class ReadVerdict(val wire: String) {
     OK("ok"), THIN("thin"), NEEDS_SIGN_IN("needs_sign_in"), REFUSED("refused"), IMAGE_TEXT("image_text"),
 }
 
 /**
- * 读页的质量信号:[chars] 是整页正文字数(按这次的收起方式),[textDensity] 是正文里不是链接文字的比例,
- * [cause] 是判定依据的简短说明;[published]/[updated] 是页面自己声明的时间;[dialogs] 是开着的对话框个数(放在正文最前),
- * [folded] 是收起成一行的列表块个数。
+ * Read-quality signals: [chars] is the full-page body character count (under this round's folding), [textDensity] the share of body text that is not link text,
+ * [cause] a short verdict rationale; [published]/[updated] the page's own declared times; [dialogs] the open dialog count (placed at the body's front),
+ * [folded] the number of list blocks folded to one line.
  */
 data class ReadQuality(
     val chars: Int,
@@ -66,54 +66,54 @@ data class ReadQuality(
 )
 
 /**
- * 页面脚本的整页读取结果(page.js 的 digest)交到这里:决定哪些列表块收起、拼出正文、判定质量、挑出声明的时间。
- * 页面脚本只按结构采集(地标角色、链接占比、重复的子结构、图片的位置),判断都在这里,不按网站区分。
- * 页面脚本挑候选块用的门槛也从这里给([scriptOptions]),两边只有一份。
+ * The page-script full-page read result (page.js digest) arrives here: decide folded list blocks, assemble the body, judge quality, extract declared times.
+ * The page script collects structure only (landmark roles, link share, repeated substructures, image positions); all judgment lives here, site-agnostic.
+ * Candidate thresholds for the page script also come from here ([scriptOptions]), keeping a single copy.
  */
 object PageDigest {
-    /** 正文短于它算 thin。 */
+    /** Bodies shorter than this count as thin. */
     const val THIN_CHARS = 200
-    /** 候选块:至少这么多个链接,链接文字至少占这么多(页面脚本按它挑候选,这里再细判)。 */
+    /** Candidate blocks: at least this many links, link text at least this share (the page script pre-picks by these; final judgment here). */
     const val CANDIDATE_MIN_LINKS = 5
     const val CANDIDATE_LINK_SHARE = 0.5
-    /** 链接文字占一块文字的比例到这里,就是一串链接列表(推荐、目录)。 */
+    /** Link text at this share of a block's text makes it a link list (recommendations, indexes). */
     const val LINK_LIST_SHARE = 0.7
-    /** 子元素重复同一结构(卡片列表)时,链接占比到这里就够。 */
+    /** With repeated child structures (card lists), this link share suffices. */
     const val REPEATED_LINK_SHARE = 0.5
     const val MIN_REPEAT = 5
-    /** 地标块(导航、页脚、侧栏)链接至少占这么多才收起;以文字为主的侧栏、页脚照读。 */
+    /** Landmark blocks (nav, footer, sidebar) fold only at this link share; text-heavy sidebars/footers read normally. */
     const val LANDMARK_LINK_SHARE = 0.3
-    /** 一个列表块占地标以外文字的比例到这里,它就是正文本身(目录页、搜索结果页),不收起。 */
+    /** A list block at this share of non-landmark text is the body itself (index/search-result pages); never fold it. */
     const val DOMINANT_SHARE = 0.4
-    /** 收起之后至少要留下这么多比例的文字;不够就从最大的块起放回。 */
+    /** Folding must leave at least this share of text; otherwise restore blocks largest-first. */
     const val MIN_LEFT_SHARE = 0.1
-    /** 图片、画布盖住页面开头的比例到这里,而字又少,算 image_text。 */
+    /** Images/canvas covering this share of the page opening with little text counts as image_text. */
     const val PICTURE_SHARE = 0.5
     const val PICTURE_MAX_CHARS = THIN_CHARS * 4
-    /** 小于这个边长(CSS 像素)的图不算:图标、头像、分隔线。 */
+    /** Images under this side length (CSS pixels) do not count: icons, avatars, dividers. */
     const val MIN_PICTURE_PX = 48
-    /** 登录框(密码框所在的那一块)的文字占整页文字的比例到这里,这页就是登录页。 */
+    /** Sign-in box (the block holding the password field) text at this share of page text means a sign-in page. */
     const val SIGN_IN_BOX_SHARE = 0.5
     private const val COVER_GRID = 64
     private const val PREVIEW_ITEMS = 6
     private const val PREVIEW_CHARS = 120
     private val LANDMARKS = setOf("navigation", "footer", "complementary")
 
-    /** 登录框、标题、对话框里出现这些字,且有密码框,就是要先登录。比对时去掉空白、不分大小写。 */
-    private val SIGN_IN_WORDS = listOf("登录", "登入", "登陆", "signin", "login", "logon", "账号", "帐号", "密码", "password")
+    /** These words in the sign-in box, title, or dialogs plus a password field mean sign-in first. Compared whitespace-free and case-insensitively. */
+    private val SIGN_IN_WORDS = listOf("signin", "sign in", "login", "logon", "account", "password")
 
-    /** 页面脚本 digest 的参数(候选块门槛)。 */
+    /** Page-script digest parameters (candidate thresholds). */
     val scriptOptions: String get() = """{"minLinks":$CANDIDATE_MIN_LINKS,"linkShare":$CANDIDATE_LINK_SHARE}"""
 
-    /** 一个链接:[group] 是它所在的列表块(不在块里为 -1)。 */
+    /** One link: [group] is its containing list block (-1 outside blocks). */
     data class Link(val text: String, val url: String, val group: Int)
 
-    /** 正文的一段:一行文字,或一个可收起的列表块。 */
+    /** A body segment: one text line, or a foldable list block. */
     sealed interface Part {
         data class Line(val text: String) : Part
         /**
-         * [kind] 为 navigation/footer/complementary(按地标)或 links(按链接占比认出的列表);[lines] 是块里的文字,
-         * [chars]/[linkChars] 是块里全部文字和链接文字的字数,[repeat] 是同一结构的子元素个数,[links] 是块里的链接个数。
+         * [kind] is navigation/footer/complementary (by landmark) or links (recognized by link share); [lines] is the block's text,
+         * [chars]/[linkChars] are total and link-text character counts, [repeat] the same-structure child count, [links] the block's link count.
          */
         data class Group(
             val kind: String, val label: String, val lines: List<String>,
@@ -124,26 +124,26 @@ object PageDigest {
         }
     }
 
-    /** 一张图在页面上的位置(文档坐标,CSS 像素)。 */
+    /** An image's position on the page (document coordinates, CSS pixels). */
     data class Box(val x: Int, val y: Int, val w: Int, val h: Int)
 
-    /** 判定用的页面迹象(都来自页面脚本)。 */
+    /** Page signals for judgment (all from the page script). */
     data class Signals(
         val passwordFields: Int = 0,
-        /** 登录框(密码框往上、不含正文的最大那一块,遇到表单或对话框就停)自己的文字占整页文字的比例。 */
+        /** Sign-in box text share of page text (the largest body-less block upward from the password field, stopping at forms/dialogs). */
         val signInBoxShare: Double = 0.0,
-        /** 找登录字样的地方:登录框的文字、页面标题、对话框开头。 */
+        /** Where sign-in wording is sought: sign-in box text, page title, dialog openings. */
         val signInText: List<String> = emptyList(),
-        /** 醒目处的文字(标题、h1–h3、对话框开头),给拦截判定用。 */
+        /** Prominent text (title, h1-h3, dialog openings), used for barrier judgment. */
         val prominent: List<String> = emptyList(),
-        /** 页面开头的区域(宽, 高)和里面的图片、画布、视频。 */
+        /** The page-opening region (width, height) with its images, canvases, and videos. */
         val regionW: Int = 0,
         val regionH: Int = 0,
         val pictures: List<Box> = emptyList(),
         val frames: List<String> = emptyList(),
         val textChars: Int = 0,
         val linkChars: Int = 0,
-        /** 页面声明的时间:(来源, 原值),来源如 ld:datePublished、meta:article:published_time、itemprop:dateModified、time。 */
+        /** Page-declared times: (source, raw value); sources like ld:datePublished, meta:article:published_time, itemprop:dateModified, time. */
         val dates: List<Pair<String, String>> = emptyList(),
     )
 
@@ -157,10 +157,10 @@ object PageDigest {
         val signals: Signals,
     )
 
-    /** 拼好的结果;[folded] 是这次收起了几块。 */
+    /** Assembled result; [folded] counts blocks folded this round. */
     data class Rendered(val text: String, val links: List<Pair<String, String>>, val folded: Int)
 
-    // ---------- 解析 ----------
+    // ---------- Parsing ----------
 
     fun parse(o: JsonObject): Digest {
         fun str(e: JsonElement?) = (e as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
@@ -214,12 +214,12 @@ object PageDigest {
         )
     }
 
-    // ---------- 收起 ----------
+    // ---------- Folding ----------
 
     /**
-     * 哪些块收起(按块在 [Digest.parts] 里的序号,只数块)。地标块链接够多就收;链接列表要链接占得多,
-     * 且不能占了地标以外文字的大头(那是正文本身);最大的块是链接列表、又比块外的文字还多时它就是正文,不收;
-     * 收完剩下的文字不到 [MIN_LEFT_SHARE] 时从最大的块起放回。
+     * Which blocks fold (by block index in [Digest.parts], blocks only). Landmarks fold at enough links; link lists need a high link share,
+     * and must not dominate non-landmark text (that is the body itself); the largest block, when a link list outweighing outside text, is the body and never folds;
+     * when folding leaves under [MIN_LEFT_SHARE] text, restore blocks largest-first.
      */
     fun foldSet(parts: List<Part>): Set<Int> {
         val groups = parts.filterIsInstance<Part.Group>()
@@ -234,7 +234,7 @@ object PageDigest {
             val wanted = if (g.landmark) g.linkShare >= LANDMARK_LINK_SHARE
             else (g.linkShare >= LINK_LIST_SHARE || (g.repeat >= MIN_REPEAT && g.linkShare >= REPEATED_LINK_SHARE)) &&
                 g.size() < outsideLandmarks * DOMINANT_SHARE
-            // 最大的块若是链接列表、又比块外的文字还多,它就是正文(地标按页面自己的声明照收)
+            // The largest block, when a link list outweighing outside text, is the body (landmarks still fold per the page's own declaration).
             wanted && !(i == largest && !g.landmark && g.size() > free)
         }.toMutableSet()
         while (fold.isNotEmpty() && total - fold.sumOf { groups[it].size() } < total * MIN_LEFT_SHARE) {
@@ -243,7 +243,7 @@ object PageDigest {
         return fold
     }
 
-    /** 拼正文:对话框在最前,收起的块各占一行。链接表只要还看得见的,同一地址只留一次。 */
+    /** Assemble the body: dialogs first, each folded block one line. The link table keeps each visible URL once. */
     fun render(d: Digest, unfold: Boolean): Rendered {
         val folded = if (unfold) emptySet() else foldSet(d.parts)
         val lines = ArrayList<String>()
@@ -271,11 +271,11 @@ object PageDigest {
         return "<<collapsed $name · $count · $sample>>"
     }
 
-    // ---------- 判定 ----------
+    // ---------- Judgment ----------
 
     /**
-     * 判定这页读得怎么样。[check] 是网页障碍判定(用醒目处的文字、跨源框架、HTTP 状态做的,见 [barrierFacts]),
-     * [httpStatus] 是主文档的 HTTP 错误状态。先看拒绝,再看登录,再看是不是图,最后看字数。
+     * Judge how this page read. [check] is the web-barrier verdict (from prominent text, cross-origin frames, and HTTP status; see [barrierFacts]),
+     * [httpStatus] is the main document's HTTP error status. Order: refusal, then sign-in, then image-dominance, then length.
      */
     fun verdict(chars: Int, s: Signals, check: ScreenCheck?, httpStatus: Int?): Pair<ReadVerdict, String?> {
         val reason = check?.takeoverReason
@@ -300,8 +300,8 @@ object PageDigest {
     }
 
     /**
-     * 页面开头区域里被图盖住的比例:在区域上铺一张格子,数格子中心落在哪张图里;重叠的图只算一次,
-     * 边长小于 [MIN_PICTURE_PX] 的不算。
+     * Image-covered share of the opening region: lay a grid over it and count cell centers landing in images; overlapping images count once,
+     * Sides under [MIN_PICTURE_PX] do not count.
      */
     fun pictureShare(s: Signals): Double {
         val w = s.regionW
@@ -320,7 +320,7 @@ object PageDigest {
         return covered.toDouble() / (rows * cols)
     }
 
-    /** 给 [WebBarrier.classify] 的事实:只拿醒目处的文字(文章里提到「验证码」不算),密码框另判。 */
+    /** Facts for [WebBarrier.classify]: prominent text only (a "verification code" mentioned in article text does not count); password fields judged separately. */
     fun barrierFacts(d: Digest, httpStatus: Int?, host: String?): WebFacts = WebFacts(
         base = ScreenFacts(
             currentApp = host, hasWindow = true, readableElements = 1, changing = false, blackFrames = emptyList(),
@@ -329,18 +329,18 @@ object PageDigest {
         httpStatus = httpStatus, frameUrls = d.signals.frames, host = host,
     )
 
-    /** 正文里不是链接文字的比例,两位小数;没有字为 0。 */
+    /** Non-link share of body text, two decimals; no text means 0. */
     fun density(s: Signals): Double {
         if (s.textChars <= 0) return 0.0
         val share = 1.0 - s.linkChars.coerceAtMost(s.textChars).toDouble() / s.textChars
         return Math.round(share * 100) / 100.0
     }
 
-    // ---------- 时间 ----------
+    // ---------- Times ----------
 
     /**
-     * 页面声明的发布时间与更新时间:先看结构化的声明(JSON-LD,再 meta,再 itemprop),最后才看正文里的 <time>;
-     * 同一类里按出现先后。读不懂的值跳过。
+     * Page-declared publish/update times: structured declarations first (JSON-LD, then meta, then itemprop), body <time> elements last;
+     * Within a class, document order. Unparseable values are skipped.
      */
     fun dates(s: Signals): Pair<String?, String?> {
         fun rank(src: String) = when {
@@ -362,7 +362,7 @@ object PageDigest {
     private val UPDATED_HINTS = listOf("modified", "updated", "lastmod", "revised")
     private val PLAIN_DATE_KEYS = setOf("meta:date", "meta:dc.date")
 
-    /** 整页读取的质量。 */
+    /** Full-page read quality. */
     fun quality(d: Digest, r: Rendered, check: ScreenCheck?, httpStatus: Int?): ReadQuality {
         val (v, cause) = verdict(r.text.length, d.signals, check, httpStatus)
         val (pub, upd) = dates(d.signals)
@@ -371,8 +371,8 @@ object PageDigest {
 }
 
 /**
- * 页面上写的时间读成 ISO-8601。按顺序取出数字段:四位的年、月、日,再可能有时、分、秒(小数秒丢掉),
- * 时间后面跟 Z 或 ±时[:分] 就是时区。年月日之间是什么符号都行(-、/、.、年月日)。认不出年月日、数值不成立为 null。
+ * Parse times written on the page into ISO-8601. Take numeric fields in order: 4-digit year, month, day, then optional hour, minute, second (fractional seconds dropped),
+ * A following Z or +/-hour[:minute] is the timezone. Any separator may sit between date fields (-, /, .). Unrecognized or invalid dates are null.
  */
 object DeclaredTime {
     private class Scan(val s: String) {
@@ -393,7 +393,7 @@ object DeclaredTime {
         sc.skipNonDigits()
         val year = sc.digits().takeIf { it.length == 4 }?.toInt() ?: return null
         val nums = ArrayList<Int>()
-        // 月、日:中间隔一个分隔符
+        // Month/day: separated by one separator character.
         repeat(2) {
             val sep = sc.peek() ?: return null
             if (sep.isDigit() || sep.isWhitespace() && nums.isEmpty()) return null
@@ -402,8 +402,7 @@ object DeclaredTime {
             nums += n.toInt()
         }
         val date = runCatching { LocalDate.of(year, nums[0], nums[1]) }.getOrNull() ?: return null
-        if (sc.peek() == '日') sc.i++
-        // 时间:T 或空格后的 时:分[:秒]
+                // Time: T or space then hour:minute[:second].
         val tStart = sc.i
         if (sc.peek() == 'T' || sc.peek() == 't' || sc.peek() == ' ') sc.i++ else return date.toString()
         val hour = sc.digits().takeIf { it.length in 1..2 }?.toInt()
@@ -421,7 +420,7 @@ object DeclaredTime {
         return local + (zone(sc) ?: "")
     }
 
-    /** Z、+08:00、+0800、-05 这样的时区;没有为 null。 */
+    /** Timezones like Z, +08:00, +0800, -05; null when absent. */
     private fun zone(sc: Scan): String? {
         while (sc.peek() == ' ') sc.i++
         val c = sc.peek() ?: return null

@@ -4,29 +4,29 @@ import com.example.shiina.core.learn.skills.PersonalSkill
 import kotlinx.coroutines.CancellationException
 
 /**
- * 一次整理的编排:整理出技能、写进待确认。
+ * Orchestration of one summarisation: summarise into a skill, write it into awaiting-confirmation.
  *
- * 用户在总结期间丢弃这次示范、或已经开始新的示范,就什么都不写——模型已经回来的稿也不能落到待确认里,
- * 否则技能清单里会出现一份没人认领的草稿。写盘本身由调用方在同一把锁里再核对一次会话,
- * 这里的两道 [current] 检查只是把「不用再往下走」早一点发现(模型调用也是一笔花费)。
+ * If the user discards this demonstration during summarisation, or has already started a new one, nothing is written -- even a draft the model has returned must not land in awaiting-confirmation,
+ * otherwise an unclaimed draft appears in the skill list. The write itself is re-checked by the caller under the same lock against the session,
+ * so the two [current] checks here only discover "no need to go further" early (a model call is a cost too).
  */
 object TeachSummary {
     sealed interface Outcome {
-        /** 草稿写进了待确认;[byModel] 说明正文是不是模型写的。 */
+        /** The draft was written into awaiting-confirmation; [byModel] says whether the body was written by the model. */
         data class Drafted(val draftId: String, val skill: PersonalSkill, val byModel: Boolean) : Outcome
 
-        /** 这次示范还在,但没整理出能用的稿。 */
+        /** This demonstration still exists, but no usable draft was produced. */
         data object Failed : Outcome
 
-        /** 会话已经被丢弃或换成了新的一次,什么都没写。 */
+        /** The session was discarded or replaced by a new one; nothing was written. */
         data object Abandoned : Outcome
     }
 
     /**
-     * @param current 现在还是不是这一次示范
-     * @param build 交给模型或本机整理
-     * @param store 写进待确认并记进会话;会话已经不是这一次时必须返回 false
-     * @param newId 新草稿的编号
+     * @param current whether it is still this same demonstration now
+     * @param build summarise with the model or locally
+     * @param store write into awaiting-confirmation and record in the session; must return false when the session is no longer this one
+     * @param newId the new draft's id
      */
     suspend fun run(
         current: () -> Boolean,

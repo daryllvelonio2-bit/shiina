@@ -1,15 +1,15 @@
 package com.example.shiina.core.device.shell
 
-/** 从系统配对窗口上读到的配对码和端口;没读到或有歧义时为 null。 */
+/** Pairing code and port read from the system pairing window; null when unread, ambiguous, or absent. */
 data class PairingScreenReading(val code: String?, val port: Int?)
 
-/** 用读到的码去配对;[port] 为空时用找到的配对端口。 */
+    /** Pair using the code read; when [port] is empty, use the pairing port found. */
 data class PairingAttempt(val code: String, val port: Int?)
 
 /**
- * 从一个窗口的全部文字里认出配对码和「IP:端口」。只看文字的样子,不靠控件 id、界面语言或某种布局:
- * 配对码是整段文字恰好 6 位数字(中间可以有空格);端口取「IPv4:端口」或「[IPv6]:端口」里冒号后的数字。
- * 同一窗口里出现两个不同的码或端口就当没读到,宁可退回让用户手动填。
+ * Recognize the pairing code and "IP:port" from all the text of one window. Look only at the text's shape, never at control ids, UI language or a specific layout:
+ * the pairing code is text that is exactly 6 digits (spaces allowed in between); the port is the digits after the colon in "IPv4:port" or "[IPv6]:port".
+ * Two different codes or ports in the same window count as unread; better to fall back to letting the user type them by hand.
  */
 object PairingScreen {
     private val CODE = Regex("""\d{6}""")
@@ -31,8 +31,8 @@ object PairingScreen {
     }
 
     /**
-     * 该不该拿读到的码去配对:有码、有端口(屏上读到,或已找到配对窗口)、这个码没试过,
-     * 而且助手正等着配对(不在配对中、没有已经好了)。码不对时同一个码不会再试,等配对窗口换新码。
+     * Whether to pair with the code read: a code and a port exist (read on screen, or the pairing window already found), this code has not been tried,
+     * and the helper is waiting for pairing (not already pairing, nothing already done). A wrong code is never retried; wait for the window to issue a new code.
      */
     fun attempt(
         reading: PairingScreenReading,

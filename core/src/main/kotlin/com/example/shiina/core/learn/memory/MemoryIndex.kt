@@ -5,12 +5,12 @@ import kotlin.math.ln
 import kotlin.math.max
 
 /**
- * 本机词法切词:汉字取相邻两字(单个汉字成词时保留单字),其他文字(拉丁、西里尔、阿拉伯、韩文、
- * 带组合附加符号的文字等)和数字按词、小写。汉字不走词分支,混排时也不会被并进相邻的单词。
- * [withUnigrams] 另外给出每个汉字的单字(查询用,让「辣」这类单字检索词能对上)。
+ * Local lexical tokenisation: Han characters contribute adjacent bigrams (a lone Han character stays a single-char token), other scripts (Latin, Cyrillic, Arabic, Korean,
+ * scripts with combining marks, etc.) and numbers are tokenised by word and lowercased. Han characters do not go through the word branch, so in mixed text they are not merged into a neighbouring word either.
+ * [withUnigrams] additionally yields each Han character on its own (for queries, so a single-character search term like "spicy" can match).
  */
 object Tokenize {
-    // 汉字由上面的 han 分支处理;这里排除 Han,免得「用DiDi打车」这种混排被整段当成一个词
+    // Han characters are handled by the han branch above; Han is excluded here so mixed text like "use DiDi for a ride" is not taken as one whole word
     private val WORD = Regex("[\\p{L}\\p{M}\\p{N}&&[^\\p{IsHan}]]+")
 
     fun terms(text: String, withUnigrams: Boolean = false): List<String> {
@@ -44,33 +44,33 @@ object Tokenize {
 }
 
 /**
- * content + keywords 建倒排,BM25 打分(k1=1.2,b=0.75;检索词 tf 计两倍)。
- * 记忆条数少时 IDF 按至少 [MIN_CORPUS] 条平滑,否则一两条记忆时什么都过不了阈值。
- * [search] 只返回「相关」的条目:检索词对上了,或至少两个不同的查询词(两字/单词)命中,
- * 或唯一命中的词只有这一条有、且是它的检索词。
- * 单字只参与打分,不算进这三条判断。
- * [lookup] 是用户主动查找:内容或检索词里包含查询词的都算,同一个词在好几条里都有也照样列出。
+ * content + keywords build an inverted index, scored with BM25 (k1=1.2, b=0.75; query-term tf counts double).
+ * When there are few memories, IDF is smoothed as if there were at least [MIN_CORPUS] entries, otherwise with one or two memories nothing would pass the threshold.
+ * [search] returns only "relevant" entries: a keyword matched, or at least two distinct query terms (bigrams/words) hit,
+ * or the single term that hit exists only in this entry and is one of its keywords.
+ * Single characters only take part in scoring; they do not count towards these three relevance rules.
+ * [lookup] is a user-initiated find: anything whose content or keywords contain the query counts, even if the same term appears in several entries.
  */
 class MemoryIndex(private val items: List<MemoryItem>) {
     private val docs: List<Map<String, Int>> = items.map { item ->
         val counts = HashMap<String, Int>()
         Tokenize.terms(item.content).forEach { counts.merge(it, 1, Int::plus) }
-        // 单字检索词(「辣」)本身就切成单字;多字检索词不另拆单字,免得单字噪声盖过两字命中
+        // A single-character keyword ("spicy") is itself tokenised into single characters; multi-character keywords are not split further, so single-character noise does not drown out bigram hits
         item.keywords.flatMap { Tokenize.terms(it) }.forEach { counts.merge(it, KEYWORD_TF, Int::plus) }
         counts
     }
     private val lengths = docs.map { d -> d.values.sum() }
     private val keywordTerms: List<Set<String>> = items.map { it.keywords.flatMap { k -> Tokenize.terms(k.lowercase(Locale.ROOT)) }.toSet() }
 
-    /** 按分数从高到低。 */
+    /** By score, high to low. */
     fun search(query: String, limit: Int, includePending: Boolean = false): List<Pair<MemoryItem, Double>> =
         rank(query, limit, includePending, literal = false)
 
     /**
-     * 用户主动查找(设置页的搜索框、按用户的说法找要改要删的那一条):在 [search] 的基础上,
-     * 内容或检索词里包含查询词的也返回——同一个词在好几条里都有、或者这一条没把它列为检索词,都不影响。
-     * 查询按空白分词,每个词都要在内容或某个检索词里对上一处。
-     * 顺序按分数从高到低;切词对不上、只是文字里包含的(如英文词形变化)分数为 0,排在后面。
+     * User-initiated lookup (the settings-page search box, finding the entry to edit or delete from the user's own words): on top of [search],
+     * also return entries whose content or keywords contain the query -- it does not matter if the same term appears in several entries, or this entry does not list it as a keyword.
+     * The query is split on whitespace, and every word must match somewhere in the content or in some keyword.
+     * Order is by score, high to low; matches that are only textual containment (such as English word-form variants) score 0 and sort last.
      */
     fun lookup(query: String, limit: Int, includePending: Boolean = false): List<Pair<MemoryItem, Double>> =
         rank(query, limit, includePending, literal = true)
@@ -98,10 +98,10 @@ class MemoryIndex(private val items: List<MemoryItem>) {
                 val kt = Tokenize.terms(k)
                 q.contains(k) || (kt.isNotEmpty() && kt.all { it in termSet })
             }
-            // 只撞上一个词:这个词要只此一条有,而且是这条的检索词(「以后」这类常用词撞上不算)
+            // Only one term hit: that term must exist in this entry alone and be one of its keywords (a common filler word hitting does not count)
             val relevant = keywordHit || multi.size >= 2 ||
                 (multi.size == 1 && df.getValue(multi.single()) == 1 && multi.single() in keywordTerms[i])
-            // 主动查找时,内容或检索词里含着所搜词的也列出来,不管这个词稀不稀罕、是不是检索词
+            // For an initiated lookup, also list entries whose content or keywords contain the searched term, whether or not it is rare or a keyword
             val contains = words.isNotEmpty() && words.all { w ->
                 item.content.contains(w, ignoreCase = true) || item.keywords.any { it.contains(w, ignoreCase = true) }
             }
@@ -120,12 +120,12 @@ class MemoryIndex(private val items: List<MemoryItem>) {
         const val B = 0.75
         const val KEYWORD_TF = 2
         const val MIN_CORPUS = 50
-        // 查询按空白分词:中文输入法的全角空格和粘贴来的 NBSP 也算分隔
+        // The query is split on whitespace: a fullwidth space from a CJK input method and a pasted NBSP also count as separators
         val SPACE = Regex("[\\s\\u3000\\u00A0]+")
-        // 只作用于查询词:口头的虚词两字组合,几乎每句话都有,不能单凭它们算相关
+        // Applies only to query terms: spoken filler bigrams appear in almost every sentence and cannot establish relevance on their own
         val STOP_TERMS = setOf(
-            "帮我", "给我", "一下", "我的", "不要", "这个", "那个", "可以", "一个", "用户",
-            "今天", "这次", "现在", "什么", "怎么", "我们", "一些", "看看",
+            "help", "me", "please", "my", "not", "this", "that", "can", "one", "user",
+            "today", "now", "what", "how", "we", "some", "look",
         )
     }
 }

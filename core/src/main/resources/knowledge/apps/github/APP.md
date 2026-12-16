@@ -5,28 +5,28 @@ packages: ["com.github.android"]
 aliases: ["GitHub", "github"]
 sites: ["github.com"]
 open: GitHub
-description: 代码托管与开源协作:仓库、议题、拉取请求与通知
+description: Code hosting and open-source collaboration: repositories, issues, pull requests and notifications
 ---
-## 是什么
-GitHub 是开发者代码托管与项目协作平台 App,包名 `com.github.android`。网站知识见 `github.com`。
+## What it is
+GitHub is a developer code-hosting and project-collaboration platform app, package name `com.github.android`. See `github.com` for website knowledge.
 
-## 界面
-底部导航包含四个标签:「主页 (Home)」「通知 (Notifications)」「探索 (Explore)」「个人资料 (Profile)」。
-- **主页**:展示「我的工作 (My Work)」快捷入口:议题(Issues)、拉取请求(Pull Requests)、讨论(Discussions)、仓库(Repositories)、组织(Organizations)、星标(Starred)。下方为已固定的置顶仓库(Pinned)。
-- **仓库页面**:顶部显示仓库所有者/名称、分支切换器(Branch);下方分设「代码 (Code)」「议题 (Issues)」「拉取请求 (Pull Requests)」「讨论 (Discussions)」标签。
-- **通知页**:按收件箱(Inbox)、已保存(Saved)、已完成(Done)分类,可快速滑动将通知标记为 Done 或稍后查看。
-- **拉取请求(PR)与议题(Issue)详情**:展示标题、状态徽标(Open、Merged、Closed)、发件人与时间戳、时间线对话、审查状态(Reviewers)、检查运行(Checks)。PR 详情页包含「文件变动 (Files Changed)」「提交 (Commits)」。
+## Interface
+The bottom navigation contains four tabs: "Home", "Notifications", "Explore", "Profile".
+- **Home**: shows "My Work" quick entries: Issues, Pull Requests, Discussions, Repositories, Organizations, Starred. Below are pinned repositories.
+- **Repository page**: the top shows the repository owner/name and the branch selector; below are tabs for "Code", "Issues", "Pull Requests", "Discussions".
+- **Notifications page**: categorised by Inbox, Saved and Done; you can quickly swipe to mark a notification Done or view it later.
+- **Pull Request (PR) and Issue details**: shows the title, status badges (Open, Merged, Closed), sender and timestamp, timeline conversation, review status (Reviewers), and checks. The PR details page contains "Files Changed" and "Commits".
 
-## 功能
-- **浏览代码与分支**:
-  - 进入仓库后点击分支下拉菜单可切换特定开发分支或 Tag。在文件树中点击目录逐步深入,点击源码文件阅读渲染后的代码或 Markdown 说明。
-- **处理与回复 Issue/PR**:
-  - 在 Issue 或 PR 底部评论框键入回复文本,点击「Comment」提交。
-  - 维护者点击底部的「Close issue」关闭议题;在 PR 界面满足合并条件且 CI 全绿时,可点击「Merge pull request」并确认合并。
-- **双重身份验证 (2FA / GitHub Mobile)**:
-  - 在电脑端登录 GitHub 时,手机端常弹出全屏「是否正在尝试登录?」附带双位数字匹配核验,需点击手机屏幕上与电脑端一致的数字完成授权。
+## Features
+- **Browse code and branches**:
+  - After entering a repository, tap the branch dropdown to switch to a specific development branch or tag. Tap folders in the file tree to drill down step by step, and tap a source file to read the rendered code or Markdown notes.
+- **Handle and reply to Issues/PRs**:
+  - Type reply text in the comment box at the bottom of an Issue or PR and tap "Comment" to submit.
+  - A maintainer taps "Close issue" at the bottom to close an issue; on the PR screen, when merge conditions are met and CI is all green, they can tap "Merge pull request" and confirm the merge.
+- **Two-factor authentication (2FA / GitHub Mobile)**:
+  - When signing in to GitHub on a computer, the phone often pops up a full-screen "Is this you trying to sign in?" with a two-digit number-matching verification; tap the number on the phone screen that matches the computer to complete authorisation.
 
-## 已知现象
-- **状态残留**:退出重开经常停留在上次查看的特定 Issue 或某行代码 Diff 视图中,左上角点击「←」可逐层返回仓库首页。
-- **CI 检查折叠**:PR 的 Checks 模块若包含多个自动化工作流,只展示汇总状态(如「13/14 passed」),需点击整行进入二级页面才能查看哪一项失败。
-- **合并方式选择**:点击 Merge pull request 时若仓库支持多种合并策略,会弹出「Create a merge commit」「Squash and merge」「Rebase and merge」菜单,需注意选择目标模式。
+## Known quirks
+- **Leftover state**: quitting and reopening often stays in the specific Issue or code-line Diff view last viewed; tapping the top-left "back arrow" returns level by level to the repository home.
+- **Collapsed CI checks**: if a PR's Checks module contains multiple automated workflows, only the summary status is shown (such as "13/14 passed"); tap the whole row to enter a second-level page to see which one failed.
+- **Merge method selection**: tapping Merge pull request in a repository that supports multiple merge strategies pops up a "Create a merge commit", "Squash and merge", "Rebase and merge" menu; take care to choose the target mode.

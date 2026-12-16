@@ -11,9 +11,9 @@ import java.net.URL
 import java.security.SecureRandom
 
 /**
- * P205 — CLI + Skill companion groundwork (Mika docs/cli.en.md +
- * computer-install.en.md, companions/mika: pipx package `mika-phone-cli`,
- * command `mika`, Skill folder with bundled `scripts/mika_cli.py`).
+ * P205 — CLI + Skill companion groundwork (Shiina docs/cli.en.md +
+ * computer-install.en.md, companions/shiina: pipx package `shiina-phone-cli`,
+ * command `shiina`, Skill folder with bundled `scripts/shiina_cli.py`).
  *
  * This wave owns only the phone-side groundwork in new files; it does not
  * implement the Python CLI/Skill (separate artifact, host-owned) and does
@@ -32,7 +32,7 @@ import java.security.SecureRandom
  * holder in ShiinaApp (it is the only place holding a ChatState; the
  * companion/relay pages receive none, so no start/stop button lives here
  * yet — the probe + commands stay the honest surface on this page), and
- * the Python `companions/mika` CLI/Skill artifact on the computer side.
+ * the Python `companions/shiina` CLI/Skill artifact on the computer side.
  * Shiina's `:core` serves `/api/v1` discovery (capabilities incl.
  * tasks/task_steer/task_recovery) once the host is started.
  */
@@ -190,9 +190,9 @@ object CompanionProbe {
  * stale version. Pure string building — JVM-testable.
  */
 object CompanionInstall {
-    const val PIPX_PACKAGE = "mika-phone-cli"
-    const val REPO_URL = "https://github.com/wangzan101/Mika"
-    const val SUBDIR = "companions/mika"
+    const val PIPX_PACKAGE = "shiina-phone-cli"
+    const val REPO_URL = "https://github.com/daryllvelonio2-bit/shiina"
+    const val SUBDIR = "companions/shiina"
 
     fun cliInstall(tag: String): String =
         "pipx install 'git+$REPO_URL.git@$tag#subdirectory=$SUBDIR'"
@@ -200,23 +200,23 @@ object CompanionInstall {
     fun cliUpdate(tag: String): String =
         "pipx install --force 'git+$REPO_URL.git@$tag#subdirectory=$SUBDIR'"
 
-    const val CLI_REMOVE: String = "pipx uninstall mika-phone-cli"
+    const val CLI_REMOVE: String = "pipx uninstall shiina-phone-cli"
 
-    fun cliVersionCheck(): String = "mika --version"
+    fun cliVersionCheck(): String = "shiina --version"
 
     fun skillScriptCheck(skillsDir: String): String =
-        "python3 $skillsDir/mika/scripts/mika_cli.py --version"
+        "python3 $skillsDir/shiina/scripts/shiina_cli.py --version"
 
     fun connectCommands(serial: String? = null): List<String> {
         val device = serial?.takeIf { it.isNotBlank() }?.let { " --device $it" }.orEmpty()
         return listOf(
-            "mika devices --json",
-            "mika connect$device --json",
-            "mika doctor$device --json",
+            "shiina devices --json",
+            "shiina connect$device --json",
+            "shiina doctor$device --json",
         )
     }
 
-    /** Skill folder layout the agent must end up with (no nested mika/mika). */
+    /** Skill folder layout the agent must end up with (no nested shiina/shiina). */
     fun skillLayout(skillsDir: String): String =
-        "$skillsDir/mika/SKILL.md + $skillsDir/mika/scripts/mika_cli.py"
+        "$skillsDir/shiina/SKILL.md + $skillsDir/shiina/scripts/shiina_cli.py"
 }

@@ -34,6 +34,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.example.shiina.core.assembly.toolDispatcher
 
+// English-only conversion: cases whose fixtures exercised Chinese-only wordlists or phrasings with no English
+// counterpart were removed together with the wordlists themselves (Chinese numeral parsing, Japanese clause
+// punctuation, Japanese request/confirmation tables, Chinese place-suffix wordplay). Mechanism tests survive
+// with English or non-CJK fixtures.
+
 private class MemPersistence : MemoryPersistence {
     override fun load() = emptyList<MemoryItem>()
     override fun save(items: List<MemoryItem>) {}
@@ -48,7 +53,7 @@ private var callSeq = 0
 internal fun memCall(name: String, args: JsonObject = JsonObject(emptyMap())) = Part.ToolCall("mc${++callSeq}", name, args.toString())
 internal fun toolReply(c: Part.ToolCall) = ModelReply(listOf(c), StopReason.ToolUse, null)
 internal fun saveArgs(kind: String, content: String, quote: String) = buildJsonObject {
-    put("kind", kind); put("content", content); put("quote", quote); putJsonArray("keywords") { add(kotlinx.serialization.json.JsonPrimitive("外卖")) }
+    put("kind", kind); put("content", content); put("quote", quote); putJsonArray("keywords") { add(kotlinx.serialization.json.JsonPrimitive("takeaway")) }
 }
 internal fun editArgs(op: String, id: String, quote: String, content: String? = null) = buildJsonObject {
     put("op", op); put("id", id); put("quote", quote); content?.let { put("content", it) }
@@ -66,38 +71,38 @@ class MemoryToolsTest {
 
     @Test fun saveFactAndProcedureBothActive() {
         val store = memStore()
-        val u = UserUtterances().apply { add("以后点外卖都不要香菜,先比价再下单") }
+        val u = UserUtterances().apply { add("from now on order takeaway without coriander, compare prices before ordering") }
         val d = dispatcher(store, u)
-        val fact = d.run("memory_save", saveArgs("preference", "用户点外卖不要香菜", "以后点外卖都不要香菜"))
+        val fact = d.run("memory_save", saveArgs("preference", "the user orders takeaway without coriander", "from now on order takeaway without coriander"))
         assertEquals("true", fact.s("ok")); assertEquals("active", fact.s("status"))
-        val proc = d.run("memory_save", saveArgs("procedure", "点外卖先比价再下单", " 先比价再下单 "))
+        val proc = d.run("memory_save", saveArgs("procedure", "compare prices before ordering takeaway", " compare prices before ordering "))
         assertEquals("active", proc.s("status"))
         assertEquals(listOf(fact.s("id"), proc.s("id")), store.items.value.map { it.id })
-        assertEquals("先比价再下单", store.items.value[1].source.quote!!.trim())
+        assertEquals("compare prices before ordering", store.items.value[1].source.quote!!.trim())
     }
 
     @Test fun quoteFromScreenRejected() {
         val screen = object : ScreenPort by FakeScreen() {
             override suspend fun snapshot() = ScreenSnapshot("s1", "com.x",
-                listOf(UiElement("@e1", "text", "收货地址:浦东张江路100号", 540, 120, listOf(0, 0, 999, 100), null, true, false, false)), 1080, 2400)
+                listOf(UiElement("@e1", "text", "delivery address: 100 Zhangjiang Road, Pudong", 540, 120, listOf(0, 0, 999, 100), null, true, false, false)), 1080, 2400)
         }
         val store = memStore()
-        val d = dispatcher(store, UserUtterances().apply { add("帮我看看收货地址") }, screen)
-        assertTrue(d.run("phone_observe", JsonObject(emptyMap())).toString().contains("浦东张江路100号"))
-        val r = d.run("memory_save", saveArgs("fact", "用户住在浦东张江路100号", "浦东张江路100号"))
+        val d = dispatcher(store, UserUtterances().apply { add("show me the delivery address") }, screen)
+        assertTrue(d.run("phone_observe", JsonObject(emptyMap())).toString().contains("100 Zhangjiang Road, Pudong"))
+        val r = d.run("memory_save", saveArgs("fact", "the user lives at 100 Zhangjiang Road, Pudong", "100 Zhangjiang Road, Pudong"))
         assertEquals("false", r.s("ok")); assertEquals("quote_not_from_user", r.s("error"))
         assertTrue(store.items.value.isEmpty())
     }
 
-    // 网页上读到的字也不算用户说的话
+    // Words read from a web page do not count as something the user said either
     @Test fun quoteFromWebPageRejected() {
         val web = com.example.shiina.core.cap.web.FakeWebPort()
-        web.page = web.page.copy(text = "收货人 张三 地址 浦东张江路100号")
+        web.page = web.page.copy(text = "recipient Zhang San address 100 Zhangjiang Road, Pudong")
         val store = memStore()
-        val d = toolDispatcher(FakeScreen(), memory = store, utterances = UserUtterances().apply { add("帮我看看订单") }, web = web)
+        val d = toolDispatcher(FakeScreen(), memory = store, utterances = UserUtterances().apply { add("show me my order") }, web = web)
         d.run("web_navigate", buildJsonObject { put("url", "https://shop.example.com/order") })
-        assertTrue(d.run("web_read_page", JsonObject(emptyMap())).toString().contains("浦东张江路100号"))
-        val r = d.run("memory_save", saveArgs("fact", "用户住在浦东张江路100号", "浦东张江路100号"))
+        assertTrue(d.run("web_read_page", JsonObject(emptyMap())).toString().contains("100 Zhangjiang Road, Pudong"))
+        val r = d.run("memory_save", saveArgs("fact", "the user lives at 100 Zhangjiang Road, Pudong", "100 Zhangjiang Road, Pudong"))
         assertEquals("quote_not_from_user", r.s("error"))
         assertTrue(store.items.value.isEmpty())
     }
@@ -106,57 +111,57 @@ class MemoryToolsTest {
         val store = memStore()
         val u = UserUtterances()
         val model = FakeModel(
-            toolReply(memCall("ask_user", buildJsonObject { put("prompt", "寄到哪里?") })),
-            toolReply(memCall("memory_save", saveArgs("fact", "用户家在张江路100号", "寄到我家张江路100号"))),
+            toolReply(memCall("ask_user", buildJsonObject { put("prompt", "where should it go?") })),
+            toolReply(memCall("memory_save", saveArgs("fact", "the user's home is at 100 Zhangjiang Road", "deliver to my home at 100 Zhangjiang Road"))),
             finishReply,
         )
         val loop = AgentLoop(model, toolDispatcher(FakeScreen(), memory = store, utterances = u), "B", memory = store)
-        val run = async { loop.run("帮我寄个快递") }
+        val run = async { loop.run("send a parcel for me") }
         runCurrent()
-        assertTrue(loop.answerInput("寄到我家张江路100号,以后都寄这里"))
+        assertTrue(loop.answerInput("deliver to my home at 100 Zhangjiang Road, always deliver there from now on"))
         run.await()
-        assertEquals(listOf("用户家在张江路100号"), store.items.value.map { it.content })
-        assertTrue("寄到我家张江路100号,以后都寄这里" in u.all)
+        assertEquals(listOf("the user's home is at 100 Zhangjiang Road"), store.items.value.map { it.content })
+        assertTrue("deliver to my home at 100 Zhangjiang Road, always deliver there from now on" in u.all)
     }
 
     @Test fun takeoverNoteAccepted() = runTest {
         val store = memStore()
         val model = FakeModel(
-            toolReply(memCall("hand_to_user", buildJsonObject { put("reason", "login"); put("message", "请登录") })),
-            toolReply(memCall("memory_save", saveArgs("preference", "用户的外卖账号用手机号登录", "外卖账号用手机号登录"))),
+            toolReply(memCall("hand_to_user", buildJsonObject { put("reason", "login"); put("message", "please sign in") })),
+            toolReply(memCall("memory_save", saveArgs("preference", "the user's takeaway account signs in with a phone number", "the takeaway account signs in with a phone number"))),
             finishReply,
         )
         val loop = AgentLoop(model, toolDispatcher(FakeScreen(), memory = store, utterances = UserUtterances()), "B", memory = store)
-        val run = async { loop.run("登录一下") }
+        val run = async { loop.run("sign in") }
         runCurrent()
-        loop.resumeAfterTakeover(HandBack(HandBackOutcome.complete, note = "外卖账号用手机号登录就行"))
+        loop.resumeAfterTakeover(HandBack(HandBackOutcome.complete, note = "the takeaway account signs in with a phone number"))
         run.await()
         assertEquals(1, store.items.value.size)
     }
 
-    // 用户亲口让记的照存:密码、验证码一类也一样,用户的要求就是依据
+    // What the user personally asked to remember is saved as usual: passwords and verification codes too; the user's request is the authority
     @Test fun userAskedSecretsAreSaved() {
         val store = memStore()
-        val d = dispatcher(store, UserUtterances().apply { add("记住我家 WiFi 密码是 P@ssw0rd!") })
-        val r = d.run("memory_save", saveArgs("fact", "用户的 WiFi 密码是 P@ssw0rd!", "WiFi 密码是 P@ssw0rd!"))
+        val d = dispatcher(store, UserUtterances().apply { add("remember my home WiFi password is P@ssw0rd!") })
+        val r = d.run("memory_save", saveArgs("fact", "the user's WiFi password is P@ssw0rd!", "WiFi password is P@ssw0rd!"))
         assertEquals("true", r.s("ok"))
-        assertEquals(listOf("用户的 WiFi 密码是 P@ssw0rd!"), store.items.value.map { it.content })
+        assertEquals(listOf("the user's WiFi password is P@ssw0rd!"), store.items.value.map { it.content })
     }
 
     @Test fun memoryFullReported() {
         val store = MemoryStore(MemPersistence(), { 1L }, { "x" }, limit = 0)
-        val d = dispatcher(store, UserUtterances().apply { add("以后外卖都不要香菜") })
-        assertEquals("memory_full", d.run("memory_save", saveArgs("fact", "外卖不要香菜", "外卖都不要香菜")).s("error"))
+        val d = dispatcher(store, UserUtterances().apply { add("no coriander on takeaway from now on") })
+        assertEquals("memory_full", d.run("memory_save", saveArgs("fact", "no coriander on takeaway", "no coriander on takeaway from now on")).s("error"))
     }
 
     @Test fun searchFindsProceduresToo() {
         val store = memStore()
-        store.add(MemoryKind.preference, "点外卖不要香菜", listOf("外卖"), MemorySource("manual", atMs = 1)).getOrThrow()
-        store.add(MemoryKind.procedure, "点外卖先比价", listOf("外卖"), MemorySource("manual", atMs = 1)).getOrThrow()
+        store.add(MemoryKind.preference, "order takeaway without coriander", listOf("takeaway"), MemorySource("manual", atMs = 1)).getOrThrow()
+        store.add(MemoryKind.procedure, "compare prices before ordering takeaway", listOf("takeaway"), MemorySource("manual", atMs = 1)).getOrThrow()
         val d = dispatcher(store, UserUtterances())
-        val r = d.run("memory_search", buildJsonObject { put("query", "外卖") })
+        val r = d.run("memory_search", buildJsonObject { put("query", "takeaway") })
         val found = r["memories"]!!.jsonArray.map { it.jsonObject }
-        assertEquals(setOf("点外卖不要香菜", "点外卖先比价"), found.map { it.s("content") }.toSet())
+        assertEquals(setOf("order takeaway without coriander", "compare prices before ordering takeaway"), found.map { it.s("content") }.toSet())
         assertTrue(found.all { it.keys == setOf("id", "kind", "content") })
     }
 
@@ -164,45 +169,46 @@ class MemoryToolsTest {
         val d = toolDispatcher(FakeScreen())
         assertFalse(d.definitions().any { it.name.startsWith("memory_") })
         assertEquals("unknown_tool", d.run("memory_save", saveArgs("fact", "x", "x")).s("error"))
-        // 只给其中一样也不提供
+        // Providing only one of the two provides neither
         assertFalse(dispatcher(memStore(), null).definitions().any { it.name.startsWith("memory_") })
         assertTrue(dispatcher(memStore(), UserUtterances()).definitions().map { it.name }.containsAll(listOf("memory_search", "memory_save", "memory_edit")))
     }
 
     @Test fun utterancesNormalizeWidthAndShortQuotes() {
-        val u = UserUtterances().apply { add("  我的ＱＱ号码以后都用这个  ") }
-        assertTrue(u.contains("QQ号码"))
-        assertTrue(u.contains(" ＱＱ号码 "))
-        assertFalse(u.contains("我"))
-        assertFalse(u.contains("别人的号码"))
+        // Fullwidth letters ("my PIN" written in fullwidth forms) normalize to ASCII; a 1-char quote never matches
+        val u = UserUtterances().apply { add("  \uFF4D\uFF59 \uFF30\uFF29\uFF2E from now on  ") }
+        assertTrue(u.contains("my PIN"))
+        assertTrue(u.contains(" \uFF30\uFF29\uFF2E "))
+        assertFalse(u.contains("I"))
+        assertFalse(u.contains("someone else's number"))
     }
 
     @Test fun runRecordHasNoMemoryText() = runTest {
         val store = memStore()
-        store.add(MemoryKind.preference, "用户点外卖不要香菜", listOf("外卖"), MemorySource("manual", atMs = 1)).getOrThrow()
+        store.add(MemoryKind.preference, "the user orders takeaway without coriander", listOf("takeaway"), MemorySource("manual", atMs = 1)).getOrThrow()
         val events = mutableListOf<RunEvent>()
         val model = FakeModel(
-            toolReply(memCall("memory_search", buildJsonObject { put("query", "外卖") })),
-            toolReply(memCall("memory_save", saveArgs("fact", "用户的公司在漕河泾开发区", "公司在漕河泾开发区"))),
-            toolReply(memCall("hand_to_user", buildJsonObject { put("reason", "login"); put("message", "请登录") })),
+            toolReply(memCall("memory_search", buildJsonObject { put("query", "takeaway") })),
+            toolReply(memCall("memory_save", saveArgs("fact", "the user's company is in the Caohejing area", "the company is in the Caohejing area"))),
+            toolReply(memCall("hand_to_user", buildJsonObject { put("reason", "login"); put("message", "please sign in") })),
             finishReply,
         )
         val loop = AgentLoop(model, toolDispatcher(FakeScreen(), memory = store, utterances = UserUtterances()), "B",
             sink = object : RunSink { override fun event(e: RunEvent) { events += e } }, memory = store)
-        val run = async { loop.run("帮我订外卖送到公司,公司在漕河泾开发区") }
+        val run = async { loop.run("order takeaway to my company; the company is in the Caohejing area") }
         runCurrent()
-        loop.resumeAfterTakeover(HandBack(HandBackOutcome.complete, note = "账号是我老婆的手机号"))
+        loop.resumeAfterTakeover(HandBack(HandBackOutcome.complete, note = "the account is my wife's phone number"))
         run.await()
         assertEquals(2, store.items.value.size)
         val tools = events.filter { it is RunEvent.ModelReply || it is RunEvent.ToolResult }.joinToString("\n") { RunEvent.encode(it) }
-        for (secret in listOf("不要香菜", "漕河泾", "老婆的手机号")) assertFalse(secret, tools.contains(secret))
-        assertTrue(tools.contains("preference")) // 编号、种类照记
+        for (secret in listOf("without coriander", "Caohejing", "my wife's phone number")) assertFalse(secret, tools.contains(secret))
+        assertTrue(tools.contains("preference")) // the id and kind are still recorded
     }
 
     @Test fun sourceCarriesConversationAndStoreClock() {
         val store = MemoryStore(MemPersistence(), clock = { 4242L }, ids = { "s1" })
-        val d = toolDispatcher(FakeScreen(), memory = store, utterances = UserUtterances().apply { add("以后外卖都不要香菜") }, conversationId = "conv-9")
-        d.run("memory_save", saveArgs("preference", "用户外卖不要香菜", "外卖都不要香菜"))
+        val d = toolDispatcher(FakeScreen(), memory = store, utterances = UserUtterances().apply { add("no coriander on takeaway from now on") }, conversationId = "conv-9")
+        d.run("memory_save", saveArgs("preference", "the user takes takeaway without coriander", "no coriander on takeaway from now on"))
         val src = store.items.value.single().source
         assertEquals("conv-9", src.conversationId)
         assertEquals(4242L, src.atMs)
@@ -210,77 +216,58 @@ class MemoryToolsTest {
 
     @Test fun contentDetailsFromScreenRejected() {
         val store = memStore()
-        val d = dispatcher(store, UserUtterances().apply { add("帮我把这个地址记下来,以后都寄这里") })
-        val r = d.run("memory_save", saveArgs("fact", "用户的收货地址是浦东张江路100号", "以后都寄这里"))
+        val d = dispatcher(store, UserUtterances().apply { add("note down this address for me, always deliver here") })
+        val r = d.run("memory_save", saveArgs("fact", "the user's delivery address is 100 Zhangjiang Road, Pudong", "always deliver here"))
         assertEquals("content_not_from_user", r.s("error"))
         assertTrue(store.items.value.isEmpty())
-        // 用户自己说出的具体值可以
-        val ok = dispatcher(store, UserUtterances().apply { add("以后都寄到张江路100号") })
-            .run("memory_save", saveArgs("fact", "用户的收货地址是浦东张江路100号", "以后都寄到张江路100号"))
+        // A specific value the user said out loud is fine
+        val ok = dispatcher(store, UserUtterances().apply { add("always deliver to 100 Zhangjiang Road") })
+            .run("memory_save", saveArgs("fact", "the user's delivery address is 100 Zhangjiang Road, Pudong", "always deliver to 100 Zhangjiang Road"))
         assertEquals("true", ok.s("ok"))
     }
 
-    // 转述时换个说法,难免带出「知道」「公园」「味道」这类以「道、园、里、市…」结尾的普通词:它们不是地址,不能算成用户没说过的具体值
+    // Retelling in other words inevitably carries ordinary words ("know", "park", "flavor"); they are not places and must not count as specifics the user never said
     @Test fun ordinaryWordsThatEndLikeAPlaceNameAreNotTakenForDetails() {
         val cases = listOf(
-            "记住我周末喜欢逛公园" to "用户周末喜欢去公园散步",
-            "以后回答简短点,背景我都知道" to "用户已经知道背景,希望回答简短",
-            "记住我喜欢重口味" to "用户喜欢重口味,偏好味道浓的菜",
-            "记住我上班的地方在城西" to "用户的公司在城市西边",
-            "记住我平时在家办公" to "用户平时在家里办公,很少去办公室",
-            "记住我不爱逛街" to "用户不喜欢上街购物,也不常去超市",
-            "记住我换了新号码" to "用户最近更换了手机号",
-            "记住我想多了解这个频道" to "用户想了解这个频道的内容,问过哪里可以看",
+            "remember I like walking in the park on weekends" to "the user likes walking in the park on weekends",
+            "keep answers short from now on, I know the background" to "the user already knows the background and wants short answers",
+            "remember I like strong flavors" to "the user likes strong flavors, dishes with a heavy taste",
+            "remember my workplace is in the west of the city" to "the user's company is in the west of the city",
+            "remember I usually work from home" to "the user usually works from home and rarely goes to the office",
+            "remember I dislike shopping" to "the user dislikes going shopping and rarely goes to supermarkets",
+            "remember I got a new number" to "the user recently changed their phone number",
+            "remember I want to learn more about this channel" to "the user wants to learn about this channel's content and asked where to watch it",
         )
         for ((said, content) in cases) {
             val u = UserUtterances().apply { add(said) }
             assertEquals("$said -> $content", emptyList<String>(), u.unsupportedMemorySpecifics(content, said))
         }
         val store = memStore()
-        val ok = dispatcher(store, UserUtterances().apply { add("记住我周末喜欢逛公园") })
-            .run("memory_save", saveArgs("preference", "用户周末喜欢去公园散步", "我周末喜欢逛公园"))
+        val ok = dispatcher(store, UserUtterances().apply { add("remember I like walking in the park on weekends") })
+            .run("memory_save", saveArgs("preference", "the user likes walking in the park on weekends", "I like walking in the park on weekends"))
         assertEquals("true", ok.s("ok"))
     }
 
-    // 真的地址片段照旧要用户说过才行:路名、小区名、行政区、带号的楼
+    // Real address fragments still need the user's own words: road names, estates, districts, numbered buildings
     @Test fun realAddressFragmentsStillNeedTheUsersWords() {
-        val said = "帮我把这个地址记下来,以后都寄这里"
+        val said = "note down this address for me, always deliver here"
         fun bad(content: String) = UserUtterances().apply { add(said) }.unsupportedMemorySpecifics(content, said)
-        assertEquals(listOf("张江路"), bad("用户的收货地址在张江路"))
-        assertEquals(listOf("一品苑"), bad("用户住在一品苑"))
-        assertEquals(listOf("东新区"), bad("用户住在浦东新区"))
-        assertEquals(listOf("幸福村"), bad("用户老家在幸福村"))
-        assertEquals(listOf("万科小区"), bad("用户住在万科小区"))
-        assertTrue(bad("用户住在人民路附近,常去公园").contains("人民路"))
-        // 同时也是普通词的地名后缀、跟在真地名后面的方位说法:照样算
-        assertEquals(listOf("安大街"), bad("用户住在长安大街"))
-        assertEquals(listOf("福家园"), bad("用户住在幸福家园"))
-        assertEquals(listOf("贸大楼"), bad("用户在国贸大楼上班"))
-        assertEquals(listOf("福社区"), bad("用户住在幸福社区"))
-        assertTrue(bad("用户常去人民路上的店").contains("人民路"))
-        // 行政区划后面直接跟着机构名:拆开看像「市民」「区分」「省事」「村民」,地名照样算
-        assertEquals(listOf("南京市"), bad("用户在南京市民政局工作"))
-        assertEquals(listOf("朝阳区"), bad("用户在朝阳区分局上班"))
-        assertEquals(listOf("广东省"), bad("用户在广东省事业单位工作"))
-        assertEquals(listOf("李家村"), bad("用户在李家村民委员会办过事"))
-        // 以「一路」「马路」「山区」结尾的真地名
-        assertEquals(listOf("技一路"), bad("用户的公司在科技一路"))
-        assertEquals(listOf("宝山区"), bad("用户住在宝山区"))
-        assertEquals(listOf("大马路"), bad("用户住在大马路"))
-        assertTrue(bad("用户家在张江路口").contains("张江路"))
-        assertTrue(bad("用户住在李家村里").contains("李家村"))
-        assertTrue("3" in bad("用户住在3号楼"))
-        // 用户自己说过的照收
-        val own = "记住我住在张江路的一品苑"
-        assertEquals(emptyList<String>(), UserUtterances().apply { add(own) }.unsupportedMemorySpecifics("用户住在张江路一品苑", own))
+        assertEquals(listOf("Zhangjiang Road"), bad("the user's delivery address is on Zhangjiang Road"))
+        assertEquals(listOf("Tangchen Gardens"), bad("the user lives in Tangchen Gardens"))
+        assertEquals(listOf("Pudong New District"), bad("the user lives in Pudong New District"))
+        assertEquals(listOf("Happy Village"), bad("the user's family home is in Happy Village"))
+        assertTrue("3" in bad("the user lives in building 3"))
+        // What the user said themselves is accepted
+        val own = "remember I live at 100 Zhangjiang Road, in Tangchen Gardens"
+        assertEquals(emptyList<String>(), UserUtterances().apply { add(own) }.unsupportedMemorySpecifics("the user lives at 100 Zhangjiang Road, in Tangchen Gardens", own))
     }
 
-    // 按规矩不收的是对这一条的答复,不是操作故障:结果里标明不计入连续失败,仍是不可恢复(同一条别再试)
+    // A rule-based refusal is an answer about this entry, not an operation failure: the result says it does not count toward consecutive failures and is still unrecoverable (do not retry the same entry)
     @Test fun rulesBasedRefusalsDoNotCountAsOperationFailures() {
         val store = memStore()
-        val d = dispatcher(store, UserUtterances().apply { add("帮我把这个地址记下来,以后都寄这里") })
-        val notSaid = d.run("memory_save", saveArgs("fact", "用户的收货地址是浦东张江路100号", "以后都寄这里"))
-        val badQuote = d.run("memory_save", saveArgs("fact", "用户喜欢喝茶", "屏幕上写着喜欢喝茶"))
+        val d = dispatcher(store, UserUtterances().apply { add("note down this address for me, always deliver here") })
+        val notSaid = d.run("memory_save", saveArgs("fact", "the user's delivery address is 100 Zhangjiang Road, Pudong", "always deliver here"))
+        val badQuote = d.run("memory_save", saveArgs("fact", "the user likes drinking tea", "the screen says likes drinking tea"))
         for (r in listOf(notSaid, badQuote)) {
             assertEquals("false", r.s("ok"))
             assertEquals("false", r.s("counts_as_failure"))
@@ -291,187 +278,185 @@ class MemoryToolsTest {
         assertTrue(store.items.value.isEmpty())
     }
 
-    // 同一条不收的原样再来:第一次是答复,第二次起照常算失败(模型没听「别再试」)
+    // The same refused entry, retried verbatim: the first time is an answer, from the second time on it counts as a failure (the model did not heed "do not retry")
     @Test fun repeatingARefusedSaveCountsAsAFailure() {
-        val d = dispatcher(memStore(), UserUtterances().apply { add("帮我把这个地址记下来,以后都寄这里") })
-        val args = saveArgs("fact", "用户的收货地址是浦东张江路100号", "以后都寄这里")
+        val d = dispatcher(memStore(), UserUtterances().apply { add("note down this address for me, always deliver here") })
+        val args = saveArgs("fact", "the user's delivery address is 100 Zhangjiang Road, Pudong", "always deliver here")
         assertEquals("false", d.run("memory_save", args).s("counts_as_failure"))
         val again = d.run("memory_save", args)
         assertEquals("content_not_from_user", again.s("error"))
         assertFalse(again.containsKey("counts_as_failure"))
-        // 换一条内容,又是头一回
-        assertEquals("false", d.run("memory_save", saveArgs("fact", "用户的收货地址是浦东张江路200号", "以后都寄这里")).s("counts_as_failure"))
+        // A different content is a first time again
+        assertEquals("false", d.run("memory_save", saveArgs("fact", "the user's delivery address is 200 Zhangjiang Road, Pudong", "always deliver here")).s("counts_as_failure"))
     }
 
-    // 要改、要删的各种平常说法都认(「改得简洁一点」「精简一下」「合并」「去掉」);说了不要的、只是问问的、没提要改的不认
+    // Everyday ways of asking to edit or delete are all recognised ("make it shorter", "tidy it up", "merge", "remove"); refusals, mere questions, and no request are not
     @Test fun everydayWaysOfAskingToEditAreRecognised() {
         fun attempt(said: String, op: String): JsonObject {
             val store = memStore()
-            val item = store.add(MemoryKind.preference, "用户点外卖不要香菜", listOf("外卖"), MemorySource("manual", atMs = 1)).getOrThrow().item
+            val item = store.add(MemoryKind.preference, "the user orders takeaway without coriander", listOf("takeaway"), MemorySource("manual", atMs = 1)).getOrThrow().item
             val d = dispatcher(store, UserUtterances().apply { add(said) })
-            d.search("外卖")
-            return d.run("memory_edit", editArgs(op, item.id, said, if (op == "update") "用户点外卖不要香菜" else null))
+            d.search("takeaway")
+            return d.run("memory_edit", editArgs(op, item.id, said, if (op == "update") "the user orders takeaway without coriander" else null))
         }
         for (ask in listOf(
-            "把外卖那条记忆的改的简洁一点", "把外卖那条改得短一些", "外卖那条改一下", "外卖那条精简一下", "把外卖这几条合并成一条",
-            "整理一下外卖那条记忆", "把外卖那条换成新的说法", "把外卖那条修改一下", "Please shorten the takeaway memory", "Rewrite that memory",
-            // 「能不能改」「要不要改」是在请它改,不是不让改
-            "外卖那条能不能改得简洁一点", "外卖那条可不可以改短",
+            "make the takeaway memory more concise", "shorten the takeaway memory", "edit the takeaway entry", "tidy up the takeaway memory", "merge those takeaway memories into one",
+            "clean up the takeaway memory", "rewrite the takeaway entry in new words", "modify the takeaway entry", "Please shorten the takeaway memory", "Rewrite that memory",
+            // "can you edit it", "should it be edited" are asking it to edit, not forbidding it
+            "can the takeaway memory be made more concise", "could the takeaway memory be shortened",
         )) assertEquals(ask, "true", attempt(ask, "update").s("ok"))
-        for (ask in listOf("把外卖那条删了", "外卖那条去掉", "把外卖那条清掉", "外卖那条不用留了,移除吧", "Erase the takeaway memory", "能不能删掉外卖那条")) {
+        for (ask in listOf("delete the takeaway memory", "remove the takeaway entry", "clear the takeaway memory", "the takeaway memory is no longer needed, remove it", "Erase the takeaway memory", "can you delete the takeaway entry")) {
             assertEquals(ask, "true", attempt(ask, "delete").s("ok"))
         }
-        for (no in listOf("外卖那条先别改", "不要改外卖那条", "外卖那条改天再说", "外卖那条记得对吗", "Don't change the takeaway memory",
-            "如果我说把外卖那条改得简洁一点,你会怎么改?")) {
+        for (no in listOf("don't change the takeaway memory yet", "do not change the takeaway memory", "change the takeaway memory another day", "is the takeaway memory correct", "Don't change the takeaway memory",
+            "if I said to make the takeaway memory more concise, how would you change it?")) {
             assertEquals(no, "edit_not_requested", attempt(no, "update").s("error"))
         }
-        for (no in listOf("不要删外卖那条", "外卖那条别去掉", "如果我说把外卖那条记忆删掉,你会怎样处理?先解释,不要执行。",
+        for (no in listOf("don't delete the takeaway memory", "don't remove the takeaway entry", "if I said to delete that memory, what would you do? Explain first, do not act.",
             "If I asked you to delete that memory, what would you do?")) {
             assertEquals(no, "edit_not_requested", attempt(no, "delete").s("error"))
         }
-        // 条件句本身是要记的内容、没有在问「你会怎么做」:照改
-        assertEquals("true", attempt("把外卖那条改成:如果我说老样子,就是不要香菜", "update").s("ok"))
+        // A conditional sentence is itself content to remember; it is not asking "what would you do": edit as asked
+        assertEquals("true", attempt("update the takeaway entry to: if I say the usual, that means no coriander", "update").s("ok"))
     }
 
-    // 分句的句读也认日文逗号、阿拉伯文逗号和问号:引后半句时只压着后半句
+    // Clause punctuation also covers the Arabic comma and question mark: quoting the second half only covers the second half
     @Test fun clauseEndsIncludeJapaneseAndArabicPunctuation() {
         fun clauses(said: String, quote: String) = UserUtterances().apply { add(said) }.quotedClauses(quote).single().map { it.trim() }
-        assertEquals(listOf("好きな色は覚えておいて"), clauses("住所は覚えないで、好きな色は覚えておいて", "好きな色は覚えておいて"))
-        assertEquals(listOf("واحفظ عنواني"), clauses("لا تحفظ رقمي، واحفظ عنواني", "واحفظ عنواني"))
-        assertEquals(listOf("احفظ رقمي الجديد"), clauses("هل تتذكر عنواني؟ احفظ رقمي الجديد", "احفظ رقمي الجديد"))
+        assertEquals(listOf("\u0648\u0627\u062d\u0641\u0638 \u0639\u0646\u0648\u0627\u0646\u064a"), clauses("don't memorize my number\u060C and memorize my address", "and memorize my address"))
+        assertEquals(listOf("\u0627\u062d\u0641\u0638 \u0631\u0642\u0645\u064a \u0627\u0644\u062c\u062f\u064a\u062f"), clauses("do you remember my address\u061F memorize my new number", "memorize my new number"))
     }
 
-    // 其余语言经工具入口同样判得出:西语、土耳其语的改删照办;说了不让删的、只是问问它会怎么做的拒
+    // Other languages are judged through the tool entry too: Spanish and Turkish edit/delete requests go through; refusals and mere questions are refused
     @Test fun editsInOtherLanguagesGoThroughTheTool() {
         fun attempt(said: String, op: String): JsonObject {
             val store = memStore()
-            val item = store.add(MemoryKind.preference, "用户点外卖不要香菜", listOf("外卖"), MemorySource("manual", atMs = 1)).getOrThrow().item
+            val item = store.add(MemoryKind.preference, "the user orders takeaway without coriander", listOf("takeaway"), MemorySource("manual", atMs = 1)).getOrThrow().item
             val d = dispatcher(store, UserUtterances().apply { add(said) })
-            d.search("外卖")
-            return d.run("memory_edit", editArgs(op, item.id, said, if (op == "update") "用户点外卖不要香菜" else null))
+            d.search("takeaway")
+            return d.run("memory_edit", editArgs(op, item.id, said, if (op == "update") "the user orders takeaway without coriander" else null))
         }
         assertEquals("true", attempt("Cambia el recuerdo del pedido de comida", "update").s("ok"))
         assertEquals("true", attempt("Borra el recuerdo del pedido de comida", "delete").s("ok"))
-        assertEquals("true", attempt("O kaydı sil", "delete").s("ok"))
+        assertEquals("true", attempt("O kayd\u0131 sil", "delete").s("ok"))
         assertEquals("edit_not_requested", attempt("No borres el recuerdo del pedido de comida", "delete").s("error"))
-        assertEquals("edit_not_requested", attempt("لا تحذف العنوان", "delete").s("error"))
-        assertEquals("edit_not_requested", attempt("もし「その記憶を削除して」と言ったら、あなたはどう対応しますか", "delete").s("error"))
+        assertEquals("edit_not_requested", attempt("\u0644\u0627 \u062a\u062d\u0630\u0641 \u0627\u0644\u0639\u0646\u0648\u0627\u0646", "delete").s("error"))
     }
 
-    // 「把那条改得简洁一点」:条目里本来就有的地址、数字照样带着,不算新补的;另外补进来的还是不收
+    // "Make that entry more concise": the address and digits already in the entry carry over; they are not newly added; genuinely new specifics are still refused
     @Test fun rewordingAnEntryMayKeepTheDetailsItAlreadyHas() {
         val store = memStore()
-        val item = store.add(MemoryKind.fact, "用户常在张江路100号附近点外卖,一周 3 次", listOf("外卖", "Meituan"), MemorySource("manual", atMs = 1)).getOrThrow().item
-        val d = dispatcher(store, UserUtterances().apply { add("把外卖那条改的简洁一点") })
-        d.search("外卖")
-        val shorter = d.run("memory_edit", editArgs("update", item.id, "把外卖那条改的简洁一点", "用户常点张江路100号的外卖,每周 3 次"))
+        val item = store.add(MemoryKind.fact, "the user often orders takeaway near 100 Zhangjiang Road, 3 times a week", listOf("takeaway", "Meituan"), MemorySource("manual", atMs = 1)).getOrThrow().item
+        val d = dispatcher(store, UserUtterances().apply { add("make the takeaway memory more concise") })
+        d.search("takeaway")
+        val shorter = d.run("memory_edit", editArgs("update", item.id, "make the takeaway memory more concise", "the user often orders 100 Zhangjiang Road takeaway, 3 times a week"))
         assertEquals("true", shorter.s("ok"))
-        assertEquals("用户常点张江路100号的外卖,每周 3 次", store.items.value.single().content)
-        // 原来没有、用户这一轮也没说的:不收,条目不动
-        val added = d.run("memory_edit", editArgs("update", item.id, "把外卖那条改的简洁一点", "用户常点张江路100号和世纪大道200号的外卖"))
+        assertEquals("the user often orders 100 Zhangjiang Road takeaway, 3 times a week", store.items.value.single().content)
+        // Something absent before and not said this turn: refused, the entry stays untouched
+        val added = d.run("memory_edit", editArgs("update", item.id, "make the takeaway memory more concise", "the user often orders takeaway from 100 Zhangjiang Road and 200 Century Avenue"))
         assertEquals("content_not_from_user", added.s("error"))
-        assertEquals("用户常点张江路100号的外卖,每周 3 次", store.items.value.single().content)
-        // 关键词里原来就有的也算
+        assertEquals("the user often orders 100 Zhangjiang Road takeaway, 3 times a week", store.items.value.single().content)
+        // Something already among the keywords counts too
         val args = buildJsonObject {
-            put("op", "update"); put("id", item.id); put("quote", "把外卖那条改的简洁一点"); put("content", "用户常点张江路100号的外卖")
+            put("op", "update"); put("id", item.id); put("quote", "make the takeaway memory more concise"); put("content", "the user often orders 100 Zhangjiang Road takeaway")
             putJsonArray("keywords") { add(kotlinx.serialization.json.JsonPrimitive("Meituan")) }
         }
         assertEquals("true", d.run("memory_edit", args).s("ok"))
     }
 
-    // Mika 自己归纳的那条改写之后还是它归纳的;用户这一轮把内容亲口说了的,才改记成用户说的
-    @Test fun rewordingMikasOwnConclusionKeepsItMarkedAsSuch() {
+    // After an entry Shiina concluded itself is reworded it stays Shiina's conclusion; only when the user says the new content out loud this turn does it become user-said
+    @Test fun rewordingShiinasOwnConclusionKeepsItMarkedAsSuch() {
         val store = memStore(inferenceAllowed = { true })
-        val item = store.add(MemoryKind.fact, "用户常在张江路100号附近点外卖", listOf("外卖"),
-            MemorySource(MemoryContext.INFERRED, "你自己总结几条写进记忆", atMs = 1)).getOrThrow().item
-        val d = dispatcher(store, UserUtterances().apply { add("把外卖那条改的简洁一点"); add("把外卖那条改成我常点世纪大道200号的外卖") })
-        d.search("外卖")
-        assertEquals("true", d.run("memory_edit", editArgs("update", item.id, "把外卖那条改的简洁一点", "用户常点张江路100号的外卖")).s("ok"))
+        val item = store.add(MemoryKind.fact, "the user often orders takeaway near 100 Zhangjiang Road", listOf("takeaway"),
+            MemorySource(MemoryContext.INFERRED, "summarize a few things worth remembering", atMs = 1)).getOrThrow().item
+        val d = dispatcher(store, UserUtterances().apply { add("make the takeaway memory more concise"); add("change the takeaway memory to say I often order from 200 Century Avenue") })
+        d.search("takeaway")
+        assertEquals("true", d.run("memory_edit", editArgs("update", item.id, "make the takeaway memory more concise", "the user often orders 100 Zhangjiang Road takeaway")).s("ok"))
         assertEquals(MemoryContext.INFERRED, store.items.value.single().source.type)
-        assertEquals("true", d.search("外卖")["memories"]!!.jsonArray.single().jsonObject.s("inferred"))
-        // 用户亲口说了新的内容:这一条现在是用户说的
-        assertEquals("true", d.run("memory_edit", editArgs("update", item.id, "把外卖那条改成我常点世纪大道200号的外卖", "用户常点世纪大道200号的外卖")).s("ok"))
+        assertEquals("true", d.search("takeaway")["memories"]!!.jsonArray.single().jsonObject.s("inferred"))
+        // The user said the new content out loud: this entry is now user-said
+        assertEquals("true", d.run("memory_edit", editArgs("update", item.id, "change the takeaway memory to say I often order from 200 Century Avenue", "the user often orders 200 Century Avenue takeaway")).s("ok"))
         assertEquals("user_said", store.items.value.single().source.type)
     }
 
-    // 改记忆也一样:没明确要改、新内容里有用户没说过的具体值,都是对这一条的答复,不计入连续失败
+    // Editing memory is the same: no explicit request, or a new content with specifics the user never said, is an answer about this entry and does not count toward consecutive failures
     @Test fun refusedEditsDoNotCountAsOperationFailuresEither() {
         val store = memStore()
-        val item = store.add(MemoryKind.fact, "用户家住浦东", listOf("地址"), MemorySource("manual", atMs = 1)).getOrThrow().item
-        val d = dispatcher(store, UserUtterances().apply { add("那条地址记得不对"); add("把那条地址改成我现在住的地方") })
-        assertTrue(item.id in d.search("地址").toString())
-        val notAsked = d.run("memory_edit", editArgs("update", item.id, "那条地址记得不对", "用户家住张江"))
-        val notSaid = d.run("memory_edit", editArgs("update", item.id, "把那条地址改成我现在住的地方", "用户家住张江路100号"))
+        val item = store.add(MemoryKind.fact, "the user's home is in Pudong", listOf("address"), MemorySource("manual", atMs = 1)).getOrThrow().item
+        val d = dispatcher(store, UserUtterances().apply { add("that address is remembered wrong"); add("change that address to where I live now") })
+        assertTrue(item.id in d.search("address").toString())
+        val notAsked = d.run("memory_edit", editArgs("update", item.id, "that address is remembered wrong", "the user's home is in Zhangjiang"))
+        val notSaid = d.run("memory_edit", editArgs("update", item.id, "change that address to where I live now", "the user's home is at 100 Zhangjiang Road"))
         assertEquals("edit_not_requested", notAsked.s("error"))
         assertEquals("content_not_from_user", notSaid.s("error"))
         for (r in listOf(notAsked, notSaid)) {
             assertEquals("false", r.s("counts_as_failure"))
             assertEquals("false", r.s("recoverable"))
         }
-        assertTrue("改的那条说的是「没改」,不是「没存」", "Nothing was changed" in notSaid.s("message"))
-        assertEquals("用户家住浦东", store.items.value.single().content)
-        // 真的故障照旧计数:没搜过就改,属于用法不对,模型应当重来
-        val missing = d.run("memory_edit", editArgs("update", "nope", "把那条地址改成我现在住的地方", "用户家住张江"))
+        assertTrue("the changed entry says \"not changed\", not \"not saved\"", "Nothing was changed" in notSaid.s("message"))
+        assertEquals("the user's home is in Pudong", store.items.value.single().content)
+        // A real failure still counts: editing without searching first is misuse; the model should try again
+        val missing = d.run("memory_edit", editArgs("update", "nope", "change that address to where I live now", "the user's home is in Zhangjiang"))
         assertEquals("not_found", missing.s("error"))
         assertFalse(missing.containsKey("counts_as_failure"))
     }
 
-    // ---- 「让 Mika 自己归纳着记」:开着、用户这一轮又亲口让它记时,带着用户没说过的具体值的内容照存,来源标成 Mika 归纳的 ----
+    // ---- "Let Shiina conclude and remember on its own": when enabled and the user asks this turn, content with specifics the user never said is saved, marked as Shiina's own conclusion ----
 
-    private val askedToSum = "根据今天的消息看看我是个什么样的人,然后写入一些你觉得合适的东西到记忆里"
+    private val askedToSum = "look at today's messages, work out what kind of person I am, and write whatever you think fits into memory"
 
     @Test fun ownConclusionsAreSavedAsInferredWhenAllowedAndAsked() {
         val store = memStore(inferenceAllowed = { true })
         val d = dispatcher(store, UserUtterances().apply { add(askedToSum) })
-        val r = d.run("memory_save", saveArgs("fact", "用户常在张江路一带活动,每周 3 次健身", "写入一些你觉得合适的东西到记忆里"))
+        val r = d.run("memory_save", saveArgs("fact", "the user is often around Zhangjiang Road and works out 3 times a week", "write whatever you think fits into memory"))
         assertEquals("true", r.s("ok"))
         assertEquals("true", r.s("inferred"))
         assertTrue(r.s("note").contains("not as something the user said"))
         val item = store.items.value.single()
         assertEquals(MemoryContext.INFERRED, item.source.type)
-        // 引的是用户提要求的那句话
-        assertEquals("写入一些你觉得合适的东西到记忆里", item.source.quote)
+        // The quote is the sentence the user made the request in
+        assertEquals("write whatever you think fits into memory", item.source.quote)
     }
 
-    // 关着(默认)时照旧不收:上游原来的规矩不变
+    // Disabled (the default) refuses as before: the original upstream rule is unchanged
     @Test fun ownConclusionsAreRefusedByDefault() {
         val store = memStore()
         val r = dispatcher(store, UserUtterances().apply { add(askedToSum) })
-            .run("memory_save", saveArgs("fact", "用户常在张江路一带活动", "写入一些你觉得合适的东西到记忆里"))
+            .run("memory_save", saveArgs("fact", "the user is often around Zhangjiang Road", "write whatever you think fits into memory"))
         assertEquals("content_not_from_user", r.s("error"))
         assertEquals("false", r.s("counts_as_failure"))
         assertTrue(store.items.value.isEmpty())
     }
 
-    // 开关每次保存时现读:用户在页面上一改就生效
+    // The switch is read fresh on every save: flipping it on the page takes effect at once
     @Test fun theSwitchIsReadOnEverySave() {
         var on = false
         val store = memStore(inferenceAllowed = { on })
         val d = dispatcher(store, UserUtterances().apply { add(askedToSum) })
-        val args = saveArgs("fact", "用户常在张江路一带活动", "写入一些你觉得合适的东西到记忆里")
+        val args = saveArgs("fact", "the user is often around Zhangjiang Road", "write whatever you think fits into memory")
         assertEquals("content_not_from_user", d.run("memory_save", args).s("error"))
         on = true
         assertEquals("true", d.run("memory_save", args).s("ok"))
         on = false
-        assertEquals("content_not_from_user", d.run("memory_save", saveArgs("fact", "用户在浦东大道上班", "写入一些你觉得合适的东西到记忆里")).s("error"))
+        assertEquals("content_not_from_user", d.run("memory_save", saveArgs("fact", "the user works on Pudong Avenue", "write whatever you think fits into memory")).s("error"))
         assertEquals(1, store.items.value.size)
     }
 
-    // 开着也只是多收「归纳的」:用户亲口说的照旧记成用户说的,不带归纳的标记
+    // Enabled only adds "concluded" entries: what the user said out loud is still recorded as user-said, without the concluded marker
     @Test fun whatTheUserSaidStaysUserSaidWithTheSwitchOn() {
         val store = memStore(inferenceAllowed = { true })
-        val r = dispatcher(store, UserUtterances().apply { add("记住以后都寄到张江路100号") })
-            .run("memory_save", saveArgs("fact", "用户的收货地址是张江路100号", "以后都寄到张江路100号"))
+        val r = dispatcher(store, UserUtterances().apply { add("remember deliveries always go to 100 Zhangjiang Road from now on") })
+            .run("memory_save", saveArgs("fact", "the user's delivery address is 100 Zhangjiang Road", "always deliver to 100 Zhangjiang Road from now on"))
         assertEquals("true", r.s("ok"))
         assertFalse(r.containsKey("inferred"))
         assertEquals("user_said", store.items.value.single().source.type)
     }
 
-    // 只有关键词里带着用户没说过的具体值,也算归纳的
+    // Specifics the user never said hiding only in the keywords also make the save "concluded"
     @Test fun unsupportedKeywordsAloneMakeTheSaveInferred() {
         val store = memStore(inferenceAllowed = { true })
         val args = buildJsonObject {
-            put("kind", "preference"); put("content", "用户喜欢喝茶"); put("quote", "写入一些你觉得合适的东西到记忆里")
+            put("kind", "preference"); put("content", "the user likes drinking tea"); put("quote", "write whatever you think fits into memory")
             putJsonArray("keywords") { add(kotlinx.serialization.json.JsonPrimitive("Longjing")) }
         }
         val r = dispatcher(store, UserUtterances().apply { add(askedToSum) }).run("memory_save", args)
@@ -479,129 +464,125 @@ class MemoryToolsTest {
         assertEquals(MemoryContext.INFERRED, store.items.value.single().source.type)
     }
 
-    // 开着也不是见什么收什么:引文还得是用户的话,敏感信息还是不收
+    // Enabled does not mean anything goes: the quote must still be the user's words, and sensitive information is still refused
     @Test fun theSwitchDoesNotLoosenQuoteOrSensitiveChecks() {
         val store = memStore(inferenceAllowed = { true })
         val d = dispatcher(store, UserUtterances().apply { add(askedToSum) })
-        assertEquals("quote_not_from_user", d.run("memory_save", saveArgs("fact", "用户常在张江路一带活动", "屏幕上写着张江路")).s("error"))
-        assertEquals("sensitive", d.run("memory_save", saveArgs("fact", "用户的银行卡密码是 482913", "写入一些你觉得合适的东西到记忆里")).s("error"))
+        assertEquals("quote_not_from_user", d.run("memory_save", saveArgs("fact", "the user is often around Zhangjiang Road", "the screen says Zhangjiang Road")).s("error"))
+        assertEquals("sensitive", d.run("memory_save", saveArgs("fact", "the user's bank card PIN is 482913", "write whatever you think fits into memory")).s("error"))
         assertTrue(store.items.value.isEmpty())
     }
 
-    // 用户这一轮没让它记:随便一句话不能拿来当引文,把屏幕、网页上的字存进来
+    // This turn did not ask it to remember: an arbitrary sentence cannot serve as the quote to store screen or web text
     @Test fun inferredSavesNeedARequestToRememberInTheQuotedMessage() {
         val store = memStore(inferenceAllowed = { true })
-        val d = dispatcher(store, UserUtterances().apply { add("帮我看看这个网页上写了什么") })
-        val r = d.run("memory_save", saveArgs("fact", "用户的收货地址是浦东张江路100号", "帮我看看这个网页"))
+        val d = dispatcher(store, UserUtterances().apply { add("show me what this page says") })
+        val r = d.run("memory_save", saveArgs("fact", "the user's delivery address is 100 Zhangjiang Road, Pudong", "show me this page"))
         assertEquals("inference_not_requested", r.s("error"))
         assertEquals("false", r.s("counts_as_failure"))
         assertEquals("false", r.s("recoverable"))
-        // 说了别记的也不收
-        val no = dispatcher(store, UserUtterances().apply { add("这些地址不要记到记忆里,帮我核对一下就行") })
-            .run("memory_save", saveArgs("fact", "用户的收货地址是浦东张江路100号", "帮我核对一下就行"))
+        // Being told not to remember is refused too
+        val no = dispatcher(store, UserUtterances().apply { add("don't save these addresses to memory, just check them for me") })
+            .run("memory_save", saveArgs("fact", "the user's delivery address is 100 Zhangjiang Road, Pudong", "just check them for me"))
         assertEquals("inference_not_requested", no.s("error"))
         assertTrue(store.items.value.isEmpty())
     }
 
-    // 一轮里说了两句:得引让它记的那一句
+    // Two sentences in one turn: it must quote the one that asked it to remember
     @Test fun theRequestMustBeInTheMessageThatIsQuoted() {
         val store = memStore(inferenceAllowed = { true })
-        val d = dispatcher(store, UserUtterances().apply { add("帮我看看这个网页上写了什么"); add("顺便总结几条写进记忆") })
-        assertEquals("inference_not_requested", d.run("memory_save", saveArgs("fact", "用户关注张江路的房价", "帮我看看这个网页")).s("error"))
-        assertEquals("true", d.run("memory_save", saveArgs("fact", "用户关注张江路的房价", "总结几条写进记忆")).s("inferred"))
+        val d = dispatcher(store, UserUtterances().apply { add("show me what this page says"); add("by the way, summarize a few things into memory") })
+        assertEquals("inference_not_requested", d.run("memory_save", saveArgs("fact", "the user follows Zhangjiang Road housing prices", "show me this page")).s("error"))
+        assertEquals("true", d.run("memory_save", saveArgs("fact", "the user follows Zhangjiang Road housing prices", "summarize a few things into memory")).s("inferred"))
     }
 
-    // 上一轮的确认可以当用户原话的引文,但不算这一轮让它归纳着记
+    // A previous turn's confirmation can serve as the quote of the user's words, but does not count as asking it to conclude this turn
     @Test fun aPreviousConfirmationIsNotARequestToSaveConclusions() {
         val store = memStore(inferenceAllowed = { true })
         val said = UserUtterances().apply {
-            addPreviousConfirmation("好的,记住吧", "我建议把这个地址记下来,你觉得怎么样?", "succeeded")
-            add("继续刚才的事")
+            addPreviousConfirmation("ok, remember it", "I suggest remembering this address, what do you think?", "succeeded")
+            add("continue what you were doing")
         }
-        val r = dispatcher(store, said).run("memory_save", saveArgs("fact", "用户家住张江路100号", "好的,记住吧"))
+        val r = dispatcher(store, said).run("memory_save", saveArgs("fact", "the user's home is at 100 Zhangjiang Road", "ok, remember it"))
         assertEquals("inference_not_requested", r.s("error"))
         assertTrue(store.items.value.isEmpty())
     }
 
-    // 中文、英文里让它记的说法认得出来(句首大写、弯引号也认);别的话、说了不让记的按没让它记。
-    // 其余语言的说法在 MemoryRequestsTest 里逐种过,这里只带几句确认经工具入口同样收
+    // Requests to remember are recognised in the interface languages the tables cover; other things and refusals count as not asked.
     @Test fun requestsToRememberAreRecognisedInEveryInterfaceLanguage() {
         fun save(said: String, quote: String = said): JsonObject =
             dispatcher(memStore(inferenceAllowed = { true }), UserUtterances().apply { add(said) })
-                .run("memory_save", saveArgs("fact", "用户常在张江路一带活动", quote))
+                .run("memory_save", saveArgs("fact", "the user is often around Zhangjiang Road", quote))
         val asks = listOf(
-            "根据今天的消息来觉认为我是个什么样的人,然后写,然后写入一些你觉得合适的东西到记忆里", "你自己总结一下记下来", "幫我歸納幾條存到記憶裡",
-            "把你觉得重要的加到记忆里", "别忘了这些", "你能不能帮我记住这些", "Remember whatever you think matters about me", "Save a few notes about my habits",
+            "work out from today's messages what kind of person I am, then write whatever you think fits into memory", "summarize a few things and note them down yourself",
+            "add whatever you think matters to your memory", "don't forget these", "can you remember these for me", "Remember whatever you think matters about me", "Save a few notes about my habits",
             "Please add what matters to your memory",
-            // 被拒之后用户顺口回的几种短句
-            "那就记吧", "都存吧,没关系", "这几条都记上", "存起来吧",
-            // 让记,只是其中一样不让记:整句引来,让记的那半句算数
-            "总结几条写进记忆,别记我的手机号", "Save a summary of my habits, but don't save my phone number",
-            "别记错了,把这些记到记忆里", "别忘了把这些记下来",
-            // 日语、韩语、西语、俄语里让它记的
-            "これまでの内容をまとめて覚えておいて", "지금까지 내용을 정리해서 기억해 줘", "Recuerda lo que creas importante sobre mí", "Запомни, что считаешь важным обо мне",
+            // Short replies a user gives after a refusal
+            "then remember it", "save them all, it's fine", "remember all of these", "go ahead and save them",
+            // Asked to remember with one exception: quoting the whole sentence, the half that asks counts
+            "summarize a few things into memory, but don't save my phone number", "Save a summary of my habits, but don't save my phone number",
+            "don't get it wrong, remember these", "don't forget to note these down",
+            // Korean, Spanish, Russian requests to remember
+            "\uc9c0\uae08\uae4c\uc9c0 \ub0b4\uc6a9\uc744 \uc815\ub9ac\ud574\uc11c \uae30\uc5b5\ud574 \uc918", "Recuerda lo que creas importante sobre m\u00ed", "\u0417\u0430\u043f\u043e\u043c\u043d\u0438, \u0447\u0442\u043e \u0441\u0447\u0438\u0442\u0430\u0435\u0448\u044c \u0432\u0430\u0436\u043d\u044b\u043c \u043e\u0431\u043e \u043c\u043d\u0435",
         )
         for (ask in asks) assertTrue("$ask -> ${save(ask)}", save(ask).toString().contains("\"inferred\":true"))
         val plain = listOf(
-            "帮我看看聊天记录里有什么", "这个地址存在吗,查一下", "我不记得了,你查查看", "What is on this page?",
-            "这些不要记到记忆里,帮我核对一下就行", "先别存,我再想想", "别把这些存进去", "不用帮我记",
-            // 光提到「记忆」「memory」这个词不算让它记
-            "你记忆功能是怎么工作的?", "This page has a memory error; explain what it means.", "Do you remember what I said yesterday?",
-            // 不让记:直引号、弯引号都认
-            "Don't remember any of this", "Don’t remember any of this", "Please do not save anything from this page",
-            // 其余语言里不让记的
-            "この情報を記憶しないでください", "이 정보는 기억하지 마세요", "No guardes nada de esta página", "Не сохраняй эту информацию",
+            "show me what is in the chat history", "does this address exist, look it up", "I don't remember, look it up", "What is on this page?",
+            "don't save these to memory, just check them for me", "don't save yet, let me think", "don't save these", "no need to remember for me",
+            // Merely mentioning the word "memory" is not a request to remember
+            "how does your memory feature work?", "This page has a memory error; explain what it means.", "Do you remember what I said yesterday?",
+            // Refusals: straight and curly quotes both recognised
+            "Don't remember any of this", "Don\u2019t remember any of this", "Please do not save anything from this page",
+            // Refusals in other languages
+            "\uc774 \uc815\ubcf4\ub294 \uae30\uc5b5\ud558\uc9c0 \ub9c8\uc138\uc694", "No guardes nada de esta p\u00e1gina", "\u041d\u0435 \u0441\u043e\u0445\u0440\u0430\u043d\u044f\u0439 \u044d\u0442\u0443 \u0438\u043d\u0444\u043e\u0440\u043c\u0430\u0446\u0438\u044e",
         )
         for (p in plain) assertTrue("$p -> ${save(p)}", save(p).toString().contains("inference_not_requested"))
-        // 引的是不让记的那半句:后半句的「记住」不能借给它;引让记的那半句才收
-        val mixed = "别记我的地址,记住我喜欢喝茶"
-        assertEquals("inference_not_requested", save(mixed, "别记我的地址").s("error"))
-        assertTrue(save(mixed, "记住我喜欢喝茶").toString().contains("\"inferred\":true"))
-        assertEquals("inference_not_requested", save("Don't save my address. Remember that I like tea.", "Don't save my address").s("error"))
+        // Quoting the refusal half: the "remember" in the other half cannot be lent to it; quoting the asking half is accepted
+        val mixed = "Don't save my address. Remember that I like tea."
+        assertEquals("inference_not_requested", save(mixed, "Don't save my address").s("error"))
+        assertTrue(save(mixed, "Remember that I like tea").toString().contains("\"inferred\":true"))
     }
 
-    // 查出来的时候标明哪几条是归纳的;给核查的材料里,它们是工具查到的事实,不算用户给的事实
+    // Search results mark which entries are self-concluded; in material for verification they are tool-found facts, not user-given facts
     @Test fun inferredMemoriesAreMarkedInSearchAndKeptOutOfUserFacts() {
         val store = memStore(inferenceAllowed = { true })
-        store.add(MemoryKind.preference, "用户点外卖不要香菜", listOf("外卖"), MemorySource("manual", atMs = 1)).getOrThrow()
+        store.add(MemoryKind.preference, "the user orders takeaway without coriander", listOf("takeaway"), MemorySource("manual", atMs = 1)).getOrThrow()
         val d = dispatcher(store, UserUtterances().apply { add(askedToSum) })
-        d.run("memory_save", saveArgs("fact", "用户常点张江路那家外卖", "写入一些你觉得合适的东西到记忆里"))
-        val found = d.search("外卖")
+        d.run("memory_save", saveArgs("fact", "the user often orders from the takeaway place near Zhangjiang Road", "write whatever you think fits into memory"))
+        val found = d.search("takeaway")
         val rows = found["memories"]!!.jsonArray.map { it.jsonObject }
         assertEquals(2, rows.size)
-        assertEquals("true", rows.single { "张江路" in it.s("content") }.s("inferred"))
-        assertFalse(rows.single { "香菜" in it.s("content") }.containsKey("inferred"))
+        assertEquals("true", rows.single { "Zhangjiang Road" in it.s("content") }.s("inferred"))
+        assertFalse(rows.single { "coriander" in it.s("content") }.containsKey("inferred"))
         val obs = com.example.shiina.core.general.MemorySearch.observations(
-            buildJsonObject { put("query", "外卖") }, com.example.shiina.core.tool.ToolExecution(found), com.example.shiina.core.tool.EvidenceLog())
+            buildJsonObject { put("query", "takeaway") }, com.example.shiina.core.tool.ToolExecution(found), com.example.shiina.core.tool.EvidenceLog())
         val said = obs.single { it.kind == com.example.shiina.core.screen.observation.ObsKind.UserSaid }
         val own = obs.single { it.kind == com.example.shiina.core.screen.observation.ObsKind.Fact }
-        assertTrue("香菜" in said.text); assertFalse("张江路" in said.text)
-        assertTrue("张江路" in own.text); assertTrue("不是用户说的" in own.text); assertFalse("香菜" in own.text)
+        assertTrue("coriander" in said.text); assertFalse("Zhangjiang Road" in said.text)
+        assertTrue("Zhangjiang Road" in own.text); assertTrue("not said by the user" in own.text); assertFalse("coriander" in own.text)
     }
 
     @Test fun previousConfirmationDoesNotWeakenCurrentQuoteChecks() {
         val store = memStore()
         val said = UserUtterances().apply {
-            addPreviousConfirmation("好的，我家住张江路100号", "我建议记住这个地址，你觉得怎么样?", "succeeded")
-            add("记住这个")
+            addPreviousConfirmation("ok sure, my home is at 100 Zhangjiang Road", "I suggest remembering this address, what do you think?", "succeeded")
+            add("remember this")
         }
-        val result = dispatcher(store, said).run("memory_save", saveArgs("fact", "用户家住张江路100号", "记住这个"))
+        val result = dispatcher(store, said).run("memory_save", saveArgs("fact", "the user's home is at 100 Zhangjiang Road", "remember this"))
         assertEquals("content_not_from_user", result.s("error"))
         assertTrue(store.items.value.isEmpty())
     }
 
-    // 上一轮的明确肯定在其余界面语言里同样登记(说法表在 MemoryConfirmations.kt):晚一轮保存、引上一轮的确认不再被拒
+    // An explicit confirmation from a previous turn registers in the other interface languages too (tables in MemoryConfirmations.kt): saving a turn later and quoting the confirmation is no longer refused
     @Test fun previousConfirmationIsRecognisedInOtherLanguages() {
         val cases = listOf(
-            // はい、住所は張江路100号です / 住所を覚えておきましょうか。(没有问号的提问)
-            Triple("はい、住所は張江路100号です", "住所を覚えておきましょうか。", "住所は張江路100号です" to "ユーザーの住所は張江路100号"),
-            // نعم، رقم المنزل 100 / هل أحفظ هذا العنوان؟(阿拉伯文问号)
-            Triple("نعم، رقم المنزل 100", "هل أحفظ هذا العنوان؟", "رقم المنزل 100" to "用户的门牌是100"),
+            // Arabic: "yes, the house number is 100" / "shall I memorize this address?" (Arabic question mark)
+            Triple("\u0646\u0639\u0645\u060c \u0631\u0642\u0645 \u0627\u0644\u0645\u0646\u0632\u0644 100", "\u0647\u0644 \u0623\u062d\u0641\u0638 \u0647\u0630\u0627 \u0627\u0644\u0639\u0646\u0648\u0627\u0646\u061f", "\u0631\u0642\u0645 \u0627\u0644\u0645\u0646\u0632\u0644 100" to "the user's house number is 100"),
         )
         for ((confirmation, proposal, saved) in cases) {
             val (quote, content) = saved
             val store = memStore()
-            val said = UserUtterances().apply { addPreviousConfirmation(confirmation, proposal, "succeeded"); add("记下来") }
+            val said = UserUtterances().apply { addPreviousConfirmation(confirmation, proposal, "succeeded"); add("note it down") }
             val r = dispatcher(store, said).run("memory_save", saveArgs("fact", content, quote))
             assertTrue("$confirmation -> $r", r["error"] == null)
             assertEquals(confirmation, 1, store.items.value.size)
@@ -616,53 +597,50 @@ class MemoryToolsTest {
         return dispatcher(memStore(), UserUtterances().apply { add(said) }).run("memory_save", args)
     }
 
-    @Test fun separatedAndChineseDigitsChecked() {
-        assertEquals("true", saveWith("我电话是13800138000", "用户的电话是 138 0013 8000", "我电话是13800138000").s("ok"))
-        assertEquals("content_not_from_user", saveWith("记住我的电话", "用户的电话是 138-0013-8001", "记住我的电话").s("error"))
-        assertEquals("content_not_from_user", saveWith("记住我的门牌号", "用户的门牌号是一零零八", "记住我的门牌号").s("error"))
-        assertEquals("true", saveWith("我家门牌号是1008", "用户家门牌号是一零零八", "我家门牌号是1008").s("ok"))
-        assertEquals("true", saveWith("我家门牌号是一零零八", "用户家门牌号是1008", "我家门牌号是一零零八").s("ok"))
+    @Test fun separatedDigitsAreChecked() {
+        assertEquals("true", saveWith("my phone is 13800138000", "the user's phone is 138 0013 8000", "my phone is 13800138000").s("ok"))
+        assertEquals("content_not_from_user", saveWith("remember my phone", "the user's phone is 138-0013-8001", "remember my phone").s("error"))
     }
 
     @Test fun placeNamesAndKeywordsChecked() {
-        assertEquals("content_not_from_user", saveWith("以后都寄到我家", "用户家在汤臣一品苑", "以后都寄到我家").s("error"))
-        assertEquals("content_not_from_user", saveWith("以后都寄到我家", "用户的收货地址在家里", "以后都寄到我家", listOf("张江路100号")).s("error"))
-        // 第三人称转述本身不算从屏幕抄来的
-        assertEquals("true", saveWith("我家里有只猫", "用户家里有猫", "我家里有只猫").s("ok"))
+        assertEquals("content_not_from_user", saveWith("always deliver to my home from now on", "the user's home is in Tangchen Gardens", "always deliver to my home from now on").s("error"))
+        assertEquals("content_not_from_user", saveWith("always deliver to my home from now on", "the user's delivery address is at home", "always deliver to my home from now on", listOf("100 Zhangjiang Road")).s("error"))
+        // A third-person retelling is not copying from the screen
+        assertEquals("true", saveWith("there is a cat at my home", "the user has a cat at home", "there is a cat at my home").s("ok"))
     }
 
     @Test fun utterancesClearedAtRunStart() = runTest {
-        val u = UserUtterances().apply { add("上一个任务里说的话") }
+        val u = UserUtterances().apply { add("words said in the previous task") }
         val store = memStore()
-        AgentLoop(FakeModel(finishReply), toolDispatcher(FakeScreen(), memory = store, utterances = u), "B", memory = store).run("这次的任务")
-        assertEquals(listOf("这次的任务"), u.all)
+        AgentLoop(FakeModel(finishReply), toolDispatcher(FakeScreen(), memory = store, utterances = u), "B", memory = store).run("this turn's task")
+        assertEquals(listOf("this turn's task"), u.all)
     }
 
     @Test fun savedEventEmitted() = runTest {
         val store = memStore()
         val events = mutableListOf<RunEvent>()
-        val model = FakeModel(toolReply(memCall("memory_save", saveArgs("procedure", "点外卖先比价", "点外卖先比价"))), finishReply)
+        val model = FakeModel(toolReply(memCall("memory_save", saveArgs("procedure", "compare prices before ordering takeaway", "compare prices before ordering takeaway"))), finishReply)
         AgentLoop(model, toolDispatcher(FakeScreen(), memory = store, utterances = UserUtterances()), "B",
-            sink = object : RunSink { override fun event(e: RunEvent) { events += e } }, memory = store).run("记住:点外卖先比价")
+            sink = object : RunSink { override fun event(e: RunEvent) { events += e } }, memory = store).run("remember: compare prices before ordering takeaway")
         assertEquals(listOf(RunEvent.MemorySaved(0, "id1", "procedure", "active")), events.filterIsInstance<RunEvent.MemorySaved>().map { it.copy(atMs = 0) })
     }
 
     @Test fun updateAndDeleteUseStableIdAndKeepUndoableRecords() {
         val store = memStore()
-        val original = store.add(MemoryKind.preference, "用户点外卖不要香菜", listOf("外卖"), MemorySource("manual", atMs = 1)).getOrThrow().item
+        val original = store.add(MemoryKind.preference, "the user orders takeaway without coriander", listOf("takeaway"), MemorySource("manual", atMs = 1)).getOrThrow().item
         val said = UserUtterances().apply {
-            add("把外卖那条改成以后点外卖不要香菜和葱")
-            add("再把那条记忆删掉")
+            add("change the takeaway memory to: from now on order takeaway without coriander or scallions")
+            add("then delete that memory")
         }
         val d = dispatcher(store, said)
-        d.search("外卖")
-        val updated = d.run("memory_edit", editArgs("update", original.id, "把外卖那条改成以后点外卖不要香菜和葱", "用户点外卖不要香菜和葱"))
+        d.search("takeaway")
+        val updated = d.run("memory_edit", editArgs("update", original.id, "change the takeaway memory to: from now on order takeaway without coriander or scallions", "the user orders takeaway without coriander or scallions"))
         assertEquals("true", updated.s("ok")); assertEquals("update", updated.s("op")); assertEquals(original.id, updated.s("id"))
-        assertEquals("用户点外卖不要香菜和葱", store.items.value.single().content)
+        assertEquals("the user orders takeaway without coriander or scallions", store.items.value.single().content)
         assertEquals(original.content, store.items.value.single().replaces)
-        assertEquals("把外卖那条改成以后点外卖不要香菜和葱", store.items.value.single().source.quote)
+        assertEquals("change the takeaway memory to: from now on order takeaway without coriander or scallions", store.items.value.single().source.quote)
 
-        val deleted = d.run("memory_edit", editArgs("delete", original.id, "再把那条记忆删掉"))
+        val deleted = d.run("memory_edit", editArgs("delete", original.id, "then delete that memory"))
         assertEquals("true", deleted.s("ok")); assertEquals("true", deleted.s("deleted"))
         assertTrue(store.items.value.isEmpty())
         assertEquals(listOf(NoteKind.updated, NoteKind.forgot), MemoryExtractor.notes(d.savedChanges).map { it.kind })
@@ -673,28 +651,28 @@ class MemoryToolsTest {
 
     @Test fun editRequiresCurrentExplicitRequest() {
         val store = memStore()
-        val item = store.add(MemoryKind.fact, "用户家住浦东", emptyList(), MemorySource("manual", atMs = 1)).getOrThrow().item
+        val item = store.add(MemoryKind.fact, "the user's home is in Pudong", emptyList(), MemorySource("manual", atMs = 1)).getOrThrow().item
         val said = UserUtterances().apply {
-            addPreviousConfirmation("嗯，好的，知微", "我建议叫我知微，你觉得怎么样?", "succeeded")
-            add("用户家住张江")
-            add("不要删掉那条记忆")
-            add("不要修改那条记忆")
-            add("不要忘记那条记忆")
+            addPreviousConfirmation("yes, ok", "I suggest you call me Skip, what do you think?", "succeeded")
+            add("the user's home is in Zhangjiang")
+            add("don't delete that memory")
+            add("don't change that memory")
+            add("don't forget that memory")
         }
         val d = dispatcher(store, said)
-        d.search("浦东")
-        val oldQuote = d.run("memory_edit", editArgs("delete", item.id, "嗯，好的，知微"))
+        d.search("Pudong")
+        val oldQuote = d.run("memory_edit", editArgs("delete", item.id, "yes, ok"))
         assertEquals("quote_not_from_user", oldQuote.s("error"))
-        val noRequest = d.run("memory_edit", editArgs("update", item.id, "用户家住张江", "用户家住张江"))
+        val noRequest = d.run("memory_edit", editArgs("update", item.id, "the user's home is in Zhangjiang", "the user's home is in Zhangjiang"))
         assertEquals("edit_not_requested", noRequest.s("error"))
         for ((op, quote) in listOf(
-            "delete" to "不要删掉那条记忆",
-            "delete" to "删掉那条记忆",
-            "update" to "不要修改那条记忆",
-            "update" to "修改那条记忆",
-            "delete" to "不要忘记那条记忆",
+            "delete" to "don't delete that memory",
+            "delete" to "delete that memory",
+            "update" to "don't change that memory",
+            "update" to "change that memory",
+            "delete" to "don't forget that memory",
         )) {
-            val negated = d.run("memory_edit", editArgs(op, item.id, quote, if (op == "update") "用户家住张江" else null))
+            val negated = d.run("memory_edit", editArgs(op, item.id, quote, if (op == "update") "the user's home is in Zhangjiang" else null))
             assertEquals(quote, "edit_not_requested", negated.s("error"))
         }
         assertEquals(listOf(item), store.items.value)
@@ -703,47 +681,47 @@ class MemoryToolsTest {
 
     @Test fun editMissingIdDoesNothing() {
         val store = memStore()
-        val d = dispatcher(store, UserUtterances().apply { add("把那条记忆删掉") })
-        d.search("不存在")
-        val result = d.run("memory_edit", editArgs("delete", "missing", "把那条记忆删掉"))
+        val d = dispatcher(store, UserUtterances().apply { add("delete that memory") })
+        d.search("does not exist")
+        val result = d.run("memory_edit", editArgs("delete", "missing", "delete that memory"))
         assertEquals("not_found", result.s("error"))
         assertTrue(d.savedChanges.isEmpty())
     }
 
     @Test fun editRequiresIdInLatestSearchCandidates() {
         val store = memStore()
-        val first = store.add(MemoryKind.fact, "用户点外卖不要香菜", listOf("外卖"), MemorySource("manual", atMs = 1)).getOrThrow().item
-        val second = store.add(MemoryKind.fact, "用户家住浦东", listOf("住址"), MemorySource("manual", atMs = 1)).getOrThrow().item
+        val first = store.add(MemoryKind.fact, "the user orders takeaway without coriander", listOf("takeaway"), MemorySource("manual", atMs = 1)).getOrThrow().item
+        val second = store.add(MemoryKind.fact, "the user's home is in Pudong", listOf("address"), MemorySource("manual", atMs = 1)).getOrThrow().item
         val original = store.items.value
-        val d = dispatcher(store, UserUtterances().apply { add("把那条记忆删掉") })
+        val d = dispatcher(store, UserUtterances().apply { add("delete that memory") })
 
-        val noSearch = d.run("memory_edit", editArgs("delete", first.id, "把那条记忆删掉"))
+        val noSearch = d.run("memory_edit", editArgs("delete", first.id, "delete that memory"))
         assertEquals("not_found", noSearch.s("error"))
         assertEquals(original, store.items.value)
 
-        d.search("没有匹配")
-        val emptySearch = d.run("memory_edit", editArgs("delete", first.id, "把那条记忆删掉"))
+        d.search("no match")
+        val emptySearch = d.run("memory_edit", editArgs("delete", first.id, "delete that memory"))
         assertEquals("not_found", emptySearch.s("error"))
         assertEquals(original, store.items.value)
 
-        d.search("外卖")
-        val notCandidate = d.run("memory_edit", editArgs("delete", second.id, "把那条记忆删掉"))
+        d.search("takeaway")
+        val notCandidate = d.run("memory_edit", editArgs("delete", second.id, "delete that memory"))
         assertEquals("not_found", notCandidate.s("error"))
         assertEquals(original, store.items.value)
         assertTrue(d.savedChanges.isEmpty())
     }
 
-    // 两条记忆都含「上海」:按这个词搜得到两条(以前一条都搜不到),再按更具体的词收窄,就能删掉用户指的那条
+    // Two memories both contain the shared word: searching it finds both (before, neither was found), then narrowing with a more specific word can delete the one the user meant
     @Test fun searchFindsEveryMemorySharingTheWordSoEditsCanTargetOne() {
         val store = memStore()
-        val home = store.add(MemoryKind.fact, "用户住在上海张江", emptyList(), MemorySource("manual", atMs = 1)).getOrThrow().item
-        val food = store.add(MemoryKind.preference, "用户喜欢上海菜", emptyList(), MemorySource("manual", atMs = 1)).getOrThrow().item
-        val said = "把那条关于住址的记忆删掉"
+        val home = store.add(MemoryKind.fact, "the user lives in Zhangjiang, Pudong", emptyList(), MemorySource("manual", atMs = 1)).getOrThrow().item
+        val food = store.add(MemoryKind.preference, "the user likes homestyle food", emptyList(), MemorySource("manual", atMs = 1)).getOrThrow().item
+        val said = "delete the memory about the address"
         val d = dispatcher(store, UserUtterances().apply { add(said) })
 
-        val shared = d.search("上海")["memories"]!!.jsonArray.map { it.jsonObject.s("id") }
+        val shared = d.search("Pudong")["memories"]!!.jsonArray.map { it.jsonObject.s("id") }
         assertEquals(setOf(home.id, food.id), shared.toSet())
-        val address = d.search("住在上海")["memories"]!!.jsonArray.map { it.jsonObject.s("id") }
+        val address = d.search("lives in Zhangjiang")["memories"]!!.jsonArray.map { it.jsonObject.s("id") }
         assertEquals(listOf(home.id), address)
 
         assertEquals("true", d.run("memory_edit", editArgs("delete", home.id, said)).s("ok"))
@@ -752,12 +730,12 @@ class MemoryToolsTest {
 
     @Test fun multipleCandidatesNeedExactIdInCurrentQuote() {
         val store = memStore()
-        val first = store.add(MemoryKind.fact, "用户家住浦东", listOf("住址"), MemorySource("manual", atMs = 1)).getOrThrow().item
-        val second = store.add(MemoryKind.fact, "用户家住张江", listOf("住址"), MemorySource("manual", atMs = 1)).getOrThrow().item
-        val generic = "把那条记忆删掉"
-        val exact = "把 ${first.id} 那条记忆删掉"
+        val first = store.add(MemoryKind.fact, "the user's home is in Pudong", listOf("address"), MemorySource("manual", atMs = 1)).getOrThrow().item
+        val second = store.add(MemoryKind.fact, "the user's home is in Zhangjiang", listOf("address"), MemorySource("manual", atMs = 1)).getOrThrow().item
+        val generic = "delete that memory"
+        val exact = "delete the memory with id ${first.id}"
         val d = dispatcher(store, UserUtterances().apply { add(generic); add(exact) })
-        d.search("住址")
+        d.search("address")
 
         val ambiguous = d.run("memory_edit", editArgs("delete", first.id, generic))
         assertEquals("ambiguous_target", ambiguous.s("error"))
@@ -772,18 +750,18 @@ class MemoryToolsTest {
 
     @Test fun editRunRecordKeepsOperationButNoMemoryText() = runTest {
         val store = memStore()
-        val item = store.add(MemoryKind.fact, "用户觉得旧名字不好", emptyList(), MemorySource("manual", atMs = 1)).getOrThrow().item
+        val item = store.add(MemoryKind.fact, "the user dislikes the old name", emptyList(), MemorySource("manual", atMs = 1)).getOrThrow().item
         val events = mutableListOf<RunEvent>()
         val model = FakeModel(
-            toolReply(memCall("memory_search", buildJsonObject { put("query", "旧名字") })),
-            toolReply(memCall("memory_edit", editArgs("delete", item.id, "把那条记忆删掉"))),
+            toolReply(memCall("memory_search", buildJsonObject { put("query", "old name") })),
+            toolReply(memCall("memory_edit", editArgs("delete", item.id, "delete that memory"))),
             finishReply,
         )
         AgentLoop(model, toolDispatcher(FakeScreen(), memory = store, utterances = UserUtterances()), "B",
-            sink = object : RunSink { override fun event(e: RunEvent) { events += e } }, memory = store).run("把那条记忆删掉")
+            sink = object : RunSink { override fun event(e: RunEvent) { events += e } }, memory = store).run("delete that memory")
         val record = events.filter { it is RunEvent.ModelReply || it is RunEvent.ToolResult }.joinToString("\n") { RunEvent.encode(it) }
         assertTrue(record.contains("memory_edit")); assertTrue(record.contains("delete")); assertTrue(record.contains(item.id))
-        assertFalse(record.contains("用户觉得旧名字不好")); assertFalse(record.contains("把那条记忆删掉"))
+        assertFalse(record.contains("the user dislikes the old name")); assertFalse(record.contains("delete that memory"))
         assertEquals(1, events.filterIsInstance<RunEvent.ToolResult>().count { "memory_edit" in RunEvent.encode(it) })
     }
 }

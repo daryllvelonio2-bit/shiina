@@ -17,7 +17,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * 留下的那一页为什么关了;[wire] 记进对话。到时间、内存不够被系统收回、渲染进程崩了、用户关的、留了另一页、Mika 退出了。
+ * Why the kept page closed; [wire] is recorded in the conversation. Expired, system-reclaimed under memory pressure, renderer crash, user-closed, replaced by another kept page, or Shiina exited.
  */
 enum class KeptPageClose(val wire: String) {
     Expired("expired"), Memory("memory"), Crashed("crashed"), User("user"), Replaced("replaced"), AppExit("app_exit");
@@ -27,16 +27,16 @@ enum class KeptPageClose(val wire: String) {
     }
 }
 
-/** 任务结束后留下的那一页至多留几个小时(到时自动关)。 */
+/** A page kept past task end stays at most a few hours (auto-closes then). */
 const val KEEP_OPEN_HOURS = 2
 
 /**
- * 任务结束时默认关掉这个任务的全部网页;要页面在回答之后接着运行(接着播放、挂着、等它自己走完)时,用它把当前这一页留下。
- * 只是记下「结束时留下」,此刻什么也不动;全局只留一页,留新的会关掉旧的;撤销用 keep=false。
+ * At task end all of this task's pages close by default; to keep the current page running after the answer (keep playing, wait, let it finish), use this to keep it.
+ * Records only "keep at end" and changes nothing now; one page kept globally, keeping a new one closes the old; undo with keep=false.
  */
 internal object KeepOpen : WebTool {
     override val verb = Verb.KeepOpen
-    override val label = "保持网页开着"
+    override val label = "Keep web page open"
     override val risk = Risk.Write
     override val logged = true
     override val def = ToolDef("web_keep_open",

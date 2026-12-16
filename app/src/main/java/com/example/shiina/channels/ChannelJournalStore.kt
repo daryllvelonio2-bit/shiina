@@ -9,7 +9,7 @@ import java.io.File
 /**
  * P199 app-side: one channel's inbound journal — pending messages that
  * were received but not yet acknowledged by the gateway sink, plus the
- * seen-message set for dedup (Mika per-channel stores, one shared shape).
+ * seen-message set for dedup (Shiina per-channel stores, one shared shape).
  *
  * File: `filesDir/channels/<channelId>-inbox.json`. Whole-file atomic
  * rewrite on every change (inbound volume is low). A corrupt file reads
@@ -56,7 +56,7 @@ class ChannelJournalStore(private val file: File) {
     ): PendingChannelMessage? {
         synchronized(lock) {
             if (message.messageId in pending) return pending.getValue(message.messageId)
-            // Already seen + acked in this process (Mika acknowledgedMessages): never re-pend it.
+            // Already seen + acked in this process (Shiina acknowledgedMessages): never re-pend it.
             if (message.messageId in seen) return null
             pending[message.messageId] = message
             seen += message.messageId

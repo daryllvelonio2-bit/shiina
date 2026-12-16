@@ -1,6 +1,6 @@
 package com.example.shiina.core.learn.skills
 
-/** 测试用的内存实现,语义同 app 层的文件实现。 */
+/** In-memory implementation for tests, semantically the same as the app layer's file implementation. */
 class InMemoryPersonalSkills(vararg skills: PersonalSkill) : PersonalSkills {
     private val active = linkedMapOf<String, PersonalSkill>().apply { skills.forEach { put(it.name, it) } }
     private val drafts = linkedMapOf<String, PersonalSkill>()
@@ -26,9 +26,9 @@ class InMemoryPersonalSkills(vararg skills: PersonalSkill) : PersonalSkills {
 
 fun personalSkill(
     name: String,
-    body: String = "## 入口\n打开 App\n## 步骤\n1. 做事",
+    body: String = "## Entry\nOpen the app\n## Steps\n1. Do the thing",
     display: String = name,
-    description: String = "描述$name",
+    description: String = "Description$name",
     status: SkillStatus = SkillStatus.active,
     extraMeta: String = "",
 ) = PersonalSkill(

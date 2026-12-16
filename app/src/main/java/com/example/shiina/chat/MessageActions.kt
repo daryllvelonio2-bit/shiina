@@ -119,7 +119,7 @@ fun MessageLongPress(
                     onClick = { menuOpen = false; state.editPendingMessage(msg.id) },
                 )
             }
-            // P89: only the user's own words can become a saved task (Mika gate).
+            // P89: only the user's own words can become a saved task (Shiina gate).
             if (msg.role == Role.User && msg.text.isNotBlank()) {
                 DropdownMenuItem(
                     text = { Text("Save as task") },

@@ -11,27 +11,27 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * 有的模型会把本该走 `tool_calls` 通道的工具调用标记直接吐进正文:
- * DeepSeek V3.2 / V4 的 DSML(`<｜DSML｜invoke name="…">…`),以及 Qwen 一类的 `<tool_call>{…}</tool_call>`。
- * 原样交给界面上就是一堆 `<｜｜DSML｜｜ calls>` 乱码,而且会被当成正文记进历史。
+ * Some models spit tool-call markup that belongs on the `tool_calls` channel straight into the text:
+ * DeepSeek V3.2 / V4 DSML (`<fullwidth-bar DSML fullwidth-bar invoke name="...">...`), and Qwen-style `<tool_call>{...}</tool_call>`.
+ * Shown as-is in the UI it is a mess of `<DSML calls>` garbage, and it would be recorded into history as text.
  *
- * 这里做两件事,顺序是先还原、再剥离:
- * 1. 能还原成工具调用的就还原(参数按 `string` 标志转成字符串或 JSON 值),交给工具引擎照常执行;
- * 2. 还原不出来的 DSML 只把标记剥掉,留下标记之外的正文;还原不出来的 `<tool_call>` 块原样留着,
- *    由 AgentLoop 的漏调用检查(LeakedToolCall)退回一次,不当成回答交出。
+ * Two things happen here, restore first, then strip:
+ * 1. Anything restorable becomes a tool call (parameters converted to strings or JSON values by the `string` flag) and runs through the tool engine as usual;
+ * 2. Unrestorable DSML keeps only the text outside the markup, with the markup stripped; unrestorable `<tool_call>` blocks are left as-is,
+ *    for AgentLoop's leaked-call check (LeakedToolCall) to bounce once, instead of handing them out as the answer.
  *
- * 只在正文里真的出现标记时才动,正常回答一个字符都不改(见 [repair] 的 changed 判断)。
- * 回答里成对写出、里面是合法调用 JSON 的 `<tool_call>` 块会被当成调用,这是有意的取舍:
- * 把乱码显示给用户的代价更大;调了不存在的工具时,工具引擎照常回报错误。
+ * Nothing changes unless markup really appears in the text; a normal answer is not touched by a single character (see the changed check in [repair]).
+ * A paired `<tool_call>` block in an answer whose content is valid call JSON is treated as a call -- a deliberate trade-off:
+ * showing markup garbage to the user costs more; calling a nonexistent tool still gets the usual error from the tool engine.
  */
 object LeakedToolMarkup {
     data class Invocation(val name: String, val argsJson: String)
 
-    /** [text] 是剥掉标记后剩下的正文;[calls] 是从标记里还原出来的工具调用(可能为空)。 */
+    /** [text] is the text left after stripping markup; [calls] are the tool calls restored from the markup (possibly empty). */
     data class Scan(val text: String, val calls: List<Invocation>)
 
-    /** 竖线有两种写法:全角 `｜` 和半角 `|`,泄漏时还会写成一到两根。 */
-    private const val B = "[｜|]"
+    /** The bar comes in two forms: fullwidth (U+FF5C, written as an escape here) and halfwidth `|`, and leaks write one or two of them. */
+    private const val B = "[\uFF5C|]"
 
     private fun bars(prefix: String) = prefix + B + "{1,2}\\s*DSML\\s*" + B + "{1,2}"
 
@@ -45,10 +45,10 @@ object LeakedToolMarkup {
         RegexOption.DOT_MATCHES_ALL,
     )
 
-    /** 剩下的成对/落单标记(外层 `calls`、`function_calls` 之类)一律去掉。 */
+    /** Any remaining paired or stray markup (outer `calls`, `function_calls`, and the like) is removed wholesale. */
     private val TAG = Regex("</?" + B + "{1,2}\\s*DSML\\s*" + B + "{1,2}[^>]*>")
 
-    /** Qwen 一类:`<tool_call>{"name":…,"arguments":…}</tool_call>`。 */
+    /** Qwen-style: `<tool_call>{"name":...,"arguments":...}</tool_call>`. */
     private val TOOL_CALL_BLOCK = Regex(
         "<tool_call>\\s*(.*?)\\s*</tool_call>",
         RegexOption.DOT_MATCHES_ALL,
@@ -61,21 +61,21 @@ object LeakedToolMarkup {
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
-     * 流式里常见:标记刚开了个头(`<｜`、`<｜｜DSML`、`<｜｜DSML｜｜ invoke name="pho`)。
-     * 只认竖线开头、接着是 DSML 前几个字母的半个标记,不匹配正常文字(`a<b 这段讲 DSML` 不算)。
+     * Common mid-stream: markup that only just started (`<` + bar, `<` + bars + `DSML`, and so on).
+     * Only a half-markup starting with a bar followed by the first letters of DSML counts; ordinary text does not match (a passage like `a<b talking about DSML` is not markup).
      */
     private val PARTIAL_TAIL = Regex("^/?" + B + "{1,2}\\s*(?:D(?:S(?:M(?:L.*)?)?)?)?$", RegexOption.DOT_MATCHES_ALL)
 
-    /** 流式预览用:每来一帧就把已经收到的那部分标记剥掉,别让用户看着乱码闪过去。 */
+    /** For streamed previews: strip whatever partial markup has arrived with each frame, so the user never watches garbage flash past. */
     fun stripMarkup(text: String): String = scan(text).text
 
-    /** 扫一段正文:剥标记、还原调用。没有标记时原样返回,调用为空。 */
+    /** Scan a piece of text: strip markup, restore calls. With no markup, returns it as-is and no calls. */
     fun scan(text: String): Scan {
         if (text.isEmpty()) return Scan(text, emptyList())
         var rest = text
         val calls = mutableListOf<Invocation>()
 
-        // 1. DSML:先按 invoke 整块抽出来,参数按 parameter 抽
+        // 1. DSML: extract whole invoke blocks first, parameters by parameter
         if (rest.contains("DSML", ignoreCase = true)) {
             for (m in INVOKE.findAll(rest)) {
                 val name = m.groupValues[1].trim()
@@ -86,11 +86,11 @@ object LeakedToolMarkup {
             rest = TAG.replace(rest, " ")
         }
 
-        // 2. <tool_call>{…}</tool_call>(里面是 JSON,可能是一个对象或一组)
+        // 2. <tool_call>{...}</tool_call> (the content is JSON, one object or a group)
         rest = extractJsonBlocks(rest, TOOL_CALL_BLOCK, calls)
         rest = extractJsonBlocks(rest, PIPE_TOOL_CALL_BLOCK, calls)
 
-        // 流式预览:末尾还没收全的半个标记(<｜｜DSML｜、<｜…)也别显示出来
+        // Streamed preview: also hide a trailing half-markup that has not fully arrived (bar + bars + DSML..., etc.)
         val lt = rest.lastIndexOf('<')
         if (lt >= 0) {
             val tail = rest.substring(lt + 1)
@@ -99,12 +99,12 @@ object LeakedToolMarkup {
             }
         }
         if (calls.isEmpty() && rest == text) return Scan(text, emptyList())
-        // 标记剥掉后留下的空行收拾干净;正文内部的换行不动
+        // Tidy up blank lines left behind by stripped markup; newlines inside the text itself are untouched
         rest = rest.lines().joinToString("\n") { it.trimEnd() }.replace(Regex("\n{3,}"), "\n\n").trim()
         return Scan(rest, calls)
     }
 
-    /** 把一个回复里的正文清洗掉;还原出调用时补上 [Part.ToolCall],结束时标成 ToolUse。 */
+    /** Clean the text of a reply; when calls are restored, add [Part.ToolCall] and mark the ending as ToolUse. */
     fun repair(reply: ModelReply): ModelReply {
         if (reply.parts.none { it is Part.Text || it is Part.Thinking }) return reply
         val out = mutableListOf<Part>()
@@ -112,7 +112,7 @@ object LeakedToolMarkup {
         var changed = false
         for (p in reply.parts) {
             if (p is Part.Thinking) {
-                // 思考内容里漏出来的标记只剥掉、不当成调用:调用只能从正文里认
+                // Markup leaked into thinking content is only stripped, never treated as a call: calls are only recognized in the text
                 val cleaned = stripMarkup(p.text)
                 if (cleaned != p.text) changed = true
                 if (cleaned.isNotEmpty()) out += Part.Thinking(cleaned)
@@ -132,7 +132,7 @@ object LeakedToolMarkup {
         return ModelReply(out, if (calls.isEmpty()) reply.stopReason else StopReason.ToolUse, reply.usage)
     }
 
-    /** 参数块 → 工具参数 JSON。`string="false"` 的按 JSON 值收,其余按字符串。 */
+    /** Parameter block -> tool-argument JSON. `string="false"` values are taken as JSON values, the rest as strings. */
     private fun paramsJson(block: String): String {
         if (PARAM.find(block) == null) return "{}"
         return buildJsonObject {
@@ -152,13 +152,13 @@ object LeakedToolMarkup {
         JsonPrimitive(raw)
     }
 
-    /** 名字+参数做稳定的调用编号(同一条消息里再按序号区分),不引随机数,便于单测。 */
+    /** A stable call id from name + arguments (disambiguated by index within one message), with no randomness, so tests are deterministic. */
     private fun callId(c: Invocation, index: Int): String =
         "leaked_" + Integer.toHexString((c.name + "\u0000" + c.argsJson).hashCode()) + "_" + index
 
     private fun extractJsonBlocks(text: String, block: Regex, calls: MutableList<Invocation>): String {
-        // 只剥能还原出调用的块;还原不了的原样留着,交给 AgentLoop 的漏调用检查(LeakedToolCall)退回重来,
-        // 免得剥掉之后只剩前面一句「我查一下」,被当成最终回答交出去
+        // Only strip blocks that restore to calls; unrestorable ones stay as-is for AgentLoop's leaked-call check (LeakedToolCall) to bounce,
+        // so stripping cannot leave only a lead-in sentence like "let me check" to be handed out as the final answer
         return block.replace(text) { m ->
             val found = invocationsOf(m.groupValues[1])
             if (found.isEmpty()) m.value else " ".also { calls += found }

@@ -64,7 +64,7 @@ class SherpaOnnxBackendTest {
 
     @Test
     fun detectShapeSenseVoiceModelInt8AndTokens() {
-        // Mika's sensevoice-small-int8 file names.
+        // Shiina's sensevoice-small-int8 file names.
         val pack = packDir("tokens.txt", "model.int8.onnx")
         try {
             assertEquals(
@@ -100,7 +100,7 @@ class SherpaOnnxBackendTest {
 
     @Test
     fun detectShapeWhisperInt8Names() {
-        // Mika's whisper-base-int8 file names.
+        // Shiina's whisper-base-int8 file names.
         val pack = packDir("base-encoder.int8.onnx", "base-decoder.int8.onnx", "base-tokens.txt")
         try {
             assertEquals(

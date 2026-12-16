@@ -120,7 +120,7 @@ object PlanReadiness {
         supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
     )
 
-    /** 系统的「闹钟和提醒」授权页 (API 31+); below that there is nothing to grant. */
+    /** The system's "Alarms and reminders" permission page (API 31+); below that there is nothing to grant. */
     fun exactAlarmSettingsIntent(context: Context): Intent? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))

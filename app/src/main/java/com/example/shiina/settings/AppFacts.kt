@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.StatFs
+import com.example.shiina.device.DeviceProfiles
 import java.io.File
 import java.util.Locale
 
@@ -118,11 +119,12 @@ object AppFacts {
 
     // -------------------------------------------------------------- device
 
-    /** Reads the Build manufacturer/model fields. */
+    /** Reads the device identity from the one M33 Build read (device/DeviceProfiles.identity). */
     fun deviceFacts(): DeviceFacts = runCatching {
+        val identity = DeviceProfiles.identity
         DeviceFacts(
-            manufacturer = Build.MANUFACTURER?.trim().orEmpty(),
-            model = Build.MODEL?.trim().orEmpty(),
+            manufacturer = identity.manufacturer.trim(),
+            model = identity.model.trim(),
         )
     }.getOrElse { DeviceFacts(manufacturer = "", model = "") }
 

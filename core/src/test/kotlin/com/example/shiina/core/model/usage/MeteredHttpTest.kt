@@ -28,12 +28,12 @@ import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.TimeUnit
 
-/** 计量必须跟着适配器真实发出的请求走,不能只数最外层 complete 被调了几次。 */
+/** Metering must follow the requests the adapter actually sends, not just count how many times the outermost complete was called. */
 class MeteredHttpTest {
     private lateinit var server: MockWebServer
     private val caps = Capabilities(toolCalls = true, vision = false, contextTokens = 32_000, reasoning = true)
     private val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.User))
-    private val source = UsageSource("p1", "服务商甲", "m1", UsagePurpose.Main)
+    private val source = UsageSource("p1", "Provider A", "m1", UsagePurpose.Main)
 
     private data class Entry(val usage: Usage?, val attempts: Int)
 
@@ -56,13 +56,13 @@ class MeteredHttpTest {
         .setBody(data.joinToString("") { "data: $it\n\n" })
 
     private fun openAiStream() = stream(
-        """{"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}""",
+        """{"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}""",
         """{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":4}}""",
         "[DONE]",
     )
 
     private fun openAiBody() = MockResponse().setHeader("Content-Type", "application/json").setBody(
-        """{"choices":[{"message":{"content":"好"},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":2}}""",
+        """{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":2}}""",
     )
 
     private fun responsesStream() = stream(
@@ -144,15 +144,15 @@ class MeteredHttpTest {
         val base = server.url("/").toString().trimEnd('/')
         val endpoint = "$base/v1/messages"
         val history = listOf(
-            Message(Role.User, listOf(Part.Text("go")), Author.Mika),
+            Message(Role.User, listOf(Part.Text("go")), Author.Shiina),
             Message(Role.Assistant, listOf(
-                Part.Thinking("想", SignedThinking.signed(endpoint, "sig")), Part.ToolCall("t1", "phone_tap", "{}"),
-            ), Author.Mika),
-            Message(Role.Tool, listOf(Part.ToolResult("t1", "done", false)), Author.Mika),
+                Part.Thinking("Think", SignedThinking.signed(endpoint, "sig")), Part.ToolCall("t1", "phone_tap", "{}"),
+            ), Author.Shiina),
+            Message(Role.Tool, listOf(Part.ToolResult("t1", "done", false)), Author.Shiina),
         )
         server.enqueue(MockResponse().setResponseCode(400).setBody("bound to a different conversation"))
         server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(
-            """{"content":[{"type":"text","text":"好"}],"stop_reason":"end_turn","usage":{"input_tokens":9,"output_tokens":3}}""",
+            """{"content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn","usage":{"input_tokens":9,"output_tokens":3}}""",
         ))
         val sink = RecordingSink()
         val tally = RunUsageTally()

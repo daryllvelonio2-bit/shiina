@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.StatFs
 import android.provider.Settings
+import com.example.shiina.cap.phone.PhoneServices
+import com.example.shiina.core.device.shell.KeyInjection
 import com.example.shiina.settings.ComponentList
 import com.example.shiina.settings.DeviceAccess
 import com.example.shiina.settings.ProviderStore
@@ -121,7 +123,23 @@ object SelfCheckRunner {
             runCatchingRow("Notification listener") { notificationListener(app) },
             runCatchingRow("Internal storage (filesDir)") { storage(app) },
             runCatchingRow("Text-to-speech engines") { tts(app) },
-        ) + deviceAccessRows(app)
+        ) + deviceAccessRows(app) + listOf(runCatchingRow("Key injection (helper)") { keyInjection(app) })
+    }
+
+    /**
+     * M30 — key-injection permission of the phone-control helper: a refused key press is a vendor
+     * security switch (Developer options, "USB debugging (Security settings)"), not a bug, so the
+     * row says exactly that instead of a generic failure.
+     */
+    private fun keyInjection(app: Context): SelfCheckRow {
+        val state: Int? = runCatching { PhoneServices.of(app)?.hub?.shell?.value?.keyInjectState() }.getOrNull()
+        val detail = KeyInjection.diagnostics(state)
+        val status = when (state) {
+            null, KeyInjection.OK -> SelfCheckStatus.PASS
+            KeyInjection.UNKNOWN -> SelfCheckStatus.SKIPPED
+            else -> SelfCheckStatus.PARTIAL
+        }
+        return SelfCheckRow(title = "Key injection (helper)", status = status, detail = detail)
     }
 
     /** One-line plain-text report for clipboard/GitHub issue bodies. Pure. */
@@ -176,12 +194,12 @@ object SelfCheckRunner {
     const val ISSUE_TITLE = "Shiina self-check report"
 
     /**
-     * Upstream Mika's new-issue page: Shiina has no repo of its own yet, so
-     * the prefilled report currently lands on Mika's tracker. Repointing
+     * Upstream Shiina's new-issue page: Shiina has no repo of its own yet, so
+     * the prefilled report currently lands on Shiina's tracker. Repointing
      * this (and settings/SettingsLinks.kt) is a repo-URL decision tracked
      * as blocked-host — the prefilling behaviour itself is real either way.
      */
-    const val ISSUE_NEW_URL = "https://github.com/wangzan101/Mika/issues/new"
+    const val ISSUE_NEW_URL = "https://github.com/daryllvelonio2-bit/shiina/issues/new"
 
     // --- individual checks (each returns its row from a real call) ----------
 

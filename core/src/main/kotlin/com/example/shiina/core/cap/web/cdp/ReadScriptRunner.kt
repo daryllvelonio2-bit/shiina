@@ -26,10 +26,10 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 一个标签的读脚本(见 [ReadScriptProtocol]):在主框架的读取世界里跑,一次一个。
- * 读取世界建一次、留着用(state 跨调用保留),页面换了文档它就没了,下次再建(结果里 fresh=true)。
- * 兜底:跑着时脚本发出任何网络请求、主框架要跳转(先 `Page.stopLoading`)都让这次以错误结束。
- * 到时限先让脚本之后的 sleep 失败;连这都等不到回应(同步死循环占着页面)才打断执行。
+ * One tab's read scripts (see [ReadScriptProtocol]): run in the main frame's reading world, one at a time.
+ * The reading world is built once and kept (state survives across calls); a page document change destroys it and the next call rebuilds it (fresh=true in the result).
+ * Fallbacks: any network request the script sends while running, or a main-frame navigation (`Page.stopLoading` first), ends this call with an error.
+ * At the time limit, first fail the script's later sleeps; only interrupting execution when even that gets no response (a synchronous infinite loop holds the page).
  */
 class ReadScriptRunner(val session: CdpSession, private val sessionId: String? = null) {
     private val lock = Mutex()
@@ -38,7 +38,7 @@ class ReadScriptRunner(val session: CdpSession, private val sessionId: String? =
 
     private class World(val frameId: String, val context: Int, val origin: String?, val fresh: Boolean)
 
-    /** 连接断了抛 [CdpConnectionClosedException](由调用方判断是不是标签崩了)。 */
+    /** A broken connection throws [CdpConnectionClosedException] (the caller judges whether the tab crashed). */
     suspend fun run(code: String, args: JsonObject?, timeoutMs: Long): EvalJs = lock.withLock {
         coroutineScope {
             val outcome = CompletableDeferred<EvalJs>()
@@ -47,7 +47,7 @@ class ReadScriptRunner(val session: CdpSession, private val sessionId: String? =
             val stopNavigation = AtomicBoolean(false)
             var world: World? = null
 
-            // 先订阅再动手:事件流不重放
+            // Subscribe before acting: the event stream does not replay
             launch(start = CoroutineStart.UNDISPATCHED) {
                 session.events.collect { e ->
                     if (e.sessionId != sessionId) return@collect
@@ -56,13 +56,13 @@ class ReadScriptRunner(val session: CdpSession, private val sessionId: String? =
                     when (e.method) {
                         "Runtime.executionContextDestroyed" -> if ((p["executionContextId"] as? JsonPrimitive)?.intOrNull == w.context) gone(outcome)
                         "Runtime.executionContextsCleared" -> gone(outcome)
-                        // 不开 Runtime 时没有上下文销毁的事件:主框架换了文档,世界就没了
+                        // Without Runtime there are no context-destroyed events: the main frame changed document, the world is gone
                         "Page.frameNavigated" -> if (mainFrameNavigated(p, w.frameId)) gone(outcome)
                         "Network.requestWillBeSent" -> if (running.get()) ReadScriptProtocol.requestViolation(p)?.let {
                             outcome.complete(EvalJs.Failed(BLOCKED_NETWORK, it))
                         }
                         "Page.frameRequestedNavigation" -> if (running.get() && (p["frameId"] as? JsonPrimitive)?.contentOrNull == w.frameId) {
-                            stopNavigation.set(true) // 在收尾里发:另起的协程会被收尾的 cancelChildren 取消,可能根本没发出去
+            stopNavigation.set(true) // Sent during cleanup: a separately launched coroutine would be cancelled by cleanup's cancelChildren, possibly never sent
                             outcome.complete(EvalJs.Failed(BLOCKED_NAVIGATION,
                                 "the page tried to navigate to ${(p["url"] as? JsonPrimitive)?.contentOrNull.orEmpty().take(200)} while the read script ran; it was stopped. Read scripts cannot navigate: use web_navigate or web_tap"))
                         }
@@ -123,7 +123,7 @@ class ReadScriptRunner(val session: CdpSession, private val sessionId: String? =
         outcome.complete(EvalJs.Failed(NAVIGATED, "the page loaded a new document while the script ran, so the script stopped and its state is gone; read the new page"))
     }
 
-    /** 脚本没跑完就收尾:先让它之后的 sleep 失败;这都等不到回应时它在跑同步死循环,才打断。 */
+    /** The script did not finish by cleanup: first fail its later sleeps; interrupt only when even that gets no response (it is running a synchronous infinite loop). */
     private suspend fun stop(ctx: Int) {
         val answeredStop = try {
             session.send("Runtime.evaluate", buildJsonObject { put("expression", ReadScriptProtocol.STOP); put("contextId", ctx) }, sessionId, STEP_TIMEOUT_MS)
@@ -136,10 +136,10 @@ class ReadScriptRunner(val session: CdpSession, private val sessionId: String? =
         if (!answeredStop) runCatching { session.send("Runtime.terminateExecution", JsonObject(emptyMap()), sessionId, STEP_TIMEOUT_MS) }
     }
 
-    /** 留着的读取世界还在就用它,不在(或第一次)就建一个并装上前置脚本。 */
+    /** Use the kept reading world when still present, otherwise build one and install the prelude (or on the first call). */
     private suspend fun ensureWorld(): World {
-        // 不开 Runtime:开着它时页面能察觉到调试器(有的网站因此一直重载);隔离世界、求值都不需要它
-        // 兜底要看的事件:跳转请求、网络请求(已开着的再开一次无妨)
+        // No Runtime: open, the page can notice the debugger (some sites reload endlessly because of it); isolated worlds and evaluation do not need it
+        // Events the fallback needs: navigation requests, network requests (opening already-open ones again is harmless)
         session.send("Page.enable", JsonObject(emptyMap()), sessionId, STEP_TIMEOUT_MS)
         session.send("Network.enable", JsonObject(emptyMap()), sessionId, STEP_TIMEOUT_MS)
         val frameId = session.send("Page.getFrameTree", JsonObject(emptyMap()), sessionId, STEP_TIMEOUT_MS)["frameTree"]
@@ -149,7 +149,7 @@ class ReadScriptRunner(val session: CdpSession, private val sessionId: String? =
         context = null
         val ctx = session.send("Page.createIsolatedWorld", buildJsonObject {
             put("frameId", frameId); put("worldName", worldName)
-            // 协议里的参数名就是这么拼的
+            // Parameter names in the protocol are spelled exactly this way
             put("grantUniveralAccess", false)
         }, sessionId, STEP_TIMEOUT_MS)["executionContextId"]?.jsonPrimitive?.intOrNull
             ?: throw CdpException(0, "no execution context", "Page.createIsolatedWorld")
@@ -162,7 +162,7 @@ class ReadScriptRunner(val session: CdpSession, private val sessionId: String? =
         return World(frameId, ctx, origin, fresh = true)
     }
 
-    /** 读取世界装好了时为页面的源;世界没了或没装为 null。 */
+    /** The page's origin when the reading world is installed; null when the world is gone or not installed. */
     private suspend fun probe(ctx: Int): String? = try {
         val r = session.send("Runtime.evaluate", buildJsonObject {
             put("expression", ReadScriptProtocol.PROBE); put("contextId", ctx); put("returnByValue", true)

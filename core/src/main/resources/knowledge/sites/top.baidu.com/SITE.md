@@ -1,24 +1,24 @@
 ---
 name: top.baidu.com
-display: 百度热搜
-description: 百度热点、民生、财经、文娱及影视小说排行榜
+display: Baidu Hot Search
+description: Baidu rankings for hot topics, livelihood, finance, entertainment, film/TV and novels
 domains: ["top.baidu.com"]
-aliases: ["百度热搜", "百度风云榜", "百度搜索风云榜"]
+aliases: ["Baidu Hot Search", "Baidu Rankings"]
 apps: ["baidu"]
 open: top.baidu.com/board?tab=realtime
 mode: desktop
 ---
-## 是什么
-百度热搜是百度的榜单网站,包含热点榜以及民生、财经、体育、文娱、国际、电影、电视剧、小说等分类榜单。
+## What it is
+Baidu Hot Search is Baidu's rankings website, including the hot-topics chart and category charts for livelihood, finance, sports, entertainment, international, movies, TV dramas, novels and more.
 
-## 页面与网址
-- 榜单首页:`https://top.baidu.com/board`,汇总热搜、小说、电影、电视剧等内容。
-- 热点榜:`https://top.baidu.com/board?tab=realtime`。
-- 热点榜规则:`https://top.baidu.com/board?page=rule&tab=realtime`。
+## Pages and URLs
+- Rankings home: `https://top.baidu.com/board`, summarising hot searches, novels, movies, TV dramas and other content.
+- Hot-topics chart: `https://top.baidu.com/board?tab=realtime`.
+- Hot-topics chart rules: `https://top.baidu.com/board?page=rule&tab=realtime`.
 
-## 功能
-- **热点榜**:公开页面按排名列出热点标题和热搜指数,部分条目标有热、新等状态;展开条目可见摘要与更多内容入口。
-- **分类榜单**:不同榜单展示各自条目的排名、热搜指数和分类信息,例如小说条目还有作者与题材。
+## Features
+- **Hot-topics chart**: the public page lists hot-topic titles and hot-search indexes by rank; some items carry "hot" or "new" status marks; expanding an item shows a summary and a more-content entry.
+- **Category charts**: different charts show each item's rank, hot-search index and category information; for example novel items also have authors and genres.
 
-## 已知现象
-官方规则说明热点榜每 5 分钟更新一次,排名和热搜指数会变化。网页与 App 在不同时间读取时,同一位置的条目可能不同。
+## Known quirks
+The official rules state the hot-topics chart updates every 5 minutes, and ranks and hot-search indexes change. Reading the web and the app at different times may show different items at the same position.

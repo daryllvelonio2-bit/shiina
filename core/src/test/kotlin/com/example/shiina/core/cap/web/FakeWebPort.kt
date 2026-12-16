@@ -8,38 +8,38 @@ import com.example.shiina.core.screen.uistate.UiElement
 import com.example.shiina.core.screen.uistate.WebInfo
 import com.example.shiina.core.screen.uistate.PageDialog
 
-/** 假网页端口:记录调用,结果可按测试改。读屏编号 w<tab>-<n>,和手机的永不相同。 */
+/** Fake web port: records calls, results are changeable per test. Screen ids are w<tab>-<n>, never the same as the phone's. */
 class FakeWebPort : WebPort {
     val calls = mutableListOf<String>()
     var url = "https://shop.example.com/cart"
-    var title = "购物车"
+    var title = "Shopping cart"
     var tabId = "t1"
-    /** 当前标签的版本(siteMode 的回答)。 */
+    /** The current tab's site version (the answer of siteMode). */
     var mode: String? = "desktop"
     override suspend fun siteMode(): String? = mode
     var elements: List<UiElement> = listOf(
-        UiElement("@e1", "button", "搜索", 540, 120, listOf(0, 0, 999, 100), "#go", true, false, false),
-        UiElement("@e2", "file", "选择文件", 540, 600, listOf(0, 200, 999, 300), "#pick", true, false, false),
+        UiElement("@e1", "button", "Search", 540, 120, listOf(0, 0, 999, 100), "#go", true, false, false),
+        UiElement("@e2", "file", "Choose file", 540, 600, listOf(0, 200, 999, 300), "#pick", true, false, false),
     )
     var result: ActionResult = ActionResult.Ok(changed = true)
     var externalLink: ExternalLink? = null
     var crash = false
-    var page = PageText(url, title, "正文", listOf("下一页" to "https://shop.example.com/2"), emptyList(), false, null)
+    var page = PageText(url, title, "Body text", listOf("Next page" to "https://shop.example.com/2"), emptyList(), false, null)
     var eval: EvalJs = EvalJs.Ok("42", false)
-    var tabList = listOf(TabInfo("t1", url, title, true), TabInfo("t2", "https://example.org/", "其他", false))
+    var tabList = listOf(TabInfo("t1", url, title, true), TabInfo("t2", "https://example.org/", "Other", false))
     var downloadList = listOf(DownloadInfo("/workspace/downloads/a.pdf", 1234, "application/pdf", "done", null))
     var reads = 0
     var check: ScreenCheck? = null
-    /** 当前标签正交给用户:读页、执行脚本、打开网址、切换标签都报 handed_over。 */
+    /** The current tab is handed over to the user: reading a page, running a script, opening a URL and switching tabs all report handed_over. */
     var handedOver = false
     var downloadsAvailable = true
-    /** null:不支持切换手机版/桌面版(用接口的默认实现)。 */
+    /** null: switching between the mobile and desktop version is unsupported (the interface's default implementation is used). */
     var siteModeHost: String? = null
-    /** 有没有 DevTools:没有时网络记录与等网络空闲报不可用。 */
+    /** Whether DevTools is available: without it, network records and waiting for network idle report unavailable. */
     var devtools = false
     var captured: List<CapturedResponse> = emptyList()
     var waitOutcome = WaitOutcome(true, 120, url)
-    /** 页面弹出、等回话的弹框;读屏里带上。 */
+    /** A dialog the page popped up and is waiting for an answer to; carried in the screen read. */
     var dialog: PageDialog? = null
     override suspend fun answerDialog(accept: Boolean, text: String?): ActionResult {
         if (dialog == null) return ActionResult.Failed(NO_DIALOG)
@@ -47,16 +47,16 @@ class FakeWebPort : WebPort {
         dialog = null
         return result
     }
-    /** 停留时轻轻滚一下的回答:false 表示这会儿不便滚。 */
+    /** The answer of a light scroll while idling: false means scrolling is not convenient right now. */
     var idleOk = true
-    /** 轻轻滚一下时页面的变化(测试按需换掉元素)。 */
+    /** What changes on the page when it scrolls lightly (tests swap the elements as needed). */
     var onIdle: () -> Unit = {}
     override suspend fun idleScroll(fraction: Double): Boolean { calls += "idle $fraction"; if (idleOk) onIdle(); return idleOk }
     override suspend fun doubleTapRef(ref: String, snapshotId: String): ActionResult { calls += "doubleTapRef $ref $snapshotId"; return result }
 
     private fun read() = ScreenSnapshot("w$tabId-${++reads}", null, elements, 1080, 2400, web = WebInfo(url, title, tabId, 200, dialog = dialog))
     override suspend fun snapshot() = read().also { calls += "snapshot" }
-    // 和真实端口一样:看一眼不登记编号,不算一次读屏
+    // like the real port: a peek registers no id and does not count as a screen read
     override suspend fun peek() = ScreenSnapshot("w$tabId-peek", null, elements, 1080, 2400, web = WebInfo(url, title, tabId, 200, dialog = dialog))
     override suspend fun screenshotPng(): ByteArray? = null
     override suspend fun tapRef(ref: String, snapshotId: String): ActionResult { calls += "tapRef $ref $snapshotId"; return result }
@@ -85,7 +85,7 @@ class FakeWebPort : WebPort {
         if (handedOver) throw WebTabHandedOver(tabId)
         calls += "readPage $maxChars $offset" + if (scrollLazy) "" else " noscroll"; return page
     }
-    /** web_read_page 的质量信号;后台读网址时 [readUrlError] 不为空就当打不开。 */
+    /** The quality signal of web_read_page; when reading a URL in the background, a non-empty [readUrlError] means it is treated as unloadable. */
     var quality: ReadQuality? = null
     var readUrlError: String? = null
     override suspend fun read(req: PageRead): PageText {
@@ -93,7 +93,7 @@ class FakeWebPort : WebPort {
         calls += "readUrl ${req.url}" + if (req.unfold) " unfold" else ""
         return page.copy(url = req.url, quality = quality, netError = readUrlError)
     }
-    /** 最近一次读脚本收到的参数(站点命令的 args)。 */
+    /** The arguments the last script read received (the args of a site command). */
     var evalArgs: kotlinx.serialization.json.JsonObject? = null
     override suspend fun evaluate(script: String, timeoutMs: Long, args: kotlinx.serialization.json.JsonObject?): EvalJs {
         if (handedOver) throw WebTabHandedOver(tabId)
@@ -111,14 +111,14 @@ class FakeWebPort : WebPort {
         if (!downloadsAvailable) throw UnsupportedOperationException("downloads")
         return downloadList
     }
-    /** 最近一次 upload 收到的 snapshotId:核对稳定编号是否已换回端口那一屏。 */
+    /** The snapshotId the last upload received: checks whether a stable id was mapped back to the port's screen. */
     var uploadSnapshotId: String? = null
     override suspend fun upload(ref: String, snapshotId: String, paths: List<String>): ActionResult {
         uploadSnapshotId = snapshotId
         calls += "upload $ref ${paths.joinToString(",")}"; return result
     }
     override suspend fun historyBack(): ActionResult { calls += "historyBack"; return result }
-    /** 能留页时(有留页的那一份);[keptHost] 是此刻已经留着的另一页的站点。 */
+    /** Set when keeping a page open is available (the build that keeps pages); [keptHost] is the host of the page already kept at this moment. */
     var keepAvailable = false
     var keptHost: String? = null
     var usersPage = false

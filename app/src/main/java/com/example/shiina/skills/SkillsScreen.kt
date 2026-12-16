@@ -79,7 +79,7 @@ import java.util.zip.ZipOutputStream
  * `skill_save`/`skill_import` chat tools write, with full markdown bodies,
  * attached files, revision archive + restore). Personal skills carry the
  * full text: view/rendered reading view, full-text edit (validated with
- * [SkillDrafter.validate] for Mika-format skills; standard imports stored
+ * [SkillDrafter.validate] for Shiina-format skills; standard imports stored
  * verbatim + marked edited), enable/pause (suspend/restore with status
  * restored via `restoredStatus()`), share (.md text for own skills, zip
  * via [SkillImportFlow.exportZip] for standard imports), restore previous
@@ -923,7 +923,7 @@ fun skillRevisionLabel(revision: com.example.shiina.core.learn.skills.SkillRevis
     return "$what · $whenText"
 }
 
-/** Full-text edit (P145): standard imports stored verbatim + marked edited; Mika-format validated first. */
+/** Full-text edit (P145): standard imports stored verbatim + marked edited; Shiina-format validated first. */
 private fun editPersonalSkill(store: PersonalSkills, current: PersonalSkill, text: String): String? {
     if (current.standardImport) {
         val updated = store.update(current.name) {

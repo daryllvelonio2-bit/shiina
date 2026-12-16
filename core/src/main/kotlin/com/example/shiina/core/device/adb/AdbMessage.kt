@@ -7,8 +7,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * adb 传输层的一个包:24 字节小端头(命令、arg0、arg1、数据长度、数据校验和、命令按位取反)+ 数据。
- * 校验和是数据所有字节(无符号)之和;协议版本 ≥ [VERSION_SKIP_CHECKSUM] 时接收方不再核对。
+ * One adb transport packet: 24-byte little-endian header (command, arg0, arg1, data length, data checksum, bitwise-inverted command) + data.
+ * The checksum is the unsigned sum of all data bytes; at protocol version >= [VERSION_SKIP_CHECKSUM] the receiver no longer checks it.
  */
 class AdbMessage(val command: Int, val arg0: Int, val arg1: Int, val data: ByteArray = EMPTY) {
     fun encode(): ByteArray {
@@ -29,7 +29,7 @@ class AdbMessage(val command: Int, val arg0: Int, val arg1: Int, val data: ByteA
         const val WRTE = 0x45545257
         const val STLS = 0x534c5453
 
-        /** AUTH 包的 arg0:设备发来的随机数、我们回的签名、我们交的公钥。 */
+        /** An AUTH packet's arg0: the device's random number, our signature, our public key. */
         const val AUTH_TOKEN = 1
         const val AUTH_SIGNATURE = 2
         const val AUTH_RSAPUBLICKEY = 3
@@ -50,7 +50,7 @@ class AdbMessage(val command: Int, val arg0: Int, val arg1: Int, val data: ByteA
         fun name(cmd: Int): String =
             ByteArray(4) { (cmd ushr (8 * it)).toByte() }.toString(Charsets.US_ASCII).takeIf { s -> s.all { it in 'A'..'Z' } } ?: "0x%08x".format(cmd)
 
-        /** 读一个包;在包头之前遇到流结束返回 null,格式不对抛 [IOException]。 */
+        /** Read one packet; return null when the stream ends before the header, throw [IOException] on malformed format. */
         fun read(input: DataInputStream, maxData: Int = MAX_PAYLOAD, verifyChecksum: Boolean = false): AdbMessage? {
             val header = ByteArray(HEADER_SIZE)
             try {

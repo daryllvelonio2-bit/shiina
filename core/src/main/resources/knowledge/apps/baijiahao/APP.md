@@ -1,27 +1,27 @@
 ---
 name: baijiahao
-display: 百家号
+display: Baijiahao
 packages: ["com.baidu.baijia"]
-aliases: ["百家号", "Baijiahao", "baijiahao", "百度百家号"]
+aliases: ["Baijiahao", "baijiahao", "Baidu Baijiahao"]
 sites: []
-open: 百家号
-description: 百度的内容创作者 App,发布图文和视频、管理作品、看数据和收益
+open: Baijiahao
+description: Baidu's creator app: publish articles and videos, manage works, and view statistics and earnings
 ---
-## 是什么
-百家号是百度的创作者 App,包名 `com.baidu.baijia`。用来发布和管理自己的内容,看阅读、粉丝、收益数据,处理评论和通知。
+## What it is
+Baijiahao is Baidu's creator app, package `com.baidu.baijia`. It publishes and manages your own content, shows reading, follower and earnings figures, and handles comments and notifications.
 
-## 界面
-底部标签:首页、管理、中间的「+」(发布)、消息、我的。
-- **首页**:标题「百家号」,下面是「热门事件」,可按全网、城市、娱乐、体育等频道切换(右边按钮改频道)。
-- **管理**:上面是数据卡片:累计阅读、本月收益、粉丝总数、消息分析;下面按全部、动态、图文、视频、小视频、直播分标签列出自己的作品,每条有标题、发布时间、状态(如「已发布」)、几个互动数和「…」操作菜单,列表右上有搜索按钮。
-- **消息**:顶部分互动、通知、公告,右上角是消息设置;「互动」里按评论、关注、点赞、收藏、分享分类,下面是消息列表。
-- **我的**:资料卡(粉丝、关注、活力值、信用分),右上角有扫一扫和二维码;「常用功能」:我的权益、我的认证、我的信息、评论管理、素材管理、话题管理、橱窗管理、黑名单管理、我的收藏、主播中心、百+;「更多功能」:发文设置、消息设置、系统设置、帮助反馈。
+## Interface
+Bottom tabs: Home, Manage, a central "+" (publish), Messages, Me.
+- **Home**: the "Baijiahao" title, with "Hot events" below, switchable by channel such as all-web, city, entertainment and sports (the right-hand button changes channel).
+- **Manage**: data cards on top (total reads, this month's earnings, total followers, message analytics); below, your own works listed under All, Posts, Articles, Videos, Short videos and Live tabs, each with title, publish time, status (such as "Published"), interaction counts and a "..." actions menu, with a search button at the top right of the list.
+- **Messages**: Interactions, Notifications and Announcements up top, message settings at the top right; "Interactions" groups comments, follows, likes, favorites and shares above the message list.
+- **Me**: profile card (followers, following, vitality value, credit score), with scan and QR code at the top right; "Common features": My benefits, My verification, My information, Comment management, Material management, Topic management, Showcase management, Blocklist management, My favorites, Broadcaster center, Bai+; "More features": Post settings, Message settings, System settings, Help & feedback.
 
-## 功能
-- **发布**:底部「+」弹出发布面板,显示今天还能发几篇;可选图文、动态、直播、图集、拍视频、上传视频、视频合集、草稿,下面是「推荐活动」;底部有关闭按钮。
-- **系统设置**:清除缓存、关于(版本号)、已收集个人信息清单、第三方信息共享清单、退出登录。
+## Features
+- **Publish**: the bottom "+" pops up a publish panel showing how many more posts fit today; choose article, post, live, photo set, shoot video, upload video, video collection or draft, with "Recommended activities" below; a close button at the bottom.
+- **System settings**: clear cache, About (version number), Collected personal-information list, Third-party information-sharing list, Sign out.
 
-## 已知现象
-- 打开时可能弹出「检测到您尚未打开通知功能……」,按钮是「取消」「去开启」。
-- 不少按钮没有名字,只有资源 ID:返回按钮(`left_button`)、扫一扫(`scan_it`)、二维码(`qr_code`)、作品的操作菜单(`operation_menu_layout`)。
-- 管理页作品下面的几个数字在元素里只有数,没有说明是哪一项,要看画面上的图标。
+## Known quirks
+- Opening may pop up "Notification permission is not enabled yet...", with "Cancel" and "Go enable" buttons.
+- Many buttons have no name, only a resource id: back button (`left_button`), scan (`scan_it`), QR code (`qr_code`), a work's actions menu (`operation_menu_layout`).
+- The numbers under a work on the Manage page carry no label in the element tree, only the count; look at the icons on screen to tell which item each is.

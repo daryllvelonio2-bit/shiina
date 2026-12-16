@@ -2,6 +2,7 @@ package com.example.shiina.core.agent
 
 import com.example.shiina.core.screen.observation.Place
 import com.example.shiina.core.tool.placeAfter
+import com.example.shiina.core.safety.guard.GuardCode
 import com.example.shiina.core.safety.guard.GuardVerdict
 import com.example.shiina.core.safety.guard.Severity
 import com.example.shiina.core.model.ModelError
@@ -19,11 +20,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 主循环的各条策略:只看传进去的快照,返回决定。 */
+/** The main loop's policies: look only at the snapshot passed in and return a decision. */
 class LoopPoliciesTest {
-    private fun warn(code: String) = GuardVerdict(code, Severity.Warn, JsonObject(emptyMap()))
+    private fun warn(code: GuardCode) = GuardVerdict(code, Severity.Warn, JsonObject(emptyMap()))
 
-    // ---- 回合 ----
+    // ---- Turns ----
 
     @Test fun progressChecksAtHalfAndThreeQuarters() {
         val at = (1..21).filter { TurnPolicy.beforeStep(TurnSnapshot(it, 20)) != null }
@@ -44,9 +45,9 @@ class LoopPoliciesTest {
     }
 
     @Test fun unconfirmedNudgeListsTheItems() {
-        val n = TurnPolicy.unconfirmed(listOf("¥89", "「已发送」"))
+        val n = TurnPolicy.unconfirmed(listOf("¥89", "Sent"))
         assertEquals(Feedback["unconfirmed_source"], n.source)
-        assertTrue(n.text, "- ¥89\n- 「已发送」" in n.text)
+        assertTrue(n.text, "- ¥89\n- Sent" in n.text)
     }
 
     @Test fun languageNudgeNamesBothSidesAndTheRules() {
@@ -63,10 +64,10 @@ class LoopPoliciesTest {
         assertEquals(Feedback["final_turn"], TurnPolicy.finalTurn().text)
     }
 
-    // ---- 停止 ----
+    // ---- Stops ----
 
     @Test fun giveUpEndsBeforeGuardStop() {
-        val stop = GuardVerdict("no_progress", Severity.Stop, JsonObject(emptyMap()))
+        val stop = GuardVerdict(GuardCode.NoProgress, Severity.Stop, JsonObject(emptyMap()))
         assertEquals(FailKind.GaveUp, (StopRules.afterAction(Outcome.Failure("x"), stop) as TaskState.Failed).kind)
         assertEquals(FailKind.Guard, (StopRules.afterAction(null, stop) as TaskState.Failed).kind)
         assertNull(StopRules.afterAction(null, null))
@@ -79,61 +80,58 @@ class LoopPoliciesTest {
 
     @Test fun modelFailureReasons() {
         assertTrue("503" in StopRules.modelFailed(ModelError.Server(503)).reason)
-        assertEquals("模型调用异常:boom", StopRules.modelFailed(IllegalStateException("boom")).reason)
+        assertEquals("Model call error: boom", StopRules.modelFailed(IllegalStateException("boom")).reason)
         val task = StopRules.modelFailed(ModelError.TaskBudgetExceeded(5, 5)) as TaskState.Failed
         assertEquals(FailKind.TokenLimit, task.kind)
         assertTrue(task.reason.contains("5"))
-        val daily = StopRules.modelFailed(ModelError.DailyBudgetExceeded("服务商甲", 10_000, 10_000)) as TaskState.Failed
-        assertEquals(FailKind.TokenLimit, daily.kind)
-        assertTrue(daily.reason.contains("服务商甲") && daily.reason.contains("本地日期"))
     }
 
-    // ---- 卡住提醒 ----
+    // ---- Stuck nudges ----
 
     @Test fun giveUpAdviceFromSecondStuckWarning() {
-        val (s1, a1) = StuckAdvice.next(StuckState(), StuckInput(listOf(warn("no_progress")), null, "com.x"))
+        val (s1, a1) = StuckAdvice.next(StuckState(), StuckInput(listOf(warn(GuardCode.NoProgress)), null, "com.x"))
         assertNull(a1)
-        val (s2, a2) = StuckAdvice.next(s1, StuckInput(listOf(warn("read_loop")), null, "com.x"))
+        val (s2, a2) = StuckAdvice.next(s1, StuckInput(listOf(warn(GuardCode.ReadLoop)), null, "com.x"))
         assertEquals(2, s2.warnings)
         assertEquals(Feedback.format("give_up_advice", "answer_or_failure" to ANSWER_OR_FAILURE), a2)
-        // 不是卡住类的结论不算
-        assertNull(StuckAdvice.next(StuckState(), StuckInput(listOf(warn("too_many_failures")), null, null)).second)
+        // Non-stuck conclusions do not count
+        assertNull(StuckAdvice.next(StuckState(), StuckInput(listOf(warn(GuardCode.TooManyFailures)), null, null)).second)
     }
 
     @Test fun progressResetsStuckAdviceHistory() {
-        val first = StuckAdvice.next(StuckState(), StuckInput(listOf(warn("no_progress")), null, "com.x")).first
-        val (afterProgress, advice) = StuckAdvice.next(first, StuckInput(listOf(warn("no_progress")), null, "com.x", progressed = true))
+        val first = StuckAdvice.next(StuckState(), StuckInput(listOf(warn(GuardCode.NoProgress)), null, "com.x")).first
+        val (afterProgress, advice) = StuckAdvice.next(first, StuckInput(listOf(warn(GuardCode.NoProgress)), null, "com.x", progressed = true))
         assertEquals(1, afterProgress.warnings)
         assertNull(advice)
     }
 
     @Test fun revisitingOldStatesSuggestsAQuestionWhenUserChoiceIsMissing() {
-        val first = StuckAdvice.next(StuckState(), StuckInput(listOf(warn("no_new_state")), null, "com.x")).first
-        val advice = StuckAdvice.next(first, StuckInput(listOf(warn("no_new_state")), null, "com.x")).second
+        val first = StuckAdvice.next(StuckState(), StuckInput(listOf(warn(GuardCode.NoNewState)), null, "com.x")).first
+        val advice = StuckAdvice.next(first, StuckInput(listOf(warn(GuardCode.NoNewState)), null, "com.x")).second
         assertTrue(advice.orEmpty().contains("ask_user"))
     }
 
     @Test fun repeatedInputCountsPerPlace() {
         var s = StuckState()
-        fun type(place: String): String? = StuckAdvice.next(s, StuckInput(emptyList(), "咖啡", place)).also { s = it.first }.second
+        fun type(place: String): String? = StuckAdvice.next(s, StuckInput(emptyList(), "coffee", place)).also { s = it.first }.second
         assertNull(type("com.a"))
         assertNull(type("com.b"))
         assertNull(type("com.a"))
-        val advice = StuckAdvice.next(s, StuckInput(listOf(warn("no_progress")), "咖啡", "com.a")).second
-        assertEquals(Feedback.format("repeated_input_advice", "text" to "咖啡", "times" to 3, "answer_or_failure" to ANSWER_OR_FAILURE), advice)
+        val advice = StuckAdvice.next(s, StuckInput(listOf(warn(GuardCode.NoProgress)), "coffee", "com.a")).second
+        assertEquals(Feedback.format("repeated_input_advice", "text" to "coffee", "times" to 3, "answer_or_failure" to ANSWER_OR_FAILURE), advice)
     }
 
     @Test fun typedTextOnlyForSucceededNonSecretInput() {
-        val args = buildJsonObject { put("text", " 咖啡 ") }
+        val args = buildJsonObject { put("text", " coffee ") }
         val ok = buildJsonObject { put("ok", true); put("secret", false) }
-        assertEquals("咖啡", StuckAdvice.typedText(Verb.TypeText, args, ok))
+        assertEquals("coffee", StuckAdvice.typedText(Verb.TypeText, args, ok))
         assertNull(StuckAdvice.typedText(Verb.TypeText, args, buildJsonObject { put("ok", true) }))
         assertNull(StuckAdvice.typedText(Verb.TypeText, args, buildJsonObject { put("ok", false); put("secret", false) }))
         assertNull(StuckAdvice.typedText(Verb.Tap, args, ok))
         assertNull(StuckAdvice.typedText(Verb.TypeText, args, null))
     }
 
-    // ---- 结果之后的说明 ----
+    // ---- Notes after results ----
 
     @Test fun imageNotes() {
         assertEquals(Feedback["recalled_note"], NoticePolicy.imageNote(Verb.ViewPastScreens, false))
@@ -144,12 +142,12 @@ class LoopPoliciesTest {
 
     @Test fun knowledgeLookups() {
         assertEquals(listOf(KnowledgeLookup.App("com.x")), NoticePolicy.knowledgeAfter(Verb.Observe, Place.app("com.x"), true))
-        // 打开一个 App 后也要补它的资料(没在开局 top 3 里的,靠这里补进来)
+        // After opening an app, also backfill its profile (ones not in the opening top 3 are filled in here)
         assertEquals(listOf(KnowledgeLookup.App("com.x")), NoticePolicy.knowledgeAfter(Verb.LaunchApp, Place.app("com.x"), true))
         assertEquals(listOf(KnowledgeLookup.Site("example.com")), NoticePolicy.knowledgeAfter(Verb.Observe, Place.site("WWW.Example.com"), true))
         assertEquals(listOf(KnowledgeLookup.Site("shop.example.com")), NoticePolicy.knowledgeAfter(Verb.Navigate, Place.site("shop.example.com"), true))
         assertEquals(emptyList<KnowledgeLookup>(), NoticePolicy.knowledgeAfter(Verb.Navigate, Place.site("shop.example.com"), false))
-        // 动作把任务带到了别处,只有看过那里才找资料;打开网页不算看了 App
+        // An action took the task elsewhere; only after seeing that place do we look up profiles; opening a web page does not count as seeing an app
         assertEquals(emptyList<KnowledgeLookup>(), NoticePolicy.knowledgeAfter(Verb.Tap, Place.app("com.x"), true))
         assertEquals(emptyList<KnowledgeLookup>(), NoticePolicy.knowledgeAfter(Verb.Navigate, Place.app("com.x"), true))
         assertEquals(emptyList<KnowledgeLookup>(), NoticePolicy.knowledgeAfter(Verb.Observe, null, true))
@@ -161,7 +159,7 @@ class LoopPoliciesTest {
         assertNull(placeAfter(Verb.Tap, nav))
     }
 
-    // ---- 压缩时机 ----
+    // ---- Compaction timing ----
 
     @Test fun compressionReportedOnlyWhenFoldingChanges() {
         var s = CompactionState()
@@ -178,13 +176,13 @@ class LoopPoliciesTest {
         val (s, again) = CompactionPolicy.overflow(CompactionState(), retried = false) { true }
         assertTrue(again && s.aggressive)
         assertFalse(CompactionPolicy.overflow(CompactionState(), retried = false) { false }.second)
-        // 已是狠压缩的任务再次超长:历史长了、压得更小就再重发一次
+        // An already aggressively-compacted task overflows again: if history grew, compact harder and resend once more
         assertTrue(CompactionPolicy.overflow(s, retried = false) { true }.second)
-        // 同一次超长已经重发过:不再算、不再发
-        assertFalse(CompactionPolicy.overflow(s, retried = true) { error("不该再算") }.second)
+        // This same overflow was already resent: do not count or resend again
+        assertFalse(CompactionPolicy.overflow(s, retried = true) { error("must not be computed again") }.second)
     }
 
-    // ---- 重试 ----
+    // ---- Retries ----
 
     private val fixed = RetryPolicy(jitter = { 1.0 })
 
@@ -194,8 +192,8 @@ class LoopPoliciesTest {
         assertEquals(1000L, fixed.delayFor(ModelError.RateLimited(null), 0))
         assertEquals(1000L, fixed.delayFor(ModelError.StreamCut(), 0))
         assertEquals("stream_cut", RetryPolicy.label(ModelError.StreamCut()))
-        // 流里的坏帧/空流和断流同一类:重试;非流式的格式不对是确定性的,不重试(下面 BadResponse())
-        assertEquals(1000L, fixed.delayFor(ModelError.BadResponse("坏帧", inStream = true), 0))
+        // Bad frames / empty streams count with disconnects: retry; a non-streaming malformed response is deterministic, do not retry (BadResponse() below)
+        assertEquals(1000L, fixed.delayFor(ModelError.BadResponse("bad frame", inStream = true), 0))
         for (e in listOf(ModelError.Server(400), ModelError.Server(404), ModelError.Auth(), ModelError.QuotaExceeded(),
             ModelError.ModelNotFound(), ModelError.ContentRefused(), ModelError.BadResponse(), ModelError.ContextTooLong(), IllegalStateException())) {
             assertNull("$e", fixed.delayFor(e, 0))

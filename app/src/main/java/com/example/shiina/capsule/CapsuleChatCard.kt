@@ -79,7 +79,7 @@ import com.example.shiina.voice.CapsuleVoiceCallbacks
  *
  * P177/P178 capture + attach: the Capture-region chip requests the
  * region editor and the Ask-about-this-screen chip attaches the whole
- * screen (hold it for the region form, Mika parity), both through
+ * screen (hold it for the region form, Shiina parity), both through
  * [CapsuleStateHolder]'s capture seam — null host callback notes
  * "not wired yet" and no bitmap is faked. A staged image shows as a
  * pending chip (Remove drops it); the Send button then sends text +
@@ -270,7 +270,7 @@ fun CapsuleChatCard(
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CapsuleActionChip(label = "Capture region", onClick = { CapsuleStateHolder.requestRegionCapture() })
-            // Tap = whole screen (P178); hold = region form (P177, Mika ask-screen parity).
+            // Tap = whole screen (P178); hold = region form (P177, Shiina ask-screen parity).
             val askScreen by rememberUpdatedState { CapsuleStateHolder.requestAskAboutScreen() }
             val askRegion by rememberUpdatedState { CapsuleStateHolder.requestRegionCapture() }
             Box(

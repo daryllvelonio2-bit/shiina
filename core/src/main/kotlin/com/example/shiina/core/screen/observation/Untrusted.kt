@@ -3,23 +3,23 @@ package com.example.shiina.core.screen.observation
 import com.example.shiina.core.model.takeWhole
 
 /**
- * 不可信的内容(网页的正文与脚本结果、网络响应、别的 AI 的回答、渠道里的话)交给模型时套的固定标记。
- * 只在能力造这条观察、写工具结果的地方套一次,之后的裁剪、压缩都不再套;标记的意思在系统提示词里说一次。
- * 正文里的结束标记转义掉,正文提前合不上这一层。账本里记的是没套标记的原文。
+ * The fixed marker wrapped around untrusted content (web bodies and script results, network responses, other AIs' answers, channel messages) when handed to the model.
+ * Wrap it only once, where the capability creates the observation and writes the tool result; later trimming and compression do not wrap again; the marker's meaning is explained once in the system prompt.
+ * Escape any end marker inside the body so the body cannot close this layer early. The ledger records the original text without the marker.
  */
 object Untrusted {
     const val OPEN = "<untrusted>"
     const val CLOSE = "</untrusted>"
     const val OVERHEAD = 2 + OPEN.length + CLOSE.length
 
-    /** 套上标记;空的原样返回。 */
+    /** Wrap it in the marker; empty text is returned as-is. */
     fun wrap(text: String): String = if (text.isEmpty()) text else "$OPEN\n" + text.replace(CLOSE, "<\\/untrusted>") + "\n$CLOSE"
 
-    /** 套上带出处的标记 `<untrusted source="…">`(小应用的查询结果这类);空的原样返回。 */
+    /** Wrap it in a marker carrying its source, `<untrusted source="...">` (for things like mini-app query results); empty text is returned as-is. */
     fun wrap(text: String, source: String): String =
         if (text.isEmpty()) text else "<untrusted source=\"${source.replace("\"", "&quot;")}\">\n" + text.replace(CLOSE, "<\\/untrusted>") + "\n$CLOSE"
 
-    /** 包裹后的整个字段仍须满足工具声明的长度上限;切点落在 emoji 中间时退一格。 */
+    /** The whole wrapped field must still satisfy the tool's declared length cap; if the cut falls inside an emoji, back off one step. */
     fun wrapWithin(text: String, maxChars: Int): String {
         require(maxChars >= OVERHEAD)
         val escaped = text.replace(CLOSE, "<\\/untrusted>")

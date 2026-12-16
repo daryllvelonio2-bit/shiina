@@ -20,9 +20,9 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.example.shiina.keepalive.RemoteUnlockStore
-import com.example.shiina.setup.PhoneSetupPorts
-import com.example.shiina.setup.copyToClipboard
+import com.example.shiina.core.remote.RemoteStage
+import com.example.shiina.remoteapp.RemoteHostHolder
+import com.example.shiina.setup.PhoneSetupPortsimport com.example.shiina.setup.copyToClipboard
 import com.example.shiina.setup.readPhoneChecks
 import com.example.shiina.setup.usbStartCommands
 import com.example.shiina.ui.components.FooterNote
@@ -30,7 +30,7 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
-import com.example.shiina.ui.components.ShiinaButton
+import com.example.shiina.ui.components.RowPill
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
@@ -50,22 +50,27 @@ import com.example.shiina.ui.theme.ShiinaType
  * substance: pairing needs the built-in helper, which isn't wired into this
  * build yet (no Android TLS exporter / identity store in `:app`).
  *
- * P203 addition below the preference switch: the remote wake/unlock
- * permission ([RemoteUnlockStore], default off). Core device tools
- * (`mika_wake_device`/`mika_unlock_device`) and MCP-origin task unlock
- * authorization read exactly this switch; PIN/password unlock additionally
- * needs the sealed credential configured under Phone control on this
- * phone — the computer can never set or read it.
+ * P203: the remote wake/unlock permission is the single M29 switch
+ * ([UnlockSwitch] "Screen wake and unlock" under Phone control, default
+ * on). Core device tools (`shiina_wake_device`/`shiina_unlock_device`) and
+ * MCP-origin task unlock authorization read exactly that switch; PIN/
+ * password unlock additionally needs the sealed credential configured
+ * under Phone control on this phone — the computer can never set or read it.
  */
 @Composable
-fun ComputerRoot(onBack: () -> Unit, onOpenTaskLog: (() -> Unit)? = null) {
+fun ComputerRoot(
+    onBack: () -> Unit,
+    onOpenTaskLog: (() -> Unit)? = null,
+    remoteHost: RemoteHostHolder? = null,
+    onOpenConnectAi: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
     var checks by remember(context) { mutableStateOf(readPhoneChecks(context)) }
     var pairingPort by remember(context) { mutableStateOf(PhoneSetupPorts.lastPairingPort(context)) }
     var connectPort by remember(context) { mutableStateOf(PhoneSetupPorts.lastConnectPort(context)) }
     var accessOn by remember(context) { mutableStateOf(ComputerPrefs.accessEnabled(context)) }
-    var unlockOn by remember(context) { mutableStateOf(RemoteUnlockStore.remoteEnabled(context)) }
+    var stage by remember(context) { mutableStateOf<RemoteStage?>(null) }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -74,7 +79,7 @@ fun ComputerRoot(onBack: () -> Unit, onOpenTaskLog: (() -> Unit)? = null) {
                 pairingPort = PhoneSetupPorts.lastPairingPort(context)
                 connectPort = PhoneSetupPorts.lastConnectPort(context)
                 accessOn = ComputerPrefs.accessEnabled(context)
-                unlockOn = RemoteUnlockStore.remoteEnabled(context)
+                stage = remoteHost?.remoteStage()
             }
         }
         owner.lifecycle.addObserver(observer)
@@ -101,27 +106,31 @@ fun ComputerRoot(onBack: () -> Unit, onOpenTaskLog: (() -> Unit)? = null) {
                     ComputerPrefs.setAccessEnabled(context, on)
                 })
             }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Allow computer to wake & unlock", style = ShiinaType.Body, color = c.ink)
-                    Text(
-                        "Off by default. When on, an authenticated computer may wake this screen " +
-                            "and unlock it with the credential you set under Phone control on this " +
-                            "phone. The credential is never sent to the computer.",
-                        style = ShiinaType.Caption, color = c.ink3,
-                    )
-                }
-                ShiinaSwitch(unlockOn, onCheckedChange = { on ->
-                    unlockOn = on
-                    RemoteUnlockStore.setRemoteEnabled(context, on)
-                })
+            // M29: the wake/unlock lever is the single "Screen wake and unlock" switch under
+            // Phone control (UnlockSwitch); the old separate "Allow computer to wake & unlock"
+            // switch is gone — this page only notes where it lives now.
+        }
+
+        GroupLabel("At a distance")
+        GroupCard {
+            ListRow(
+                "Use from other AIs",
+                subtitle = "Remote MCP access: the connection ways, the token, the connected AIs and what " +
+                    "this build serves.",
+                value = stage?.let { RemoteStage.label(it) },
+                first = true,
+                onClick = onOpenConnectAi,
+            )
+            if (remoteHost == null) {
+                ListRow(
+                    "Remote access",
+                    subtitle = "No server holder was passed to this page; the host (ShiinaApp) mounts it.",
+                    chevron = false,
+                )
             }
         }
 
-        GroupLabel("This phone (live)")
+        GroupLabel("At hand (USB and Wi-Fi)")
         GroupCard {
             ListRow(
                 "Developer options",
@@ -179,11 +188,7 @@ fun ComputerRoot(onBack: () -> Unit, onOpenTaskLog: (() -> Unit)? = null) {
                     )
                     Spacer(Modifier.height(6.dp))
                 }
-                ShiinaButton(
-                    "Copy USB commands",
-                    { copyToClipboard(context, "adb commands", usbStartCommands()) },
-                    large = false,
-                )
+                RowPill("Copy USB commands") { copyToClipboard(context, "adb commands", usbStartCommands()) }
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Run on a computer. Shiina does not run these itself, and pairing cannot be " +
@@ -202,6 +207,21 @@ fun ComputerRoot(onBack: () -> Unit, onOpenTaskLog: (() -> Unit)? = null) {
                     first = true,
                     onClick = onOpenTaskLog,
                 )
+            }
+        }
+
+        GroupLabel("What a connected AI can do here")
+        GroupCard {
+            val rows = remoteHost?.capabilities()?.filter { it.served }.orEmpty()
+            if (rows.isEmpty()) {
+                ListRow(
+                    "Nothing is served yet",
+                    subtitle = "Start the local server (companion page) or turn on remote access; this list " +
+                        "then shows exactly the capabilities this build serves.",
+                    first = true, chevron = false,
+                )
+            } else {
+                rows.forEachIndexed { i, row -> ListRow(row.label, subtitle = row.detail, first = i == 0, chevron = false) }
             }
         }
 

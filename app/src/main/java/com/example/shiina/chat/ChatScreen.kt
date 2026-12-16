@@ -5,26 +5,27 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -37,16 +38,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Mail
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,7 +49,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.shiina.settings.ProviderModelFactory
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.derivedStateOf
@@ -71,13 +65,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.ChatLogic
 import com.example.shiina.core.chat.AttachmentNames
@@ -85,17 +76,14 @@ import com.example.shiina.settings.Feature
 import com.example.shiina.settings.FeaturePage
 import com.example.shiina.settings.ProviderStore
 import com.example.shiina.settings.SettingsState
-import com.example.shiina.ui.components.ShiinaLogo
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
-import kotlin.math.cos
-import kotlin.math.sin
-
-data class ExamplePrompt(val title: String, val prompt: String)
+import kotlin.random.Random
 
 @Composable
 fun ChatScreen(
@@ -137,7 +125,7 @@ fun ChatScreen(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val canScrollForward by remember { derivedStateOf { listState.canScrollForward } }
     // P92 host fill: empty draft fills directly; a non-empty draft asks first
-    // (Mika pendingExample parity) and cancel leaves the draft untouched.
+    // (Shiina pendingExample parity) and cancel leaves the draft untouched.
     fun fillDraftGuarded(text: String) {
         state.requestFillDraft(text)
     }
@@ -186,7 +174,7 @@ fun ChatScreen(
         }
     }
 
-    // The pickers are launched from here, not from the ＋ sheet: the sheet closes
+    // The pickers are launched from here, not from the  +  sheet: the sheet closes
     // before the system picker opens, and this composable keeps its place (and its
     // pending result) across rotation.
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
@@ -273,7 +261,9 @@ fun ChatScreen(
                     when (item) {
                         is ChatItem.Msg -> if (item.msg.role == Role.User) {
                             Column {
-                                UserTurn(item.msg, state)
+                                // The attribution line names who handed this turn over:
+                                // a computer, a channel or a schedule (never a phone turn).
+                                UserTurn(item.msg, state, source = taskSourceLabel(state.items, index))
                                 // P67 ScreenMessage rows (app + time + note) from the stored note.
                                 val enriched = item.msg.screens.map { s ->
                                     screenNote(state.conversationWorkspaceDir(), s.id) ?: s
@@ -417,7 +407,7 @@ fun ChatScreen(
 
     if (showPlus) {
         // P58 levels for the resolved model: declared levels win; without a
-        // declaration the manual protocols offer Mika's manual levels.
+        // declaration the manual protocols offer Shiina's manual levels.
         val thinkingLevels = remember(state.chatModel, showPlus) {
             thinkingLevelsFor(context, state.chatModel)
         }.first
@@ -562,186 +552,87 @@ private fun HeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, la
     }
 }
 
+/**
+ * Empty chat (upstream `EmptyState`): a centred two-line greeting between the header
+ * and the composer, with up to three thin-outline example chips under it. There is no
+ * start animation and nothing coloured on the page.
+ *
+ * The chips come from this phone: the curated cases whose apps are installed, else
+ * generic ones whose system action finds an app. They collapse while the keyboard is
+ * up (only the greeting stays above the field), and tapping one fills its words in.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EmptyChat(state: ChatState) {
     val c = LocalShiinaColors.current
-    val hour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
+    val context = LocalContext.current
+    val hour = remember(state.conversationId) { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
+    // A fresh set of examples each time an empty conversation is opened.
+    val seed = remember(state.conversationId) { System.nanoTime() }
+    val ideas by produceState(emptyList<Idea>(), seed) {
+        value = withContext(Dispatchers.IO) { loadEmptyIdeas(context, Random(seed)) }
+    }
+    // The keyboard's target height drops to 0 as it starts closing, so the examples come
+    // back with the closing animation instead of a beat after it.
+    val keyboardStaying = WindowInsets.imeAnimationTarget.getBottom(LocalDensity.current) > 0
+    val typing = state.focused && keyboardStaying
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+        verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            OrbitMark(dimmed = state.focused)
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                ChatLogic.greetingForHour(hour),
-                style = ShiinaType.LargeTitle.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp),
-                color = c.ink,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(ChatLogic.VALUE_LINE, style = ShiinaType.Body, color = c.ink3)
-            if (state.draft.isEmpty()) {
-                Spacer(Modifier.height(16.dp))
-                ChatEmptyState(state)
-            }
-        }
-        Spacer(Modifier.height(90.dp))
-        Spacer(Modifier.weight(0.2f))
-    }
-}
-
-private enum class OrbitKind { Facebook, Telegram, WhatsApp, X, TikTok, Chrome, Github, Mail, Settings, Youtube, Camera, Calendar }
-
-/**
- * Static elliptical orbit mark for the empty chat: two thin rings, app-mark
- * tiles on the rings, and the black Shiina logo in the center. Deterministic
- * (no rotation), dims while the composer is focused.
- */
-@Composable
-private fun OrbitMark(dimmed: Boolean) {
-    val c = LocalShiinaColors.current
-    Box(
-        modifier = Modifier.size(width = 320.dp, height = 240.dp).alpha(if (dimmed) 0.32f else 1f),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val cx = size.width / 2
-            val cy = size.height / 2
-            val ring = c.ink3.copy(alpha = 0.22f)
-            listOf(0.48f to 0.27f, 0.35f to 0.19f).forEach { (fw, fh) ->
-                val w = size.width * fw
-                val h = size.height * fh
-                drawOval(
-                    ring, topLeft = Offset(cx - w, cy - h),
-                    size = androidx.compose.ui.geometry.Size(w * 2, h * 2),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()),
-                )
-            }
-        }
-        val outer = listOf(
-            -170f to OrbitKind.Facebook, -128f to OrbitKind.Telegram, -88f to OrbitKind.WhatsApp,
-            -48f to OrbitKind.X, -8f to OrbitKind.TikTok, 32f to OrbitKind.Chrome,
-            72f to OrbitKind.Github, 112f to OrbitKind.Mail, 152f to OrbitKind.Settings,
+        Text(
+            ChatLogic.greetingForHour(hour),
+            style = EmptyGreeting,
+            color = c.ink, textAlign = TextAlign.Center,
         )
-        outer.forEach { (deg, kind) ->
-            val rad = Math.toRadians(deg.toDouble())
-            val x = (132 * cos(rad)).toFloat()
-            val y = (54 * sin(rad)).toFloat()
-            OrbitTile(kind, 34.dp, Modifier.align(Alignment.Center).offset(x.dp, y.dp))
-        }
-        val inner = listOf(
-            165f to OrbitKind.Youtube, 105f to OrbitKind.Camera, 30f to OrbitKind.Calendar,
-            -60f to OrbitKind.Github, -150f to OrbitKind.Chrome,
+        // The same sentence the empty composer shows, so the two read as one page.
+        Text(
+            ChatLogic.placeholder(hasHistory = false, busy = false, answered = false, hasVoice = false),
+            style = EmptyGreeting,
+            color = c.ink, textAlign = TextAlign.Center,
         )
-        inner.forEach { (deg, kind) ->
-            val rad = Math.toRadians(deg.toDouble())
-            val x = (94 * cos(rad)).toFloat()
-            val y = (37 * sin(rad)).toFloat()
-            OrbitTile(kind, 28.dp, Modifier.align(Alignment.Center).offset(x.dp, y.dp))
-        }
-        ShiinaLogo(size = 76.dp, radius = 24.dp)
-    }
-}
-
-@Composable
-private fun OrbitTile(kind: OrbitKind, size: Dp, modifier: Modifier = Modifier) {
-    val c = LocalShiinaColors.current
-    val bg = when (kind) {
-        OrbitKind.Facebook -> Color(0xFF1877F2)
-        OrbitKind.Telegram -> Color(0xFF229ED9)
-        OrbitKind.WhatsApp -> Color(0xFF25D366)
-        OrbitKind.Youtube -> Color(0xFFFF0000)
-        OrbitKind.Mail -> Color(0xFFD93025)
-        OrbitKind.Settings, OrbitKind.Camera -> c.fill
-        else -> c.surface
-    }
-    val shape = RoundedCornerShape(size * 0.28f)
-    Box(
-        modifier = modifier.size(size).shadow(3.dp, shape).clip(shape).background(bg),
-        contentAlignment = Alignment.Center,
-    ) {
-        when (kind) {
-            OrbitKind.Facebook -> Text("f", color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.55f).sp)
-            OrbitKind.Telegram -> Icon(Icons.Filled.Send, contentDescription = null, tint = Color.White, modifier = Modifier.size(size * 0.5f))
-            OrbitKind.WhatsApp -> Icon(Icons.Filled.Chat, contentDescription = null, tint = Color.White, modifier = Modifier.size(size * 0.52f))
-            OrbitKind.X -> Text("X", color = c.ink, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.5f).sp)
-            OrbitKind.TikTok -> Icon(Icons.Filled.MusicNote, contentDescription = null, tint = c.ink, modifier = Modifier.size(size * 0.52f))
-            OrbitKind.Chrome -> Icon(Icons.Filled.Language, contentDescription = null, tint = Color(0xFF4285F4), modifier = Modifier.size(size * 0.55f))
-            OrbitKind.Github -> Icon(Icons.Filled.Code, contentDescription = null, tint = c.ink, modifier = Modifier.size(size * 0.55f))
-            OrbitKind.Mail -> Icon(Icons.Filled.Mail, contentDescription = null, tint = Color.White, modifier = Modifier.size(size * 0.52f))
-            OrbitKind.Settings -> Icon(ShiinaIcons.Gear, contentDescription = null, tint = c.ink2, modifier = Modifier.size(size * 0.55f))
-            OrbitKind.Youtube -> Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(size * 0.6f))
-            OrbitKind.Camera -> Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = c.ink2, modifier = Modifier.size(size * 0.52f))
-            OrbitKind.Calendar -> Icon(Icons.Filled.CalendarMonth, contentDescription = null, tint = Color(0xFFE0306A), modifier = Modifier.size(size * 0.52f))
-        }
-    }
-}
-
-
-/**
- * A10/P64 empty state: ALL examples from real sources — installed launchable
- * apps (PackageManager via ChatState.launchableApps) + recent conversation
- * titles (ConversationStore.list()). Rotating featured line per app on a
- * timer; tap fills the composer; dims while typing/focused.
- */
-@Composable
-fun ChatEmptyState(state: ChatState) {
-    val c = LocalShiinaColors.current
-    var tick by remember { mutableStateOf(0) }
-    val apps = remember { state.launchableApps(24) }
-    val titles = remember { state.recentConversationTitles(6) }
-    LaunchedEffect(Unit) {
-        while (true) { delay(4_000L); tick++ }
-    }
-    val examples = buildList<ExamplePrompt> {
-        apps.forEach { (_, label) -> add(ExamplePrompt("Open $label", "Open $label")) }
-        titles.forEach { t -> add(ExamplePrompt(t, t)) }
-    }
-    if (examples.isEmpty()) {
-        Text("No examples yet — type below to start.", style = ShiinaType.Hint, color = c.ink3)
-        return
-    }
-    val featured = examples[tick % examples.size]
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.alpha(if (state.focused || state.draft.isNotEmpty()) 0.45f else 1f),
-    ) {
-        Surface(
-            color = c.fill, shape = RoundedCornerShape(20.dp),
-            modifier = Modifier.widthIn(max = 340.dp).height(48.dp).clickable { state.requestFillDraft(featured.prompt) },
+        AnimatedVisibility(
+            visible = !typing && ideas.isNotEmpty(),
+            enter = fadeIn(tween(240)) + expandVertically(tween(320)),
+            exit = fadeOut(tween(160)) + shrinkVertically(tween(320)),
         ) {
-            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(26.dp).background(c.surface, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-                    Text(featured.title.take(1).uppercase(), fontSize = 15.sp, color = c.ink)
-                }
-                Spacer(Modifier.width(8.dp))
-                Text(featured.title, style = ShiinaType.Hint.copy(fontWeight = FontWeight.Medium), color = c.ink, maxLines = 2, modifier = Modifier.weight(1f))
-                Icon(ShiinaIcons.ChevronRight, contentDescription = null, tint = c.ink3, modifier = Modifier.size(12.dp))
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
-                .androidx_compose_foundation_horizontalScrollCompat(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            examples.forEach { ex ->
-                Surface(
-                    color = c.surface, shape = RoundedCornerShape(16.dp),
-                    border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge),
-                    modifier = Modifier.clickable { state.requestFillDraft(ex.prompt) },
-                ) {
-                    Text(ex.title, style = ShiinaType.Hint, color = c.ink2, maxLines = 1, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+            Column(
+                Modifier.padding(top = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ideas.forEach { idea ->
+                    EmptyIdeaChip(idea) { state.requestFillDraft(idea.prompt) }
                 }
             }
         }
     }
 }
 
+/** The empty chat's greeting: the page's one large line, twice (upstream `EmptyGreeting`). */
+private val EmptyGreeting = ShiinaType.LargeTitle.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp)
+
+/** The words on an example chip (upstream `EmptyIdeaText`). */
+private val EmptyIdeaText = ShiinaType.Body.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal)
+
+/** One example: a thin-outline pill, a grey line icon on the left, one line of words that ellipsizes. */
 @Composable
-private fun Modifier.androidx_compose_foundation_horizontalScrollCompat(): Modifier =
-    this.then(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()))
+private fun EmptyIdeaChip(idea: Idea, onClick: () -> Unit) {
+    val c = LocalShiinaColors.current
+    val shape = RoundedCornerShape(19.dp)
+    Row(
+        Modifier.widthIn(max = 340.dp).heightIn(min = 38.dp).clip(shape)
+            .border(1.dp, c.hair, shape)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(start = 12.dp, end = 15.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(idea.icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.ink3)
+        Spacer(Modifier.width(8.dp))
+        Text(idea.title, style = EmptyIdeaText, color = c.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
 
 /** P54 DeskTasksSheet: bottom sheet of this conversation's tasks; tap -> run detail. Live rows show phase + elapsed. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -800,7 +691,7 @@ fun exportConversationMarkdown(context: android.content.Context, markdown: Strin
  * provider declared them. Declared levels come from the provider's saved
  * model list via [ProviderModelFactory] kinds — Shiina stores no per-model
  * declared levels, so without a declaration the manual protocols
- * (OpenAI-compat / Responses) offer Mika's manual levels and
+ * (OpenAI-compat / Responses) offer Shiina's manual levels and
  * Anthropic/Gemini offer none (never guessed).
  */
 fun thinkingLevelsFor(context: android.content.Context, overrideModel: String?): Pair<List<String>, Boolean> {

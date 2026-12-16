@@ -24,12 +24,12 @@ import com.example.shiina.core.screen.uistate.action
 import com.example.shiina.core.screen.uistate.lastOrSnapshot
 import com.example.shiina.core.screen.uistate.screen
 
-/** 滑动(横滑可能是「滑动删除」,要按目标判不可逆)。 */
+/** Swipe (a horizontal swipe may be "swipe to delete", so judge irreversibility by target). */
 internal class Scroll(f: ScreenFamily) : ScreenTool(f, "scroll") {
     override val verb = Verb.Scroll
     override val batchable = true
     override val routable = f.routable
-    override val label = "滚动"
+    override val label = "Scroll"
     override val risk = Risk.External
     override val gateTarget = GateTarget.Swipe
     override val showsScreenAfter = true
@@ -50,19 +50,19 @@ internal class Scroll(f: ScreenFamily) : ScreenTool(f, "scroll") {
         val x = a.coord("x"); val y = a.coord("y")
         if ((x == null) != (y == null)) throw ArgError("x", "give both x and y or neither")
         val cx = x ?: 500; val cy = y ?: 500
-        // direction 是内容移动方向,手指反向滑动。
+        // direction is the direction the content moves; the finger swipes the opposite way.
         val dist = min(650, amount * 100)
         val dx = when (dir) { "left" -> dist; "right" -> -dist; else -> 0 }
         val dy = when (dir) { "up" -> dist; "down" -> -dist; else -> 0 }
         fun bound(v: Double) = max(50, min(949, v.roundToInt()))
-        // 不给坐标、默认幅度的纵向滚动交给端口自己滚:手机让无障碍控件执行滚动,网页桌面版用滚轮(桌面身份不出触摸)、
-        // 顺带认「加载更多」;端口滚不了时自己退到手势。给了坐标、横滑或改了幅度才在这里按手势滑。
+        // Vertical scrolling with no coordinates and the default amplitude is left to the port itself: on the phone the accessibility control performs the scroll, the desktop web version uses the wheel (a desktop identity sends no touch),
+        // recognising "load more" along the way; when the port cannot scroll it falls back to a gesture itself. Coordinates given, a horizontal swipe, or a changed amplitude mean gesture-swiping here.
         val r = if (dir in setOf("up", "down") && x == null && amount == 3)
             ctx.action(ctx.screen.scroll(null, null, dir == "down"))
         else swipeNormalized(ctx, bound(cx - dx / 2.0), bound(cy - dy / 2.0), bound(cx + dx / 2.0), bound(cy + dy / 2.0))
         if (r.content["ok"] != JsonPrimitive(true)) return r
         val finger = when (dir) { "up" -> "down"; "down" -> "up"; "left" -> "right"; else -> "left" }
-        // 没动(多半到头了)由分发器按实际效果判,结果里另标 atEnd
+        // Not moving (probably at the end) is judged by the dispatcher from the actual effect, and the result is additionally marked atEnd
         val content = r.content + mapOf("direction" to JsonPrimitive(dir), "fingerMoved" to JsonPrimitive(finger))
         return ToolExecution(JsonObject(content), changed = r.changed)
     }
@@ -74,7 +74,7 @@ internal class Swipe(f: ScreenFamily) : ScreenTool(f, "swipe") {
     override val verb = Verb.Swipe
     override val batchable = true
     override val routable = f.routable
-    override val label = "滑动"
+    override val label = "Swipe"
     override val risk = Risk.External
     override val gateTarget = GateTarget.Swipe
     override val showsScreenAfter = true

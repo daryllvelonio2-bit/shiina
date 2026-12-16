@@ -10,34 +10,34 @@ import com.example.shiina.core.tool.ToolContext
 
 internal const val ROOT = "root"
 
-/** 以 root 跑命令的端口:已 root 的手机上、用户打开了「允许 Mika 执行 root 命令」时由 App 给出,否则不给(工具也就不登记)。 */
+/** Port for running commands as root: supplied by the app on rooted phones only when the user enabled "Allow Shiina to run root commands"; otherwise withheld (and no tool registers). */
 interface RootPort {
-    /** 以 root 跑 [command],最多 [timeoutMs]。会阻塞,实现自己换到 IO 线程。 */
+    /** Run [command] as root, at most [timeoutMs]. Blocking; implementations move to an IO thread themselves. */
     suspend fun run(command: String, timeoutMs: Long): RootRun
 }
 
-/** 一条 root 命令的结局。 */
+/** Outcome of one root command. */
 sealed interface RootRun {
     /**
-     * 跑了。[stdout]、[stderr] 各最多留 1 MB,多的丢掉并计入 [droppedBytes];[timedOut]:到时限被结束。
+     * It ran. [stdout]/[stderr] each keep at most 1 MB, excess dropped and counted in [droppedBytes]; [timedOut]: killed at the deadline.
      */
     data class Done(
         val exitCode: Int, val timedOut: Boolean, val stdout: String, val stderr: String, val droppedBytes: Long, val durationMs: Long,
     ) : RootRun
 
-    /** su 拒绝了(用户在 root 管理器里收回了授权)。 */
+    /** su refused (the user revoked authorization in the root manager). */
     data object Denied : RootRun
 
-    /** su 没回话。 */
+    /** su never replied. */
     data object NoAnswer : RootRun
 
-    /** 手机上找不到 su 了。 */
+    /** su no longer exists on the phone. */
     data object Unavailable : RootRun
 }
 
 /**
- * root 命令:一个工具 [RootRunCommand]。只有用户打开了、App 给了端口才装上;不动屏幕,不收起(只有一个工具)。
- * 会改动东西的命令询问时先问用户(工具按参数声明,见 [RootRunCommand.approvalRisk])。
+ * Root commands: one tool [RootRunCommand]. Installed only when the user enabled it and the app supplied the port; never touches the screen, never collapses (single tool).
+ * Mutating commands ask the user when confirmation is requested (the tool declares this per arguments, see [RootRunCommand.approvalRisk]).
  */
 internal class RootCapability(val port: RootPort) : Capability {
     override val id = ROOT

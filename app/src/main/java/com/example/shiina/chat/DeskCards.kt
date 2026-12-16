@@ -49,22 +49,22 @@ import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 
-/** Steps shown expanded on the card; older steps collapse into one "N earlier steps" line (Mika CARD_STEPS_SHOWN). */
+/** Steps shown expanded on the card; older steps collapse into one "N earlier steps" line (Shiina CARD_STEPS_SHOWN). */
 private const val DeskCardStepsShown = 6
 
 private val DeskCardShape = RoundedCornerShape(16.dp)
 private val DeskChipShape = RoundedCornerShape(12.dp)
 private val DeskTileShape = RoundedCornerShape(9.dp)
 
-/** Mika TrayText: Caption at 13sp/18sp (Shiina Caption is already that). */
+/** Shiina TrayText: Caption at 13sp/18sp (Shiina Caption is already that). */
 private val DeskTrayText = ShiinaType.Caption
 private val DeskClockText = ShiinaType.Hint.copy(fontFeatureSettings = "tnum")
 
-/** Mika NeedTitle: Value SemiBold. */
+/** Shiina NeedTitle: Value SemiBold. */
 private val DeskNeedTitle = ShiinaType.Value.copy(fontWeight = FontWeight.SemiBold)
 
 /**
- * Mika's desk task card (`DeskTaskCard.kt`) adapted to Shiina's [TaskCard]:
+ * Shiina's desk task card (`DeskTaskCard.kt`) adapted for Shiina's [TaskCard]:
  * running/queued/needs-you cards are a surface card with status dot, title,
  * current-step line, elapsed clock, expandable recent steps, an inline need
  * block when waiting on the user, and a Stop / See process footer. Finished
@@ -123,7 +123,8 @@ fun DeskTaskCardView(card: TaskCard, onStop: () -> Unit, onSeeProcess: () -> Uni
                         Modifier.padding(top = 1.dp),
                         style = DeskTrayText,
                         color = if (card.phase == TaskPhase.NeedsYou) c.warn else c.ink2,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        // The task's own words (app names, titles) may need two lines.
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (card.phase == TaskPhase.Running || card.phase == TaskPhase.Queued || card.phase == TaskPhase.NeedsYou) {
@@ -199,10 +200,17 @@ private fun DeskTaskDoneRow(card: TaskCard, onSeeProcess: () -> Unit, onSeeHowIt
         Box(Modifier.size(18.dp).background(c.fill, CircleShape), contentAlignment = Alignment.Center) {
             Icon(if (ok) ShiinaIcons.Check else ShiinaIcons.Close, null, Modifier.size(11.dp), tint = c.ink2)
         }
-        Text(
-            "${card.title} · ${deskOutcomeLabel(card.phase)}", Modifier.weight(1f),
-            style = DeskTrayText, color = c.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        // The name may be long: only it is clipped, "· outcome" always stays
+        // (upstream TaskDoneRow keeps the outcome beside a shortened title).
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                card.title, Modifier.weight(1f, fill = false),
+                style = DeskTrayText, color = c.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                " · ${deskOutcomeLabel(card.phase)}", style = DeskTrayText, color = c.ink2, maxLines = 1,
+            )
+        }
         // Restored cards (liveRun=false) have no run behind them in this process:
         // offering process/how-it-went would open an empty timeline, so omit both.
         if (card.liveRun) {
@@ -271,7 +279,7 @@ private fun DeskStepRow(step: TaskStep, kind: DeskStepKind, last: Boolean) {
 }
 
 /**
- * Inline need block inside the card (Mika `NeedCard` inline variant): soft
+ * Inline need block inside the card (Shiina `NeedCard` inline variant): soft
  * warn tile, orange dot + title, body, one full-width button per option
  * ([TaskCard.needPrimary] is the accent one), and the type-below footer.
  */
@@ -462,7 +470,7 @@ fun DeskTaskExtras(card: TaskCard, onZoomScreenshot: () -> Unit = {}) {
                 onZoomSource = { onZoomScreenshot() },
                 excerpts = card.sourceExcerpts,
                 resolvePng = { id ->
-                    SourcePixelStore.get(id)
+                    SourcePixelStore.get(card.runId, id)
                         ?: card.runId?.let { rid ->
                             com.example.shiina.runrecords.RunEventsStore.screenFile(context, rid, id)?.readBytes()
                         }

@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.shiina.BuildConfig
+import com.example.shiina.device.DeviceProfiles
 import com.example.shiina.settings.DeviceAccess
 import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.settings.SettingsState
@@ -837,10 +837,12 @@ fun TroubleshootingSheet(state: SettingsState, checks: PhoneChecks, lastError: S
 
 /** Copyable diagnostics for A23. Pure text assembly over live checks; no secrets. */
 fun diagnosticsText(context: Context, state: SettingsState, checks: PhoneChecks, lastError: String?): String {
-    val model = runCatching { "${Build.MANUFACTURER} ${Build.MODEL}" }.getOrDefault("unknown")
+    // M33: one identity read for manufacturer/model/release/SDK instead of four Build reads here.
+    val identity = DeviceProfiles.identity
+    val model = identity.modelName.ifBlank { "unknown" }
     return buildString {
         appendLine("Shiina ${BuildConfig.VERSION_NAME} (${BuildConfig.GIT_HASH})")
-        appendLine("Phone: $model · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        appendLine("Phone: $model · Android ${identity.androidRelease} (API ${identity.sdk})")
         appendLine("phoneReady: ${state.phoneReady}")
         PHONE_STEPS.forEach { step ->
             val tick = stepTick(step.kind, checks)

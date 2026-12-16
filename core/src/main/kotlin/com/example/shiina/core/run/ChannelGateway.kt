@@ -3,8 +3,8 @@ package com.example.shiina.core.run
 import com.example.shiina.core.action.ConfirmChoice
 
 /**
- * 渠道入站在这里验主人、问题编号与确认权限；普通新消息始终新开任务,停止指令([ChannelCommands])和
- * 等同意时的回复(回「1」同意,别的都算不同意)除外。
+ * Channel inbound traffic is verified here for owner, question id, and confirmation permission; ordinary new messages always start a new task, except stop commands ([ChannelCommands]) and
+ * replies while waiting for consent (replying "1" agrees, everything else counts as disagreeing).
  */
 class ChannelGateway(
     private val owners: OwnerIdentity,
@@ -18,8 +18,8 @@ class ChannelGateway(
         suspend fun stop(runId: RunId)
         suspend fun cancelAsk(threadId: String)
         /**
-         * 主人发了停止指令([ChannelCommands.isStop]):停掉这个对话里正在跑和排着的任务,并尽力回一句。
-         * 不支持的渠道照旧当新任务。
+         * The owner sent a stop command ([ChannelCommands.isStop]): stop the running and queued tasks in this conversation, and try to reply with a line.
+         * Unsupported channels are treated as new tasks as usual.
          */
         suspend fun stopThread(peer: ChannelPeer, messageId: String, text: String) = newTask(peer, messageId, text)
     }
@@ -29,17 +29,17 @@ class ChannelGateway(
         when (input) {
             is ChannelInput.Stop -> route.stop(input.runId)
             is ChannelInput.Text -> {
-                // 停止指令不排在卡住的任务后面(#861);明确回复 Mika 提问的仍按回答处理
+                // A stop command does not queue behind a stuck task (#861); an explicit reply to a Shiina question is still handled as an answer
                 if (input.replyToAskId == null && ChannelCommands.isStop(input.text)) {
                     route.stopThread(input.peer, input.messageId, input.text)
                     channel.acknowledge(input.messageId)
                     return@ChannelInputSink
                 }
                 val ask = activeAsk(input.peer.threadId)
-                // 在等机主同意(拨号、重置清空):回「1」是同意,别的回复都是不同意,不另开任务
+                // Waiting for the owner's consent (dialling, reset-and-wipe): replying "1" is agreement, any other reply is disagreement, and no new task is started
                 if (ask?.kind == Delivery.Ask.Kind.Confirm && (input.replyToAskId == null || input.replyToAskId == ask.askId)) {
                     val approve = ChannelCommands.isApproval(input.text)
-                    // 那次提问刚好结束了:「1」就此作罢,别的话照常当新任务
+                    // That question just ended: "1" is dropped, and anything else is treated as a new task as usual
                     if (route.confirm(input.peer.threadId, ask.askId, if (approve) ConfirmChoice.Once else ConfirmChoice.Deny) || approve) {
                         channel.acknowledge(input.messageId)
                     } else route.newTask(input.peer, input.messageId, input.text)

@@ -65,7 +65,7 @@ import java.util.Date
  * per-kind counts; pending items are badged and counted up top (P150),
  * together with any skill import request queued in
  * [MemoryRuntime.openRequest] for the Skills import preview.
- * Task summaries (P144) are NOT listed here (Mika parity): they are a
+ * Task summaries (P144) are NOT listed here (Shiina parity): they are a
  * machine-written lookup cache ("do it like last time"), not user memory.
  * They live in the same runtime's encrypted task-memory store, are looked
  * up at run start, and are still deleted by "Clear all memory" below
@@ -144,7 +144,7 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit) {
         }
 
         // P144: task summaries are deliberately not listed on this page
-        // (Mika parity — lookup cache, not user memory); "Clear all memory"
+        // (Shiina parity — lookup cache, not user memory); "Clear all memory"
         // still deletes them via MemoryRuntime.wipeAll().
         Spacer(Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

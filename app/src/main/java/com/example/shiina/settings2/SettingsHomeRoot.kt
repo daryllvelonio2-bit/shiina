@@ -16,7 +16,7 @@ import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.theme.ShiinaIcons
 
 /**
- * P226 — settings home parity root (Mika SettingsContent cards).
+ * P226 — settings home parity root (Shiina SettingsContent cards).
  *
  * Values are live from public getters verified in this tree: ProviderStore
  * (main model, provider count), SettingsPrefs (web search, read
@@ -29,7 +29,7 @@ import com.example.shiina.ui.theme.ShiinaIcons
  * [SETTINGS_DESTINATION_INDEX]). Default no-op keeps it mountable unwired.
  * The host `SettingsHome` remains the live home until wiring lands.
  *
- * Rows with no entry in Mika's 29-page [SettingsPage] enum (Models,
+ * Rows with no entry in Shiina's 29-page [SettingsPage] enum (Models,
  * Providers, Skills, Identity & memory, About — Shiina routes beyond the
  * 29) are INERT here (no click, no chevron): they previously called
  * `onOpen(SettingsPage.Home)`, which pretended to navigate. BLOCKED host

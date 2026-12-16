@@ -10,90 +10,90 @@ import com.example.shiina.core.run.RunSpec
 import com.example.shiina.core.tool.AgentTool
 import com.example.shiina.core.tool.ToolContext
 
-/** 小应用能力（设计稿 §10.1）：一组固定的工具，不随小应用的数量变；没有端口时不装。 */
+/** Miniapp capability (design doc section 10.1): a fixed set of tools that does not vary with the number of miniapps; not installed when there is no port. */
 const val MINIAPP = "miniapp"
 
 /**
- * 一个任务的小应用能力。工具只经 [port]；[spec] 给出运行编号、对话、只读与 [RunSpec.miniappScope]。
- * [mentioned] 判断这次的话里有没有提到某个小应用的名字（开局是否展开这一组）。
+ * A task's miniapp capability. Tools go only through [port]; [spec] gives the run id, conversation, read-only flag and [RunSpec.miniappScope].
+ * [mentioned] decides whether this message mentions some miniapp's name (whether to expand this set at the start).
  */
 internal class MiniAppCapability(
     val port: MiniAppPort,
     val spec: RunSpec,
     private val mentioned: (String) -> Boolean,
 ) : Capability {
-    // 小应用 id → 这次任务里出现的改进信号（设计稿 §11.5），任务结束时交给端口
+    // Miniapp id -> improvement signals seen in this task (design doc section 11.5), handed to the port when the task ends
     private val signals = LinkedHashMap<String, MutableSet<String>>()
 
-    /** 工具记下一个改进信号：`rejected_params`（参数被拒）、`raw_sql`（用了只读 SQL）。 */
+    /** Tools record an improvement signal here: `rejected_params` (parameters rejected), `raw_sql` (read-only SQL was used). */
     @Synchronized fun note(id: String, signal: String) {
         signals.getOrPut(id) { linkedSetOf() } += signal
     }
 
     @Synchronized private fun drain(): Map<String, Set<String>> = signals.mapValues { it.value.toSet() }.also { signals.clear() }
 
-    // 要删数据的保存被拒（miniapp_needs_confirm）之后用户答过话没有（设计稿 §11.3：模型用 ask_user 问过用户，才带
-    // confirmDestructive 重存）。拒过、之后用户答过，这一次 confirmDestructive 才算数；算过一次就清掉，下一次删数据再问
+    // After a data-deleting save was rejected (miniapp_needs_confirm), whether the user has answered since (design doc section 11.3: only when the model asked the user with ask_user does
+    // confirmDestructive count on re-save). Rejected, then the user answered: this time's confirmDestructive counts; counted once it is cleared, and the next data deletion asks again
     private var lossRefused = false
     private var answeredSinceRefusal = false
 
-    /** 一次要删数据的保存被拒了：之后用户答过话，confirmDestructive 才算数。 */
+    /** A data-deleting save was rejected once: confirmDestructive counts only after the user has answered since. */
     @Synchronized fun lossRefused() {
         lossRefused = true
         answeredSinceRefusal = false
     }
 
-    /** confirmDestructive 这次算不算数：上一次要删数据的保存被拒之后，用户答过话。 */
+    /** Whether this confirmDestructive counts: since the last data-deleting save was rejected, the user has answered. */
     @Synchronized fun lossAgreed(): Boolean = lossRefused && answeredSinceRefusal
 
-    /** 用户同意的那次删数据存成了：同意只用一次，下一次删数据再问。 */
+    /** The user-consented data-deleting save succeeded: consent is single-use; the next data deletion asks again. */
     @Synchronized fun lossSaved() {
         lossRefused = false
         answeredSinceRefusal = false
     }
 
     /**
-     * 这次任务写进小应用的行记在谁名下（`_source`）：为数据来源跑的记 `feed:<数据来源 id>`，和通知类数据来源直接写的一样，
-     * 列表里显示「自动记的」；别的记 `mika:<运行编号>`。
+     * Under whose name rows written to miniapps in this task are recorded (`_source`): for a feed Run, `feed:<feed id>`, the same as a notification feed writing directly,
+     * shown in lists as "recorded automatically"; everything else is `shiina:<run id>`.
      */
-    val writer: String get() = spec.miniappFeed?.takeIf { spec.miniappScope != null }?.let { "feed:$it" } ?: "mika:${spec.id.value}"
+    val writer: String get() = spec.miniappFeed?.takeIf { spec.miniappScope != null }?.let { "feed:$it" } ?: "shiina:${spec.id.value}"
 
     /**
-     * 数据来源的 Run：目标里的固定收尾（英文、带小应用 id）不是用户的话，回复语言只按数据来源自己写的 goal 定。
-     * 页面派的活（ask_mika）填进目标的值由 [com.example.shiina.core.agent.UserWords] 统一去掉，这里不用管。
+     * A feed Run: the fixed tail in the goal (in English, with the miniapp id) is not the user's words, so the reply language is decided only by the feed's own goal.
+     * Values filled into the goal of a page-dispatched task (ask_shiina) are stripped uniformly by [com.example.shiina.core.agent.UserWords]; nothing to do here.
      */
     override fun userWords(text: String): String = if (spec.miniappScope != null) Feeds.ownGoal(text) else text
 
-    /** 用户答过话（回答了 ask_user 一类的追问）。 */
+    /** The user has answered (answered a follow-up such as ask_user). */
     override fun onUserAnswered(ctx: ToolContext) {
         synchronized(this) { if (lossRefused) answeredSinceRefusal = true }
     }
 
-    // 小应用 id → 名字、是不是别人写的：写入结果要说写进了哪个小应用，别人写的要套不可信标记；
-    // 不必每次都列一遍（列表会数各表行数）
+    // Miniapp id -> name, and whether someone else wrote it: write results must say which miniapp was written to, and someone else's must get the untrusted marking;
+    // no need to list everything every time (a list counts each table's rows anyway)
     private val known = HashMap<String, IndexApp>()
 
-    /** 列过一遍时顺手记下。 */
+    /** Noted in passing when a list has been made. */
     @Synchronized fun remember(apps: List<IndexApp>) {
         apps.forEach { known[it.id] = it }
     }
 
-    /** 本任务里没见过时重新列一遍。 */
+    /** Re-list when this task has not seen a miniapp yet. */
     @Synchronized private fun known(id: String): IndexApp? = known[id] ?: run {
         remember(port.list())
         known[id]
     }
 
-    /** 小应用的名字；还没有就用 id。 */
+    /** The miniapp's name; its id when there is none yet. */
     fun nameOf(id: String): String = known(id)?.name ?: id
 
     /**
-     * 导入、目录来的小应用：它的说明、forMika、文件都是别人写的（设计稿 §4）。
-     * 重新列过还查不到出处的，当别人写的：宁可多套一层标记，不把别人的话当自己的给。
+     * Miniapps that came from import or a directory: their description, forShiina and files are all written by someone else (design doc section 4).
+     * When origin still cannot be found after re-listing, treat it as someone else's: prefer an extra layer of marking over taking someone else's words as one's own.
      */
     fun foreign(id: String): Boolean = known(id)?.foreign ?: true
 
-    /** 存过之后名字可能变了：记下新的；出处照存下来的那一条（[foreign]），不猜。 */
+    /** After saving, the name may have changed: note the new one; origin is taken from the stored entry ([foreign]) and never guessed. */
     @Synchronized fun named(id: String, name: String, foreign: Boolean) {
         known[id] = known[id]?.copy(name = name, foreign = foreign) ?: IndexApp(id, name, "", emptyMap(), 0, 0, foreign)
     }
@@ -108,7 +108,7 @@ internal class MiniAppCapability(
     override fun sections(env: PromptEnv): List<String> =
         if (env.isOpen(id) && tools().any { it.name in env.offered }) listOf(env.gate(Prompts.capability(MINIAPP))) else emptyList()
 
-    /** 开局就展开：数据来源的 Run、绑定了小应用的对话、这次的话提到了某个小应用的名字（设计稿 §10.1）。 */
+    /** Expanded from the start: a feed Run, a conversation bound to a miniapp, or this message mentions some miniapp's name (design doc section 10.1). */
     override fun preload(task: String): Boolean =
         spec.miniappScope != null || runCatching { port.boundTo(spec.threadId) != null || port.list().also(::remember).any { mentioned(it.name) } }.getOrDefault(false)
 
@@ -116,7 +116,7 @@ internal class MiniAppCapability(
         ctx[KEY] = this
     }
 
-    /** 只有用户在场的任务（界面、渠道、MCP）才起草改进建议（设计稿 §11.5、§10.2）。 */
+    /** Only tasks with the user present (UI, channels, MCP) draft improvement suggestions (design doc sections 11.5, 10.2). */
     override fun onTaskEnd(ctx: ToolContext) {
         val found = drain()
         if (spec.provenance.origin !in USER_PRESENT) return
@@ -126,7 +126,7 @@ internal class MiniAppCapability(
     companion object {
         val KEY = CapabilityKey<MiniAppCapability>(MINIAPP)
 
-        /** 用户在场的来源（设计稿 §10.2）：触发器（数据来源、定时）和子任务不算。 */
+        /** Sources with the user present (design doc section 10.2): triggers (feeds, schedules) and subtasks do not count. */
         val USER_PRESENT = setOf(RunOrigin.Ui, RunOrigin.Channel, RunOrigin.Mcp)
     }
 }

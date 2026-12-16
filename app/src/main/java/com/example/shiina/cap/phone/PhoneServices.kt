@@ -12,7 +12,7 @@ import com.example.shiina.core.device.shell.BuiltinShellControl
 import com.example.shiina.settings.RecoverySettings
 
 /**
- * Phone capability services for this process (adapted from Mika's
+ * Phone capability services for this process (adapted from Shiina's
  * PhoneServices): the helper handoff hub, pairing + watchdog manager,
  * auto-recovery, the shared shell connection, the pairing flow, and the
  * "go to settings" prompt. The helper process (HelperMain/ShellService)

@@ -11,22 +11,22 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
- * 对话适配器以外也要照同一套说法报错的地方(比如语音转文字)用:发一个请求,把 HTTP 状态和报错内容转成 [ModelError]。
- * 映射本身从各适配器原样搬来,适配器改成调这里,避免两份各改各的。
+ * For places outside the chat adapters that must report errors the same way (e.g. speech-to-text): send one request and turn its HTTP status and error body into a [ModelError].
+ * The mapping itself was moved here verbatim from the adapters, which now call here, so the two copies cannot drift apart.
  */
 object ModelHttp {
     class Reply(val status: Int, val retryAfter: String?, val body: String) {
         val ok: Boolean get() = status in 200..299
     }
 
-    /** 发出请求并读完回复;网络失败抛 [ModelError.Network],取消协程会取消请求。 */
+    /** Send the request and read the whole reply; network failures throw [ModelError.Network], cancelling the coroutine cancels the request. */
     suspend fun send(http: OkHttpClient, request: Request): Reply =
         HttpSupport.execute(http, request).let { Reply(it.status, it.retryAfter, it.body) }
 
     /**
-     * OpenAI 兼容接口(对话、转写同一套)的错误映射。[model] 是请求的模型名。
-     * 没有更具体说法的 HTTP 错误(>= 400)一律归 [ModelError.Server](MK-1 第 2 批:分类依状态码,不依 body 能否解析,
-     * 备援链接得住);只有 HTTP 200 的内容解析不了才是 [ModelError.BadResponse]。
+     * Error mapping for OpenAI-compatible endpoints (chat and transcription alike). [model] is the requested model name.
+     * An HTTP error (>= 400) with nothing more specific always becomes [ModelError.Server] (MK-1 batch 2: classification follows the status code, not whether the body parses,
+     * so backup failover still engages); only an unparseable HTTP 200 body is [ModelError.BadResponse].
      */
     fun openAiError(status: Int, retryAfter: String?, body: String, model: String): ModelError =
         ModelAccessErrors.of(status, body, model) ?: reasoningEffortRejected(status, body) ?: when {
@@ -40,20 +40,20 @@ object ModelHttp {
             else -> fallback(status, body)
         }
 
-    /** 各家错误映射认不出具体原因时的收尾:5xx 是服务端错,其余 >= 400 带上错误详情,不是错误码就是回复读不懂。 */
+    /** Fallback when a provider's error mapping recognizes nothing specific: 5xx is a server error, other >= 400 carry the error detail, either a code or an unreadable reply. */
     fun fallback(status: Int, body: String): ModelError = when {
         status in 500..599 -> ModelError.Server(status)
         status >= 400 -> ModelError.Server(status, ModelAccessErrors.detail(body))
         else -> ModelError.BadResponse("HTTP $status ${body.take(200)}")
     }
 
-    /** 报错内容里的 `error.code`(没有时取 `error.type`);读不出为 null。 */
+    /** `error.code` in the error body (falling back to `error.type`); null when unreadable. */
     private fun errorCode(body: String): String? {
         val error = json.jsonObjectOrNull(body)?.get("error") as? JsonObject ?: return null
         return ((error["code"] ?: error["type"]) as? JsonPrimitive)?.contentOrNull
     }
 
-    /** HTTP 200 SSE 中的错误帧也按 HTTP 错误的分类交给重试和备援。 */
+    /** Error frames inside an HTTP 200 SSE stream are also classified like HTTP errors for retries and failover. */
     fun streamError(root: JsonObject): ModelError? {
         val error = root["error"] ?: return null
         val errorObject = error as? JsonObject
@@ -65,17 +65,17 @@ object ModelHttp {
         return when (type) {
             "rate_limit_error", "rate_limit_exceeded" -> ModelError.RateLimited(null)
             "overloaded_error" -> ModelError.Server(529, detail)
-            // OpenAI 兼容的 server_error、Anthropic 的 api_error 都是偶发的上游故障,和 HTTP 5xx 一样可重试。
+            // OpenAI-compatible server_error and Anthropic api_error are occasional upstream failures, retryable like HTTP 5xx.
             "server_error", "api_error" -> ModelError.Server(500, detail)
             else -> if (saysContextTooLong(error.toString())) ModelError.ContextTooLong()
             else ModelError.BadResponse(error.toString().take(200))
         }
     }
 
-    /** HTTP 400 的报错说请求超出了模型的上下文(见 [saysContextTooLong])。OpenAI 兼容、Responses、Anthropic 三种接口共用;本机跑的服务三种接口都可能开。 */
+    /** An HTTP 400 error saying the request exceeds the model's context (see [saysContextTooLong]). Shared by OpenAI-compatible, Responses, and Anthropic endpoints; a locally run service may offer all three. */
     fun contextTooLong(status: Int, body: String): Boolean = status == 400 && saysContextTooLong(body)
 
-    /** HTTP 400 明确指出思考强度参数无效。只认参数名或完整的协议字段,不从任意“unsupported”文字猜。 */
+    /** An HTTP 400 explicitly naming the thinking-level parameter as invalid. Only the parameter name or a full protocol field counts; never guess from arbitrary "unsupported" text. */
     fun reasoningEffortRejected(status: Int, body: String): ModelError.ReasoningEffortRejected? {
         if (status != 400) return null
         val root = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
@@ -89,12 +89,12 @@ object ModelHttp {
     }
 
     /**
-     * 报错内容说请求超出了模型的上下文。各家原话不同(`context_length_exceeded`、「maximum context length」、
-     * 「exceeds the available context size」、「is longer than the model's context length」、「exceeds the context window」、
-     * 「is greater than the context length」、带图时的「is longer than the maximum model length」…):
-     * 认「超出 / 长于 / 大于 / max」后面不远处(同一句里)跟着上下文的长度、大小、上限、窗口或模型长度,不分大小写;
-     * 原来认的 `context_length`、「maximum context」照旧;另认一个本机服务旧版的「loaded with context length of only」。
-     * 只提到「context window」这类词不算:报错里可能回显了请求里的话。
+     * The error body says the request exceeds the model's context. Providers word it differently (`context_length_exceeded`, "maximum context length",
+     * "exceeds the available context size", "is longer than the model's context length", "exceeds the context window",
+     * "is greater than the context length", and with images "is longer than the maximum model length", ...):
+     * "exceeds / longer than / greater than / max" shortly followed (in the same sentence) by context length, size, limit, window, or model length counts, case-insensitively;
+     * the previously recognized `context_length` and "maximum context" still count, plus an old local-server phrasing, "loaded with context length of only".
+     * Merely mentioning "context window" does not count: an error body may echo words from the request.
      */
     internal fun saysContextTooLong(text: String): Boolean = CONTEXT_TOO_LONG.containsMatchIn(text)
 
@@ -106,9 +106,9 @@ object ModelHttp {
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
-     * Gemini 对失效的 Key 回 HTTP 400(INVALID_ARGUMENT),原因写在内容里:`error.details[*].reason` 是
-     * `API_KEY_INVALID`,或 `error.message` 明说「API key not valid」。只有这两种才算 Key 失效;
-     * 别的 400(参数非法、模型名写错、内容被拒等)不能被误判成鉴权问题。
+     * Gemini replies to a dead Key with HTTP 400 (INVALID_ARGUMENT), the reason written in the body: `error.details[*].reason` is
+     * `API_KEY_INVALID`, or `error.message` explicitly says "API key not valid". Only these two count as a dead Key;
+     * other 400s (bad parameters, a mistyped model name, refused content, ...) must not be misjudged as auth problems.
      */
     fun isGeminiInvalidKey(status: Int, body: String): Boolean {
         if (status != 400) return false
@@ -121,7 +121,7 @@ object ModelHttp {
         return "API_KEY_INVALID" in message || "API key not valid" in message
     }
 
-    /** Gemini 原生接口的错误映射。 */
+    /** Error mapping for the native Gemini endpoint. */
     fun geminiError(status: Int, retryAfter: String?, body: String, model: String): ModelError {
         val err = json.jsonObjectOrNull(body)?.get("error") as? JsonObject
         val st = (err?.get("status") as? JsonPrimitive)?.contentOrNull.orEmpty()
@@ -130,9 +130,9 @@ object ModelHttp {
         ModelAccessErrors.of(status, body, model)?.let { return it }
         return when {
             status == 401 || status == 403 -> ModelError.Auth()
-            // 失效的 Key 回的是 400 + API_KEY_INVALID,不是请求本身有问题:按鉴权失败处理,坏 Key 才会被耗尽并换下一把
+            // A dead Key gets 400 + API_KEY_INVALID, which is not a request problem: handle it as an auth failure so the bad key is exhausted and rotated out
             isGeminiInvalidKey(status, body) -> ModelError.Auth()
-            // 这个模型额度为零的 429 上面已认成用不了;其余 429 按可重试限流处理(其限流与额度文案混用,无法可靠区分)
+            // A zero-quota 429 for this model was already recognized above as unusable; other 429s are treated as retryable rate limiting (their rate-limit and quota wording is mixed and cannot be told apart reliably)
             status == 429 || st == "RESOURCE_EXHAUSTED" -> ModelError.RateLimited(HttpSupport.retryAfterMs(retryAfter, msg))
             status == 404 -> ModelError.ModelNotFound(model, ModelAccessErrors.jsonDetail(body))
             status == 413 || (status == 400 && lower.contains("token") &&

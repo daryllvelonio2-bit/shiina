@@ -3,7 +3,7 @@ package com.example.shiina.settings2
 import java.text.Normalizer
 
 /**
- * P225 in-page focus keys — the same key strings Mika's
+ * P225 in-page focus keys — the same key strings Shiina's
  * `settings/ui/SettingsFocusKey.kt` uses, shared between the search index
  * ([SettingsSearchIndex] entries below) and, once the host consumes them,
  * each sub-page's row highlight. In Shiina today these keys travel in deep
@@ -54,7 +54,7 @@ object SettingsFocusKey {
     )
 }
 
-/** Model sub-pages reachable from settings search (Mika `SettingsModelRoute` parity). */
+/** Model sub-pages reachable from settings search (Shiina `SettingsModelRoute` parity). */
 enum class SettingsModelRoute { Usage, Speech, Voice, CallMode, VoiceServices, Image, Video }
 
 /**
@@ -77,7 +77,7 @@ sealed interface SettingsSearchDestination {
     data object About : SettingsSearchDestination
 }
 
-/** Capability gates mirroring Mika's `SettingsRequirement` (same display conditions). */
+/** Capability gates mirroring Shiina's `SettingsRequirement` (same display conditions). */
 enum class SettingsRequirement {
     /** Built-in helper / self-check entries (SDK + helper path present). */
     Recovery,
@@ -98,7 +98,7 @@ enum class SettingsRequirement {
 }
 
 /**
- * One search-index entry (Mika `SettingsSearchEntry` shape): stable [id]
+ * One search-index entry (Shiina `SettingsSearchEntry` shape): stable [id]
  * (`[a-z_]+`), [destination], display [title], ancestor [path] labels
  * (nearest last, never the Home groups), capability [requires], and
  * synonym [aliases] matched below path hits. Titles are Shiina's own
@@ -130,7 +130,7 @@ data class SettingsSearchHit(
 )
 
 /**
- * Matching/ranking ported from Mika's `SettingsSearch` (same rules, so the
+ * Matching/ranking Shiina's `SettingsSearch` (same rules, so the
  * two apps rank identically): the query splits on whitespace and every
  * word must appear in title, path, or aliases; per word, title-start (0) <
  * title word-start (1) < title elsewhere (2) < path (3) < alias (4);
@@ -214,7 +214,7 @@ object SettingsSearch {
 }
 
 /**
- * P225 extended settings search index (Mika `SettingsSearchIndex` parity,
+ * P225 extended settings search index (Shiina `SettingsSearchIndex` parity,
  * Shiina titles): page entries for every [SettingsPage] except Home (the
  * search box lives there — see [unindexedPages]), in-page entries at
  * [SettingsFocusKey]s, model sub-routes, and outside-settings destinations
@@ -225,7 +225,7 @@ object SettingsSearch {
  *
  * Shiina divergences, deliberate: titles are the strings Shiina's screens
  * actually show (not resource ids); the Recommendations page routes to
- * Saved tasks (Mika's RecommendedTasksScreen equivalent) while the
+ * Saved tasks (Shiina's RecommendedTasksScreen equivalent) while the
  * provider-support recommendations are a separate `provider_recommendations`
  * entry into Models; appearance-family in-page entries route to the
  * Appearance page (see `searchHostTarget`).
@@ -374,7 +374,7 @@ object SettingsSearchIndex {
         ),
     )
 
-    /** Pages deliberately absent from search, with the reason (Mika's `unindexedPages` contract). */
+    /** Pages deliberately absent from search, with the reason (Shiina's `unindexedPages` contract). */
     val unindexedPages: Map<SettingsPage, String> = mapOf(
         SettingsPage.Home to "The settings home itself — the search box is on this page",
     )

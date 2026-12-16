@@ -6,7 +6,7 @@ import com.example.shiina.core.screen.uistate.AfterTaskMarks
 import com.example.shiina.shell.IShiinaShell
 
 /**
- * P32 — task-end app disposition (Mika `task/AppsAfterTaskEnd.kt` mirror):
+ * P32 — task-end app disposition (Shiina `task/AppsAfterTaskEnd.kt` mirror):
  * hand the model's keep/close marks (`phone_app_after_task`, collected in
  * core [AfterTaskMarks] on the run's screen port) to the helper's
  * `finishDisplay`, which sorts every task on the agent's display by the

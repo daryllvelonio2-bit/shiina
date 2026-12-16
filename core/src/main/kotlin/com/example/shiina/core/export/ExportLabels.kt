@@ -1,12 +1,17 @@
 package com.example.shiina.core.export
 
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
 /**
- * 导出文档里给人看的文字。core 取不到 Android 资源,由 app 用当前语言构造后传进来;
- * JSON 后端尽量不用这些标签,保持机器可读的稳定英文键。
+ * Human-facing text in exported documents. Core cannot reach Android resources, so the app constructs these in the current language and passes them in;
+ * the JSON backend avoids these labels as much as possible, keeping machine-readable stable English keys.
  */
 data class ExportLabels(
     val user: String,
-    val mika: String,
+    val shiina: String,
     val steer: String,
     val answer: String,
     val toolSteps: String,
@@ -29,10 +34,23 @@ data class ExportLabels(
     val toolError: String,
     val step: String,
 ) {
+    /** One line in the document-footer warning list; shared by every human-readable backend. */
+    fun line(warning: ExportWarning): String = when (warning.code) {
+        ExportWarning.Code.RunRecordMissing -> runRecordMissing
+        ExportWarning.Code.AssetMissing, ExportWarning.Code.AssetUnreadable -> missingAsset.format(warning.detail)
+        ExportWarning.Code.AssetTooLarge, ExportWarning.Code.AssetTotalTooLarge -> tooLarge.format(warning.detail)
+        ExportWarning.Code.TimestampUnknown -> "$unknown: ${warning.detail}"
+    }
+
+    /** Human-facing time in a document: this device's zone, to the minute. */
+    fun time(ms: Long): String = TIME.format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
+
     companion object {
-        /** 测试和没有本地化时的英文兜底。 */
+        private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
+
+        /** English fallback for tests and when there is no localization. */
         val English = ExportLabels(
-            user = "User", mika = "Mika", steer = "Message during the task", answer = "Answer",
+            user = "User", shiina = "Shiina", steer = "Message during the task", answer = "Answer",
             toolSteps = "Tool steps", attachments = "Attachments", screens = "Screenshots", files = "Files",
             quote = "Quoted", page = "From page", exportedAt = "Exported", model = "Model", unknown = "Unknown",
             warnings = "Warnings", truncated = "truncated, original length %d", missingAsset = "Missing: %s", tooLarge = "Too large: %s", runRecordMissing = "Run record no longer available",

@@ -7,20 +7,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** 「由 Mika 助手授权」的结果。界面只按类别给一句话,不显示命令的原始输出。 */
+/** Result of "grant by the Shiina helper". The UI only shows one sentence per category, not the command's raw output. */
 sealed interface GrantResult {
     data object Granted : GrantResult
-    /** 助手和已配对的连接都用不上(命令根本没跑起来)。 */
+    /** Neither the helper nor the paired connection can be used (the command never ran at all). */
     data object HelperUnavailable : GrantResult
-    /** 命令跑了,系统里还是没有使用权;[output] 是截短的命令输出,只给日志用。 */
+    /** The command ran, but the system still lacks the usage right; [output] is truncated command output, for logging only. */
     data class Refused(val output: String) : GrantResult
-    /** 命令在限定时间里没跑完。 */
+    /** The command did not finish within the time limit. */
     data object TimedOut : GrantResult
 }
 
 /**
- * 以 shell 身份给 Mika 的通知监听开「通知使用权」:只在用户点按钮并确认后跑一次,不在后台自动跑。
- * 纯逻辑:跑命令、等系统那边生效都经参数传入,便于用假的测。
+ * Grants "notification usage right" to Shiina's notification listener as shell: runs only once after the user taps the button and confirms, never automatically in the background.
+ * Pure logic: running the command and waiting for it to take effect on the system side are passed in as parameters, for easier testing with fakes.
  */
 object ListenerGrant {
     const val EXEC_TIMEOUT_MS = 10_000L
@@ -29,9 +29,9 @@ object ListenerGrant {
     const val OUTPUT_LOG_LIMIT = 120
 
     /**
-     * 拼出授权命令。包名和类名先按严格的字符集整串校验(只认 ASCII 字母、数字、`_`、`.`,类名多认 `$`),
-     * 不合格就抛 [IllegalArgumentException],绝不把没校验过的字符串拼进 shell 命令。
-     * 组件名再整体加单引号:类名里的 `$` 不会被 sh 当成变量展开(校验已保证里面没有单引号)。
+     * Builds the grant command. Package and class names are first validated as whole strings against a strict character set (only ASCII letters, digits, `_`, `.`; class names also allow `$`),
+     * invalid ones throw [IllegalArgumentException]; an unvalidated string is never spliced into a shell command.
+     * The component name is then single-quoted as a whole: the `$` in a class name will not be expanded as a variable by sh (validation already guarantees there is no single quote inside).
      */
     fun command(packageName: String, className: String): String {
         require(validPackage(packageName)) { "bad package name" }
@@ -42,7 +42,7 @@ object ListenerGrant {
     fun validPackage(s: String): Boolean = valid(s, allowDollar = false)
     fun validClass(s: String): Boolean = valid(s, allowDollar = true)
 
-    // 逐个字符判断,不用正则:不受各平台正则方言(比如 \w 认不认非 ASCII 字母、$ 能不能匹配到末尾换行之前)影响
+    // Checked character by character, no regex: unaffected by each platform's regex dialect (for example whether \w recognizes non-ASCII letters, or whether $ can match before a trailing newline).
     private fun valid(s: String, allowDollar: Boolean): Boolean {
         if (s.isEmpty() || s.length > 255) return false
         if (s.first() == '.' || s.last() == '.') return false
@@ -52,9 +52,9 @@ object ListenerGrant {
     }
 
     /**
-     * 授权的全过程:已经有使用权就直接算成功;否则先确保监听组件启用(停用的组件授了权也会被系统收回),
-     * 在 [EXEC_TIMEOUT_MS] 内跑完命令,再在 [WAIT_MS] 内每隔 [POLL_MS] 看一次系统那边生效没有;生效了调 [onGranted]。
-     * [exec] 抛异常(调用方自己被取消除外)当作助手用不上。
+     * The whole grant flow: if usage right already exists it counts as success directly; otherwise first make sure the listener component is enabled (a disabled component's grant would be revoked by the system),
+     * run the command within [EXEC_TIMEOUT_MS], then poll every [POLL_MS] within [WAIT_MS] to see whether it took effect on the system side; on success call [onGranted].
+     * [exec] throwing (other than the caller itself being cancelled) counts as the helper being unusable.
      */
     suspend fun run(
         command: String,
@@ -71,7 +71,7 @@ object ListenerGrant {
         val output = try {
             withTimeoutOrNull(EXEC_TIMEOUT_MS) { exec(command) } ?: return GrantResult.TimedOut
         } catch (e: CancellationException) {
-            // 只有调用方自己被取消才往外抛;命令通道内部的超时之类(也是 CancellationException)算助手用不上
+            // Only the caller's own cancellation propagates; timeouts inside the command channel (also CancellationException) count as the helper being unusable.
             currentCoroutineContext().ensureActive()
             return GrantResult.HelperUnavailable
         } catch (e: Exception) {
@@ -90,7 +90,7 @@ object ListenerGrant {
         return GrantResult.Refused(shorten(output))
     }
 
-    /** 命令输出只留一行、截短,给日志用。 */
+    /** Command output keeps only one line, truncated, for logging. */
     fun shorten(output: String): String {
         val one = output.trim().replace(Regex("\\s+"), " ")
         return if (one.length <= OUTPUT_LOG_LIMIT) one else one.takeWhole(OUTPUT_LOG_LIMIT) + "…"

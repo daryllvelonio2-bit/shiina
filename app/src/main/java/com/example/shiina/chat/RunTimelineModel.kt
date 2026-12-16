@@ -15,33 +15,33 @@ import java.util.Locale
 /**
  * Pure (no Android, no Compose) derivation for the "How it went" page.
  *
- * Copied/adapted from Mika's `RunTimelineViewModel` (`steps`, `actionLabel`,
+ * Shiina's `RunTimelineViewModel` (`steps`, `actionLabel`,
  * `timingLabel`, `duration`, `resultLabel`, outcome/verdict labelling),
  * `UsageCopy.tokens` (English K/M/B branch) and `RunMetricsCopy.duration`.
- * Shiina has no string resources for these, so the English Mika strings are
+ * Shiina has no string resources for these, so the English Shiina strings are
  * inlined here; the integrator applies labels via [toolLabel] exactly as
- * Mika applied its `ToolLabels`.
+ * Shiina applied its `ToolLabels`.
  *
- * Simplifications vs Mika:
+ * Simplifications vs Shiina:
  * - No tags, screenshots, metrics/persona/stepLimit on the header: the
  *   simplified [TimelineHeader]/[TimelineStep] carry only what the page
- *   shows. Guard/confirmation/takeover/barrier/verifier tags that Mika
+ *   shows. Guard/confirmation/takeover/barrier/verifier tags that Shiina
  *   attached to a step are dropped (verifier still sets [TimelineHeader.verdict]).
- * - `said` is plain text (Mika rendered it as Markdown in the UI).
+ * - `said` is plain text (Shiina rendered it as Markdown in the UI).
  * - [buildTimeline]'s `resolveMemory` defaults to the identity, so
  *   [TimelineHeader.usedMemory] holds the recorded ids verbatim unless the
- *   caller passes a resolver (Mika resolved ids to display text).
+ *   caller passes a resolver (Shiina resolved ids to display text).
  * - If a run has no [RunEvent.TaskStarted], `RunMetrics.Builder.build()` is
- *   null (as in Mika) and tokens fall back to summing `ModelReply` /
- *   last `ModelCalls` directly instead of Mika's 0.
+ *   null (as in Shiina) and tokens fall back to summing `ModelReply` /
+ *   last `ModelCalls` directly instead of Shiina's 0.
  * - A step whose action, activities and result are all blank falls back to
- *   its (clipped) `said` as the title, where Mika left the title empty.
- * - Running is derived from a live [TaskState] (Mika used an `alive` probe):
+ *   its (clipped) `said` as the title, where Shiina left the title empty.
+ * - Running is derived from a live [TaskState] (Shiina used an `alive` probe):
  *   a record with no end event and no live state is treated as finished,
  *   with its duration taken to the last recorded event.
  */
 
-/** Outcome tone of a run; the page maps this to Shiina colours/icons. Copy of Mika's `TileTone` cases used by the timeline. */
+/** Outcome tone of a run; the page maps this to Shiina colours/icons. Copy of Shiina's `TileTone` cases used by the timeline. */
 enum class TimelineOutcomeTone { Ok, Warn, Bad, Neutral }
 
 data class TimelineHeader(
@@ -68,7 +68,7 @@ data class TimelineStep(
     val activities: List<String> = emptyList(),
 )
 
-/** Recorded timings for one step. Copy of Mika's timeline-local `StepTiming` (not Shiina core's breakdown `StepTiming`). */
+/** Recorded timings for one step. Copy of Shiina's timeline-local `StepTiming` (not Shiina core's breakdown `StepTiming`). */
 data class TimelineStepTiming(
     val modelMs: Long? = null,
     val toolMs: Long? = null,
@@ -126,7 +126,7 @@ fun buildTimeline(
     return header to buildSteps(events, toolLabel)
 }
 
-/** What a step did, in plain words: tool name plus target/detail when there is one worth showing. Copy of Mika's `actionLabel`. */
+/** What a step did, in plain words: tool name plus target/detail when there is one worth showing. Copy of Shiina's `actionLabel`. */
 fun actionLabel(tool: String?, target: String?, detail: String?, appName: String? = null): String {
     val name = target?.takeIf { it.isNotBlank() } ?: appName?.takeIf { it.isNotBlank() }
     return when {
@@ -137,7 +137,7 @@ fun actionLabel(tool: String?, target: String?, detail: String?, appName: String
     }
 }
 
-/** "about X · model Y · action Z [· incl. retries W]" — copy of Mika's `timingLabel`. */
+/** "about X · model Y · action Z [· incl. retries W]" — copy of Shiina's `timingLabel`. */
 fun timingLabel(modelMs: Long?, toolMs: Long?, retryMs: Long = 0): String {
     if (modelMs == null && toolMs == null) return "Time not recorded"
     return buildList {
@@ -152,14 +152,14 @@ fun timingLabel(modelMs: Long?, toolMs: Long?, retryMs: Long = 0): String {
 fun timingLabel(timing: TimelineStepTiming): String =
     timingLabel(timing.modelMs, timing.toolMs, timing.retryMs)
 
-/** Copy of Mika `UsageCopy.tokens` (non-Chinese branch): below 10,000 plain, else K/M/B with 3 significant figures, e.g. "21.3K". */
+/** Copy of Shiina `UsageCopy.tokens` (non-Chinese branch): below 10,000 plain, else K/M/B with 3 significant figures, e.g. "21.3K". */
 fun tokensLabel(n: Long): String {
     val value = n.coerceAtLeast(0)
     if (value < 10_000) return value.toString()
     return formatMetricTokens(value)
 }
 
-/** Copy of Mika `RunMetricsCopy.duration`: tenths of a second under a minute, then "M min S s", then "H h M min". */
+/** Copy of Shiina `RunMetricsCopy.duration`: tenths of a second under a minute, then "M min S s", then "H h M min". */
 fun durationLabel(ms: Long): String {
     val t = ms.coerceAtLeast(0)
     if (t < 59_950) {
@@ -216,7 +216,7 @@ private fun outcomeFromTaskState(s: TaskState?): String? = when (s) {
     else -> null
 }
 
-/** Copy of Mika's outcome tone: done green, failed red, partly/not-possible amber, everything else grey. */
+/** Copy of Shiina's outcome tone: done green, failed red, partly/not-possible amber, everything else grey. */
 private fun outcomeTone(outcome: String?, judged: String?, running: Boolean): TimelineOutcomeTone = when {
     running -> TimelineOutcomeTone.Neutral
     outcome == "failed" || outcome == "error" -> TimelineOutcomeTone.Bad
@@ -248,7 +248,7 @@ private fun verifierLabel(verdict: String) = when (verdict) {
     else -> "Couldn’t verify"
 }
 
-// --- step grouping, copied from Mika's RunTimelineViewModel.steps ---
+// --- step grouping, Shiina's RunTimelineViewModel.steps ---
 
 private data class ActivityRow(
     val kind: String,
@@ -320,7 +320,7 @@ private fun buildSteps(events: List<RunEvent>, toolLabel: (String) -> String): L
                 row.activities += next
             }
         }
-        // Verifier/Confirmation/Takeover/Barrier attached tags in Mika; the simplified step has no tags field.
+        // Verifier/Confirmation/Takeover/Barrier attached tags in Shiina; the simplified step has no tags field.
         else -> Unit
     }
     return rows.entries.map { (step, row) ->
@@ -367,7 +367,7 @@ private fun formatActivity(a: ActivityRow): String {
     ).joinToString(" · ")
 }
 
-/** Copy of Mika `ChatCopy.effectLabel` (English). */
+/** Copy of Shiina `ChatCopy.effectLabel` (English). */
 private fun effectLabel(effect: String?): String = when (effect) {
     "changed", "done", "place_changed" -> "Worked"
     "small_change" -> "Changed a little"
@@ -377,7 +377,7 @@ private fun effectLabel(effect: String?): String = when (effect) {
     else -> declinedLabel(effect) ?: "Failed"
 }
 
-/** Copy of Mika `ChatCopy.declinedLabel` (English); Shiina replaces Mika's name with its own. */
+/** Copy of Shiina `ChatCopy.declinedLabel` (English); Shiina replaces Shiina's name with its own. */
 private fun declinedLabel(code: String?): String? = when (code) {
     "quote_not_from_user", "content_not_from_user" -> "Not written: not your own words"
     "inference_not_requested" -> "Not written: this message did not ask Shiina to remember"
@@ -410,7 +410,7 @@ private val NOT_OK = Regex(""""ok"\s*:\s*false""")
 private val NOT_COUNTED = Regex(""""counts_as_failure"\s*:\s*false""")
 private val ERROR = Regex(""""error"\s*:\s*"([a-z_]+)"""")
 
-/** Copy of Mika's `resultLabel` (English). */
+/** Copy of Shiina's `resultLabel` (English). */
 private fun resultText(json: String, changed: Boolean?): String = when {
     NOT_OK.containsMatchIn(json) -> {
         val code = ERROR.find(json)?.groupValues?.get(1)

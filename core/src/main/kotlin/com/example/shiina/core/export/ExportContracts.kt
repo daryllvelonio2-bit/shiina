@@ -1,8 +1,8 @@
 package com.example.shiina.core.export
 
 /**
- * 一次导出的选择:对话编号、勾了哪些消息块、内容选项。
- * [allSelected] 为真时 [blocks] 不参与判断(默认全选);空集且 [allSelected] 为假表示什么也不要。
+ * The choices for one export: conversation id, which message blocks are checked, content options.
+ * When [allSelected] is true, [blocks] does not participate (all selected by default); an empty set with [allSelected] false means export nothing.
  */
 data class ExportSelection(
     val conversationId: String,
@@ -13,7 +13,7 @@ data class ExportSelection(
 @JvmInline
 value class ExportBlockId(val value: String)
 
-/** 消息块的稳定编号;对话是追加写的,轮次和插话位置在存下来以后都不再变。 */
+/** A message block's stable id; conversations are appended to, so turn and interjection positions never change once stored. */
 object ExportIds {
     fun user(turn: Int) = ExportBlockId("u$turn")
     fun steer(turn: Int, index: Int) = ExportBlockId("m$turn-$index")
@@ -28,7 +28,7 @@ enum class ExportCapability {
     Preview, Share, Paging, Streaming, Background, RequiresActivity,
 }
 
-/** 用户能看到的格式;同一个 [id] 可以注册多个后端引擎。 */
+/** Formats the user can see; one [id] may register several backend engines. */
 data class ExportFormat(
     val id: String,
     val nameKey: String,
@@ -68,18 +68,32 @@ enum class ExportTheme { Auto, Light, Dark }
 enum class PageSize { A4, Letter }
 enum class RedactionLevel { Secrets, SecretsAndPii }
 
-data class ExportWarning(val code: String, val detail: String)
+data class ExportWarning(val code: Code, val detail: String) {
+    /**
+     * Why something could not be carried over as it was. [wire] is the emitted name: it goes into the
+     * JSON document and the manifest unchanged, so the emitter ([ExportDocumentBuilder]) and the text
+     * mapper ([ExportLabels.line]) share one source and a renamed code cannot drift between them.
+     */
+    enum class Code(val wire: String) {
+        RunRecordMissing("run_record_missing"),
+        TimestampUnknown("timestamp_unknown"),
+        AssetMissing("asset_missing"),
+        AssetUnreadable("asset_unreadable"),
+        AssetTooLarge("asset_too_large"),
+        AssetTotalTooLarge("asset_total_too_large"),
+    }
+}
 
 enum class AssetKind { Image, File, UserScreen }
 
-/** 平台无关的资产来源;由 app 侧的 [ExportAssetReader] 打开。 */
+/** Platform-independent asset source; opened by the app-side [ExportAssetReader]. */
 sealed interface AssetRequest {
     data class Workspace(val path: String) : AssetRequest
     data class UserScreen(val screenId: String) : AssetRequest
     data class ContentUri(val uri: String) : AssetRequest
 }
 
-/** 只带元数据,不把字节放进 AST。 */
+    /** Metadata only; bytes are never put into the AST. */
 data class ExportAsset(
     val id: String,
     val kind: AssetKind,
@@ -91,7 +105,7 @@ data class ExportAsset(
 
 data class QuotedText(val from: QuoteSource, val text: String)
 
-enum class QuoteSource { User, Mika }
+enum class QuoteSource { User, Shiina }
 
 data class PageRef(val url: String, val title: String, val selection: String?)
 

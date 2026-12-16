@@ -13,7 +13,7 @@ import java.security.MessageDigest
 import java.util.UUID
 
 /**
- * P199 app-side inbound-image rules shared by all four channels (Mika
+ * P199 app-side inbound-image rules shared by all four channels (Shiina
  * `ChannelImagePolicy`): at most [MAX_IMAGES] per message; any image that
  * fails to download, is empty, or exceeds the size limit fails the whole
  * message with one notice — never a task silently missing an attachment.
@@ -53,7 +53,7 @@ data class SavedChannelImage(
 
 /**
  * P199 app-side: inbound image landing + outbound image readback for
- * channels (Mika `StoredRemoteImages`, adapted to Shiina's layout):
+ * channels (Shiina `StoredRemoteImages`, adapted for Shiina's layout):
  * - Inbound bytes land in the task workspace inbox
  *   (`filesDir/workspace/<threadId>/inbox/`), checked against
  *   [ChannelImagePolicy], named `${channelId}-<n>.<ext>` with collision
@@ -66,7 +66,7 @@ data class SavedChannelImage(
  *   before a byte is read for sending.
  *
  * No image resizing here: Shiina's read_file prepares images for the
- * model on demand (core), unlike Mika's ingest-time downscale. Named for
+ * model on demand (core), unlike Shiina's ingest-time downscale. Named for
  * the host if a downscale-at-ingest is ever wanted.
  */
 class ChannelImages(
@@ -143,7 +143,7 @@ class ChannelImages(
         return withContext(Dispatchers.IO) {
             opener(image.uri)?.use { input ->
                 if (image.size > 0) {
-                    // Bounded by the verified declared size (Mika readBounded):
+                    // Bounded by the verified declared size (Shiina readBounded):
                     // a stream longer than declared is not the verified image.
                     val cap = minOf(image.size, Int.MAX_VALUE - 1L) + 1
                     val out = java.io.ByteArrayOutputStream()
@@ -182,7 +182,7 @@ class ChannelImages(
     companion object {
         /**
          * The ContentResolver opener the channel runtimes wire in
-         * (Mika `ChannelImages` factory parity): task-exported content://
+         * (Shiina `ChannelImages` factory parity): task-exported content://
          * images resolve through the platform resolver, nothing else.
          */
         fun contentResolverOpener(context: android.content.Context): (String) -> InputStream? {

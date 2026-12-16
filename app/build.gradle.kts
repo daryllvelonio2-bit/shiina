@@ -56,7 +56,7 @@ android {
             useLegacyPackaging = true
             // Offline recognition (sherpa-onnx AAR) ships arm64-v8a only; the
             // AAR's other-ABI sherpa/onnxruntime libs are excluded by prefix
-            // (Mika parity). Other libraries' other ABIs are unaffected.
+            // (Shiina parity). Other libraries' other ABIs are unaffected.
             excludes += listOf("armeabi-v7a", "x86", "x86_64").flatMap { abi ->
                 listOf("lib/$abi/libsherpa-onnx*.so", "lib/$abi/libonnxruntime*.so")
             }
@@ -83,8 +83,8 @@ dependencies {
     // P238 OTLP export: runrecords/OtlpSender.kt sends to the configured traces
     // endpoint. The generated io.opentelemetry.proto.* lite types live in :core
     // (core's traceSchemas/protobuf generation); libs.protobuf.lite is the
-    // :app compile/runtime dep for them, exactly Mika's app dep
-    // (Mika app/build.gradle.kts:124). libs.otel.proto stays :core
+    // :app compile/runtime dep for them, exactly Shiina's app dep
+    // (Shiina app/build.gradle.kts:124). libs.otel.proto stays :core
     // traceSchemas-only (build-time schema extraction) — not an :app dep.
     implementation(libs.protobuf.lite)
     // Phone helper transports (P94-P100): Shizuku UserService binder API.

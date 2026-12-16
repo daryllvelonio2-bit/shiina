@@ -4,14 +4,14 @@ import kotlinx.coroutines.delay
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 进程级共享的「限流降级」：正常零开销，只有撞到 HTTP 429 才让后续请求等冷却窗口，成功即恢复全速。
- * 把「逐请求退避、几次就放弃」升级成「跨任务、跨子代理统一等限流窗口」。
+ * Process-wide shared "rate-limit cooldown": zero overhead normally; only an HTTP 429 makes later requests wait out the cooldown window, and a success restores full speed immediately.
+ * Upgrades "per-request backoff, give up after a few tries" to "all tasks and subagents uniformly wait out the rate-limit window".
  *
- * 每个 key 存单调时钟下的绝对截止时间。任务被取消时截止时间仍然会自然过期，后来的任务不会继承一段已经过期的冷却时长。
- * 多任务各自等同一个截止时间，近似共享冷却，避免并发任务集体把服务商打爆。
+ * Each key stores an absolute deadline on the monotonic clock. When a task is cancelled the deadline still expires naturally, so later tasks do not inherit an already-expired cooldown duration.
+ * Multiple tasks each waiting for the same deadline approximates shared cooldown, avoiding concurrent tasks collectively overwhelming the provider.
  *
- * [providerKey] 先用模型名近似：同一服务商的不同模型会各自算冷却（偏保守）。要按服务商精确隔离，
- * 得把服务商身份一路传进来，首版先不做。
+ * [providerKey] approximates with the model name for now: different models from the same provider each compute their own cooldown (conservative). Precise per-provider isolation
+ * would require threading provider identity through everywhere, which the first version does not do.
  */
 internal object RateLimitGovernor {
     private class State {
@@ -23,7 +23,7 @@ internal object RateLimitGovernor {
     private val systemMonotonicMs: () -> Long = { System.nanoTime() / 1_000_000L }
     @Volatile private var nowMs: () -> Long = systemMonotonicMs
 
-    /** 发请求前调用：只等到当前绝对截止时间，过期后清零；不在冷却立即返回（零开销）。 */
+    /** Call before sending a request: wait only until the current absolute deadline, clear it once expired; return immediately when not cooling down (zero overhead). */
     suspend fun awaitClear(providerKey: String) {
         val s = states[providerKey] ?: return
         while (true) {
@@ -34,7 +34,7 @@ internal object RateLimitGovernor {
                 return
             }
             delay(wait)
-            // 正常 delay 会等到截止点。只在没有并发延长冷却时清零，避免覆盖另一条协程刚写入的更晚截止点。
+            // A normal delay waits until the deadline. Only clear it when the cooldown was not extended concurrently, to avoid overwriting a later deadline another coroutine just wrote.
             if (s.cooldownUntilMs == until) {
                 s.cooldownUntilMs = 0
                 return
@@ -42,11 +42,11 @@ internal object RateLimitGovernor {
         }
     }
 
-    /** 这个 key 的冷却还剩多少毫秒；不在冷却为 0。 */
+    /** Milliseconds of cooldown remaining for this key; 0 when not cooling down. */
     fun remainingMs(providerKey: String): Long =
         states[providerKey]?.let { (it.cooldownUntilMs - nowMs()).coerceAtLeast(0) } ?: 0L
 
-    /** 撞 429：记绝对冷却截止时间并返回本次等待(ms)。有 Retry-After 照它(上限 [RETRY_AFTER_CAP]，退避链归零)；没有按连续 429 指数退避。 */
+    /** Hit a 429: record the absolute cooldown deadline and return this wait (ms). With Retry-After, follow it (capped at [RETRY_AFTER_CAP], resetting the backoff chain); without it, use exponential backoff over consecutive 429s. */
     fun reportRateLimited(providerKey: String, retryAfterMs: Long?): Long {
         val s = states.computeIfAbsent(providerKey) { State() }
         val wait = if (retryAfterMs != null) {
@@ -61,7 +61,7 @@ internal object RateLimitGovernor {
         return wait
     }
 
-    /** 成功(2xx)：清冷却、连续 429 归零，回到全速。 */
+    /** Success (2xx): clear the cooldown, reset the consecutive-429 count, and return to full speed. */
     fun reportSuccess(providerKey: String) {
         states[providerKey]?.let {
             it.cooldownUntilMs = 0
@@ -69,13 +69,13 @@ internal object RateLimitGovernor {
         }
     }
 
-    /** 测试用：清空所有冷却状态，并可注入单调时钟。 */
+    /** For tests: clear all cooldown state, and optionally inject a monotonic clock. */
     internal fun reset(clock: () -> Long = systemMonotonicMs) {
         states.clear()
         nowMs = clock
     }
 
-    /** 无 Retry-After 时的退避：1s→2s→4s→8s→16s→32s，再往上由 [MAX_BACKOFF_MS] 截断。 */
+    /** Backoff without Retry-After: 1s->2s->4s->8s->16s->32s, capped above by [MAX_BACKOFF_MS]. */
     private fun backoff(n: Int): Long {
         var ms = BASE_BACKOFF_MS
         repeat(minOf(n - 1, 6)) { ms *= 2 }

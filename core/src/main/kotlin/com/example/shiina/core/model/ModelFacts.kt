@@ -8,10 +8,10 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * 内置的模型资料(models.dev 生成,见 tools/models/refresh-catalog.py),按预设服务商的地址分。
- * 只补服务商自己的模型列表没给的字段:上下文、看图、工具调用、思考;列表给了的照用列表的。
- * 回复上限([outputTokens])列表里一般不给,建模型时按服务商地址和模型名查。
- * 认不出地址或模型时原样返回。
+ * Built-in model facts (generated from models.dev, see tools/models/refresh-catalog.py), keyed by preset provider address.
+ * Only fills fields the provider's own model list did not give: context, vision, tool calling, thinking; fields the listing gave are used as listed.
+ * The reply limit ([outputTokens]) is usually absent from listings and is looked up by provider address and model name when a model is built.
+ * Unrecognized addresses or models are returned as-is.
  */
 object ModelFacts {
     private data class Fact(val context: Int?, val vision: Boolean?, val tools: Boolean?, val reasoning: Boolean?, val output: Int?)
@@ -32,19 +32,19 @@ object ModelFacts {
 
     private fun normalize(url: String) = url.trim().trimEnd('/').lowercase()
 
-    /** 服务商列表里的模型名可能带厂商前缀(openai/gpt-x);先按原名找,再按去掉前缀的找。 */
+    /** A model name in a provider listing may carry a vendor prefix (openai/gpt-x); try the original name first, then the prefix-stripped one. */
     private fun lookup(baseUrl: String, id: String): Fact? {
         val models = byProvider[normalize(baseUrl)] ?: return null
         val key = id.lowercase()
         return models[key] ?: models[key.substringAfterLast('/')]
     }
 
-    /** [baseUrl] 这家的 [id] 一次回复最多多少 token;资料里没有为 null。 */
+    /** The most tokens [id] from [baseUrl] can reply with at once; null when the facts do not have it. */
     fun outputTokens(baseUrl: String, id: String): Int? = lookup(baseUrl, id)?.output
 
     /**
-     * 内置资料里 [baseUrl] 这家的全部模型,当这家的模型列表用(这家不提供列表接口、或列出来是空的时);
-     * 资料里没有这个地址为 null。
+     * All of [baseUrl]'s models in the built-in facts, used as that provider's model list (when it offers no listing endpoint, or lists nothing);
+     * null when the facts have no such address.
      */
     fun listed(baseUrl: String): List<ListedModel>? =
         byProvider[normalize(baseUrl)]?.map { (id, f) ->

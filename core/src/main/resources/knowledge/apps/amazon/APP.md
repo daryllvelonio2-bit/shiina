@@ -2,31 +2,31 @@
 name: amazon
 display: Amazon
 packages: ["com.amazon.mShop.android.shopping"]
-aliases: ["Amazon", "亚马逊", "amazon"]
+aliases: ["Amazon", "amazon"]
 sites: ["amazon.com"]
 open: Amazon
-description: 全球电商购物:商品搜索、比价、购物车与订单跟踪
+description: Global e-commerce shopping: product search, price comparison, cart and order tracking
 ---
-## 是什么
-Amazon 是全球跨境电商购物 App,包名 `com.amazon.mShop.android.shopping`。网站知识见 `amazon.com`。支持在不同国家站点搜索商品、下单结算与追踪物流。
+## What it is
+Amazon is a global cross-border e-commerce shopping app, package `com.amazon.mShop.android.shopping`. Website knowledge: see `amazon.com`. Search products across different country stores, place orders and check out, and track logistics.
 
-## 界面
-底部导航包含四个标签:「首页」「我的账号 (You)」「购物车 (Cart)」「菜单 (三条横线)」。
-- **首页**:顶部为全宽搜索栏,带相机扫描(识别条码或实物)与麦克风图标;搜索栏下方常驻配送地址胶囊「配送至 (Deliver to)...」;主体陈列促销秒杀、基于浏览历史的推荐与分类导购。
-- **搜索结果页**:顶部有筛选(Filters:品牌、Prime 会员专享、价格区间、评分、卖家资质)与排序(Featured, Price low to high, Avg. customer review);商品流中混杂带有「Sponsored (赞助广告)」标记的推广卡片。
-- **商品详情页**:上方为多图轮播,中间为商品全名、星级评价总数、价格与折扣,下方为变体选择区(尺码、颜色、容量)、发货与售卖方(Ships from / Sold by)、黄色「加入购物车 (Add to Cart)」按钮与橙色「立即购买 (Buy Now)」按钮。
-- **我的账号页**:顶部常驻「你的订单 (Your Orders)」「再次购买 (Buy Again)」「你的账户 (Your Account)」「你的心愿单 (Your Lists)」。
+## Interface
+Bottom navigation has four tabs: "Home", "Your Account (You)", "Cart", and "Menu (three horizontal lines)".
+- **Home**: a full-width search bar at the top, with camera scan (recognizing barcodes or physical objects) and a microphone icon; below the search bar, a persistent delivery-address pill "Deliver to..."; the body shows promotional flash sales, browsing-history-based recommendations and category guides.
+- **Search results page**: filters at the top (Filters: brand, Prime-member-only, price range, ratings, seller credentials) and sorting (Featured, Price low to high, Avg. customer review); sponsored promotional cards marked "Sponsored" are mixed into the product feed.
+- **Product details page**: a multi-image carousel above, the full product name, total star rating, price and discount in the middle, and below them a variant selector (size, color, capacity), seller information (Ships from / Sold by), a yellow "Add to Cart" button and an orange "Buy Now" button.
+- **Your Account page**: "Your Orders", "Buy Again", "Your Account" and "Your Lists" are persistently pinned at the top.
 
-## 功能
-- **搜索与排除广告干扰**:
-  - 在顶部搜索栏键入商品全称或型号。在结果列表中优先辨识自然排名商品,注意辨别带有小字「Sponsored」的广告位。
-- **加入购物车与安全比价**:
-  - 点击商品后,必须先确认选定正确的颜色或尺码变体,核对库存状态(In Stock / 仅剩 X 件)。
-  - 执行采购比价任务时,优先点击黄色的「加入购物车 (Add to Cart)」;**切勿轻易点击橙色的「立即购买 (Buy Now)」**,后者可能直接触发一键下单并从默认信用卡扣款。
-- **订单追踪**:
-  - 进入底部「我的账号」标签,点击「你的订单 (Your Orders)」即可查看近期订单详情与实时物流派送进度(Track Package)。
+## Features
+- **Search while avoiding ad interference**:
+  - Type the full product name or model number into the top search bar. In the results, identify organically ranked products first, and watch for ad slots marked with small "Sponsored" labels.
+- **Add to cart and safe price comparison**:
+  - After tapping a product, first confirm the correct color or size variant is selected and check stock status (In Stock / only X left).
+  - When price-comparing for a purchase, prefer the yellow "Add to Cart"; **do not tap the orange "Buy Now" lightly**, as the latter may trigger one-tap ordering and charge the default credit card directly.
+- **Order tracking**:
+  - Enter the bottom "Your Account" tab and tap "Your Orders" to see recent order details and live delivery progress (Track Package).
 
-## 已知现象
-- **国家与站点切换影响货架**:Amazon 全球站点独立。若发现货币单位或商品库存异常,需在菜单中检查国家/地区设置(Country & Language),不同国家对应不同收货地址与配送费。
-- **一键购买陷阱**:开启 1-Click 买单后,点击「Buy Now」直接完成付款并生成订单,执行自动化任务时应保持高度谨慎。
-- **会员优惠弹窗**:结账或浏览时经常弹出 Prime 会员包月或免费试用推荐,需点击「不,谢谢 / No, thanks」拒绝。
+## Known quirks
+- **Country and store switching change the shelves**: Amazon's global stores are independent. If currency or product stock looks wrong, check the country/region setting (Country & Language) in the menu; different countries pair with different delivery addresses and shipping fees.
+- **One-click purchase trap**: with 1-Click enabled, tapping "Buy Now" completes payment and creates the order directly, so stay highly cautious during automated tasks.
+- **Membership offer pop-ups**: Prime monthly-membership or free-trial recommendations often pop up at checkout or while browsing; tap "No, thanks" to decline.

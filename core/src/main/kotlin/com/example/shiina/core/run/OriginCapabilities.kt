@@ -1,37 +1,39 @@
 package com.example.shiina.core.run
 
 /**
- * 任务来源 → 能拿到哪些能力,只在这一处定义。装配工具时查这张表,
- * 再叠加和来源无关的本次条件(条件检查、只读、功能开关、用户原话)。
- * 机主自己的任务([RunProvenance.ownerTask]:手机上、机主私聊渠道里、定时计划起的)能力和手机上一样,
- * 只有看/操作 Shiina 自己的界面留给手机上的任务;群聊、电脑(MCP)、子任务照旧收着。
- * P108 (core; 宿主装配时按 [of] 逐项决定要不要把对应端口传进工具装配).
+ * Task origin -> which capabilities it can get, defined in this one place only. Tool assembly consults
+ * this table, then layers on this run's origin-independent conditions (condition checks, read-only,
+ * feature switches, the user's own words). The device owner's own tasks ([RunProvenance.ownerTask]:
+ * on the phone, in the owner's private channel chat, or started by a schedule) get the same capabilities
+ * as on the phone; only viewing/operating Shiina's own UI is reserved for on-phone tasks. Group chats,
+ * computers (MCP), and child tasks stay withheld as before.
+ * P108 (core; at assembly time the host decides item by item via [of] whether to pass each port into tool assembly).
  *
- * | 来源        | 子代理 | 自身端口 | 设备文件 | 建定时 | 管定时 | 通知原文 | 推机主渠道 | 图片音视频 |
+ * | Origin      | Subagents | Own ports | Device files | Create schedules | Manage schedules | Notification texts | Push to owner channel | Media |
  * |-------------|-------|---------|---------|-------|-------|---------|-----------|-----------|
  * | Ui          | ✓     | ✓       | ✓       | ✓     | ✓     | ✓       | ✓         | ✓         |
- * | Channel 私聊 | ✓     |         | ✓       | ✓     | ✓     | ✓       | ✓         | ✓         |
+ * | Channel private | ✓     |         | ✓       | ✓     | ✓     | ✓       | ✓         | ✓         |
  * | Trigger     | ✓     |         | ✓       |       |       | ✓       | ✓         | ✓         |
- * | Channel 群聊 |       |         |         | ✓     | ✓     |         |           |           |
+ * | Channel group |       |         |         | ✓     | ✓     |         |           |           |
  * | Mcp         | ✓     |         |         |       |       |         |           |           |
  * | Child       |       |         |         |       |       |         |           |           |
  */
 data class OriginCapabilities(
-    /** spawn_agent 子代理。 */
+    /** spawn_agent subagents. */
     val childAgents: Boolean = false,
-    /** 看/操作 Shiina 自己的界面。 */
+    /** Viewing/operating Shiina's own UI. */
     val selfPort: Boolean = false,
-    /** 读设备文件、从设备文件和授权文件夹导入工作区(相册导入不看来源)。 */
+    /** Reading device files, and importing the workspace from device files and authorized folders (gallery imports ignore origin). */
     val deviceImports: Boolean = false,
-    /** 建定时计划;渠道来源记下渠道,到点结果发回。 */
+    /** Creating scheduled tasks; a channel origin records the channel and results go back there when they fire. */
     val schedule: Boolean = false,
-    /** 列出、暂停、删除定时计划。 */
+    /** Listing, pausing, and deleting scheduled tasks. */
     val scheduleAdmin: Boolean = false,
-    /** 主动能力攒下的通知原文与归纳。 */
+    /** Notification texts and summaries collected by proactive capabilities. */
     val notices: Boolean = false,
-    /** channel_send_owner:把结果推到机主的消息渠道(机主绑了渠道才真给)。 */
+    /** channel_send_owner: push results to the owner's messaging channel (only really granted when the owner has bound a channel). */
     val channelOwner: Boolean = false,
-    /** 图片、声音、视频、转写(生成、保存到相册等),各自的功能开关打开时才真给。 */
+    /** Images, audio, video, and transcription (generation, saving to the gallery, etc.), only really granted when their own feature switches are on. */
     val media: Boolean = false,
 ) {
     companion object {

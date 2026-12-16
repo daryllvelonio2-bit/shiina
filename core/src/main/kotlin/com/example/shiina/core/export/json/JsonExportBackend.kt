@@ -21,7 +21,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** 机器可读的导出;块类型和字段名保持稳定英文,不随界面语言变化。 */
+/** Machine-readable export; block types and field names stay stable English and do not change with UI language. */
 class JsonExportBackend : ExportBackend {
     override val descriptor = ExportDescriptor(
         id = "core-json",
@@ -46,7 +46,7 @@ class JsonExportBackend : ExportBackend {
         val total = document.blocks.size
         progress(ExportProgress(ExportPhase.Rendering, 0, total))
         val root = buildJsonObject {
-            put("format", "mika.conversation-export")
+            put("format", "shiina.conversation-export")
             put("version", 1)
             put("appVersion", document.meta.appVersion)
             put("exportedAt", document.meta.exportedAtMs)
@@ -73,7 +73,7 @@ class JsonExportBackend : ExportBackend {
                 }
             })
             put("warnings", buildJsonArray {
-                document.warnings.forEach { w -> add(buildJsonObject { put("code", w.code); put("detail", w.detail) }) }
+                document.warnings.forEach { w -> add(buildJsonObject { put("code", w.code.wire); put("detail", w.detail) }) }
             })
         }
         sink.open("document.json").bufferedWriter(Charsets.UTF_8).use { it.write(Json { prettyPrint = true }.encodeToString(JsonElement.serializer(), root)) }

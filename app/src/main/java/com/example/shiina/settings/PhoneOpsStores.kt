@@ -8,6 +8,7 @@ import android.provider.Settings
 import com.example.shiina.core.cap.phone.AppPacePlan
 import com.example.shiina.core.cap.phone.OperatingPace
 import com.example.shiina.core.device.access.AppAccessPolicy
+import com.example.shiina.device.UnlockSwitch
 import com.example.shiina.core.device.access.AppAccessState
 
 /**
@@ -54,7 +55,7 @@ object ScreenOffChecker {
             secure = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) keyguard?.isDeviceSecure ?: false else false
             }.getOrDefault(false),
-            wakeForTask = PhoneOpsPrefs.getWakeForTask(app),
+            wakeForTask = UnlockSwitch.enabled(app),
             recovery = PhoneOpsPrefs.getRecoveryMode(app),
             unlockConfigured = PhoneOpsPrefs.hasUnlockCredential(app),
         )

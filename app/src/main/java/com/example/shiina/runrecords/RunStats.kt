@@ -111,7 +111,7 @@ internal fun statusLabel(status: String): String = when (status) {
 
 // ---------------------------------------------------------- metrics aggregate
 
-/** Ranges offered by the aggregate (Mika RunStatsScreen parity): recent N, or null = all stored. */
+/** Ranges offered by the aggregate (Shiina RunStatsScreen parity): recent N, or null = all stored. */
 val RUN_METRICS_RANGES: List<Pair<String, Int?>> = listOf(
     "Last 10 runs" to 10,
     "Last 30 runs" to 30,
@@ -141,7 +141,7 @@ private fun percentOf(part: Long, total: Long): String =
     if (total <= 0) "0%" else "${(part.toDouble() / total * 100).roundToInt()}%"
 
 /**
- * P238 metrics aggregate (Mika `RunStatsScreen` parity): reads the core
+ * P238 metrics aggregate (Shiina `RunStatsScreen` parity): reads the core
  * metrics store (`files/run-metrics.jsonl`, one row per finished run —
  * written by [RunEventsStore.persist]) off the main thread, offers the
  * same last-10/30/100/all ranges, aggregates with core

@@ -35,25 +35,25 @@ class ModelRouterTest {
     @Test fun lightGroupPoolIsRecognizedAndActive() {
         val tool = NamedModel("tool")
         val plain = NamedModel("plain", toolCalls = false)
-        val g = ModelGroup("g", "轻量组", members = listOf(GroupMember("a"), GroupMember("b")))
+        val g = ModelGroup("g", "Lightweight group", members = listOf(GroupMember("a"), GroupMember("b")))
         val pool = GroupPool(
             g,
             listOf(PoolMember(MemberKey("p", "tool"), tool), PoolMember(MemberKey("p", "plain"), plain, priority = 1)),
             ModelHealthRegistry(), StickyTable(), null,
         )
         val r = ModelRouter(main, pool)
-        // 只要有一个成员支持工具就启用 lightSteps;具体到需要工具的步再按成员过滤
+        // lightSteps is enabled as long as one member supports tools; steps that actually need tools are filtered per member
         assertTrue(r.active)
         assertSame(pool, r.pick(clean(2)))
         assertTrue(r.isLight(pool))
-        assertEquals("轻量组", r.groupOf(pool))
+        assertEquals("Lightweight group", r.groupOf(pool))
     }
 
     @Test fun lightAfterCleanStep() {
         val r = ModelRouter(main, light)
         assertSame(light, r.pick(clean(2)))
         assertSame(light, r.pick(clean(3)))
-        // 读屏一类不报画面变化,不算没变
+        // Screen-reading steps do not report screen changes, so they do not count as unchanged
         assertSame(light, r.pick(clean(4).copy(lastChanged = null)))
     }
 
@@ -61,7 +61,7 @@ class ModelRouterTest {
         val r = ModelRouter(main, light)
         assertSame(main, r.pick(clean(5).copy(lastWasRecovery = true)))
         assertSame(main, r.pick(clean(5).copy(sameAppAsLast = false)))
-        // 不看图的轻量模型收不了截图
+        // A lightweight model without vision cannot receive screenshots
         assertSame(main, r.pick(clean(5).copy(hasImages = true)))
         val seeing = NamedModel("seeing", vision = true)
         assertSame(seeing, ModelRouter(main, seeing).pick(clean(5).copy(hasImages = true)))
@@ -70,7 +70,7 @@ class ModelRouterTest {
     @Test fun userSteerKeepsThatStepOnMainOnly() {
         val r = ModelRouter(main, light)
         assertSame(main, r.pick(clean(5).copy(userSpoke = true)))
-        // 不算出状况:下一步照常给轻量模型
+        // Does not count as trouble: the next step still goes to the lightweight model as usual
         assertSame(light, r.pick(clean(6)))
     }
 
@@ -110,7 +110,7 @@ class ModelRouterTest {
         assertSame(main, ModelRouter(main, null).pick(clean(2)))
     }
 
-    // root 下跑的命令是模型写的,和 phone_system_command 一样只让主模型给
+    // Commands run under root are model-written, so like phone_system_command only the main model may issue them
     @Test fun rootCommandIsMainOnly() {
         assertTrue(ModelRouter.mainOnly("root_run_command", com.example.shiina.core.tool.Verb.RootCommand))
         assertTrue(ModelRouter.mainOnly("phone_system_command", com.example.shiina.core.tool.Verb.PhoneCommand))
@@ -122,7 +122,7 @@ class ModelRouterTest {
     }
 }
 
-/** 「在哪」分手机 App 与网站:换到网页、打开网址都算换了地方。 */
+/** "Whereabouts" splits phone apps from websites: switching to a web page or opening a URL counts as moving. */
 class PlaceTrackingTest {
     @Test fun placeOfSeparatesAppsAndSites() {
         fun o(s: String) = kotlinx.serialization.json.Json.parseToJsonElement(s) as kotlinx.serialization.json.JsonObject
@@ -134,10 +134,10 @@ class PlaceTrackingTest {
 
     @Test fun navigatingIsASwitch() {
         val t = StepTrack()
-        t.after(verb("phone_tap"), true, false, true, false, "网站 a.com")
-        t.after(verb("phone_tap"), true, false, true, false, "网站 a.com")
+        t.after(verb("phone_tap"), true, false, true, false, "Website a.com")
+        t.after(verb("phone_tap"), true, false, true, false, "Website a.com")
         org.junit.Assert.assertTrue(t.context(3, false).sameAppAsLast)
-        t.after(verb("web_navigate"), true, false, true, false, "网站 a.com")
+        t.after(verb("web_navigate"), true, false, true, false, "Website a.com")
         org.junit.Assert.assertFalse(t.context(4, false).sameAppAsLast)
     }
 }

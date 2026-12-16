@@ -55,7 +55,7 @@ import org.json.JSONObject
  * tools or a promptTransform — and importing such a plugin, which would
  * otherwise be enabled by default — first shows what will run as Shiina.
  * Confirming enables it (persisted in ui-prefs.json via PluginPrefs);
- * declining/dismissing leaves it paused. Mika's PluginDisclosure is a
+ * declining/dismissing leaves it paused. Shiina's PluginDisclosure is a
  * post-install notice only (plugin already enabled, Done button, nothing
  * persisted); Shiina's dialog additionally gates the enable. Skills
  * (settings/SkillsRegistry) are a different system and are not shown here.
@@ -294,7 +294,7 @@ fun PluginRegistryRoot(onBack: () -> Unit) {
         )
     }
 
-    // P207 PluginDisclosure: Mika shows this after install (plugin already
+    // P207 PluginDisclosure: Shiina shows this after install (plugin already
     // enabled, Done only). Here it gates enabling instead: confirming
     // persists enabled=true, declining/dismissing leaves the plugin paused
     // (import holds it paused in ui-prefs.json until accepted).
@@ -344,12 +344,12 @@ private data class PluginDisclosure(
 )
 
 /**
- * Mirrors Mika `PluginManifest.disclosure()` (tools name → risk, plus
+ * Mirrors Shiina `PluginManifest.disclosure()` (tools name → risk, plus
  * `promptTransform != null`), restricted to tools that will actually run:
  * PluginToolSpecs.load skips entries without a name or script, so those are
  * not listed. Risk strings are normalized the same way (unknown = read).
  * Returns null when the plugin carries nothing executable, so text-only
- * plugins enable without a dialog, as in Mika.
+ * plugins enable without a dialog, as in Shiina.
  */
 private fun pluginDisclosureOf(entry: PluginEntry): PluginDisclosure? {
     val raw = entry.manifestRaw?.takeIf { it.isNotBlank() } ?: return null

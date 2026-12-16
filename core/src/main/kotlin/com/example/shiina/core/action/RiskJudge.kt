@@ -11,19 +11,19 @@ import kotlinx.serialization.json.contentOrNull
 import com.example.shiina.core.tool.Verb
 
 /**
- * 一个动作的风险。[hit] 是不可逆判定的结果(不用判或没命中为 null);[screen] 是判定所依据的那一屏,用到时才读。
- * 工具自己声明风险之后换掉实现即可,判定和审批不用改。
+ * An action's risk. [hit] is the irreversible judgment's result (null when not judged or no match); [screen] is the screen the judgment is based on, read only when needed.
+ * After a tool declares its own risk, only its implementation changes; judgment and approval stay unchanged.
  */
 fun interface RiskJudge {
     fun assess(verb: Verb?, hit: Irreversible?, screen: () -> ScreenSnapshot?): Risk
 }
 
-/** 按现有的不可逆判定和读屏信号分级;花不花钱按动作类别和屏上的应付金额认,不按 App。 */
+/** Graded by the existing irreversible judgment and screen-read signals; whether it spends money is decided by the action category and the amount payable on screen, not by app. */
 object ClassifiedRisk : RiskJudge {
-    /** 改界面上东西的动作;其余写操作(返回、滑动、打开 App、打开网址)只是在界面间移动。 */
+    /** Actions that change something on screen; other write operations (back, swipe, open an app, open a URL) only move between screens. */
     private val CHANGE_VERBS = setOf(Verb.Tap, Verb.TypeText, Verb.ClearText, Verb.PressKey, Verb.Upload, Verb.Interact)
 
-    /** 这个动作会改界面上的东西(不只是在界面间移动);不可逆、对外的动作也都是这几种动作做出来的。 */
+    /** This action changes something on screen (not merely moving between screens); irreversible and outward actions are also produced by these kinds of actions. */
     fun changesState(verb: Verb?): Boolean = verb in CHANGE_VERBS
 
     override fun assess(verb: Verb?, hit: Irreversible?, screen: () -> ScreenSnapshot?): Risk {
@@ -34,9 +34,9 @@ object ClassifiedRisk : RiskJudge {
             IrrevAction.other -> ActionRisk.Unknown
         }
         if (hit == null) return Risk(level)
-        // 只有真把钱付出去的才算付款:付款类(支付、转账、充值、红包)和下单类(下单、提交订单、结账)始终算;
-        // 看不清的确认要这一屏上有应付金额(合计、付款面板)才算;发送、提交(含免费的预约报名、取消订单、退款)、
-        // 删除(含从购物车删一件)从不花钱,不算。
+        // Only actions that actually pay money out count as payment: payment kinds (pay, transfer, top up, red packet) and order kinds (place order, submit order, checkout) always count;
+        // an unclear confirmation counts only if this screen shows an amount payable (total, payment panel); sends and submits (including free reservations/sign-ups, cancel order, refund),
+        // and deletes (including removing one item from the cart) never spend money and do not count.
         val payment = when (hit.action) {
             IrrevAction.pay, IrrevAction.order -> true
             IrrevAction.send, IrrevAction.submit, IrrevAction.delete -> false
@@ -45,7 +45,7 @@ object ClassifiedRisk : RiskJudge {
         return Risk(level, payment)
     }
 
-    /** 动作落在哪个元素上:带编号的按编号找,打字落在有焦点的输入框,坐标点击取包含该点的最小元素。 */
+    /** Which element the action lands on: by ref for ref actions, the focused input field for typing, and the smallest element containing the point for coordinate taps. */
     fun target(verb: Verb?, args: JsonObject, s: ScreenSnapshot): UiElement? {
         fun str(k: String) = (args[k] as? JsonPrimitive)?.contentOrNull
         str("ref")?.let { ref -> return s.elements.firstOrNull { it.ref == ref } }

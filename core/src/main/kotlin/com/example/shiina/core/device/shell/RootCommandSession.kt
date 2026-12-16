@@ -1,12 +1,12 @@
 package com.example.shiina.core.device.shell
 
-/** 在 su 的执行端监督命令。标准输入留给 App，关闭时结束这次命令的进程组。 */
+/** Supervise a command at su's execution end. Standard input stays with the App; closing ends this command's process group. */
 object RootCommandSession {
     private const val SYSTEM_SHELL = "/system/bin/sh"
 
     /**
-     * 只探测固定系统路径，不从命令的环境或用户目录取监督程序。
-     * 没有可用的 setsid 或 kill 时仍按原方式执行，由 App 结束 su 兜底。
+     * Probe only fixed system paths; never take the supervisor program from the command's environment or a user directory.
+     * With no usable setsid or kill, still execute the original way and let the App's su teardown be the fallback.
      */
     val androidScript = script(
         shell = SYSTEM_SHELL,
@@ -22,8 +22,8 @@ object RootCommandSession {
     )
 
     /**
-     * 调用方把命令放在变量 c 中。setsid 会派生进程时由 -w 等待，监督脚本在新会话内取得实际组号。
-     * 参数只接受代码里固定的可执行文件和参数，不用于拼接用户输入。
+     * The caller puts the command in variable c. When setsid forks, -w waits; the supervisor script obtains the real group id inside the new session.
+     * Arguments accept only executables and arguments fixed in code; never used to splice user input.
      */
     internal fun script(shell: String, setsid: List<List<String>>, kill: List<List<String>>): String {
         require(setsid.all { it.isNotEmpty() } && kill.all { it.isNotEmpty() })
@@ -46,24 +46,24 @@ object RootCommandSession {
             exit "${'$'}status"
         """.trimIndent()
         val b = StringBuilder()
-        b.append("mika_supervise='").append(supervisor).append("'; mika_kill=; ")
+        b.append("shiina_supervise='").append(supervisor).append("'; shiina_kill=; ")
         kill.forEachIndexed { index, candidate ->
             val invocation = candidate.joinToString(" ")
             b.append(if (index == 0) "if " else "elif ")
                 .append(available(candidate)).append(" && ")
                 .append(invocation).append(" -s 0 -- \"${'$'}${'$'}\" >/dev/null 2>&1; then ")
-                .append("mika_kill=\"").append(invocation).append("\"; ")
+                .append("shiina_kill=\"").append(invocation).append("\"; ")
         }
         if (kill.isNotEmpty()) b.append("fi; ")
         if (setsid.isNotEmpty()) {
-            b.append("if [ -n \"${'$'}mika_kill\" ]; then ")
+            b.append("if [ -n \"${'$'}shiina_kill\" ]; then ")
             setsid.forEachIndexed { index, candidate ->
                 val invocation = candidate.joinToString(" ")
                 b.append(if (index == 0) "if " else "elif ")
                     .append(available(candidate)).append(" && ")
                     .append(invocation).append(" -w \"").append(shell).append("\" -c 'exit 0' </dev/null >/dev/null 2>&1; then ")
                     .append("exec ").append(invocation).append(" -w \"").append(shell)
-                    .append("\" -c \"${'$'}mika_supervise\" mika-root \"${'$'}c\" \"${'$'}mika_kill\" \"").append(shell).append("\"; ")
+                    .append("\" -c \"${'$'}shiina_supervise\" shiina-root \"${'$'}c\" \"${'$'}shiina_kill\" \"").append(shell).append("\"; ")
             }
             b.append("fi; fi; ")
         }

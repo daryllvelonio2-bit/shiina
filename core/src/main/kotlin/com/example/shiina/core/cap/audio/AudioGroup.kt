@@ -2,7 +2,7 @@ package com.example.shiina.core.cap.audio
 
 import com.example.shiina.core.tool.AgentTool
 
-/** 音频一组:合成一段话成文件、把工作区音频存进音乐库、让 Mika 主动说一句。保存/说话只在用户允许时提供。 */
+/** Audio group: synthesize a passage into a file, save workspace audio to the music library, and let Shiina speak up on its own. Save/speak tools are offered only when the user allows them. */
 internal object AudioGroup {
     val tools: List<AgentTool> = listOf(AudioGenerate, AudioSave(ask = true), Speak)
 

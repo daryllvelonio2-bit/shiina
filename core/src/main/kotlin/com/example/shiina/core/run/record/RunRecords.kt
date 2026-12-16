@@ -1,8 +1,10 @@
 package com.example.shiina.core.run.record
 
 /**
- * 读已经存下的运行记录(只读):概要(run.json)和事件(events.jsonl)。记录落盘时已脱敏、截短,读出来原样给。
- * 记录已被清掉、编号不认识或读不出时返回 null / 空表,不抛异常。由 app 一侧按落盘的记录实现。
+ * Reads already-stored run records (read-only): the summary (run.json) and events (events.jsonl).
+ * Records are redacted and truncated before they are written to disk, and read back as-is.
+ * Returns null / an empty list (and never throws) when the record has been cleared, the id is
+ * unknown, or it cannot be read. Implemented on the app side over the stored records.
  */
 interface RunRecords {
     suspend fun summary(runId: String): RunSummary?

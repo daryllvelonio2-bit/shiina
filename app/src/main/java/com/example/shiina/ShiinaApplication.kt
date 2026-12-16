@@ -85,7 +85,7 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
             val appContext = applicationContext
             val sharedSandbox = taskSandbox
             // P138: start (or join) the first-run sandbox rootfs install in
-            // the background; run() does not install (Mika semantics), so
+            // the background; run() does not install (Shiina semantics), so
             // without this the runtime would only appear once a sandbox
             // tool first waits in awaitReady. Failures stay in status().
             appScope.launch {

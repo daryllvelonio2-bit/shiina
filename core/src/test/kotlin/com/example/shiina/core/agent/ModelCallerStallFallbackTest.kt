@@ -23,7 +23,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.TimeUnit
 
-/** 主模型的流只剩保活注释:按网络超时结束后换备援,这一步由备援回答。 */
+/** The primary model's stream sends only keepalive comments: after the network timeout ends it, switch to the fallback, which answers this step. */
 class ModelCallerStallFallbackTest {
     private class Answerer(override val name: String) : ChatModel {
         override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 32_000, reasoning = false)
@@ -32,7 +32,7 @@ class ModelCallerStallFallbackTest {
     }
 
     private val caps = Capabilities(toolCalls = true, vision = false, contextTokens = 32_000, reasoning = false)
-    private val history = listOf(Message(Role.User, listOf(Part.Text("你好")), Author.User))
+    private val history = listOf(Message(Role.User, listOf(Part.Text("Hello")), Author.User))
 
     @Test fun stalledMainStreamFallsBackToTheBackup() = runBlocking {
         val server = KeepAliveSseServer { while (comment()) pause(50) }

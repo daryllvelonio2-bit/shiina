@@ -6,7 +6,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * P86 — retired personal-assistant history import (adapted from Mika's
+ * P86 — retired personal-assistant history import (adapted from Shiina's
  * `chat/PersonalHistoryImport.kt`, Apache-2.0): the predecessor app's long
  * main conversation (`files/personal/main-v1.json`) becomes one ordinary
  * drawer conversation with its original texts kept. Runs once at startup:
@@ -16,7 +16,7 @@ import java.io.File
  *
  * HOST LINE (wired 2026-12-16): `ShiinaApplication.onCreate` runs this
  * once per process on IO dispatchers with
- * `ConversationStore.of(applicationContext)` — MikaApp parity.
+ * `ConversationStore.of(applicationContext)` — ShiinaApp parity.
  */
 object PersonalHistoryImport {
     const val CONVERSATION_ID = "personal-main"

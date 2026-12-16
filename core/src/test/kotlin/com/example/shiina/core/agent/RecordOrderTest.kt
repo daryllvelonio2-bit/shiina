@@ -5,13 +5,13 @@ import com.example.shiina.core.run.record.RunSink
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** 运行记录的因果顺序:观察到的内容跟在本次调用的工具结果后面,模型回复与工具结果之间不插别的。 */
+/** Causal order of run records: observed content follows this call's tool result, and nothing is inserted between the model reply and the tool result. */
 class RecordOrderTest {
     private class Sink : RunSink {
         val events = mutableListOf<RunEvent>()
-        val media = mutableListOf<Int>()
+        val media = mutableListOf<Pair<String?, Int>>()
         override fun event(e: RunEvent) { events += e }
-        override fun media(mediaId: Int, png: ByteArray) { media += mediaId }
+        override fun media(runId: String?, mediaId: Int, png: ByteArray) { media += runId to mediaId }
     }
 
     private fun reply(step: Int) = RunEvent.ModelReply(0L, step, "m", null, null, null, null, null)
@@ -76,9 +76,9 @@ class RecordOrderTest {
     @Test fun mediaIsForwardedUntouched() {
         val sink = Sink()
         val order = RecordOrder(sink)
-        order.media(3, byteArrayOf(1, 2))
-        order.media(4, byteArrayOf())
-        assertEquals(listOf(3, 4), sink.media)
+        order.media("run-x", 3, byteArrayOf(1, 2))
+        order.media(null, 4, byteArrayOf())
+        assertEquals(listOf("run-x" to 3, null to 4), sink.media)
         assertEquals(emptyList<RunEvent>(), sink.events)
     }
 }

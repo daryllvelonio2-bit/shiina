@@ -38,19 +38,19 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 /*
- * 闹钟、计时器、日程:经安卓的标准接口交给手机上的时钟、日历 App,不去一格一格操作它们的界面。
- * 没有 App 接时报 not_supported,模型退回去操作界面。只改手机上的东西、不花钱:风险同打开 App。
+ * Alarms, timers, events: handed to the phone's clock/calendar apps via standard Android APIs, never by operating their UIs step by step.
+ * With no app to take them, report not_supported and the model falls back to operating the UI. Only changes things on the phone, costs nothing: risk like opening an app.
  */
 
-/** 一周七天在参数里的写法 → java.util.Calendar 的星期(周日 = 1)。 */
+/** Weekday spellings in parameters -> java.util.Calendar weekday (Sunday = 1). */
 private val WEEKDAYS = listOf("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
 
-/** 结果里写给模型看的本地时间。 */
+/** Local time written into results for the model. */
 private val LOCAL_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
 internal object SetAlarm : PhoneTool {
     override val verb = Verb.SetAlarm
-    override val label = "设闹钟"
+    override val label = "Set alarm"
     override val risk = Risk.Write
     override val entry = Entry.Alone
     override val logged = true
@@ -99,14 +99,14 @@ internal object SetAlarm : PhoneTool {
         val time = time(r) ?: return emptyList()
         val check = (r.content["check"] as? JsonPrimitive)?.contentOrNull
         val by = (r.content["handledBy"] as? JsonPrimitive)?.contentOrNull
-        val tail = if (check == AlarmCheck.Status.VERIFIED.wire) ",系统报的下一个闹钟就是它" else ",系统没报出它(未核实)"
-        return listOf(Observation(ObsKind.Fact, "$name 把 $time 的闹钟交给了 ${by ?: "时钟 App"}$tail", source = PHONE))
+        val tail = if (check == AlarmCheck.Status.VERIFIED.wire) ", the system-reported next alarm is exactly it" else ", the system did not report it (unverified)"
+        return listOf(Observation(ObsKind.Fact, "$name handed the $time alarm to ${by ?: "the clock app"}$tail", source = PHONE))
     }
 }
 
 internal object SetTimer : PhoneTool {
     override val verb = Verb.SetTimer
-    override val label = "设计时器"
+    override val label = "Set timer"
     override val risk = Risk.Write
     override val entry = Entry.Alone
     override val logged = true
@@ -132,14 +132,14 @@ internal object SetTimer : PhoneTool {
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog): List<Observation> {
         if (r.content["ok"] != JsonPrimitive(true)) return emptyList()
         val by = (r.content["handledBy"] as? JsonPrimitive)?.contentOrNull
-        return listOf(Observation(ObsKind.Fact, "$name 把 ${seconds(o)} 的计时器交给了 ${by ?: "时钟 App"}", source = PHONE))
+        return listOf(Observation(ObsKind.Fact, "$name handed the ${seconds(o)} timer to ${by ?: "the clock app"}", source = PHONE))
     }
 }
 
-/** 在 Mika 的屏上打开时钟的闹钟列表:核对、删除、改闹钟都在那一页上操作。 */
+/** Open the clock app's alarm list on Shiina's display: checking, deleting, and editing alarms all happen on that page. */
 internal object ShowAlarms : PhoneTool {
     override val verb = Verb.ShowAlarms
-    override val label = "查看闹钟"
+    override val label = "View alarms"
     override val risk = Risk.Write
     override val showsScreenAfter = true
     override val logged = true
@@ -155,10 +155,10 @@ internal object ShowAlarms : PhoneTool {
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext): String? = (r.content["handledBy"] as? JsonPrimitive)?.contentOrNull
 }
 
-/** 打开日历预填好的新日程页:保存由模型在那一页上点,这里不存任何东西;不要日历权限。 */
+/** Open the calendar's prefilled new-event page: the model taps save on that page, nothing is stored here; no calendar permission needed. */
 internal object AddCalendarEvent : PhoneTool {
     override val verb = Verb.AddCalendarEvent
-    override val label = "添加日程"
+    override val label = "Add event"
     override val risk = Risk.Write
     override val entry = Entry.Opens
     override val showsScreenAfter = true
@@ -192,17 +192,17 @@ internal object AddCalendarEvent : PhoneTool {
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog): List<Observation> {
         if (r.content["ok"] != JsonPrimitive(true)) return emptyList()
         val by = (r.content["handledBy"] as? JsonPrimitive)?.contentOrNull ?: return emptyList()
-        return listOf(Observation(ObsKind.Fact, "$name 打开了 $by 的新日程页(还没保存)", source = PHONE))
+        return listOf(Observation(ObsKind.Fact, "$name opened the new-event page of $by (not saved yet)", source = PHONE))
     }
 }
 
 /**
- * 一次经日历提供方写入 1–100 条日程。整批先解析完才碰手机；全天按 UTC 日期边界，
- * 避免本地午夜在批量提供方那里被挪到另一天。这里不弹权限框，也不操作日历界面。
+ * Write 1-100 events in one calendar-provider batch. The whole batch parses before touching the phone; all-day events use UTC date boundaries,
+ * so local midnight is never shifted to another day by the batch provider. No permission dialog and no calendar UI operation here.
  */
 internal object BulkAddCalendarEvents : PhoneTool {
     override val verb = Verb.BulkAddCalendarEvents
-    override val label = "批量添加日程"
+    override val label = "Add events in batch"
     override val risk = Risk.Write
     override val entry = Entry.Alone
     override val offScreen = true
@@ -239,7 +239,7 @@ internal object BulkAddCalendarEvents : PhoneTool {
         if (res.result is ActionResult.Ok &&
             (res.eventUris.size != events.size || res.eventUris.any { eventId(it) == null })
         ) {
-            // 提供方已开始写入后才拿到的坏结果不能当成“没写”，也不能自动重试。
+            // A bad result arriving after the provider started writing must not count as "not written", nor auto-retry.
             res = SystemActionResult(ActionResult.Failed("calendar_write_unconfirmed"))
         }
         return systemResult(ctx, res) {
@@ -253,13 +253,13 @@ internal object BulkAddCalendarEvents : PhoneTool {
         val first = (events.firstOrNull() as? JsonObject)?.get("title")?.let {
             (it as? JsonPrimitive)?.contentOrNull
         }
-        return listOfNotNull("${events.size} 条", first).joinToString(" · ")
+        return listOfNotNull("${events.size} entries", first).joinToString(" · ")
     }
 
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog): List<Observation> {
         if (r.content["ok"] != JsonPrimitive(true)) return emptyList()
         val count = (r.content["inserted"] as? JsonPrimitive)?.contentOrNull ?: return emptyList()
-        return listOf(Observation(ObsKind.Fact, "日历提供方已确认保存 $count 条日程", source = PHONE))
+        return listOf(Observation(ObsKind.Fact, "Calendar provider confirmed saving $count events", source = PHONE))
     }
 
     private fun eventId(uri: String): String? =
@@ -267,7 +267,7 @@ internal object BulkAddCalendarEvents : PhoneTool {
             ?.takeIf { it.toLongOrNull()?.let { id -> id > 0 } == true }
 }
 
-/** 单条界面预填和批量直写共用字段校验；批量全天用 UTC，单条界面保持原来的本地日期行为。 */
+/** Single-event UI prefill and batch direct writes share field validation; batch all-day uses UTC, the single UI keeps its original local-date behavior. */
 private fun calendarEvent(a: Args, zone: ZoneId, utcAllDay: Boolean): SystemAction.AddCalendarEvent {
     val title = a.str("title", max = 200)!!
     val allDay = a.bool("allDay", false)
@@ -283,7 +283,7 @@ private fun calendarEvent(a: Args, zone: ZoneId, utcAllDay: Boolean): SystemActi
     )
 }
 
-/** 结果:端口的动作结果照常转(失败按错误码给说明),成功时加上接手的 App 和 [more]。 */
+/** Result: port action results pass through as usual (failures explained by error code); on success add the taking-over app and [more]. */
 private fun systemResult(ctx: ToolContext, res: SystemActionResult, more: JsonObjectBuilder.() -> Unit): ToolExecution {
     val r = ctx.action(res.result)
     if (r.content["ok"] != JsonPrimitive(true)) return r
@@ -292,29 +292,29 @@ private fun systemResult(ctx: ToolContext, res: SystemActionResult, more: JsonOb
         if (res.showing) put("screenOpened", true)
         more()
     }
-    // 端口给的提示(被切走、开到主屏上……)排在前面,这里的说明接在后面
+    // The port's hint (switched away, opened on the main screen...) comes first; this text follows.
     val hints = listOfNotNull((r.content["hint"] as? JsonPrimitive)?.content, (extra["hint"] as? JsonPrimitive)?.content)
     val merged = r.content + extra + (if (hints.isEmpty()) emptyMap() else mapOf("hint" to JsonPrimitive(hints.joinToString(" "))))
     return ToolExecution(JsonObject(merged), changed = r.changed)
 }
 
-/** 这一类结果的说明:本该悄悄设好的([silent])却开了界面时说这个,否则用 [normal]。 */
+/** Text for this result kind: when something that should have been set silently ([silent]) opened a UI, use this; otherwise [normal]. */
 private fun hint(b: JsonObjectBuilder, normal: String?, res: SystemActionResult, silent: Boolean) {
     (if (silent && res.showing) Feedback["system_action.screen_opened"] else normal)?.let { b.put("hint", it) }
 }
 
 private fun local(ms: Long): String = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(LOCAL_TIME)
 
-/** 系统报的下一个闹钟和要设的对不对得上。 */
+/** Whether the system-reported next alarm matches the one to set. */
 internal object AlarmCheck {
     enum class Status(val wire: String) {
-        /** 系统报的下一个闹钟就是这个时刻。 */
+        /** The system-reported next alarm is exactly this time. */
         VERIFIED("verified"),
-        /** 下一个是更早的另一个闹钟,这个看不到。 */
+        /** The next alarm is an earlier different one; this one is not visible. */
         EARLIER_FIRST("earlier_alarm_first"),
-        /** 系统没报出它(没有下一个闹钟,或者下一个比它晚)。 */
+        /** The system did not report it (no next alarm, or the next is later). */
         NOT_SEEN("not_seen"),
-        /** 读不到系统的下一个闹钟。 */
+        /** The system's next alarm is unreadable. */
         UNKNOWN("unknown"),
     }
 
@@ -323,7 +323,7 @@ internal object AlarmCheck {
         val next = res.nextAlarmAfter ?: return Status.NOT_SEEN
         val at = Instant.ofEpochMilli(next).atZone(zone)
         if (at.hour == hour && at.minute == minute) return Status.VERIFIED
-        // 这个时刻下一次是什么时候:下一个闹钟比它早,就是被更早的挡住了
+        // When this time next fires: a next alarm earlier than it means an earlier alarm shadows it.
         val mine = nextOccurrence(hour, minute, Instant.ofEpochMilli(now).atZone(zone))
         return if (next < mine) Status.EARLIER_FIRST else Status.NOT_SEEN
     }
@@ -335,7 +335,7 @@ internal object AlarmCheck {
     }
 }
 
-/** 日程的时间:本地日期时间(或只有日期的全天),带时区偏移的也认。 */
+/** Event time: local date-time (or date-only all-day), accepting timezone offsets too. */
 internal object CalendarTime {
     fun parse(s: String, allDay: Boolean, zone: ZoneId, utcAllDay: Boolean = false): Long? {
         val t = s.trim()

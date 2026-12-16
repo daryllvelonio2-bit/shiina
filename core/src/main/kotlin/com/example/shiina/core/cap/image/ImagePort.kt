@@ -7,31 +7,31 @@ import com.example.shiina.core.model.ImageRequest
 import com.example.shiina.core.model.ImageResponse
 
 /**
- * 图片能力的 App 侧实现:调图片模型、把产物写进工作区、把工作区里的图存进相册。
- * 工作区路径的规范化、符号链接检查、文件句柄核实都由 App 侧做;核心只认 `/workspace/...` 这种路径。
+ * App-side image capability: call the image model, write outputs into the workspace, and save workspace images to the gallery.
+ * Workspace path normalization, symlink checks, and file-handle validation are app-side; core recognizes only `/workspace/...` paths.
  */
 interface ImagePort {
-    /** 当前选的图片模型名，只用于记录。 */
+    /** Currently selected image model name, for records only. */
     val modelName: String
 
-    /** 当前模型能做什么；工具在发请求前按它拒绝不支持的调用。 */
+    /** What the current model can do; tools refuse unsupported calls per this before requesting. */
     val capabilities: ImageCapabilities
 
-    /** 发一次生成/改图请求；失败抛 [com.example.shiina.core.model.ModelError] 或 [com.example.shiina.core.model.ImageError]。 */
+    /** Send one generate/edit request; on failure throws [com.example.shiina.core.model.ModelError] or [com.example.shiina.core.model.ImageError]. */
     suspend fun generate(request: ImageRequest): ImageResponse
 
-    /** 读工作区里的一张参考图；路径越界、不是图片、太大时抛 [com.example.shiina.core.model.ImageError]。 */
+    /** Read a reference image from the workspace; throws [com.example.shiina.core.model.ImageError] when out of bounds, not an image, or too large. */
     suspend fun readReference(path: String): ImageReference
 
-    /** 把一张图写进工作区 `/workspace/out/images/`，返回最终路径和字节数；写入经工作区 gate，不覆盖、不跟随链接。 */
+    /** Write an image into `/workspace/out/images/`, returning the final path and byte count; writing goes through the workspace gate, never overwriting or following links. */
     suspend fun store(image: GeneratedImage, nameHint: String?, prompt: String): StoredImage
 
-    /** 把工作区里的一张图存进相册 `Pictures/Mika`，返回相册路径和 content URI。 */
+    /** Save a workspace image into the gallery `Pictures/Shiina`, returning the gallery path and content URI. */
     suspend fun saveToGallery(path: String, name: String?): SavedImage
 }
 
-/** 已经写进工作区的一张图。 */
+/** An image already written into the workspace. */
 class StoredImage(val path: String, val bytes: Int, val width: Int, val height: Int)
 
-/** 已经存进相册的一张图。 */
+/** An image already saved into the gallery. */
 class SavedImage(val savedAs: String, val uri: String, val bytes: Long)

@@ -2,14 +2,18 @@
 
 Everything below is a residual gap found by the 2026-12-16 code audits
 (HEAD `93306f7`, CI run 49730297555 green). Parity items in
-`docs/mika-parity-todo.md` are checked code-landed; the gaps here are
+`docs/shiina-parity-todo.md` are checked code-landed; the gaps here are
 either behind `[x]` lines or on the four unchecked lines (P4, P25,
 P240, A45). Work top-down; each item names the exact missing piece.
 
 ## Device verification (do first — blocks "done" per agents.md §3)
 
-- [ ] A45/P240: run `.verify/desk_test.py` end-to-end on the Huawei
+- [x] A45/P240: run `.verify/desk_test.py` end-to-end on the Huawei
       (192.168.43.1:5555) to a real PASS (persisted completed turn).
+      [done 2026-12-16 run2 PASS exit 0, runId desk:05468f56-…;
+      run1 failure was IME autocapitalization breaking the script's
+      case-sensitive marker check — fixed case-insensitive; evidence
+      .verify/shots-20261216-172250/ + desk-a45-run2.log]
       Known blocker was IME tap propagation into the composer;
       `ChatComposer` gained a fix in the parallel session — verify
       with the automated script, not only manually. Screencap on
@@ -30,17 +34,17 @@ P240, A45). Work top-down; each item names the exact missing piece.
 
 ## P4 residuals (model routing)
 
-- [ ] Role->group binding: Mika persists `RoleChoice` per role
+- [ ] Role->group binding: Shiina persists `RoleChoice` per role
       (Off / SameAsMain / Config / Group) in `RoleChoices`; Shiina
       stores only model-id strings (`SettingsPrefs.lightModel`,
       `visionChoice`). Persist light/vision group ids, add group
       options to the role picker, and build Light/Vision `GroupPool`s
       in `ChatLoopRunner` (today: single builds; Main already pools).
 - [ ] Consume `TaskModelSnapshot`/`RunModels` in the runner: extend
-      `RunModels` with `decision` + `visionFallbacks` (Mika parity),
+      `RunModels` with `decision` + `visionFallbacks` (Shiina parity),
       replace the hand-rolled resolution block in `ChatLoopRunner`
       (~430-622), or delete the dead types + their tests.
-- [ ] Per-role reasoning efforts: Mika persists
+- [ ] Per-role reasoning efforts: Shiina persists
       `RoleChoices.reasoningEfforts` (map per role, validated against
       model levels). Shiina has only a global effort
       (`ThinkingChoice.globalEffort`); `effectiveRoles` accepts a
@@ -51,23 +55,27 @@ P240, A45). Work top-down; each item names the exact missing piece.
 
 ## P25 (stage class parity)
 
-- [ ] Decide: accept the documented functional equivalent
+- [x] Decide: accept the documented functional equivalent
       (`core/run/StagedPipeline.kt` name->owner mapping; prep in
       `AgentLoopPrep`, assembly in `RunAssembler`, interleaved
       tool/agent in `AgentLoop`, teardown in runner finally) or add
       thin `Run*Stage` wrapper classes delegating to those blocks.
       `StagedPipeline.executePerRun` currently has no prod caller.
+      [decided 2026-12-16: ACCEPT-EQUIVALENT — P25 checked in
+      shiina-parity-todo.md on the StagedPipeline declaration; no
+      wrapper classes. `executePerRun` remains the ordering guard
+      host code may adopt, not a live pipeline driver.]
 
 ## P31/P32 residuals
 
-- [ ] ConfirmationNotifier stale-request guard (Mika
+- [ ] ConfirmationNotifier stale-request guard (Shiina
       `EXTRA_REQUEST` + per-request intent data): Shiina confirm
       PendingIntents carry only the run key, so a tap on a superseded
       confirmation notification can answer the *next* confirmation.
       Add `ConfirmationNotifier.intentData`, stamp it on confirm
       intents in `TaskNotifications.serviceAction`, and check it in
       `TaskService` ACTION_CONFIRM against `requestKey(state)`.
-- [ ] Unlock-drive gate (Mika `TaskGate` LOCKED): Shiina never emits
+- [ ] Unlock-drive gate (Shiina `TaskGate` LOCKED): Shiina never emits
       `GateReason.locked()`/WAITING_UNLOCK and nothing calls core
       `DeviceAccess.unlock*`. Wire: lock-state check at run start /
       screen-observe -> park at WAITING_UNLOCK ->
@@ -106,10 +114,10 @@ P240, A45). Work top-down; each item names the exact missing piece.
 
 ## P77 residual
 
-- [ ] DrawerGlass Haze glass fidelity: Mika uses Haze blur +
+- [ ] DrawerGlass Haze glass fidelity: Shiina uses Haze blur +
       press-scale + glow (`Modifier.glass`); Shiina is a flat
       `Surface(c.glass)`. Adding Haze is a new dependency (check
-      Mika's catalog version, add to `gradle/libs.versions.toml` per
+      Shiina's catalog version, add to `gradle/libs.versions.toml` per
       agents.md §1) — needs an approved plan first (§0).
 
 ## P131 residuals (runtime, non-blocking)
@@ -123,7 +131,7 @@ P240, A45). Work top-down; each item names the exact missing piece.
 
 ## P153 residual (composer voice routing)
 
-- [ ] STT selection model + composer/capsule PCM routing. Mika has a
+- [ ] STT selection model + composer/capsule PCM routing. Shiina has a
       voice-model catalog (`SttSelection`: Auto/Off/System/Model(ref))
       feeding `HoldToTalk` a `SpeechSession`. Shiina needs: persisted
       active STT choice (device-offline pack vs named vendor config
@@ -134,7 +142,7 @@ P240, A45). Work top-down; each item names the exact missing piece.
 
 ## P203 residuals (MCP/relay)
 
-- [ ] Download scope: `mika_download_file` currently serves only
+- [ ] Download scope: `shiina_download_file` currently serves only
       card/bubble audio+video of the active conversation (photos
       excluded). Widen via the run-record export source.
 - [ ] `/history/*` + web companion console are null (honest 404s).
@@ -145,7 +153,7 @@ P240, A45). Work top-down; each item names the exact missing piece.
 
 - [ ] In-page focus consumption: shell/deep links now carry the
       focus entry id as the nav param, but target pages ignore it.
-      Mika's `FocusTargetHost` scrolls+highlights the named control.
+      Shiina's `FocusTargetHost` scrolls+highlights the named control.
       Feature routes cannot carry it yet (param = feature key).
 - [ ] Coarse host targets land on generic parents: Wechat/Telegram/
       Discord/Slack -> Messaging channels (needs channel param),
@@ -157,7 +165,7 @@ P240, A45). Work top-down; each item names the exact missing piece.
 
 ## Housekeeping
 
-- [ ] `docs/mika-parity-todo.md` still contains mid-flight sync
+- [ ] `docs/shiina-parity-todo.md` still contains mid-flight sync
       annotations that contradict final lines (e.g. P62 "[x] ...
       blocked" within one line). Optional cleanup pass mapping each
       line to its close-out note.

@@ -12,7 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 历史里不是合法 JSON 对象的工具参数,四家回传时都换成 `{}`;合法的原样发。 */
+/** Tool arguments in history that are not a valid JSON object are all replaced with `{}` when the four providers send them back; valid ones are sent verbatim. */
 class ToolArgsTest {
     private val bad = listOf("""{"ref":"a"""", "", "not json", """["a"]""", "123")
 
@@ -27,8 +27,8 @@ class ToolArgsTest {
 
     private fun history(args: String) = listOf(
         Message(Role.User, listOf(Part.Text("hi")), Author.User),
-        Message(Role.Assistant, listOf(Part.ToolCall("c1", "phone_tap", args)), Author.Mika),
-        Message(Role.Tool, listOf(Part.ToolResult("c1", "bad args", isError = true)), Author.Mika),
+        Message(Role.Assistant, listOf(Part.ToolCall("c1", "phone_tap", args)), Author.Shiina),
+        Message(Role.Tool, listOf(Part.ToolResult("c1", "bad args", isError = true)), Author.Shiina),
     )
 
     @Test fun stringProtocolsSendEmptyObjectForBrokenArgs() = runTest {

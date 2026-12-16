@@ -7,7 +7,7 @@ import org.junit.Test
 
 /**
  * JVM tests for the wave-10E P227 index ([SettingsPage] + [SettingsDestination]):
- * 29 pages in Mika enum order, parent/depth table, mounted-vs-blocker honesty,
+ * 29 pages in Shiina enum order, parent/depth table, mounted-vs-blocker honesty,
  * and [filterDestinationIndex] matching. Shell/home roots are Compose (harness-only).
  */
 class SettingsDestinationIndex10ETest {
@@ -15,7 +15,7 @@ class SettingsDestinationIndex10ETest {
     private fun pages(results: List<SettingsDestination>) = results.map { it.page }
 
     @Test
-    fun indexCoversAll29PagesInMikaOrderExactlyOnce() {
+    fun indexCoversAll29PagesInShiinaOrderExactlyOnce() {
         assertEquals(29, SETTINGS_DESTINATION_INDEX.size)
         assertEquals(
             listOf(
@@ -58,7 +58,7 @@ class SettingsDestinationIndex10ETest {
     }
 
     @Test
-    fun parentAndDepthFollowMikaSettingsNavigation() {
+    fun parentAndDepthFollowShiinaSettingsNavigation() {
         assertEquals(SettingsPage.Home, SettingsPage.Home.parent())
         assertEquals(SettingsPage.Home, SettingsPage.Permissions.parent())
         assertEquals(SettingsPage.MessagingChannels, SettingsPage.Telegram.parent())

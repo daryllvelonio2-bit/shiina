@@ -29,30 +29,30 @@ private val REPLAY_SCREEN_HEADER: String get() = Feedback["replay_screen_header"
 private val REPLAY_NO_SCREEN: String get() = Feedback["replay_no_screen"]
 
 /**
- * 经验回放:第一次模型调用之前,有合适的路线就先照着做,做完或对不上都交还模型;任务结束后按结局更新路线的计数。
- * 路线出了问题(匹配、读写路线)都不影响任务。每个任务开始时 [reset]。
+ * Experience replay: before the first model call, when a suitable route exists, follow it first, handing back to the model when done or mismatched; update route counts by outcome after the task.
+ * Route problems (matching, reading/writing routes) never affect the task. [reset] at each task start.
  */
 internal class RouteReplay(
     private val routes: RouteMatcher,
     private val tools: ToolDispatcher,
     private val gate: suspend () -> Unit,
-    /** 对外显示回放进度(也是关卡等完之后恢复的状态)。 */
+    /** Externally shown replay progress (also the state restored after gate waits). */
     private val show: (TaskState.Running) -> Unit,
     private val emit: (RunEvent) -> Unit,
     private val clock: () -> Long,
-    /** 屏图（有则回放时接图核对、交还时给「落在哪屏 + 从这走」）。 */
+    /** Screen map (when present, images are attached for replay checking, and handback reports "which display it landed on + continue from there"). */
     private val screenMaps: ScreenMapStore? = null,
 ) {
-    /** 本次任务回放过的路线与结果。 */
+    /** Routes replayed in this task and their results. */
     private var replayed: Pair<Route, ReplayOutcome>? = null
 
     fun reset() { replayed = null }
 
-    /** 交还时读屏用最近操作的那块屏的读元素工具(回放的路线落在哪块屏就读哪块)。 */
+    /** At handback, read the screen with the element-reading tool for the most recently operated display (whichever display the replayed route landed on). */
     private val dumpTool: String get() = tools.index.nameOf(Verb.ListElements, tools.surface)!!
 
     /**
-     * 找路线并回放;回放过就把经过(做了哪几步、在哪对不上)和一份当前全量读屏交给模型,返回读屏里的前台 App。
+     * Find a route and replay it; when replayed, hand the model what happened (which steps were done, where it mismatched) plus a current full screen read, returning the foreground app from that read.
      */
     suspend fun run(task: String, history: MutableList<Message>, executor: ActionExecutor, ctx: ContextBuilder, track: StepTrack): Place? {
         val choice = try {
@@ -71,13 +71,13 @@ internal class RouteReplay(
             sink = object : RunSink {
                 override fun event(e: RunEvent) {
                     emit(e)
-                    // 一步对上了就显示下一步
+                    // Show the next step once one matches
                     if (e is RunEvent.Replay && e.matched && e.step < e.total) {
                         running = running.copy(progress = RunProgress.Replay(e.step + 1, e.total))
                         show(running)
                     }
                 }
-                override fun media(mediaId: Int, png: ByteArray) = Unit
+                override fun media(runId: String?, mediaId: Int, png: ByteArray) = Unit
             },
             clock = clock,
             graph = graph,
@@ -88,8 +88,8 @@ internal class RouteReplay(
         update(choice.route.id) { r ->
             when (out) {
                 is ReplayOutcome.Diverged -> {
-                    // 因为环境原因没执行或没能判断的那一步(用户正用着这个 App、读不到屏……)不算对不上,单独计数:
-                    // 偶尔一次不影响;同一步连续卡住到 [ROUTE_BLOCKED_TO_DISABLE] 次(如页面一直在动、读屏一直失败)也停用
+                    // A step not executed or not judgeable for environmental reasons (the user is using this app, screen unreadable...) does not count as a mismatch; counted separately:
+                    // an occasional once does not matter; the same step stuck [ROUTE_BLOCKED_TO_DISABLE] times in a row (e.g. the page keeps moving, reads keep failing) also disables the route
                     if (out.blocked) {
                         val blocked = if (r.blockedStep == out.done) r.consecutiveBlocked + 1 else 1
                         val off = blocked >= ROUTE_BLOCKED_TO_DISABLE
@@ -105,7 +105,7 @@ internal class RouteReplay(
                 else -> r.copy(consecutiveBlocked = 0, blockedStep = null, lastUsedMs = clock())
             }
         }
-        // 刚被停用:记进运行记录(细节是路线的编号),结果卡片上据此告诉用户(见 [ROUTE_DISABLED_STATE])
+        // Just disabled: record it in the run record (detail is the route id), and the result card tells the user from it (see [ROUTE_DISABLED_STATE])
         if (disabledNow) emit(RunEvent.State(clock(), ROUTE_DISABLED_STATE, choice.route.id))
         val steps = choice.route.steps
         val doneLines = steps.take(out.done).mapIndexed { i, st -> "${i + 1}. ${Replayer.describe(st, choice.slots)}" }.joinToString("\n")
@@ -121,7 +121,7 @@ internal class RouteReplay(
             is ReplayOutcome.StoppedForConfirmation -> Feedback.format("replay.progress", "done" to out.done, "total" to steps.size, "steps" to doneLines.ifEmpty { Feedback["replay.no_steps"] },
                 "next" to Feedback.format("replay.stopped", "step" to (out.done + 1), "action" to Replayer.describe(steps[out.done], choice.slots)))
         }
-        // 当前全量读屏:模型从这里拿编号接着做;读不到就只交说明,任务照常继续
+        // Current full screen read: the model takes ids from here and continues; when unreadable, hand over only the explanation and the task continues as usual
         val looked = try {
             tools.executeRead(Part.ToolCall("replay_handback", dumpTool, "{}"), 0).takeIf { it.content["ok"] == JsonPrimitive(true) }
         } catch (e: CancellationException) {
@@ -131,21 +131,21 @@ internal class RouteReplay(
         }
         val read = looked?.content
         if (read != null) {
-            // 读屏做成一对工具调用与结果:裁剪和「模型看得到哪几屏」按读屏工具认它,各家接口对调用和结果的配对要求也都满足
+            // Make the screen read a tool-call/result pair: trimming and "which screens the model can see" recognise it as a screen-reading tool, and provider pairing requirements for calls and results are met too
             val id = "replay_handback"
-            history += Message(Role.Assistant, listOf(Part.Text(Feedback.format("replay.handback", "head" to head, "note" to REPLAY_SCREEN_HEADER)), Part.ToolCall(id, dumpTool, "{}")), Author.Mika)
-            history += Message(Role.Tool, listOf(Part.ToolResult(id, read.toString(), isError = false, looked?.observations.orEmpty().map { it.tag })), Author.Mika)
-            // 能看图的主模型:交还时和动作之后一样看到此刻的画面
-            tools.imageNow()?.let { (png, shotId) -> history += Message(Role.User, listOf(Part.Text(Feedback["action_frame_note"]), tools.modelImage(png, shotId)), Author.Mika) }
+            history += Message(Role.Assistant, listOf(Part.Text(Feedback.format("replay.handback", "head" to head, "note" to REPLAY_SCREEN_HEADER)), Part.ToolCall(id, dumpTool, "{}")), Author.Shiina)
+            history += Message(Role.Tool, listOf(Part.ToolResult(id, read.toString(), isError = false, looked?.observations.orEmpty().map { it.tag })), Author.Shiina)
+            // For an image-capable main model: at handback, see the current image just like after an action
+            tools.imageNow()?.let { (png, shotId) -> history += Message(Role.User, listOf(Part.Text(Feedback["action_frame_note"]), tools.modelImage(png, shotId)), Author.Shiina) }
         } else {
             history += ctx.notice(REPLAY_SOURCE, Feedback.format("replay.handback", "head" to head, "note" to REPLAY_NO_SCREEN))
         }
-        // 交还之后的一步按恢复步算(大小模型分工时交给主模型)
+        // The step after handback counts as a recovery step (given to the main model under the large/small split)
         track.markRecovery()
         return looked?.place
     }
 
-    /** 回放走完且这次运行算办成了([LearnGate],[outcome] 是交出回答后判的结局):成功计数 +1、清掉连续失误。 */
+    /** Replay finished and this run counts as succeeded ([LearnGate], [outcome] is the outcome judged after delivering the answer): success count +1, consecutive failures cleared. */
     suspend fun noteResult(end: TaskState, outcome: RunOutcome) {
         val (route, out) = replayed ?: return
         if (out !is ReplayOutcome.Completed || !LearnGate.done(end, outcome)) return
@@ -155,21 +155,21 @@ internal class RouteReplay(
     private suspend fun update(id: String, change: (Route) -> Route) {
         val store = routes.store
         try {
-            // 读改写一次完成:并行的另一个任务同时改这条路线时计数不会丢
+            // Read-modify-write done atomically: counts are not lost when a parallel task edits the same route
             withContext(Dispatchers.IO) { store.update(id, change) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // 路线计数写不进去不影响任务
+            // Failing to write route counts does not affect the task
         }
     }
 
     companion object {
-        /** 回放期间界面上这一步的说明。 */
-        const val REPLAY_NOTE = "按以往的做法操作"
-        /** 同一步连续对不上这么多次就停用路线。 */
+        /** What this step shows on the UI during replay. */
+        const val REPLAY_NOTE = "Following the usual approach"
+        /** Disable the route after this many consecutive mismatches on the same step. */
         const val ROUTE_MISSES_TO_DISABLE = 2
-        /** 同一步连续因为环境原因卡住这么多次也停用:环境偶发碰不到这么多次,长期卡住的路线不再每次白跑一遍。 */
+        /** Disable after this many consecutive environment-blocked steps too: occasional environment hiccups never reach this many, and a chronically stuck route no longer wastes a full replay every time. */
         const val ROUTE_BLOCKED_TO_DISABLE = 5
     }
 }

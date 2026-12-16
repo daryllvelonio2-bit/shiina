@@ -8,14 +8,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
-/** 给模型、给电脑的查询结果：最多 50 行、约 2,000 token（设计稿 §7.2）。 */
+/** Query results for the model and for a computer: at most 50 rows, roughly 2,000 tokens (design doc section 7.2). */
 internal const val QUERY_MAX_ROWS = 50
 internal const val QUERY_MAX_TOKENS = 2_000
 
 /**
- * 写入、查询、拒绝的结果 JSON：模型工具（miniapp_*）和 MCP（mika_miniapp_*）共用一个样子。
- * [table] 决定表格原文怎么给：模型工具包上带出处的不可信标记，MCP 原样给（电脑端自己判断）；
- * [app] 只在写入、查到行时才取（取名字要列一遍小应用）。
+ * Result JSON for writes, queries and refusals: model tools (miniapp_*) and MCP (shiina_miniapp_*) share one shape.
+ * [table] decides how the raw table text is given: model tools wrap it in a sourced untrusted marking, MCP gives it as-is (the computer side judges for itself);
+ * [app] is only fetched for writes and found rows (fetching a name means listing all miniapps).
  */
 internal object MiniAppResults {
     fun outcome(id: String, r: ActionResult, app: () -> String, table: (String) -> String): JsonObject = when (r) {
@@ -31,7 +31,7 @@ internal object MiniAppResults {
         is ActionResult.Deferred -> error("deferred action ${r.action} was not carried out")
     }
 
-    /** 紧凑表格（[ReadOnlySql.render]）。 */
+    /** The compact table ([ReadOnlySql.render]). */
     fun rows(r: ActionResult.Rows, app: String?, table: (String) -> String): JsonObject {
         val shown = ReadOnlySql.render(r, maxRows = QUERY_MAX_ROWS, maxTokens = QUERY_MAX_TOKENS)
         return okObj {
@@ -43,16 +43,16 @@ internal object MiniAppResults {
         }
     }
 
-    /** 端口的拒绝：错误码原样，说明按码取 `miniapp.<码>`（[ActionResult.Rejected.message] 是端口的英文原话）。 */
+    /** A port refusal: the error code as-is, the explanation taken by code from `miniapp.<code>` ([ActionResult.Rejected.message] is the port's English wording). */
     fun rejected(id: String, r: ActionResult.Rejected): JsonObject =
         fail(r.code, Feedback.format(REJECTIONS[r.code] ?: "miniapp.rejected", "id" to id, "detail" to r.message)).content
 
     fun noApp(id: String): JsonObject = rejected(id, ActionResult.Rejected("no_app", id))
 
     /**
-     * 一次保存（miniapp_save、mika_miniapp_save、导入）的结果。存成了给 id、版本、迁移步骤和还关着的数据来源；
-     * 没存成按 [SaveOutcome] 给错误码和逐条英文原话，模型改了再存。
-     * [claimed] 是没问过用户就带了 confirmDestructive（只有手机上的模型工具会这样）。
+     * The result of one save (miniapp_save, shiina_miniapp_save, import). On success: id, version, migration steps and still-closed feeds;
+     * on failure: error codes and each English message verbatim per [SaveOutcome], for the model to fix and re-save.
+     * [claimed] means confirmDestructive was included without asking the user (only the on-phone model tool does this).
      */
     fun save(r: SaveOutcome, port: MiniAppPort, claimed: Boolean = false): JsonObject = when (r) {
         is SaveOutcome.Saved -> okObj {
@@ -61,15 +61,15 @@ internal object MiniAppResults {
             put("version", r.entry.version)
             put("created", r.created)
             if (r.steps.isNotEmpty()) putJsonArray("steps") { r.steps.forEach { add(JsonPrimitive(it)) } }
-            // 界面按这一项在回答下面画出小应用卡片
+            // The UI draws the miniapp card under the reply from this item
             put("card", "miniapp:${r.entry.id}")
-            // 数据来源装上都关着、只有用户能开：说清去哪点，免得模型自己去试
+            // Feeds are installed closed and only the user can open them: say where to tap so the model does not try itself
             port.file(r.entry.id, "app.json")?.let { parseManifest(it).getOrNull() }
                 ?.let { MiniAppCard.feedsOffNote(it, r.entry.feeds) }?.let { put("feedsOff", it) }
         }
         is SaveOutcome.NeedsConfirm -> {
             val items = r.destructive.joinToString("\n") { Feedback.format("miniapp.destructive_item", "what" to it.what, "rows" to it.rowsWithValue) }
-            // 没问过用户就带了 confirmDestructive：照样拒，并说清为什么不算数
+            // confirmDestructive included without asking the user: still rejected, and say why it does not count
             fail("miniapp_needs_confirm", Feedback.format(if (claimed) "miniapp.needs_confirm_unasked" else "miniapp.needs_confirm", "items" to items)).content
         }
         is SaveOutcome.Invalid -> fail("miniapp_invalid", Feedback.format("miniapp.invalid", "issues" to items(r.issues))).content
@@ -79,7 +79,7 @@ internal object MiniAppResults {
 
     private fun items(lines: List<String>): String = lines.joinToString("\n") { Feedback.format("miniapp.item", "text" to it) }
 
-    /** 端口、引擎、只读 SQL 检查会给出的拒绝码 → 反馈键。 */
+    /** Refusal codes the port, engine and read-only SQL checks can produce -> feedback key. */
     private val REJECTIONS = mapOf(
         "no_app" to "miniapp.no_app",
         "no_action" to "miniapp.no_action",
@@ -97,7 +97,7 @@ internal object MiniAppResults {
         "not_select" to "miniapp.not_select",
         "forbidden_keyword" to "miniapp.forbidden_keyword",
         "internal_table" to "miniapp.internal_table",
-        "ask_from_mika" to "miniapp.ask_from_mika",
+        "ask_from_shiina" to "miniapp.ask_from_shiina",
         "ask_failed" to "miniapp.ask_failed",
         "ai_failed" to "miniapp.ai_failed",
         "ai_bad_output" to "miniapp.ai_bad_output",

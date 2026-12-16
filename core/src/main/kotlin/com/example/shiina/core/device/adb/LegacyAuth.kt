@@ -3,9 +3,9 @@ package com.example.shiina.core.device.adb
 import javax.crypto.Cipher
 
 /**
- * adb 老式认证的签名:设备用 `RSA_verify(NID_sha1, token, …)` 核对,也就是把 token 当成 SHA-1 摘要,
- * 按 PKCS#1 v1.5 签名格式(00 01 FF… 00 + SHA-1 的 DigestInfo 前缀 + token)补齐后用私钥做一次 RSA。
- * 手工补齐再用 NoPadding,JVM 和安卓上结果一致。
+ * Legacy adb authentication signature: the device verifies with `RSA_verify(NID_sha1, token, ...)`, i.e. treating the token as a SHA-1 digest,
+ * padded per PKCS#1 v1.5 signature format (00 01 FF... 00 + SHA-1 DigestInfo prefix + token) and RSA-signed once with the private key.
+ * Hand-padded, then NoPadding, so JVM and Android results agree.
  */
 object LegacyAuth {
     private val SHA1_PREFIX = byteArrayOf(

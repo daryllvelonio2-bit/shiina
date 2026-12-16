@@ -1,26 +1,26 @@
 ---
 name: zhihu.com
-display: 知乎
+display: Zhihu
 domains: ["zhihu.com"]
-aliases: ["知乎", "Zhihu", "zhihu"]
+aliases: ["Zhihu", "zhihu"]
 apps: ["zhihu"]
 open: zhihu.com
 mode: desktop
-description: 中文问答社区,看问题的回答、专栏文章,含专业解释和经验争论
+description: Chinese Q&A community: read question answers and column articles, including expert explanations and experience debates
 ---
-## 是什么
-中文问答与专栏社区,一个问题下有多个回答,回答附作者和赞同数。内容涉及原理解释、使用经历,也有反对意见。
+## What it is
+A Chinese Q&A and column community: one question has multiple answers, with authors and upvote counts attached. Content covers principle explanations and usage experiences, and also opposing views.
 
-## 页面与网址
-- 搜索:`https://www.zhihu.com/search?type=content&q=<编码关键词>`。
+## Pages and URLs
+- Search: `https://www.zhihu.com/search?type=content&q=<encoded keyword>`.
 
-## 功能
-- **搜索**:结果含问题、回答、专栏的标题、真实链接和发布日期。搜索词写对象和要点即可,不用加站名。
-- **阅读回答**:正文、作者、赞同数。问题页常先只加载前几个高赞回答,往下滚还会加载,滚动后没有新增就是已到底。
-- **公司讨论**:用公司全称或有辨识度的核心词搜索,取到问题、回答和专栏的链接与片段。
-- **手机 App**:对应说明见 `zhihu`。
+## Features
+- **Search**: results include titles, real links and publish dates for questions, answers and columns. Write the search term as the object and key points; there is no need to add the site name.
+- **Read answers**: body text, author, upvote count. Question pages often initially load only the first few high-upvote answers, with more loading as you scroll down; no new content after scrolling means the end has been reached.
+- **Company discussions**: search by a company's full name or distinctive core words to get links and snippets of questions, answers and columns.
+- **Mobile app**: see `zhihu` for the corresponding notes.
 
-## 已知现象
-- 未登录时会出现登录弹层,页面只剩导航和页脚,没有正文。
-- 搜索结果里有 AI 生成的回答,只能当找原文的线索。
-- 专栏地址不能说明作者的真实身份。
+## Known quirks
+- When signed out, a sign-in overlay appears and the page is left with only navigation and footer, without body text.
+- Search results include AI-generated answers, usable only as clues to find original texts.
+- A column URL cannot establish an author's real identity.

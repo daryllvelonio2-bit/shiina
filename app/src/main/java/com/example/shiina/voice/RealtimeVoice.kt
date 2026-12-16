@@ -29,9 +29,9 @@ import kotlinx.coroutines.withContext
  * reachability test. There is NO realtime transport client in this build, so
  * this screen states that plainly and never simulates a live session.
  *
- * BLOCKED (live realtime session; audit 2026-12-16): Mika's realtime session
+ * BLOCKED (live realtime session; audit 2026-12-16): Shiina's realtime session
  * client is NOT self-contained (JDK+OkHttp+existing types), so it was not
- * ported. Exact missing Mika files/classes in Shiina:
+ * ported. Exact missing Shiina files/classes in Shiina:
  * `calls/VolcRealtimeClient.kt` (`VolcRealtimeSession : CallRealtimeSession`
  * from `calls/CallRealtimeProvider.kt`, `CallPlaybackTruncation` from
  * `calls/CallPlaybackTruncation.kt`, `CallPlaybackQueue` constant from

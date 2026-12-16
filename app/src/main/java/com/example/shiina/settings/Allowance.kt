@@ -8,7 +8,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 
 /**
- * P43 app-side allowance/choice types, adapted from Mika's chat settings to
+ * P43 app-side allowance/choice types, Shiina's chat settings to
  * the picks Shiina actually persists (a saved main model id, per-conversation
  * overrides, model groups). [TaskModelSnapshot] itself lives with the role
  * resolution in [RoleChoices]; this file holds the display/route half:
@@ -26,7 +26,7 @@ data class CurrentModelAllowance(
 )
 
 /**
- * The current main allowance over explicit inputs, matching Mika's order:
+ * The current main allowance over explicit inputs, matching Shiina's order:
  * the concrete main pick when [mainModelId] is a saved model, else the first
  * group with a resolvable member, else the implicit first-saved resolution,
  * else null (nothing to show). Pure; never invents a model.
@@ -123,13 +123,13 @@ object ConversationSettingsStore {
 
 /**
  * Where a provider's usage/allowance can be looked up: a core
- * [AllowanceSource] that can be queried with the provider's key, and/or the
- * dashboard page a person opens. Honest subset of Mika's table — only the
- * providers Shiina's presets actually name; anything else is the empty route.
+ * [AllowanceSource] that can be queried with the provider's key, plus the
+ * self-hosted note. The dashboard links and the "current quota" card that
+ * used to sit on the usage page are gone (upstream dropped both); a provider
+ * with no queryable source simply has no route.
  */
 data class AllowanceRoute(
     val source: AllowanceSource? = null,
-    val dashboard: String? = null,
     val selfHosted: Boolean = false,
 )
 
@@ -141,26 +141,10 @@ fun allowanceRouteFor(provider: StoredProvider): AllowanceRoute {
     val haystack = "$kind ${provider.name.lowercase()} $host ${provider.baseUrl.lowercase()}"
     if (url != null && LocalHosts.bypassesProxy(host)) return AllowanceRoute(selfHosted = true)
     return when {
-        "deepseek" in haystack -> AllowanceRoute(
-            AllowanceSource.DeepSeek, "https://platform.deepseek.com/usage",
-        )
-        "openrouter" in haystack -> AllowanceRoute(
-            AllowanceSource.OpenRouter, "https://openrouter.ai/settings/credits",
-        )
-        "moonshot" in haystack || "kimi" in haystack -> AllowanceRoute(
-            AllowanceSource.Kimi, "https://platform.kimi.com/console/account",
-        )
-        "siliconflow" in haystack -> AllowanceRoute(
-            AllowanceSource.SiliconFlow, "https://cloud.siliconflow.cn/expensebill",
-        )
-        "anthropic" in haystack -> AllowanceRoute(dashboard = "https://platform.claude.com/cost")
-        "generativelanguage" in haystack || "gemini" in haystack -> AllowanceRoute(
-            dashboard = "https://aistudio.google.com/usage",
-        )
-        "api.openai.com" in haystack -> AllowanceRoute(
-            dashboard = "https://platform.openai.com/settings/organization/billing/overview",
-        )
-        "api.x.ai" in haystack -> AllowanceRoute(dashboard = "https://console.x.ai/")
+        "deepseek" in haystack -> AllowanceRoute(AllowanceSource.DeepSeek)
+        "openrouter" in haystack -> AllowanceRoute(AllowanceSource.OpenRouter)
+        "moonshot" in haystack || "kimi" in haystack -> AllowanceRoute(AllowanceSource.Kimi)
+        "siliconflow" in haystack -> AllowanceRoute(AllowanceSource.SiliconFlow)
         else -> AllowanceRoute()
     }
 }

@@ -1,27 +1,27 @@
 package com.example.shiina.core.model
 
 /**
- * 一次回复最多给多少 token:四个对话适配器的回复上限、上下文给输出的预留([com.example.shiina.core.agent.ContextLimits])
- * 都从这里取同一个数,主任务和旁路调用(判意图、判结局、摘要…)走的是同一批适配器,也就同一个数。
+ * How many tokens one reply may use at most: the reply limits of all four chat adapters and the context reservation for output ([com.example.shiina.core.agent.ContextLimits])
+ * all take the same number from here, and main tasks plus side calls (intent judging, outcome judging, summaries...) use the same adapters, hence the same number.
  *
- * - 模型资料写明了上限([Capabilities.maxOutputTokens])的用它;不知道的用 [DEFAULT]。
- * - 都不超过 [CAP],也不超过上下文窗口的四分之一:回复上限越大,能给输入的窗口越小(多数服务端要求输入 + 回复上限不超过窗口),
- *   [CAP] 已经足够一次写下整个文件、存一个小应用,思考开着时思考也占这份额度。
+ * - Uses the limit stated in the model facts ([Capabilities.maxOutputTokens]) when there is one; [DEFAULT] when unknown.
+ * - Never above [CAP], nor above a quarter of the context window: a larger reply limit leaves less room for input (most servers require input + reply limit <= window),
+ *   and [CAP] already suffices to write a whole file or store a small app in one reply; with thinking on, thinking also counts against this quota.
  *
- * 协议上必须给数的(Anthropic 的 `max_tokens` 必填)用 [of];可以不给的(Chat Completions、generateContent、Responses)
- * 只在资料写明了上限时用 [known] 发出,没写明的按服务端默认,免得超过某个模型的上限被拒。
+ * Protocols that must carry a number (Anthropic's `max_tokens` is required) use [of]; endpoints that may omit it (Chat Completions, generateContent, Responses)
+ * send it via [known] only when the facts state a limit, otherwise leaving the server default, so a model's cap is never exceeded into a rejection.
  */
 object OutputLimit {
-    /** 不知道模型上限时的回复上限:主流模型的上限都不低于它(此前 4096 会把写文件一类的大参数工具调用截断)。 */
+    /** Reply limit when the model's limit is unknown: mainstream models' limits are all at least this (the old 4096 truncated large-parameter tool calls such as file writes). */
     const val DEFAULT = 32_000
 
-    /** 回复上限的封顶:资料写的上限再大也不超过它,免得为输出预留太多窗口。 */
+    /** Cap on the reply limit: no facts-stated limit exceeds it, so too much window is never reserved for output. */
     const val CAP = 64_000
 
-    /** 资料写明了上限时的回复上限(限在 [CAP] 和窗口四分之一以内);不知道为 null。 */
+    /** Reply limit when the facts state one (bounded by [CAP] and a quarter of the window); null when unknown. */
     fun known(caps: Capabilities): Int? = known(caps.contextTokens, caps.maxOutputTokens)
 
-    /** 一定要给一个数时的回复上限:[known],不知道用 [DEFAULT](同样限在窗口四分之一以内)。 */
+    /** Reply limit when a number must be given: [known], or [DEFAULT] when unknown (likewise bounded to a quarter of the window). */
     fun of(caps: Capabilities): Int = of(caps.contextTokens, caps.maxOutputTokens)
 
     fun known(window: Int, maxOutput: Int?): Int? = maxOutput?.takeIf { it > 0 }?.let { clamp(it, window) }

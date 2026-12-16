@@ -10,7 +10,8 @@ import org.junit.Test
 
 /**
  * JVM tests for the P62 pixel store (no Android needed): put/get by media
- * id, copy isolation, oldest-first eviction at the entry cap, empty-frame
+ * id (run-scoped, so the same id in two runs never collides), copy
+ * isolation, oldest-first eviction at the entry cap, empty-frame
  * rejection, and the version tick composed callers re-read on.
  */
 class SourcePixelStoreTest {
@@ -41,9 +42,38 @@ class SourcePixelStoreTest {
 
     @Test
     fun mediaChannelStoresLikePut() {
-        SourcePixelStore.media(11, byteArrayOf(5))
-        assertTrue(SourcePixelStore.has(11))
-        assertArrayEquals(byteArrayOf(5), SourcePixelStore.firstFor(listOf(99, 11)))
+        SourcePixelStore.media("run-a", 11, byteArrayOf(5))
+        assertTrue(SourcePixelStore.has("run-a", 11))
+        assertFalse(SourcePixelStore.has(11))
+        assertArrayEquals(byteArrayOf(5), SourcePixelStore.firstFor("run-a", listOf(99, 11)))
+    }
+
+    @Test
+    fun sameMediaIdInDifferentRunsDoesNotCollide() {
+        // Core media ids restart at 1 per run; the run id is part of the key.
+        SourcePixelStore.put("run-a", 1, byteArrayOf(1))
+        SourcePixelStore.put("run-b", 1, byteArrayOf(2))
+        SourcePixelStore.put(1, byteArrayOf(3))
+        assertArrayEquals(byteArrayOf(1), SourcePixelStore.get("run-a", 1))
+        assertArrayEquals(byteArrayOf(2), SourcePixelStore.get("run-b", 1))
+        assertArrayEquals(byteArrayOf(3), SourcePixelStore.get(1))
+        assertEquals(3, SourcePixelStore.size())
+    }
+
+    @Test
+    fun diskFramesAreKeyedByRunAndRunIdIsSanitized() {
+        val dir = java.nio.file.Files.createTempDirectory("source-pixels-test").toFile()
+        SourcePixelStore.bindDisk(dir)
+        SourcePixelStore.put("run-a", 1, byteArrayOf(1))
+        SourcePixelStore.put("run-b", 1, byteArrayOf(2))
+        SourcePixelStore.put(1, byteArrayOf(3))
+        assertArrayEquals(byteArrayOf(1), java.io.File(dir, "run-a_1.png").readBytes())
+        assertArrayEquals(byteArrayOf(2), java.io.File(dir, "run-b_1.png").readBytes())
+        assertArrayEquals(byteArrayOf(3), java.io.File(dir, "1.png").readBytes())
+        // A run id with path separators cannot escape the frame dir: unsafe chars become _
+        SourcePixelStore.put("../evil", 3, byteArrayOf(4))
+        assertTrue(java.io.File(dir, "___evil_3.png").isFile)
+        assertFalse(java.io.File(dir.parentFile, "evil_3.png").exists())
     }
 
     @Test

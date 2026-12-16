@@ -63,7 +63,7 @@ class ModelCatalogTest {
         assertEquals("/v1/models?limit=1000&after_id=claude-a", server.takeRequest().path)
     }
 
-    /** 中转网关不认 `limit` 回 400:去掉参数再要一次就能列出来。 */
+    /** A relay gateway that does not recognise `limit` answers 400: drop the parameter and ask again to list. */
     @Test fun anthropicRetriesWithoutLimitOn400() = runTest {
         server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"unknown parameter limit"}}"""))
         server.enqueue(ok("""{"data":[{"type":"model","id":"claude-a"}],"has_more":false}"""))
@@ -72,14 +72,14 @@ class ModelCatalogTest {
         assertEquals("/anthropic/v1/models", server.takeRequest().path)
     }
 
-    /** 去掉参数还是 400:当不支持列模型,让用户手填,不再整个失败。 */
+    /** Still 400 without the parameter: treat listing as unsupported, let the user fill it in by hand, and do not fail outright. */
     @Test fun anthropicTreatsRepeated400AsNotSupported() = runTest {
         repeat(2) { server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"bad request"}""")) }
         assertEquals(ListFailure.NotSupported, failure(catalog.anthropic(base, "ak")))
         assertEquals(2, server.requestCount)
     }
 
-    /** Anthropic 列表的 `capabilities.effort` / `thinking.types`:档位逐项照填,不接受自适应思考的没有档位。 */
+    /** `capabilities.effort` / `thinking.types` in the Anthropic list: tiers are filled in item by item; a model that does not accept adaptive thinking has no tiers. */
     @Test fun anthropicReadsEffortLevelsAndThinkingTypes() = runTest {
         fun sup(b: Boolean) = """{"supported":$b}"""
         fun model(id: String, effort: String, types: String) = """{"type":"model","id":"$id","display_name":"$id",
@@ -93,18 +93,18 @@ class ModelCatalogTest {
             ${model("plain", noEffort, """{"adaptive":${sup(false)},"disabled":${sup(true)},"enabled":${sup(true)}}""")}
         ],"has_more":false}"""))
         val byId = models(catalog.anthropic(base, "ak")).associateBy { it.id }
-        // 按由浅到深排;xhigh 没标支持的不给
+        // Sorted shallow-to-deep; unsupported xhigh is not offered
         assertEquals(listOf("none", "low", "medium", "high", "max"), byId.getValue("full").reasoningEfforts)
         assertEquals(listOf("adaptive", "disabled", "enabled"), byId.getValue("full").thinkingTypes)
-        // 不接受关掉思考的:没有 none
+        // One that does not accept turning thinking off: no none
         assertEquals(listOf("low", "medium", "high", "max"), byId.getValue("no-off").reasoningEfforts)
-        // 只接受按预算思考、或不分档位的:能思考但没有可选档位
+        // Only accepting budget-based thinking, or un-tiered: can think but has no selectable tier
         assertEquals(emptyList<String>(), byId.getValue("budget").reasoningEfforts)
         assertEquals(emptyList<String>(), byId.getValue("plain").reasoningEfforts)
         assertEquals(true, byId.getValue("plain").reasoning)
     }
 
-    /** 按协议逐个给地址的列表:形状照一家订阅服务的真实返回删减而来。 */
+    /** A per-protocol address list: its shape is trimmed from a real subscription service's return. */
     private val perModelApi = """{"object":"list","data":[
         {"id":"deepseek-v4.1-flash","object":"model","name":"DeepSeek V4.1 Flash","type":"chat",
          "modalities":{"input":["text","image/jpeg","image/png"],"output":["text"]},
@@ -148,7 +148,7 @@ class ModelCatalogTest {
                     reasoning = true, endpoint = ModelEndpoint(ModelProtocol.Messages, "https://gw.test/inference/anthropic/v1")),
                 ListedModel("gemini-4-argon", "Gemini 4 Argon", toolCalls = true, vision = true, contextTokens = 1_048_576,
                     reasoning = true, endpoint = ModelEndpoint(ModelProtocol.GenerateContent, "https://gw.test/inference/google/v1beta")),
-                // 写了几种协议的,取会说的那一种
+                // When several protocols are written, take the one it will speak
                 ListedModel("both", endpoint = ModelEndpoint(ModelProtocol.Messages, "https://gw.test/m/v1")),
             ),
             list,
@@ -156,7 +156,7 @@ class ModelCatalogTest {
         assertEquals(listOf(true, true, true, true, true, true), list.map { it.usable })
     }
 
-    /** 列表写明了不是对话模型的(`type`,或输出里没有文字):记下来,选默认主模型时跳过。 */
+    /** A list marking something as not a chat model (`type`, or no text in the output): record it and skip it when choosing the default main model. */
     @Test fun openAiCompatReadsWhetherAModelChats() = runTest {
         server.enqueue(ok("""{"data":[
             {"id":"e","type":"embedding"},{"id":"r","type":"rerank"},{"id":"c","type":"chat"},
@@ -167,7 +167,7 @@ class ModelCatalogTest {
         assertEquals(listOf(false, false, true, false, false, null, null), list.map { it.chat })
     }
 
-    /** 接口用 `supported_endpoints` 写明模型能走哪几种端点:记下来,试调用时据此跳过调不了的。 */
+    /** `supported_endpoints` stating which endpoints a model can use: record it, and skip unusable ones on trial calls. */
     @Test fun openAiCompatReadsSupportedEndpoints() = runTest {
         server.enqueue(ok("""{"data":[
             {"id":"claude-sonnet-5-5","supported_endpoints":["/provider/v1/messages"]},
@@ -184,7 +184,7 @@ class ModelCatalogTest {
                 listOf(ModelProtocol.ChatCompletions, ModelProtocol.Responses),
                 listOf(ModelProtocol.ChatCompletions),
                 listOf(ModelProtocol.GenerateContent),
-                // 裸的 /models 是列模型的端点,列得出来不等于调得动:认不出,照旧去试
+                // A bare /models is a listing endpoint; being listable does not mean being callable: unrecognised, tried as usual
                 null,
                 null,
             ),
@@ -338,7 +338,7 @@ class ModelCatalogTest {
         assertEquals(ListFailure.Auth, failure(catalog.gemini(base, "bad")))
     }
 
-    /** 归不进别的原因的状态码:细节里除了状态码,还带上服务端 JSON 里的原话。 */
+    /** A status code that fits no other cause: besides the status code, the detail also carries the server JSON's original words. */
     @Test fun unclassifiedStatusCarriesServerMessageInDetail() = runTest {
         server.enqueue(MockResponse().setResponseCode(400).setBody(
             """{"type":"error","error":{"type":"invalid_request_error","message":"model listing is not enabled for this key"}}""",
@@ -349,7 +349,7 @@ class ModelCatalogTest {
         assertEquals("HTTP 400: model listing is not enabled for this key", r.detail)
     }
 
-    /** 不是 JSON 的内容(纯文字、反向代理的 HTML 页)和没写原话的 JSON 不进细节,只留状态码。 */
+    /** Non-JSON content (plain text, a reverse proxy's HTML page) and JSON without original words do not enter the detail; only the status code remains. */
     @Test fun unclassifiedStatusWithoutJsonMessageKeepsBareStatus() = runTest {
         val bodies = listOf(
             "Bad Request",
@@ -372,11 +372,11 @@ class ModelCatalogTest {
         assertEquals(ListFailure.BadResponse, failure(catalog.openAiCompat(base, "sk")))
     }
 
-    /** 换行、中文、零宽放进头会让 OkHttp 在发请求前抛。这里收成失败,一个请求都不发。 */
+    /** Newlines, non-ASCII text and zero-width characters in a header make OkHttp throw before sending. Here they become a failure and no request is sent. */
     @Test fun illegalApiKeyFailsBeforeAnyRequest() = runTest {
         assertEquals(ListFailure.IllegalKey, failure(catalog.openAiCompat(base, "sk-\nabc")))
         assertEquals(ListFailure.IllegalKey, failure(catalog.openAiCompat(base, "sk-\r\nabc")))
-        assertEquals(ListFailure.IllegalKey, failure(catalog.anthropic(base, "密钥：sk-abc")))
+        assertEquals(ListFailure.IllegalKey, failure(catalog.anthropic(base, "clé:sk-abc")))
         assertEquals(ListFailure.IllegalKey, failure(catalog.gemini(base, "sk-\u200Babc")))
         assertEquals(0, server.requestCount)
     }

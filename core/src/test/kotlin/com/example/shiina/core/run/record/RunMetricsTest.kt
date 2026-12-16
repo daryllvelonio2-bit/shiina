@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RunMetricsTest {
-    private fun started(at: Long = 1_000) = RunEvent.TaskStarted(at, "查一下天气", "m1")
+    private fun started(at: Long = 1_000) = RunEvent.TaskStarted(at, "check the weather", "m1")
 
     private fun reply(
         at: Long, step: Int, tool: String?, latency: Long = 0, retry: Long = 0, repliedAt: Long? = null,
@@ -20,11 +20,11 @@ class RunMetricsTest {
     private fun activity(at: Long, step: Int, kind: String, label: String, callId: String, source: String = "model") =
         RunEvent.Activity(at, step, kind, label, source = source, callId = callId)
 
-    /** 打开 App、读一屏、交回答:每一项都能对上。 */
+    /** Open an app, read one screen, hand in an answer: every item lines up. */
     @Test fun computesEachFieldFromASimpleRun() {
         val events = listOf(
             started(),
-            // 第 1 步:回复 3.2 秒时到手,执行完才记
+            // Step 1: the reply arrives at 3.2 seconds, recorded only after execution completes
             result(3_900, 1, "phone_launch_app", 700, "c1"),
             activity(3_900, 1, "act", "phone_launch_app", "c1"),
             reply(3_900, 1, "phone_launch_app", latency = 2_000, repliedAt = 3_200, input = 1_000, output = 50, cached = 600),
@@ -32,11 +32,11 @@ class RunMetricsTest {
             activity(5_400, 2, "observe", "phone_observe", "c2"),
             reply(5_400, 2, "phone_observe", latency = 1_000, repliedAt = 5_100, input = 2_000, output = 40, cached = 1_500),
             reply(7_000, 3, null, latency = 1_500, repliedAt = 7_000, input = 3_000, output = 200, cached = 2_500),
-            RunEvent.TaskEnded(10_000, "succeeded", "晴"),
+            RunEvent.TaskEnded(10_000, "succeeded", "Sunny"),
         )
         val m = RunMetrics.of(events, "r1")!!
         assertEquals("r1", m.runId)
-        assertEquals("查一下天气", m.goal)
+        assertEquals("check the weather", m.goal)
         assertEquals(1_000L, m.startedAtMs)
         assertEquals(9_000L, m.totalMs)
         assertTrue(m.ended)
@@ -86,7 +86,7 @@ class RunMetricsTest {
     }
 
     @Test fun failedRunKeepsItsKindAndIsNotASuccess() {
-        val m = RunMetrics.of(listOf(started(0), RunEvent.TaskEnded(800, "failed", "模型出错", kind = "model")))!!
+        val m = RunMetrics.of(listOf(started(0), RunEvent.TaskEnded(800, "failed", "model error", kind = "model")))!!
         assertEquals("failed", m.outcome)
         assertEquals("model", m.failKind)
         assertFalse(m.succeeded)
@@ -94,7 +94,7 @@ class RunMetricsTest {
     }
 
     @Test fun cancelledRunIsNotASuccess() {
-        val m = RunMetrics.of(listOf(started(0), reply(400, 1, "phone_observe"), RunEvent.TaskEnded(900, "cancelled", "已取消")))!!
+        val m = RunMetrics.of(listOf(started(0), reply(400, 1, "phone_observe"), RunEvent.TaskEnded(900, "cancelled", "cancelled")))!!
         assertEquals("cancelled", m.outcome)
         assertFalse(m.succeeded)
         assertEquals(900L, m.totalMs)
@@ -119,7 +119,7 @@ class RunMetricsTest {
     @Test fun firstFeedbackSkipsRejectedLightRepliesAndUsesReplyArrival() {
         val m = RunMetrics.of(listOf(
             started(1_000),
-            // 轻量模型的回复改派掉了,用户没看到
+            // A lightweight model's reply was reassigned away; the user never saw it
             reply(1_500, 1, "phone_tap", role = "light_rejected"),
             result(4_000, 1, "phone_observe", 500, "c1"),
             activity(4_000, 1, "observe", "phone_observe", "c1"),
@@ -148,7 +148,7 @@ class RunMetricsTest {
         assertEquals(0, m.modelCalls)
     }
 
-    /** 一批动作:外层的耗时含子步,子步里的读计入读,其余算操作,不重复计。 */
+    /** One batch of actions: the outer duration includes sub-steps; reads inside sub-steps count as reads, the rest as operations, with no double counting. */
     @Test fun batchSplitsItsInnerStepsWithoutDoubleCounting() {
         val m = RunMetrics.of(listOf(
             started(0),
@@ -165,7 +165,7 @@ class RunMetricsTest {
         assertEquals(1, m.actCalls)
     }
 
-    /** 一批里各步做完后按条件等界面的时间(外层的 waitMs)算等待,落在其他里,不算操作。 */
+    /** Time waiting for the UI by condition after each step in a batch (the outer waitMs) counts as waiting, in Other, not as operation. */
     @Test fun batchConditionWaitsAreWaitingNotActing() {
         val m = RunMetrics.of(listOf(
             started(0),
@@ -194,7 +194,7 @@ class RunMetricsTest {
     }
 
     @Test fun pacedDwellCountsAsWaitNotAction() {
-        // 网页换页前补的停留记在 waitMs:算等待,不算操作
+        // Dwell topped up before a web page change is recorded in waitMs: counts as waiting, not operation
         val m = RunMetrics.of(listOf(
             started(0),
             result(5_000, 1, "web_tap", 5_000, "c1", wait = 4_000),
@@ -222,7 +222,7 @@ class RunMetricsTest {
         assertEquals(4, m.allHttpCalls)
         assertEquals(900L, m.allInputTokens)
         assertEquals(30L, m.allOutputTokens)
-        // 收尾后的那一条不改总时长
+        // The record after closing does not change total duration
         assertEquals(100L, m.totalMs)
     }
 
@@ -263,7 +263,7 @@ class RunMetricsTest {
         assertNull(old.httpUnreported)
     }
 
-    /** 各步(含一批里的子步)的等界面、打字、节奏停留、读屏、截图、认字、动作本身分别加起来;没拆的旧记录不算。 */
+    /** Each step's (batch sub-steps included) UI-waiting, typing, pacing dwell, screen reading, screenshots, OCR and the action itself are summed separately; old records without the split do not count. */
     @Test fun sumsStepTimingAcrossStepsAndSubSteps() {
         val events = listOf(
             started(),

@@ -46,7 +46,7 @@ import java.util.concurrent.atomic.AtomicInteger
 // ---------------------------------------------------------------------------
 // AndroidFdSys: the on-device FdSys behind core's WorkspaceFileGate.
 //
-// Adapted from Mika's AndroidFdSys (app/src/main/java/com/wangzan101/mika/cap/
+// Shiina's AndroidFdSys (app/src/main/java/com/example/shiina/cap/
 // sandbox/AndroidFdSys.kt, Apache-2.0): every step opens O_NOFOLLOW relative
 // to an already-open directory via /proc/self/fd/<dirfd>/<name>, so a symlink
 // swapped in mid-walk cannot redirect a read/write outside the workspace.
@@ -54,7 +54,7 @@ import java.util.concurrent.atomic.AtomicInteger
 // ---------------------------------------------------------------------------
 
 object AndroidFdSys : FdSys {
-    /** 手机上唯一的那道关口。 */
+    /** The single gate on the phone. */
     val gate: WorkspaceFileGate by lazy { WorkspaceFileGate(this) }
 
     private class Fd(val pfd: ParcelFileDescriptor, private val writable: Boolean) : OpenFd {
@@ -64,7 +64,7 @@ object AndroidFdSys : FdSys {
         override fun realPath(): String = errno { Os.readlink(proc) }
         override fun stat(): FdStat = errno { Os.fstat(pfd.fileDescriptor) }.toFdStat()
 
-        // 从 FileDescriptor 建的流不拥有它,关流不关句柄;句柄由 pfd 关
+        // A stream built from a FileDescriptor does not own it; closing the stream does not close the handle, which pfd closes
         override fun channel(): FileChannel = ch ?: (if (writable) FileOutputStream(pfd.fileDescriptor).channel else FileInputStream(pfd.fileDescriptor).channel).also { ch = it }
 
         override fun truncate(size: Long) = errno { Os.ftruncate(pfd.fileDescriptor, size) }
@@ -83,7 +83,7 @@ object AndroidFdSys : FdSys {
 
     private fun open(path: String, flags: Int, mode: Int, writable: Boolean): Fd {
         val raw = errno { Os.open(path, flags, mode) }
-        // 要 int 句柄号拼 /proc 路径:dup 成 ParcelFileDescriptor,原句柄随即关掉
+        // Need the int fd number to build a /proc path: dup into a ParcelFileDescriptor, then immediately close the original handle
         return try { Fd(ParcelFileDescriptor.dup(raw), writable) } finally { runCatching { Os.close(raw) } }
     }
 
@@ -105,7 +105,7 @@ object AndroidFdSys : FdSys {
 
     override fun openFile(dir: OpenFd, name: String, how: OpenHow): OpenFd {
         val p = at(dir, name)
-        // O_NONBLOCK:被换成 FIFO 时打开不会一直等对端;之后按 fstat 拒掉
+        // O_NONBLOCK:If swapped for a FIFO, opening will not block forever waiting for the peer; reject it afterwards via fstat
         return when (how) {
             OpenHow.READ -> open(p, OsConstants.O_RDONLY or OsConstants.O_NONBLOCK or NOFOLLOW_CLOEXEC, 0, writable = false)
             OpenHow.CREATE_NEW -> open(p, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or NOFOLLOW_CLOEXEC, 384 /* 0600 */, writable = true)
@@ -124,7 +124,7 @@ object AndroidFdSys : FdSys {
 
     override fun list(dir: OpenFd): List<String> = File(fd(dir).proc).list()?.toList().orEmpty()
 
-    // bionic 的 remove():unlink,是目录时 rmdir;都不跟随最后一段的链接
+    // bionic's remove(): unlink; rmdir when it is a directory; neither follows the final path component's symlink
     override fun remove(dir: OpenFd, name: String) = errno { Os.remove(at(dir, name)) }
 
     override fun rename(dir: OpenFd, from: String, to: String) = errno { Os.rename(at(dir, from), at(dir, to)) }
@@ -133,8 +133,8 @@ object AndroidFdSys : FdSys {
 
     override fun chmod(fd: OpenFd, mode: Int) = errno { Os.fchmod(fd(fd).pfd.fileDescriptor, mode) }
 
-    // 公开的 android.system.Os 没有 fchmodat/lchmod;删树前只对 lstat 确认过是目录的项调用,
-    // 且这里改成 0700 是收紧权限,用 chmod（跟随最后一段链接）的风险可接受。
+    // The public android.system.Os has no fchmodat/lchmod; before deleting a tree, call it only on entries lstat confirmed are directories,
+    // and changing to 0700 here tightens permissions, so the risk of chmod (which follows the last symlink) is acceptable.
     override fun chmodAt(dir: OpenFd, name: String, mode: Int) =
         errno { Os.chmod(at(dir, name), mode) }
 
@@ -163,11 +163,11 @@ object AndroidFdSys : FdSys {
 // ---------------------------------------------------------------------------
 // Host layout (all app-private, real directories created with mkdirs):
 //   filesDir/workspaces/<dirName>/   per-conversation sandbox /workspace
-//   filesDir/sandbox/skills/         read-only mirror of /opt/mika/skills
+//   filesDir/sandbox/skills/         read-only mirror of /opt/shiina/skills
 //   filesDir/sandbox/rootfs/         extracted Linux rootfs (probe target)
 //   filesDir/downloads/              fallback export target
 //   filesDir/shared/<ts>/            incoming shares (ShareInHandler)
-// <dirName> mirrors Mika's SandboxDirs: "c-<conversationId>" for a safe id,
+// <dirName> mirrors Shiina's SandboxDirs: "c-<conversationId>" for a safe id,
 // "p-<projectId>" for a "p:<projectId>" workspace, "h-<sha256[:32]>" otherwise.
 // ---------------------------------------------------------------------------
 
@@ -219,22 +219,22 @@ object SandboxWorkspaceDirs {
 // ---------------------------------------------------------------------------
 // Runtime probe: what :core's SandboxPort contract needs on device.
 //
-// :core is pure Kotlin/JVM and ships NO Linux executor: no proot/mikarun
+// :core is pure Kotlin/JVM and ships NO Linux executor: no proot/shiinarun
 // native libraries, no launcher, no rootfs asset, no installer (only the
-// RootfsExtractor tar helper and the FakeSandbox test double). Mika's app
+// RootfsExtractor tar helper and the FakeSandbox test double). Shiina's app
 // side (AndroidSandbox + ProcRunner + RootfsInstaller + BundledRuntime)
 // is what supplies those there; none of it exists in this repo yet. So the
-// probe below checks exactly Mika's readiness inputs — ABI, the three
+// probe below checks exactly Shiina's readiness inputs — ABI, the three
 // native libraries in nativeLibraryDir, the bundled rootfs asset and the
 // extracted rootfs/bin/sh — and status() reports what it actually finds.
 // ---------------------------------------------------------------------------
 
 object SandboxRuntimeProbe {
-    /** Mika's readiness rule (SandboxState.read): arm64-v8a only. */
+    /** Shiina's readiness rule (SandboxState.read): arm64-v8a only. */
     const val REQUIRED_ABI = "arm64-v8a"
     /** Native libraries ProcRunner expects in nativeLibraryDir (dirs.lib(...)). */
-    val LIBRARIES = listOf("libmikarun.so", "libproot.so", "libproot_loader.so")
-    /** BundledRuntime.ASSET in Mika. */
+    val LIBRARIES = listOf("libshiinarun.so", "libproot.so", "libproot_loader.so")
+    /** BundledRuntime.ASSET in Shiina. */
     const val ROOTFS_ASSET = "runtime/rootfs.tar.xz"
 
     data class Result(
@@ -267,7 +267,7 @@ object SandboxRuntimeProbe {
             context.assets.open(ROOTFS_ASSET).use { true }
         }.getOrDefault(false)
         // Alpine's /bin/sh is a symlink to /bin/busybox; on the host that target
-        // does not resolve, so check the link itself (same rule as Mika).
+        // does not resolve, so check the link itself (same rule as Shiina).
         val shellPresent = Files.exists(
             File(SandboxWorkspaceDirs.rootfsDir(context), "bin/sh").toPath(),
             LinkOption.NOFOLLOW_LINKS,
@@ -290,7 +290,7 @@ object SandboxRuntimeProbe {
 // through core's WorkspaceFileGate on the Android FdSys, exactly like
 // core's FakeSandbox but on real app-private storage.
 //
-// Execution side: files/sandbox/MikaRunExecutor (the Mika proot/mikarun
+// Execution side: files/sandbox/ShiinaRunExecutor (the Shiina proot/shiinarun
 // executor port) runs commands against the bundled runtime. status() is
 // the probe AND the executor's SandboxState: Unsupported when the runtime
 // is not bundled, Broken when only partly present, state-driven
@@ -303,9 +303,9 @@ object SandboxRuntimeProbe {
 
 class SandboxPortImpl(
     context: Context,
-    /** 用户允许沙箱联网(设置拥有此开关;不给时按关处理,绝不默认开)。 */
+    /** The user allows sandbox networking (Settings owns this switch; when not granted treat as off, never default on). */
     private val allowNetwork: () -> Boolean = { false },
-    /** 单个工作区上限(设置拥有此档位);null 时取 core 默认 [SANDBOX_WORKSPACE_MAX_BYTES]。 */
+    /** Per-workspace cap (Settings owns this tier); when null use the core default [SANDBOX_WORKSPACE_MAX_BYTES]. */
     private val workspaceMax: () -> Long = { SANDBOX_WORKSPACE_MAX_BYTES },
 ) : SandboxPort {
 
@@ -340,7 +340,7 @@ class SandboxPortImpl(
 
     override val tree = com.example.shiina.core.workspace.SandboxTree()
 
-    // P138: the MikaRunExecutor port (files/sandbox) over the same tree and
+    // P138: the ShiinaRunExecutor port (files/sandbox) over the same tree and
     // directories this port already owns, so installs, leases and clears
     // stay mutually exclusive per instance.
     private val sandboxDirs = com.example.shiina.files.sandbox.SandboxDirs(appContext, tree)
@@ -349,7 +349,7 @@ class SandboxPortImpl(
         appContext, tree, defaultNetworkAllowed = allowNetwork,
     )
 
-    private val executor = com.example.shiina.files.sandbox.MikaRunExecutor(
+    private val executor = com.example.shiina.files.sandbox.ShiinaRunExecutor(
         appContext, sandboxDirs, sandboxState,
         allowNetwork = allowNetwork,
         workspaceMaxBytes = workspaceMax,
@@ -411,7 +411,7 @@ class SandboxPortImpl(
         return status()
     }
 
-    /** P138: kick (or join) the first-run rootfs install; see MikaRunExecutor.prepare. */
+    /** P138: kick (or join) the first-run rootfs install; see ShiinaRunExecutor.prepare. */
     override suspend fun prepare() = executor.prepare()
 
     override suspend fun verifyScript(skillPath: String, file: String): Boolean =
@@ -458,10 +458,10 @@ class SandboxPortImpl(
         val root = workspaceDir(workspace)
         while (true) {
             val n = outputCounter.incrementAndGet()
-            val rel = ".mika/out-$n.txt"
+            val rel = ".shiina/out-$n.txt"
             try {
                 files.createNew(root, rel).use { it.write(text.toByteArray(Charsets.UTF_8)) }
-                return "${SandboxPaths.WORKSPACE}/.mika/out-$n.txt"
+                return "${SandboxPaths.WORKSPACE}/.shiina/out-$n.txt"
             } catch (e: SandboxError) {
                 if (e.code != WorkspaceFileGate.FILE_EXISTS) throw e
                 // name taken (e.g. by an earlier process): take the next number
@@ -469,12 +469,12 @@ class SandboxPortImpl(
         }
     }
 
-    // P138: manifest from the bundled skill files (MikaRunExecutor), the
+    // P138: manifest from the bundled skill files (ShiinaRunExecutor), the
     // same source verifyScript checks against — not the host skills dir copy.
     override fun scriptManifest(skillPath: String): List<ScriptEntry> =
         executor.scriptManifest(skillPath)
 
-    /** 打开技能目录前建好;技能同步(另一波)负责把打包的那份写进来,这里不放任何假脚本。 */
+    /** Created before opening the skills directory; skills sync (a separate pass) writes the bundled copy in, and no fake scripts are placed here. */
     private fun skillsDir(): File = SandboxWorkspaceDirs.skillsDir(appContext).apply { mkdirs() }
 
     val skillsRoot: File get() = skillsDir()

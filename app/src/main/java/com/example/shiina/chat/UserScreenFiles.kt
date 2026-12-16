@@ -15,7 +15,7 @@ import java.util.UUID
 
 /**
  * P14 app-side store for screens the user sent from their own main screen
- * (Mika `chat/UserScreenFiles.kt` shape, Shiina layout).
+ * (Shiina `chat/UserScreenFiles.kt` shape, Shiina layout).
  *
  * On disk, under one conversation workspace (`SandboxWorkspaceDirs.dirFor`):
  * ```
@@ -35,7 +35,7 @@ import java.util.UUID
  *
  * Ids are the registry: there is no separate index file to desync. A screen
  * exists iff its `<id>.json` exists; [save]/[registerStagedImage] are the
- * only writers and both mint the id (`s` + 12 hex, Mika's shape) at write
+ * only writers and both mint the id (`s` + 12 hex, Shiina's shape) at write
  * time, so callers compose the turn line as
  * `UserScreenMessage.compose(saved.id, words)` only after a save succeeds.
  */
@@ -140,7 +140,7 @@ class UserScreenFiles(private val screensDir: File) : UserScreenSource {
     }
 }
 
-/** Mika-shaped screen id: `s` + 12 hex chars (fits core's 1–64 id rule). */
+/** Shiina-shaped screen id: `s` + 12 hex chars (fits core's 1–64 id rule). */
 fun newUserScreenId(): String = "s" + UUID.randomUUID().toString().replace("-", "").take(12)
 
 /** Ids that may name a file under the screens dir: no separators, dots, or traversal. */
@@ -166,9 +166,9 @@ fun userScreenImageExtension(bytes: ByteArray): String = when {
  * as collected by `UserScreenCapture`'s thin Android walk) → screen lines.
  * All policy is core's [UserScreenText.lines] — secret/blank filtering,
  * 0–999 center mapping via core `normalize`, join/dedup, row sorting, and
- * the 120-line/200-char caps — so what the model sees here matches Mika's
+ * the 120-line/200-char caps — so what the model sees here matches Shiina's
  * tree-only path exactly. OCR is always null: Shiina has no OCR reader yet
- * (Mika supplements an inadequate tree with `PhoneOcr`; see the P14 report
+ * (Shiina supplements an inadequate tree with `PhoneOcr`; see the P14 report
  * gaps), so `fromOcr` is never claimed. Degenerate sizes yield no lines.
  */
 fun screenLinesFromElements(

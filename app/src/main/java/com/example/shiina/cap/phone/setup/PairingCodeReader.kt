@@ -22,12 +22,12 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 
 /**
- * 配对时借 Mika 的无障碍服务读出系统配对窗口上的配对码,读到就直接配对,用户不用去通知里填。
- * 只在 [PairingCoordinator] 开着的这段时间里跑,只看系统设置的窗口;读到的码不写日志。
- * 无障碍没开就什么也不做,配对照样走通知。
+ * During pairing, borrow Shiina's accessibility service to read the pairing code from the system pairing window, and pair directly once read, so the user need not fill it in from a notification.
+ * Runs only while [PairingCoordinator] is active, and only watches system Settings windows; the code read is never logged.
+ * When accessibility is off it does nothing, and pairing still proceeds via the notification.
  */
 internal object PairingCodeReader {
-    /** 窗口内容常常分几次刷出来,等它稳一下再读。 */
+    /** Window content often arrives in several updates; wait for it to settle before reading. */
     private const val SETTLE_MS = 300L
     private const val MAX_NODES = 400
     private const val TAG = "ShiinaPairing"
@@ -47,7 +47,7 @@ internal object PairingCodeReader {
             Log.i(TAG, "reading the pairing window of $settings")
             merge(
                 service.eventsFor(Display.DEFAULT_DISPLAY).filter { it.packageName?.toString() == settings }.map { },
-                // 没在窗口上读到端口时,端口找到后再读一次,不用等新的无障碍事件。
+                // When no port was read from the window, read once more after the port is found, without waiting for a new accessibility event.
                 control.pairingDiscovery.filterIsInstance<PairingDiscovery.Found>().map { },
             )
                 .onStart { emit(Unit) }
@@ -57,7 +57,7 @@ internal object PairingCodeReader {
                     val portFound = control.pairingDiscovery.value is PairingDiscovery.Found
                     val status = PhoneSetupFlow.effectiveStatus(control.status.value, coordinator.repairing.value)
                     val readings = readings(service, settings)
-                    // 只在看到的和上次不同时记一句;码本身不记,只记有没有
+                    // Log a note only when what was seen differs from last time; never log the code itself, only whether one was seen
                     val seen = "${readings.size} window(s), code ${readings.any { it.code != null }}, port ${readings.firstNotNullOfOrNull { it.port }}, port found $portFound, status $status"
                     if (seen != last) {
                         Log.i(TAG, "saw $seen")
@@ -73,7 +73,7 @@ internal object PairingCodeReader {
         }
     }
 
-    /** 每个系统设置窗口各读一次:配对码和端口要在同一个窗口里(配对窗口下面那页也有一个「IP:端口」)。 */
+    /** Read each system Settings window once: the pairing code and port must come from the same window (the page under the pairing window also has an 'IP:port'). */
     private fun readings(service: ScreenAccessibility, settings: String): List<PairingScreenReading> =
         service.windowsOn(Display.DEFAULT_DISPLAY).mapNotNull { w ->
             val root = runCatching { w.root }.getOrNull() ?: return@mapNotNull null

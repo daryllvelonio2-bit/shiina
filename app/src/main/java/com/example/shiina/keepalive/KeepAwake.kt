@@ -17,7 +17,7 @@ import com.example.shiina.core.run.WakeLockPort
  * reference-counted: acquire() while held is a no-op, so nested holders
  * must agree on one owner per task rather than stacking counts.
  *
- * Implements core [WakeLockPort] (Mika's CpuWakeLock role): core
+ * Implements core [WakeLockPort] (Shiina's CpuWakeLock role): core
  * `KeepAwake.onState` policy acquires/releases through the no-arg port;
  * those acquisitions use the 6h safety cap below (normal release is by
  * task state, the cap only bounds a leaked hold), while explicit
@@ -49,7 +49,7 @@ class KeepAwake(context: Context, tag: String = DEFAULT_TAG) : WakeLockPort {
         }
     }
 
-    /** Core [WakeLockPort] acquire: 6h safety cap (Mika CpuWakeLock parity); task state releases long before it. */
+    /** Core [WakeLockPort] acquire: 6h safety cap (Shiina CpuWakeLock parity); task state releases long before it. */
     override fun acquire() {
         acquire(MAX_HOLD_MS)
     }

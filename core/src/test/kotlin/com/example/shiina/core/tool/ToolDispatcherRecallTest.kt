@@ -18,10 +18,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.example.shiina.core.assembly.toolDispatcher
 
-/** 每次读屏换一屏:第 n 次的元素叫「第n屏」,截图是 [n]。 */
+/** A different screen each read: the n-th read's elements are called "screen n", the screenshot is [n]. */
 private class CountingScreen(private val inner: FakeScreen = FakeScreen()) : ScreenPort by inner {
     var n = 0
-    var names: (Int) -> String = { "第${it}屏" }
+    var names: (Int) -> String = { "screen ${it}" }
     var protectedAt: Set<Int> = emptySet()
     override suspend fun snapshot(): ScreenSnapshot {
         n++
@@ -42,7 +42,7 @@ class ToolDispatcherRecallTest {
         val d = toolDispatcher(CountingScreen())
         val ids = (1..3).map { d.execute(call(if (it == 2) "phone_list_elements" else "phone_observe")).content.s("screenshotId").toInt() }
         assertEquals(listOf(1, 2, 3), ids)
-        // 动作不占编号
+        // Actions do not take a read number
         d.execute(call("phone_tap", """{"x":1,"y":1}"""))
         assertEquals("4", d.execute(call("phone_observe")).content.s("screenshotId"))
     }
@@ -61,12 +61,12 @@ class ToolDispatcherRecallTest {
         val r = d.recall(1, 9)
         assertEquals("false", r.content.s("ok"))
         assertEquals(listOf(9), r.content["missing"]!!.jsonArray.map { it.jsonPrimitive.int })
-        // 找不到的历史截图不算手机操作失败
+        // A history screenshot that cannot be found is not a phone-action failure
         assertEquals("false", r.content.s("counts_as_failure"))
         assertEquals(1, shots(r).size)
         val all = d.recall(1)
         assertEquals("true", all.content.s("ok")); assertNull(all.content["missing"])
-        // 一次都没读过屏(还没开 App):全部找不到,不是异常
+        // No screen read at all (the app never opened): all not found, not an exception
         val none = toolDispatcher(CountingScreen()).recall(1)
         assertEquals("false", none.content.s("ok")); assertTrue(shots(none).isEmpty())
     }
@@ -76,13 +76,13 @@ class ToolDispatcherRecallTest {
         d.execute(call("phone_observe"), step = 4); d.execute(call("phone_observe"))
         val r = d.recall(1)
         val s = shots(r).single()
-        // step 是循环给的轮次编号(和折叠摘要的「第 N 步」一致)
+        // step is the loop-round number the loop assigns (consistent with the folded summary's "Step N")
         assertEquals("1", s.s("id")); assertEquals("com.app1", s.s("app")); assertEquals("4", s.s("step"))
         assertFalse(d.keepsRecallImages())
-        assertTrue(s.s("elementsText"), "第1屏" in s.s("elementsText"))
+        assertTrue(s.s("elementsText"), "screen 1" in s.s("elementsText"))
         assertTrue(r.images.isEmpty()); assertNull(r.image)
-        // 截到 6000 字
-        val long = CountingScreen().apply { names = { "字".repeat(9000) } }
+        // Truncated at 6000 chars
+        val long = CountingScreen().apply { names = { "x".repeat(9000) } }
         val dl = toolDispatcher(long)
         dl.execute(call("phone_list_elements"))
         assertTrue(shots(dl.recall(1)).single().s("elementsText").length <= 6000)
@@ -95,14 +95,14 @@ class ToolDispatcherRecallTest {
         assertEquals(2, r.images.size)
         assertArrayEquals(byteArrayOf(3), r.images[0]); assertArrayEquals(byteArrayOf(1), r.images[1])
         assertTrue(shots(r).all { it.s("imageAttached") == "true" && it["elementsText"] == null })
-        // 只读元素(phone_list_elements)那次没有截图:给文字
+        // The elements-only read (phone_list_elements) has no screenshot: text is given
         d.execute(call("phone_list_elements"))
         val t = d.recall(4)
-        assertTrue(t.images.isEmpty()); assertTrue("第4屏" in shots(t).single().s("elementsText"))
+        assertTrue(t.images.isEmpty()); assertTrue("screen 4" in shots(t).single().s("elementsText"))
     }
 
     @Test fun protectedScreenIsHiddenButPaymentScreenCanBeRecalled() = runTest {
-        val s = CountingScreen().apply { protectedAt = setOf(1); names = { if (it == 2) "确认支付 ¥12.00" else "第${it}屏" } }
+        val s = CountingScreen().apply { protectedAt = setOf(1); names = { if (it == 2) "Confirm payment ¥12.00" else "screen ${it}" } }
         val d = toolDispatcher(s, visionEnabled = true, recordFrames = true)
         repeat(3) { d.execute(call("phone_observe")) }
         val r = d.recall(1, 2, 3)
@@ -119,7 +119,7 @@ class ToolDispatcherRecallTest {
             assertEquals(a, "invalid_arguments", d.execute(call("view_past_screens", """{"ids":$a}""")).content.s("error"))
         }
         assertEquals("invalid_arguments", d.execute(call("view_past_screens", "{}")).content.s("error"))
-        assertEquals("true", d.execute(call("view_past_screens", """{"ids":[1],"reason":"再看一眼价格"}""")).content.s("ok"))
+        assertEquals("true", d.execute(call("view_past_screens", """{"ids":[1],"reason":"Check the price again"}""")).content.s("ok"))
     }
 
     @Test fun recallImagesKeptOnlyForVisionModel() = runTest {

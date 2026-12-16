@@ -55,7 +55,7 @@ import kotlinx.coroutines.withContext
  * callback when the host supplies one).
  *
  * Learned notes (P149): the on-device [AppKnowledgeFiles] store holds
- * per-app supplements (draft -> trial -> verified, Mika stage rules).
+ * per-app supplements (draft -> trial -> verified, Shiina stage rules).
  * The "Learned notes" section lists them with approve/reject and
  * trial-outcome recording; a new note can be written for any app entry.
  * Consumption: `KnowledgeStore(learnedNotes = store.notes())` appends

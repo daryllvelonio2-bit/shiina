@@ -1,8 +1,8 @@
 package com.example.shiina.core.screen.map
 
 /**
- * 收尾长图:把本次运行长出的屏/边片段([ScreenMapBuilder.apply] 的产物)按屏 id 并进已存图。
- * 每 App 读旧图 → [ScreenGraph.mergedWith] 合并 → 写回;读写失败往上抛,由调用方 guarded(design D4:失败不影响任务)。
+ * Grow the graph at the end: merge this run's screen/edge fragments (the product of [ScreenMapBuilder.apply]) into the stored graph by screen id.
+ * Per app: read the old graph -> merge with [ScreenGraph.mergedWith] -> write back; read/write failures propagate and are guarded by the caller (design D4: failure does not affect the task).
  */
 object ScreenMapGrower {
     fun grow(store: ScreenMapStore, fragments: Map<String, ScreenGraph>) {

@@ -9,7 +9,7 @@ import kotlinx.serialization.Serializable
 
 /**
  * P199 app-side: one journaled inbound message, shared by all four channels
- * (Mika `PendingChannelMessage`). Persisted by each channel's journal store
+ * (Shiina `PendingChannelMessage`). Persisted by each channel's journal store
  * under `filesDir/channels/<id>-inbox.json` until the gateway sink accepts
  * it and the channel acknowledges it — a crash between receive and task
  * start replays it instead of losing the owner's message.
@@ -23,7 +23,7 @@ data class PendingChannelMessage(
     /**
      * Only reply with [text] as a notice, start no task (image download
      * failed, unsupported message type). Cannot run a task missing its
-     * attachments. (Mika SerialName "imageFailure" legacy name kept via
+     * attachments. (Shiina SerialName "imageFailure" legacy name kept via
      * field name only — no legacy files exist in Shiina.)
      */
     val noticeOnly: Boolean = false,
@@ -34,7 +34,7 @@ data class PendingChannelMessage(
 )
 
 /**
- * P199 app-side: the shared inbound rules every channel walks (Mika
+ * P199 app-side: the shared inbound rules every channel walks (Shiina
  * `ChannelInbox`, verbatim semantics):
  * - While a task waits for an Input ask, a new message carries that ask id
  *   so the gateway treats it as the answer, not a new task.
@@ -48,7 +48,7 @@ data class PendingChannelMessage(
  *
  * Channels call this only after confirming the sender is the bound owner
  * (or a group sender the group policy lets in) — everyone else is ignored
- * inside the channel, exactly like Mika.
+ * inside the channel, exactly like Shiina.
  */
 class ChannelInbox(
     private val channelId: String,
@@ -63,7 +63,7 @@ class ChannelInbox(
     fun textReplyTo(askId: String?, text: String, quotesMessage: Boolean): String? =
         askId.takeUnless { !quotesMessage && ChannelCommands.isStop(text) }
 
-    /** Mika cannot take this message: non-image attachments, or neither text nor images. */
+    /** Shiina cannot take this message: non-image attachments, or neither text nor images. */
     fun isUnsupported(text: String, hasImages: Boolean, otherAttachments: Boolean): Boolean =
         otherAttachments || (text.isBlank() && !hasImages)
 

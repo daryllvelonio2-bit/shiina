@@ -3,29 +3,29 @@ package com.example.shiina.core.learn.skills
 import com.example.shiina.core.learn.knowledge.FrontMatter
 
 /**
- * 别人分享来的一份 SKILL.md 变成待收下的草稿(#165)。不经过模型,也不直接进试用:要用户在「待确认」里看过、收下才用。
- * 出处由代码写成导入([PersonalSkill.SOURCE_IMPORTED]),自学用的几行去掉;格式、大小、敏感内容过和自学草稿同一道校验
- * ([SkillDrafter.validate])。内置技能的名字不能用;同名的个人技能已有时成为它的更新草稿,收下前能看到改了哪几行。
+ * Turn someone else's shared SKILL.md into a draft awaiting acceptance (#165). No model involved, and it does not enter trial directly: the user must see and accept it under "awaiting confirmation" before it is used.
+ * Provenance is written by code as imported ([PersonalSkill.SOURCE_IMPORTED]), the few self-learning lines are removed; format, size and sensitive content pass the same validation as self-learned drafts
+ * ([SkillDrafter.validate]). A built-in skill's name cannot be used; when a same-named personal skill already exists it becomes its update draft, so the changed lines can be seen before acceptance.
  */
 object SkillImport {
     sealed interface Result {
-        /** 放进待收下时用的编号和草稿。 */
+        /** The id and draft to use when placing it into awaiting-acceptance. */
         data class Ready(val id: String, val skill: PersonalSkill) : Result
-        /** 不收:[problem] 是 [SkillDrafter.validate] 的码,或 `builtin_name`、`draft_pending`。 */
+        /** Not accepted: [problem] is a [SkillDrafter.validate] code, or `builtin_name`, `draft_pending`. */
         data class Rejected(val problem: String) : Result
     }
 
-    /** 本机才有意义的几行(出处、学自哪次运行、更新指向);分享出去时去掉,导入时由代码重写。 */
+    /** The few lines that only make sense locally (provenance, learned-from run, update target); removed when sharing out, rewritten by code on import. */
     private val LOCAL_FIELDS = listOf("updates", "learned_from", "source")
 
-    /** 分享出去的全文:去掉 [LOCAL_FIELDS],其余原样。 */
+    /** The full text to share out: [LOCAL_FIELDS] removed, everything else as-is. */
     fun shareable(markdown: String): String =
         LOCAL_FIELDS.fold(markdown.replace("\r\n", "\n")) { m, k -> PersonalSkills.withoutField(m, k) }
 
-    /** 标准 SKILL.md 头部认的字段;Mika 多出来的(display、aliases……)导出时挪进 `metadata`。 */
+    /** Fields recognised in a standard SKILL.md header; Shiina's extra ones (display, aliases, ...) are moved into `metadata` on export. */
     private val STANDARD_FIELDS = setOf("name", "description", "license", "compatibility", "allowed-tools", "metadata")
 
-    /** 导出给别家用的全文:Mika 自己的头部字段挪进 `metadata`,正文原样。 */
+    /** The full text exported for other families: Shiina's own header fields moved into `metadata`, body as-is. */
     fun standardMarkdown(markdown: String): String {
         val p = SkillYaml.parse(markdown)
         if (!p.hadHeader) return markdown
@@ -59,16 +59,16 @@ object SkillImport {
 }
 
 /**
- * 导入找到的技能([SkillDiscovery])变成要存的个人技能:别家标准格式的原样存整个目录(SKILL.md 一个字不改),
- * 来源和导入时的修正写进 [SkillOrigin];本来就是 Mika 格式的(过得了 [SkillDrafter.validate]、没有附件)照旧按 Mika 的技能存。
+ * Turn an imported-found skill ([SkillDiscovery]) into a personal skill to store: another family's standard format stores the whole directory as-is (SKILL.md not changed by one character),
+ * with source and import-time fixes written into [SkillOrigin]; one already in Shiina format (passes [SkillDrafter.validate], no attachments) is stored as a Shiina skill as before.
  */
 object SkillImporter {
-    /** 加入时用的名字和它和已有技能的关系。 */
+    /** The name to use when joining, and its relation to existing skills. */
     data class Placement(val name: String, val replaces: Boolean, val renamed: Boolean)
 
     /**
-     * 名字:和内置技能重名的加 `-imported`;和已有个人技能重名时,同一来源同一路径的算更新(整份换掉,旧版归档),
-     * 否则加序号。[reserved] 是同一批里已经占用的名字。
+     * Name: `-imported` is added to clash with a built-in skill; clashing with an existing personal skill counts as an update when it is the same source and path (whole replacement, old version archived),
+     * otherwise a numbered suffix is added. [reserved] are names already taken in the same batch.
      */
     fun place(c: ImportCandidate, origin: SkillOrigin, store: PersonalSkills, builtinNames: Set<String>, reserved: Set<String> = emptySet()): Placement {
         var base = c.name
@@ -86,22 +86,22 @@ object SkillImporter {
         }
     }
 
-    /** 本来就是 Mika 格式:没有附件,过得了 Mika 自己的校验。 */
-    fun isMikaFormat(c: ImportCandidate, toolNames: Set<String>, scriptTool: String?, runnableScripts: Set<String>): Boolean =
+    /** Already in Shiina format: no attachments, passes Shiina's own validation. */
+    fun isShiinaFormat(c: ImportCandidate, toolNames: Set<String>, scriptTool: String?, runnableScripts: Set<String>): Boolean =
         c.files.isEmpty() && SkillDrafter.validate(c.markdown, toolNames, scriptTool, runnableScripts) == null
 
-    /** 要存的技能和附件。[status] 一般是试用(预览页点了加入);对话里导入的进待确认。 */
-    fun build(c: ImportCandidate, origin: SkillOrigin, name: String, status: SkillStatus, now: Long, mikaFormat: Boolean): Pair<PersonalSkill, Map<String, ByteArray>> {
+    /** The skill to store, and its attachments. [status] is usually trial (added from the preview page); imports from conversation go to awaiting-confirmation. */
+    fun build(c: ImportCandidate, origin: SkillOrigin, name: String, status: SkillStatus, now: Long, shiinaFormat: Boolean): Pair<PersonalSkill, Map<String, ByteArray>> {
         val o = origin.copy(
             path = c.path, treeHash = c.treeHash, license = c.meta.license, adapters = c.fixes,
-            format = if (mikaFormat) SkillOrigin.FORMAT_MIKA else SkillOrigin.FORMAT_STANDARD,
+            format = if (shiinaFormat) SkillOrigin.FORMAT_SHIINA else SkillOrigin.FORMAT_STANDARD,
             display = c.codexDisplay, manualOnly = c.manualOnly, mcp = c.mcp, importedAt = now,
         )
-        val md = if (mikaFormat) PersonalSkills.withName(PersonalSkills.withField(SkillImport.shareable(c.markdown), "source", PersonalSkill.SOURCE_IMPORTED), name)
+        val md = if (shiinaFormat) PersonalSkills.withName(PersonalSkills.withField(SkillImport.shareable(c.markdown), "source", PersonalSkill.SOURCE_IMPORTED), name)
             else c.markdown
         return PersonalSkill(
             name = name, markdown = md, status = status, learnedFrom = null, replacesDraftOf = null,
             createdAt = now, outcomes = emptyList(), source = PersonalSkill.SOURCE_IMPORTED, origin = o,
-        ) to (if (mikaFormat) emptyMap() else c.files)
+        ) to (if (shiinaFormat) emptyMap() else c.files)
     }
 }

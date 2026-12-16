@@ -5,16 +5,21 @@ import com.example.shiina.core.device.DeviceProfile
 import com.example.shiina.core.device.VendorFamily
 import java.util.concurrent.TimeUnit
 
-/** 本机的 [DeviceProfile]:读 Build 字段和系统属性交给 core 判断,进程内只读一次。 */
+/** This device's [DeviceProfile]: Build fields and system properties are read once per process and handed to core for judgment. */
 object DeviceProfiles {
     private const val PROPERTY_TIMEOUT_MS = 500L
 
-    /** 只看厂商、品牌,不读系统属性,主线程也能用。 */
+    /** Looks only at manufacturer and brand, reads no system properties, and is safe on the main thread. */
     val family: VendorFamily by lazy { DeviceProfile.family(Build.MANUFACTURER, Build.BRAND, Build.PRODUCT) }
 
-    /** 带系统皮肤和版本的完整档案;首次要起 getprop 进程,在后台线程取。 */
+    /** Full profile including the system skin and version; the first read spawns a getprop process, so fetch it on a background thread. */
     val current: DeviceProfile by lazy {
         DeviceProfile.resolve(Build.MANUFACTURER, Build.BRAND, Build.PRODUCT, Build.DISPLAY, Build.VERSION.INCREMENTAL, ::readProperty)
+    }
+
+    /** M33 — manufacturer, model, Android release and ABIs: feedback, diagnostics and the self-check share this one read. */
+    val identity: DeviceIdentity by lazy {
+        DeviceIdentity(Build.MANUFACTURER, Build.MODEL, Build.VERSION.RELEASE, Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.toList())
     }
 
     private fun readProperty(name: String): String? = runCatching {

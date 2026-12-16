@@ -6,7 +6,7 @@ import org.junit.Test
 
 /**
  * JVM tests for the pure P70 evidence helpers (no Android needed):
- * the sources-event label and the pre-sources "依据:" answer split.
+ * the sources-event label and the pre-sources "evidence:" answer split.
  */
 class ChatEvidenceTest {
 
@@ -27,7 +27,7 @@ class ChatEvidenceTest {
 
     @Test
     fun splitEvidenceTakesTailAfterLabel() {
-        val (main, evidence) = splitEvidence("Done.\n依据: opened the settings page")
+        val (main, evidence) = splitEvidence("Done.\nevidence: opened the settings page")
         assertEquals("Done.", main)
         assertEquals("opened the settings page", evidence)
     }
@@ -47,7 +47,7 @@ class ChatEvidenceTest {
                 atMs = 2,
                 items = listOf(
                     com.example.shiina.core.safety.verify.AnswerSource(
-                        obsId = 1, kind = "screen", place = "网站 example.com", title = "Home",
+                        obsId = 1, kind = "screen", place = "Website example.com", title = "Home",
                         step = 3, mediaIds = listOf(11),
                     ),
                 ),

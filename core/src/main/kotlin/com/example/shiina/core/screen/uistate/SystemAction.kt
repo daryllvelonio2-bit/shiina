@@ -1,28 +1,28 @@
 package com.example.shiina.core.screen.uistate
 
 /**
- * 经安卓标准接口(intent)做的系统动作:设闹钟、计时器,打开闹钟列表,打开预填好的新日程。
- * 由手机上装着的时钟、日历 App 接手;没有 App 接时端口报 [SystemActionResult.NOT_SUPPORTED],模型退回去操作界面。
+ * System actions done through the standard Android interface (intents): set alarms and timers, open the alarm list, open a prefilled new event.
+ * Handled by clock and calendar apps installed on the phone; when no app handles one, the port reports [SystemActionResult.NOT_SUPPORTED] and the model falls back to operating the UI.
  */
 sealed interface SystemAction {
-    /** [days] 每周重复的日子,按 java.util.Calendar 的写法(1 = 周日 … 7 = 周六),空 = 只响一次。 */
+    /** [days] weekdays for weekly repetition, in java.util.Calendar numbering (1 = Sunday ... 7 = Saturday); empty = ring only once. */
     data class SetAlarm(val hour: Int, val minute: Int, val label: String? = null, val days: List<Int> = emptyList(), val vibrate: Boolean? = null) : SystemAction
     data class SetTimer(val seconds: Int, val label: String? = null) : SystemAction
     data object ShowAlarms : SystemAction
-    /** 起止为毫秒时间戳;[allDay] 时只看日期。 */
+    /** Start and end are millisecond timestamps; with [allDay], only the dates matter. */
     data class AddCalendarEvent(
         val title: String, val beginMs: Long, val endMs: Long? = null, val allDay: Boolean = false,
         val location: String? = null, val description: String? = null,
     ) : SystemAction
 
-    /** 交给 App 后不留界面(闹钟、计时器);其余在 Mika 的屏上打开那个 App 的页面。 */
+    /** Leaves no UI behind after handing over (alarms, timers); otherwise the app's page opens on Shiina's screen. */
     val silent: Boolean get() = this is SetAlarm || this is SetTimer
 }
 
 /**
- * 系统动作的结果。[result] 失败时原因为 [NOT_SUPPORTED](没有 App 接这个动作)、app_in_use_by_user、launch_failed 等;
- * [handledBy] 接手的 App 的包名;[nextAlarmBefore] / [nextAlarmAfter] 是动作前后系统报的下一个闹钟(毫秒时间戳,没有为 null),
- * [alarmReadable] 为 false 时读不到;[showing]:动作之后 Mika 的屏上开着 [handledBy] 的页面(本该悄悄设好的,App 却开了界面)。
+ * The result of a system action. On failure [result] carries the reason: [NOT_SUPPORTED] (no app handles this action), app_in_use_by_user, launch_failed, etc.;
+ * [handledBy] is the handling app's package name; [nextAlarmBefore] / [nextAlarmAfter] are the next alarm the system reported before/after the action (millisecond timestamp, null when there is none),
+ * [alarmReadable] false means it could not be read; [showing]: after the action, [handledBy]'s page is open on Shiina's screen (it should have set things quietly, but the app opened a UI instead).
  */
 data class SystemActionResult(
     val result: ActionResult,
@@ -31,7 +31,7 @@ data class SystemActionResult(
     val nextAlarmAfter: Long? = null,
     val alarmReadable: Boolean = false,
     val showing: Boolean = false,
-    /** 批量直写日程成功后，日历提供方逐条返回的事件地址。 */
+    /** Event URIs returned one by one by the calendar provider after a successful batch direct write. */
     val eventUris: List<String> = emptyList(),
 ) {
     companion object {

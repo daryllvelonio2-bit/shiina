@@ -179,9 +179,9 @@ class DiscordApi(
     }
 
     /**
-     * 私信 [channelId] 里 [afterId] 之后的消息,按时间从旧到新。离线期间漏掉的消息靠它补。
-     * 接口带 `after` 时给紧挨着它之后的最多 [limit] 条(数组从新到旧);给满一页时用这一页最新那条接着 `after=` 往后翻,
-     * 翻到不满一页为止。先取完再按从旧到新交给调用方,任务照用户发的先后起。
+     * Messages in DM [channelId] after [afterId], oldest first. Messages missed while offline are recovered with it.
+     * With `after`, the endpoint gives at most [limit] messages right after it (array newest-to-oldest); on a full page, continue paging with that page's newest id as the next `after=`,
+     * until a short page arrives. Fetch all first, then hand over oldest-first so the task follows the user's send order.
      */
     suspend fun messagesAfter(rawToken: String, channelId: String, afterId: String, limit: Int = 100): List<DiscordMessage> =
         withContext(Dispatchers.IO) {
@@ -192,7 +192,7 @@ class DiscordApi(
                 val page = channelMessages(token, channelId, "after=$cursor", limit)
                 val fresh = page.filter { snowflakeAfter(it.id, cursor) }
                 collected += fresh
-                // 游标每页严格往后走(只取比它新的),循环一定停得下来
+                // The cursor strictly advances each page (only newer items), so the loop must terminate.
                 val newest = fresh.maxWithOrNull(SNOWFLAKE_ORDER)?.id ?: break
                 if (page.size < limit) break
                 cursor = newest
@@ -200,7 +200,7 @@ class DiscordApi(
             collected.sortedWith(SNOWFLAKE_ORDER)
         }
 
-    /** 私信历史的一页,接口按从新到旧给。[query] 是 `after=`。 */
+    /** One page of DM history, newest-to-oldest from the endpoint. [query] is the `after=` value. */
     private suspend fun channelMessages(token: String, channelId: String, query: String, limit: Int): List<DiscordMessage> =
         json.decodeFromString(
             ListSerializer(DiscordMessage.serializer()),
@@ -214,7 +214,7 @@ class DiscordApi(
             ),
         )
 
-    /** 雪花编号 [id] 是不是在 [after] 之后:位数多的更新,同位数按字典序。 */
+    /** Whether snowflake id [id] is after [after]: more digits means newer; same length compares lexicographically. */
     private fun snowflakeAfter(id: String, after: String): Boolean =
         id.length > after.length || (id.length == after.length && id > after)
 
@@ -241,7 +241,7 @@ class DiscordApi(
         chunks.forEachIndexed { idx, chunk ->
             val payload = buildJsonObject {
                 put("content", chunk)
-                // 切成几条时每一条都引用同一条消息,不让后面几条变成频道里的普通消息(和 Slack 的消息列一样)
+                // When split into several messages, each one replies to the same message, so later parts do not become plain channel messages (as with Slack message threads).
                 if (!replyToMessageId.isNullOrBlank()) {
                     put("message_reference", buildJsonObject {
                         put("message_id", replyToMessageId)
@@ -284,7 +284,7 @@ class DiscordApi(
         bytes: ByteArray,
         fileName: String,
         caption: String = "",
-        /** 有值时引用这条消息(和文字的 message_reference 同一个值)。 */
+        /** When set, replies to this message (same value as text message_reference). */
         replyToMessageId: String? = null,
     ) = withContext(Dispatchers.IO) {
         val token = sanitizeToken(rawToken)
@@ -389,10 +389,10 @@ class DiscordApi(
         const val DEFAULT_BASE_URL = "https://discord.com/api/v10"
         const val DEVELOPER_PORTAL_URL = "https://discord.com/developers/applications"
         const val MAX_MESSAGE_CHARS = 2000
-        /** 雪花编号按数值比先后(位数多的更新,同位数按字典序)。 */
+        /** Compare snowflake ids numerically (more digits is newer; same length lexicographic). */
         val SNOWFLAKE_ORDER: Comparator<DiscordMessage> = compareBy({ it.id.length }, { it.id })
         const val MAX_DOWNLOAD_BYTES = 20L * 1024L * 1024L
-        private const val USER_AGENT = "DiscordBot (https://github.com/wangzan101/Mika, 1.0)"
+        private const val USER_AGENT = "DiscordBot (https://github.com/daryllvelonio2-bit/shiina, 1.0)"
         private val TOKEN_PATTERN = Regex("^[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{4,}\\.[A-Za-z0-9_-]{20,}$")
 
         fun sanitizeToken(raw: String): String {
@@ -410,17 +410,5 @@ class DiscordApi(
 
         fun dmProfileUrl(botUserId: String): String =
             "https://discord.com/users/${botUserId.trim()}"
-
-        fun extractPairCode(text: String, expectedCode: String): Boolean {
-            val trimmed = text.trim()
-            if (trimmed.isEmpty() || expectedCode.isBlank()) return false
-            val normalized = when {
-                trimmed.startsWith("!pair ", ignoreCase = true) -> trimmed.substring(6).trim()
-                trimmed.startsWith("/pair ", ignoreCase = true) -> trimmed.substring(6).trim()
-                trimmed.startsWith("pair ", ignoreCase = true) -> trimmed.substring(5).trim()
-                else -> trimmed
-            }
-            return normalized.equals(expectedCode.trim(), ignoreCase = true)
-        }
     }
 }

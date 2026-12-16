@@ -27,13 +27,13 @@ class AgentLoopTimingTest {
     private val events = mutableListOf<RunEvent>()
     private val sink = object : RunSink {
         override fun event(e: RunEvent) { events += e }
-        override fun media(mediaId: Int, png: ByteArray) = Unit
+        override fun media(runId: String?, mediaId: Int, png: ByteArray) = Unit
     }
     private var seq = 0
     private fun call(name: String, args: String = "{}") = Part.ToolCall("t${++seq}", name, args)
     private fun reply(c: Part.ToolCall) = ModelReply(listOf(c), StopReason.ToolUse, null)
 
-    /** 每次调用把假时钟推进 [ms]。 */
+    /** Each call advances the fake clock by [ms]. */
     private fun slow(inner: ChatModel, ms: Long) = object : ChatModel by inner {
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
             now += ms
@@ -42,7 +42,7 @@ class AgentLoopTimingTest {
     }
 
     private fun run(model: ChatModel, screen: ScreenPort = FakeScreen()) = runBlocking {
-        AgentLoop(model, toolDispatcher(screen, false), "BASE", sink = sink, clock = { now }).run("查一下")
+        AgentLoop(model, toolDispatcher(screen, false), "BASE", sink = sink, clock = { now }).run("check")
     }
 
     @Test fun modelLatencyRecorded() {
@@ -63,22 +63,22 @@ class AgentLoopTimingTest {
         assertEquals("model", observe.source)
     }
 
-    // 等用户回答(ask_user)的时间不算进工具耗时:那是等人,不是 Mika 慢
+    // Time waiting for the user to answer (ask_user) does not count into tool time: that is waiting for a person, not Shiina being slow
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun durationMsExcludesUserWaits() = runTest {
-        val m = FakeModel(reply(call("ask_user", """{"prompt":"发给谁?"}""")), com.example.shiina.core.testing.answerReply("x"))
+        val m = FakeModel(reply(call("ask_user", """{"prompt":"Send to whom?"}""")), com.example.shiina.core.testing.answerReply("x"))
         val l = AgentLoop(m, toolDispatcher(FakeScreen(), false), "BASE", sink = sink, clock = { now })
-        val run = async { l.run("查一下") }
+        val run = async { l.run("check") }
         runCurrent()
         assertTrue(l.state.value is TaskState.WaitingInput)
         now += 60_000
-        assertTrue(l.answerInput("张三"))
+        assertTrue(l.answerInput("Zhang San"))
         run.await()
         val asked = events.filterIsInstance<RunEvent.ToolResult>().first { it.tool == "ask_user" }
         assertEquals(0L, asked.durationMs)
     }
 
-    // 重试前花的时间(失败的那次请求和退避)单记 retryWaitMs,不算进这次回复的 latencyMs
+    // Time spent before a retry (the failed request and backoff) is recorded separately as retryWaitMs, not counted into this reply's latencyMs
     @Test fun retryWaitSplitFromLatency() {
         var first = true
         val inner = FakeModel(com.example.shiina.core.testing.answerReply("x"))
@@ -97,11 +97,11 @@ class AgentLoopTimingTest {
         val r = events.filterIsInstance<RunEvent.ModelReply>().single()
         assertEquals(1200L, r.latencyMs)
         assertEquals(500L, r.retryWaitMs)
-        // 到手时刻含之前的重试:用户在这时看到回答
+        // Arrival time includes earlier retries: the user sees the answer at this moment
         assertEquals(1700L, r.repliedAtMs)
     }
 
-    // 带调用的回复执行完才记;到手的时刻另记,第一次反馈按它算
+    // A reply with a call is recorded only after execution completes; the arrival moment is recorded separately, and first feedback is computed from it
     @Test fun replyArrivalRecordedBeforeToolTime() {
         val screen = object : ScreenPort by FakeScreen() {
             override suspend fun snapshot() = FakeScreen().snapshot().also { now += 300 }
@@ -113,7 +113,7 @@ class AgentLoopTimingTest {
         assertEquals(1000L, RunMetrics.of(events)!!.firstFeedbackMs)
     }
 
-    // 失败的结局带上类别
+    // A failed outcome carries its category
     @Test fun failedEndCarriesItsKind() {
         val broken = object : ChatModel by FakeModel(com.example.shiina.core.testing.answerReply("x")) {
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply = throw ModelError.Auth()

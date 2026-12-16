@@ -11,7 +11,7 @@ import org.junit.Test
 import java.io.IOException
 import java.net.SocketTimeoutException
 
-/** 四个渠道发送异常的同一套算法:服务端明确拒了算失败,网络 IO 算不确定,其余算失败。 */
+/** One algorithm for all four channels' send exceptions: an explicit server rejection counts as failed, network IO as uncertain, everything else as failed. */
 class SendOutcomeOfTest {
     @Test fun apiRejectionsFailOnEveryChannel() {
         for (e in listOf(

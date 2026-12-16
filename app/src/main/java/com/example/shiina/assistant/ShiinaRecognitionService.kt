@@ -5,11 +5,11 @@ import android.os.Bundle
 import android.speech.RecognitionService
 
 /**
- * Placeholder [RecognitionService] (P235, Mika shape verbatim).
+ * Placeholder [RecognitionService] (P235, Shiina shape verbatim).
  *
  * Android only lists an app as a selectable default assistant when it also
  * registers a recognition service, so Shiina registers this one — and, like
- * Mika's, it intentionally serves no recognition for other apps: every
+ * Shiina's, it intentionally serves no recognition for other apps: every
  * listening request is answered immediately with `ERROR_CLIENT`, no audio is
  * recorded, no transcript is invented, and support checks report the error
  * rather than a fake yes.

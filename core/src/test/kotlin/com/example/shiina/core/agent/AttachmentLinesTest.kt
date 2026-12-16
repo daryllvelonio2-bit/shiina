@@ -3,32 +3,32 @@ package com.example.shiina.core.agent
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** 附件行的写法:话在前、每个附件一行在后,拆回来;旧对话里的写法,只是看着像附件行的话。 */
+/** How attachment lines are written: words first, one line per attachment after, and split back apart; old-conversation writing, and lines that only look like attachment lines. */
 class AttachmentLinesTest {
     @Test fun composeWritesWhatParseReads() {
         val files = listOf("/workspace/inbox/a.png" to "3 KB", "/workspace/inbox/b.docx" to "1.0 MB")
-        val text = AttachmentLines.compose("查一下", files)
-        assertEquals("查一下\n附件:/workspace/inbox/a.png(3 KB)\n附件:/workspace/inbox/b.docx(1.0 MB)", text)
-        assertEquals(AttachmentLines.Parsed(files, "查一下"), AttachmentLines.parse(text))
-        assertEquals("附件:/workspace/inbox/a.png(3 KB)", AttachmentLines.compose("", listOf("/workspace/inbox/a.png" to "3 KB")))
+        val text = AttachmentLines.compose("look it up", files)
+        assertEquals("look it up\nAttachment:/workspace/inbox/a.png(3 KB)\nAttachment:/workspace/inbox/b.docx(1.0 MB)", text)
+        assertEquals(AttachmentLines.Parsed(files, "look it up"), AttachmentLines.parse(text))
+        assertEquals("Attachment:/workspace/inbox/a.png(3 KB)", AttachmentLines.compose("", listOf("/workspace/inbox/a.png" to "3 KB")))
     }
 
-    // 旧对话里存下的写法:名字里带括号、只有附件没有话、大小是字节
+    // Writing stored in old conversations: names with parentheses, attachments only with no words, sizes in bytes
     @Test fun oldMessagesParseTheSameWay() {
         assertEquals(
-            AttachmentLines.Parsed(listOf("/workspace/inbox/报表 (1).csv" to "2 KB", "/workspace/inbox/x" to "512 B"), ""),
-            AttachmentLines.parse("附件:/workspace/inbox/报表 (1).csv(2 KB)\n附件:/workspace/inbox/x(512 B)"),
+            AttachmentLines.Parsed(listOf("/workspace/inbox/report (1).csv" to "2 KB", "/workspace/inbox/x" to "512 B"), ""),
+            AttachmentLines.parse("Attachment:/workspace/inbox/report (1).csv(2 KB)\nAttachment:/workspace/inbox/x(512 B)"),
         )
     }
 
     @Test fun linesThatOnlyLookLikeAttachmentsStayInTheWords() {
-        for (t in listOf("附件:/etc/passwd(1 KB)", "附件:/workspace/inbox/a.pdf", "附件:/workspace/inbox/a.pdf(很大)", "看看附件:/workspace/inbox/a.pdf(1 KB)")) {
+        for (t in listOf("Attachment:/etc/passwd(1 KB)", "Attachment:/workspace/inbox/a.pdf", "Attachment:/workspace/inbox/a.pdf(very large)", "see Attachment:/workspace/inbox/a.pdf(1 KB)")) {
             assertEquals(t, AttachmentLines.Parsed(emptyList(), t), AttachmentLines.parse(t))
         }
-        assertEquals(AttachmentLines.Parsed(emptyList(), "普通的一句话"), AttachmentLines.parse("  普通的一句话 "))
+        assertEquals(AttachmentLines.Parsed(emptyList(), "an ordinary sentence"), AttachmentLines.parse("  an ordinary sentence "))
     }
 
-    // 四舍五入到 1024 KB 的大小改写成 MB,不出现「1024 KB」
+    // Sizes that would round to 1024 KB are written in MB instead, so "1024 KB" never appears
     @Test fun sizeLabelNeverShows1024Kb() {
         assertEquals("1023 KB", AttachmentLines.sizeLabel(1_048_063))
         assertEquals("1.0 MB", AttachmentLines.sizeLabel(1_048_064))

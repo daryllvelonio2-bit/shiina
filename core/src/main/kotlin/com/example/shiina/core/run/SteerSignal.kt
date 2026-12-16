@@ -10,20 +10,22 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
 
 /**
- * 本次运行里「有用户插话还没交给模型」的信号([RunInbox] 给出),装在运行的协程上下文里。
- * 撤掉也什么都不丢的调用(纯等待、动作之前的停留与间隔、只问看图模型)经 [waitOrSteer] 包起来,插话一到就提前结束,
- * 让模型马上读到这句话;已经开始的动作不受它影响。
+ * The "the user steered but the model has not seen it yet" signal for this run (provided by [RunInbox]),
+ * installed in the run's coroutine context. Calls that lose nothing when cancelled (pure waits, the pause
+ * and gap before an action, only-asking-the-vision-model) are wrapped in [waitOrSteer]: as soon as a steer
+ * arrives they end early so the model reads the new words right away; actions already started are unaffected.
  */
 class SteerSignal internal constructor(internal val pending: StateFlow<Boolean>) : AbstractCoroutineContextElement(SteerSignal) {
     companion object Key : CoroutineContext.Key<SteerSignal>
 }
 
-/** 撤掉的调用给模型的错误码:这次什么也没做(等待被截断、动作之前的停留没走完),先读用户的新话。 */
+/** The error code a cancelled call reports to the model: nothing was done this time (the wait was cut short, the pre-action pause did not finish) — read the user's new words first. */
 const val SKIPPED_FOR_NEW_MESSAGE = "skipped_for_new_message"
 
 /**
- * 跑一段撤掉也什么都不丢的 [block]:用户插话已在等或在它进行中到达,就撤掉它、返回 null;否则返回它的结果。
- * 不在运行里(没有 [SteerSignal])时照常跑完。
+ * Runs a [block] that loses nothing when cancelled: if a user steer is already waiting or arrives while it
+ * runs, cancel it and return null; otherwise return its result. With no run around (no [SteerSignal]) it
+ * simply runs to completion.
  */
 suspend fun <T : Any> waitOrSteer(block: suspend () -> T): T? {
     val pending = coroutineContext[SteerSignal]?.pending ?: return block()

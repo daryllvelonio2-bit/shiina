@@ -6,14 +6,14 @@ import com.example.shiina.core.screen.uistate.VisibleTextLine
 import com.example.shiina.core.screen.uistate.normalize
 
 /**
- * 默认数字助理拿到的界面里的一段字(安卓把前台 App 的界面结构交给助手,展平成一段段字):
- * [left]..[bottom] 是它在屏幕上的像素位置;[secret] 是密码框之类,不收。
+ * A stretch of text in the UI the default digital assistant receives (Android hands the foreground app's UI structure to the assistant, flattened into stretches of text):
+ * [left]..[bottom] is its pixel position on screen; [secret] covers password boxes and the like and is not collected.
  */
 data class AssistText(val text: String, val left: Int, val top: Int, val right: Int, val bottom: Int, val secret: Boolean = false)
 
 /**
- * 助手拿到的界面结构换成屏上的字:和胶囊截屏同一套([UserScreenText.lines]),只是字的来源从无障碍树换成系统交给助手的界面结构。
- * 中心点落在屏外的(滚出去的列表项、别的页)不算;[ocr] 是结构里没字时认出来的字(0–999),和截屏时一样只补结构里没有的。
+ * Turn the assistant's UI structure into on-screen text: the same set as capsule screenshots ([UserScreenText.lines]), except the text source is the UI structure the system hands the assistant instead of the accessibility tree.
+ * A centre point falling off-screen (scrolled-out list items, other pages) does not count; [ocr] is text recognised when the structure has none (0-999), supplying only what the structure lacks, as with screenshots.
  */
 object AssistScreenText {
     fun lines(texts: List<AssistText>, width: Int, height: Int, ocr: List<VisibleTextLine>? = null): Pair<List<ScreenLine>, Boolean> {

@@ -106,11 +106,19 @@ val ALL_DRAWER_NAV_KEYS: List<String> =
  * The persisted order applied to [all]: saved keys that still exist keep
  * their saved relative order, unknown saved keys drop out, and keys with
  * no saved position keep their default spot.
+ *
+ * M24 — one-time order migration (upstream `normalizeNavOrder` + `RaisedNav`):
+ * an order saved before "connect"/"channels" were in the drawer has no
+ * "connect" key, so [RAISED_DRAWER_NAV_KEYS] move to the top exactly once.
+ * The first drag saves an order that contains "connect", so this never runs
+ * again and the user's own order wins from then on.
  */
 fun orderedDrawerKeys(saved: List<String>): List<String> {
     if (saved.isEmpty()) return ALL_DRAWER_NAV_KEYS
+    val base = if ("connect" in saved) saved
+    else RAISED_DRAWER_NAV_KEYS + saved.filter { it !in RAISED_DRAWER_NAV_KEYS }
     val known = ALL_DRAWER_NAV_KEYS.toSet()
-    val kept = saved.filter { it in known }.distinct()
+    val kept = base.filter { it in known }.distinct()
     val missing = ALL_DRAWER_NAV_KEYS.filter { it !in kept }
     val out = kept.toMutableList()
     for (key in missing) {
@@ -123,6 +131,13 @@ fun orderedDrawerKeys(saved: List<String>): List<String> {
     }
     return out
 }
+
+/**
+ * M24 — rows raised to the front of the drawer after they already existed
+ * (upstream `RaisedNav`): a saved order without "connect" predates them.
+ * "browser" moves up too — it was under 'More' before this order.
+ */
+val RAISED_DRAWER_NAV_KEYS: List<String> = listOf("connect", "channels", "browser")
 
 // ------------------------------------------------------- conversation menu
 

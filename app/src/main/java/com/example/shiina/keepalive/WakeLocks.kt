@@ -10,7 +10,7 @@ import com.example.shiina.core.run.KeepAwake as CoreKeepAwake
 import kotlinx.coroutines.CoroutineScope
 
 /**
- * P32 — the Android screen wake lock (Mika's ScreenWakeLock role): keeps the
+ * P32 — the Android screen wake lock (Shiina's ScreenWakeLock role): keeps the
  * (main) screen from extinguishing while a task works, so injected touches
  * are not dropped and the device does not fall to the keyguard between
  * steps. SCREEN_DIM_WAKE_LOCK holds the screen on but lets the system dim
@@ -23,7 +23,7 @@ import kotlinx.coroutines.CoroutineScope
  */
 class ScreenWakeLock(context: Context, tag: String = DEFAULT_TAG) : WakeLockPort {
 
-    @Suppress("DEPRECATION") // SCREEN_DIM_WAKE_LOCK: deprecated for window flags, still the background-task level (Mika parity)
+    @Suppress("DEPRECATION") // SCREEN_DIM_WAKE_LOCK: deprecated for window flags, still the background-task level (Shiina parity)
     private val wakeLock: PowerManager.WakeLock? by lazy {
         val power = context.applicationContext
             .getSystemService(Context.POWER_SERVICE) as? PowerManager

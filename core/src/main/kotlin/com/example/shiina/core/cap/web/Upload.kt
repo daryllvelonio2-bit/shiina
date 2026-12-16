@@ -22,13 +22,13 @@ import com.example.shiina.core.screen.uistate.action
 import com.example.shiina.core.screen.uistate.withPortRef
 
 /**
- * 把工作区里的文件交给页面上的文件控件;要点文件控件,和点击一样判不可逆。
- * 做法是真实点一下、接住页面弹出的文件选择框,所以点的可以是文件输入框本身(role file),也可以是页面自己做的「选择文件」按钮
- * (常见写法把真正的输入框藏起来,读屏里没有它);点了没弹出选择框时端口报 upload_not_opened。
+ * Hand a workspace file to a file control on the page; clicking a file control is judged irreversible, like a click.
+ * The method is to really click once and catch the file picker the page pops up, so the click target may be the file input itself (role file) or the page's own "choose file" button
+ * (commonly the real input is hidden and absent from the screen read); when no picker pops up after the click, the port reports upload_not_opened.
  */
 internal object Upload : WebTool {
     override val verb = Verb.Upload
-    override val label = "上传文件"
+    override val label = "Upload file"
     override val risk = Risk.External
     override val gateTarget = GateTarget.FileControl
     override val logged = true
@@ -47,7 +47,7 @@ internal object Upload : WebTool {
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
         val ref = a.ref()!!
         val paths = a.strList("paths", 1, UPLOAD_MAX_FILES)!!.map(String::trim)
-        // 没接工作区检查时一律当越界:宁可传不了,不能把工作区外的文件交给页面
+        // Without the workspace check wired in, always treat as out of bounds: better to fail the upload than hand the page a file outside the workspace
         val pathCheck = ctx.workspacePath ?: { WorkspacePathCheck.Outside }
         for (p in paths) {
             val check = if (!workspaceShaped(p)) WorkspacePathCheck.Outside else pathCheck(p)
@@ -58,11 +58,11 @@ internal object Upload : WebTool {
                 WorkspacePathCheck.Ok -> Unit
             }
         }
-        // 稳定编号开着时,模型手里的编号要先换回端口编号与端口那一屏;过期原因原样交给统一的 ref_expired
+        // With stable numbering on, the model's numbers must first be turned back into port numbers with that screen; expiry reasons pass unchanged to the unified ref_expired
         return ctx.withPortRef(ref) { r -> ctx.action(ctx.web!!.upload(r!!.first, r.second, paths)) }
     }
 
-    /** /workspace/ 下、没有 . 和 .. 段、没有连续斜杠的路径;其余交给 app 侧规范化后再判。 */
+    /** A path under /workspace/ with no . or .. segments and no consecutive slashes; everything else goes to app-side normalization before judging. */
     private fun workspaceShaped(p: String): Boolean {
         if (!p.startsWith(WORKSPACE_PREFIX) || "//" in p) return false
         return p.removePrefix(WORKSPACE_PREFIX).split('/').none { it == "." || it == ".." || it.isEmpty() }

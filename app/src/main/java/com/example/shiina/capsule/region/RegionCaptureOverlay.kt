@@ -96,7 +96,7 @@ import androidx.compose.material.icons.filled.Undo
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 
-/** Overlay labels. Mika reads these from strings_capsule.xml via tr(R.string.region_capture_*); Shiina's strings.xml is outside the capsule package, and its established pattern is hardcoded labels in composables, so the English values are kept here verbatim. */
+/** Overlay labels. Shiina reads these from strings_capsule.xml via tr(R.string.region_capture_*); Shiina's strings.xml is outside the capsule package, and its established pattern is hardcoded labels in composables, so the English values are kept here verbatim. */
 internal object RegionCopy {
     val action: String get() = "Capture a region"
     val cancel: String get() = "Cancel"
@@ -116,8 +116,8 @@ internal object RegionCopy {
 }
 
 /**
- * 1:1 铺满屏幕的冻结帧。先播一遍框选示例,手指按下就停。
- * 松手以后才出现重画、编辑、完成。编辑里再换马赛克、标记、文字。
+ * A frozen frame covering the screen 1:1. Play the selection hint once first; it stops as soon as a finger goes down.
+ * Redraw / Edit / Done appear only after release. Inside Edit, switch to mosaic, marks, or text.
  */
 @Composable
 internal fun RegionCaptureOverlay(
@@ -178,7 +178,7 @@ internal fun RegionCaptureOverlay(
             if (next.stage != RegionStage.Hint) publish(next)
         }
     }
-    // 窗口被系统拆掉时也要结束这次框选,否则 capturing 会一直为真,胶囊再点不开。
+    // Also end this selection when the system tears down the window, otherwise capturing stays true and the capsule cannot be tapped again.
     DisposableEffect(Unit) {
         onDispose {
             finish(onCancel)
@@ -254,19 +254,19 @@ internal fun RegionCaptureOverlay(
     }
 }
 
-/** 绘制阶段直接读这份状态，手指移动就会重画，不用等下一次手势。 */
+/** Read this state directly during drawing, so finger movement redraws immediately without waiting for the next gesture. */
 private class DrawnFlow(initial: RegionFlow) {
     var flow by mutableStateOf(initial)
 }
 
 private class SizeHolder(var width: Int = 0, var height: Int = 0)
 
-/** 示例时钟。只有读到 [elapsed] 的蒙层会跟着刷新，冻结帧不订阅它。 */
+/** Hint clock. Only overlays that read [elapsed] refresh with it; the frozen frame does not subscribe to it. */
 private class HintClock {
     var elapsed by mutableLongStateOf(0L)
 }
 
-/** 稳定引用：拖动时父组合会重组，但这张图的参数没变，绘制会被跳过。 */
+/** Stable reference: during a drag the parent recomposes, but this image's parameters are unchanged, so drawing is skipped. */
 @Stable
 private class FrozenPhoto(val bitmap: Bitmap)
 
@@ -898,7 +898,7 @@ private fun InPlaceLabel(
     }
 }
 
-/** 马赛克按块平均画在原图上。已完成的笔只在落笔时重算，拖动中只更新新的一块。 */
+/** Mosaic is drawn block-averaged onto the original image. A finished stroke is recomputed only when it lands; while dragging, only the new block is updated. */
 private class MosaicPlate {
     private var base: IntArray? = null
     private var baked: IntArray? = null

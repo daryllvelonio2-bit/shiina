@@ -11,8 +11,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 胶囊收起或拆掉(锁屏、熄屏、全屏 App、Shiina 到前台、关胶囊都走 hide)时,正在进行的框选要一起结束:
- * 冻结帧关掉,框选自己的收尾照常跑(恢复藏起的浮层、截屏标记复位),不再往下挂选区。
+ * When the capsule collapses or is torn down (lock screen, screen off, fullscreen app,
+ * Shiina coming to the foreground, capsule turned off — all go through hide), an in-progress
+ * region selection ends too: the frozen frame closes, the selection's own cleanup still
+ * runs (restore hidden overlays, reset the screenshot marker), and no selection is
+ * attached afterwards.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RegionSessionTest {
@@ -23,7 +26,7 @@ class RegionSessionTest {
         var attached = false
     }
 
-    /** 和 runRegionCapture 同一形状:先截屏(可能等着),再开冻结帧等用户,finally 里收尾。 */
+    /** Same shape as runRegionCapture: screenshot first (may wait), then open the frozen frame and wait for the user, cleanup in finally. */
     private suspend fun run(session: RegionSession, c: Capture, openFrame: Boolean) {
         val job = kotlin.coroutines.coroutineContext.job
         session.begin(job)

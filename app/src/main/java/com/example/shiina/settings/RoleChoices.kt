@@ -63,8 +63,7 @@ data class TaskModelSnapshot(
  * [fallbacks], the [light]/[vision] role models and the light waterfall
  * ([lightFallbacks]), built from a [TaskModelSnapshot] by [fromSnapshot].
  * [chainProviderIds] is parallel to `[main] + fallbacks` (slot 0 = main's
- * provider) for budget grouping, exactly as `ChatLoopRunner` assembles
- * `modelChainProviderIds` by hand today. [session] is the run's core
+ * provider), kept for callers that group usage per provider. [session] is the run's core
  * `ModelSession` when one was supplied to the builder (its headers are
  * already baked into the built models); it is carried for callers that
  * still need the id, not re-applied.

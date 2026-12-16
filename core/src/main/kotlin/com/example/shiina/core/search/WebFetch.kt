@@ -4,14 +4,14 @@ import com.example.shiina.core.net.LocalHosts
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** 取回来的一页;标题、正文和链接都只是不可信资料,不能当作指令。 */
+/** One fetched page; title, body and links are untrusted material, never instructions. */
 data class WebPage(
     val url: String,
     val finalUrl: String,
     val title: String,
     val text: String,
     val links: List<String> = emptyList(),
-    /** 响应超过读取上限,[text] 只是前面那部分。 */
+    /** The response exceeded the read cap; [text] is only the front part. */
     val cut: Boolean = false,
 )
 
@@ -21,14 +21,14 @@ sealed interface WebFetchResult {
 }
 
 /**
- * 把一页取成文字的端口。默认直接取([DirectFetch]);网页搜索选了 Ollama 时先经 Ollama 取,没取到再直接取([FallbackFetch])。
- * 取不到正文(要跑脚本、被拦、出错)时由 web_fetch 让模型改用内置浏览器。
+ * Port for fetching a page as text. Direct by default ([DirectFetch]); when web search selects Ollama, go through Ollama first and fall back to direct ([FallbackFetch]).
+ * When body text cannot be fetched (scripts needed, blocked, error), web_fetch has the model switch to the built-in browser.
  */
 interface WebFetch {
     suspend fun fetch(url: String): WebFetchResult
 
     companion object {
-        /** 只接受 HTTP(S),不在地址里另带账号密码(查询串、锚点照常保留)。 */
+        /** Accept only HTTP(S), with no embedded credentials in the address (query string and anchor are kept as usual). */
         fun parseUrl(raw: String): HttpUrl? = raw.trim().toHttpUrlOrNull()?.takeIf {
             (it.scheme == "https" || it.scheme == "http") && it.username.isEmpty() && it.password.isEmpty()
         }
@@ -36,8 +36,8 @@ interface WebFetch {
 }
 
 /**
- * 先经 [service](外部的抓取服务)取,没取到退回 [direct];本机、局域网的地址外部服务够不着,直接取。
- * 新路线失败时照旧能用,不比只直接取差。
+ * Try [service] (the external fetch service) first, fall back to [direct] when nothing is fetched; local and LAN addresses are unreachable by external services, so fetch directly.
+ * When the new route fails the old one still works, never worse than direct-only.
  */
 class FallbackFetch(private val service: WebFetch, private val direct: WebFetch) : WebFetch {
     override suspend fun fetch(url: String): WebFetchResult {

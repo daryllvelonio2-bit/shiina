@@ -15,91 +15,91 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 兜底只核回答里的具体事实:回答自己的叙述(计数、排名、步数)和引用编号不算要核对的值;编造的值照样拦下。 */
+/** The fallback checks only concrete facts in the answer: the answer's own narration (counts, ranks, steps) and citation numbers are not values to verify; invented values are still blocked. */
 class GroundingClaimsTest {
     private fun reply(s: String) = ModelReply(listOf(Part.Text(s)), StopReason.EndTurn, null)
-    private val criteria = Criteria(listOf("回答给出热榜第一的问题和热度"), "read", fallback = false)
-    private val pass = """{"checks": [{"criterion": "回答给出热榜第一的问题和热度", "status": "met", "quote": "1561 万热度"}], "verdict": "pass", "reason": "屏上有"}"""
-    private val hot = "当前 App:com.example.qa\n热榜\n为什么秋天的天空特别蓝\n1561 万热度\n城市里还能看到银河吗\n982 万热度\n" +
-        "长期熬夜有哪些代价\n655 万热度\n猫为什么喜欢纸箱\n431 万热度\n第一份工作该怎么选\n307 万热度"
+    private val criteria = Criteria(listOf("the answer gives the top question and its heat"), "read", fallback = false)
+    private val pass = """{"checks": [{"criterion": "the answer gives the top question and its heat", "status": "met", "quote": "15.61M heat"}], "verdict": "pass", "reason": "on screen"}"""
+    private val hot = "Current App:com.example.qa\nTrending\nWhy is the autumn sky so blue\n15.61M heat\nCan the Milky Way still be seen in cities\n9.82M heat\n" +
+        "What does staying up late cost\n6.55M heat\nWhy do cats love cardboard boxes\n4.31M heat\nHow to choose a first job\n3.07M heat"
     private fun screen(fresh: String = hot, shot: ByteArray? = null) =
-        Evidence(freshOf(fresh), shot, EvidenceLedger(), listOf("第1步 phone_launch_app(com.example.qa) 生效"), protected = false)
+        Evidence(freshOf(fresh), shot, EvidenceLedger(), listOf("Step 1 phone_launch_app(com.example.qa) ok"), protected = false)
 
-    // 实测:依据里「可见排名从1到5」的 1、5 被当成屏上的值,屏上只有「1561 万热度」,对的回答被判成核实不了
+    // Measured: the 1 and 5 in "visible ranks from 1 to 5" in the basis were taken as on-screen values; the screen only has "15.61M heat", so a correct answer was judged unverifiable
     @Test fun narrativeCountsAndRanksInBasisAreNotRequired() = runTest {
-        val answer = "热榜前五:\n1. 为什么秋天的天空特别蓝(1561万热度)\n2. 城市里还能看到银河吗\n3. 长期熬夜有哪些代价\n4. 猫为什么喜欢纸箱\n5. 第一份工作该怎么选\n" +
-            "依据: 热榜页可见排名从1到5的问题列表,共5条,第1条热度1561万"
-        assertEquals(true, Grounding.found("热榜前五是什么", answer, listOf(hot)))
-        assertEquals(Verdict.Pass, Verifier(FakeModel(reply(pass)), null).verify("热榜前五是什么", criteria, answer, screen()).verdict)
-        // 结论里的小计数、步数同样不是值
-        assertEquals(true, Grounding.found("热榜第一是什么", "第3步看到热榜,共 5 条,第一是「为什么秋天的天空特别蓝」\n依据: 热榜页", listOf(hot)))
+        val answer = "Trending top five:\n1. Why is the autumn sky so blue (15.61M heat)\n2. Can the Milky Way still be seen in cities\n3. What does staying up late cost\n4. Why do cats love cardboard boxes\n5. How to choose a first job\n" +
+            "Basis: the trending page shows a ranked list from 1 to 5, 5 items in total, the first has 15.61M heat"
+        assertEquals(true, Grounding.found("what is the trending top five", answer, listOf(hot)))
+        assertEquals(Verdict.Pass, Verifier(FakeModel(reply(pass)), null).verify("what is the trending top five", criteria, answer, screen()).verdict)
+        // Small counts and step numbers in the conclusion are not values either
+        assertEquals(true, Grounding.found("what is the trending top item", "Step 3 saw the trending list, 5 items, the first is \"Why is the autumn sky so blue\"\nBasis: trending page", listOf(hot)))
     }
 
-    // 实测:「@e46显」里 \b 不认汉字边界,46 被当成要核对的数
-    @Test fun citationRefsGluedToChineseAreStripped() {
+    // Measured: in "@e46glued" a \b does not see a boundary between digit and letter, 46 was taken as a value to verify
+    @Test fun citationRefsGluedToTextAreStripped() {
         val styles = listOf(
-            "热榜第一是「为什么秋天的天空特别蓝」,1561万热度\n依据: @e46显示「为什么秋天的天空特别蓝」,@e47显示1561 万热度",
-            "热榜第一是「为什么秋天的天空特别蓝」@e46,热度1561万@e47。\n依据: 热榜页(@e46)显示该标题",
-            "热榜第一是「为什么秋天的天空特别蓝」[@e46、@e47]\n依据:@v2里写着「1561 万热度」",
+            "The trending top item is \"Why is the autumn sky so blue\", 15.61M heat\nBasis: @e46shows \"Why is the autumn sky so blue\", @e47shows 15.61M heat",
+            "The trending top item is \"Why is the autumn sky so blue\"@e46, heat 15.61M@e47.\nBasis: the trending page (@e46) shows this title",
+            "The trending top item is \"Why is the autumn sky so blue\" [@e46, @e47]\nBasis: @v2 contains \"15.61M heat\"",
         )
-        for (a in styles) assertEquals(a, true, Grounding.found("热榜第一是什么", a, listOf(hot)))
-        assertEquals(" 显示", Grounding.stripRefs("@e46显示"))
+        for (a in styles) assertEquals(a, true, Grounding.found("what is the trending top item", a, listOf(hot)))
+        assertEquals(" shows", Grounding.stripRefs("@e46shows"))
     }
 
     @Test fun madeUpNumberWithUnitIsCaught() = runTest {
-        val answer = "热榜第一是「为什么秋天的天空特别蓝」,热度 1800 万\n依据: 热榜页第1条"
-        val g = Grounding.check("热榜第一是什么", answer, listOf(hot))
+        val answer = "The trending top item is \"Why is the autumn sky so blue\", heat 18M\nBasis: trending page item 1"
+        val g = Grounding.check("what is the trending top item", answer, listOf(hot))
         assertEquals(false, g.found)
-        assertEquals(listOf("1800万"), g.unmatched.map { it.text })
-        val v = Verifier(FakeModel(reply(pass)), null).verify("热榜第一是什么", criteria, answer, screen())
+        assertEquals(listOf("18M"), g.unmatched.map { it.text })
+        val v = Verifier(FakeModel(reply(pass)), null).verify("what is the trending top item", criteria, answer, screen())
         assertEquals(Verdict.CannotVerify, v.verdict)
         assertEquals(Verifier.NOT_IN_READS, v.reason)
-        assertEquals(listOf("1800万"), v.notFound)
-        // 看过截图也不放过:数能写成文字,文字里没有就是没有
-        val seen = Verifier(FakeModel(reply(pass)), FakeModel(reply(pass))).verify("热榜第一是什么", criteria, answer, screen(shot = byteArrayOf(1)))
+        assertEquals(listOf("18M"), v.notFound)
+        // Having seen a screenshot does not let it pass either: a number can be written as text, and if the text lacks it, it is absent
+        val seen = Verifier(FakeModel(reply(pass)), FakeModel(reply(pass))).verify("what is the trending top item", criteria, answer, screen(shot = byteArrayOf(1)))
         assertEquals(Verdict.CannotVerify, seen.verdict)
-        // 价格、百分比同理
-        assertEquals(false, Grounding.found("多少钱", "现价 ¥39\n依据: 商品页", listOf("商品页\n现价 ¥49")))
-        assertEquals(false, Grounding.found("好评率", "好评率 97%\n依据: 商品页", listOf("商品页\n好评率 96%")))
+        // Prices and percentages work the same way
+        assertEquals(false, Grounding.found("how much", "now $39\nBasis: product page", listOf("product page\nnow $49")))
+        assertEquals(false, Grounding.found("approval rate", "approval rate 97%\nBasis: product page", listOf("product page\napproval rate 96%")))
     }
 
     @Test fun madeUpQuotedTitleIsCaught() = runTest {
-        val answer = "热榜第一是「秋天为什么容易犯困」\n依据: 热榜页第1条「秋天为什么容易犯困」"
-        assertEquals(false, Grounding.found("热榜第一是什么", answer, listOf(hot)))
-        val v = Verifier(FakeModel(reply(pass)), null).verify("热榜第一是什么", criteria, answer, screen())
+        val answer = "The trending top item is \"Why autumn makes you sleepy\"\nBasis: trending page item 1 \"Why autumn makes you sleepy\""
+        assertEquals(false, Grounding.found("what is the trending top item", answer, listOf(hot)))
+        val v = Verifier(FakeModel(reply(pass)), null).verify("what is the trending top item", criteria, answer, screen())
         assertEquals(Verdict.CannotVerify, v.verdict)
-        assertEquals(listOf("秋天为什么容易犯困"), v.notFound)
-        // 不加引号的「标签:值」不是字面要核的事实(值的文字对不对由核查模型判,提示词要求名称、标题有原文);写成引文就核
-        val detail = listOf("标题:为什么秋天的天空特别蓝\n作者 小王")
-        assertEquals(false, Grounding.found("文章标题", "标题:「秋天为什么容易犯困」\n依据: 详情页", detail))
-        assertEquals(true, Grounding.found("文章标题", "标题:「为什么秋天的天空特别蓝」\n依据: 详情页", detail))
-        assertTrue(Verifier.PROMPT, "名称、标题" in Verifier.PROMPT)
-        // 回答自己的结构(「结论:」)不是屏上的字段
-        assertEquals(true, Grounding.found("热榜第一", "结论:第一条最热,是「为什么秋天的天空特别蓝」\n依据: 热榜页", listOf(hot)))
+        assertEquals(listOf("Why autumn makes you sleepy"), v.notFound)
+        // An unquoted "label: value" is not a literal fact to verify (whether the value text is right is judged by the verify model; the prompt requires names and titles verbatim); written as a quote it is verified
+        val detail = listOf("Title: Why is the autumn sky so blue\nAuthor Wang")
+        assertEquals(false, Grounding.found("article title", "Title: \"Why autumn makes you sleepy\"\nBasis: detail page", detail))
+        assertEquals(true, Grounding.found("article title", "Title: \"Why is the autumn sky so blue\"\nBasis: detail page", detail))
+        assertTrue(Verifier.PROMPT, "name" in Verifier.PROMPT && "title" in Verifier.PROMPT)
+        // The answer's own structure ("Conclusion:") is not a screen field
+        assertEquals(true, Grounding.found("trending top item", "Conclusion: the first is the hottest, it is \"Why is the autumn sky so blue\"\nBasis: trending page", listOf(hot)))
     }
 
     @Test fun datesAndTimesAreClaims() {
-        val s = listOf("订单详情\n下单时间 2026-10-23 14:05\n已发货")
-        assertEquals(true, Grounding.found("什么时候下的单", "10月23日 14:05 下的单\n依据: 订单详情「已发货」", s))
-        assertEquals(false, Grounding.found("什么时候下的单", "10月22日 14:05 下的单\n依据: 订单详情「已发货」", s))
-        assertEquals(false, Grounding.found("什么时候下的单", "10月23日 15:05 下的单\n依据: 订单详情「已发货」", s))
+        val s = listOf("Order details\nOrder time 2026-10-23 14:05\nShipped")
+        assertEquals(true, Grounding.found("when was the order placed", "ordered 2026-10-23 14:05\nBasis: order details \"Shipped\"", s))
+        assertEquals(false, Grounding.found("when was the order placed", "ordered 2026-10-22 14:05\nBasis: order details \"Shipped\"", s))
+        assertEquals(false, Grounding.found("when was the order placed", "ordered 2026-10-23 15:05\nBasis: order details \"Shipped\"", s))
     }
 
-    // 单选框选中、开关开着这类状态不在文字里:看过截图的核查器判 pass 时算数,记为看图核实
+    // States like a selected radio or an enabled switch are not in the text: a verifier that has seen the screenshot may judge pass on that basis, recorded as image-verified
     @Test fun visualStateIsGroundedByImageOnlyWhenAnImageWasSent() = runTest {
-        val shown = "配送方式\n标准配送\n加急配送\n¥12"
-        val answer = "现在选的是「标准配送」「已选中」,运费 ¥12\n依据: 配送方式一栏"
-        val crit = Criteria(listOf("回答给出当前选中的配送方式"), "read", fallback = false)
-        val ok = """{"checks": [{"criterion": "回答给出当前选中的配送方式", "status": "met", "quote": "标准配送"}], "verdict": "pass", "reason": "截图里标准配送是选中的"}"""
-        val v = Verifier(FakeModel(reply(ok)), FakeModel(reply(ok))).verify("现在选的是哪种配送", crit, answer, screen(shown, shot = byteArrayOf(1)))
+        val shown = "Delivery\nStandard\nExpress\n$12"
+        val answer = "the current selection is \"Standard\" \"Selected\", fee $12\nBasis: the delivery section"
+        val crit = Criteria(listOf("the answer gives the currently selected delivery option"), "read", fallback = false)
+        val ok = """{"checks": [{"criterion": "the answer gives the currently selected delivery option", "status": "met", "quote": "Standard"}], "verdict": "pass", "reason": "in the screenshot Standard is the selected one"}"""
+        val v = Verifier(FakeModel(reply(ok)), FakeModel(reply(ok))).verify("which delivery is selected", crit, answer, screen(shown, shot = byteArrayOf(1)))
         assertEquals(Verdict.Pass, v.verdict)
         assertEquals(Verifier.IMAGE, v.groundedBy)
-        assertEquals(listOf("已选中"), v.notFound)
-        // 没有截图:同一条回答核实不了
-        val noImage = Verifier(FakeModel(reply(ok)), null).verify("现在选的是哪种配送", crit, answer, screen(shown))
+        assertEquals(listOf("Selected"), v.notFound)
+        // No screenshot: the same answer cannot be verified
+        val noImage = Verifier(FakeModel(reply(ok)), null).verify("which delivery is selected", crit, answer, screen(shown))
         assertEquals(Verdict.CannotVerify, noImage.verdict)
-        // 文字全对上时照常是文字核实
-        val plain = Verifier(FakeModel(reply(ok)), FakeModel(reply(ok))).verify("现在选的是哪种配送", crit, "选的是「标准配送」\n依据: 配送方式一栏", screen(shown, byteArrayOf(1)))
+        // When the text all matches it is text verification as usual
+        val plain = Verifier(FakeModel(reply(ok)), FakeModel(reply(ok))).verify("which delivery is selected", crit, "the selection is \"Standard\"\nBasis: the delivery section", screen(shown, byteArrayOf(1)))
         assertEquals(null, plain.groundedBy)
     }
 
@@ -120,15 +120,15 @@ class GroundingClaimsTest {
                 return reply(pass)
             }
         }
-        // 每条都含有回答里的值:重问时条目一条不丢,节选更短,动作只留最近的
-        val old = (1..5).map { "旧读屏$it\n" + "字".repeat(1_500) + "\n" + "字".repeat(1_500) + "\n1561 万热度\n" + "字".repeat(1_500) }
-        val e = Evidence(freshOf(hot), null, ledgerOf(old), (1..30).map { "第${it}步 tap 生效" }, protected = false)
-        val v = Verifier(slowOnce, null).verify("热榜第一是什么", criteria, "热榜第一是「为什么秋天的天空特别蓝」,1561万热度\n依据: 热榜页", e)
+        // Each entry contains the value from the answer: on re-ask no entry is dropped, excerpts are shorter, actions keep only the most recent
+        val old = (1..5).map { "old screen read $it\n" + "x".repeat(1_500) + "\n" + "x".repeat(1_500) + "\n15.61M heat\n" + "x".repeat(1_500) }
+        val e = Evidence(freshOf(hot), null, ledgerOf(old), (1..30).map { "Step $it tap ok" }, protected = false)
+        val v = Verifier(slowOnce, null).verify("what is the trending top item", criteria, "The trending top item is \"Why is the autumn sky so blue\", 15.61M heat\nBasis: trending page", e)
         assertEquals(Verdict.Pass, v.verdict)
         assertEquals(2, bodies.size)
-        assertTrue("第1步" in bodies[0] && bodies[0].length < 12_000)
-        assertFalse(bodies[1], "第1步 tap" in bodies[1])
-        assertTrue("第30步" in bodies[1] && bodies[1].length < bodies[0].length)
-        assertEquals(6, Regex("1561 万热度").findAll(bodies[1]).count())
+        assertTrue("Step 1" in bodies[0] && bodies[0].length < 12_000)
+        assertFalse(bodies[1], "Step 1 tap" in bodies[1])
+        assertTrue("Step 30" in bodies[1] && bodies[1].length < bodies[0].length)
+        assertEquals(6, Regex("15.61M heat").findAll(bodies[1]).count())
     }
 }

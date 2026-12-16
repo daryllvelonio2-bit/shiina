@@ -10,32 +10,38 @@ import kotlinx.coroutines.flow.update
 import java.io.File
 
 /**
- * P62 app-side pixel store: screenshot PNGs keyed by the core media id.
+ * P62 app-side pixel store: screenshot PNGs keyed by (run, core media id).
  *
  * Core `AnswerSource` / `RunEvent.Media` carry ids only — the pixels travel
- * on the separate `RunSink.media(mediaId, png)` channel (AgentLoop calls
- * `sink.media(shotId, picture)` just before emitting the Media event), so
- * this store is a [RunSink] the producer can delegate to: its `media()`
- * puts the frame under its id and `SourceScreen` resolves zoom/thumbnails
- * by `AnswerSource.mediaIds` instead of guessing from a live capture.
+ * on the separate `RunSink.media(runId, mediaId, png)` channel (AgentLoop
+ * calls `sink.media(runId, shotId, picture)` just before emitting the
+ * Media event), so this store is a [RunSink] the producer can delegate
+ * to: its `media()` puts the frame under `(runId, mediaId)` and
+ * `SourceScreen` resolves zoom/thumbnails by `AnswerSource.mediaIds`
+ * (with the caller's run id) instead of guessing from a live capture.
  *
  * Memory-first, disk-backed once [bindDisk] has wired the app-private
  * `source-pixels/` dir under filesDir: every accepted [put] also persists
- * the PNG as `<mediaId>.png` there (bounded, LRU-by-mtime eviction on
- * put), so a run restored in a later process still resolves its frames.
- * [get] consults memory first, then disk; a disk hit is returned as read
- * (no promotion into memory, no version tick — `SourceScreen`'s
- * `remember` already bounds re-reads per recompose batch). A frame in
- * neither layer resolves to null and the source row keeps its
- * transcript-excerpt fallback. Until [bindDisk] is called (e.g. JVM unit
- * tests) behavior is exactly the old memory-only store.
+ * the PNG there — as `<mediaId>.png` for the legacy unscoped (null-run)
+ * key, and as `<runId>_<mediaId>.png` (run id sanitized to
+ * `[A-Za-z0-9_-]`, anything else `_`) for a run-scoped key — bounded,
+ * LRU-by-mtime eviction on put, so a run restored in a later process
+ * still resolves its frames. [get] consults memory first, then disk; a
+ * disk hit is returned as read (no promotion into memory, no version
+ * tick — `SourceScreen`'s `remember` already bounds re-reads per
+ * recompose batch). A frame in neither layer resolves to null and the
+ * source row keeps its transcript-excerpt fallback. Until [bindDisk]
+ * is called (e.g. JVM unit tests) behavior is exactly the old
+ * memory-only store.
  *
- * KNOWN LIMIT (pre-existing, amplified by disk): core media ids come from
- * a per-run counter (`ActionRecorder.nextShot()` starts at 1 for every
- * run), so the same id in a later run overwrites the earlier frame in
- * both layers — last writer wins. A restored older run can therefore
- * show a newer run's same-numbered frame. Run-scoping the key needs a
- * run id on the `RunSink.media` channel, which is outside this store.
+ * Core media ids come from a per-run counter (`ActionRecorder.nextShot()`
+ * starts at 1 for every run), so the run id is part of the key in both
+ * layers: the same media id in two runs never overwrites the other
+ * run's frame. The Int-only overloads ([put]/[get]/[has]/[firstFor]
+ * without a run id) are the legacy unscoped key (null run), kept for
+ * callers that resolve without a run (e.g. `SourceScreen`'s defaults)
+ * and for frames persisted before run-scoping; a run-scoped lookup
+ * never falls back to another run's frame.
  *
  * [size]/[mediaIds] report the in-memory view only; [get]/[has]/
  * [firstFor] are disk-aware. [clear] wipes both layers (when bound).
@@ -46,7 +52,7 @@ object SourcePixelStore : RunSink {
     private const val MAX_ENTRIES = 48
     private const val MAX_BYTES = 64 * 1024 * 1024
 
-    /** App-private dir (under filesDir) holding `<mediaId>.png` frames. */
+    /** App-private dir (under filesDir) holding persisted frames. */
     private const val DISK_DIR_NAME = "source-pixels"
 
     /** Disk budget: at most ~50 MB of persisted frames... */
@@ -55,9 +61,12 @@ object SourcePixelStore : RunSink {
     /** ...and at most 500 files, oldest (by mtime) evicted first on put. */
     private const val DISK_MAX_FILES = 500
 
+    /** One stored frame's key: the run it belongs to (null = legacy unscoped) and its per-run media id. */
+    private data class FrameKey(val runId: String?, val mediaId: Int)
+
     private val lock = Any()
     private val diskLock = Any()
-    private val pixels = LinkedHashMap<Int, ByteArray>()
+    private val pixels = LinkedHashMap<FrameKey, ByteArray>()
     private var totalBytes = 0
 
     /** Persisted-frame dir once [bindDisk] wires it; null = memory-only. */
@@ -93,18 +102,19 @@ object SourcePixelStore : RunSink {
     /** [RunEvent]s carry media ids only; pixels arrive exclusively via [media]. */
     override fun event(e: RunEvent) = Unit
 
-    override fun media(mediaId: Int, png: ByteArray) = put(mediaId, png)
+    override fun media(runId: String?, mediaId: Int, png: ByteArray) = put(runId, mediaId, png)
 
-    fun put(mediaId: Int, png: ByteArray) {
+    fun put(runId: String?, mediaId: Int, png: ByteArray) {
         if (png.isEmpty()) return
         // A single frame larger than the whole budget can never be held and
         // must not evict everything else (or itself) trying to fit: reject it.
         if (png.size > MAX_BYTES) return
         val stored = png.copyOf()
+        val key = FrameKey(runId, mediaId)
         synchronized(lock) {
             // Re-insert so a refreshed frame counts as most-recent.
-            pixels.remove(mediaId)?.let { totalBytes -= it.size }
-            pixels[mediaId] = stored
+            pixels.remove(key)?.let { totalBytes -= it.size }
+            pixels[key] = stored
             totalBytes += stored.size
             while (pixels.isNotEmpty() && (pixels.size > MAX_ENTRIES || totalBytes > MAX_BYTES)) {
                 val eldest = pixels.entries.first()
@@ -114,29 +124,46 @@ object SourcePixelStore : RunSink {
         }
         // Persist after the memory insert; a disk failure must never reach
         // the producer (RunSink.media runs on the agent-loop thread).
-        persistToDisk(mediaId, stored)
+        persistToDisk(runId, mediaId, stored)
         _version.update { it + 1 }
     }
 
+    /** Legacy unscoped put (null run); see the class KDoc. */
+    fun put(mediaId: Int, png: ByteArray) = put(null, mediaId, png)
+
     /**
-     * Frame for [mediaId]: memory first, then the persisted file when
-     * bound. Disk bytes are freshly read, so mutating the result cannot
-     * corrupt the store. Null when neither layer holds the frame.
+     * Frame for ([runId], [mediaId]): memory first, then the persisted
+     * file when bound. Disk bytes are freshly read, so mutating the
+     * result cannot corrupt the store. Null when neither layer holds
+     * the frame.
      */
-    fun get(mediaId: Int): ByteArray? {
-        synchronized(lock) { pixels[mediaId] }?.let { return it.copyOf() }
-        return readFromDisk(mediaId)
+    fun get(runId: String?, mediaId: Int): ByteArray? {
+        synchronized(lock) { pixels[FrameKey(runId, mediaId)] }?.let { return it.copyOf() }
+        return readFromDisk(runId, mediaId)
     }
 
+    /** Legacy unscoped get (null run); see the class KDoc. */
+    fun get(mediaId: Int): ByteArray? = get(null, mediaId)
+
     /** True when [get] would resolve: held in memory or persisted on disk. */
-    fun has(mediaId: Int): Boolean =
-        synchronized(lock) { pixels.containsKey(mediaId) } || diskFile(mediaId)?.isFile == true
+    fun has(runId: String?, mediaId: Int): Boolean =
+        synchronized(lock) { pixels.containsKey(FrameKey(runId, mediaId)) } || diskFile(runId, mediaId)?.isFile == true
 
-    /** First resolvable frame for [mediaIds], in list order; null when none resolves. */
-    fun firstFor(mediaIds: List<Int>): ByteArray? = mediaIds.firstNotNullOfOrNull { get(it) }
+    /** Legacy unscoped has (null run); see the class KDoc. */
+    fun has(mediaId: Int): Boolean = has(null, mediaId)
 
-    /** Media ids currently held in memory (disk-only frames are not listed). */
-    fun mediaIds(): List<Int> = synchronized(lock) { pixels.keys.toList() }
+    /** First resolvable frame for [mediaIds] under [runId], in list order; null when none resolves. */
+    fun firstFor(runId: String?, mediaIds: List<Int>): ByteArray? =
+        mediaIds.firstNotNullOfOrNull { get(runId, it) }
+
+    /** Legacy unscoped firstFor (null run); see the class KDoc. */
+    fun firstFor(mediaIds: List<Int>): ByteArray? = firstFor(null, mediaIds)
+
+    /**
+     * Media ids currently held in memory (disk-only frames are not listed).
+     * The same id can repeat when held for several runs.
+     */
+    fun mediaIds(): List<Int> = synchronized(lock) { pixels.keys.map { it.mediaId } }
 
     /** Frames currently held in memory (disk-only frames are not counted). */
     fun size(): Int = synchronized(lock) { pixels.size }
@@ -151,10 +178,22 @@ object SourcePixelStore : RunSink {
         _version.update { it + 1 }
     }
 
-    private fun diskFile(mediaId: Int): File? = diskDir?.let { File(it, "$mediaId.png") }
+    /**
+     * Persisted file name for a frame: `<mediaId>.png` for the legacy
+     * unscoped key, `<runId>_<mediaId>.png` for a run-scoped key. The
+     * run id is sanitized so it can never escape the disk dir.
+     */
+    private fun diskFileName(runId: String?, mediaId: Int): String {
+        if (runId == null) return "$mediaId.png"
+        val safe = runId.map { if (it.isLetterOrDigit() || it == '-' || it == '_') it else '_' }.joinToString("")
+        return "${safe}_$mediaId.png"
+    }
 
-    private fun readFromDisk(mediaId: Int): ByteArray? {
-        val file = diskFile(mediaId) ?: return null
+    private fun diskFile(runId: String?, mediaId: Int): File? =
+        diskDir?.let { File(it, diskFileName(runId, mediaId)) }
+
+    private fun readFromDisk(runId: String?, mediaId: Int): ByteArray? {
+        val file = diskFile(runId, mediaId) ?: return null
         return runCatching {
             if (!file.isFile) null
             else {
@@ -172,13 +211,14 @@ object SourcePixelStore : RunSink {
     }
 
     /** Caller-thread only; soft-fails (memory copy already landed). */
-    private fun persistToDisk(mediaId: Int, png: ByteArray) {
+    private fun persistToDisk(runId: String?, mediaId: Int, png: ByteArray) {
         val dir = diskDir ?: return
         runCatching {
             synchronized(diskLock) {
                 dir.mkdirs()
-                val tmp = File(dir, "$mediaId.png.tmp")
-                val target = File(dir, "$mediaId.png")
+                val name = diskFileName(runId, mediaId)
+                val tmp = File(dir, "$name.tmp")
+                val target = File(dir, name)
                 tmp.writeBytes(png)
                 // Same-dir rename: a reader never sees a half-written frame.
                 if (!tmp.renameTo(target)) {

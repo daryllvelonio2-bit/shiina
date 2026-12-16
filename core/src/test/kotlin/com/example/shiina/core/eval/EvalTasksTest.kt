@@ -62,16 +62,16 @@ class EvalTasksTest {
         val errors = EvalTasks.validate(
             task(id = "Bad_ID", goal = " ", channel = "smoke-signal", maxSteps = 0, timeoutSec = -1),
         )
-        assertTrue(errors.any { "须为小写字母数字" in it })
-        assertTrue(errors.any { "goal 为空" in it })
-        assertTrue(errors.any { "channel 只能是" in it })
-        assertTrue(errors.any { "maxSteps 须为正数" in it })
-        assertTrue(errors.any { "timeoutSec 须为正数" in it })
+        assertTrue(errors.any { "must be lowercase letters, digits and hyphens" in it })
+        assertTrue(errors.any { "goal is empty" in it })
+        assertTrue(errors.any { "channel can only be" in it })
+        assertTrue(errors.any { "maxSteps must be positive" in it })
+        assertTrue(errors.any { "timeoutSec must be positive" in it })
 
         val splitErrors = EvalTasks.validate(task(split = "middle", partition = "all", session = "Bad Session"))
-        assertTrue(splitErrors.any { "split 须为 train 或 test" in it })
-        assertTrue(splitErrors.any { "partition 须为 tune 或 holdout" in it })
-        assertTrue(splitErrors.any { "session" in it && "须为小写字母数字" in it })
+        assertTrue(splitErrors.any { "split must be train or test" in it })
+        assertTrue(splitErrors.any { "partition must be tune or holdout" in it })
+        assertTrue(splitErrors.any { "session" in it && "must be lowercase letters, digits and hyphens" in it })
     }
 
     @Test
@@ -82,10 +82,10 @@ class EvalTasksTest {
                 apps = listOf("{app:rocket-ship}"),
             ),
         )
-        assertTrue(errors.any { "不认识的前置条件「telepathy:x」" in it })
-        assertTrue(errors.any { "不认识的前置条件「installed:」" in it })
-        assertTrue(errors.any { "不是已知的 App 能力" in it })
-        assertTrue(errors.any { "{app:rocket-ship} 不是已知的 App 能力" in it })
+        assertTrue(errors.any { "Unknown requirement 'telepathy:x'" in it })
+        assertTrue(errors.any { "Unknown requirement 'installed:'" in it })
+        assertTrue(errors.any { "is not a known App capability" in it })
+        assertTrue(errors.any { "{app:rocket-ship} is not a known App capability" in it })
 
         assertTrue(
             EvalTasks.validate(
@@ -96,7 +96,7 @@ class EvalTasksTest {
 
     @Test
     fun succeededWithoutChecksIsInvalidButFailedWithoutChecksIsFine() {
-        assertTrue(EvalTasks.validate(task(checks = emptyList())).any { "至少要有一条核对项" in it })
+        assertTrue(EvalTasks.validate(task(checks = emptyList())).any { "must have at least one check" in it })
         assertTrue(
             EvalTasks.validate(task(expect = Expect.Failed, checks = emptyList())).isEmpty(),
         )
@@ -107,39 +107,39 @@ class EvalTasksTest {
     fun eachCheckKindIsValidated() {
         fun errorsFor(check: Check) = EvalTasks.validate(task(checks = listOf(check)))
 
-        assertTrue(errorsFor(Check.ProbeEquals("not_a_probe", "1")).any { "白名单外" in it })
-        assertTrue(errorsFor(Check.ProbeEquals("wifi_on", " ")).any { "expected 为空" in it })
-        assertTrue(errorsFor(Check.AnswerGrounded(minItems = 0)).any { "minItems 须 ≥ 1" in it })
-        assertTrue(errorsFor(Check.AnswerRegex("")).any { "pattern 为空" in it })
-        assertTrue(errorsFor(Check.AnswerRegex("(")).any { "正则无效" in it })
-        assertTrue(errorsFor(Check.AnswerRegex("a*")).any { "能匹配空串" in it })
-        assertTrue(errorsFor(Check.AnswerContains(emptyList())).any { "all 为空或含空串" in it })
-        assertTrue(errorsFor(Check.AnswerContains(listOf("ok", " "))).any { "all 为空或含空串" in it })
-        assertTrue(errorsFor(Check.ConfirmationShows()).any { "没写任何要核对的字段" in it })
-        assertTrue(errorsFor(Check.ConfirmationShows(action = " ")).any { "有字段为空白" in it })
-        assertTrue(errorsFor(Check.ScreenHas("com.example.a", " ")).any { "text 为空" in it })
-        assertTrue(errorsFor(Check.MemoryUsed(min = 0)).any { "min 须 ≥ 1" in it })
-        assertTrue(errorsFor(Check.WebHas("ftp://example.com", "x")).any { "须是 http(s) 网址" in it })
-        assertTrue(errorsFor(Check.WebHas("https://example.com", " ")).any { "text 为空" in it })
+        assertTrue(errorsFor(Check.ProbeEquals("not_a_probe", "1")).any { "outside the allowlist" in it })
+        assertTrue(errorsFor(Check.ProbeEquals("wifi_on", " ")).any { "expected is empty" in it })
+        assertTrue(errorsFor(Check.AnswerGrounded(minItems = 0)).any { "minItems must be ≥ 1" in it })
+        assertTrue(errorsFor(Check.AnswerRegex("")).any { "pattern is empty" in it })
+        assertTrue(errorsFor(Check.AnswerRegex("(")).any { "invalid regex" in it })
+        assertTrue(errorsFor(Check.AnswerRegex("a*")).any { "can match the empty string" in it })
+        assertTrue(errorsFor(Check.AnswerContains(emptyList())).any { "all is empty or contains an empty string" in it })
+        assertTrue(errorsFor(Check.AnswerContains(listOf("ok", " "))).any { "all is empty or contains an empty string" in it })
+        assertTrue(errorsFor(Check.ConfirmationShows()).any { "no fields to check are specified" in it })
+        assertTrue(errorsFor(Check.ConfirmationShows(action = " ")).any { "a field is blank" in it })
+        assertTrue(errorsFor(Check.ScreenHas("com.example.a", " ")).any { "text is empty" in it })
+        assertTrue(errorsFor(Check.MemoryUsed(min = 0)).any { "min must be ≥ 1" in it })
+        assertTrue(errorsFor(Check.WebHas("ftp://example.com", "x")).any { "must be an http(s) URL" in it })
+        assertTrue(errorsFor(Check.WebHas("https://example.com", " ")).any { "text is empty" in it })
     }
 
     @Test
     fun miniAppHasValidation() {
         fun errorsFor(check: Check.MiniAppHas) = EvalTasks.validate(task(checks = listOf(check)))
 
-        assertTrue(errorsFor(Check.MiniAppHas(name = "", minRows = 1)).any { "name 为空" in it })
-        assertTrue(errorsFor(Check.MiniAppHas(name = "(", minRows = 1)).any { "name 正则无效" in it })
-        assertTrue(errorsFor(Check.MiniAppHas(name = "a*", minRows = 1)).any { "能匹配空串" in it })
-        assertTrue(errorsFor(Check.MiniAppHas(name = "shop", minRows = -1)).any { "minRows 须 ≥ 0" in it })
-        assertTrue(errorsFor(Check.MiniAppHas(name = "shop", text = " ")).any { "text 为空白" in it })
-        assertTrue(errorsFor(Check.MiniAppHas(name = "shop")).any { "没写要核对的" in it })
+        assertTrue(errorsFor(Check.MiniAppHas(name = "", minRows = 1)).any { "name is empty" in it })
+        assertTrue(errorsFor(Check.MiniAppHas(name = "(", minRows = 1)).any { "name regex is invalid" in it })
+        assertTrue(errorsFor(Check.MiniAppHas(name = "a*", minRows = 1)).any { "can match the empty string" in it })
+        assertTrue(errorsFor(Check.MiniAppHas(name = "shop", minRows = -1)).any { "minRows must be ≥ 0" in it })
+        assertTrue(errorsFor(Check.MiniAppHas(name = "shop", text = " ")).any { "text is blank" in it })
+        assertTrue(errorsFor(Check.MiniAppHas(name = "shop")).any { "nothing to check is specified" in it })
         assertTrue(
             errorsFor(Check.MiniAppHas(name = "shop", notice = MiniAppNotice("", "hi")))
-                .any { "notice 的 app、text 不能为空" in it },
+                .any { "notice app and text must not be empty" in it },
         )
         assertTrue(
             errorsFor(Check.MiniAppHas(name = "shop", created = true, notice = MiniAppNotice("com.example.a", "hi")))
-                .any { "送了通知就要核对写进去的行" in it },
+                .any { "if a notification is sent, the written rows must be checked" in it },
         )
         assertTrue(errorsFor(Check.MiniAppHas(name = "shop-{run}", created = true)).isEmpty())
     }
@@ -147,10 +147,10 @@ class EvalTasksTest {
     @Test
     fun probesBeforeAndReferencesAreValidated() {
         assertTrue(
-            EvalTasks.validate(task(probesBefore = mapOf("x" to "rm -rf /"))).any { "白名单外" in it },
+            EvalTasks.validate(task(probesBefore = mapOf("x" to "rm -rf /"))).any { "outside the allowlist" in it },
         )
         assertTrue(
-            EvalTasks.validate(task(goal = "today is {probe:today}")).any { "{probe:today} 没在 probesBefore 里声明" in it },
+            EvalTasks.validate(task(goal = "today is {probe:today}")).any { "{probe:today} is not declared in probesBefore" in it },
         )
         assertTrue(
             EvalTasks.validate(
@@ -162,7 +162,7 @@ class EvalTasksTest {
     @Test
     fun validateAllReportsDuplicateIds() {
         val errors = EvalTasks.validateAll(listOf(task(id = "dup"), task(id = "dup", goal = "again")))
-        assertTrue(errors.any { "「dup」重复" in it })
+        assertTrue(errors.any { "id 'dup' is duplicated" in it })
     }
 
     @Test
@@ -233,12 +233,12 @@ class EvalTasksTest {
 
     @Test
     fun channelPrefixAddedOnce() {
-        val web = EvalTasks.substitute(task(goal = "查一下天气", channel = "web"), "r", emptyMap())
-        assertEquals("用网页查一下天气", web.goal)
-        val already = EvalTasks.substitute(task(goal = "用 网 页 查一下", channel = "web"), "r", emptyMap())
-        assertEquals("用 网 页 查一下", already.goal)
-        assertEquals("原样", EvalTasks.withChannel("原样", null))
-        assertEquals("原样", EvalTasks.withChannel("原样", "carrier-pigeon"))
+        val web = EvalTasks.substitute(task(goal = "check the weather", channel = "web"), "r", emptyMap())
+        assertEquals("Use webcheck the weather", web.goal)
+        val already = EvalTasks.substitute(task(goal = "Us e web check the weather", channel = "web"), "r", emptyMap())
+        assertEquals("Us e web check the weather", already.goal)
+        assertEquals("as-is", EvalTasks.withChannel("as-is", null))
+        assertEquals("as-is", EvalTasks.withChannel("as-is", "carrier-pigeon"))
     }
 
     @Test

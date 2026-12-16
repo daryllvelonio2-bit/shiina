@@ -3,23 +3,26 @@ package com.example.shiina.core.tool
 import com.example.shiina.core.model.ToolSpec
 
 /**
- * 工具分两层发给模型:一直都在的(核心的通用工具、不收的能力),和按能力分的几组(收着时只有入口工具,用短说明;
- * 第一次用到时展开成整组、换回全文,本任务里一直留着)。只在有屏幕的那几组展开时才提供的通用工具(接管、报障碍、回看画面、一次多步)
- * 算作 [SCREENS] 一组,任何一块屏展开它就展开。
+ * Tools go to the model in two layers: the always-present ones (the core general tools, and capabilities that do not collapse), and a few
+ * groups split by capability (while collapsed, only an entry tool with a short description; the first use expands the whole group and swaps
+ * back the full text, and it stays expanded for the rest of the task). The general tools offered only while the screen-bearing groups are
+ * expanded (takeover, report a blocker, look back at the screen, multi-step in one call) count as the [SCREENS] group: expanding any one
+ * screen group expands it too.
  *
- * 顺序固定:一直都在的 → [SCREENS] → 各能力的组(按登记的顺序)。展开一组只改从它那一组起的部分,
- * 前面的字节不变;请求前缀因展开最多失效一次。
+ * The order is fixed: always-present → [SCREENS] → each capability's group (in registration order). Expanding a group changes only the part
+ * from that group on; the earlier bytes are unchanged, so a request prefix is invalidated by an expansion at most once.
  */
 internal object ToolGroups {
-    /** 有屏幕的几组共用的那一组。 */
+    /** The one group shared by the screen-bearing groups. */
     const val SCREENS = "screens"
 
-    /** 冻结下来的一个工具:全文定义、收着时的入口定义(不是入口为 null)、所属的组(一直都在为 null)。 */
+    /** One tool as frozen: the full definition, the entry definition while collapsed (null when it is not an entry), and its group (null when always present). */
     class Slot(val full: ToolSpec, val entry: ToolSpec?, val group: String?)
 
     /**
-     * 此刻发给模型的工具:[expanded] 是已展开的组(含 [SCREENS]);[extra] 是循环自己另给、属于某一组的定义
-     * (一次多步属于 [SCREENS]),排在那一组的末尾,只在那一组展开时给。
+     * The tools sent to the model right now: [expanded] is the set of expanded groups (including [SCREENS]); [extra] is definitions the loop
+     * itself adds, belonging to some group (multi-step belongs to [SCREENS]); they are appended at the end of that group and given only
+     * while that group is expanded.
      */
     fun layout(slots: List<Slot>, expanded: Set<String>, extra: Map<String, List<ToolSpec>> = emptyMap()): List<ToolSpec> =
         order(slots).flatMap { g ->
@@ -28,6 +31,6 @@ internal object ToolGroups {
             else members.mapNotNull { it.entry }
         }
 
-    /** 各组的先后:一直都在的、[SCREENS]、再按能力第一次出现的顺序。 */
+    /** The order of the groups: the always-present ones, [SCREENS], then each capability in first-appearance order. */
     fun order(slots: List<Slot>): List<String?> = listOf(null, SCREENS) + slots.mapNotNull { it.group }.filter { it != SCREENS }.distinct()
 }

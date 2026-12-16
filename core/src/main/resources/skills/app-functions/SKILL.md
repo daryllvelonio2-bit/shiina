@@ -1,32 +1,32 @@
 ---
 name: app-functions
-display: App 自带函数
-description: 安卓 16 起有的 App 自带可直接调用的函数(AppFunctions),能用就不点界面
-aliases: ["AppFunctions", "app function", "应用函数"]
-terms: ["AppFunctions", "app_function", "应用函数", "不点界面", "后台执行", "设备状态"]
+display: Built-in app functions
+description: Built-in directly callable functions (AppFunctions) that apps provide on Android 16+, used instead of tapping through the UI whenever available
+aliases: ["AppFunctions", "app function", "app functions"]
+terms: ["AppFunctions", "app_function", "app functions", "without tapping the UI", "run in background", "device status"]
 ---
-## 入口
+## Entry
 
-安卓 16(SDK 36)及以上,有的 App 声明了可以直接调用的函数(AppFunctions):系统在后台拉起 App 执行,不用打开界面,结果直接返回。操作某个 App 之前,先查它有没有合适的函数;没有、或手机低于安卓 16,就照常操作界面。
+On Android 16 (SDK 36) and above, some apps declare directly callable functions (AppFunctions): the system launches the app in the background to run them, with no UI opened, and returns the result directly. Before operating an app, first check whether it has a suitable function; if not, or the phone is below Android 16, operate the UI as usual.
 
-## 步骤
+## Steps
 
-1. **查函数**:用 `phone_system_command` 执行 `cmd app_function list-app-functions --package <包名>`。输出里有每个函数的 id(形如 `包名#函数名`)、参数和返回值说明。不知道包名时先按 App 名查到包名。
-2. **挑函数**:只挑说明里明确能完成这一步的函数。读状态、查找类(`get*`、`search*`、`list*`)可以直接用;会改数据或设置的,和在界面上做同样的事一样对待:用户没要求的改动不做。
-3. **执行**:`cmd app_function execute-app-function --package <包名> --function '<函数 id>' --parameters '<JSON 参数>'`。参数按说明写成一行 JSON,用单引号包住。
-4. **看结果**:返回的是结构化结果;报错时看错误信息改参数再试一次,还不行就回到界面操作。
+1. **Find functions**: use `phone_system_command` to run `cmd app_function list-app-functions --package <package name>`. The output lists each function's id (shaped like `<package>#<function>`), parameters, and return value. If you do not know the package name, look it up by app name first.
+2. **Pick a function**: only pick a function whose description clearly completes this step. Read-only and lookup functions (`get*`, `search*`, `list*`) can be used directly; functions that change data or settings get the same treatment as doing the same thing in the UI: do not make changes the user did not ask for.
+3. **Run it**: `cmd app_function execute-app-function --package <package name> --function '<function id>' --parameters '<JSON parameters>'`. Write parameters as one line of JSON per the description, wrapped in single quotes.
+4. **Check the result**: the return value is structured; on error, read the error message, fix the parameters, and retry once -- if that fails, go back to operating the UI.
 
-## 容易出错的地方
+## Common pitfalls
 
-- `cmd app_function` 不存在或列表为空:手机低于安卓 16,或这个 App 没有提供函数,直接走界面,不要反复换写法。
-- 函数 id 要写全(带包名和 `#`),参数名和类型要和说明一致。
-- 函数只在后台执行,屏幕上看不到变化;不要因为界面没变就重复执行。
-- 用户禁止 Mika 访问的 App,也不要调用它的函数。
+- `cmd app_function` does not exist or the list is empty: the phone is below Android 16, or the app provides no functions; go straight to the UI instead of retrying different spellings.
+- Write the full function id (with package name and `#`); parameter names and types must match the description.
+- Functions run only in the background; you will see no change on screen. Do not re-run just because the UI looks unchanged.
+- For apps the user has forbidden Shiina to access, do not call their functions either.
 
-## 怎样算办成(核实证据)
+## What counts as done (verification evidence)
 
-函数返回成功,返回的内容(或再调用一次读状态的函数)能证明这一步做到了;需要的时候再打开 App 看一眼。
+The function returns successfully, and what it returns (or a further read-only call) proves this step was completed; open the app and look when needed.
 
-## 什么时候停下交给用户
+## When to stop and hand over to the user
 
-函数要的参数只有用户知道(账号、金额、收件人不止一种可能),或者要做的是付款、删除这类不可撤回的事时,先问用户。
+When a required parameter is known only to the user (account, amount, recipient with several possibilities), or the action is irreversible -- payment, deletion, and the like -- ask the user first.

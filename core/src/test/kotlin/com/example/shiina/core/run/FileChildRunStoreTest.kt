@@ -6,7 +6,7 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 
-/** P28 core: 子 Run 文件账本重开不丢,进行中的变未知,已结束的按最近条数裁剪。 */
+/** P28 core: the child-run file ledger survives reopening; in-flight runs become unknown, finished ones are trimmed to the most recent count. */
 class FileChildRunStoreTest {
     private fun tempFile(): File = File(Files.createTempDirectory("child-store").toFile(), "children.json")
 
@@ -23,7 +23,7 @@ class FileChildRunStoreTest {
         assertEquals(ChildPhase.Completed, reopened.get("done")!!.phase)
         assertEquals("res-done", reopened.get("done")!!.result)
         assertEquals("goal-done", reopened.get("done")!!.goal)
-        // 进程没了时还在跑的子任务只能记为未知,绝不重跑;改写也落盘。
+        // A sub-task still running when the process died can only be recorded unknown, never re-run; the rewrite also lands on disk.
         assertEquals(ChildPhase.Unknown, reopened.get("busy")!!.phase)
         assertEquals(ChildPhase.Unknown, FileChildRunStore(file).get("busy")!!.phase)
     }

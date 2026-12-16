@@ -6,19 +6,19 @@ import com.example.shiina.core.model.ModelErrors
 import kotlin.random.Random
 
 /**
- * 模型调用遇到一时的故障要不要再试、等多久。一时的故障:限流(429)、服务端出错(5xx)、连不上 / 连接被断 / 超时、
- * 流式回复没收尾连接就断了(这时回复还没写进历史、也没执行任何工具,重发是安全的)。
- * 其余错误(Key、额度、模型名、内容被拒、其他 4xx、解析不了)再试也一样,不重试;上下文超长另由压缩处理。
- * 限流带了 Retry-After 就照它等(有上限);其余按指数退避加抖动,每次调用最多重试 [maxRetries] 次。
- * 一个任务里花在等重试上的总时间有上限 [taskWaitBudgetMs](默认 5 分钟,只是安全网):用完之后再出错就直接交出,不再等。
- * 纯函数:抖动由 [jitter] 给(0..1),测试里换成定值。
+ * Whether a model call's transient failure should be retried, and how long to wait. Transient failures: rate limit (429), server errors (5xx), unreachable / broken connection / timeout,
+ * a streamed reply whose connection dropped before finishing (the reply is not yet in history and no tool ran, so resending is safe).
+ * Other errors (Key, quota, model name, content refused, other 4xx, unparseable) stay the same on retry and are not retried; context-too-long is handled by compaction.
+ * When a rate limit carries Retry-After, wait by it (capped); otherwise exponential backoff with jitter, at most [maxRetries] retries per call.
+ * Total retry-wait time within one task is capped at [taskWaitBudgetMs] (5 minutes by default, just a safety net): once used up, further errors are delivered without waiting.
+ * Pure function: jitter comes from [jitter] (0..1), fixed values in tests.
  */
 class RetryPolicy(
     val maxRetries: Int = 3,
     private val baseMs: Long = 1_000,
     private val maxBackoffMs: Long = 8_000,
     private val retryAfterCapMs: Long = 30_000,
-    /** 一个任务里所有重试等待加起来的上限。 */
+    /** Cap on all retry waiting summed within one task. */
     val taskWaitBudgetMs: Long = 5 * 60_000,
     private val jitter: () -> Double = { Random.nextDouble() },
 ) {
@@ -27,15 +27,15 @@ class RetryPolicy(
     }
 
     /**
-     * 这次调用已重试 [retriesSoFar] 次后又遇到 [e],本任务已为重试等了 [waitedInTaskMs]:返回再试前要等的毫秒数;
-     * 不该再试(不是一时的故障、次数到了、等这一次会超出任务的等待上限)为 null。
-     * [maxRetries] 可以在这一次调用里临时压低(组里有下一个成员时,同一成员只试一次)。
+     * After this call already retried [retriesSoFar] times it hit [e] again, and this task has waited [waitedInTaskMs] for retries: returns milliseconds to wait before retrying;
+     * null when retrying is wrong (not transient, retry count reached, or this wait would exceed the task wait cap).
+     * [maxRetries] may be temporarily lowered within this call (when a next group member exists, each member is tried only once).
      */
     fun delayFor(e: Throwable, retriesSoFar: Int, waitedInTaskMs: Long = 0, maxRetries: Int = this.maxRetries): Long? {
         if (retriesSoFar >= maxRetries || !transient(e)) return null
         val wait = (e as? ModelError.RateLimited)?.retryAfterMs?.coerceIn(MIN_RETRY_AFTER_MS, retryAfterCapMs) ?: run {
             val ceiling = minOf(maxBackoffMs, baseMs shl minOf(retriesSoFar, 20))
-            // 一半固定、一半随机:同时出错的几个任务不会在同一刻再撞上去
+            // Half fixed, half random: several tasks failing together will not collide again at the same instant
             ceiling / 2 + (ceiling / 2 * jitter().coerceIn(0.0, 1.0)).toLong()
         }
         return wait.takeIf { waitedInTaskMs + it <= taskWaitBudgetMs }
@@ -44,13 +44,13 @@ class RetryPolicy(
     companion object {
         private const val MIN_RETRY_AFTER_MS = 1_000L
 
-        /** 不重试:出错就交出(轻量模型出错时这一步直接改问主模型)。 */
+        /** No retry: deliver the error (a lightweight-model error sends this step straight to the main model). */
         val NONE = RetryPolicy(maxRetries = 0)
 
-        /** 一时的故障,过一会儿再发同一个请求可能就好了。 */
+        /** A transient failure; resending the same request shortly may succeed. */
         fun transient(e: Throwable): Boolean = ModelErrors.transient(e)
 
-        /** 运行记录里这次故障的名字。 */
+        /** Name of this failure in the run record. */
         fun label(e: Throwable): String = when (e) {
             is ModelError.RateLimited -> "rate_limited"
             is ModelError.Network -> "network"

@@ -3,29 +3,29 @@ package com.example.shiina.core.agent
 import com.example.shiina.core.model.ChatModel
 import com.example.shiina.core.tool.Verb
 
-/** 决定下一步用哪个模型时看的上一步情况。 */
+/** The previous step's situation consulted when deciding which model the next step uses. */
 data class StepContext(
     val step: Int,
     val lastOk: Boolean,
     val lastHadGuard: Boolean,
-    /** 上一步之后画面变没变;读屏一类不报时为 null。 */
+    /** Whether the screen changed after the previous step; null when reads and similar do not report it. */
     val lastChanged: Boolean?,
-    /** 回放交还、批量停止、核查退回、接管或追问恢复。 */
+    /** Replay handback, batch stop, review send-back, handover, or follow-up recovery. */
     val lastWasRecovery: Boolean,
     val sameAppAsLast: Boolean,
-    /** 要发出的上下文里有截图;不看图的轻量模型不能接。 */
+    /** The context to send contains screenshots; a lightweight model that cannot view images cannot take it. */
     val hasImages: Boolean = false,
-    /** 上一条模型回复之后用户又说了话(插话):要重新理解目标,这一步给主模型。 */
+    /** The user spoke again after the last model reply (a steer): the goal must be re-understood, so this step goes to the main model. */
     val userSpoke: Boolean = false,
 )
 
 /**
- * 实验开关 lightSteps 的分工:简单步给轻量模型,其余给主模型。
- * 轻量模型没配、不支持工具调用时恒用主模型。一步出了错误、守卫提示或画面没变,接下来 [TROUBLE_STEPS] 步强制主模型。
- * 用户刚插了话的那一步([StepContext.userSpoke])也给主模型。
+ * The lightSteps experiment split: simple steps to the lightweight model, the rest to the main model.
+ * No lightweight model configured, or it does not support tool calls: always the main model. After a step errors, draws a guard hint, or leaves the screen unchanged, the next [TROUBLE_STEPS] steps force the main model.
+ * The step where the user just steered ([StepContext.userSpoke]) also goes to the main model.
  *
- * 轻量侧沿用多级备援(Light Waterfall Chain):当前轻量模型不可用时依次切到下一个,全部用尽才回退主模型。
- * 主模型、轻量模型都可以是模型组([ModelPool]);[pick] 返回的是池本身,池再按成员选,失败换成员。
+ * The lightweight side uses a multi-level fallback (Light Waterfall Chain): when the current lightweight model is unavailable, switch to the next in turn, falling back to the main model only when all are exhausted.
+ * Both main and lightweight models may be model groups ([ModelPool]); [pick] returns the pool itself, which then picks by member and switches on failure.
  */
 class ModelRouter(
     private val main: ChatModel,
@@ -33,23 +33,23 @@ class ModelRouter(
     private val fallbacks: List<ChatModel> = emptyList(),
 ) {
     private val mainPool: ModelPool = main.asPool()
-    /** 轻量侧备援链;每一级都可能是单个模型或一个模型组。 */
+    /** Lightweight-side fallback chain; each level may be a single model or a model group. */
     private val lightChain: List<ChatModel> = listOfNotNull(light) + fallbacks
     private val lightPools: List<ModelPool> = lightChain.map { it.asPool() }
     private var lightIndex = 0
     private var forcedMain = 0
     private var disabled = false
 
-    /** 当前活跃的轻量模型(可能是组)。 */
+    /** Currently active lightweight model (possibly a group). */
     val currentLight: ChatModel? get() = lightChain.getOrNull(lightIndex)
     private val currentPool: ModelPool? get() = lightPools.getOrNull(lightIndex)
 
-    /** 轻量模型能不能接手机步;不能时 lightSteps 不生效。组里只要有一个支持工具的成员就行,具体到每一步再按 need 过滤。 */
+    /** Whether the lightweight model can take phone steps; lightSteps is inert when it cannot. For a group, one tool-supporting member suffices; each step is then filtered by need. */
     val active: Boolean get() = !disabled && currentPool?.members?.any { it.model.capabilities.toolCalls } == true
 
     /**
-     * 轻量模型出了重试也没用的错(Key、额度、模型名、请求不对):
-     * 若有备援轻量模型，切换到下一个备援；否则余下都用主模型。
+     * The lightweight model hit an error retries cannot fix (Key, quota, model name, bad request):
+     * when a fallback lightweight model exists, switch to the next fallback; otherwise the main model for the rest.
      */
     fun disable() {
         if (!switchToNextLight()) {
@@ -57,7 +57,7 @@ class ModelRouter(
         }
     }
 
-    /** 尝试切到下一个轻量备援模型，成功返回 true，无更多备援返回 false */
+    /** Try switching to the next lightweight fallback model; true on success, false when no fallbacks remain */
     fun switchToNextLight(): Boolean {
         if (lightIndex + 1 < lightChain.size) {
             lightIndex++
@@ -78,13 +78,13 @@ class ModelRouter(
         return if (simple) l else main
     }
 
-    /** 出了状况(含轻量模型调用失败、回复被改派给主模型):之后 [TROUBLE_STEPS] 步用主模型。 */
+    /** Trouble occurred (including a lightweight-model call failure or its reply being reassigned to the main model): use the main model for the next [TROUBLE_STEPS] steps. */
     fun noteTrouble() { forcedMain = TROUBLE_STEPS }
 
-    /** 这个模型是不是轻量侧(含备援)的成员(不是按对象相等:组里换过成员也要认得出);轻量池本身也算。 */
+    /** Whether this model is a lightweight-side (incl. fallback) member (not by identity: group member changes must still be recognised); the lightweight pool itself counts. */
     fun isLight(m: ChatModel): Boolean = lightChain.any { it === m } || lightPools.any { it.owns(m) }
 
-    /** 这个成员属于哪个模型组;单模型为 null。组本身作为成员传进来时也算。 */
+    /** Which model group this member belongs to; null for a single model. A group passed in as a member itself also counts. */
     fun groupOf(m: ChatModel): String? {
         val pool = if (isLight(m)) {
             lightChain.firstOrNull { it === m }?.asPool() ?: lightPools.firstOrNull { it.owns(m) }
@@ -96,25 +96,25 @@ class ModelRouter(
 
     companion object {
         const val TROUBLE_STEPS = 2
-        /** 轻量模型给出这些调用(还有 do_steps)时不执行,这一步改问主模型:放弃、确认、接管、追问、沙箱命令、root 命令都由主模型决定。 */
+        /** When the lightweight model emits these calls (plus do_steps), do not execute them; this step re-asks the main model: giving up, confirming, handover, follow-ups, sandbox commands, and root commands are all decided by the main model. */
         private val MAIN_ONLY_VERBS = setOf(Verb.EndNotDone, Verb.RequestConfirmation, Verb.HandToUser, Verb.AskUser, Verb.HandleObstacle,
             Verb.PhoneRun, Verb.Collect, Verb.PhoneFind, Verb.PhoneDialog, Verb.PhoneGesture, Verb.PhoneCommand,
-            // 以 root 身份跑的是模型写的命令,和 phone_system_command 一样只让主模型写
+            // Commands run as root are model-written, like phone_system_command only the main model may write them
             Verb.RootCommand) +
-            // 沙箱里跑的是模型写的命令:只让主模型写
+            // Commands run in the sandbox are model-written: only the main model may write them
             setOf(Verb.RunCommand, Verb.RunBundledScript, Verb.ReadFile, Verb.WriteFile, Verb.SearchFiles, Verb.ShareFile, Verb.ViewImage, Verb.ListFolderFiles,
                 Verb.EditFile, Verb.ListFiles, Verb.JobStatus, Verb.JobOutput, Verb.JobStop)
-        /** 只能由主模型给出的调用([name] 是工具名,[verb] 是它做的动作)。 */
+        /** Calls only the main model may emit ([name] is the tool name, [verb] is the action it performs). */
         fun mainOnly(name: String, verb: Verb?): Boolean = name == DO_STEPS_TOOL || verb in MAIN_ONLY_VERBS
 
-        /** 这些动作之后的一步算恢复(等过用户)。 */
+        /** The step after these actions counts as a recovery (waited on the user). */
         internal val RECOVERY_VERBS = setOf(Verb.HandToUser, Verb.AskUser, Verb.RequestConfirmation)
-        /** 这些动作会换前台 App 或网页(打开网址、换标签);之后的一步不算同一个地方。 */
+        /** These actions change the foreground app or web page (opening a URL, switching tabs); the next step is not in the same place. */
         internal val APP_SWITCH_VERBS = setOf(Verb.LaunchApp, Verb.OpenLink, Verb.ShareText, Verb.ShowAlarms, Verb.AddCalendarEvent, Verb.Navigate, Verb.Tabs)
     }
 }
 
-/** AgentLoop 用:记下每一步的情况,拼出下一步的 [StepContext]。 */
+/** For AgentLoop: record each step's situation and assemble the next step's [StepContext]. */
 internal class StepTrack {
     private var ok = true
     private var guard = false
@@ -127,8 +127,8 @@ internal class StepTrack {
     fun context(step: Int, hasImages: Boolean) =
         StepContext(step, ok, guard, changed, recovery, !switched && app != null && app == appBefore, hasImages)
 
-    /** [app] 为 null 表示这一步的结果没报前台 App,沿用之前的。 */
-    /** 刚从回放交还、批量停止这类状况里恢复:下一步按恢复步算。在 [after] 之后调用。 */
+    /** [app] null means this step's result reported no foreground app; keep the previous one. */
+    /** Just recovered from a replay handback, batch stop, or similar: the next step counts as a recovery step. Call after [after]. */
     fun markRecovery() { recovery = true }
 
     fun after(verb: Verb?, ok: Boolean, guard: Boolean, changed: Boolean?, recovery: Boolean, app: String?) {

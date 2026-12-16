@@ -25,7 +25,7 @@ class ResourceScopeTest {
         fun release() { released += name }
     }
 
-    /** 建好之后、交回调用方之前任务被取消:换线程的 withContext 交回时抛取消,资源仍归作用域,收尾时放掉。 */
+    /** The task was cancelled after construction but before handing back to the caller: withContext on a switched thread throws cancellation on return, the resource still belongs to the scope, and cleanup releases it. */
     @Test
     fun cancelledRightAfterCreationStillReleased() = runBlocking {
         val scope = ResourceScope()
@@ -53,7 +53,7 @@ class ResourceScopeTest {
         assertEquals(listOf("c", "b", "a"), released)
     }
 
-    /** 放掉也在登记时给的上下文里做(如只能在主线程关的东西)。 */
+    /** Releasing also happens in the context given at registration (say, something closable only on the main thread). */
     @Test
     fun releaseRunsInAcquireContext() = runBlocking {
         val pool = Executors.newSingleThreadExecutor { Thread(it, "owner-thread") }
@@ -68,7 +68,7 @@ class ResourceScopeTest {
         }
     }
 
-    /** 一个放不掉,其余照放;第一个错误在全部放完后抛出。 */
+    /** One that cannot be released does not stop the rest; the first error is thrown after all are released. */
     @Test
     fun failingReleaseDoesNotSkipOthers() = runBlocking {
         val scope = ResourceScope()
@@ -84,7 +84,7 @@ class ResourceScopeTest {
         assertEquals(listOf("c", "a"), released)
     }
 
-    /** 作用域已关:再建出来的立即放掉,调用方拿到错误而不是一个没人管的资源。 */
+    /** The scope is closed: anything built afterwards is released immediately, and the caller gets the error instead of an unmanaged resource. */
     @Test
     fun acquireAfterCloseReleasesImmediately() = runBlocking {
         val scope = ResourceScope()
@@ -98,7 +98,7 @@ class ResourceScopeTest {
         assertEquals(listOf("late"), released)
     }
 
-    /** 多个线程同时登记、同时关:每个恰好放一次。 */
+    /** Many threads register and close at once: each is released exactly once. */
     @Test
     fun concurrentAcquireAndCloseReleaseEachOnce() = runBlocking {
         repeat(50) { round ->

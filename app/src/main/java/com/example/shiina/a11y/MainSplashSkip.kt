@@ -14,6 +14,7 @@ import com.example.shiina.core.cap.phone.SplashAd
 import com.example.shiina.core.cap.phone.SplashAdSkipper
 import com.example.shiina.core.screen.uistate.SkipScan
 import com.example.shiina.core.screen.uistate.SplashMemory
+import com.example.shiina.device.SystemPackages
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +32,7 @@ import java.util.concurrent.ConcurrentHashMap
  * P101 main-screen splash-ad skipping: when the user opens a new app
  * themselves, watch that app for a few seconds and tap its Skip button
  * when one appears (the same targeted scan + pick rules core's
- * [SplashAdSkipper] uses on the agent screen). Adapted from Mika's
+ * [SplashAdSkipper] uses on the agent screen). Adapted from Shiina's
  * `MainSplashSkip`/`SplashScan`/`SplashButtons` (Apache-2.0):
  * [allowed] decides per package at watch start (the ScreenAccessibility
  * caller honours the skip-splash pref and the PhoneOpsPrefs blocked list).
@@ -58,7 +59,7 @@ internal class MainSplashSkip(
                 Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0,
             ).mapNotNull { it.activityInfo?.packageName }
         }.getOrDefault(emptyList())
-        setOf(service.packageName, "com.android.systemui", "android") + home
+        setOf(service.packageName, SystemPackages.SYSTEM_UI, "android") + home
     }
 
     private val scan = SplashScan(
@@ -137,7 +138,7 @@ internal class MainSplashSkip(
         const val WATCH_MS = 10_000L
         private const val TAP_MS = 50L
         private const val CLICK_PARENTS = 5
-        /** Hover/explore/focus events: not page-content changes (Mika's AndroidScreen set). */
+        /** Hover/explore/focus events: not page-content changes (Shiina's AndroidScreen set). */
         private const val IGNORED_EVENTS =
             android.view.accessibility.AccessibilityEvent.TYPE_VIEW_HOVER_ENTER or
                 android.view.accessibility.AccessibilityEvent.TYPE_VIEW_HOVER_EXIT or
@@ -226,8 +227,8 @@ internal class SplashScan(
     }
 
     companion object {
-        val TEXTS = listOf("跳过", "skip")
-        val MORE_TEXTS = listOf("跳過", "关闭广告")
+        val TEXTS = listOf("Skip", "skip")
+        val MORE_TEXTS = listOf("Skip", "Close ad")
         val IDS = listOf("tt_splash_skip_btn", "skip", "skip_view", "skip_btn", "btn_skip", "tv_skip", "splash_skip", "ksad_splash_skip_view")
     }
 }

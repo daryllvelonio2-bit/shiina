@@ -1,5 +1,6 @@
 package com.example.shiina.voice
 
+import com.example.shiina.core.model.Pcm16
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer

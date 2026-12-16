@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** 一次变更;[undoToken] 交给 [MemoryStore.undo] 可恢复到变更之前。 */
+/** One change; [undoToken] passed to [MemoryStore.undo] restores the state before the change. */
 sealed interface Change {
     val undoToken: String
 
@@ -13,19 +13,19 @@ sealed interface Change {
     data class Forgot(val before: MemoryItem, override val undoToken: String) : Change
 }
 
-/** 整份读写;加密落盘由 app 层实现。 */
+/** Whole-file read/write; encrypted storage is implemented in the app layer. */
 interface MemoryPersistence {
     fun load(): List<MemoryItem>
     fun save(items: List<MemoryItem>)
 }
 
-/** [code]:`sensitive`(只有没让记的自动提取会碰到)|`too_long`|`memory_full`|`not_found`|`duplicate_id`|`unavailable`(记忆文件暂时读不出)。 */
+/** [code]: `sensitive` (only automatic extraction that the user did not ask to remember touches this) | `too_long` | `memory_full` | `not_found` | `duplicate_id` | `unavailable` (the memory file cannot currently be read). */
 class MemoryRejected(val code: String) : Exception(code)
 
 /**
- * 记忆的唯一写入口。所有写方法共用一把锁:并行任务的写入串行化。
- * 用户没开口让记的(自动提取)写入前过 [SensitiveFilter];用户亲口让记、让改的([userAsked])照存——用户的要求就是依据。
- * 每次变更整份落盘;撤销令牌只在内存里保留最近 [UNDO_KEEP] 个。
+ * The only write entry point for memory. All write methods share one lock: writes from parallel tasks are serialised.
+ * Writes the user did not ask for (automatic extraction) pass [SensitiveFilter] before being stored; what the user personally asked to remember or change ([userAsked]) is stored as-is -- the user's request is itself the basis.
+ * Every change is written to disk in full; undo tokens keep only the most recent [UNDO_KEEP] in memory.
  */
 class MemoryStore(
     private val persistence: MemoryPersistence,
@@ -33,21 +33,21 @@ class MemoryStore(
     private val ids: () -> String,
     val limit: Int = 500,
     /**
-     * 用户让 Mika 记一件事、而内容里有用户自己没说过的具体值时:false(默认)不收;true 照存,来源记成 `inferred`
-     * (见 [MemorySource])。由「记忆与技能」里的开关定,每次保存时现读。
+     * When the user asks Shiina to remember something whose content contains specific values the user never said: false (the default) rejects it; true stores it, with the source recorded as `inferred`
+     * (see [MemorySource]). Controlled by the switch in "Memory and skills", read fresh on every save.
      */
     val inferenceAllowed: () -> Boolean = { false },
 ) {
     private val lock = Any()
-    // 读不出(密钥库一时不可用)时先当空的用,但不许写:写了就会用空表盖掉真正的记忆文件
+    // When the file cannot be read (the keystore is temporarily unavailable), treat it as empty for use but never write: writing would overwrite the real memory file with an empty table
     @Volatile private var loaded = false
     private val _items = MutableStateFlow(tryLoad() ?: emptyList())
     val items: StateFlow<List<MemoryItem>> = _items.asStateFlow()
 
-    /** 记忆文件这次读到了没有;false 时写入一律拒绝(`unavailable`),[reloadIfNeeded] 下次再试。 */
+    /** Whether the memory file was read this time; when false, writes are refused (`unavailable`) and [reloadIfNeeded] retries next time. */
     val available: Boolean get() = loaded
 
-    /** 之前没读出来就再读一次(每个任务开始、每次写入前调用);读到返回 true。 */
+    /** If it was not read before, read it again (called at the start of each task and before each write); returns true when read. */
     fun reloadIfNeeded(): Boolean = synchronized(lock) {
         if (loaded) return true
         val got = tryLoad() ?: return false
@@ -55,14 +55,14 @@ class MemoryStore(
         true
     }
 
-    // 做法(用户亲口要求「以后都这样做」)不再等批准:以前存成待批准的读进来就按生效处理
+    // Procedures (the user personally asked for "always do it this way") no longer wait for approval: ones previously stored as pending are treated as active on read
     private fun tryLoad(): List<MemoryItem>? = try {
         persistence.load().map { if (it.status == MemoryStatus.pending) it.copy(status = MemoryStatus.active) else it }.also { loaded = true }
     } catch (e: Exception) {
         null
     }
 
-    // 插入顺序即新旧顺序,超出时丢最旧的
+    // Insertion order is oldest-to-newest; when over capacity, drop the oldest
     private val undos = LinkedHashMap<String, Change>()
 
     fun add(kind: MemoryKind, content: String, keywords: List<String>, source: MemorySource, userAsked: Boolean = false): Result<Change.Added> = synchronized(lock) {
@@ -84,7 +84,7 @@ class MemoryStore(
     }
 
     /**
-     * [keywords]/[source] 为 null 时沿用原值;改了内容时 [MemoryItem.replaces] 记下改之前那份。[userAsked] 同 [add]。
+     * When [keywords]/[source] are null the original value is kept; when the content changes, [MemoryItem.replaces] records what it was before. [userAsked] is as in [add].
      */
     fun update(id: String, content: String, keywords: List<String>?, source: MemorySource?, userAsked: Boolean = false): Result<Change.Updated> = synchronized(lock) {
         if (!reloadIfNeeded()) return Result.failure(MemoryRejected("unavailable"))
@@ -97,7 +97,7 @@ class MemoryStore(
         check(text, kws, src, userAsked)?.let { return Result.failure(it) }
         val item = before.copy(
             content = text, keywords = kws, source = src, updatedAt = clock(),
-            // 还在待批准时再改,replaces 仍是上一次批准过的那份(新条目没有,为 null):「不要」只回到批准过的内容
+            // If edited again while still pending, replaces is still the last approved version (null for a brand-new entry): "do not" returns only to the approved content
             replaces = when {
                 before.status == MemoryStatus.pending -> before.replaces
                 text != before.content -> before.content
@@ -118,22 +118,22 @@ class MemoryStore(
     }
 
     /**
-     * 令牌未知、过期或已用过 → false。撤销只在条目仍是这次改后的样子时才做(之后又被改过/忘掉 → false),
-     * 免得把后来的改动一并抹掉;新增的撤销也一样,条目在新增之后被改过就不整条删掉。落盘失败时抛出,令牌保留可重试。
+     * An unknown, expired or already-used token -> false. Undo only happens while the entry is still as this change left it (changed or forgotten since -> false),
+     * so later changes are not wiped along with it; for an addition the same applies: if the entry was changed after being added, it is not deleted wholesale. A failed write throws, and the token is kept for a retry.
      */
     fun undo(token: String): Boolean = synchronized(lock) {
         val change = undos[token] ?: return false
         val cur = _items.value
         val next = when (change) {
             is Change.Added -> {
-                // 新增之后又被改过(批准后又被模型改成待批准、用户在设置里改了内容)就不删:删了会把这些改动
-                // 连同原来批准过的做法一起抹掉;只看和 [Change.Updated] 同样的字段
+                // If changed again after being added (approved, then edited by the model into pending, or edited in settings), do not delete: deleting would wipe those changes
+                // together with the originally approved procedure; only the same fields as for [Change.Updated] are checked
                 val now = cur.find { it.id == change.item.id }
                 if (now != null && (now.content != change.item.content || now.keywords != change.item.keywords || now.source != change.item.source)) return false
                 cur.filter { it.id != change.item.id }
             }
             is Change.Updated -> {
-                // 只看这次改动的字段;之后的使用计数、置顶不算「又被改过」,恢复时也保留
+                // Only the fields this change touched are checked; later use counts and pinning do not count as "changed again", and are preserved on restore
                 val now = cur.find { it.id == change.item.id }
                 if (now == null || now.content != change.item.content || now.keywords != change.item.keywords || now.source != change.item.source) return false
                 val restored = change.before.copy(useCount = now.useCount, lastUsedAt = now.lastUsedAt, pinned = now.pinned)
@@ -160,7 +160,7 @@ class MemoryStore(
         commit(_items.value.map { if (it.id in set) it.copy(useCount = it.useCount + 1, lastUsedAt = now) else it })
     }
 
-    /** 用户要全部清除:读不出的原文件也一并用空表覆盖,这正是用户的意思。 */
+    /** The user wants everything cleared: an unreadable original file is overwritten with an empty table too -- that is exactly what the user asked for. */
     fun clearAll(): Unit = synchronized(lock) {
         undos.clear()
         loaded = true
@@ -179,7 +179,7 @@ class MemoryStore(
         keywords.map(::clean).filter { it.isNotEmpty() }.distinct().take(MAX_KEYWORDS)
 
     private fun commit(next: List<MemoryItem>) {
-        // 兜底:任何写入都不能在没读到原文件时发生
+        // Fallback: no write may ever happen before the original file was read
         check(loaded) { "memory not loaded" }
         persistence.save(next)
         _items.value = next
@@ -198,10 +198,10 @@ class MemoryStore(
         const val UNDO_KEEP = 50
         private val WHITESPACE = Regex("\\s+")
 
-        // 换行、连续空白压成一个空格:记忆块按行编号,内容里不能有换行
+        // Newlines and runs of whitespace are collapsed to one space: the memory block numbers lines, so content must not contain newlines
         private fun clean(content: String) = WHITESPACE.replace(content.trim(), " ")
 
-        /** 输入框里的字数按存进去的样子算([clean] 之后),免得和实际能不能存对不上。 */
+        /** The character count in the input box is counted as stored ([clean] applied), so it matches what can actually be stored. */
         fun storedLength(content: String): Int = clean(content).length
     }
 }

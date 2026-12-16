@@ -20,37 +20,37 @@ import kotlinx.serialization.json.contentOrNull
 enum class NoteKind { added, updated, forgot, pending }
 
 /**
- * 结果卡片下的一行。只带种类和编号,不带记忆内容:对话文件是明文,内容每次从加密的记忆里现取([text])。
- * [undoToken] 交给 [MemoryStore.undo]。[NoteKind.pending] 和 [pendingId] 是以前做法要批准时存下的,只为读旧对话留着,现在不再产生。
+ * One line under the result card. It carries only the kind and id, not the memory content: the conversation file is plaintext, and the content is fetched from the encrypted memory each time ([text]).
+ * [undoToken] goes to [MemoryStore.undo]. [NoteKind.pending] and [pendingId] were stored when procedures used to require approval; they remain only so old conversations can be read, and are no longer produced.
  */
 @kotlinx.serialization.Serializable
 data class MemoryNote(val kind: NoteKind, val memoryId: String, val undoToken: String?, val pendingId: String?) {
-    /** [item] 是 [memoryId] 此刻的那条;已经不在了(删掉、清空)时写「一条已删除的记忆」。 */
+    /** [item] is the current entry for [memoryId]; when it is gone (deleted, cleared) write "a deleted memory". */
     fun text(item: MemoryItem?): String {
         val content = item?.content ?: DELETED
         return when (kind) {
-            NoteKind.added -> "记住了:$content"
-            NoteKind.updated -> "更新了:$content" + (item?.replaces?.let { "(原来:$it)" } ?: "")
-            NoteKind.forgot -> if (item == null) "忘掉了一条记忆" else "忘掉了:$content"
-            NoteKind.pending -> "要我以后都这样做吗?$content"
+            NoteKind.added -> "remembered: $content"
+            NoteKind.updated -> "updated: $content" + (item?.replaces?.let { "(was: $it)" } ?: "")
+            NoteKind.forgot -> if (item == null) "forgot a memory" else "forgot: $content"
+            NoteKind.pending -> "Should I always do this from now on? $content"
         }
     }
 
     companion object {
-        const val DELETED = "一条已删除的记忆"
+        const val DELETED = "a deleted memory"
     }
 }
 
 /**
- * 任务结束后的一次单独调用(轻量模型,不带工具):只看用户本次说的话和相关的已有记忆,给出增改删。
- * 模型给的每一条都由代码再校验一遍;模型出错或回复不合格时什么也不做,不影响任务结局。
+ * A separate call after the task ends (lightweight model, no tools): look only at what the user said this time and related existing memories, and propose additions, edits and deletions.
+ * Every entry the model gives is validated again in code; if the model errs or its reply is unusable, do nothing, without affecting the task outcome.
  */
 class MemoryExtractor(private val model: ChatModel) {
     suspend fun extract(utterances: List<String>, related: List<MemoryItem>, store: MemoryStore, source: (String) -> MemorySource): List<Change> {
         if (utterances.none { it.isNotBlank() }) return emptyList()
         val labels = related.take(MAX_RELATED).mapIndexed { i, m -> "#${i + 1}" to m }.toMap()
         val ops = try {
-            ModelJson.completeParsed(model, PROMPT, listOf(Message(Role.User, listOf(Part.Text(request(utterances, labels))), Author.Mika)), ::parse)
+            ModelJson.completeParsed(model, PROMPT, listOf(Message(Role.User, listOf(Part.Text(request(utterances, labels))), Author.Shiina)), ::parse)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -66,7 +66,7 @@ class MemoryExtractor(private val model: ChatModel) {
         val keywords = (o["keywords"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content } ?: emptyList()
         val target = str("target")?.let { t -> labels[t] ?: labels["#$t"] }
         fun fromUser(content: String) = (listOf(content) + keywords).all { said.unsupportedSpecifics(it, quote).isEmpty() }
-        // 引的那句是用户让记的(「记住我家 wifi 密码是…」):用户的要求就是依据,不再过敏感信息那一关
+        // The quoted line is the user asking to remember it ("remember that my home wifi password is..."): the user's request is itself the basis, so skip the sensitive-information check
         val asked = said.quotedClauses(quote).any { clauses -> clauses.any(MemoryRequests::asksToRemember) }
         return when (str("op")) {
             "add" -> {
@@ -76,7 +76,7 @@ class MemoryExtractor(private val model: ChatModel) {
             }
             "update" -> {
                 val t = target ?: return null
-                // 一次性参数不能把长期偏好改掉
+                // A one-off parameter must not change a long-term preference
                 if (ONE_OFF.containsMatchIn(quote)) return null
                 val content = str("content")?.takeIf(::fromUser) ?: return null
                 store.update(t.id, content, keywords.takeIf { it.isNotEmpty() }, source(quote), userAsked = asked).getOrNull()
@@ -91,12 +91,12 @@ class MemoryExtractor(private val model: ChatModel) {
     }
 
     private fun request(utterances: List<String>, labels: Map<String, MemoryItem>) = buildString {
-        appendLine("用户本次说的话:")
+        appendLine("What the user said this time:")
         utterances.filter { it.isNotBlank() }.forEachIndexed { i, u -> appendLine("${i + 1}. $u") }
         appendLine()
-        if (labels.isEmpty()) append("已有的相关记忆:无")
+        if (labels.isEmpty()) append("Related existing memories: None")
         else {
-            appendLine("已有的相关记忆:")
+            appendLine("Related existing memories:")
             labels.forEach { (label, m) -> appendLine("$label [${m.kind.name}] ${m.content}") }
         }
     }.trimEnd()
@@ -104,16 +104,16 @@ class MemoryExtractor(private val model: ChatModel) {
     companion object {
         const val MAX_OPS = 5
         const val MAX_RELATED = 10
-        private val FORGET = Regex("忘|别记|删|不用记|forget", RegexOption.IGNORE_CASE)
-        private val ONE_OFF = Regex("这次|这一次|今天先|this time", RegexOption.IGNORE_CASE)
+        private val FORGET = Regex("forget|don't remember|delete|no need to remember", RegexOption.IGNORE_CASE)
+        private val ONE_OFF = Regex("this time|for today|just for now", RegexOption.IGNORE_CASE)
 
         val PROMPT: String by lazy { Prompts.role("memory_extract") }
 
-        /** 与这次说的话相关的已有记忆(待批准的也给,免得重复提出同一条做法)。 */
+        /** Existing memories related to what was said this time (including pending ones, to avoid proposing the same procedure again). */
         fun related(utterances: List<String>, items: List<MemoryItem>): List<MemoryItem> =
             MemoryIndex(items).search(utterances.joinToString("\n"), MAX_RELATED, includePending = true).map { it.first }
 
-        /** 变更翻成结果卡片下的提示行。 */
+        /** Turn a change into the hint line under the result card. */
         fun notes(changes: List<Change>): List<MemoryNote> = changes.map { c ->
             when (c) {
                 is Change.Added -> MemoryNote(NoteKind.added, c.item.id, c.undoToken, null)
@@ -122,7 +122,7 @@ class MemoryExtractor(private val model: ChatModel) {
             }
         }
 
-        /** 回复里第一个能读的 JSON 对象(见 [ModelJson]);不合格返回 null。 */
+        /** The first readable JSON object in the reply (see [ModelJson]); null when unusable. */
         internal fun parse(text: String): List<JsonObject>? {
             val obj = ModelJson.firstObject(text) ?: return null
             return (obj.field("ops", "operations") as? JsonArray)?.mapNotNull { it as? JsonObject }

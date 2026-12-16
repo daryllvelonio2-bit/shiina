@@ -16,8 +16,8 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
 /**
- * 服务端在等上游时定时发 SSE 注释或空 `data:` 事件保活:字节一直在来,套接字的读超时永远不触发。
- * 只有保活、没有数据的流要在两倍读超时后按网络超时结束;数据之间夹着保活的健康流不受影响。
+ * While waiting for upstream, the server periodically sends SSE comments or empty `data:` events as keep-alives: bytes keep arriving, so the socket read timeout never fires.
+ * A stream with only keep-alives and no data must end as a network timeout after twice the read timeout; a healthy stream with keep-alives between data is unaffected.
  */
 class HttpSupportStreamStallTest {
     private val servers = mutableListOf<KeepAliveSseServer>()
@@ -29,7 +29,7 @@ class HttpSupportStreamStallTest {
     private fun http(readTimeoutMs: Long = READ_TIMEOUT_MS) =
         OkHttpClient.Builder().readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS).build()
 
-    /** 一种协议:适配器、一段完整回复(前几件带文字,其余到终态;每件是它的 `data:` 行)和读完得到的文字。 */
+    /** One protocol: the adapter, a complete reply (the first few pieces carry text, the rest reach the terminal state; each piece is its `data:` line) and the text read out at the end. */
     private class Protocol(
         val name: String,
         val build: (KeepAliveSseServer, OkHttpClient) -> StreamingChatModel,
@@ -43,45 +43,45 @@ class HttpSupportStreamStallTest {
 
     private val protocols = listOf(
         Protocol("Chat Completions", { s, http -> OpenAiCompatModel("${s.baseUrl}/v1", "k", "m", caps, http) },
-            listOf(listOf("""{"choices":[{"delta":{"content":"完整"}}]}""")),
+            listOf(listOf("""{"choices":[{"delta":{"content":"complete"}}]}""")),
             listOf(
                 listOf("""{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":9,"completion_tokens":2}}"""),
                 listOf("[DONE]"),
-            ), "完整"),
+            ), "complete"),
         Protocol("Messages", { s, http -> AnthropicModel(s.baseUrl, "k", "m", caps, http) },
             listOf(
                 listOf("""{"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":0}}}"""),
                 listOf("""{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"""),
-                listOf("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"完整"}}"""),
+                listOf("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"complete"}}"""),
             ),
             listOf(
                 listOf("""{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}"""),
                 listOf("""{"type":"message_stop"}"""),
-            ), "完整"),
+            ), "complete"),
         Protocol("Responses", { s, http -> ResponsesModel(s.baseUrl, BearerToken.fixed("k"), "m", caps, http) },
-            listOf(listOf("""{"type":"response.output_text.delta","delta":"完整"}""")),
+            listOf(listOf("""{"type":"response.output_text.delta","delta":"complete"}""")),
             listOf(
                 listOf("""{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":12,"output_tokens":4,"input_tokens_details":{"cached_tokens":8}}}}"""),
-            ), "完整"),
+            ), "complete"),
         Protocol("generateContent", { s, http -> GeminiModel(s.baseUrl, "k", "m", caps, http) },
-            listOf(listOf("""{"candidates":[{"content":{"parts":[{"text":"你"}]}}],"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":1}}""")),
+            listOf(listOf("""{"candidates":[{"content":{"parts":[{"text":"Hel"}]}}],"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":1}}""")),
             listOf(
-                listOf("""{"candidates":[{"content":{"parts":[{"text":"好"}]},"finishReason":"STOP"}]}"""),
+                listOf("""{"candidates":[{"content":{"parts":[{"text":"lo"}]},"finishReason":"STOP"}]}"""),
                 listOf("""{"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":4}}"""),
-            ), "你好"),
+            ), "Hello"),
     )
 
     private fun KeepAliveSseServer.Sink.events(list: List<List<String>>): Boolean =
         list.fold(true) { ok, lines -> ok && event(*lines.toTypedArray()) }
 
-    /** 读循环在 OkHttp 的回调线程上抛出、协程恢复时又复制一份(栈恢复),原异常挂在 cause 上,所以顺着链找。 */
+    /** The read loop throws on OkHttp's callback thread and coroutine resumption copies it again (stack recovery), with the original exception hanging on cause, so walk the chain to find it. */
     private fun isReadTimeout(error: Throwable?): Boolean =
         generateSequence(error) { it.cause }.any { it is SocketTimeoutException }
 
     private fun chain(error: Throwable?): String =
         generateSequence(error) { it.cause }.joinToString(" <- ") { "${it::class.java.name}: ${it.message}" }
 
-    /** 每种协议各起一个服务,同时跑。 */
+    /** Start one server per protocol, all running at once. */
     private suspend fun each(
         script: (KeepAliveSseServer.Sink, Protocol) -> Unit,
         check: suspend (Protocol, KeepAliveSseServer, Long) -> Unit,
@@ -97,11 +97,11 @@ class HttpSupportStreamStallTest {
         }
     }
 
-    /** 只有保活(开头就是,或输出到一半之后)的流:两倍读超时后以网络超时结束,连接由客户端关掉。[keepAlive] 发一件保活。 */
+    /** Streams with only keep-alives (from the start, or after some output): end as a network timeout after twice the read timeout, closed by the client. [keepAlive] sends one keep-alive. */
     private suspend fun assertOnlyKeepAliveTimesOut(keepAlive: KeepAliveSseServer.Sink.() -> Boolean) {
         val stalls = listOf(
-            "开头只有保活" to { s: KeepAliveSseServer.Sink, _: Protocol -> while (keepAlive(s)) s.pause(50) },
-            "输出到一半后只剩保活" to { s: KeepAliveSseServer.Sink, p: Protocol -> s.events(p.head); while (keepAlive(s)) s.pause(50) },
+            "keep-alive only from the start" to { s: KeepAliveSseServer.Sink, _: Protocol -> while (keepAlive(s)) s.pause(50) },
+            "only keep-alives after some output" to { s: KeepAliveSseServer.Sink, p: Protocol -> s.events(p.head); while (keepAlive(s)) s.pause(50) },
         )
         for ((scenario, script) in stalls) {
             each(script) { p, server, began ->
@@ -112,29 +112,29 @@ class HttpSupportStreamStallTest {
                     e
                 }
                 val label = "${p.name}·$scenario"
-                assertNotNull("$label: 只有保活的流必须以网络超时结束", failure)
-                assertTrue("$label: 要报成读超时,实际是 ${chain(failure)}", isReadTimeout(failure))
+                assertNotNull("$label: a keep-alive-only stream must end as a network timeout", failure)
+                assertTrue("$label: must be reported as a read timeout, actually ${chain(failure)}", isReadTimeout(failure))
                 val elapsedMs = (System.nanoTime() - began) / 1_000_000
-                assertTrue("$label: 保活行要再等满一个读超时(共 ${2 * READ_TIMEOUT_MS} ms),实际 ${elapsedMs} ms", elapsedMs >= 2 * READ_TIMEOUT_MS)
+                assertTrue("$label: keep-alive lines must wait a full read timeout (total ${2 * READ_TIMEOUT_MS} ms), actually ${elapsedMs} ms", elapsedMs >= 2 * READ_TIMEOUT_MS)
                 server.awaitClientClosed()
             }
         }
     }
 
-    /** 只有保活注释的流。 */
+    /** A stream with only keep-alive comments. */
     @Test fun keepAliveOnlyStreamTimesOutAtTwiceTheReadTimeout() = runBlocking {
         assertOnlyKeepAliveTimesOut { comment() }
     }
 
     /**
-     * 只有空 `data:` 事件的流(分帧层不交出这种事件):它不带内容,不能让停顿看门狗以为数据还在来,
-     * 否则网关一直保活、上游卡住时回复无限期挂着。
+     * A stream with only empty `data:` events (the framing layer does not hand out such events): they carry no content and must not let the stall watchdog think data is still arriving,
+     * otherwise a gateway keeps sending keep-alives while upstream is stuck and the reply hangs indefinitely.
      */
     @Test fun blankDataKeepAliveOnlyStreamTimesOutAtTwiceTheReadTimeout() = runBlocking {
         assertOnlyKeepAliveTimesOut { blankEvent() && blankEvent(spaced = true) }
     }
 
-    /** 数据之间夹着保活、间隔不超过读超时:照常读完。 */
+    /** Keep-alives between data, spaced within the read timeout: reads through as usual. */
     private suspend fun assertHealthyWithKeepAliveBetween(keepAlive: KeepAliveSseServer.Sink.() -> Unit) {
         each({ s, p ->
             (p.head + p.tail).forEach { lines ->
@@ -149,17 +149,17 @@ class HttpSupportStreamStallTest {
         }
     }
 
-    /** 数据之间夹着保活注释:照常读完。 */
+    /** Keep-alive comments between data: reads through as usual. */
     @Test fun commentsBetweenDataLinesDoNotTimeOutAHealthyStream() = runBlocking {
         assertHealthyWithKeepAliveBetween { comment() }
     }
 
-    /** 数据之间夹着空 `data:` 事件:照常读完,空白事件不交出去、也不触发停顿。 */
+    /** Empty `data:` events between data: reads through as usual; blank events are not handed out and do not trigger a stall. */
     @Test fun blankDataKeepAliveBetweenDataLinesDoesNotTimeOutAHealthyStream() = runBlocking {
         assertHealthyWithKeepAliveBetween { blankEvent() }
     }
 
-    /** 读超时为 0(不设超时)的客户端:保活再久也不限时,和以前一样。 */
+    /** A client with a 0 read timeout (no timeout): keep-alives of any length impose no limit, as before. */
     @Test fun zeroReadTimeoutKeepsWaiting() = runBlocking {
         val p = protocols[0]
         val server = server {
@@ -173,7 +173,7 @@ class HttpSupportStreamStallTest {
         server.awaitClientClosed()
     }
 
-    /** 对照:服务端完全静默时仍由套接字读超时结束,这条路不变。 */
+    /** Control: a completely silent server still ends by socket read timeout; this path is unchanged. */
     @Test fun silentStreamStillTimesOutByTheSocketReadTimeout() = runBlocking {
         val p = protocols[0]
         val server = server { }
@@ -183,8 +183,8 @@ class HttpSupportStreamStallTest {
         } catch (e: ModelError.Network) {
             e
         }
-        assertNotNull("静默的流必须以网络超时结束", failure)
-        assertTrue("要报成读超时,实际是 ${chain(failure)}", isReadTimeout(failure))
+        assertNotNull("a silent stream must end as a network timeout", failure)
+        assertTrue("must be reported as a read timeout, actually ${chain(failure)}", isReadTimeout(failure))
     }
 
     private companion object {

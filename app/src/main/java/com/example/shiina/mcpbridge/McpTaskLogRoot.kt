@@ -35,7 +35,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * P203 — remote-task log screen (Mika McpTaskLogScreen equivalent): every
+ * P203 — remote-task log screen (Shiina McpTaskLogScreen equivalent): every
  * task a computer handed to this phone, newest first — when, by which
  * transport (USB / network / relay), from where, and the redacted goal
  * summary core recorded ([RemoteTaskLog] keeps the newest 100; goals are

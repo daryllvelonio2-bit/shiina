@@ -9,32 +9,32 @@ import com.example.shiina.core.tool.Verb
     override fun toString(): String = value
 }
 
-/** 一次运行的不可变开局信息。后续步骤会补能力、资源预算与审批快照。 */
+/** Immutable opening information for one run. Later steps add capabilities, resource budgets, and approval snapshots. */
 data class RunSpec(
     val id: RunId,
     val goal: String,
     val threadId: String,
     val priorTurns: List<Turn> = emptyList(),
     val provenance: RunProvenance = RunProvenance(),
-    /** null 表示默认能力；子 Run 可给严格子集。 */
+    /** null Null means the default capabilities; a child Run may give a strict subset. */
     val capabilities: Set<String>? = null,
-    /** 条件检查 Run 只允许读取；网页导航作为取得读取对象的准备动作例外。 */
+    /** A condition-check Run may only read; web navigation is excepted as a preparatory action to obtain the read target. */
     val readOnly: Boolean = false,
     val parent: RunId? = null,
     val stepBudget: Int? = null,
-    /** 主循环、旁路调用和子任务共享的已报告 Token 预算；null 不限制。 */
+    /** Reported-token budget shared by the main loop, side calls, and child tasks; null means unlimited. */
     val tokenBudget: Long? = null,
-    /** 由同一批次并行派发的子任务，宿主为它单独分配有状态的资源。 */
+    /** Child tasks dispatched in parallel by the same batch; the host allocates separate stateful resources for them. */
     val parallelChild: Boolean = false,
     val preauthorizedCallNumber: String? = null,
-    /** 数据来源的 Run 只管这一个小应用：miniapp 工具只认这个 id，不给 miniapp_save；null 不限。 */
+    /** A data-feed Run manages only this one miniapp: miniapp tools recognize only this id and miniapp_save is not given; null means unlimited. */
     val miniappScope: String? = null,
-    /** 数据来源的 Run 是为 [miniappScope] 里哪条数据来源跑的：写进去的行来源记成 `feed:<id>`（设计稿 §6），和通知类数据来源直接写的一样。 */
+    /** Which data feed in [miniappScope] this data-feed Run runs for: rows written carry source `feed:<id>` (design draft section 6), the same as rows written directly by notification-class feeds. */
     val miniappFeed: String? = null,
     /**
-     * 说话的人不是主人(群里别人 @Mika,主人没让别人用手机):这一轮只聊天。不装任何能力(手机、浏览器、沙箱、
-     * 外部服务……),通用工具只留 [GUEST_VERBS] 里那几样;碰主人数据的(记忆、资料卡、技能、知识、之前的记录、
-     * 通知、设置、定时)一样都不给。宿主同时不往提示词里放主人的记忆和资料,也不从这一轮学东西。
+     * The speaker is not the owner (someone else in a group @ Shiina, the owner did not ask them to use the phone): this turn only chats. No capabilities are installed (phone, browser, sandbox,
+     * external services...); of the general tools only those in [GUEST_VERBS] remain; nothing that touches the owner's data (memory, profile card, skills, knowledge, earlier records,
+     * notifications, settings, schedules) is given. The host likewise puts none of the owner's memory or profile into the prompt and learns nothing from this turn.
      */
     val guest: Boolean = false,
 ) {
@@ -44,20 +44,20 @@ data class RunSpec(
     }
 }
 
-/** [RunSpec.guest] 那一轮还给的通用工具:等一等、没办成就结束、搜网页、读网页。都不碰主人的数据。 */
+/** [RunSpec.guest] The general tools still given in a [RunSpec.guest] turn: wait, end unfinished, search the web, read web pages. None touches the owner's data. */
 val GUEST_VERBS: Set<Verb> = setOf(
     Verb.Wait, Verb.EndNotDone,
     Verb.WebSearch, Verb.WebFetch,
 )
 
-/** 从本次对话送给运行的输入。取消走控制通道,不会等在插话队列里。 */
+/** Input to the run from this conversation. Cancellation travels the control channel and never waits in the steer queue. */
 sealed interface RunInput {
     /**
-     * 插话是补充:撤掉还在等的模型请求,接在已有历史后面重问(做过的一概保留);正在执行的工具照常做完、结果照记,
-     * 撤掉也不丢东西的等待提前结束(见 [waitOrSteer])。
+     * A steer is a supplement: withdraw the pending model request, re-ask appended after existing history (everything done is kept); a tool already executing finishes as usual with its result recorded,
+     * and waits that lose nothing when withdrawn end early (see [waitOrSteer]).
      */
     data class Steer(val messageId: String, val text: String) : RunInput
-    /** 和 [Steer] 走同一条路(旧入口的名字)。 */
+    /** Walks the same path as [Steer] (the old entry point's name). */
     data class Redirect(val messageId: String, val text: String) : RunInput
     data class Answer(val text: String, val askId: String? = null) : RunInput
     data class Confirm(val choice: ConfirmChoice, val askId: String? = null) : RunInput

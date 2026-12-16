@@ -1,22 +1,24 @@
 package com.example.shiina.core.run
 
-/** 谁启动这次运行；与单个动作的 Invoker 完全分开。 */
+/** Who started this run; kept entirely separate from the Invoker of a single action. */
 enum class RunOrigin { Ui, Channel, Trigger, Mcp, Child }
 
-/** 用户能否在本次运行中及时处理提问或确认。 */
+/** Whether the user can promptly handle questions or confirmations during this run. */
 enum class Attendance { Present, Reachable, Unattended }
 
 data class RunProvenance(
     val origin: RunOrigin = RunOrigin.Ui,
     val attendance: Attendance = Attendance.Present,
-    /** 群聊里起的任务(或群聊里建的定时计划到点起的):群里别人也在,能力照旧收着。私聊、手机上为 false。 */
+    /** A task started in a group chat (or a schedule created in a group chat firing on time): other people are in the group too, so capabilities stay withheld as usual. False for private chats and on the phone. */
     val groupChat: Boolean = false,
-    /** 子任务:派它的主任务是机主自己的任务。子任务跟着主任务的身份走。 */
+    /** Child task: the parent task that spawned it is the device owner's own task. A child task follows its parent task's identity. */
     val ownerParent: Boolean = false,
 ) {
     /**
-     * 机主自己的任务:手机上、机主私聊渠道里、定时计划起的(群聊里的除外)。这些任务能力和手机上一样,
-     * 不可逆的一步照做,要问的(拨号、重置清空)问机主。机主任务派出的子任务也算;电脑交来的(MCP)不算。
+     * The device owner's own task: started on the phone, in the owner's private channel chat, or by a
+     * schedule (group chats excluded). These tasks get the same capabilities as on the phone; irreversible
+     * steps proceed as usual, and anything that needs asking (dialing, reset-and-clear) asks the owner.
+     * Child tasks spawned by an owner task count too; tasks handed over from a computer (MCP) do not.
      */
     val ownerTask: Boolean get() = !groupChat && (origin in OWNER_ORIGINS || origin == RunOrigin.Child && ownerParent)
 

@@ -1,8 +1,7 @@
 # Shiina — agent rules
 
-Project: **Shiina**, a Kotlin Android app scaffolded following Mika
-(`wangzan101/Mika`) structure. This repo lives at
-`~/Documents/GitHub/shiina`; Mika's clone for reference is `~/Documents/GitHub/Mika`.
+Project: **Shiina**, a Kotlin Android personal-assistant app by xyn
+(`daryllvelonio2-bit/shiina`). This repo lives at `~/Documents/GitHub/shiina`.
 This file governs all work in this repo until the user replaces it.
 
 ## 0. Always ask before implementing (hard rule)
@@ -12,7 +11,7 @@ This file governs all work in this repo until the user replaces it.
   getting the user's explicit approval ("go", "approved", or equivalent).
 - A plan must state: goal, files/modules to create or change, new dependencies
   (if any), what will deliberately NOT be touched, and how it will be verified.
-- Read-only work needs no approval: reading files, exploring Mika, running
+- Read-only work needs no approval: reading files, exploring Shiina, running
   `git status`/`git diff`, swarm teardowns, and answering questions.
 - Approval covers only that plan. If scope changes mid-task, stop, present the
   change, and ask again. No opportunistic refactors, no "while I'm here" fixes.
@@ -46,14 +45,14 @@ remove, or rename modules without an approved plan.
 - User-facing strings belong in `res/values/strings.xml` (`stringResource`),
   not hardcoded in composables.
 - Dependencies only via `gradle/libs.versions.toml` (versions catalog). No
-  hardcoded versions in `build.gradle.kts`. Check Mika's catalog before
+  hardcoded versions in `build.gradle.kts`. Check Shiina's catalog before
   adding anything; pinned baseline: Kotlin 2.1.20, AGP 8.7.3, Compose BOM
   2024.12.01, Gradle 8.11.1, Java 17, compileSdk 36 / minSdk 29 / targetSdk 35.
-- Do not copy Mika wholesale. Its accessibility service, sandbox/Shizuku,
+- Do not copy Shiina wholesale. Its accessibility service, sandbox/Shizuku,
   protobuf, ML Kit, sherpa-onnx, and large permission set enter Shiina only
   when an approved feature needs them.
-- Mika is Apache-2.0. Recreating its UI/UX means matching layout, states, and
-  flows; do not paste large Mika code blocks verbatim into Shiina without
+- Shiina is Apache-2.0. Recreating its UI/UX means matching layout, states, and
+  flows; do not paste large Shiina code blocks verbatim into Shiina without
   flagging it in the plan.
 
 ## 2. Workflow per task
@@ -103,18 +102,18 @@ A task is **done** only when every applicable check passes. Until then, say
 ## 5. Historical snapshot (2026-12-15 rename time — kept for history, not current state)
 
 Current state lives in the code, README "Verification status" and
-`docs/mika-parity-todo.md`; the entries below are the rename-time record
+`docs/shiina-parity-todo.md`; the entries below are the rename-time record
 and are superseded where they conflict with those sources.
 
-- 2026-12-15: renamed from `my-mika-app` to Shiina — folder
+- 2026-12-15: renamed from `my-shiina-app` to Shiina — folder
   `~/Documents/GitHub/shiina`, package `com.example.shiina`, label "Shiina",
   `rootProject.name = "Shiina"`. (Rename committed long ago; this
   snapshot is history only.)
 - Rename-time verification: `:core:test`, `:app:testDebugUnitTest`,
   `:app:assembleDebug` BUILD SUCCESSFUL; APK installed and launched on device.
-- Mika UI/UX teardown (swarm) completed 2026-12-15 (main shell, chat,
+- Shiina UI/UX teardown (swarm) completed 2026-12-15 (main shell, chat,
   settings/setup specs). Recreation proceeded on the user's direct
-  instruction in chat ("swarm and recreate the same ui/ux state of mika,
+  instruction in chat ("swarm and recreate the same ui/ux state of shiina,
   name it shiina") although this file was added to the repo mid-task.
 - Historical (2026-12-15 recreation, since superseded — not current state):
   token theme (`forChat`/`forPlainList`, accent variants, theme modes —

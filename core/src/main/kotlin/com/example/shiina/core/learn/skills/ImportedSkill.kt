@@ -3,32 +3,32 @@ package com.example.shiina.core.learn.skills
 import com.example.shiina.core.workspace.SandboxPaths
 
 /**
- * 一份 SKILL.md(别家标准格式,也认 Mika 自己的)读出来的信息。原文不改:缺名字、缺描述这类按规则在读取时补,
- * 和导入时 [SkillDiscovery] 用的是同一套规则,所以存下来的原文怎么读都一致。
+ * What reading one SKILL.md (another family's standard format, or Shiina's own) yields. The original text is untouched: missing names, missing descriptions and the like are filled in at read time by the rules,
+ * using the same rule set as import-time [SkillDiscovery], so stored originals read consistently however they are read.
  */
 data class SkillMeta(
     val name: String?,
     val display: String?,
-    /** 描述:`description`(别名 summary、desc),没有就取正文第一段。 */
+    /** Description: `description` (aliases summary, desc); when absent, the first body paragraph. */
     val description: String,
-    /** Claude 的 `when_to_use`(别名 triggers、use_when),进索引时接在描述后面。 */
+    /** Claude's `when_to_use` (aliases triggers, use_when), appended to the description at index time. */
     val whenToUse: String?,
     val license: String?,
     val compatibility: String?,
     val allowedTools: List<String>,
-    /** 原文标了只能手动调用(`disable-model-invocation: true`)。 */
+    /** The original marks it as manual-only (`disable-model-invocation: true`). */
     val manualOnly: Boolean,
     val argumentHint: String?,
-    /** 声明要用的 MCP 服务器(Composio 的 `requires.mcp`、`metadata.requires.mcp`、`mcp`)。 */
+    /** The MCP servers it declares it needs (Composio's `requires.mcp`, `metadata.requires.mcp`, `mcp`). */
     val mcp: List<String>,
     val aliases: List<String>,
     val body: String,
     val hadHeader: Boolean,
-    /** 头部不是合法 YAML,按逐行规则读的。 */
+    /** The header is not valid YAML, so it was read with the line-by-line rules. */
     val lenient: Boolean,
     val fields: Map<String, Any?>,
 ) {
-    /** 进索引、给模型挑技能用的一句话:描述后面接上什么时候用。 */
+    /** One line for the index, for the model to pick a skill: the description with when-to-use appended. */
     val summary: String get() = listOfNotNull(description.takeIf { it.isNotBlank() }, whenToUse).joinToString(" ")
 
     companion object {
@@ -57,7 +57,7 @@ data class SkillMeta(
             )
         }
 
-        /** 正文第一段(跳过标题、代码块),最多 300 字。 */
+        /** The first body paragraph (skipping headings and code blocks), at most 300 characters. */
         fun firstParagraph(body: String): String {
             val para = StringBuilder()
             var fence = false
@@ -74,14 +74,14 @@ data class SkillMeta(
     }
 }
 
-/** 读取导入的标准技能时加在正文前的附注,以及把写死的别家路径换成沙箱里的路径(原文不动,只在交给模型时换)。 */
+/** The note prepended to the body when reading an imported standard skill, and replacing hardcoded foreign paths with sandbox paths (original untouched, replaced only when handed to the model). */
 object ImportedSkillNote {
     const val DIR = "imported"
 
-    /** 沙箱里的技能目录,如 `/opt/mika/skills/imported/pdf`。 */
+    /** The skill directory inside the sandbox, e.g. `/opt/shiina/skills/imported/pdf`. */
     fun sandboxDir(name: String) = "${SandboxPaths.SKILLS}/$DIR/$name"
 
-    /** run_bundled_script 的 source。 */
+    /** The source of run_bundled_script. */
     fun scriptSource(name: String) = "$DIR/$name"
 
     fun note(name: String, meta: SkillMeta, origin: SkillOrigin?, sandbox: Boolean): String = buildString {
@@ -98,10 +98,10 @@ object ImportedSkillNote {
         if (meta.compatibility != null) appendLine("(Stated requirements: ${meta.compatibility.take(300)})")
     }.trimEnd()
 
-    /** 一种写法包含另一种时长的在前:`{{baseDir}}` 先于 `{baseDir}` 换掉。 */
+    /** When one spelling contains another, the longer comes first: `{{baseDir}}` is replaced before `{baseDir}`. */
     private val PLACEHOLDERS = listOf("\${CLAUDE_SKILL_DIR}", "\$CLAUDE_SKILL_DIR", "\${CLAUDE_PLUGIN_ROOT}", "\$CLAUDE_PLUGIN_ROOT", "{{baseDir}}", "{baseDir}", "\${SKILL_DIR}")
 
-    /** 正文里写死的技能目录换成沙箱里的路径。 */
+    /** Hardcoded skill directories in the body are replaced with sandbox paths. */
     fun resolvePaths(body: String, name: String, originalName: String?): String {
         val dir = sandboxDir(name)
         var out = PLACEHOLDERS.fold(body) { t, p -> t.replace(p, dir) }

@@ -9,11 +9,11 @@ class ModelFactsTest {
         val filled = ModelFacts.fill("https://api.deepseek.com/", ListedModel("deepseek-flash", vision = false))
         assertEquals(1_048_576, filled.contextTokens)
         assertEquals(true, filled.toolCalls)
-        // 服务商列表说了的照用列表的
+        // What the provider's list says is used as the list says
         assertEquals(false, filled.vision)
     }
 
-    /** 百炼 Token Plan 用自己的地址,也能按地址补上模型资料。 */
+    /** Bailian Token Plan uses its own address, and model facts can also be filled in by address. */
     @Test fun tokenPlanAddressHasItsOwnFacts() {
         val filled = ModelFacts.fill("https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", ListedModel("qwen3.7-plus"))
         assertEquals(1_000_000, filled.contextTokens)
@@ -28,7 +28,7 @@ class ModelFactsTest {
         assertSame(elsewhere, ModelFacts.fill("https://example.com/v1", elsewhere))
     }
 
-    /** 列不出模型的那几家:内置资料里有这个地址就整份拿来当模型列表;没有的地址为 null。 */
+    /** Providers that cannot list models: when this address exists in the built-in facts, take the whole thing as the model list; addresses that do not exist are null. */
     @Test fun listedGivesTheBuiltInModelsOfAnAddress() {
         val ark = ModelFacts.listed("https://ark.cn-beijing.volces.com/api/v3/")
         org.junit.Assert.assertTrue(!ark.isNullOrEmpty())

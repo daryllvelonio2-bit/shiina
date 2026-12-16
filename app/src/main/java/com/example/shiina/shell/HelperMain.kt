@@ -2,7 +2,7 @@ package com.example.shiina.shell
 
 import com.example.shiina.cap.phone.shell.HelperProcess
 
-/** 内置助手进程的入口:启动命令里写的是这个全名(见 HelperHandoff.HELPER_CLASS);实现在手机能力里。 */
+/** Entry point of the built-in helper process: the launch command names this fully-qualified class (see HelperHandoff.HELPER_CLASS); implemented in phone capabilities. */
 object HelperMain {
     @JvmStatic
     fun main(args: Array<String>) = HelperProcess.main(args)

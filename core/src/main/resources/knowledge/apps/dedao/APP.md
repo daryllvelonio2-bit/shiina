@@ -1,31 +1,31 @@
 ---
 name: dedao
-display: 得到
+display: Dedao
 packages: ["com.luojilab.player"]
-aliases: ["得到", "Dedao", "dedao", "得到App"]
+aliases: ["Dedao", "dedao", "Dedao App"]
 sites: []
-open: 得到
-description: 知识课程、听书、电子书和学习社区
+open: Dedao
+description: Knowledge courses, audiobooks, e-books and a learning community
 ---
-## 是什么
-得到是知识学习 App,包名 `com.luojilab.player`。有付费课程、听书、电子书、直播和学习社区。
+## What it is
+Dedao is a knowledge-learning app, package name `com.luojilab.player`. It has paid courses, audiobooks, e-books, livestreams and a learning community.
 
-## 界面
-底部标签:首页、听书看书、知识城邦、学习、最右是个人页(没登录时显示「未登录」)。各标签顶部大多有搜索框,右边有积分、最近学习、消息或设置图标。
-- **首页**:搜索框右边有成长任务/积分换礼、最近学习、消息中心;下面频道:推荐、课程、长谈、AI 学习圈等(有时插着活动频道);推荐页有运营横幅、一排入口(得到榜单、得到课程、听书看书、得到积分、全部分类等)、栏目内容、直播预告。
-- **听书看书**:顶部分我的会员、听书、电子书等;有听书会员开通条、新书上架、名家讲书、镇馆之宝、知识地图、分类入口,下面是每日上新、重磅新书。
-- **知识城邦**:社区动态,分视频、关注、推荐;每条有作者、时间、正文(可「展开」)、转发、评论、点赞、分享。
-- **学习**:自己的学习内容;没登录时只有「登录 / 注册」。
-- **个人页**:头像(点击登录/注册)、学分、今日学习、勋章、证书;「我的账户」(账户余额、卡券、订单、购物车、会员、活动门票、积分);「我的内容」(笔记、最近学习、下载、收藏/清单、订阅通知);邀请好友。右上角齿轮是设置。
+## Interface
+Bottom tabs: Home, Listen and Read Books, Knowledge City, Learn, and furthest right the Profile page (shows "Not signed in" when signed out). Most tabs have a search box at the top, with points, Recent Learning, Messages or Settings icons on the right.
+- **Home**: to the right of the search box are growth tasks / redeem points for gifts, Recent Learning, and Message Center; below are channels: Recommended, Courses, Long Talk, AI Study Circle, etc. (sometimes a campaign channel is inserted); the Recommended page has operation banners, a row of entries (Dedao Rankings, Dedao Courses, Listen and Read Books, Dedao Points, All Categories, etc.), column content, and livestream previews.
+- **Listen and Read Books**: at the top, split into My Membership, Audiobooks, E-books, etc.; there is an audiobook membership sign-up strip, New Books, Experts Explain Books, House Treasures, Knowledge Map, category entries, and below that Daily New Arrivals and Blockbuster New Books.
+- **Knowledge City**: community activity, split into Videos, Following, Recommended; each post has author, time, body text (can be "Expand"), forward, comment, like, share.
+- **Learn**: your own learning content; when signed out there is only "Sign in / Sign up".
+- **Profile page**: avatar (tap to sign in/sign up), credits, Today's Learning, medals, certificates; "My Account" (account balance, coupons, orders, cart, membership, event tickets, points); "My Content" (notes, recent learning, downloads, favorites/lists, subscription notifications); invite friends. The gear at the top right is Settings.
 
-## 功能
-- **搜索**:点顶部搜索框进入。有输入框、语音按钮、「取消」;下面是历史搜索(带删除),再是热搜、发现、课程、听书、电子书几个标签的排行。
-- **设置**:帐号/绑定设置、地址管理、安全中心、个人身份认证、隐私设置、后台播放优化、夜间模式、消息通知、一键记笔记、软件升级、添加桌面小组件、版本介绍、清除缓存、关于我们。
+## Features
+- **Search**: enter via the search box at the top. There is an input field, a voice button, and "Cancel"; below are search history (with delete), then rankings for Hot Searches, Discover, Courses, Audiobooks and E-books tabs.
+- **Settings**: account/binding settings, address management, security center, personal identity verification, privacy settings, background playback optimisation, night mode, message notifications, one-tap note taking, software upgrades, add home-screen widgets, version notes, clear cache, about us.
 
-## 已知现象
-- 没登录时打开先进手机号登录页(发送验证码、密码登录、微信登录),左上角返回可以跳过,不登录也能浏览。
-- 打开后常弹出整屏活动广告,底下有关闭按钮(资源 ID `close`,没有名字)。
-- 第一次切到某些标签可能出现引导提示(如「最近在学移到这里啦」),挡住点按,先点掉提示再切。
-- 搜索框里的词在轮换,元素名跟着变,按元素点可能报元素已过期,按位置点即可。
-- 顶部右边的图标(积分、最近学习、设置)多数没有名字,只有资源 ID,如设置是 `settingImageView`。
-- 底部标签在元素里看不出哪个被选中,要看画面。
+## Known quirks
+- When signed out, opening the app first goes to the phone-number sign-in page (send verification code, password sign-in, WeChat sign-in); the back button at the top left can skip it, and browsing works without signing in.
+- After opening, a full-screen campaign ad often pops up, with a close button at the bottom (resource ID `close`, no name).
+- Switching to some tabs for the first time may show a guidance hint (e.g. "Your recent learning moved here"), which blocks taps; dismiss the hint before switching.
+- The word in the search box rotates, and element names change with it; tapping by element may report the element is stale, so tap by position instead.
+- Most icons at the top right (points, recent learning, settings) have no name, only a resource ID; settings for example is `settingImageView`.
+- In the element tree you cannot tell which bottom tab is selected; look at the screen.

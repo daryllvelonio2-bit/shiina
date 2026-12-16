@@ -11,7 +11,7 @@ import com.example.shiina.diagnostics.DiagLog
 import java.security.MessageDigest
 
 /**
- * P199 app-side [ChannelOwnerPort] (Mika `AndroidChannelOwnerPort`
+ * P199 app-side [ChannelOwnerPort] (Shiina `AndroidChannelOwnerPort`
  * semantics, adapted to [ShiinaChannels] + durable [Outbox]):
  * - Construction snapshots owner targets (most-recently-active first);
  *   the first snapshot target is the default when the model names none.

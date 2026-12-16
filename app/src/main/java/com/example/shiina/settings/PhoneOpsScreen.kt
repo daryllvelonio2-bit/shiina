@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.shiina.device.UnlockSwitch
 import com.example.shiina.setup.PhoneControlSection
 import com.example.shiina.setup.ScreenOffSetupRows
 import com.example.shiina.setup.rememberPhoneChecks
@@ -73,7 +74,7 @@ fun PhoneOpsScreen(
     val c = LocalShiinaColors.current
     var pace by remember(context) { mutableStateOf(SettingsPrefs.getOperatingPace(context)) }
     var skipAds by remember(context) { mutableStateOf(SettingsPrefs.getSkipSplashAds(context)) }
-    var wake by remember(context) { mutableStateOf(PhoneOpsPrefs.getWakeForTask(context)) }
+    var wake by remember(context) { mutableStateOf(UnlockSwitch.enabled(context)) }
     var recovery by remember(context) { mutableStateOf(PhoneOpsPrefs.getRecoveryMode(context)) }
     var unlocking by remember { mutableStateOf(false) }
     var unlockDraft by remember { mutableStateOf("") }
@@ -128,15 +129,19 @@ fun PhoneOpsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Wake screen for tasks", style = ShiinaType.Body, color = c.ink)
+                    // M29 — the one switch: "Screen wake and unlock" decides for Shiina itself,
+                    // scheduled tasks, messaging channels, the computer path and web AIs alike.
+                    Text("Screen wake and unlock", style = ShiinaType.Body, color = c.ink)
                     Text(
-                        ScreenOffChecker.summaryLine(readiness),
+                        "When on, Shiina may wake this screen and unlock it with the credential stored " +
+                            "on this phone — for its own tasks, scheduled tasks, messaging channels, " +
+                            "the computer path and web AIs. Default on.",
                         style = ShiinaType.Caption, color = c.ink3,
                     )
                 }
                 ShiinaSwitch(wake, {
                     wake = it
-                    PhoneOpsPrefs.setWakeForTask(context, it)
+                    UnlockSwitch.setEnabled(context, it)
                 })
             }
             ListRow(

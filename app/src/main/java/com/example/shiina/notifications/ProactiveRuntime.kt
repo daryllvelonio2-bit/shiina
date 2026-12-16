@@ -41,7 +41,7 @@ import java.time.ZoneId
 import java.util.Locale
 
 /**
- * P191/P193 app-side proactive runtime (Mika `ProactiveRuntime` structure,
+ * P191/P193 app-side proactive runtime (Shiina `ProactiveRuntime` structure,
  * LearnRunner omitted — see below). One serial coroutine
  * (`limitedParallelism(1)`) owns ingest; the listener service only posts
  * into it. Screen-off/locked means: stop reading, note the lock time, ask
@@ -561,7 +561,7 @@ class ProactiveRuntime(
 }
 
 /**
- * Shiina "app access" gate for proactive reading. Mika blocks apps via its
+ * Shiina "app access" gate for proactive reading. Shiina blocks apps via its
  * AppAccessState; Shiina has no per-app blocked list yet (AppAccessRoot is
  * device-access rows only), so blocked is honestly empty today — the gate
  * below is the seam the host fills when that store lands.
@@ -579,7 +579,7 @@ internal object BlockedApps {
     val blocked: Set<String> get() = emptySet()
 }
 
-/** "Do not read" edits whose list write failed, applied first at start (Mika AllowEdits). */
+/** "Do not read" edits whose list write failed, applied first at start (Shiina AllowEdits). */
 internal object AllowEdits {
     fun set(store: NoticeAllowStore, prefs: ProactivePrefs, pkg: String, allowed: Boolean): Boolean {
         val saved = store.setAllowed(pkg, allowed)
@@ -601,7 +601,7 @@ internal object AllowEdits {
     }
 }
 
-/** Language name for triage reasons (Mika classifierLanguage, trimmed). */
+/** Language name for triage reasons (Shiina classifierLanguage, trimmed). */
 internal fun classifierLanguage(locale: Locale): String = when {
     locale.language == "zh" && (locale.script == "Hant" || (locale.script.isEmpty() && locale.country in setOf("TW", "HK", "MO"))) ->
         "Traditional Chinese"

@@ -1,16 +1,16 @@
 package com.example.shiina.core.screen.visual
 
-/** 动作前后两帧画面的粗比较用的格子与阈值(判动作效果的旁证)。 */
+/** The grid and thresholds for the coarse comparison of the two frames around an action (corroboration for judging an action's effect). */
 object FrameTuning {
-    /** 画面格子的列数、行数。 */
+    /** The columns and rows of the picture grid. */
     const val GRID_COLS = 24
     const val GRID_ROWS = 48
-    /** 一格亮度差超过这么多算这格变了。 */
+    /** A cell counts as changed when its brightness difference exceeds this much. */
     const val CELL_DELTA = 16
-    /** 整屏至少这么多格(约 1%)变了才算看得出的变化。 */
+    /** At least this many cells (about 1%) of the whole screen must change to count as a visible change. */
     const val FRAME_VISIBLE = 0.01
-    /** 目标区域里至少这么多格变了才算区域里看得出的变化。 */
+    /** At least this many cells in the target region must change to count as a visible change in the region. */
     const val REGION_VISIBLE = 0.15
-    /** 整屏这么多格变了算大面积变化。 */
+    /** This many changed cells across the whole screen count as a large-area change. */
     const val FRAME_LARGE = 0.25
 }

@@ -15,24 +15,24 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** 回答交出前核对要看的任务情况。 */
+/** Task situation the review looks at before delivering an answer. */
 internal data class ReviewFacts(
-    /** 本任务调过工具(没调过的是聊天、常识,没有可核对的材料)。 */
+    /** This task called tools (without tools it is chat or common knowledge, with nothing to check against). */
     val acted: Boolean,
-    /** 做过对外或不可逆的事(放行过这样的动作,或把付款交给了用户)。 */
+    /** Did something outward or irreversible (approved such an action, or handed payment to the user). */
     val outward: Boolean,
-    /** 最近一次改了状态的动作之后没有重新读过:回答说的结果没人看过。 */
+    /** Nothing was re-read after the most recent state-changing action: nobody has seen the result the answer claims. */
     val unreadChange: Boolean,
 )
 
 /**
- * 最终回答交出前的核对。按风险来,不来回退回:
- * - 本任务一个工具也没调过(聊天、常识、对话里就能答的):不核,算没核对过。
- * - 字面核对([Grounding.check]):回答里的数、编号、日期、引文和写明的算式(a 运算符 b = c)要在本任务读到的材料里有原文。
- *   回答里有这类事实、全都对上了,算核实过;回答里没有这类事实,字面上没什么可核的,算没核对过。
- * - 做过对外或不可逆的事、最近一次改状态的动作之后没有重新读过、或字面核对有对不上的,另请核查模型([Verifier]);它判 pass 才算核实过。
- * 结论里有没对上的([Review.gaps]、[Review.objections])时,由循环退回给模型一次;再不行就把这几处标成未确认交出(见 AgentLoop)。
- * 来源([Review.sources])也在这里由代码找([AnswerSources])。
+ * Review before delivering the final answer. By risk, without bouncing back and forth:
+ * - No tool was called in this task (chat, common knowledge, answerable from conversation): no review, counts as unreviewed.
+ * - Literal check ([Grounding.check]): numbers, ids, dates, quotes, and stated calculations (a operator b = c) in the answer must appear verbatim in material read in this task.
+ *   If the answer has such facts and all match, it counts as verified; if it has none, there is nothing literal to check and it counts as unreviewed.
+ * - If something outward or irreversible was done, nothing was re-read after the last state-changing action, or the literal check mismatches, ask a verifier model ([Verifier]) separately; only its pass counts as verified.
+ * When the verdict has mismatches ([Review.gaps], [Review.objections]), the loop sends it back to the model once; if still failing, deliver those parts marked unconfirmed (see AgentLoop).
+ * Sources ([Review.sources]) are also found here by code ([AnswerSources]).
  */
 internal class AnswerReview(
     private val tools: ToolDispatcher,
@@ -40,14 +40,14 @@ internal class AnswerReview(
     private val emit: (RunEvent) -> Unit,
     private val now: () -> Long,
 ) {
-    /** 产品路径只整理出处，不再为收尾答复发起另一轮核查。 */
+    /** The product path only organises sources and no longer starts another review round for the closing answer. */
     suspend fun sourcesOnly(goal: String, answer: String, media: Map<Int, List<Int>>): List<AnswerSource> =
         AnswerSources.of(tools.evidence(fresh = false).ledger, goal, answer, media)
 
     /**
-     * [gaps] 是回答里在读到的材料里找不到的那几处,[objections] 是核查模型判没做成的理由;两者合起来是 [unconfirmed]。
-     * [reviewed] 为 false 表示什么也没核对(没有可核对的、也没请核查模型);[verified] 只在核对过而且都对上时为 true。
-     * [note] 是核查器没能核实的原因;[verdict] 是核查模型的结论(没请它为 null)。
+     * [gaps] are parts of the answer not found in the material read; [objections] are the verifier model's reasons it was not done; together they are [unconfirmed].
+     * [reviewed] false means nothing was checked (nothing to check against, and no verifier model asked); [verified] is true only when checked and everything matched.
+     * [note] is why verification failed; [verdict] is the verifier model's conclusion (null when not asked).
      */
     class Review(
         val gaps: List<String> = emptyList(), val objections: List<String> = emptyList(), val sources: List<AnswerSource> = emptyList(),
@@ -56,13 +56,13 @@ internal class AnswerReview(
         val unconfirmed: List<String> get() = (gaps + objections).distinct()
     }
 
-    /** 核第 [step] 步给出的回答 [answer]。[media]:每一步存下的画面编号;[verifying]:要请核查模型时先调它(界面上显示「正在核实」)。 */
+    /** Review the answer [answer] given at step [step]. [media]: image ids saved at each step; [verifying]: called before asking the verifier model (the UI shows "Verifying"). */
     suspend fun review(
         goal: String, answer: String, step: Int, facts: ReviewFacts, earlierGoals: List<String>, media: Map<Int, List<Int>>, verifying: () -> Unit,
     ): Review {
         if (!facts.acted) return Review(reviewed = false, verified = false)
         val v = verifier
-        // 字面核对只看账本(最近一次读取已在里面),不重新读;要请核查模型时才重新读此刻的界面
+        // The literal check only looks at the ledger (the latest read is already in it) and does not re-read; the current screen is re-read only when asking the verifier model
         val read = tools.evidence(fresh = false)
         val sources = AnswerSources.of(read.ledger, goal, answer, media)
         val g = Grounding.check(goal, answer, read.sources(read.ledger.forAnswer(goal, answer)), read.today)
@@ -78,7 +78,7 @@ internal class AnswerReview(
         emit(RunEvent.Verifier(now(), r.verdict.wire, RunEvent.clip(Redactor.text(detailOf(r).toString())), step))
         return when (r.verdict) {
             Verdict.Pass -> Review(sources = sources, verdict = r.verdict)
-            // 标准只是用户原话,没满足的「标准」就是原话本身:说清楚的是核查器给的理由
+            // The standard is only the user's original words, and an unmet "standard" is those words themselves: what gets spelled out is the reviewer's reason
             Verdict.Fail -> Review(gaps = gaps, objections = listOf(r.reason).filter(String::isNotBlank), sources = sources, verified = false, verdict = r.verdict)
             Verdict.CannotVerify -> (gaps + r.notFound).distinct().let { missing ->
                 Review(gaps = missing, sources = sources, verified = false, note = r.reason, verdict = r.verdict)

@@ -215,7 +215,7 @@ class EvalRunnerTest {
                 observed(
                     outcome = "failed",
                     answer = "",
-                    failReason = "模型出错:rate limited",
+                    failReason = "model error: rate limited",
                     goal = t.goal,
                 ),
             )

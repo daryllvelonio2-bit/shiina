@@ -26,11 +26,11 @@ import com.example.shiina.core.screen.uistate.described
 import com.example.shiina.core.screen.uistate.locatedInfo
 import com.example.shiina.core.screen.uistate.locator
 
-/** 看图类工具:要设置里有看图模型(视觉角色)才提供,和主模型能不能看图无关。 */
+/** Vision tools: provided only when settings contain a vision model (the vision role), unrelated to whether the main model can see images. */
 internal class Describe(f: ScreenFamily) : ScreenTool(f, "describe") {
     override val verb = Verb.Describe
     override val risk = Risk.Read
-    // 只问看图模型、不动界面:用户插话时撤掉,先读那句话
+    // Only ask the vision model, without touching the UI: withdraw on a user interjection and read that sentence first
     override val yieldsToSteer = true
     override val def by lazy { ToolDef(name,
         describe(),

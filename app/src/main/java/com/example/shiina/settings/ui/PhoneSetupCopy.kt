@@ -11,7 +11,7 @@ import com.example.shiina.ui.components.ValueTone
 
 /**
  * Plain-English copy for the phone-control wizard, settings rows and pairing
- * notifications (pure functions, JVM-testable). Adapted from Mika's
+ * notifications (pure functions, JVM-testable). Adapted from Shiina's
  * PhoneSetupCopy; Shiina has no i18n table for these strings yet, so they
  * live here as constants instead of `R.string` lookups.
  */

@@ -4,7 +4,7 @@ plugins {
     alias(libs.plugins.protobuf)
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
-    // Copied from Mika core: sandbox path contract tests live in testFixtures.
+    // Shiina core: sandbox path contract tests live in testFixtures.
     // No testFixtures sources are copied in this change (core/src/test* is
     // owned by another task); the plugin is kept so that source set can be
     // added later without build-script changes.
@@ -15,7 +15,7 @@ kotlin {
     jvmToolchain(17)
 }
 
-// Copied from Mika core (run/trace code uses io.opentelemetry.proto.*
+// Shiina core (run/trace code uses io.opentelemetry.proto.*
 // generated classes): extract the OTel trace .proto files shipped in the
 // opentelemetry-proto jar and generate Java-lite sources from them.
 val traceSchemas by configurations.creating { isTransitive = false }
@@ -41,14 +41,14 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.commons.compress)
-    // Parsing SKILL.md YAML headers when importing skills (Mika core dep).
+    // Parsing SKILL.md YAML headers when importing skills (Shiina core dep).
     implementation(libs.snakeyaml.engine)
-    // web_fetch converts HTML to readable text (Mika core dep).
+    // web_fetch converts HTML to readable text (Shiina core dep).
     implementation(libs.jsoup)
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.kotlinx.coroutines.test)
-    // Mika core test deps (TLS in tests; sqlite-jdbc stands in for Android SQLite on JVM).
+    // Shiina core test deps (TLS in tests; sqlite-jdbc stands in for Android SQLite on JVM).
     testImplementation(libs.conscrypt.openjdk.uber)
     testImplementation(libs.sqlite.jdbc)
     testFixturesImplementation(libs.junit)
@@ -56,13 +56,13 @@ dependencies {
     testFixturesImplementation(libs.kotlinx.serialization.json)
 }
 
-// Copied from Mika core: at build time scan knowledge/apps, knowledge/sites
+// Shiina core: at build time scan knowledge/apps, knowledge/sites
 // and skills headers, validate them, and generate knowledge/index.json as a
 // resource (runtime cannot list resource directories). Package renamed
-// com.wangzan101.mika -> com.example.shiina; logic unchanged.
-// Deliberately NOT copied from Mika core/build.gradle.kts: updateReadme,
+// com.example.shiina -> com.example.shiina; logic unchanged.
+// Deliberately NOT Shiina core/build.gradle.kts: updateReadme,
 // chatgptCheck source set/task, repoTest, relayGatewayBinary/relayTest and
-// cliContractTest/cliTest tasks (they read Mika repo files outside :core).
+// cliContractTest/cliTest tasks (they read Shiina repo files outside :core).
 val knowledgeIndex by tasks.registering(JavaExec::class) {
     val resources = file("src/main/resources")
     val out = layout.buildDirectory.dir("generated/knowledge-index")
@@ -76,3 +76,13 @@ val knowledgeIndex by tasks.registering(JavaExec::class) {
     })
 }
 sourceSets.main { resources.srcDir(knowledgeIndex) }
+
+// Golden/snapshot regeneration: -PupdateSnapshots switches PromptSurface/LoopSnapshot
+// to write mode (shiina.updateSnapshots system property) and SystemPromptAssemblyTest
+// to write mode (UPDATE_GOLDEN=1 env). Without this wiring the documented flag did nothing.
+tasks.withType<Test> {
+    if (project.hasProperty("updateSnapshots")) {
+        systemProperty("shiina.updateSnapshots", "true")
+        environment("UPDATE_GOLDEN", "1")
+    }
+}

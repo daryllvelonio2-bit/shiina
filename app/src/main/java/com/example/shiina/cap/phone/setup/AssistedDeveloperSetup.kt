@@ -9,12 +9,19 @@ import com.example.shiina.core.device.shell.BuiltinShellStatus
 import com.example.shiina.core.device.shell.PhoneSetupFlow
 import com.example.shiina.MainActivity
 
-/** 自动协助的结果:[Done] 做完或不用做;[Stopped] 用户离开了设置或无障碍断了,没去点;[Failed] 点到一半没找到要点的地方。 */
-internal enum class AssistOutcome { Done, Stopped, Failed }
+/**
+ * Result of assisted setup: [Done] finished or not needed; [Stopped] the user left Settings or accessibility disconnected,
+ * so nothing was tapped; [Failed] got partway and could not find what to tap; [NeedsComputer] the system has no wireless
+ * debugging: developer options and USB debugging are already on, and the rest needs a computer to run the start command once.
+ */
+internal enum class AssistOutcome { Done, Stopped, Failed, NeedsComputer }
 
 /**
- * 用户点了一次自动协助:替用户点开开发者选项、USB 调试和配对窗口,系统弹出的确认仍由用户自己点。
- * 中途没成([AssistOutcome.Failed])时,如果还停在系统设置里,就把 Shiina 叫回前台,引导页退回手动步骤。
+ * The user tapped Assisted once: open Developer options, USB debugging, and the pairing window for them; the user still taps any system confirmation themselves.
+ * If it fails partway ([AssistOutcome.Failed]) or the system needs the computer route ([AssistOutcome.NeedsComputer]) and Shiina is still behind system Settings,
+ * bring Shiina back to the foreground.
+ * M28: on a system without wireless debugging the assisted run stops after USB debugging ([AssistOutcome.NeedsComputer]) instead of trying to open wireless debugging,
+ * and the guide switches to "start once with a computer".
  */
 internal suspend fun runAssistedDeveloperSetup(
     phone: PhoneServices,
@@ -23,7 +30,9 @@ internal suspend fun runAssistedDeveloperSetup(
     profile: DeveloperOptionsProfile,
 ): AssistOutcome {
     val outcome = assist(phone, source, service, profile)
-    if (outcome == AssistOutcome.Failed && DeveloperOptionsNavigator.hasForegroundSettings(service)) {
+    if ((outcome == AssistOutcome.Failed || outcome == AssistOutcome.NeedsComputer) &&
+        DeveloperOptionsNavigator.hasForegroundSettings(service)
+    ) {
         runCatching { service.startActivity(Intent(service, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
     return outcome
@@ -67,6 +76,8 @@ private suspend fun assist(
             from = service
         }
         if (!needsPairing()) return AssistOutcome.Done
+        // M28: a system without wireless debugging cannot take the pairing route; the rest belongs to a computer
+        if (DeveloperSettings.wirelessDebuggingMissing(resolver)) return AssistOutcome.NeedsComputer
         if (!canContinue(from)) return AssistOutcome.Stopped
         if (!openSetupSettings(from, DeveloperSettings.wirelessDebuggingPage())) return AssistOutcome.Failed
         phone.pairing.begin()

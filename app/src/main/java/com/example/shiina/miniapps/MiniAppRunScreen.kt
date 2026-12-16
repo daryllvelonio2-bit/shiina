@@ -65,9 +65,9 @@ import java.util.UUID
  * P211: run one mini app. Mount contract (host wires exactly this):
  * `MiniAppRunRoot(appId = id, onBack = { pop() })` — [host] is optional;
  * when null the runtime's default host is used (ai/script reject honestly,
- * ask_mika reports unwired). The WebView loads the current version's
+ * ask_shiina reports unwired). The WebView loads the current version's
  * `ui` entry from `filesDir/miniapps/<id>/versions/<n>/` over
- * `https://app.mika.local/`; the bridge only calls core `MiniAppPort`
+ * `https://app.shiina.local/`; the bridge only calls core `MiniAppPort`
  * methods that exist (`run`/`query`/`undo`/`batchOf`/`file`).
  *
  * Menu: Change log, Versions, Data sources, Export, Delete — the sheets
@@ -365,7 +365,7 @@ internal fun fileUri(context: Context, runtime: MiniAppsRuntime, appId: String, 
 /**
  * P211 chat panel: record/query/undo through the core port with declared
  * actions from the real manifest. No chat engine is wired in Shiina yet, so
- * free-form "ask Mika/it" is honestly unavailable — the panel only runs
+ * free-form "ask Shiina/it" is honestly unavailable — the panel only runs
  * actions the manifest declares, via `port.run` (source `user`), and shows
  * the port's rejection text when an action cannot run.
  */
@@ -388,7 +388,7 @@ private fun MiniAppChatPanel(appId: String, runtime: MiniAppsRuntime) {
         Text("Chat actions", style = ShiinaType.Title, color = colors.ink)
         Text(
             "Runs this app's declared actions through the same core port the page bridge uses. " +
-                "Free-form chat with Mika is not wired for mini apps yet.",
+                "Free-form chat with Shiina is not wired for mini apps yet.",
             style = ShiinaType.Caption, color = colors.ink3,
         )
         val m = manifest

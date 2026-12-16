@@ -10,7 +10,7 @@ import java.util.Locale
  * `ChatLogic.formatTimeMark`).
  */
 object ChatTitles {
-    /** Mika's cap for a title taken from a message (the drawer row is one line). */
+    /** Shiina's cap for a title taken from a message (the drawer row is one line). */
     const val MAX_TITLE = 40
 
     /** The title of a conversation no user message has named yet. */

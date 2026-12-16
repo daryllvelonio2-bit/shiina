@@ -1,29 +1,29 @@
 ---
 name: bilibili.com
-display: 哔哩哔哩
+display: Bilibili
 domains: ["bilibili.com"]
-aliases: ["B站", "哔哩哔哩", "bilibili", "b站"]
+aliases: ["Bilibili", "bilibili"]
 apps: ["bilibili"]
 open: bilibili.com
 mode: desktop
-description: 视频网站,搜实测、拆机、评测视频并看评论区反馈。
+description: Video website: search hands-on, teardown and review videos and read comment feedback.
 ---
-## 是什么
+## What it is
 
-国内的视频社区,内容覆盖广。3C 数码的拆机、横评、长期使用类视频较多,白电、家居、母婴相对少。视频作者里既有独立测评者,也有厂商或带商业合作的账号。另有同名手机 App。
+A domestic video community with broad content coverage. There are many 3C/digital teardown, comparison-test and long-term-use videos, and relatively few white-goods, home and baby/maternity videos. Video authors include both independent reviewers and vendor or commercially collaborating accounts. There is also a same-named mobile app.
 
-## 页面与网址
+## Pages and URLs
 
-- 搜索:`https://search.bilibili.com/all?keyword=<关键词>`,关键词需 URL 编码。要限定发布时间,加 `pubtime_begin_s`、`pubtime_end_s`,值是 Unix 秒级时间戳。
-- 视频页:`/video/BV…`。番剧和专栏的地址不是 BV 视频。
+- Search: `https://search.bilibili.com/all?keyword=<keyword>`, with the keyword URL-encoded. To limit publish time, add `pubtime_begin_s` and `pubtime_end_s`, whose values are Unix second timestamps.
+- Video page: `/video/BV...`. Anime and column URLs are not BV videos.
 
-## 功能
+## Features
 
-- **视频搜索**:结果有视频链接、标题、发布日期。
-- **视频页**:简介正文和发布时间;正文不含评论。
-- **评论区**:评论渲染在单独的 shadow DOM 里,整页读文字或滚动外层页面常拿不到。能读到的通常是按热度排前面的部分,每条有作者、正文、点赞数、楼中楼回复数、日期、是否置顶;页面上另有评论总数。
+- **Video search**: results have video link, title and publish date.
+- **Video page**: description body text and publish time; the body does not include comments.
+- **Comments**: comments are rendered in a separate shadow DOM, and reading the whole page text or scrolling the outer page often fails to get them. What can usually be read is the top part sorted by heat, each with author, body text, like count, floor-reply count, date and whether pinned; the total comment count is also on the page.
 
-## 已知现象
+## Known quirks
 
-- 评论没读到,可能是评论区关闭、没有评论或加载失败。
-- 评论接口有签名,页面外直接请求不稳定。
+- Comments not being read may mean comments are off, there are none, or loading failed.
+- The comments API is signed, so direct requests outside the page are unstable.

@@ -1,40 +1,40 @@
 ---
 name: xiaoheihe
-display: 小黑盒
+display: Heybox
 packages: ["com.max.xiaoheihe"]
-aliases: ["小黑盒", "Heybox", "heybox", "Xiaoheihe", "xiaoheihe", "黑盒"]
+aliases: ["Heybox", "heybox", "Xiaoheihe", "xiaoheihe"]
 sites: []
-open: 小黑盒
+open: Heybox
 pace: careful
-description: 游戏社区、游戏库与商城
+description: Game community, game library and mall
 ---
-## 是什么
-小黑盒是游戏社区与游戏数据 App,包名 `com.max.xiaoheihe`。网站见 `xiaoheihe.cn`,是官网兼 PC/手机客户端下载页。
+## What it is
+Heybox is a game community and game-data app, package name `com.max.xiaoheihe`. The website is `xiaoheihe.cn`, the official site and PC/mobile client download page.
 
-## 界面
-底部导航是 首页｜社区｜＋｜游戏库｜我,中间的 ＋ 是发布入口,不是切换页。
+## Interface
+The bottom navigation is Home | Community | + | Game Library | Me; the centre + is a publish entry, not a page switch.
 
-首页顶部是 关注／推荐,下面是可横滑的分类条(全部、热榜、PC游戏以及若干具体游戏),分类条右侧还有一个设置图标;信息流是顶部大图轮播加资讯列表,每条给标题、时间·分区和评论数。
+At the top of Home are Following/Recommended, below a horizontally scrollable category bar (All, Hot List, PC Games and several specific games), with a settings icon at the right of the category bar; the feed is a large-image carousel at the top plus a news list, each item giving title, time and section, and comment count.
 
-社区是帖子流:卡片上有作者昵称和等级、标题、正文摘要、封面图、分区(如 盒友杂谈、影之刃零),底部一行是收藏数、点赞数和评论数。
+Community is a post feed: cards have author nickname and level, title, body summary, cover image, section (such as Chatterbox and Shadowness Zero), and at the bottom a row of favourite count, like count and comment count.
 
-游戏库有 推荐／榜单 两个 tab;顶部一排小程序(黑盒商城、喜加一、赛事中心、黑盒语音),下面是"为你推荐"的双列游戏卡片,卡片上有领券标签、现价、原价、券后价、折扣百分比、"超史低"标记、榜单名次和类型标签。
+Game Library has Recommended/Rankings tabs; at the top a row of mini-programs (Heybox Mall, Free to Claim, Esports Center, Heybox Voice), below "Recommended for you" two-column game cards, with coupon-claim labels, current price, original price, after-coupon price, discount percentage, "all-time low" marks, ranking and type tags on the cards.
 
-"我"页上半部是头像、昵称、等级、签名和 关注/粉丝/收藏/历史浏览,下面依次是 数据／动态 两个 tab、我的任务、小程序、黑盒商城(我的订单);再往下是平台页(Steam、Switch、PSN、Xbox、Epic、手游、硬件)的绑定卡片和战绩卡片,然后是 心愿单／我的评分 和游戏列表(价格、评分),可按 全部平台、正在折扣、史低、Steam愿望单 筛选。
+The top half of the "Me" page is avatar, nickname, level, signature and Following/Followers/Favourites/History, below in order Data/Activity tabs, My Tasks, mini-programs, Heybox Mall (My Orders); further down are binding cards and record cards for platform pages (Steam, Switch, PSN, Xbox, Epic, Mobile Games, Hardware), then Wishlist/My Ratings and a game list (price, rating), filterable by All Platforms, On Sale, All-Time Low, Steam Wishlist.
 
-发布页标题栏右侧显示 30(标题字数上限),正文单独一栏,下面是"添加分区及话题";底部工具条是 相册、视频、游戏库截图、全部模版;右上角才是"发布"。
+The publish page title bar's right side shows 30 (title character limit), the body is a separate column, below "Add section and topic"; the bottom toolbar is Album, Videos, Game Library Screenshots, All Templates; "Publish" is only at the top right.
 
-## 功能
-- **首页/社区**:资讯和帖子都按时间、分区组织,卡片上的数字是评论数、点赞数、收藏数,不是浏览量。
-- **搜索**:首页右上角的放大镜进入搜索,旁边的信封是消息。通常需要登录。
-- **游戏库**:卡片上的价格是券后价,同时列出原价和折扣;"更多"进入完整列表,榜单 tab 看排行。
-- **游戏账号管理**:平台页右侧的设置图标进入,可绑定 Switch／Steam／Epic 等,调整战绩卡片大小和平台偏好排序,已绑定的游戏(如明日方舟抽卡)也在这里。
-- **商城与订单**:黑盒商城在游戏库小程序和"我"页都有入口,"我"页那个显示我的订单。
-- **发布**:标题 30 字上限,可选分区和话题,支持相册、视频、游戏库截图和模版。
+## Features
+- **Home/Community**: news and posts are organised by time and section; the numbers on cards are comment counts, like counts and favourite counts, not views.
+- **Search**: enter search from the magnifier at the top right of Home; the envelope beside it is messages. Sign-in is usually required.
+- **Game Library**: prices on cards are after-coupon prices, with original price and discount also listed; "More" enters the full list, the Rankings tab shows rankings.
+- **Game account management**: enter from the settings icon at the right of platform pages; you can bind Switch/Steam/Epic etc., adjust record-card size and platform-preference order, and already-bound games (such as Arknights gacha) are here too.
+- **Mall and orders**: Heybox Mall has entries in both Game Library mini-programs and the "Me" page; the "Me" page one shows My Orders.
+- **Publish**: 30-character title limit, optional section and topic, supporting albums, videos, game-library screenshots and templates.
 
-## 已知现象
-信息流、热度、价格和库存都是动态内容;游戏库的价格是"券后价",会随活动和优惠券变化,不能当固定售价。
+## Known quirks
+Feeds, heat, prices and inventory are all dynamic content; Game Library prices are "after-coupon prices" that change with campaigns and coupons and cannot be treated as fixed sale prices.
 
-启动时常弹推送精简模式提示和签到弹窗(签到给 H币和经验),这是弹窗,不是障碍。
+On launch, a push-simplified-mode prompt and a check-in popup (check-in gives H Coins and experience) often appear; these are popups, not obstacles.
 
-"我"页和消息需要登录才有内容;没绑定的平台,卡片上显示"绑定我的…"和对应说明。
+The "Me" page and messages need sign-in to have content; for an unbound platform, the card shows "Bind my..." with the corresponding explanation.

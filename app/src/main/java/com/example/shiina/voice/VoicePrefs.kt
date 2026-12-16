@@ -46,6 +46,68 @@ object VoicePrefs {
         prefs(context).edit().putBoolean("read_aloud", value).apply()
     }
 
+    /** The phone's own speech engine is the read-aloud voice (M19). */
+    const val READ_ALOUD_SYSTEM = "system"
+
+    /** Prefix of the read-aloud target that points at a saved custom service: `service:<id>`. */
+    const val READ_ALOUD_SERVICE_PREFIX = "service:"
+
+    /** Which voice read-aloud uses (M19): [READ_ALOUD_SYSTEM] or a `service:<id>` target. */
+    fun getReadAloudTarget(context: Context): String =
+        prefs(context).getString("read_aloud_target", READ_ALOUD_SYSTEM)?.takeIf { it.isNotBlank() } ?: READ_ALOUD_SYSTEM
+
+    fun setReadAloudTarget(context: Context, value: String) {
+        prefs(context).edit().putString("read_aloud_target", value.ifBlank { READ_ALOUD_SYSTEM }).apply()
+    }
+
+    fun readAloudServiceTarget(id: String): String = READ_ALOUD_SERVICE_PREFIX + id
+
+    /** The saved text-to-speech service the read-aloud target points at, or null for the phone engine (M19). */
+    fun readAloudService(context: Context): CustomVoiceService? {
+        val target = getReadAloudTarget(context)
+        if (!target.startsWith(READ_ALOUD_SERVICE_PREFIX)) return null
+        val id = target.removePrefix(READ_ALOUD_SERVICE_PREFIX)
+        return loadCustomServices(context).firstOrNull { it.id == id && it.kind == CustomVoiceService.TEXT_TO_SPEECH }
+    }
+
+    // ------------------------------------------------------------ speech input choice
+
+    /** Voice input off (M20). */
+    const val SPEECH_INPUT_OFF = "off"
+
+    /** The phone's own recognizer (M20). */
+    const val SPEECH_INPUT_SYSTEM = "system"
+
+    /** Prefix of the speech-input choice that points at an installed offline pack: `pack:<name>`. */
+    const val SPEECH_INPUT_PACK_PREFIX = "pack:"
+
+    /** Prefix of the speech-input choice that points at a saved vendor service: `stt:<id>`. */
+    const val SPEECH_INPUT_SERVICE_PREFIX = "stt:"
+
+    /** Which recognizer voice input uses (M20): off, the phone recognizer, an offline pack, or a saved vendor service. */
+    fun getSpeechInputChoice(context: Context): String =
+        prefs(context).getString("speech_input_choice", SPEECH_INPUT_SYSTEM)?.takeIf { it.isNotBlank() } ?: SPEECH_INPUT_SYSTEM
+
+    fun setSpeechInputChoice(context: Context, value: String) {
+        prefs(context).edit().putString("speech_input_choice", value.ifBlank { SPEECH_INPUT_SYSTEM }).apply()
+    }
+
+    fun speechInputPackTarget(name: String): String = SPEECH_INPUT_PACK_PREFIX + name
+    fun speechInputServiceTarget(id: String): String = SPEECH_INPUT_SERVICE_PREFIX + id
+
+    /** The offline pack the speech-input choice points at, or null (M20). */
+    fun speechInputPack(context: Context): String? =
+        getSpeechInputChoice(context).takeIf { it.startsWith(SPEECH_INPUT_PACK_PREFIX) }
+            ?.removePrefix(SPEECH_INPUT_PACK_PREFIX)?.takeIf { it.isNotBlank() }
+
+    /** The saved vendor speech-to-text service the speech-input choice points at, or null (M20). */
+    fun speechInputService(context: Context): VendorSttConfig? {
+        val choice = getSpeechInputChoice(context)
+        if (!choice.startsWith(SPEECH_INPUT_SERVICE_PREFIX)) return null
+        val id = choice.removePrefix(SPEECH_INPUT_SERVICE_PREFIX)
+        return loadVendorStt(context).firstOrNull { it.id == id }
+    }
+
     /** TTS speech rate multiplier; 1f = normal. Persisted for the voice picker. */
     fun getRate(context: Context): Float = prefs(context).getFloat("tts_rate", 1f).coerceIn(0.25f, 4f)
     fun setRate(context: Context, value: Float) {
@@ -333,7 +395,7 @@ object VoiceEndpointTest {
     }
 }
 
-/** Language choices for the SpeechModelScreen language picker (P153). */
+/** Language choices for the speech-input language picker (P153). */
 object SpeechLanguages {
     val OPTIONS: List<Pair<String, String>> = listOf(
         "Auto" to "",

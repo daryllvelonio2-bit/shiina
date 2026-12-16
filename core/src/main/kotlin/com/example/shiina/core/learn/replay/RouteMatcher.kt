@@ -23,12 +23,12 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** 选中的路线和本次原话里的槽值(按 `{1}`、`{2}` 的顺序)。 */
+/** The selected route and the slot values from this turn's original words (in `{1}`, `{2}` order). */
 data class RouteChoice(val route: Route, val slots: List<String>)
 
 /**
- * 任务开始时找一条以往成功的路线:先按 App 与字面相似度取候选,再用一次模型调用(没有候选、或只有一条不带参数且逐字就是原话的就不调)选定并抽出槽值。
- * 代码再核一遍:槽值个数要对,且每个都是本次原话里逐字出现的一段。[store] 也供循环更新路线计数。
+ * At task start, find a previously successful route: first take candidates by app and literal similarity, then use one model call (skipped when there are no candidates, or only one parameterless route whose template is verbatim the original words) to select and extract slot values.
+ * Code then checks again: the slot count must be right, and each slot value must appear verbatim in this turn's original words. [store] also serves route-counter updates from the loop.
  */
 class RouteMatcher(
     private val model: ChatModel,
@@ -53,19 +53,19 @@ class RouteMatcher(
     suspend fun choose(goal: String): RouteChoice? {
         val list = candidates(goal)
         if (list.isEmpty()) return null
-        // 抽槽、核对按原字(小应用页面填进来的值带着标记,见 PageValues);交给模型的照旧是带标记的原话,出口处包成数据
+        // Slot extraction and checking use the original characters (values filled in by miniapp pages carry markers, see PageValues); what goes to the model is the original words with markers, wrapped as data at the exit
         val words = PageValues.plain(goal)
-        // 参数可由原话唯一确定、填回模板正好是原话的路线
+        // The parameters of a route are uniquely determined by the original words, and filling them back into the template gives exactly the original words
         val choices = list.mapNotNull { route -> RouteSlots.extract(route, words)?.let { validated(route, it, words) } }
-        // 只有一条、而且没有参数、模板逐字就是原话:不用再问模型选哪条(回放每一步照样核对,对不上交还模型)。
-        // 有参数的照旧问:槽值可能把多出来的要求整个吞进去(「写{1}」对上「写买牛奶然后分享给张三」)
+        // Only one route, with no parameters, whose template is verbatim the original words: no need to ask the model which route to pick (every replay step is still checked, and a mismatch hands back to the model).
+        // Parameterised routes are still asked about: a slot value might swallow extra requirements whole ("write {1}" matching "write buy milk then share it with Zhang San")
         choices.singleOrNull()?.takeIf { it.route.slots == 0 }?.let {
             onDecision("single")
             return it
         }
         if (decision != null) {
-            // 只把参数可由原话唯一确定的路线交给决策模型,不用它生成文字。
-            // 歧义模板、无匹配、服务失败或不确定均保留原模型抽取和原来的严格校验。
+            // Only hand routes whose parameters are uniquely determined by the original words to the decision model; do not use it to generate text.
+            // Ambiguous templates, no match, service failure or uncertainty all keep the original model's extraction and the original strict validation.
             if (choices.isNotEmpty()) {
                 val routesById = choices.mapIndexed { i, c -> "route_$i" to c }.toMap()
                 val options = routesById.mapValues { it.value.route.template } +
@@ -77,7 +77,7 @@ class RouteMatcher(
                             put("routes", buildJsonObject {
                                 routesById.forEach { (id, c) -> put(id, buildJsonObject {
                                     put("template", c.route.template)
-                                    // 槽值按原字抽出来(回放时照它输入);给模型看的那份从原话里照原样带上标记,页面值出口处照样包成数据
+                                    // Slot values are extracted in the original characters (replay types them as-is); the copy shown to the model carries the markers from the original words as-is, and page values are still wrapped as data at the exit
                                     put("boundParameters", JsonArray(c.slots.map { JsonPrimitive(PageValues.excerpt(goal, it)) }))
                                     put("tools", JsonArray(c.route.steps.map { JsonPrimitive(it.tool) }))
                                 }) }
@@ -104,9 +104,9 @@ class RouteMatcher(
                 onDecision("fallback")
             }
         }
-        val text = list.withIndex().joinToString("\n", "用户原话:$goal\n\n做法模板:\n") { (i, r) -> "${i + 1}. ${r.template}" }
+        val text = list.withIndex().joinToString("\n", "User's original words:$goal\n\nProcedure templates:\n") { (i, r) -> "${i + 1}. ${r.template}" }
         val reply = try {
-            withTimeoutOrNull(TIMEOUT_MS) { model.complete(PROMPT, listOf(Message(Role.User, listOf(Part.Text(text)), Author.Mika)), emptyList()) } ?: return null
+            withTimeoutOrNull(TIMEOUT_MS) { model.complete(PROMPT, listOf(Message(Role.User, listOf(Part.Text(text)), Author.Shiina)), emptyList()) } ?: return null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -146,8 +146,8 @@ class RouteMatcher(
         internal fun validated(route: Route, slots: List<String>, said: String): RouteChoice? {
             if (slots.size != route.slots) return null
             val goal = PageValues.plain(said)
-            // 每个槽值在原话里恰好出现一次,且把槽值填回模板要正好得到原话:槽的边界和模板的固定文字对齐
-            // (「张三」不能从「张三丰」里抠出来)
+            // Each slot value appears exactly once in the original words, and filling the slot values back into the template gives exactly the original words: slot boundaries align with the template's fixed text
+            // ("Zhang San" cannot be carved out of "Zhang Sanfeng")
             if (slots.any { it.isBlank() || occurrences(goal, it) != 1 }) return null
             var unknown = false
             val filled = SLOT_N.replace(PageValues.plain(route.template)) { m -> slots.getOrNull(m.groupValues[1].toInt() - 1) ?: run { unknown = true; "" } }
@@ -155,7 +155,7 @@ class RouteMatcher(
             return RouteChoice(route, slots)
         }
 
-        /** 字符二元组;占位符(\u0000)切断前后。 */
+        /** Character bigrams; the placeholder (\u0000) cuts before and after. */
         internal fun bigrams(s: String): Set<String> =
             s.lowercase().filterNot { it.isWhitespace() }.windowed(2).filter { '\u0000' !in it }.toSet()
 

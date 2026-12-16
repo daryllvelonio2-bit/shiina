@@ -51,7 +51,7 @@ interface IShiinaShell {
     Bundle mainArrivals(long sinceUptimeMs) = 32;
     int userOfTask(int taskId) = 33;
     boolean injectStroke(int displayId, in int[] xs, in int[] ys, in long[] times) = 34;
-    int startSystemAction(int displayId, in Intent intent, in PendingIntent asMika) = 35;
+    int startSystemAction(int displayId, in Intent intent, in PendingIntent asShiina) = 35;
     // Run a setup command as shell (grants, accessibility list); Bundle with exitCode/output.
     Bundle runCommand(String command) = 36;
     // Should the helper revive the app after it is killed (1=revive 2=restore a11y first)?

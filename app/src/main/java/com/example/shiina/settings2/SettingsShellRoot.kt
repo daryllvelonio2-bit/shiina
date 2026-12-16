@@ -150,7 +150,7 @@ fun SettingsShellRoot(
     val results = filterDestinationIndex(SETTINGS_DESTINATION_INDEX, query)
     val wired = onOpenDestination != null
 
-    // Capability gates for the extended search (Mika SettingsRequirement
+    // Capability gates for the extended search (Shiina SettingsRequirement
     // parity): Root only with a live su (RootControl, refreshed like
     // RootScreen), Sandbox only when the port is on this build's classpath
     // (RuntimePage's presence read). Every other Shiina page is wired
@@ -259,7 +259,7 @@ fun SettingsShellRoot(
     }
 }
 
-/** One ranked search hit: highlighted title + ancestor path, Mika's result-row shape. */
+/** One ranked search hit: highlighted title + ancestor path, Shiina's result-row shape. */
 @Composable
 private fun SettingsSearchResultRow(hit: SettingsSearchHit, first: Boolean, onClick: (() -> Unit)?) {
     val c = LocalShiinaColors.current
@@ -300,7 +300,7 @@ private fun SettingsSearchResultRow(hit: SettingsSearchHit, first: Boolean, onCl
     }
 }
 
-/** Marks [ranges] in [text] with accent semibold (Mika's `highlighted`). */
+/** Marks [ranges] in [text] with accent semibold (Shiina's `highlighted`). */
 private fun highlighted(text: String, ranges: List<IntRange>, color: Color): AnnotatedString =
     buildAnnotatedString {
         append(text)

@@ -3,7 +3,7 @@ package com.example.shiina.core.device.access
 data class AppAccessState(
     val blocked: Set<String> = emptySet(),
     val shareAllowed: Set<String> = emptySet(),
-    /** 设置文件读不出来时为 false:只用来在设置页提示重置,不拦任何操作(这时名单是空的,一律放行)。 */
+    /** False when the settings file cannot be read: used only to hint a reset on the settings page, blocking nothing (the list is empty then, so everything is allowed). */
     val available: Boolean = true,
     val revision: Long = 0,
 ) {
@@ -16,7 +16,7 @@ data class AppAccessState(
     fun canShare(packageName: String): Boolean = packageName !in blocked || packageName in shareAllowed
 }
 
-/** 每次读取最新状态,不在任务开始时冻结权限。 */
+/** Read the latest state on every access; permissions are not frozen at task start. */
 fun interface AppAccessPolicy {
     fun current(): AppAccessState
 
@@ -38,7 +38,7 @@ class AppAccessDenied(val code: String, val packageName: String?) : RuntimeExcep
     },
 ) {
     companion object {
-        /** 应用访问拒绝不是普通操作失败:要交给模型,不能当成任务异常。 */
+        /** An app-access denial is not an ordinary operation failure: it must be handed to the model, not treated as a task exception. */
         fun isAppAccessCode(code: String): Boolean = code == "app_blocked" || code.startsWith("app_access_")
     }
 }

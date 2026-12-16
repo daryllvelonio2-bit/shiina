@@ -7,8 +7,8 @@ import org.junit.Test
 /**
  * P225 JVM tests: ranked multi-word search ([SettingsSearch]) over the
  * extended index ([SettingsSearchIndex]), deep-link parsing, and the
- * upgraded [filterDestinationIndex]. Mirrors Mika's SettingsSearchTest /
- * SettingsSearchIndexTest invariants adapted to Shiina's string titles.
+ * upgraded [filterDestinationIndex]. Mirrors Shiina's SettingsSearchTest /
+ * SettingsSearchIndexTest invariants adapted for Shiina's string titles.
  */
 class SettingsSearchTest {
 
@@ -55,7 +55,7 @@ class SettingsSearchTest {
 
     @Test
     fun latinAccentsAreOptionalButOtherScriptsAreKept() {
-        val vi = listOf(item("lang", "Ngôn ngữ và giao diện"), item("about", "Giới thiệu Mika"))
+        val vi = listOf(item("lang", "Ngôn ngữ và giao diện"), item("about", "Giới thiệu Shiina"))
         assertEquals(listOf("lang"), ids("ngon ngu", vi))
         assertEquals(listOf("lang"), ids("Ngôn", vi))
         assertEquals(listOf("d"), ids("duong", listOf(item("d", "Đường dẫn"))))
@@ -80,7 +80,7 @@ class SettingsSearchTest {
 
     @Test
     fun foldingKeepsLengthSoRangesPointIntoTheOriginalText() {
-        for (text in listOf("Ngôn ngữ và giao diện", "İleri düzey", "設定を検索", "Поиск в настройках", "ابحث في الإعدادات", "설정")) {
+        for (text in listOf("Ngôn ngữ và giao diện", "İleri düzey", "חיפוש בהגדרות", "Поиск в настройках", "ابحث في الإعدادات", "설정")) {
             assertEquals(text.length, SettingsSearch.fold(text).length)
         }
     }

@@ -19,21 +19,21 @@ import java.util.concurrent.TimeUnit
  * P121: app-side plugin wiring — tool specs from real `manifest.json`
  * files, the in-process `sh` [ScriptRunner], and the prompt-transform hook.
  *
- * Manifest shape (Mika `PluginManifest`, read with org.json here because
+ * Manifest shape (Shiina `PluginManifest`, read with org.json here because
  * [PluginStore] already reads manifests that way; fields are the same):
  * top-level `id`, `name`, `version`, `description`, `promptTransform`
  * (script path, optional), `tools[]` each with `name`, `description`,
  * `script`, `timeoutSec` (default 60), `risk` ("read"|"write"|"external",
  * unknown = read) and `inputSchema` (JSON Schema object, default empty).
  *
- * Tool names are composed exactly like Mika's PluginRegistry.toolSpecs:
+ * Tool names are composed exactly like Shiina's PluginRegistry.toolSpecs:
  * `plugin_<id with dots as underscores>_<tool name>`, deduped by name.
  * The plugin id is the manifest `id` when present, else the directory
  * name ([PluginEntry.dirName], which is also the enable/pause key).
  * A `tools[]` entry without a name or without a script produces no spec —
  * core's PluginScriptTool would run an empty path otherwise.
  *
- * Runner: Mika's PluginScriptRunner pattern — `sh <script> <argsFile>` in
+ * Runner: Shiina's PluginScriptRunner pattern — `sh <script> <argsFile>` in
  * the app process on Dispatchers.IO, stdout/stderr captured capped,
  * timeout via destroyForcibly. This is plain `/system/bin/sh` over the
  * app's own files (plugin scripts live in app-private storage), NOT the
@@ -43,10 +43,10 @@ import java.util.concurrent.TimeUnit
  * tool runner's envProvider, and [PluginToolSpecs.loadPromptHook] below
  * passes it as the prompt hook's runner envProvider — both runners open
  * the sealed values on Dispatchers.IO at script start (empty on any
- * seal/open failure, never plaintext). `MIKA_ARGS_FILE` is always set
+ * seal/open failure, never plaintext). `SHIINA_ARGS_FILE` is always set
  * for `run`.
  *
- * Prompt hook: Mika's PluginPromptHook pattern — each enabled plugin's
+ * Prompt hook: Shiina's PluginPromptHook pattern — each enabled plugin's
  * `promptTransform` script gets the assembled system prompt on stdin and
  * its stdout replaces it, in scan order; timeout/nonzero keeps the
  * previous text. Cached per (prompt, model) for the run. Wired into
@@ -131,7 +131,7 @@ object PluginToolSpecs {
 }
 
 /**
- * In-app-process plugin script runner (Mika PluginScriptRunner pattern):
+ * In-app-process plugin script runner (Shiina PluginScriptRunner pattern):
  * `sh <script> <argsFile>` / `sh <script>` with stdin, capped capture,
  * forcible timeout kill. [shell] defaults to `/system/bin/sh`.
  */
@@ -148,7 +148,7 @@ class PluginScriptRunner(
     ): ScriptResult = withContext(Dispatchers.IO) {
         val pb = ProcessBuilder(shell, script.absolutePath, argsFile.absolutePath)
         pb.environment().apply {
-            put("MIKA_ARGS_FILE", argsFile.absolutePath)
+            put("SHIINA_ARGS_FILE", argsFile.absolutePath)
             putAll(envProvider())
             putAll(env)
         }
@@ -211,11 +211,11 @@ internal fun readCapped(input: InputStream, maxBytes: Int): String {
 }
 
 /**
- * Prompt-transform hook (Mika PluginPromptHook pattern): runs each
+ * Prompt-transform hook (Shiina PluginPromptHook pattern): runs each
  * plugin's transform script in order (stdin = current prompt, stdout =
  * rewritten prompt); a script that times out or exits nonzero leaves the
  * prompt unchanged. Results cached per (prompt, model name) instance.
- * scripts get `MIKA_MODEL` in their environment.
+ * scripts get `SHIINA_MODEL` in their environment.
  */
 class PluginPromptHook(
     private val plugins: List<File>,
@@ -233,7 +233,7 @@ class PluginPromptHook(
         var out = prompt
         for (script in plugins) {
             val result = runner.runStdin(
-                script, out, env() + ("MIKA_MODEL" to modelName()), timeoutMs,
+                script, out, env() + ("SHIINA_MODEL" to modelName()), timeoutMs,
             )
             if (!result.timedOut && result.exitCode == 0) out = result.stdout
         }

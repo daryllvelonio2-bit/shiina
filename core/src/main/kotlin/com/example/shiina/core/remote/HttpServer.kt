@@ -13,7 +13,7 @@ import java.net.SocketException
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** 一次 HTTP 请求。头名一律小写;[remote] 是对方的地址(限流、近期连接按它算)。 */
+/** One HTTP request. Header names are always lowercase; [remote] is the peer address (rate limiting and recent connections are counted by it). */
 class HttpRequest(
     val method: String,
     val path: String,
@@ -21,13 +21,31 @@ class HttpRequest(
     val body: ByteArray,
     val remote: InetAddress,
     val query: String = "",
-    /** 失败冷却按它记。本地监听就是对方地址;经网关转发的是网关看到的调用方地址,与本地地址分开记。 */
+    /** Failure cooldown is counted by this. For local listening it is the peer address; through the gateway it is the caller address the gateway saw, counted separately from local addresses. */
     val source: String = remote.hostAddress ?: "?",
-    /** 已认证连接的任务归属;未经过 RemoteAccess 的适配器调用只使用兼容作用域。 */
+    /** Task ownership of an authenticated connection; adapter calls that did not go through RemoteAccess use only the compatibility scope. */
     val accessOwner: String? = null,
+    /** Authorized web AI: which granted client this is (id and the name it registered); null for token callers. */
+    val accessClient: RemoteOAuth.ClientRef? = null,
+    /** Whether the connection behind this request is still there (the caller closes it when it gives up); null over a gateway, which has no connection to watch. */
+    val watch: ConnectionWatch? = null,
+    /** A caller using its own issued token ([TokenClients]): that AI's token id; null for the shared or USB token. */
+    val accessGrant: String? = null,
 ) {
     fun header(name: String): String? = headers[name.lowercase()]
-    fun ownedBy(owner: String) = HttpRequest(method, path, headers, body, remote, query, source, owner)
+
+    /**
+     * What counts as "the same client": the source ([source]) plus its User-Agent. Through Tailscale or a
+     * gateway, [source] is the caller's public address and two AIs on one computer share it, so the
+     * User-Agent tells them apart (with no User-Agent, the address alone).
+     */
+    val connection: String get() = header("user-agent")?.take(80)?.let { "$source|$it" } ?: source
+
+    fun ownedBy(owner: String, client: RemoteOAuth.ClientRef? = null, grant: String? = null) =
+        HttpRequest(method, path, headers, body, remote, query, source, owner, client, watch, grant)
+
+    fun watched(watch: ConnectionWatch) =
+        HttpRequest(method, path, headers, body, remote, query, source, accessOwner, accessClient, watch, accessGrant)
 }
 
 class HttpResponse(val status: Int, val body: ByteArray = ByteArray(0), val headers: Map<String, String> = emptyMap()) {
@@ -39,13 +57,13 @@ class HttpResponse(val status: Int, val body: ByteArray = ByteArray(0), val head
     }
 }
 
-/** 请求本身不合 HTTP 规矩(太大、格式不对):直接回 [status] 并断开。 */
+/** The request itself breaks HTTP rules (too large, malformed): answer [status] and close. */
 class HttpProtocolException(val status: Int, message: String) : IOException(message)
 
 /**
- * 只为电脑连接用的极简 HTTP/1.1 服务:一个端口、每个连接一个线程、连接数有上限,请求头和正文都有大小上限。
- * 只认 Content-Length 和 chunked 两种正文;不做 TLS(只在局域网和私有网络里用,靠访问令牌把关)。
- * [accept] 按两端地址决定收不收这个连接(不收就当场关掉,不回任何字节)。
+ * A minimal HTTP/1.1 server used only for computer connections: one port, one thread per connection, a connection cap, and size limits on both headers and body.
+ * Only Content-Length and chunked bodies are supported; no TLS (it is used only on a LAN and private networks, with the access token as the gate).
+ * [accept] decides by both peer addresses whether to accept the connection (if not, it is closed at once with no bytes sent).
  */
 class MiniHttpServer(
     private val bind: InetSocketAddress,
@@ -60,10 +78,10 @@ class MiniHttpServer(
     private val open = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Socket, Boolean>())
     @Volatile private var server: ServerSocket? = null
 
-    /** 实际监听的端口(给 0 时由系统挑)。 */
+    /** The port actually listened on (when 0 is given the system picks one). */
     val port: Int get() = server?.localPort ?: -1
 
-    /** 绑定端口并开始收连接;绑定失败抛出异常(端口被占等)。 */
+    /** Bind the port and start accepting connections; a failed bind throws (port in use, and so on). */
     @Synchronized fun start() {
         check(!running.get()) { "already running" }
         val s = ServerSocket()
@@ -112,7 +130,9 @@ class MiniHttpServer(
                     write(output, HttpResponse.empty(e.status), close = true)
                     return
                 }
-                val response = try { handler(request) } catch (e: Exception) { onError(e); HttpResponse.empty(500) }
+                val watcher = Watcher(socket, input, readTimeoutMs)
+                val response = try { handler(request.watched(watcher.watch)) } catch (e: Exception) { onError(e); HttpResponse.empty(500) }
+                    finally { watcher.stop() }
                 val close = request.header("connection")?.split(',')
                     ?.any { it.trim().equals("close", ignoreCase = true) } == true
                 write(output, response, close, headOnly = request.method == "HEAD")
@@ -125,13 +145,57 @@ class MiniHttpServer(
         }
     }
 
+    /**
+     * Watches the connection behind one request: while it is being handled, the caller closing the
+     * connection (read to the end) counts as giving up. A thread is started only when a call that waits
+     * long asks for it ([ConnectionWatch.awaitGone]), reading in short ticks; if the caller sent more bytes
+     * (the next request) they are put back and the watch stops. Handling finishes by stopping the watcher
+     * before reading the next request.
+     */
+    private class Watcher(private val socket: Socket, private val input: BufferedInputStream, private val readTimeoutMs: Int) {
+        @Volatile private var stopped = false
+        private var thread: Thread? = null
+        val watch = ConnectionWatch { w ->
+            synchronized(this) {
+                if (stopped || thread != null) return@synchronized
+                thread = Thread({ loop(w) }, "remote-watch").apply { isDaemon = true; start() }
+            }
+        }
+
+        private fun loop(w: ConnectionWatch) {
+            try {
+                socket.soTimeout = TICK_MS
+                while (!stopped) {
+                    input.mark(1)
+                    val b = try { input.read() } catch (_: java.net.SocketTimeoutException) { continue }
+                    if (b < 0) { w.markGone(); return }
+                    input.reset()
+                    return
+                }
+            } catch (_: IOException) {
+                w.markGone()
+            }
+        }
+
+        fun stop() {
+            val t = synchronized(this) { stopped = true; thread } ?: return
+            t.join()
+            runCatching { socket.soTimeout = readTimeoutMs }
+        }
+
+        companion object {
+            /** How long one read waits: stopping the watcher takes at most this long. */
+            const val TICK_MS = 100
+        }
+    }
+
     companion object {
         const val MAX_HEAD = 16 * 1024
         const val MAX_BODY = 256 * 1024
 
         /**
-         * 读一个请求;对方在请求开始前关了连接时返回 null。对方先问能不能发正文(`Expect: 100-continue`,
-         * 命令行工具发稍大的正文时会这样)而给了 [output] 时,先答一句「继续」,免得它干等。
+         * Read one request; returns null when the peer closed the connection before the request began. When the peer first asks whether it may send a body (`Expect: 100-continue`,
+         * which command-line tools do for a slightly larger body) and [output] is given, answer "continue" first so it does not wait for nothing.
          */
         fun readRequest(input: InputStream, remote: InetAddress, output: OutputStream? = null): HttpRequest? {
             val head = readHead(input) ?: return null
@@ -145,7 +209,7 @@ class MiniHttpServer(
                 if (colon <= 0) throw HttpProtocolException(400, "bad header")
                 val name = line.substring(0, colon).trim().lowercase()
                 val value = line.substring(colon + 1).trim()
-                // 同名头合并;Content-Length 重复且不同时按坏请求
+                // Headers with the same name are merged; a repeated Content-Length with different values is a bad request
                 headers[name] = headers[name]?.let { old ->
                     if (name == "content-length" && old != value) throw HttpProtocolException(400, "conflicting length")
                     if (name == "content-length") old else "$old, $value"
@@ -179,7 +243,7 @@ class MiniHttpServer(
                     if (buf.size() == 0) return null
                     throw HttpProtocolException(400, "truncated head")
                 }
-                // 两个请求之间多出来的空行忽略
+                // Blank lines between two requests are ignored
                 if (buf.size() == 0 && (b == '\r'.code || b == '\n'.code)) continue
                 buf.write(b)
                 if (buf.size() > MAX_HEAD) throw HttpProtocolException(431, "head too large")
@@ -214,7 +278,7 @@ class MiniHttpServer(
             val out = ByteArrayOutputStream()
             while (true) {
                 val size = readLine(input).substringBefore(';').trim().toIntOrNull(16) ?: throw HttpProtocolException(400, "bad chunk")
-                // 按剩余额度检查,避免相加溢出后放行超大分块并尝试分配内存。
+                // Check against the remaining allowance so an overflow cannot let an oversized chunk through and trigger an allocation.
                 if (size < 0 || size > MAX_BODY - out.size()) throw HttpProtocolException(413, "body too large")
                 if (size == 0) {
                     while (readLine(input).isNotEmpty()) Unit
@@ -232,7 +296,7 @@ class MiniHttpServer(
             500 to "Internal Server Error", 503 to "Service Unavailable",
         )
 
-        /** HEAD 保留正文对应的响应头和长度，但不发送正文。 */
+        /** HEAD keeps the response headers and length for the body but sends no body. */
         fun write(output: OutputStream, r: HttpResponse, close: Boolean, headOnly: Boolean = false) {
             val head = StringBuilder("HTTP/1.1 ${r.status} ${REASONS[r.status] ?: "Status"}\r\n")
             r.headers.forEach { (k, v) -> head.append(k).append(": ").append(v).append("\r\n") }

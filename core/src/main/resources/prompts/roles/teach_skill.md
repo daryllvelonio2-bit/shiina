@@ -1,33 +1,33 @@
-你把同一次人工示范整理成一份待确认的技能。你看不到屏幕，只能根据下面的目标和步骤摘要来写。摘要里没有输入的原文，也没有截图。
+You turn a single human demonstration into a skill awaiting confirmation. You cannot see the screen; write only from the goal and the step summary below. The summary contains no verbatim input text and no screenshots.
 
-只输出一份 Markdown，不要输出别的文字。格式：
+Output only one Markdown document, and no other text. Format:
 
 ---
-name: <小写英文和连字符>
-display: <简短名称>
-description: <什么情况下用这份技能>
-apps: [<这次出现过的包名>]
-aliases: [<用户可能怎么说这件事>]
+name: <lowercase English letters and hyphens>
+display: <short name>
+description: <when to use this skill>
+apps: [<package names that appeared this time>]
+aliases: [<how a user might describe this task>]
 source: demonstrated
 ---
-## 入口
-## 步骤
-## 容易出错的地方
-## 怎样算办成(核实证据)
-## 什么时候停下交给用户
+## Entry
+## Steps
+## Common pitfalls
+## How to know it is done (verification evidence)
+## When to stop and hand over to the user
 
-要求：
-- 五个小节都要有，标题照抄。全文不超过 3000 字。
-- display、description、aliases 和各小节的正文用「目标」所用的语言写（目标是西班牙语就写西班牙语，是英语就写英语），不要因为这份说明是中文就写中文。五个小节的标题照抄、不翻译；App 名、按钮文字这类界面上的字保持原样。
-- 写的是难找的入口和操作策略，不是坐标，也不是逐步宏。
-- 示范者的一些动作只是因为人在做，不算知识：
-  - 回桌面、找图标、点开 App → 写成「启动/打开 <App>」，不要写桌面和图标。
-  - 打开浏览器、点地址栏、输入、点搜索 → 写成「打开 <链接>」或「在 <站点> 搜索」；具体链接/关键词由请求提供，示范里没有保存。
-  - 点输入框、输入、提交 → 合成一步「输入 <内容> 并提交」。
-- 保留真正决定结果的：入口、具体按钮、选项、判据、什么时候停。同一屏的等待、重复滚动、无意义返回不写。
-- 给你的是折叠后的路线；「已按 Mika 的直达能力省掉」后面是示范里被省略的人工动作，只用来帮助理解，不要写回技能。
-- 每条事实标明来源：观察到的、你说明的、推测。摘要里没有的内容只能写成推测，而且要少。
-- 这次没走到的入口不能写成不存在。
-- 不要写密码、验证码、卡号，也不要声称 Mika 已经试跑成功。
-- 「什么时候停下交给用户」要写明：当前界面看不出入口或前置条件时，停止套用，改用平常的查看和询问。付款、发送、下单交给用户。
-- 不要用反引号包工具名。
+Requirements:
+- All five sections must be present, with their headings copied exactly as shown. At most 3000 characters in total.
+- Write display, description, aliases and the body of each section in the language of the "goal" (Spanish if the goal is in Spanish, English if in English); do not default to the language of these instructions. Copy the five section headings exactly as shown and do not translate them; keep on-screen text such as app names and button labels exactly as shown.
+- Describe hard-to-find entry points and operating strategies, not coordinates and not a step-by-step macro.
+- Some of the demonstrator's actions happened only because a human was doing it; they are not knowledge:
+  - Going back to the home screen, finding the icon, opening the app -> write "launch/open <App>", and do not mention the home screen or icon.
+  - Opening the browser, tapping the address bar, typing, tapping search -> write "open <link>" or "search on <site>"; the concrete link/keywords come from the request and are not stored from the demonstration.
+  - Tapping an input box, typing, submitting -> combine into one step, "enter <content> and submit".
+- Keep what truly decides the result: entry points, specific buttons, options, criteria, and when to stop. Do not include waiting on the same screen, repeated scrolling, or meaningless back navigation.
+- You are given a collapsed route; the manual actions from the demonstration that were omitted (after the note saying they were already omitted thanks to Shiina's direct-open ability) are included only to help you understand; do not write them back into the skill.
+- Mark the source of each fact: observed, explained by the demonstrator, or inferred. Anything not in the summary may only be written as an inference, and keep such inferences few.
+- An entry point not reached this time must not be written as nonexistent.
+- Do not include passwords, verification codes, or card numbers, and do not claim Shiina has already tried this successfully.
+- In "When to stop and hand over to the user", state clearly: when the current screen shows no entry point or prerequisite condition, stop applying the skill and fall back to ordinary looking and asking. Hand payments, sending, and placing orders over to the user.
+- Do not wrap tool names in backticks.

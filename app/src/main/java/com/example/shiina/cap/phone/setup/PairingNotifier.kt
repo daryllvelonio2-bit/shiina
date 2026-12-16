@@ -19,25 +19,25 @@ import com.example.shiina.MainActivity
 import com.example.shiina.settings.ui.PhoneSetupCopy
 import com.example.shiina.setup.PairingCodeReceiver
 
-/** 配对通知此刻该显示什么。 */
+/** What the pairing notification should show right now. */
 sealed interface PairingNotice {
     /**
-     * 带输入框的「输入配对码」;[error] 是上一次没成功的原因和怎么办,输入框照样留着。
-     * [quiet] 为真时只放进通知栏、不响不弹:还没找到配对窗口时先备好(见 [of])。
+     * 'Enter pairing code' with an input field; [error] explains why the last attempt failed and what to do, and the input field stays.
+     * When [quiet] is true it goes only into the notification shade, silently: prepared in advance before the pairing window is found (see [of]).
      */
     data class EnterCode(val port: Int?, val error: String? = null, val quiet: Boolean = false) : PairingNotice
     data object Working : PairingNotice
     data object Done : PairingNotice
-    /** 配对后没能连上:回 Mika 看怎么处理。 */
+    /** Paired but could not connect: return to Shiina to see what to do. */
     data class Problem(val title: String) : PairingNotice
 
     companion object {
         /**
-         * 只在用户正在配对的这段时间里用([PairingCoordinator] 开着时)。找到配对窗口才弹输入框;
-         * 还在找时先在通知栏里静静放一个(不带端口,配对时再找):系统可能在切到系统设置后冻结后台的 Mika,
-         * 等找到窗口再发就发不出去了,用户下拉通知栏要能找到它;
-         * 配对阶段的失败(码不对、过期、窗口关了)留在通知里重填;要重新配对的失败(配对失效)找到配对窗口后也给输入框,
-         * 和无障碍读码认的一样(PairingScreen.attempt),还在找时同样先静静备好;别的失败请用户回 Mika。
+         * Used only while the user is pairing ([PairingCoordinator] active). The input field is posted only once the pairing window is found;
+         * while still searching, quietly place one in the shade first (without a port; find it at pairing time): the system may freeze background Shiina after switching to system Settings,
+         * and then posting once the window is found would be impossible, so the user must be able to pull the shade down and find it;
+         * failures in the pairing stage (wrong code, expired, window closed) stay in the notification for re-entry; failures that need re-pairing (pairing invalidated) also get an input field once the pairing window is found,
+         * matching what the accessibility code reader accepts (PairingScreen.attempt), and are likewise quietly prepared while still searching; other failures send the user back to Shiina.
          */
         fun of(status: BuiltinShellStatus, discovery: PairingDiscovery): PairingNotice? {
             val port = (discovery as? PairingDiscovery.Found)?.port
@@ -58,23 +58,23 @@ sealed interface PairingNotice {
             }
         }
 
-        /** 无障碍在读配对码时,填码通知晚这么久再弹,多半已经配上了,不打扰。 */
+        /** While accessibility reads the pairing code, delay the code-entry notification this long; by then pairing has usually succeeded, so do not disturb. */
         const val AUTO_READ_GRACE_MS = 5_000L
-        /** 填码通知弹出后没人填,依次隔这么久再弹一次;最多 [MAX_REALERTS] 次,不刷屏。 */
+        /** If nobody fills in the posted code-entry notification, post again after these intervals; at most [MAX_REALERTS] times, without spamming. */
         val REALERT_MS = listOf(8_000L, 20_000L, 40_000L)
         val MAX_REALERTS = REALERT_MS.size
 
-        /** 发出 [notice] 前等多久。无障碍没开时找到配对窗口就弹,不等;静静备好的那个也不等(要赶在进程被冻结之前)。 */
+        /** How long to wait before posting [notice]. With accessibility off, post as soon as the pairing window is found, without waiting; the quietly prepared one also does not wait (it must beat the process freeze). */
         fun delayBefore(notice: PairingNotice, autoRead: Boolean): Long =
             if (notice is EnterCode && autoRead && !notice.quiet) AUTO_READ_GRACE_MS else 0L
 
-        /** 已经再提醒过 [sent] 次,下一次隔多久;null 表示不再提醒。 */
+        /** Already re-alerted [sent] times; how long until the next; null means no more alerts. */
         fun realertAfter(notice: PairingNotice, sent: Int): Long? = if (notice is EnterCode && !notice.quiet) REALERT_MS.getOrNull(sent) else null
 
         /**
-         * [PairingCoordinator] 跟着状态更新通知时的一次计算:这时该显示哪条,显示完是否不再跟。
-         * 填了码、配对还没开始([submitted])时一律是「正在配对」,也不在这时结束(助手原本就在运行也一样,配对开始后状态还会变);
-         * 「重新配对」时运行中的旧状态不算配好([PhoneSetupFlow.effectiveStatus]),助手在运行、又不在重新配对才结束。
+         * One calculation by [PairingCoordinator] as it follows state to update the notification: which notice to show now, and whether to stop following after showing it.
+         * While a code is submitted but pairing has not started ([submitted]) it is always 'Pairing', and tracking does not end now (even if the helper was already running, the state will change once pairing starts);
+         * during 'Pair again' a stale running state does not count as paired ([PhoneSetupFlow.effectiveStatus]); tracking ends only when the helper is running and not re-pairing.
          */
         fun follow(
             status: BuiltinShellStatus,
@@ -87,10 +87,10 @@ sealed interface PairingNotice {
     }
 }
 
-/** 系统里已有的一个配对频道;[userSet] 是用户自己改过它的重要程度。 */
+/** An existing pairing channel in the system; [userSet] says the user changed its importance themselves. */
 data class ChannelSnapshot(val id: String, val importance: Int, val userSet: Boolean)
 
-/** 配对频道怎么处理:[Create] 新建 [id](高优先级);[Use] 用已有的 [id],[health] 是它现在的样子。 */
+/** How to handle the pairing channel: [Create] a new one with [id] (high priority); [Use] the existing [id], with [health] as its current state. */
 sealed interface ChannelPlan {
     val id: String
     val health: PairingChannelHealth
@@ -103,13 +103,13 @@ sealed interface ChannelPlan {
 }
 
 /**
- * 配对频道的选择(纯函数,便于测试)。频道的重要程度建好后 App 改不了:
- * 旧版本建得不够高、用户也没动过,就换一个新 id 重建;用户自己调低或关掉的不改回去,交给引导页提示。
+ * Choosing the pairing channel (a pure function, for testability). Once created, the app cannot change a channel's importance:
+ * if an old version created it too low and the user never touched it, recreate it under a new id; if the user lowered or turned it off themselves, leave it and let the guide page prompt.
  */
 object PairingChannel {
-    /** 用过的频道 id,越往后越新;新装的直接用最后一个。 */
+    /** Channel ids used so far, newer later; a fresh install uses the last one directly. */
     val IDS = listOf("pairing_code", "pairing_alert")
-    /** 更早版本的频道,见到就删,免得设置里多一项。 */
+    /** Channels from earlier versions: delete on sight so Settings does not gain extra entries. */
     const val LEGACY = "pairing"
 
     fun plan(existing: List<ChannelSnapshot>): ChannelPlan {
@@ -127,24 +127,24 @@ object PairingChannel {
 }
 
 /**
- * 配对通知:高优先级、带声音和振动(勿扰时听系统的),在系统设置的配对窗口上方弹出来;
- * 输入框用 RemoteInput,用户不用离开配对窗口。输入的码交给 [PairingCodeInput]。
+ * Pairing notification: high priority, with sound and vibration (the system's settings apply under Do Not Disturb), posted above the system Settings pairing window;
+ * the input field uses RemoteInput, so the user need not leave the pairing window. The entered code goes to [PairingCodeInput].
  */
 object PairingNotifier {
     const val KEY_CODE = "pairing_code"
     const val EXTRA_PORT = "pairing_port"
     private const val ID = 4401
     private const val DONE_TIMEOUT_MS = 8_000L
-    /** 填码通知最多留这么久(和找配对窗口的时长一样),App 被杀了也不会一直挂着。 */
+    /** The code-entry notification stays at most this long (as long as searching for the pairing window), so even a killed app does not leave it hanging forever. */
     private const val INPUT_TIMEOUT_MS = 10 * 60_000L
     private const val TAG = "ShiinaPairing"
     /**
-     * 静静备好的填码通知单放一组、只让组摘要出声:组里没有摘要,它就不响不弹(minSdk 29 上的静音办法,
-     * 和 AndroidX 的 setSilent 在旧系统上的做法一样)。不另建低优先级频道:有的系统把低优先级通知折进「不重要的通知」,不好找。
+     * The quietly prepared code-entry notification sits in its own group, with only the group summary allowed to sound: with no summary in the group it stays silent and does not pop up (the silencing method on minSdk 29,
+     * as AndroidX setSilent does on old systems). No separate low-priority channel: some systems fold low-priority notifications into 'unimportant notifications', where they are hard to find.
      */
     private const val QUIET_GROUP = "pairing_quiet"
 
-    /** 确保有一个配对频道,返回要用的那个(引导页据此提示、打开它的设置页)。 */
+    /** Ensure a pairing channel exists and return the one to use (the guide page prompts from it and opens its settings page). */
     fun ensureChannel(context: Context): ChannelPlan {
         val nm = context.getSystemService(NotificationManager::class.java)
         val existing = PairingChannel.IDS.mapNotNull { id ->
@@ -179,7 +179,7 @@ object PairingNotifier {
         when (notice) {
             is PairingNotice.EnterCode -> {
                 val input = RemoteInput.Builder(KEY_CODE).setLabel(PhoneSetupCopy.NOTIFY_INPUT_LABEL).setAllowFreeFormInput(true).build()
-                // RemoteInput 要往 Intent 里填结果,必须是可变的
+                // RemoteInput must write results into the Intent, so it has to be mutable
                 val reply = PendingIntent.getBroadcast(
                     context, 1,
                     Intent(context, PairingCodeReceiver::class.java).apply { notice.port?.let { putExtra(EXTRA_PORT, it) } },
@@ -189,14 +189,14 @@ object PairingNotifier {
                     .addRemoteInput(input)
                     .setAllowGeneratedReplies(false)
                     .setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY)
-                // 锁着屏也能直接填,不先要求解锁
+                // Can be filled in directly even while the screen is locked, without unlocking first
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) action.setAuthenticationRequired(false)
                 val text = notice.error ?: PhoneSetupCopy.NOTIFY_ENTER_TEXT
                 b.setContentTitle(PhoneSetupCopy.NOTIFY_ENTER_TITLE)
                     .setContentText(text)
                     .setStyle(Notification.BigTextStyle().bigText(text))
                     .setOngoing(true)
-                    // 每次发都要响铃、弹出,包括没人填时的再次提醒和填错后的提示
+                    // Every post must ring and pop up, including re-alerts when nobody fills it in and prompts after a wrong entry
                     .setOnlyAlertOnce(false)
                     .setTimeoutAfter(INPUT_TIMEOUT_MS)
                     .addAction(action.build())
@@ -208,11 +208,11 @@ object PairingNotifier {
                 .setAutoCancel(true).setOnlyAlertOnce(true).setTimeoutAfter(DONE_TIMEOUT_MS)
             is PairingNotice.Problem -> b.setContentTitle(notice.title).setContentText(PhoneSetupCopy.NOTIFY_PROBLEM_TEXT).setAutoCancel(true)
         }
-        // 静静备好的那个:放进通知栏,不响不弹(高优先级频道上也是,minSdk 29 没有 setSilent)
+        // The quietly prepared one: goes into the shade, silent and not popping up (even on a high-priority channel; minSdk 29 has no setSilent)
         if (notice is PairingNotice.EnterCode && notice.quiet) b.setOnlyAlertOnce(true).setGroup(QUIET_GROUP).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
-        // 没允许通知时系统会丢掉它;引导页在配对这一步先请用户允许
+        // Without notification permission the system drops it; the guide page asks the user to allow notifications at the pairing step first
         runCatching { nm.notify(ID, b.build()) }.onFailure { Log.w(TAG, "pairing notification not posted", it) }
-        // 发出去了也可能不弹:总开关、频道的重要程度都记一句(厂商另外的「悬浮通知」开关读不到)
+        // Even after posting it may not pop up: log a line for the master switch and the channel importance (a vendor 'floating notifications' switch cannot be read)
         if (!nm.areNotificationsEnabled()) Log.w(TAG, "notifications are off for Shiina; the pairing notice is dropped")
         else nm.getNotificationChannel(channel)?.let { if (it.importance < NotificationManager.IMPORTANCE_HIGH) Log.i(TAG, "pairing channel importance ${it.importance}; it won't pop up") }
     }

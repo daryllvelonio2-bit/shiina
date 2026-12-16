@@ -4,14 +4,14 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * P191/P193 app-side small proactive state (Mika `ProactivePrefs`, trimmed to
+ * P191/P193 app-side small proactive state (Shiina `ProactivePrefs`, trimmed to
  * what this wave wires): enabled-at / last-locked watermarks (the same two
  * [CatchUpWatermarksStore] already reads — this class is now their writer),
  * the dedup table (notice-key hashes + times only, never notification text
  * or raw keys), auto-pick flags, unsaved "do not read" revokes, and today's
  * hint-talk conversation (id + epoch day only).
  *
- * Inbox and triage results stay in memory only, exactly like Mika.
+ * Inbox and triage results stay in memory only, exactly like Shiina.
  */
 class ProactivePrefs(context: Context) {
 

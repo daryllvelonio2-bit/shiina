@@ -6,7 +6,7 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 
-/** P24 core: 运行账本落盘重开不丢字段,终态按最近条数裁剪,坏文件留现场。 */
+/** P24 core: the run ledger survives reopening with every field intact, terminal states trimmed to the most recent count, bad files left in place. */
 class FileRunStoreTest {
     private fun tempFile(): File = File(Files.createTempDirectory("run-store").toFile(), "runs.json")
 

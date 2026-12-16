@@ -2,86 +2,86 @@ package com.example.shiina.core.miniapp
 
 import java.io.File
 
-/** 导入的 data.db 为什么不能用：界面按它给出当地语言的说法，英文细节只进日志。 */
+/** Why an imported data.db cannot be used: the UI phrases it in the local language from this, English details only go to the log. */
 enum class DataProblem {
-    /** 不是能打开的 SQLite 库。 */
+    /** Not a SQLite database that can be opened. */
     Unreadable,
 
-    /** 库坏了（quick_check 不过）。 */
+    /** The database is corrupt (quick_check failed). */
     Damaged,
 
-    /** 清单里的表库里没有。 */
+    /** A table in the manifest is missing from the database. */
     MissingTable,
 
-    /** 同名的是视图或虚表。 */
+    /** The same-named thing is a view or a virtual table. */
     NotPlainTable,
 
-    /** 缺列或列的类型不对。 */
+    /** A column is missing or has the wrong type. */
     ColumnMismatch,
 
-    /** 有行的 `_id` 不是 1..[ImportedData.MAX_ID] 里的整数（别的列对不上只是置空或跳过那一行，见 [DataCheck.Usable]）。 */
+    /** Some row's `_id` is not an integer in 1..[ImportedData.MAX_ID] (other mismatched columns only null out or skip that row; see [DataCheck.Usable]). */
     WrongValue,
 
-    /** _id 有重复。 */
+    /** Duplicate _ids. */
     RepeatedId,
 
-    /** 查过能用，拷的时候出错了（只在装的时候出现）。 */
+    /** Checked usable, but copying failed (only happens at install time). */
     CopyFailed,
 }
 
-/** 导入包里 data.db 能不能用。 */
+/** Whether the data.db in an import package can be used. */
 sealed interface DataCheck {
     /**
-     * 能用；[rows] 是清单里每张表要拷进去的行数。[nulled] 是对不上列的值（置空不拷）的个数，
-     * [skipped] 是必填列的值对不上、整行不拷的行数——Mika 自己改结构（枚举删选项、文字改日期等）会留下这样的旧值。
+     * Usable; [rows] is the number of rows to copy into each table in the manifest. [nulled] is the count of values that did not match their column (nulled, not copied),
+     * [skipped] is the count of rows not copied because a required column's value did not match -- Shiina changing structure itself (removing an enum option, changing text to a date, etc.) leaves such old values behind.
      */
     data class Usable(val rows: Map<String, Int>, val nulled: Int = 0, val skipped: Int = 0) : DataCheck {
         val total: Int get() = rows.values.sum()
     }
 
-    /** 不能用；[problem] 给界面，[detail] 是只进日志的英文细节。 */
+    /** Unusable; [problem] is for the UI, [detail] is English detail for the log only. */
     data class Unusable(val problem: DataProblem, val detail: String) : DataCheck
 }
 
-/** [ImportedData.copy] 拒绝时抛的，带上原因。 */
+/** Thrown when [ImportedData.copy] refuses, carrying the reason. */
 class ImportedDataException(val problem: DataProblem, detail: String) : IllegalArgumentException(detail)
 
 /**
- * 导入包里带的 data.db（设计稿 §12.2 第 3 步）。这是别人给的文件，导出时虽然已经把来源改成 import、删了变化记录，
- * 导入这边一概不信：先 [check] 它是不是完好的 SQLite、清单里的每张表、每一列在不在，再把每个值按写入时的同一套转换
- * （[Values.fromStored]）过一遍。`_id` 不是 1..[MAX_ID] 的整数、有重复就整份不用（ref 列和之后的编号都靠它）；
- * 别的值对不上（枚举不在选项里、bool 不是 0/1、日期或 JSON 写坏了、文件路径越界、存储类型不对）就置空，
- * 必填列的值对不上则跳过那一行，两者都计数给人看——Mika 自己改结构后会在库里留下这样的旧值，不能因此丢掉整份数据。
- * 越界的文件路径也是置空：值不进新库，就没有东西会去解析它，和整份拒收一样安全。
- * 能用时 [copy] 只按清单把转换过的行拷进新建的库，来源一律写 import。来源库的表结构、触发器、视图、
- * 多出来的表和列、内部表都不带过来，新库的结构始终只由清单建出。
+ * The data.db inside an import package (design doc section 12.2 step 3). Someone else's file: export already changed sources to import and removed the change log,
+ * but import trusts none of it: first [check] that it is an intact SQLite database with every table and column in the manifest, then run every value through the same conversion used at write time
+ * ([Values.fromStored]). An `_id` that is not an integer in 1..[MAX_ID], or a duplicate, makes the whole thing unusable (ref columns and later ids rely on it);
+ * other mismatched values (an enum value not among the options, a bool that is not 0/1, a corrupt date or JSON, an out-of-bounds file path, a wrong storage type) are nulled,
+ * and a row whose required column mismatches is skipped entirely; both are counted for the user -- Shiina changing structure itself leaves such old values in the database, and they must not lose the whole dataset.
+ * An out-of-bounds file path is also nulled: the value never enters the new database, so nothing will parse it, which is as safe as rejecting the whole package.
+ * When usable, [copy] copies only the converted rows into a freshly built database, sources always written as import. The source database's schema, triggers, views,
+ * extra tables and columns and internal tables are not carried over; the new database's structure always comes only from the manifest.
  */
 object ImportedData {
-    /** 每条检查查询的时限：5 MB 的库远用不了这么久，超了多半是做了手脚的库。 */
+    /** Time limit for each check query: a 5 MB database should come nowhere near it; exceeding it most likely means a tampered database. */
     private const val TIMEOUT_MS = 2_000L
 
     /**
-     * `_id` 的上限：页面拿到的是 JS 数字，超过 2^53 - 1 就不准了；而且离 Long 上限还远，
-     * 拷进来之后 AUTOINCREMENT 还能接着往下排（顶到上限会 SQLITE_FULL，之后一行都记不了）。
+     * The upper bound for `_id`: pages receive JS numbers, and above 2^53 - 1 they are no longer exact; also far from the Long limit,
+     * so after copying, AUTOINCREMENT can keep assigning downwards (hitting the limit gives SQLITE_FULL and no further row can be recorded).
      */
     const val MAX_ID = (1L shl 53) - 1
 
-    /** 每张用户表都有的内部列及其存储类型（见 [SchemaSql]）。 */
+    /** The internal columns every user table has, with their storage types (see [SchemaSql]). */
     private val INTERNAL = linkedMapOf("_id" to "INTEGER", "_created" to "INTEGER", "_updated" to "INTEGER", "_source" to "TEXT")
 
-    /** 查过的结果，能用时带上转换过的行（按 [select] 的列）。 */
+    /** The result of a check; when usable it carries the converted rows (in [select]'s columns). */
     private class Read(val check: DataCheck, val rows: Map<String, SqlRows> = emptyMap())
 
     /**
-     * 查 [file] 能不能按清单 [m] 导入。[file] 要是一份可以随便动的临时副本：打开时会按读写方式打开（WAL 的库只读打不开）。
-     * 打不开、坏了、缺表缺列、`_id` 不对都是 [DataCheck.Unusable]；别的值对不上只计进 [DataCheck.Usable] 的置空和跳过数。
+     * Checks whether [file] can be imported per manifest [m]. [file] must be a throwaway temporary copy that may be moved: it is opened read-write (a WAL database cannot be opened read-only).
+     * Unopenable, corrupt, missing tables or columns, and bad `_id` values are all [DataCheck.Unusable]; other mismatched values only count into the nulled and skipped counts of [DataCheck.Usable].
      */
     fun check(file: File, m: MiniAppManifest, opener: SqlOpener): DataCheck = read(file, m, opener).check
 
     /**
-     * 把 [source]（先过 [check]，这里再查一遍）里清单 [m] 每张表的行拷进 [target]：[target] 是按同一份清单刚建好的库，
-     * 表都是空的。保留 `_id`（ref 列靠它）和建立、修改时间，来源一律 import；只拷清单里声明的列，值是转换过的（对不上的置空，必填列对不上的行不拷）。
-     * 在一个事务里拷完，任何一行出错都整体回滚。返回拷进去的行数；不能用时抛 [ImportedDataException]。
+     * Copies the rows of each table in manifest [m] from [source] (checked by [check] first, checked again here) into [target]: [target] is a database just built from the same manifest,
+     * with all tables empty. `_id` (ref columns rely on it) and created/updated times are preserved, sources are always import; only columns declared in the manifest are copied, values converted (mismatches nulled, rows with a mismatched required column not copied).
+     * Copied in one transaction; any row failing rolls back everything. Returns the number of rows copied; throws [ImportedDataException] when unusable.
      */
     fun copy(source: File, target: SqlDb, m: MiniAppManifest, opener: SqlOpener): Int {
         val read = read(source, m, opener)
@@ -107,7 +107,7 @@ object ImportedData {
         Read(DataCheck.Unusable(DataProblem.Unreadable, "not a readable SQLite database: ${e.message ?: e.javaClass.simpleName}"))
     }
 
-    /** 清单里这张表要拷的列：内部列里除了来源，再加声明的列。 */
+    /** The columns of this table to copy per the manifest: internal columns except source, plus the declared columns. */
     private fun select(table: String, decl: TableDecl): String {
         val cols = INTERNAL.keys.filter { it != "_source" } + decl.columns.keys
         return "SELECT ${cols.joinToString(", ") { SchemaSql.quote(it) }} FROM ${SchemaSql.quote(table)} ORDER BY _id"
@@ -124,7 +124,7 @@ object ImportedData {
         val tally = Tally()
         for ((table, decl) in m.tables) {
             val (type, sql) = master[table] ?: return bad(DataProblem.MissingTable, "table $table is missing")
-            // 视图、虚表读起来会跑别人写的东西（递归查询、扩展模块），只认普通表
+            // Views and virtual tables would run other people's code (recursive queries, extension modules); only plain tables are accepted
             if (type != "table" || sql.orEmpty().trimStart().startsWith("CREATE VIRTUAL", ignoreCase = true)) {
                 return bad(DataProblem.NotPlainTable, "$table is not a plain table")
             }
@@ -148,16 +148,16 @@ object ImportedData {
         return Read(DataCheck.Usable(counts, tally.nulled, tally.skipped), rows)
     }
 
-    /** 置空的值和跳过的行的计数。 */
+    /** Counts of nulled values and skipped rows. */
     private class Tally {
         var nulled = 0
         var skipped = 0
     }
 
     /**
-     * 一行里的每个值按写入时的同一套转换（[Values.fromStored]）再过一遍，返回要写进新库的值，整行跳过时返回 null。
-     * `_id` 不是 1..[MAX_ID] 的整数就整份不用（抛出）；内部时间戳不是整数就置空；声明的列对不上时置空，
-     * 必填列对不上则跳过这一行（这一行别的列置空的不再计数）。
+     * Runs each value of a row through the same write-time conversion ([Values.fromStored]) again and returns the values to write into the new database; null when the whole row is skipped.
+     * An `_id` that is not an integer in 1..[MAX_ID] makes the whole thing unusable (thrown); a non-integer internal timestamp is nulled; a declared column that mismatches is nulled,
+     * and a mismatched required column skips this row (nulled values in its other columns are then not counted).
      */
     private fun clean(table: String, decl: TableDecl, columns: List<String>, row: List<Any?>, tally: Tally): List<Any?>? {
         var nulled = 0

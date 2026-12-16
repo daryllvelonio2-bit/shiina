@@ -1,24 +1,24 @@
 {
   "manifest": {
     "schema": 1,
-    "name": "账本",
-    "description": "记录日常花销，按分类和月份看汇总",
-    "forMika": "用户说花了多少钱、买了什么时用「记一笔」；问花销、预算时用「汇总」。金额单位是元。",
+    "name": "Ledger",
+    "description": "Record daily spending and view summaries by category and month",
+    "forShiina": "Use 'record entry' when the user says how much they spent or what they bought; use 'summary' for spending or budget questions. Amounts are in yuan.",
     "tables": {
       "entries": {
         "columns": {
           "amount": {"type": "money", "required": true},
-          "category": {"type": "enum", "values": ["吃饭", "交通", "购物", "其他"], "default": "其他"},
+          "category": {"type": "enum", "values": ["Food", "Transport", "Shopping", "Other"], "default": "Other"},
           "note": {"type": "text"},
           "at": {"type": "time", "default": "now"}
         }
       }
     },
     "actions": {
-      "add": {"title": "记一笔", "kind": "insert", "table": "entries"},
-      "remove": {"title": "删除", "kind": "delete", "table": "entries"},
+      "add": {"title": "Record entry", "kind": "insert", "table": "entries"},
+      "remove": {"title": "Delete", "kind": "delete", "table": "entries"},
       "summary": {
-        "title": "汇总",
+        "title": "Summary",
         "kind": "aggregate",
         "table": "entries",
         "groupBy": ["category"],
@@ -29,10 +29,10 @@
     "feeds": [
       {
         "id": "bank",
-        "title": "银行扣款通知自动记账",
-        "on": {"notification": {"apps": [], "match": "(支出|消费|扣款)\\D*(?<amount>\\d+(\\.\\d+)?)元"}},
+        "title": "Automatically record entries from bank deduction notifications",
+        "on": {"notification": {"apps": [], "match": "(expense|spending|deduction)\\D*(?<amount>\\d+(\\.\\d+)?) yuan"}},
         "then": "add",
-        "fill": {"category": "其他"}
+        "fill": {"category": "Other"}
       }
     ],
     "uses": ["ai"],
@@ -41,8 +41,8 @@
   "files": [
     {
       "path": "ui/index.html",
-      "content": "<!doctype html>\n<html lang=\"zh\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>账本</title>\n  <link rel=\"stylesheet\" href=\"https://lib.mika.local/1/mika-ui.css\">\n  <script src=\"https://lib.mika.local/1/mika-ui.js\"></script>\n</head>\n<body>\n  <mika-stat label=\"本月花销\" format=\"money\"\n    query=\"SELECT coalesce(sum(amount), 0) / 100.0 FROM entries WHERE at >= strftime('%s', 'now', 'localtime', 'start of month', 'utc') * 1000\"></mika-stat>\n  <mika-form table=\"entries\" action=\"add\" fields=\"amount,category,note\"></mika-form>\n  <mika-chart kind=\"pie\" x=\"category\" y=\"total\"\n    query=\"SELECT category, sum(amount) / 100.0 AS total FROM entries WHERE at >= strftime('%s', 'now', 'localtime', 'start of month', 'utc') * 1000 GROUP BY category\"></mika-chart>\n  <mika-list delete=\"remove\" item=\"{{category}} · {{amount}} 元 · {{note}}\"\n    query=\"SELECT _id, _source, category, amount / 100.0 AS amount, note FROM entries ORDER BY at DESC LIMIT 100\"></mika-list>\n</body>\n</html>\n"
+      "content": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Ledger</title>\n  <link rel=\"stylesheet\" href=\"https://lib.shiina.local/1/shiina-ui.css\">\n  <script src=\"https://lib.shiina.local/1/shiina-ui.js\"></script>\n</head>\n<body>\n  <shiina-stat label=\"Spending this month\" format=\"money\"\n    query=\"SELECT coalesce(sum(amount), 0) / 100.0 FROM entries WHERE at >= strftime('%s', 'now', 'localtime', 'start of month', 'utc') * 1000\"></shiina-stat>\n  <shiina-form table=\"entries\" action=\"add\" fields=\"amount,category,note\"></shiina-form>\n  <shiina-chart kind=\"pie\" x=\"category\" y=\"total\"\n    query=\"SELECT category, sum(amount) / 100.0 AS total FROM entries WHERE at >= strftime('%s', 'now', 'localtime', 'start of month', 'utc') * 1000 GROUP BY category\"></shiina-chart>\n  <shiina-list delete=\"remove\" item=\"{{category}} · {{amount}} yuan · {{note}}\"\n    query=\"SELECT _id, _source, category, amount / 100.0 AS amount, note FROM entries ORDER BY at DESC LIMIT 100\"></shiina-list>\n</body>\n</html>\n"
     }
   ],
-  "note": "新建账本"
+  "note": "Create ledger"
 }

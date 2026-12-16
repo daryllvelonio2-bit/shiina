@@ -20,24 +20,24 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /**
- * 用户屏幕上的字从哪来:先用前台 App 的无障碍树;树不够用(和任务读屏同一套判断,[TreeAdequacy])时再认画面上的字(OCR),
- * 只补树里没有的、去掉认错的行。每行带中心点,看不到图的模型也分得清左边右边(聊天里对方和自己的气泡)。
+ * Where the user's screen text comes from: first the foreground app's accessibility tree; when the tree is inadequate (the same judgement as task screen reads, [TreeAdequacy]), recognise the picture's text (OCR) too,
+ * supplying only what the tree lacks and dropping misread lines. Each line carries its centre point, so a model that cannot see images can still tell left from right (the other party's and one's own bubbles in a chat).
  */
 object UserScreenText {
-    /** 一屏最多留这么多行、每行这么多字:够看清这一屏,又不把上下文撑大。 */
+    /** Caps for one screen: at most this many lines and this many characters per line -- enough to read the screen clearly without bloating the context. */
     const val MAX_LINES = 120
     const val MAX_CHARS = 200
 
-    /** 树不是明显够用:要再认一遍画面上的字。受保护的页面画面是黑的,不认。 */
+    /** The tree is not clearly adequate: recognise the picture's text again. A protected page's picture is black; do not recognise it. */
     fun needsOcr(s: ScreenSnapshot): Boolean = TreeAdequacy.ofTree(s).quality.let { it != TreeQuality.Adequate && it != TreeQuality.Protected }
 
     /**
-     * 屏上的字,从上到下、同一行从左到右。树里有名字的元素(密码框不算)和 [ocr] 里树没有的行合在一起;
-     * [top]/[bottom](0–999)以外是状态栏、导航条那几条,那里认出的字(时间、电量)不要。第二个值是有没有用到认出来的字。
+     * On-screen text, top to bottom, left to right within a line. Elements with names in the tree (password boxes excluded) combined with [ocr] lines the tree lacks;
+     * outside [top]/[bottom] (0-999) are the status bar and navigation bar lines, where recognised text (time, battery) is dropped. The second value says whether recognised text was used.
      */
     fun lines(s: ScreenSnapshot, ocr: List<VisibleTextLine>?, top: Int = 0, bottom: Int = 999): Pair<List<ScreenLine>, Boolean> {
         val named = s.elements.filter { !it.secret && it.name.isNotBlank() }
-        // 元素的中心是像素,bounds 和认出来的字一样是 0–999:都换成 0–999 再合、再排
+        // Element centres are pixels and bounds are 0-999 like recognised text: convert everything to 0-999 before combining and sorting
         val tree = named.filterNot { joinsChildren(it, named) }
             .map { ScreenLine(clip(it.name), normalize(it.centerX, s.width), normalize(it.centerY, s.height)) }
         val extra = ocr?.let { VisibleText.missing(s, VisibleText.legible(it)) }.orEmpty()
@@ -50,8 +50,8 @@ object UserScreenText {
     }
 
     /**
-     * [e] 只是把框在它里面的那几段字连起来(一行设置项、一条消息的整块):去掉它的名字里这几段后不剩字。
-     * 这时留里面那几段,各有各的位置;名字里有自己的字时照留。
+     * [e] merely joins the stretches of text inside its box (a settings row, a whole chat message): nothing remains after removing them from its name.
+     * Then the stretches inside are kept, each with its own position; when the name contains its own text it is kept as usual.
      */
     private fun joinsChildren(e: UiElement, all: List<UiElement>): Boolean {
         val inner = all.filter { it !== e && inside(it.bounds, e.bounds) && area(it.bounds) < area(e.bounds) }
@@ -64,7 +64,7 @@ object UserScreenText {
     private fun inside(a: List<Int>, b: List<Int>) = a.size == 4 && b.size == 4 && a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3]
     private fun area(b: List<Int>) = if (b.size == 4) (b[2] - b[0]).toLong() * (b[3] - b[1]) else 0L
 
-    /** 同一行的容差(0–999):中心高低差不到这么多的算同一行,按左右排。 */
+    /** Same-line tolerance (0-999): centres whose height differs by less than this count as one line, sorted left to right. */
     private const val ROW = 12
 
     private fun clip(t: String): String {
@@ -73,7 +73,7 @@ object UserScreenText {
     }
 }
 
-/** 一屏的说明存成的 JSON(和截图放在一起);读不懂的返回 null。 */
+/** The JSON a screen description is stored as (kept beside the screenshot); null when unreadable. */
 object UserScreenJson {
     fun encode(s: UserScreen): String = buildJsonObject {
         put("id", s.id); put("takenAt", s.takenAt)

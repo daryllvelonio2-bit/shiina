@@ -10,7 +10,7 @@ import java.util.ArrayDeque
 data class DiagEntry(val atMs: Long, val event: String, val detail: String)
 
 /**
- * P234 — MikaLog-equivalent: bounded ring (200) mirrored synchronously to
+ * P234 — ShiinaLog-equivalent: bounded ring (200) mirrored synchronously to
  * `filesDir/diag/diag.log.json` (oldest-first JSON array of
  * `{atMs,event,detail}`, detail capped at 4000 chars, tmp+rename write so a
  * crash mid-write cannot truncate it). Empty until the host records.

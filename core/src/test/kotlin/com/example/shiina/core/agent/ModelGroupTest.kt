@@ -38,7 +38,7 @@ private fun failing(name: String, error: ModelError, c: Capabilities = caps()) =
 private fun answering(name: String, text: String = "ok", c: Capabilities = caps()) = FakeChatModel(name, c, listOf({ reply(text) }))
 
 private fun group(vararg members: GroupMember, strategy: GroupStrategy = GroupStrategy.Failover, sticky: Boolean = true) =
-    ModelGroup("g", "主力兜底", strategy = strategy, members = members.toList(), sticky = sticky)
+    ModelGroup("g", "Primary with fallback", strategy = strategy, members = members.toList(), sticky = sticky)
 
 private fun poolMember(id: String, model: ChatModel, priority: Int = 0, weight: Int = 1) =
     PoolMember(MemberKey("p-$id", model.name), model, priority = priority, weight = weight)
@@ -69,7 +69,7 @@ class ModelGroupTest {
             ModelHealthRegistry(), StickyTable(), "g/s",
         )
         assertEquals(listOf("seeing"), pool.ordered(ModelNeed(toolCalls = true, vision = true, estimatedTokens = 50_000)).map { it.model.name })
-        // 上下文不够时放宽窗口限制,交给压缩;工具/看图不够不能放宽
+        // When the context is insufficient, relax the window limit and leave it to compaction; tool/vision insufficiency cannot be relaxed
         assertEquals(setOf("no-tools", "blind", "seeing"), pool.ordered(ModelNeed(estimatedTokens = 50_000)).map { it.model.name }.toSet())
     }
 
@@ -83,7 +83,7 @@ class ModelGroupTest {
             listOf(poolMember("a", a, 0), poolMember("b", b, 1)),
             ModelHealthRegistry(), sticky, "g/s",
         )
-        // 原始估算超过 a 的窗口,但压缩后可能放得下:粘性成员不能被静默换掉
+        // The raw estimate exceeds a's window, but after compaction it may fit: a sticky member must not be silently swapped out
         assertEquals("a", pool.ordered(ModelNeed(estimatedTokens = 100_000)).first().model.name)
     }
 
@@ -96,9 +96,9 @@ class ModelGroupTest {
             listOf(poolMember("a", text, 0), poolMember("b", eye, 1)),
             ModelHealthRegistry(), StickyTable(), null,
         )
-        // 主成员看不了图就不开截图,避免第一张图之后永久换到备用成员
+        // If the primary member cannot see images, do not enable screenshots, avoiding a permanent switch to the backup member after the first image
         assertFalse(pool.capabilities.vision)
-        // 真的需要看图时仍然只把图发给能看图的成员
+        // When images are truly needed, still send them only to members that can see images
         assertEquals(listOf("eye"), pool.ordered(ModelNeed(vision = true, images = 1)).map { it.model.name })
     }
 
@@ -155,7 +155,7 @@ class ModelGroupTest {
         )
         val first = pool.ordered(ModelNeed()).first()
         pool.noteResult(first, 100, null)
-        // 选完就粘住:后续排序都以它开头
+        // Once chosen it sticks: later orderings all start with it
         assertEquals(first.model.name, pool.ordered(ModelNeed()).first().model.name)
     }
 
@@ -204,7 +204,7 @@ class ModelGroupTest {
             g, listOf(poolMember("a", a, weight = 1), poolMember("b", b, weight = 3)),
             ModelHealthRegistry(), StickyTable(), null, weights.forGroup("g"),
         )
-        // 两个任务各建一个池:累计值不能重置,否则每次都先选同一个成员
+        // Each task builds its own pool: accumulated values must not reset, otherwise the same member would be picked first every time
         val first = pool().ordered(ModelNeed()).first().model.name
         val second = pool().ordered(ModelNeed()).first().model.name
         assertTrue(first != second)
@@ -235,7 +235,7 @@ class ModelCallerGroupTest {
         )
         val caller = ModelCaller(pool, toolDispatcher(FakeScreen()), null, SpeedFlags.OFF, RetryPolicy.NONE, {}, { 0 })
         caller.reset("system")
-        assertEquals("主力兜底", caller.groupOf(pool.members.single().model))
+        assertEquals("Primary with fallback", caller.groupOf(pool.members.single().model))
     }
 
     @Test
@@ -291,7 +291,7 @@ class ModelCallerGroupTest {
             listOf(poolMember("a", a, 0), poolMember("b", b, 1)),
             ModelHealthRegistry(), StickyTable(), "g/s",
         )
-        // 策略允许重试 3 次;组里还有下一个成员时,限流和别的一时故障一样只在同一成员上重试一次
+        // Policy allows 3 retries; while a next member remains in the group, rate limits retry only once on the same member, like other transient failures
         val caller = ModelCaller(pool, toolDispatcher(FakeScreen()), null, SpeedFlags.OFF,
             RetryPolicy(maxRetries = 3, jitter = { 0.0 }), {}, { 0 })
         caller.reset("system")
@@ -305,7 +305,7 @@ class ModelCallerGroupTest {
         }
     }
 
-    /** 一直限流的成员,每次都带 [retryAfterMs];[calls] 记被请求了几次,每次被请求时调 [onCall]。 */
+    /** A member that is always rate-limited, always carrying [retryAfterMs]; [calls] counts requests, and [onCall] runs on each request. */
     private class RateLimitedModel(
         override val name: String, private val retryAfterMs: Long, private val onCall: () -> Unit = {},
     ) : ChatModel {
@@ -341,7 +341,7 @@ class ModelCallerGroupTest {
             RateLimitGovernor.reset()
         }
         assertTrue(thrown is ModelError.RateLimited)
-        // 要等 30 秒:组里还有 b,a 不等、不重试;b 是最后一个,也没有备援,照旧等一次再试
+        // Would wait 30s: b remains in the group, so a neither waits nor retries; b is the last and has no fallback, so wait once and retry as usual
         assertEquals(1, a.calls)
         assertEquals(0L, bFirstAskedAt)
         assertEquals(2, b.calls)
@@ -364,7 +364,7 @@ class ModelCallerGroupTest {
         try {
             val answer = caller.ask(emptyList(), emptyList(), 1)
             assertEquals(listOf(Part.Text("from backup")), answer.parts)
-            // 主模型后面还有备援:组里最后一个成员也不等,直接交给备援
+            // A fallback remains behind the primary: even the group's last member does not wait, hand over to the fallback directly
             assertEquals(1, a.calls)
             assertEquals(1, b.calls)
             assertEquals(1, backup.requests.size)
@@ -389,7 +389,7 @@ class ModelCallerGroupTest {
         try {
             val answer = caller.ask(emptyList(), emptyList(), 1)
             assertEquals(listOf(Part.Text("from backup")), answer.parts)
-            // 组里只有一个候选,主模型后面有备援:和单个主模型配备援一样,不等、不重试
+            // Only one candidate in the group, with a fallback behind the primary: same as a single primary with a fallback -- no waiting, no retrying
             assertEquals(1, a.calls)
             assertEquals(1, backup.requests.size)
             assertEquals(0L, currentTime)
@@ -417,12 +417,12 @@ class ModelCallerGroupTest {
         val caller = ModelCaller(pool, toolDispatcher(FakeScreen()), null, SpeedFlags.OFF, RetryPolicy.NONE, {}, { 0 })
         caller.reset("system")
         val first = caller.ask(emptyList(), emptyList(), 1).parts
-        val firstMessage = Message(Role.Assistant, first, com.example.shiina.core.model.Author.Mika)
+        val firstMessage = Message(Role.Assistant, first, com.example.shiina.core.model.Author.Shiina)
         caller.noteReply(firstMessage, a, Usage(1, 1))
         val privatePart = Part.Thinking("private")
-        val withPrivate = Message(Role.Assistant, listOf(privatePart, Part.Text("a2")), com.example.shiina.core.model.Author.Mika)
+        val withPrivate = Message(Role.Assistant, listOf(privatePart, Part.Text("a2")), com.example.shiina.core.model.Author.Shiina)
         caller.noteReply(withPrivate, a, null)
-        // a 下一次失败,b 接答:b 收到的历史里不能有 a 的思考内容
+        // a fails next, b answers: b's received history must not contain a's thinking content
         val answer = caller.ask(listOf(firstMessage, withPrivate), emptyList(), 2)
         assertEquals(reply("b1"), answer)
         assertTrue(sent.single().flatMap { it.parts }.none { it is Part.Thinking })
@@ -460,8 +460,6 @@ class FailoverPolicyTest {
             ModelError.StreamCut(), ModelError.Server(503), ModelError.ModelNotFound(), ModelError.ModelNotAvailable(),
             ModelError.ToolsUnsupported(), ModelError.ChatGptLimitReached(), ModelError.ChatGptNotEligible(),
             ModelError.SignInExpired(), ModelError.AccountPlanNotAllowed("xAI"),
-            // 预算按服务商算:同组别家成员还有机会,组内要换
-            ModelError.DailyBudgetExceeded("p", 100, 100),
         ).forEach { assertTrue(it::class.simpleName, FailoverPolicy.canFailover(it)) }
     }
 
@@ -471,7 +469,7 @@ class FailoverPolicyTest {
             ModelError.ContentRefused(), ModelError.ContextTooLong(), ModelError.BadResponse(),
             ModelError.Server(400), ModelError.GroupUnavailable(), ModelError.GroupExhausted(),
         ).forEach { assertTrue(it::class.simpleName, !FailoverPolicy.canFailover(it)) }
-        assertTrue(FailoverPolicy.canFailover(ModelError.BadResponse("坏帧", inStream = true)))
+        assertTrue(FailoverPolicy.canFailover(ModelError.BadResponse("bad frame", inStream = true)))
     }
 
     @Test
@@ -480,7 +478,6 @@ class FailoverPolicyTest {
         assertEquals(60_000L, FailoverPolicy.cooldownMs(ModelError.Server(503), 2))
         assertEquals(10 * 60_000L, FailoverPolicy.cooldownMs(ModelError.Server(503), 9))
         assertEquals(5 * 60_000L, FailoverPolicy.cooldownMs(ModelError.Auth(), 1))
-        assertEquals(5 * 60_000L, FailoverPolicy.cooldownMs(ModelError.DailyBudgetExceeded("p", 100, 100), 1))
         assertEquals(12_000L, FailoverPolicy.cooldownMs(ModelError.RateLimited(12_000), 1))
     }
 
@@ -494,7 +491,7 @@ class StripForeignPrivateTest {
     @Test
     fun removesThinkingAndOpaqueButKeepsText() {
         val call = Part.ToolCall("id", "x", "{}", "opaque")
-        val m = Message(Role.Assistant, listOf(Part.Thinking("t"), Part.Text("hello"), call), com.example.shiina.core.model.Author.Mika)
+        val m = Message(Role.Assistant, listOf(Part.Thinking("t"), Part.Text("hello"), call), com.example.shiina.core.model.Author.Shiina)
         val stripped = stripForeignPrivate(listOf(m)).single()
         assertEquals(2, stripped.parts.size)
         assertTrue(stripped.parts.none { it is Part.Thinking })

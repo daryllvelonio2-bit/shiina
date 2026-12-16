@@ -25,10 +25,10 @@ import com.example.shiina.core.screen.uistate.lastSnapshot
 import com.example.shiina.core.screen.uistate.screen
 import com.example.shiina.core.screen.uistate.session
 
-/** 读这块屏:元素表(observe 按配置补截图)、单独截图。 */
+/** Read this screen: the element table (observe adds a screenshot per configuration), a standalone screenshot. */
 internal class Observe(f: ScreenFamily) : ScreenTool(f, "observe") {
     override val verb = Verb.Observe
-    override val label = "看屏幕"
+    override val label = "Look at screen"
     override val risk = Risk.Read
     override val def by lazy { ToolDef(name, describe()) }
 
@@ -40,7 +40,7 @@ internal class Observe(f: ScreenFamily) : ScreenTool(f, "observe") {
 
 internal class ListElements(f: ScreenFamily) : ScreenTool(f, "list_elements") {
     override val verb = Verb.ListElements
-    override val label = "读取界面元素"
+    override val label = "Read UI elements"
     override val risk = Risk.Read
     override val def by lazy { ToolDef(name, describe()) }
 
@@ -50,7 +50,7 @@ internal class ListElements(f: ScreenFamily) : ScreenTool(f, "list_elements") {
 /** Seeing models receive the image; any task with a workspace can save it for delivery to the user. */
 internal class Screenshot(f: ScreenFamily) : ScreenTool(f, "screenshot") {
     override val verb = Verb.Screenshot
-    override val label = "截图"
+    override val label = "Screenshot"
     override val risk = Risk.Read
     override val def by lazy { ToolDef(name, describe(), mapOf(
         "savePath" to str("Optional new PNG path under /workspace. Save the screenshot there, then use share_file to give it to the user."))) }
@@ -83,7 +83,7 @@ internal class Screenshot(f: ScreenFamily) : ScreenTool(f, "screenshot") {
             catch (e: SandboxError) { return fail(e.code, e.message ?: e.code, e.recoverable) }
         val s = ctx.lastSnapshot
         val shots = ctx.shots
-        // 和读屏一样登记进回看,旧图被裁掉后还能按 screenshotId 找回;付款页的图不留
+        // Registered for look-back just like screen reads, so it can be found by screenshotId after old images are trimmed; payment-page images are not kept
         val shotId = shots.next()
         shots.remember(Recall(shotId, ctx.currentStep, s?.packageName, png, s?.let(::screenText).orEmpty()))
         return ToolExecution(okObj {

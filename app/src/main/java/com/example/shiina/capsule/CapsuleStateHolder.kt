@@ -124,7 +124,7 @@ data class CapsuleActions(
  * hosts that keep one. [region] marks an annotated crop vs a whole-screen
  * attach; [width]/[height] are the staged image's pixel size (0 = unknown).
  * Confirming a capture replaces this slot; cancelling leaves it untouched
- * (Mika's `regionDelivery`/`restoreRegionInput` semantics).
+ * (Shiina's `regionDelivery`/`restoreRegionInput` semantics).
  */
 data class CapsulePendingImage(
     val filePath: String? = null,

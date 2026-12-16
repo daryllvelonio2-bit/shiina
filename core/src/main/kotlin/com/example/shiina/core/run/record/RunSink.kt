@@ -1,11 +1,11 @@
 package com.example.shiina.core.run.record
 
-/** 运行记录的接收方。实现方自己吞掉写盘错误:记录失败不能影响任务。 */
+/** Receiver of run records. Implementations swallow write errors themselves: a logging failure must not affect the task. */
 interface RunSink {
     fun event(e: RunEvent)
 
-    /** [png] 是第 [mediaId] 张存下的画面。 */
-    fun media(mediaId: Int, png: ByteArray) {}
+    /** [png] is the [mediaId]-th stored frame of run [runId]; a null [runId] means the legacy entry point (no opening information). */
+    fun media(runId: String?, mediaId: Int, png: ByteArray) {}
 
     companion object {
         val NONE: RunSink = object : RunSink {

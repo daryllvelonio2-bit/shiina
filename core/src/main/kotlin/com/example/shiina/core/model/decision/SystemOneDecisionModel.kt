@@ -34,9 +34,9 @@ class SystemOneDecisionModel(
     apiKey: String,
     private val model: String,
     http: OkHttpClient = NetProxy.shared.client(),
-    /** 每次请求现取密钥池里的一把;没有接池时用构造时给的这一把。 */
+    /** Every request takes one key from the pool; without a pool, the key given at construction. */
     private val keySupplier: (() -> String?)? = null,
-    /** 每把密钥的结果交给密钥池记账:被拒(429/401/403)冷却或耗尽、换下一把重发,用成功了恢复可用(见 [KeyLedger])。 */
+    /** Each key's result is reported to the key pool for accounting: rejections (429/401/403) cool down or exhaust and resend with the next key, a success restores usability (see [KeyLedger]). */
     private val keyLedger: KeyLedger? = null,
     private val onUsage: (Usage?, Int) -> Unit = { _, _ -> },
 ) : DecisionModel {

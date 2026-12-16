@@ -3,19 +3,19 @@ package com.example.shiina.cap.phone.shell
 import kotlinx.coroutines.flow.StateFlow
 import com.example.shiina.shell.IShiinaShell
 
-/** 到 shell 身份服务的一条连接;[SharedShell] 按引用计数绑定/解绑,调用方只看这几样。 */
+/** One connection to the shell-identity service; [SharedShell] binds/unbinds by reference counting, and callers see only these. */
 interface ShellBinding {
-    /** 绑定期间连着时是服务的接口,否则为 null。 */
+    /** While bound and connected, the service interface; otherwise null. */
     val shell: StateFlow<IShiinaShell?>
 
-    /** 连上过、仍需要,但现在断了。重新连上或解绑后复位。 */
+    /** Was connected, still needed, but now disconnected. Reset on reconnect or unbind. */
     val dropped: StateFlow<Boolean>
 
     fun bind()
 
-    /** 解绑后不留下虚拟屏、静音和剪贴板改动。 */
+    /** After unbinding, no virtual displays, mutes, or clipboard changes remain. */
     fun unbind()
 
-    /** 「重新连接」:断开后没能自动连回时手动再试一次。 */
+    /** 'Reconnect': one manual retry when auto-reconnect after a disconnect failed. */
     fun reconnect()
 }

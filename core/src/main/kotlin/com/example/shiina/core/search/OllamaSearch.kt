@@ -11,8 +11,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
- * Ollama 网页搜索:`POST https://ollama.com/api/web_search`,`Authorization: Bearer`,请求体 `{"query","max_results"}`(最多 10),
- * 结果在 `results[]`(title、url、content),摘要取 content。密钥来自 Ollama 账号,用量算在账号的套餐里。
+ * Ollama web search: `POST https://ollama.com/api/web_search`, `Authorization: Bearer`, request body `{"query","max_results"}` (at most 10),
+ * results in `results[]` (title, url, content), the snippet from content. The key comes from the Ollama account; usage counts against the account plan.
  */
 class OllamaSearch(
     apiKey: String,

@@ -56,13 +56,13 @@ fun DrawerGlass(
     modifier: Modifier = Modifier,
     pendingUpdate: Boolean = false,
     onSearchFocused: () -> Unit = {},
-    // P77 (Mika DrawerBottomBar.canSearch): with no conversations there is
+    // P77 (Shiina DrawerBottomBar.canSearch): with no conversations there is
     // nothing to search, so only the settings gear shows, right-aligned.
     canSearch: Boolean = true,
 ) {
     val c = LocalShiinaColors.current
     Row(
-        // Mika: while searching the whole bottom row sits on the plain page
+        // Shiina: while searching the whole bottom row sits on the plain page
         // background (the keyboard is up); otherwise it floats transparent.
         modifier.fillMaxWidth()
             .then(if (searching) Modifier.background(c.bg) else Modifier)

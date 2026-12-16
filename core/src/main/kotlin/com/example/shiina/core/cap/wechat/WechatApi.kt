@@ -24,7 +24,7 @@ import kotlin.random.Random
 
 private const val DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com"
 
-/** 微信单条文字的切分上限:按 2000 字切,长回复分成几条发出。 */
+/** Split cap for one WeChat text message: split by 2000 characters, long replies sent as several messages. */
 const val WECHAT_TEXT_MAX_CHARS = 2000
 private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
 private val jsonBody = "application/json; charset=utf-8".toMediaType()
@@ -108,7 +108,7 @@ data class WechatUserContent(
     val text: String,
     val images: List<WechatImage>,
     val references: List<WechatReference>,
-    /** 带了文字、图片以外的条目(语音、文件、视频……):Mika 收不了,渠道回一句不支持。 */
+    /** Entries beyond text and images (voice, files, videos...): Shiina cannot receive them, the channel replies unsupported. */
     val unsupported: Boolean = false,
 )
 
@@ -173,7 +173,7 @@ private data class SendRequest(
 class WechatApiException(val code: Int, message: String) : IOException(message), com.example.shiina.core.run.ChannelRejection
 class WechatHttpException(val httpCode: Int) : IOException("WeChat HTTP $httpCode")
 
-/** 微信 Bot 的 HTTPS JSON 客户端。只负责协议，不持有任务或安卓生命周期。 */
+/** WeChat Bot's HTTPS JSON client. Protocol only; holds no tasks or Android lifecycle. */
 class WechatApi(
     private val client: OkHttpClient,
     private val channelVersion: String,
@@ -201,7 +201,7 @@ class WechatApi(
     fun updates(account: WechatAccount, cursor: String): WechatUpdates =
         execute(updatesRequest(account, cursor), WechatUpdates.serializer())
 
-    /** 长轮询随调用协程取消，避免停止或换账号后旧请求继续与新请求并行。 */
+    /** Long polling follows the calling coroutine's cancellation, so an old request never runs in parallel with a new one after a stop or account switch. */
     suspend fun updatesCancellable(account: WechatAccount, cursor: String): WechatUpdates =
         executeCancellable(updatesRequest(account, cursor), WechatUpdates.serializer())
 
@@ -211,7 +211,7 @@ class WechatApi(
         return Request.Builder().url(endpoint(account.baseUrl, "getupdates")).headers(headers(account.token)).post(payload).build()
     }
 
-    /** 去掉 Markdown 标记后按 [WECHAT_TEXT_MAX_CHARS] 分条;首条沿用 [clientId],后续加序号,重发时各条仍稳定去重。 */
+    /** Split by [WECHAT_TEXT_MAX_CHARS] after removing Markdown marks; the first keeps [clientId], later ones gain sequence numbers, so resends still dedupe stably per item. */
     fun sendText(account: WechatAccount, peerId: String, clientId: String, text: String, contextToken: String?) {
         val chunks = ChannelText.prepare(text, ChannelMarkup.Plain, WECHAT_TEXT_MAX_CHARS).ifEmpty { listOf(text) }
         chunks.forEachIndexed { i, chunk ->

@@ -6,8 +6,8 @@ import com.example.shiina.core.model.Part
 import com.example.shiina.core.model.Role
 
 /**
- * 压缩后的确定性兜底:用户原话(含插话)与固定知识/技能规则一条也不能消失。
- * 比对时不看运行时状态(折叠会把它去掉,同一条消息仍算在);真的不见了的放回它在完整历史里的位置,不接到末尾。
+ * Deterministic safety net after compaction: user original words (including steers) and fixed knowledge/skill rules must never disappear.
+ * Comparison ignores runtime state (folding removes it; the same message still counts); truly missing items go back to their position in the full history, not appended at the end.
  */
 internal object ContextRecovery {
     fun ensure(full: List<Message>, compressed: List<Message>): List<Message> {
@@ -27,7 +27,7 @@ internal object ContextRecovery {
         val out = compressed.toMutableList()
         val at = origins.toMutableList<Int?>()
         for (i in missing) {
-            // 放在第一条出自它之后的消息前面;不夹进调用与结果之间
+            // Place it before the first message derived from after it; never between a call and its result
             var pos = at.indexOfFirst { it != null && it > i }.let { if (it < 0) out.size else it }
             while (pos < out.size && out[pos].role == Role.Tool) pos++
             out.add(pos, ContextBuilder.withoutRuntimeState(full[i]))
@@ -36,7 +36,7 @@ internal object ContextRecovery {
         return out
     }
 
-    /** 压缩后的每条消息出自完整历史的哪一条(按调用编号或原样认;摘要等新写的为 null)。 */
+    /** Which full-history message each post-compaction message derives from (by call id or verbatim; null for newly written summaries). */
     private fun origins(full: List<Message>, compressed: List<Message>): List<Int?> {
         val byId = HashMap<String, Int>()
         val byKey = HashMap<Message, ArrayDeque<Int>>()

@@ -32,7 +32,7 @@ import java.io.File
  * `settings/FeaturePages.kt`; both pass only `onBack`, so rows stay
  * display-only (no path-param Files destination exists to open into).
  *
- * Mika mapping (`files/ui/DeviceDirectoriesScreen.kt` +
+ * Shiina mapping (`files/ui/DeviceDirectoriesScreen.kt` +
  * `files/ui/DeviceDirectoryRows.kt`):
  * - `PageScaffold` + `GroupLabel` + `GroupCard` + `ListRow` with a value tail
  *   -> Shiina [PlainPage] / `GroupLabel` / `GroupCard` / [ListRow] (the same
@@ -42,13 +42,13 @@ import java.io.File
  *   `contentResolver.persistedUriPermissions` read `FolderAccessPage`
  *   (`settings/FeaturePages.kt`, read-only reference) uses, and the display
  *   name is probed from the tree document (`COLUMN_DISPLAY_NAME`, the same
- *   metadata Mika's `GrantedFolderFiles.grants()` reads), falling back to the
- *   full URI string when the provider reports none. Mika's readable/writable
- *   row value is kept as the row value ("Read · Write"); Mika's
+ *   metadata Shiina's `GrantedFolderFiles.grants()` reads), falling back to the
+ *   full URI string when the provider reports none. Shiina's readable/writable
+ *   row value is kept as the row value ("Read · Write"); Shiina's
  *   available/unreadable state has no equivalent here because a persisted
  *   permission is by definition the access Android still holds for Shiina.
  *
- * Deliberately NOT ported from Mika's screen:
+ * Deliberately NOT Shiina's screen:
  * - The folder picker (`FolderGrantPicker` / OpenDocumentTree), the Repick
  *   button, the manual-path dialog and the remove/revoke dialog. In Shiina
  *   folders are picked and browsed in Files (`files/DeviceFileBrowser.kt`
@@ -60,11 +60,11 @@ import java.io.File
  *   prefs `shiina_device_directories`) against SAF display locations; this
  *   page lists only what the task asks for — live SAF grants plus real app
  *   directories — and a saved hint without a grant is therefore not shown.
- * - Any size for granted folders: Mika shows none, and a SAF/hybrid provider
+ * - Any size for granted folders: Shiina shows none, and a SAF/hybrid provider
  *   has no cheap disk walk. Sizes below are only for app directories, where a
  *   real [File] walk exists.
  *
- * `settings/DeviceDirectoryStore.kt` is intentionally NOT created: Mika's
+ * `settings/DeviceDirectoryStore.kt` is intentionally NOT created: Shiina's
  * `DeviceDirectoryStore` is not a pure known-dirs table — it is Android-bound
  * state (`SharedPreferences` + kotlinx-serialization JSON schema/revision,
  * a helper-bridge `syncState` acknowledgement flow, and a shared-storage
@@ -86,7 +86,7 @@ import java.io.File
  * SAF rows and the absolute path for app-directory rows. When it is null (the
  * host has not wired one) every row is display-only and its subtitle says so;
  * this root never navigates by itself. Loading runs off the main thread
- * (`produceState` + `Dispatchers.IO`, refreshed on `ON_RESUME` like Mika's
+ * (`produceState` + `Dispatchers.IO`, refreshed on `ON_RESUME` like Shiina's
  * `LifecycleEventEffect` refresh and Shiina's `PluginRegistryRoot` pattern).
  */
 @Composable

@@ -7,13 +7,13 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
- * Extracted verbatim from Mika `voice/DoubaoSpeech.kt` lines 18-54
+ * Extracted in Shiina `voice/DoubaoSpeech.kt` lines 18-54
  * ([DoubaoSocket] + [DoubaoTransport]; package swap only). The rest of that
- * Mika file — `StreamingRecorder` (line 14), `DoubaoSpeech` (line 57) and
+ * Shiina file — `StreamingRecorder` (line 14), `DoubaoSpeech` (line 57) and
  * `DoubaoStream` (line 66) — is adapted voice-locally in
  * `VendorAsrSession.kt` (`StreamingPcmRecorder`/`VendorMicRecorder`
  * feeding `ReceiveChannel<ShortArray>` chunks + `DoubaoVendorStream` on
- * `VendorAsrSession`); Mika's `SpeechSession` layer remains unported and
+ * `VendorAsrSession`); Shiina's `SpeechSession` layer remains unported and
  * unneeded here, and Shiina's `setup/VoiceInputController` stays
  * SpeechRecognizer-only (the PCM recorder lives in `voice/`).
  */

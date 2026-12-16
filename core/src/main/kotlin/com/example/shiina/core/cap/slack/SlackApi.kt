@@ -65,17 +65,17 @@ data class SlackMessage(
     val files: List<SlackFile> = emptyList(),
 )
 
-/** 频道里 @机器人 的事件类型;转成的 [SlackMessage.channelType] 也记成它,和私信("im")分开。 */
+/** Event type for channel @bot mentions; converted [SlackMessage.channelType] also records it, distinct from DMs ("im"). */
 const val SLACK_MENTION = "app_mention"
 
 /**
- * 私信里的一条消息(Socket 事件或 conversations.history 里的一项)转成 [SlackMessage]:
- * 只认普通消息和带文件的消息,机器人发的、编辑删除这类子类型都不要。两条来路同一套规则。
+ * Convert one DM message (Socket event or conversations.history entry) into [SlackMessage]:
+ * accept only plain and file-bearing messages, rejecting bot-sent and edit/delete subtypes. Both sources share one rule set.
  */
 internal fun slackImMessageOf(json: Json, event: JsonObject, channelId: String, eventId: String?, teamId: String): SlackMessage? =
     slackMessageOf(json, event, channelId, eventId, teamId)
 
-/** [slackImMessageOf] 的规则,事件类型和记下的会话类型可换(频道里 @机器人 的事件见 [SLACK_MENTION])。 */
+/** [slackImMessageOf] rules with swappable event type and recorded conversation type (channel @bot events: see [SLACK_MENTION]). */
 internal fun slackMessageOf(
     json: Json, event: JsonObject, channelId: String, eventId: String?, teamId: String,
     type: String = "message", channelType: String = "im",
@@ -102,7 +102,7 @@ internal fun slackMessageOf(
     )
 }
 
-/** Slack 的 ts("秒.微秒")按数值比先后。 */
+/** Compare Slack ts values ("seconds.microseconds") numerically. */
 fun slackTsAfter(ts: String, other: String): Boolean =
     (ts.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO) > (other.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO)
 
@@ -118,7 +118,7 @@ class SlackAuthException(
 
 class SlackSocketDisabledException(message: String) : IOException(message)
 
-/** Slack Web API。[http] 由调用方按代理设置构造(见 SlackRuntime),这里不自己建客户端。 */
+/** Slack Web API. [http] is built by the caller per proxy settings (see SlackRuntime); no client is built here. */
 class SlackApi(
     private val http: OkHttpClient,
     private val baseUrl: String = DEFAULT_BASE_URL,
@@ -155,7 +155,7 @@ class SlackApi(
             val payload = buildJsonObject {
                 put("channel", channelId)
                 put("text", chunk)
-                // 切成几条时每条都挂进同一个消息列,不让后面几条落到频道顶层
+                // When split, every part threads into the same thread, so later parts never land at channel top level.
                 if (!threadTs.isNullOrBlank()) {
                     put("thread_ts", threadTs)
                 }
@@ -172,9 +172,9 @@ class SlackApi(
     }
 
     /**
-     * 私信 [channelId] 里 [oldestTs] 之后的消息(不含它),按时间从旧到新。离线期间漏掉的消息靠它补。
-     * 接口一次最多给 [limit] 条、从新到旧;还有更多(`has_more`)时把这一页最旧那条的 ts 当 `latest` 接着往前翻
-     * (时间边界不含那条自己),翻到没有更多为止。先取完再按从旧到新交给调用方,任务照用户发的先后起。
+     * DM [channelId] messages after [oldestTs] (exclusive), oldest first. Messages missed while offline are recovered with it.
+     * The endpoint gives at most [limit], newest first; with `has_more`, page backward using this page's oldest ts as `latest`
+     * (boundaries are exclusive), until nothing remains. Fetch all first, then hand over oldest-first so the task follows the user's send order.
      */
     suspend fun historyAfter(rawBotToken: String, channelId: String, oldestTs: String, limit: Int = 100): List<SlackMessage> =
         withContext(Dispatchers.IO) {
@@ -198,13 +198,13 @@ class SlackApi(
                 if (messages != null) {
                     collected += messages.mapNotNull { (it as? JsonObject)?.let { e -> slackImMessageOf(json, e, channelId, eventId = null, teamId = "") } }
                 }
-                // 没有更多、或者这一页没有能当边界的 ts,就到此为止
+                // No more pages, or no usable boundary ts on this page: stop here.
                 val oldest = messages?.mapNotNull { (it as? JsonObject)?.get("ts")?.jsonPrimitive?.contentOrNull }
                     ?.minWithOrNull(compareBy<String> { it.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO })
                 if (body["has_more"]?.jsonPrimitive?.booleanOrNull != true || oldest == null) break
                 val previous = latest
                 latest = oldest
-                // 边界得往前走;没往前走就停,别让循环停不下来
+                // The boundary must move backward; if it does not, stop so the loop cannot spin forever.
                 if (previous != null && !slackTsAfter(previous, oldest)) break
             }
             collected.filter { slackTsAfter(it.ts, oldestTs) }.sortedBy { it.ts.toBigDecimalOrNull() }
@@ -225,7 +225,7 @@ class SlackApi(
         bytes: ByteArray,
         fileName: String,
         caption: String = "",
-        /** 有值时发到这个消息列里(和文字的 thread_ts 同一个值)。 */
+        /** When set, post into this thread (same value as text thread_ts). */
         threadTs: String? = null,
     ) = withContext(Dispatchers.IO) {
         val token = sanitizeToken(rawBotToken)
@@ -342,7 +342,7 @@ class SlackApi(
         const val APPS_PORTAL_URL = "https://api.slack.com/apps"
         const val MAX_MESSAGE_CHARS = 3900
         const val MAX_DOWNLOAD_BYTES = 20L * 1024L * 1024L
-        /** token 被拒、被撤销、过期,或账号/工作区被停用:重试不会好,要重新绑定。 */
+        /** Token refused, revoked, or expired, or the account/workspace disabled: retrying cannot help; rebind. */
         val AUTH_ERRORS = setOf(
             "invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive",
             "team_disabled",
@@ -367,22 +367,10 @@ class SlackApi(
             if (teamId.isNotBlank()) "https://slack.com/app_redirect?channel=${botUserId.trim()}&team=${teamId.trim()}"
             else "https://slack.com/app_redirect?channel=${botUserId.trim()}"
 
-        fun extractPairCode(text: String, expectedCode: String): Boolean {
-            val trimmed = text.trim()
-            if (trimmed.isEmpty() || expectedCode.isBlank()) return false
-            val normalized = when {
-                trimmed.startsWith("!pair ", ignoreCase = true) -> trimmed.substring(6).trim()
-                trimmed.startsWith("/pair ", ignoreCase = true) -> trimmed.substring(6).trim()
-                trimmed.startsWith("pair ", ignoreCase = true) -> trimmed.substring(5).trim()
-                else -> trimmed
-            }
-            return normalized.equals(expectedCode.trim(), ignoreCase = true)
-        }
-
         fun appManifestJson(): String = """
             {
               "display_information": {
-                "name": "Mika"
+                "name": "Shiina"
               },
               "features": {
                 "app_home": {
@@ -391,7 +379,7 @@ class SlackApi(
                   "messages_tab_read_only_enabled": false
                 },
                 "bot_user": {
-                  "display_name": "Mika",
+                  "display_name": "Shiina",
                   "always_online": true
                 }
               },

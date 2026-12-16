@@ -1,17 +1,18 @@
 package com.example.shiina.core.remote
 
 import com.example.shiina.core.device.DeviceAccess
+import com.example.shiina.core.mcp.McpEndpoint
 import java.net.InetAddress
 import java.net.InetSocketAddress
 
-/** 设置页上显示的一点点动静:最近连过的客户端有几个、最后一次请求是什么时候。 */
+/** The bit of activity shown on the settings page: how many clients connected recently and when the last request was. */
 data class RemoteActivity(val recentClients: Int = 0, val lastRequestAtMs: Long? = null)
 
 /**
- * 电脑连接的组合入口:共用 HTTP 监听与鉴权,普通任务 API 和 MCP 并列接入同一份 [RemoteTaskService]。
- * 只监听 [port];[allowAllInterfaces] 为 false 时只绑本机回环 127.0.0.1(经 USB 的电脑连接、测试),为 true 时绑所有网卡,
- * 但只收两端都是私有地址的连接(局域网、私有组网),公网来的当场断开。
- * [token] 哪里来的连接都认;[loopbackToken] 只认本机回环来的(电脑经 `adb forward` 进来就是回环)。
+ * Combined entry point for computer connections: it shares the HTTP listener and authentication, and the plain task API and MCP both feed the same [RemoteTaskService].
+ * It listens only on [port]; with [allowAllInterfaces] false it binds loopback 127.0.0.1 only (computer connections over USB, tests), and with true it binds every interface,
+ * but then accepts only connections where both ends are private addresses (LAN, private networking), dropping public ones at once.
+ * [token] is accepted from any connection; [loopbackToken] only from loopback (a computer arriving through `adb forward` is loopback).
  */
 class RemoteHost(
     tasks: RemoteTasks,
@@ -25,9 +26,13 @@ class RemoteHost(
     device: DeviceAccess? = null,
     history: RemoteHistory? = null,
     records: RunExportSource? = null,
-    private val endpoints: RemoteEndpoints = RemoteEndpoints(tasks, serverVersion, clock, device, history, records),
+    /** The protocol entry beside the task API (core/mcp's McpEndpoint); null when this build only serves the task API. When [endpoints] is passed, it must carry the same one. */
+    protocol: ProtocolEndpoint? = McpEndpoint,
+    private val endpoints: RemoteEndpoints = RemoteEndpoints(tasks, serverVersion, clock, device, history, records, protocol = protocol),
+    /** The per-AI tokens ([TokenClients.grantFor]); when null only [token] and [loopbackToken] are accepted. */
+    grants: ((String) -> String?)? = null,
 ) {
-    private val access = RemoteAccess(token, clock, loopbackToken = loopbackToken)
+    private val access = RemoteAccess(token, clock, loopbackToken = loopbackToken, protocol = protocol, grants = grants)
     val activity get() = endpoints.activity
     private var server: MiniHttpServer? = null
 
@@ -35,7 +40,7 @@ class RemoteHost(
 
     fun handle(req: HttpRequest): HttpResponse = access.handle(req, endpoints::handle)
 
-    /** 开始监听;端口被占等绑定失败时抛出异常。 */
+    /** Start listening; a failed bind (port in use, and so on) throws. */
     fun start() {
         val s = MiniHttpServer(bindAddress(allowAllInterfaces, port), ::handle, accept = { local, remote ->
             RemoteAccess.privateAddress(local) && RemoteAccess.privateAddress(remote)
@@ -53,8 +58,8 @@ class RemoteHost(
         const val RECENT_MS = 10 * 60_000L
 
         /**
-         * 监听的地址:所有网卡,或只有 IPv4 回环 127.0.0.1。回环写死成 IPv4:安卓上 `InetAddress.getLoopbackAddress()` 可能给 ::1,
-         * 而 `adb forward` 连的是 127.0.0.1。
+         * The listen address: every interface, or only IPv4 loopback 127.0.0.1. Loopback is pinned to IPv4 because on Android `InetAddress.getLoopbackAddress()` can give ::1,
+         * while `adb forward` connects to 127.0.0.1.
          */
         fun bindAddress(allowAllInterfaces: Boolean, port: Int): InetSocketAddress =
             if (allowAllInterfaces) InetSocketAddress(port) else InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port)

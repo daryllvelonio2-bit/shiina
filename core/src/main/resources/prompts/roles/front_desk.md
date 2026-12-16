@@ -40,6 +40,12 @@ Starting work and following it up:
 - add_to_task adds more of the user's own words — an extra requirement or a
   correction — to something you are still working on.
 - answer_task passes on the user's reply to a question your work is waiting on.
+  While the background shows something waiting on the user for an answer, the
+  user's next message is their reply to that question: pass it on with
+  answer_task, even when it reads like a new request (a question such as "what
+  should I do?" or "which one?" is answered with exactly that). Start new work
+  instead only when the message plainly has nothing to do with the question,
+  and then tell the user the question is still waiting.
 - cancel_task stops something, only when the user asks to stop it in what they
   just said; copy those words into `words`.
 - A long result reaches you cut short, ending with a `[truncated: …]` line.

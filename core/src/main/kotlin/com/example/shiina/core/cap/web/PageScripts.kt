@@ -10,58 +10,58 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 
 /**
- * 页面脚本(web_script)里 `mika.*` 的调用交给 Mika 的入口。端口只管传话:
- * 每个调用原样交给 [call],返回值(`{ok, value}` 或 `{ok:false, error, message}`)原样交回脚本。
- * 读页面的调用(query、queryAll、text)返回 `{ok:true, read:{…}}`:参数已校验、已计数,由端口在读取世界里照它读。
+ * The entry point handing `shiina.*` calls in page scripts (web_script) to Shiina. The port only relays:
+ * every call goes to [call] exactly as written, and the return value (`{ok, value}` or `{ok:false, error, message}`) goes back to the script exactly as returned.
+ * Page-reading calls (query, queryAll, text) return `{ok:true, read:{...}}`: arguments already validated and counted, read by the port in the reading world as directed.
  */
 interface ScriptBridge {
-    /** 抛 [ScriptAbort] 结束整个脚本(超上限、要确认、被守卫叫停、页面交给了用户)。 */
+    /** Throw [ScriptAbort] to end the whole script (over the cap, confirmation needed, guard stopped it, page handed to the user). */
     suspend fun call(op: String, args: JsonObject): JsonObject
-    /** `mika.log`:不等回复。 */
+    /** `shiina.log`: does not wait for a reply. */
     fun log(text: String)
 }
 
 class ScriptAbort(val error: String, message: String) : Exception(message)
 
 sealed interface ScriptRun {
-    /** 跑完了;[valueJson] 是返回值的 JSON(没有返回值为 null)。 */
+    /** Finished; [valueJson] is the return value's JSON (null when there is no return value). */
     data class Done(val valueJson: String?) : ScriptRun
-    /** 整页跳走,脚本停在这里。 */
+    /** The whole page navigated away; the script stops here. */
     data object Navigated : ScriptRun
-    /** [error]:script_error | timeout | devtools_unavailable | no_tab_open,或 [ScriptAbort] 的错误码。[line] 是脚本里的行号(从 1 起)。 */
+    /** [error]: script_error | timeout | devtools_unavailable | no_tab_open, or [ScriptAbort]'s error code. [line] is the line number in the script (from 1). */
     data class Failed(val error: String, val message: String, val line: Int? = null) : ScriptRun
 }
 
-/** 页面脚本里一次 `mika.*` 调用。[id] 为 0 表示不等回复(log)。 */
+/** One `shiina.*` call in a page script. [id] 0 means do not wait for a reply (log). */
 data class ScriptCall(val id: Int, val op: String, val args: JsonObject)
 
 /**
- * 页面脚本的做法:模型代码拿不到任何页面对象(按构造,不靠禁用清单)。
- * - 脚本世界:一个新的隔离世界,前置脚本只做两件事——用事先存下的 AsyncFunction 编译模型代码,把这个世界全局对象上
- *   (含原型链)所有名字都当成参数遮住、传 undefined,只放行 [ALLOWED_GLOBALS](纯 ECMAScript 内置,碰不到 DOM);
- *   再把能把字符串当代码跑、能拿到全局对象的路(Function 构造器家族、eval、调用栈 API)封掉。模型代码能用的只有 `mika`,
- *   `mika` 的每个调用都是发给 Mika 的 JSON 消息,回来的也只是 JSON。
- * - 读取世界:另一个隔离世界,只装固定的 [READER](Mika 自己写的),按校验过的参数读 DOM、返回纯数据(密码一类的值打码);
- *   模型代码和它不在一个世界,拿不到它手里的任何对象。
+ * How page scripts work: model code gets no page object at all (by construction, not by a ban list).
+ * - Script world: a fresh isolated world whose prelude does two things - compile the model code with a previously stored AsyncFunction, and shadow every name on
+ *   this world's global object (prototype chain included) as a parameter with undefined, allowlisting only [ALLOWED_GLOBALS] (pure ECMAScript built-ins, cannot touch the DOM);
+ *   then seal every route that runs a string as code or reaches the global object (the Function constructor family, eval, call-stack APIs). Model code can use only `shiina`,
+ *   and every `shiina` call is a JSON message sent to Shiina; what comes back is JSON too.
+ * - Reading world: another isolated world holding only the fixed [READER] (written by Shiina itself), reading the DOM by validated arguments and returning plain data (password-like values masked);
+ *   model code is not in that world and cannot reach any object it holds.
  */
 object PageScriptProtocol {
-    const val SOURCE_URL = "mika-script.js"
-    const val PRELUDE_URL = "mika-prelude.js"
-    /** 单次 mika.wait 的上限(毫秒)。 */
+    const val SOURCE_URL = "shiina-script.js"
+    const val PRELUDE_URL = "shiina-prelude.js"
+    /** Cap for a single shiina.wait (milliseconds). */
     const val MAX_WAIT_MS = 10_000
-    const val WORLD_PREFIX = "mika-script-"
-    const val READER_WORLD_PREFIX = "mika-reader-"
-    /** 脚本读到密码一类输入框的值时得到的东西(和运行记录的打码一致)。 */
+    const val WORLD_PREFIX = "shiina-script-"
+    const val READER_WORLD_PREFIX = "shiina-reader-"
+    /** What a script gets for a password-like input's value (the same masking as the run record). */
     const val SECRET_MASK = "***"
 
     /**
-     * 不读值的输入框:和页面读屏脚本(page.js)同一条规则——密码框、隐藏字段,
-     * 以及 autocomplete 标着密码、银行卡的。验证码框(one-time-code)照常读值:验证码本来就要 Mika 看见、填进去。
+     * Inputs whose values are not read: the same rule as the page-reading script (page.js) - password fields, hidden fields,
+     * and fields whose autocomplete marks them as password or bank card. Verification-code fields (one-time-code) are read normally: a code is meant to be seen by Shiina and filled in.
      */
     val SECRET_AUTOCOMPLETE = listOf("current-password", "new-password", "cc-number", "cc-csc", "cc-exp", "cc-exp-month", "cc-exp-year")
     val SECRET_INPUT_TYPES = listOf("password", "hidden")
 
-    /** 模型代码里能用的全局名:只有 ECMAScript 本身的值和函数,没有一个能通到 DOM 或全局对象。 */
+    /** Global names usable in model code: only ECMAScript's own values and functions; none can reach the DOM or the global object. */
     val ALLOWED_GLOBALS = listOf(
         "undefined", "NaN", "Infinity", "Object", "Array", "Number", "Boolean", "String", "Symbol", "BigInt", "Date", "RegExp", "Promise",
         "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "JSON", "Math", "Intl", "Reflect", "Proxy",
@@ -71,15 +71,15 @@ object PageScriptProtocol {
         "parseInt", "parseFloat", "isNaN", "isFinite", "encodeURI", "encodeURIComponent", "decodeURI", "decodeURIComponent", "Iterator",
     )
 
-    /** 不能当参数名的(严格模式的保留字);eval 另外封掉。 */
+    /** Not usable as parameter names (strict-mode reserved words); eval is sealed separately. */
     internal val RESERVED = listOf(
         "eval", "arguments", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum",
         "export", "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof", "new", "null", "return", "super",
         "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with", "yield", "let", "static", "implements",
-        "interface", "package", "private", "protected", "public", "await", "async", "mika",
+        "interface", "package", "private", "protected", "public", "await", "async", "shiina",
     )
 
-    /** 模型代码的第 1 行前面,编译后的源码还有几行(`(async function anonymous(…`、`) {`、`'use strict';`、`return (async () => {`)。 */
+    /** Lines before line 1 of the model code in the compiled source (`(async function anonymous(...`, `) {`, `'use strict';`, `return (async () => {`). */
     private const val LINE_OFFSET = 4
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -87,20 +87,20 @@ object PageScriptProtocol {
     private fun js(v: List<String>): String = v.joinToString(",", "[", "]") { JsonPrimitive(it).toString() }
 
     /**
-     * 装进脚本世界的前置脚本:存下要用的原件,封掉把字符串当代码跑的路,算出要遮住的名字,定义 `__mikaRun`。
-     * 每个 mika 调用带编号放进发件箱,Kotlin 一直挂着一个 [TAKE](等到下一条就交回),结果用 `__mikaSettle(id, r)` 回传;
-     * `__mikaEnd()` 让之后的调用都失败,挂着的 [TAKE] 交回 null。不用 DevTools 的绑定:绑定要打开 Runtime,开着它页面察觉得到调试器。
+     * The prelude installed into the script world: stash the needed originals, seal the string-as-code routes, compute the names to shadow, define `__shiinaRun`.
+     * Each shiina call goes into the outbox with a number; Kotlin keeps one [TAKE] hanging (handed back on the next message), and results return through `__shiinaSettle(id, r)`;
+     * `__shiinaEnd()` fails every later call and hands the hanging [TAKE] null. No DevTools binding: binding opens Runtime, and with it open the page can notice the debugger.
      */
     val PRELUDE: String = """
 (() => {
   'use strict';
   const G = globalThis, O = Object;
-  if (O.prototype.hasOwnProperty.call(G, '__mikaRun')) return;
+  if (O.prototype.hasOwnProperty.call(G, '__shiinaRun')) return;
   const AsyncFunction = O.getPrototypeOf(async function () {}).constructor;
   const stringify = JSON.stringify, apply = Reflect.apply, timer = G.setTimeout, freeze = O.freeze;
   const fixed = (o, k, v) => { try { O.defineProperty(o, k, { value: v, writable: false, enumerable: false, configurable: false }); } catch (e) {} };
-  const unavailable = function () { throw new TypeError('not available in web_script: the script has no access to the page; use mika.*'); };
-  // 把字符串当代码跑(会在全局作用域里跑,拿得到全局对象)、调用栈 API(拿得到函数和 this)
+  const unavailable = function () { throw new TypeError('not available in web_script: the script has no access to the page; use shiina.*'); };
+  // Running strings as code (runs in global scope, can reach the global object), call-stack APIs (can reach functions and this)
   for (const f of [function () {}, async function () {}, function* () {}, async function* () {}]) fixed(O.getPrototypeOf(f), 'constructor', unavailable);
   fixed(G, 'eval', unavailable);
   fixed(G, 'Function', unavailable);
@@ -108,10 +108,10 @@ object PageScriptProtocol {
 
   const pending = new Map();
   let seq = 0, ended = false;
-  // 发件箱:Kotlin 挂着的 __mikaTake 等在 takers 里,来一条交一条
+  // Outbox: the __shiinaTake Kotlin is hanging on waits in takers, handed back one per message
   const outbox = [], takers = [];
   const post = (s) => { const t = takers.shift(); if (t) t(s); else outbox.push(s); };
-  fixed(G, '__mikaTake', () => new Promise((r) => {
+  fixed(G, '__shiinaTake', () => new Promise((r) => {
     if (outbox.length) r(outbox.shift()); else if (ended) r(null); else takers.push(r);
   }));
   const call = (op, args) => new Promise((resolve, reject) => {
@@ -120,7 +120,7 @@ object PageScriptProtocol {
     pending.set(id, { resolve, reject });
     post(stringify({ id, op, args: args || {} }));
   });
-  fixed(G, '__mikaSettle', (id, r) => {
+  fixed(G, '__shiinaSettle', (id, r) => {
     const p = pending.get(id);
     if (!p) return;
     pending.delete(id);
@@ -129,7 +129,7 @@ object PageScriptProtocol {
     e.code = r && r.error;
     p.reject(e);
   });
-  fixed(G, '__mikaEnd', () => {
+  fixed(G, '__shiinaEnd', () => {
     ended = true;
     for (const p of pending.values()) p.reject(new Error('script_ended'));
     pending.clear();
@@ -138,7 +138,7 @@ object PageScriptProtocol {
   const sleep = (ms) => new Promise((r) => timer(r, ms));
   const refOf = (r) => (r && typeof r === 'object') ? r.ref : r;
   const str = (x) => { if (typeof x === 'string') return x; try { return stringify(x); } catch (e) { return String(x); } };
-  const mika = freeze({
+  const shiina = freeze({
     snapshot: () => call('snapshot'),
     read: (opts) => call('read', opts || {}),
     query: (selector, opts) => call('query', { selector, ...(opts || {}) }),
@@ -150,50 +150,50 @@ object PageScriptProtocol {
     navigate: (url) => call('navigate', { url }),
     wait: async (w) => {
       if (typeof w === 'number') { await sleep(Math.max(0, Math.min(w, $MAX_WAIT_MS))); return true; }
-      if (!w || typeof w.text !== 'string' || !w.text) throw new Error('invalid_arguments: mika.wait takes milliseconds or {text, timeoutMs}');
+      if (!w || typeof w.text !== 'string' || !w.text) throw new Error('invalid_arguments: shiina.wait takes milliseconds or {text, timeoutMs}');
       return call('waitText', { text: w.text, timeoutMs: w.timeoutMs });
     },
     log: (...xs) => { if (!ended) post(stringify({ id: 0, op: 'log', args: { text: xs.map(str).join(' ') } })); },
   });
 
-  // 这个世界全局对象上(含原型链)的每个名字都遮住,只放行纯 ECMAScript 内置
+  // Shadow every name on this world's global object (prototype chain included), allowlisting only pure ECMAScript built-ins
   const ALLOWED = new Set(${js(ALLOWED_GLOBALS)});
   const RESERVED = new Set(${js(RESERVED)});
   const names = new Set(['globalThis', 'window', 'self', 'document', 'location', 'top', 'parent', 'frames', 'opener']);
   for (let o = G; o; o = O.getPrototypeOf(o)) for (const k of O.getOwnPropertyNames(o)) {
     if (/^[A-Za-z_$][\w$]*$/.test(k) && !ALLOWED.has(k) && !RESERVED.has(k)) names.add(k);
   }
-  names.add('__mikaRun');
+  names.add('__shiinaRun');
   const shadow = [...names];
   const blanks = shadow.map(() => undefined);
-  fixed(G, '__mikaRun', (code) => {
-    // 模型代码放在里层的箭头函数里:它声明的名字(哪怕和遮住的同名)在自己的作用域里,不和参数冲突
-    const fn = new AsyncFunction(...shadow, 'mika', "'use strict';\nreturn (async () => {\n" + code + '\n})();\n//# sourceURL=$SOURCE_URL');
-    return apply(fn, undefined, [...blanks, mika]).then((r) => (r === undefined ? null : stringify(r)));
+  fixed(G, '__shiinaRun', (code) => {
+    // Model code sits inside an inner arrow function: names it declares (even ones shadowing the same names) live in their own scope and do not collide with parameters
+    const fn = new AsyncFunction(...shadow, 'shiina', "'use strict';\nreturn (async () => {\n" + code + '\n})();\n//# sourceURL=$SOURCE_URL');
+    return apply(fn, undefined, [...blanks, shiina]).then((r) => (r === undefined ? null : stringify(r)));
   });
 })();
 //# sourceURL=$PRELUDE_URL
 """.trimStart()
 
-    /** 跑模型代码的表达式(在脚本世界里求值,等 Promise)。 */
-    fun run(code: String): String = "globalThis.__mikaRun(${JsonPrimitive(code)})"
+    /** Expression that runs the model code (evaluated in the script world, awaiting the Promise). */
+    fun run(code: String): String = "globalThis.__shiinaRun(${JsonPrimitive(code)})"
 
     /**
-     * 模型代码里不许有 import(按词法查,字符串、注释、正则之外出现就拦):动态 import 在全局作用域里跑模块,拿得到全局对象。
-     * 返回问题说明,没问题为 null。
+     * Model code may not contain import (checked lexically; blocked when it appears outside strings, comments and regexes): dynamic import runs a module in global scope and can reach the global object.
+     * Returns a problem description, or null when there is none.
      */
     fun codeProblem(code: String): String? =
         if (JsSource.usesImport(code)) "import is not available in page scripts (write the word only inside strings or comments)" else null
 
     /**
-     * 读取世界里固定的读取器:按 `{mode, selector, fields, limit, maxChars}` 读 DOM,只返回纯数据。
-     * mode:one(第一个)、all(列表与总数)、count(个数)、text(合起来的可见文字)、has(页面文字里有没有 [selector] 这段字)。
-     * 密码一类的值和 value 属性打码,on* 属性不给。
+     * The fixed reader in the reading world: reads the DOM by `{mode, selector, fields, limit, maxChars}` and returns plain data only.
+     * mode: one (the first), all (list and total), count (how many), text (joined visible text), has (whether this page text contains [selector]).
+     * Password-like values and the value attribute are masked; on* attributes are not given.
      */
     val READER: String = """
 (() => {
   'use strict';
-  if (Object.prototype.hasOwnProperty.call(globalThis, '__mikaRead')) return;
+  if (Object.prototype.hasOwnProperty.call(globalThis, '__shiinaRead')) return;
   const MASK = '$SECRET_MASK';
   const SECRET_AC = new Set(${js(SECRET_AUTOCOMPLETE)});
   const SECRET_TYPES = new Set(${js(SECRET_INPUT_TYPES)});
@@ -229,7 +229,7 @@ object PageScriptProtocol {
     }
     return o;
   };
-  Object.defineProperty(globalThis, '__mikaRead', { value: (q) => {
+  Object.defineProperty(globalThis, '__shiinaRead', { value: (q) => {
     if (q.mode === 'has') return { ok: true, value: String(document.body ? document.body.innerText : '').includes(q.selector) };
     let list;
     try { list = document.querySelectorAll(q.selector); } catch (e) { return { ok: false, error: 'invalid_selector', message: String(e.message) }; }
@@ -246,12 +246,12 @@ object PageScriptProtocol {
 })();
 """.trimStart()
 
-    /** 在读取世界里照 [spec] 读的表达式。 */
-    fun read(spec: JsonObject): String = "globalThis.__mikaRead($spec)"
+    /** The expression that reads in the reading world by [spec]. */
+    fun read(spec: JsonObject): String = "globalThis.__shiinaRead($spec)"
 
     /**
-     * 兜底:脚本还是发出了请求时,`Network.requestWillBeSent` 的发起调用栈里会有模型脚本或前置脚本。
-     * 看整条栈(含异步的 parent 链)。
+     * Fallback: when a script still sent a request, `Network.requestWillBeSent`'s initiator call stack holds the model script or the prelude.
+     * Look at the whole stack (async parent chain included).
      */
     fun requestFromScript(params: JsonObject): Boolean {
         var stack = (params["initiator"] as? JsonObject)?.get("stack") as? JsonObject
@@ -264,16 +264,16 @@ object PageScriptProtocol {
         return false
     }
 
-    /** 兜底:脚本跑着、又没有 mika 动作在做时,主框架要跳转——不是 mika 动作带来的,一律拦下。 */
+    /** Fallback: while a script runs and no shiina action is in flight, the main frame wants to navigate - not caused by a shiina action, so block it all. */
     fun navigationOutsideAction(params: JsonObject, mainFrameId: String, inAction: Boolean): Boolean =
         !inAction && (params["frameId"] as? JsonPrimitive)?.contentOrNull == mainFrameId
 
     private val SCRIPT_URLS = setOf(SOURCE_URL, PRELUDE_URL)
 
-    /** 取发件箱里下一条消息的表达式(在脚本世界里求值,等 Promise;收尾后交回 null)。 */
-    const val TAKE = "globalThis.__mikaTake()"
+    /** Expression taking the next message from the outbox (evaluated in the script world, awaiting the Promise; null after finishing). */
+    const val TAKE = "globalThis.__shiinaTake()"
 
-    /** 发件箱里的一条消息;不是合法的调用为 null。 */
+    /** One message from the outbox; null when it is not a valid call. */
     fun parseCall(payload: String): ScriptCall? {
         val o = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return null
         val id = (o["id"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.takeIf { it >= 0 } ?: return null
@@ -282,16 +282,16 @@ object PageScriptProtocol {
         return ScriptCall(id, op, args)
     }
 
-    /** 回传第 [id] 个调用的结果。结果是 JSON 对象字面量,直接嵌进表达式。 */
-    fun settle(id: Int, result: JsonObject): String = "globalThis.__mikaSettle && globalThis.__mikaSettle($id, $result)"
+    /** Send back the result of call [id]. The result is a JSON object literal, embedded directly in the expression. */
+    fun settle(id: Int, result: JsonObject): String = "globalThis.__shiinaSettle && globalThis.__shiinaSettle($id, $result)"
 
-    const val END = "globalThis.__mikaEnd && globalThis.__mikaEnd()"
+    const val END = "globalThis.__shiinaEnd && globalThis.__shiinaEnd()"
 
     private val STACK_LINE = Regex(Regex.escape(SOURCE_URL) + ":(\\d+):\\d+")
 
     /**
-     * `Runtime.evaluate` 的 exceptionDetails → (说明, 脚本里的行号)。行号取调用栈里模型脚本的位置,换算成模型写的第几行(从 1 起);
-     * 语法错没有这样的栈,不报行号。
+     * `Runtime.evaluate` exceptionDetails -> (description, line number in the script). The line comes from the model script's position in the call stack, converted to the model-written line (from 1);
+     * syntax errors have no such stack, so no line number is reported.
      */
     fun error(details: JsonObject): Pair<String, Int?> {
         val exception = details["exception"] as? JsonObject

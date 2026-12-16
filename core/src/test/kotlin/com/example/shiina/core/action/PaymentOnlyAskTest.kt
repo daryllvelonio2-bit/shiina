@@ -35,37 +35,37 @@ import com.example.shiina.core.assembly.toolDispatcher
 private fun el(ref: String, role: String, name: String, b: List<Int>, editable: Boolean = false, secret: Boolean = false) =
     UiElement(ref, role, name, 0, 0, b, null, !editable, editable, false, secret = secret)
 
-/** 和 [title] 的聊天页:标题、输入框、「发送」,另有「卸载」按钮、密码框、一个普通按钮和一行「删除」。 */
-private fun chatPage(title: String = "张三") = listOf(
+/** A chat page with [title]: title, input box, "Send", plus an "Uninstall" button, a password box, an ordinary button and a "Delete" line. */
+private fun chatPage(title: String = "Zhang San") = listOf(
     el("@e1", "text", title, listOf(0, 0, 999, 80)),
-    el("@e2", "edit", "明天见", listOf(0, 900, 790, 999), editable = true),
-    el("@e3", "button", "发送", listOf(800, 900, 990, 990)),
-    el("@e4", "button", "卸载", listOf(0, 300, 300, 360)),
+    el("@e2", "edit", "see you tomorrow", listOf(0, 900, 790, 999), editable = true),
+    el("@e3", "button", "Send", listOf(800, 900, 990, 990)),
+    el("@e4", "button", "Uninstall", listOf(0, 300, 300, 360)),
     el("@e5", "edit", "", listOf(0, 400, 999, 460), editable = true, secret = true),
-    el("@e6", "button", "表情", listOf(400, 300, 600, 360)),
-    el("@e7", "button", "删除", listOf(800, 500, 990, 560)),
+    el("@e6", "button", "Emoji", listOf(400, 300, 600, 360)),
+    el("@e7", "button", "Delete", listOf(800, 500, 990, 560)),
 )
 
-/** 结算页:店名、合计金额和「提交订单」「立即支付」。 */
+/** Checkout page: shop name, total amount and "Submit order" / "Pay now". */
 private val checkoutPage = listOf(
-    el("@e1", "text", "耳机店", listOf(0, 0, 999, 80)),
-    el("@e2", "text", "合计 ¥25", listOf(0, 800, 600, 860)),
-    el("@e3", "button", "提交订单", listOf(600, 900, 990, 990)),
-    el("@e4", "button", "立即支付", listOf(0, 900, 590, 990)),
+    el("@e1", "text", "Headphone shop", listOf(0, 0, 999, 80)),
+    el("@e2", "text", "Total ¥25", listOf(0, 800, 600, 860)),
+    el("@e3", "button", "Submit order", listOf(600, 900, 990, 990)),
+    el("@e4", "button", "Pay now", listOf(0, 900, 590, 990)),
 )
 
-/** 普通提交页:待遇是区间金额,不是这次操作要付的钱。 */
+/** An ordinary submission page: the compensation is a ranged amount, not money to pay for this action. */
 private val applicationPage = listOf(
-    el("@e1", "text", "示例对象", listOf(0, 0, 999, 80)),
-    el("@e2", "text", "150-200元/天", listOf(0, 200, 999, 260)),
-    el("@e3", "button", "立即沟通", listOf(600, 900, 990, 990)),
+    el("@e1", "text", "Example listing", listOf(0, 0, 999, 80)),
+    el("@e2", "text", "150-200 yuan/day", listOf(0, 200, 999, 260)),
+    el("@e3", "button", "Contact now", listOf(600, 900, 990, 990)),
 )
 
-/** 捐赠按钮是明确的金额动作,页面是否有合计都要拦。 */
+/** A donate button is an explicit amount action; it must be blocked whether or not the page has a total. */
 private val donationPage = listOf(
-    el("@e1", "text", "公益项目", listOf(0, 0, 999, 80)),
-    el("@e2", "text", "150-200元", listOf(0, 200, 999, 260)),
-    el("@e3", "button", "确认捐赠", listOf(600, 900, 990, 990)),
+    el("@e1", "text", "Charity project", listOf(0, 0, 999, 80)),
+    el("@e2", "text", "150-200 yuan", listOf(0, 200, 999, 260)),
+    el("@e3", "button", "Confirm donation", listOf(600, 900, 990, 990)),
 )
 
 private class Chat(var app: String = "com.chat", var web: WebInfo? = null, var page: List<UiElement> = chatPage()) : ScreenPort {
@@ -99,12 +99,12 @@ private var seq = 0
 private fun call(name: String, args: String = "{}") = Part.ToolCall("m${++seq}", name, args)
 private fun tools(vararg c: Part.ToolCall) = ModelReply(c.toList(), StopReason.ToolUse, null)
 private val OBSERVE get() = tools(call("phone_observe"))
-private val FINISH get() = com.example.shiina.core.testing.answerReply("好了")
+private val FINISH get() = com.example.shiina.core.testing.answerReply("Done")
 private fun tap(ref: String) = tools(call("phone_tap", """{"ref":"$ref","snapshotId":"s1"}"""))
 private fun type(ref: String, text: String) = tools(call("phone_type_text", """{"text":"$text","ref":"$ref","snapshotId":"s1"}"""))
 private val ASK_ORDER get() =
-    tools(call("request_confirmation", """{"action":"order","target":"耳机店","content":"一副耳机","amount":"¥25","app":"com.chat"}"""))
-private val GIVE_UP get() = tools(call("end_not_done", """{"message":"没做"}"""))
+    tools(call("request_confirmation", """{"action":"order","target":"Headphone shop","content":"a pair of headphones","amount":"¥25","app":"com.chat"}"""))
+private val GIVE_UP get() = tools(call("end_not_done", """{"message":"not done"}"""))
 
 private fun FakeModel.result(i: Int): JsonObject =
     Json.parseToJsonElement(requests[i].last { it.role == Role.Tool }.parts.filterIsInstance<Part.ToolResult>().first().content).jsonObject
@@ -114,7 +114,7 @@ private class Settable(var auto: Boolean = false) : ApprovalSettings {
     override fun autonomous() = auto
 }
 
-/** 询问时只有花钱的那一步先问用户;别的(发送、删除、卸载、密码框、一般改动)都直接做。 */
+/** When asking, only the spending step asks the user first; everything else (sending, deleting, uninstalling, password boxes, general changes) is done directly. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PaymentOnlyAskTest {
     private fun loop(
@@ -164,13 +164,13 @@ class PaymentOnlyAskTest {
     }
 
     @Test fun browsingFinancialJobTitlesDoesNotRequirePaymentConfirmation() = runTest {
-        for (title in listOf("跨境支付产品经理", "付款专员", "转账会计", "结算会计")) {
+        for (title in listOf("Cross-border payment product manager", "Payment specialist", "Transfer accountant", "Settlement accountant")) {
             val s = Chat(app = "com.example.jobs", page = applicationPage.map {
                 if (it.ref == "@e1") it.copy(name = title, role = "link") else it
             })
             val sink = Events()
             val m = FakeModel(OBSERVE, tap("@e1"), FINISH)
-            loop(m, s, sink = sink).run("查看岗位详情")
+            loop(m, s, sink = sink).run("View the job details")
             assertEquals(title, listOf("@e1"), s.taps)
             assertEquals("true", m.result(2).s("ok"))
             assertTrue(sink.all.none { it is RunEvent.Confirmation })
@@ -179,7 +179,7 @@ class PaymentOnlyAskTest {
 
     @Test fun financialJobTitleAndSalaryDoNotTurnContactIntoPayment() = runTest {
         val s = Chat(page = applicationPage.map {
-            if (it.ref == "@e1") it.copy(name = "跨境支付产品经理") else it
+            if (it.ref == "@e1") it.copy(name = "Cross-border payment product manager") else it
         })
         val m = FakeModel(OBSERVE, tap("@e3"), FINISH)
         loop(m, s).run("t")
@@ -212,7 +212,7 @@ class PaymentOnlyAskTest {
         val l = loop(m, s)
         val run = async { l.run("t") }
         advanceUntilIdle()
-        // 付款的确认只能同意这一次:不给「本次任务内都允许」
+        // A payment confirmation can only agree to this once: no "allow for this whole task" option
         assertEquals(false, (l.state.value as TaskState.WaitingConfirmation).taskWide)
         l.answerConfirmation(ConfirmChoice.Once)
         run.await()
@@ -221,9 +221,9 @@ class PaymentOnlyAskTest {
     }
 
     @Test fun confirmationIsOnlyForSpendingMoney() = runTest {
-        // 写不出金额的申请(发消息)不交给用户,直接告诉模型去做
+        // An application with no writable amount (sending a message) is not handed to the user; the model is told directly to do it
         val s = Chat()
-        val send = tools(call("request_confirmation", """{"action":"send","target":"张三","content":"明天见","app":"com.chat"}"""))
+        val send = tools(call("request_confirmation", """{"action":"send","target":"Zhang San","content":"see you tomorrow","app":"com.chat"}"""))
         val m = FakeModel(OBSERVE, send, tap("@e3"), FINISH)
         val l = loop(m, s)
         l.run("t")
@@ -237,7 +237,7 @@ class PaymentOnlyAskTest {
         val s = Chat(page = checkoutPage)
         val approvals = Settable()
         val m = FakeModel(OBSERVE, tap("@e3"), tap("@e3"), FINISH)
-        // 第一次点提交订单时还在询问:被拦下;模型再点之前用户换成了自主
+        // Still asking when "Submit order" is first tapped: blocked; before the model taps again the user switched to autonomous
         val flipping = object : ChatModel by m {
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
                 if (m.requests.size == 2) approvals.auto = true
@@ -270,17 +270,17 @@ class PaymentOnlyAskTest {
         assertEquals(listOf(null, "timed_out"), sink.all.filterIsInstance<RunEvent.Confirmation>().map { it.decision })
     }
 
-    @Test fun mikaNeverOperatesItself() = runTest {
-        // 屏上是 Mika 自己:不点
-        val s = Chat(app = "com.mika")
+    @Test fun shiinaNeverOperatesItself() = runTest {
+        // The screen is Shiina itself: do not tap
+        val s = Chat(app = "com.shiina")
         val m = FakeModel(OBSERVE, tap("@e6"), GIVE_UP)
-        loop(m, s, self = "com.mika").run("t")
+        loop(m, s, self = "com.shiina").run("t")
         assertTrue(s.taps.isEmpty())
         assertEquals("own_app", m.result(2).s("error"))
-        // 从别的 App 打开 Mika、打开它的应用详情:不做
+        // Opening Shiina from another app, opening its app-details page: do not do it
         s.app = "com.chat"
-        val m2 = FakeModel(OBSERVE, tools(call("phone_launch_app", """{"package":"com.mika"}""")), tools(call("phone_open_link", """{"uri":"package:com.mika"}""")), GIVE_UP)
-        loop(m2, s, self = "com.mika").run("t")
+        val m2 = FakeModel(OBSERVE, tools(call("phone_launch_app", """{"package":"com.shiina"}""")), tools(call("phone_open_link", """{"uri":"package:com.shiina"}""")), GIVE_UP)
+        loop(m2, s, self = "com.shiina").run("t")
         assertTrue(s.opened.isEmpty())
         assertEquals("own_app", m2.result(2).s("error"))
         assertEquals("own_app", m2.result(3).s("error"))

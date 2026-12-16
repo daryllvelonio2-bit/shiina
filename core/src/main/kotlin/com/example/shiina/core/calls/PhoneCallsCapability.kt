@@ -10,7 +10,7 @@ import com.example.shiina.core.tool.*
 import com.example.shiina.core.trigger.normalizedCallNumber
 import kotlinx.serialization.json.*
 
-/** [ownerConversationId] 是这次运行所在的对话:拨出的电话归这件任务,电话里的前台看得到它的状态。 */
+/** [ownerConversationId] is the conversation this run belongs to: outgoing calls belong to this task, and the in-call foreground can see its state. */
 internal class PhoneCallsCapability(
     val port: PhoneCallPort,
     val ownerConversationId: String? = null,
@@ -39,8 +39,8 @@ internal class PhoneCallsCapability(
         private const val MAX_TEMPLATE_LABEL = 40
 
         /**
-         * 用户存的通话模板;一个都没有时不出这一段。用户点名用某个模板时,模型从模板任务出发、按用户这次说的改,
-         * 填进 task.goal,模板有类别就填 task.scene。号码只认用户这次说的,或用户点名的模板里预存的;拨号照常要用户确认。
+         * Call templates the user saved; this section is omitted when there are none. When the user names a template, the model starts from the template's task, applies what the user says this time,
+         * fills in task.goal, and fills in task.scene if the template has a scene. A number is only taken from what the user says this time, or pre-stored in the template the user named; dialing still requires the user's confirmation as usual.
          */
         internal fun templatesSection(templates: List<PhoneCallTemplate>): String? {
             val list = templates.filter { it.name.isNotBlank() && it.task.isNotBlank() }.take(MAX_TEMPLATES)
@@ -82,7 +82,7 @@ private class CallAgentTool(
     override val offScreen = true
     override val risk = if (action == "state") Risk.Read else Risk.Write
     override val logged = action != "state"
-    override val label = when (action) { "state" -> "通话状态"; "dial" -> "拨打电话"; "answer" -> "AI 接听"; "hangup" -> "挂断电话"; else -> "人工接管" }
+    override val label = when (action) { "state" -> "Call status"; "dial" -> "Dial call"; "answer" -> "AI answer"; "hangup" -> "Hang up"; else -> "Human takeover" }
     override val def = ToolDef("phone_call_$action", Prompts.tool("phone_call_$action"),
         when (action) {
             "dial" -> mapOf("number" to str("Explicitly requested telephone number. No emergency, USSD or MMI codes."),
@@ -104,23 +104,23 @@ private class CallAgentTool(
             when (action) {
                 "dial" -> {
                     val (number, simId, task) = dialArgs(a)
-                    // 用户在计划里预先同意过这个号码:降成对外动作直接拨,不再逐次问;审批记录照样留痕(对外动作都记)
+                    // The user pre-approved this number in the plan: downgrade to a plain external action and dial directly, no longer asking each time; the approval record is still kept (external actions are all recorded).
                     if (preauthorizedCallNumber != null && samePhoneNumber(number, preauthorizedCallNumber)) {
                         return ApprovalRisk(ActionRisk.External)
                     }
-                    // 对象是号码(「本次任务内都允许」按对象分类,拨给别的号码照旧问),SIM 写进内容
+                    // The object is the number ("allow everything within this task" is classified by object, so other numbers are still asked about); the SIM goes into the content.
                     val content = buildString {
-                        append(label).append(' ').append(number).append("（SIM ").append(simId ?: "仅一张可用时自动选择").append('）')
+                        append(label).append(' ').append(number).append(" (SIM ").append(simId ?: "auto-selected when only one is usable").append(')')
                         if (task != null) {
-                            append("\n本次目标：").append(task.goal)
-                            if (task.constraints.isNotEmpty()) append("\n本次边界：").append(task.constraints)
-                            task.questions.forEachIndexed { index, question -> append("\n必问 ").append(index + 1).append("：").append(question) }
-                            if (task.context.isNotEmpty()) append("\n本次背景：").append(task.context)
+                            append("\nGoal for this call: ").append(task.goal)
+                            if (task.constraints.isNotEmpty()) append("\nLimits for this call: ").append(task.constraints)
+                            task.questions.forEachIndexed { index, question -> append("\nMust ask ").append(index + 1).append(": ").append(question) }
+                            if (task.context.isNotEmpty()) append("\nBackground for this call: ").append(task.context)
                         }
                     }
                     ConfirmationRequest(IrrevAction.other, number, content, null, capability)
                 }
-                // 接听、挂断照做不问(审批记录里记下);只有拨出去要先问
+                // Answering and hanging up proceed as usual without asking (recorded in the approval log); only dialing out asks first.
                 "answer", "hangup" -> return ApprovalRisk(ActionRisk.Irreversible)
                 else -> null
             }
@@ -145,7 +145,7 @@ private class CallAgentTool(
 
     private fun dialArgs(a: Args) = Triple(a.str("number", min = 3, max = 32)!!, a.str("simId", max = 200), parsePhoneCallTask(a.o[CALL_TASK_FIELD]))
     private fun callId(a: Args) = a.str(CALL_ID_FIELD, max = MAX_CALL_ID_LENGTH)!!
-    /** 预授权只认同一个号码:两边规范写法完全相同才算,不按尾号模糊匹配(尾号相同的别的号码照常要确认)。 */
+    /** Pre-authorization only recognizes the exact same number: both sides must normalize identically; no fuzzy matching by trailing digits (other numbers with the same trailing digits still require confirmation). */
     private fun samePhoneNumber(a: String, b: String): Boolean {
         val na = normalizedCallNumber(a) ?: return false
         return na == normalizedCallNumber(b)

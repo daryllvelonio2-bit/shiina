@@ -310,7 +310,7 @@ fun SettingsHome(
     // writes a connection yet, so this reads "Not connected" because that is the stored state.
     val channelValue = channelsSummary(SettingsPrefs.channels(appContext))
 
-    // Grouped cards with no group labels (Mika settings home): Model, Capabilities,
+    // Grouped cards with no group labels (Shiina settings home): Model, Capabilities,
     // Remote, then preferences cards. Values mirror the reference screenshots.
     val cards = listOf(
         listOf(
@@ -677,54 +677,192 @@ fun ProvidersPage(state: SettingsState, onBack: () -> Unit, onAddProvider: () ->
 private fun com.example.shiina.ui.theme.ShiinaColors.fetchFill(): Color = fill
 
 @Composable
-fun VendorDirectoryPage(state: SettingsState, onBack: () -> Unit, onPickVendor: (String) -> Unit, onPlaceholder: (String) -> Unit) {
+fun VendorDirectoryPage(
+    state: SettingsState,
+    onBack: () -> Unit,
+    onPickVendor: (String) -> Unit,
+    onPlaceholder: (String) -> Unit,
+    /** "Other ways" entries (local models, a custom endpoint) open their own form directly, like before. */
+    onPickWay: (String) -> Unit = onPickVendor,
+) {
     val c = LocalShiinaColors.current
     var query by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf("All") }
-    // A32/A33: the directory is driven by VENDOR_CATALOG (settings/VendorCatalog.kt),
-    // built from ProviderModelFactory kinds — no literal list here. There is no
-    // account sign-in flow in :core for chat providers, so no such row is shown
-    // (it used to silently become an OpenAI-compatible endpoint).
-    val vendors = VENDOR_CATALOG
+    // Pages about one ability (image/video model pages) hand over the filter they
+    // want through [VendorDirectoryRequest]; it is consumed once, here.
+    val asked = remember { VendorDirectoryRequest.take() }
+    var filter by remember { mutableStateOf(asked?.let { VendorFilter.of(it.ability) } ?: VendorFilter.All) }
+    // D3/M15: every add-provider entry opens this one catalogue; the rows come
+    // from the capability table (settings/VendorAbilities.kt) and the filter
+    // chips are its abilities, so a vendor only shows where it can really be
+    // used. Tapping a vendor opens its detail page (what it can do, which of
+    // those need a second account, its official address).
     PlainPage(title = "Add provider", onBack = onBack) {
-        Surface(color = c.surface, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-            Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Search, contentDescription = null, tint = c.ink3, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                BasicTextField(value = query, onValueChange = { query = it }, modifier = Modifier.weight(1f), singleLine = true, textStyle = ShiinaType.Body.copy(color = c.ink),
-                    decorationBox = { inner -> Box { if (query.isEmpty()) Text("Search providers", style = ShiinaType.Body, color = c.ink3); inner() } })
-            }
-        }
+        SearchField(query, { query = it }, "Search providers", Modifier.padding(bottom = 10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 12.dp)) {
-            listOf("All", "Chat", "Images", "Video", "Voice", "Search").forEach { f ->
-                SelectChip(f, selected = filter == f) { filter = f }
+            VendorFilter.entries.forEach { f ->
+                SelectChip(filterName(f), selected = filter == f) { filter = f }
             }
         }
-        if (query.isBlank() && (filter == "All" || filter == "Chat")) {
+        val q = query.trim()
+        // "Other ways" sits at the top of the catalogue (upstream moved it there);
+        // its buttons follow the filter, so a filtered list only offers the ways
+        // that can actually do that job.
+        if (q.isEmpty() && OtherWay.entries.any { it.ability in filter.abilities }) {
             GroupLabel("Other ways")
             GroupCard {
-                ListRow("Local models", subtitle = "Ollama · LM Studio", icon = Icons.Filled.DesktopWindows, first = true) { onPickVendor("Local models") }
-                ListRow("Custom endpoint", subtitle = "Relay or self-hosted: enter the URL and key", icon = Icons.Filled.Link) { onPickVendor("Custom endpoint") }
+                OtherWay.entries.filter { it.ability in filter.abilities }.forEachIndexed { idx, w ->
+                    ListRow(w.title, subtitle = w.subtitle, icon = w.icon, first = idx == 0) { onPickWay(w.vendor) }
+                }
             }
+            Spacer(Modifier.height(12.dp))
         }
-        val visible = vendors.filter {
-            (filter == "All" || it.filter == filter || (filter == "Images" && it.canDoLine.contains("Images"))) &&
-                (query.isBlank() || it.name.contains(query, ignoreCase = true))
+        val visible = Vendors.all.filter { v ->
+            v.abilities.any { it in filter.abilities } && (q.isEmpty() || v.name.contains(q, ignoreCase = true))
         }
         if (visible.isEmpty()) {
             Text("No matches", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.padding(16.dp))
         } else {
             GroupCard {
                 visible.forEachIndexed { idx, v ->
-                    val added = state.providers.any { it.name == v.name }
-                    ListRow(v.name, subtitle = v.canDoLine, first = idx == 0, value = if (added) "Added" else null) { onPickVendor(v.name) }
+                    val added = state.providers.any { v.owns(it) }
+                    ListRow(v.name, subtitle = vendorAbilityLine(v), first = idx == 0, value = if (added) "Added" else null) {
+                        onPickVendor(v.name)
+                    }
                 }
             }
         }
+        FooterNote("Every entry here connects through the same key form: a chat key, an images/images key or a video-only key.")
     }
 }
 
-/** Core fetch failures are worded for Mika's UI; show English here instead of the raw reason text. */
+/** The ways that are not a vendor row; each names the ability it is for. */
+private enum class OtherWay(val vendor: String, val title: String, val subtitle: String, val ability: Ability, val icon: ImageVector) {
+    Local("Local models", "Local models", "Ollama · LM Studio", Ability.Chat, Icons.Filled.DesktopWindows),
+    Custom("Custom endpoint", "Custom endpoint", "Relay or self-hosted: enter the URL and key", Ability.Chat, Icons.Filled.Link),
+}
+
+/** "Can do: Chat · Images · Video", plus the abilities that need their own account. */
+internal fun vendorAbilityLine(v: Vendor): String {
+    val line = "Can do: " + v.abilities.joinToString(" · ") { abilityName(it) }
+    val separate = v.abilities.filter { !v.sharesKey(it) && it != Ability.Chat }
+    return if (separate.isEmpty()) line else line + "\nNeeds its own account: " + separate.joinToString(" · ") { abilityName(it) }
+}
+
+internal fun abilityName(a: Ability): String = when (a) {
+    Ability.Chat -> "Chat"
+    Ability.Image -> "Images"
+    Ability.Video -> "Video"
+    Ability.Listen -> "Listen"
+    Ability.Speak -> "Speak"
+    Ability.Search -> "Search"
+}
+
+@Composable
+private fun filterName(f: VendorFilter): String = when (f) {
+    VendorFilter.All -> "All"
+    VendorFilter.Chat -> abilityName(Ability.Chat)
+    VendorFilter.Image -> abilityName(Ability.Image)
+    VendorFilter.Video -> abilityName(Ability.Video)
+    VendorFilter.Voice -> "Voice"
+    VendorFilter.Search -> abilityName(Ability.Search)
+}
+
+/** True when this saved provider is that catalogue vendor (official address or, failing that, kind). */
+private fun Vendor.owns(p: ProviderInfo): Boolean =
+    Vendors.of(StoredProvider(name = p.name, baseUrl = p.baseUrl, apiKey = "", models = p.models, kind = p.kind))
+        ?.id == id
+
+/**
+ * D3/M15: one vendor's detail page — everything that vendor can do, which of
+ * those need a second account, its official address (a capsule per address,
+ * plus "enter your own"), and where a key is issued. Continuing opens the same
+ * key form as before, preset to the address picked here.
+ */
+@Composable
+fun VendorDetailPage(vendorName: String, onBack: () -> Unit, onContinue: (String, String) -> Unit) {
+    val c = LocalShiinaColors.current
+    val context = LocalContext.current
+    val vendor = Vendors.byName(vendorName)
+    if (vendor == null) {
+        PlainPage(title = vendorName, onBack = onBack) {
+            GroupCard {
+                ListRow(
+                    "Not in the catalogue", first = true, chevron = false,
+                    subtitle = "This entry has no capability row, so its form is opened directly.",
+                )
+            }
+            ShiinaButton("Open the key form", { onContinue(vendorName, "") })
+        }
+        return
+    }
+    var baseUrl by remember(vendor.id) { mutableStateOf(vendor.baseUrl.orEmpty()) }
+    var custom by remember(vendor.id) { mutableStateOf(false) }
+    PlainPage(title = vendor.name, onBack = onBack) {
+        GroupLabel("Can do")
+        GroupCard {
+            vendor.abilities.forEachIndexed { idx, a ->
+                val own = !vendor.sharesKey(a) || a == Ability.Chat
+                val note = when {
+                    a == Ability.Chat -> "This key"
+                    own -> "Needs its own account"
+                    else -> "Uses the chat key"
+                }
+                ListRow(abilityName(a), subtitle = note, first = idx == 0, chevron = false)
+            }
+        }
+        if (vendor.chatUrls.isNotEmpty()) {
+            GroupLabel("Official address")
+            GroupCard {
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    vendor.chatUrls.forEach { url ->
+                        SelectChip(url, selected = !custom && baseUrl == url) { custom = false; baseUrl = url }
+                    }
+                    SelectChip("Enter your own", selected = custom) { custom = true; baseUrl = "" }
+                }
+            }
+            if (custom) {
+                GroupCard {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Base URL", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(96.dp))
+                        BasicTextField(
+                            value = baseUrl, onValueChange = { baseUrl = it }, modifier = Modifier.weight(1f), singleLine = true,
+                            textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
+                            decorationBox = { inner -> Box { if (baseUrl.isEmpty()) Text("https://…", style = ShiinaType.Body, color = c.ink3); inner() } },
+                        )
+                    }
+                }
+            }
+        } else {
+            GroupLabel("Official address")
+            GroupCard {
+                ListRow(
+                    "Video-only vendor",
+                    subtitle = vendor.video.mapNotNull { com.example.shiina.core.model.VideoBackends.of(it)?.defaultBaseUrl }
+                        .firstOrNull() ?: "Uses the address you enter in the form.",
+                    first = true, chevron = false,
+                )
+            }
+        }
+        vendor.keyUrl?.let { site ->
+            Text(
+                "Get an API key ↗", style = ShiinaType.Caption, color = c.accent,
+                modifier = Modifier.padding(vertical = 8.dp).clickable { openBrowserUrl(context, site) },
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        ShiinaButton("Continue", { onContinue(vendor.name, baseUrl.trim()) })
+        FooterNote("Keys are stored only on this phone, encrypted.")
+    }
+}
+
+private fun openBrowserUrl(context: Context, url: String) {
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+}
+
+/** Core fetch failures are worded for Shiina's UI; show English here instead of the raw reason text. */
 private fun listFailureText(reason: ListFailure): String = when (reason) {
     ListFailure.BadUrl -> "That address is not right — it must start with http:// or https://."
     ListFailure.Auth -> "API key is invalid or has no permission for this provider."
@@ -746,11 +884,29 @@ private fun vendorKind(vendor: String, preset: String): String {
 }
 
 @Composable
-fun VendorFormPage(vendor: String, onBack: () -> Unit, onSaved: (ProviderInfo) -> Unit, onDone: () -> Unit) {
+fun VendorFormPage(
+    vendor: String,
+    onBack: () -> Unit,
+    onSaved: (ProviderInfo) -> Unit,
+    onDone: () -> Unit,
+    /**
+     * D3/M15: the address the vendor's detail page picked (an official capsule or
+     * the address the user typed there). Null/blank keeps the kind's official
+     * default, so existing callers behave exactly as before.
+     */
+    presetBaseUrl: String? = null,
+) {
     val c = LocalShiinaColors.current
     val scope = rememberCoroutineScope()
+    val catalogue = Vendors.byName(vendor)
     var preset by remember { mutableStateOf(vendor) }
-    var baseUrl by remember(vendor) { mutableStateOf(ProviderModelFactory.defaultBaseUrlForKind(vendorKind(vendor, vendor))) }
+    var baseUrl by remember(vendor, presetBaseUrl) {
+        mutableStateOf(
+            presetBaseUrl?.takeIf { it.isNotBlank() }
+                ?: catalogue?.baseUrl
+                ?: ProviderModelFactory.defaultBaseUrlForKind(vendorKind(vendor, vendor)),
+        )
+    }
     var apiKey by remember { mutableStateOf("") }
     var nickname by remember { mutableStateOf("") }
     var showKey by remember { mutableStateOf(false) }
@@ -758,6 +914,11 @@ fun VendorFormPage(vendor: String, onBack: () -> Unit, onSaved: (ProviderInfo) -
     var saved by remember { mutableStateOf(false) }
     var savedModels by remember { mutableStateOf<List<String>>(emptyList()) }
     var saveError by remember { mutableStateOf<String?>(null) }
+    // M15: when the provider cannot list its models, one typed model name plus a
+    // real trial call is the way in — the same shape as upstream's probe.
+    var typedModel by remember { mutableStateOf("") }
+    var trial by remember { mutableStateOf<String?>(null) }
+    var tried by remember { mutableStateOf(false) }
 
     /**
      * The only save path: ask the provider for its real model list, keep the
@@ -779,7 +940,7 @@ fun VendorFormPage(vendor: String, onBack: () -> Unit, onSaved: (ProviderInfo) -
                 is ModelListResult.Ok -> {
                     val fetched = ProviderModelFactory.usableChatModels(result.models)
                     if (fetched.isEmpty()) {
-                        saveError = "No chat models returned by this provider."
+                        saveError = "No chat models returned by this provider. Try the model name below."
                     } else {
                         savedModels = fetched
                         saved = true
@@ -794,7 +955,50 @@ fun VendorFormPage(vendor: String, onBack: () -> Unit, onSaved: (ProviderInfo) -
                         )
                     }
                 }
-                is ModelListResult.Failed -> saveError = listFailureText(result.reason)
+                is ModelListResult.Failed -> {
+                    saveError = listFailureText(result.reason)
+                    tried = true
+                }
+            }
+        }
+    }
+
+    /**
+     * M15 fallback: the provider listed nothing, so one typed model is checked
+     * with a real trial call and — only if the provider answers — saved as the
+     * provider's model list (one model, honest size).
+     */
+    fun trialAndSave() {
+        if (testing || apiKey.isBlank() || typedModel.isBlank()) return
+        testing = true
+        saveError = null
+        trial = null
+        scope.launch {
+            val kind = vendorKind(vendor, preset)
+            val outcome = withContext(Dispatchers.IO) {
+                ProviderModelFactory.probeChat(baseUrl, apiKey, kind, typedModel)
+            }
+            testing = false
+            when (outcome) {
+                is ProviderModelFactory.ProbeResult.Ok -> {
+                    val model = typedModel.trim()
+                    savedModels = listOf(model)
+                    trial = "Trial call answered; saved with $model as the main model."
+                    saved = true
+                    onSaved(
+                        ProviderInfo(
+                            name = nickname.ifBlank { vendor },
+                            models = listOf(model),
+                            baseUrl = baseUrl,
+                            apiKey = apiKey,
+                            kind = kind,
+                        )
+                    )
+                }
+                is ProviderModelFactory.ProbeResult.Failed -> {
+                    saveError = outcome.reason
+                    tried = true
+                }
             }
         }
     }
@@ -802,16 +1006,34 @@ fun VendorFormPage(vendor: String, onBack: () -> Unit, onSaved: (ProviderInfo) -
     PlainPage(title = vendor, onBack = onBack) {
         if (saved) {
             GroupCard {
-                ListRow("Saved · models: ${savedModels.size}", subtitle = "First model: ${savedModels.firstOrNull() ?: ""}", first = true, chevron = false)
-                ListRow("${ProviderModelFactory.canDoFor(vendorKind(vendor, preset))} · ${savedModels.size}", first = false, chevron = false)
+                ListRow("Saved · models read: ${savedModels.size}", first = true, chevron = false)
+                ListRow(
+                    "Tried as main model",
+                    subtitle = savedModels.firstOrNull() ?: "",
+                    value = if (trial != null) "Trial call" else "First in list",
+                    chevron = false,
+                )
+                ListRow("${ProviderModelFactory.canDoFor(vendorKind(vendor, preset))} · ${savedModels.size}", chevron = false)
+            }
+            if (trial != null) {
+                FooterNote(trial)
             }
             Spacer(Modifier.height(12.dp))
             ShiinaButton("Done", onDone)
             return@PlainPage
         }
+        // Base-URL capsules (M15): the vendor's official addresses, straight from
+        // the catalogue, plus a custom address. Same two options as before, named.
+        val official = catalogue?.chatUrls.orEmpty()
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-            SelectChip(vendor, selected = preset == vendor) { preset = vendor }
-            SelectChip("Custom URL", selected = preset == "Custom") { preset = "Custom" }
+            if (official.isEmpty()) {
+                SelectChip(vendor, selected = preset == vendor) { preset = vendor }
+            } else {
+                official.forEach { url ->
+                    SelectChip(url, selected = baseUrl == url) { preset = vendor; baseUrl = url }
+                }
+            }
+            SelectChip("Custom URL", selected = baseUrl !in official) { preset = "Custom" }
         }
         Text(
             if (preset == "Custom") "Relay or proxy: enter the address yourself" else "This key can be used for chat, images and voice.",
@@ -866,6 +1088,36 @@ fun VendorFormPage(vendor: String, onBack: () -> Unit, onSaved: (ProviderInfo) -
                 .clickable(enabled = !testing && apiKey.isNotBlank()) { fetchAndSave() },
             contentAlignment = Alignment.Center,
         ) { Text(if (testing) "Fetching models…" else "Don't test, save anyway", style = ShiinaType.BodyStrong, color = c.ink) }
+        // M15 fallback: a provider that cannot list its models is saved on one
+        // typed model name after a real trial call answers.
+        if (tried || saveError != null) {
+            Spacer(Modifier.height(16.dp))
+            GroupLabel("Type a model and try it")
+            GroupCard {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Model", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(72.dp))
+                    BasicTextField(
+                        value = typedModel, onValueChange = { typedModel = it }, modifier = Modifier.weight(1f), singleLine = true,
+                        textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
+                        decorationBox = { inner ->
+                            Box {
+                                if (typedModel.isEmpty()) {
+                                    Text(ProviderModelFactory.defaultModelFor(vendorKind(vendor, preset)), style = ShiinaType.Body, color = c.ink3)
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            ShiinaButton(
+                if (testing) "Trying…" else "Try and save",
+                onClick = { trialAndSave() },
+                enabled = !testing && apiKey.isNotBlank() && typedModel.isNotBlank(),
+            )
+            FooterNote("One real request is sent with this model name; nothing else is sent and the reply is discarded.")
+        }
     }
 }
 
@@ -1204,7 +1456,7 @@ fun AboutPage(version: String, build: String, onBack: () -> Unit, onLicenses: ()
             Text("Shiina has no servers of its own; what you send goes only to the model provider you set up", style = ShiinaType.Hint, color = c.ink3)
             Spacer(Modifier.height(8.dp))
             Text("Released under Apache-2.0 license", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onLicenses() }.padding(6.dp))
-            Text("UI recreated based on Mika (Apache-2.0) · © 2026", style = ShiinaType.Hint, color = c.ink3)
+            Text("Shiina by xyn · © 2026", style = ShiinaType.Hint, color = c.ink3)
         }
     }
 }

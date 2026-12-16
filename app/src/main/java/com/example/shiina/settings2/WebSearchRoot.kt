@@ -233,7 +233,7 @@ object WebSearchStore {
     /**
      * The fetch client for the stored config: Ollama reads pages through its
      * service first ([FallbackFetch] over [OllamaFetch]/[DirectFetch]);
-     * everything else fetches directly, exactly like Mika's default.
+     * everything else fetches directly, exactly like Shiina's default.
      */
     fun buildWebFetch(context: Context): WebFetch {
         val config = load(context)

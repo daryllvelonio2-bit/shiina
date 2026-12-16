@@ -70,7 +70,7 @@ class RunRecoveryTest {
         assertEquals(7L, epoch)
         assertEquals(listOf("interrupted:k1"), channel.sent.filterIsInstance<Delivery.Notice>().map { it.id })
 
-        // 第二次善后:账本里已有提示,不再补写、不再发
+        // Second cleanup pass: the ledger already has the notice, so nothing more is written or sent
         recovery.settleInterrupted()
         assertEquals(1, turns.appended.size)
         assertEquals(1, channel.sent.size)

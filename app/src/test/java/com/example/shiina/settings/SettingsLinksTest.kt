@@ -16,7 +16,7 @@ class SettingsLinksTest {
 
     @Test
     fun isHttpUrlAcceptsHttpAndHttps() {
-        assertTrue(SettingsLinks.isHttpUrl("https://github.com/wangzan101/Mika"))
+        assertTrue(SettingsLinks.isHttpUrl("https://github.com/daryllvelonio2-bit/shiina"))
         assertTrue(SettingsLinks.isHttpUrl("http://example.com"))
         assertTrue(SettingsLinks.isHttpUrl("  HTTPS://EXAMPLE.COM/path  "))
     }
@@ -28,7 +28,7 @@ class SettingsLinksTest {
         assertFalse(SettingsLinks.isHttpUrl("mailto:someone@example.com"))
         assertFalse(SettingsLinks.isHttpUrl("ftp://example.com"))
         assertFalse(SettingsLinks.isHttpUrl("https://"))
-        assertFalse(SettingsLinks.isHttpUrl("github.com/wangzan101/Mika"))
+        assertFalse(SettingsLinks.isHttpUrl("github.com/daryllvelonio2-bit/shiina"))
     }
 
     // ------------------------------------------------------------- mailto
@@ -60,8 +60,8 @@ class SettingsLinksTest {
     @Test
     fun labelForOpenUrlIsTheUrl() {
         assertEquals(
-            "https://github.com/wangzan101/Mika",
-            SettingsLinks.label(LinkResult.OpenUrl("https://github.com/wangzan101/Mika")),
+            "https://github.com/daryllvelonio2-bit/shiina",
+            SettingsLinks.label(LinkResult.OpenUrl("https://github.com/daryllvelonio2-bit/shiina")),
         )
     }
 

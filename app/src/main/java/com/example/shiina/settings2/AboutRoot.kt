@@ -33,9 +33,9 @@ import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 
 /**
- * P229 — About parity (Mika `AboutScreen` + Update/Changelog/Feedback/Group
+ * P229 — About parity (Shiina `AboutScreen` + Update/Changelog/Feedback/Group
  * sheets). Links are the real `settings/SettingsLinks.kt` constants (upstream
- * Mika repo/releases/readme + feedback mailto) — used as-is, never forked.
+ * Shiina repo/releases/readme + feedback mailto) — used as-is, never forked.
  * Update check: `update/Updater.kt` now exists (`UpdateRootSection`); this
  * root stays callback-only so the host decides where the check lives, and a
  * null callback shows the honest Releases row instead of a fake check.
@@ -45,7 +45,7 @@ import com.example.shiina.ui.theme.ShiinaType
 object ShiinaLinks {
     const val UPSTREAM_REPO: String = SettingsLinks.SOURCE_URL
     const val UPSTREAM_RELEASES: String = SettingsLinks.RELEASES_URL
-    const val UPSTREAM_ISSUES: String = "https://github.com/wangzan101/Mika/issues/new"
+    const val UPSTREAM_ISSUES: String = "https://github.com/daryllvelonio2-bit/shiina/issues/new"
     const val UPSTREAM_README: String = SettingsLinks.GUIDE_URL
     const val LICENSE_URL: String = SettingsLinks.LICENSE_URL
 
@@ -89,7 +89,7 @@ fun AboutRoot(
             ListRow("Groups", subtitle = "Release channels", chevron = true) { showGroup = true }
         }
         GroupCard {
-            ListRow("Source code (upstream Mika)", subtitle = ShiinaLinks.UPSTREAM_REPO, chevron = true) {
+            ListRow("Source code (upstream Shiina)", subtitle = ShiinaLinks.UPSTREAM_REPO, chevron = true) {
                 openUrl(context, ShiinaLinks.UPSTREAM_REPO)
             }
             ListRow("Release notes (upstream)", subtitle = ShiinaLinks.UPSTREAM_RELEASES, chevron = true) {
@@ -220,7 +220,7 @@ fun ChangelogSheet(
     }
 }
 
-/** P229 feedback sheet: GitHub-issues option (Mika parity) + optional diagnostics. */
+/** P229 feedback sheet: GitHub-issues option (Shiina parity) + optional diagnostics. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FeedbackSheet(

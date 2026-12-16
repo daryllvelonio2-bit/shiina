@@ -1,27 +1,27 @@
 package com.example.shiina.core.device.shell
 
 /**
- * Mika 交给内置助手的心愿:自己的进程被杀后要不要把它拉起来([revive]),拉起来之前要不要把 Mika 的无障碍服务写回系统列表([accessibility])。
- * 助手读不到 Mika 的设置,只认 Mika 最后一次经 Binder 交来的这一份(见 [RestoreWishSender])。
+ * Shiina's wish to the built-in helper: whether to revive it if its own process is killed ([revive]), and whether to write Shiina's accessibility service back into the system list before reviving ([accessibility]).
+ * The helper cannot read Shiina's settings; it only recognizes the last copy Shiina handed over via Binder (see [RestoreWishSender]).
  */
 data class RestoreWish(val revive: Boolean, val accessibility: Boolean) {
-    /** 经 AIDL 传的整数。 */
+    /** Integer transmitted over AIDL. */
     val flags: Int get() = (if (revive) REVIVE else 0) or (if (accessibility) ACCESSIBILITY else 0)
 
     companion object {
         const val REVIVE = 1
         const val ACCESSIBILITY = 2
 
-        /** 助手刚起来、Mika 还没交来心愿时:什么都不做。 */
+        /** The helper just started and Shiina has not handed over a wish yet: do nothing. */
         val NONE = RestoreWish(revive = false, accessibility = false)
 
         fun fromFlags(flags: Int) = RestoreWish(flags and REVIVE != 0, flags and ACCESSIBILITY != 0)
 
         /**
-         * 异常死亡时恢复用户还在用的能力:胶囊一直显示、任务在跑、或无障碍服务已打开。
-         * 最后一种也把服务授权恢复回来,不能只在常驻胶囊或有任务时才修。
-         * 无障碍服务只在用户没在 Mika 里关掉「替我打开无障碍」([accessibilityWanted])、
-         * 而且此刻系统列表里确实有 Mika([accessibilityOn])时才写回:用户趁 Mika 活着在系统设置里关掉的,不替他打开。
+         * On abnormal death, restore capabilities the user was still using: the capsule always visible, a task running, or the accessibility service already on.
+         * The last case also restores the service authorization; it must not repair only when the resident capsule or a task is present.
+         * The accessibility service is written back only when the user has not turned off "Open accessibility for me" in Shiina ([accessibilityWanted])
+         * and Shiina is indeed in the system list right now ([accessibilityOn]): what the user turned off in system settings while Shiina was alive is not turned back on for them.
          */
         fun of(
             capsuleAlways: Boolean,
@@ -36,8 +36,8 @@ data class RestoreWish(val revive: Boolean, val accessibility: Boolean) {
 }
 
 /**
- * Mika 一侧:把心愿交给手里的助手。换了助手(新的 Binder)或心愿变了才交;交失败不记,下次再交。
- * [send] 返回是否交到了。
+ * Shiina side: hand the wish to the helper in hand. Hand over only when the helper changed (new Binder) or the wish changed; a failed handover is not recorded and retried next time.
+ * [send] returns whether it was delivered.
  */
 class RestoreWishSender<T : Any>(private val send: (T, RestoreWish) -> Boolean) {
     private var shell: T? = null
@@ -61,14 +61,14 @@ class RestoreWishSender<T : Any>(private val send: (T, RestoreWish) -> Boolean) 
     }
 }
 
-/** 助手在交接时告诉 Mika 的:上次把它拉起来的时间、最近窗口内拉了几次、上次因为拉得太勤而作罢的时间(墙上时钟毫秒,0 表示没有)。 */
+/** What the helper tells Shiina at handoff: when it last revived it, how many times within the recent window, and when it last gave up for reviving too often (wall-clock ms, 0 meaning none). */
 data class HelperRestoreReport(val lastRestoredAtMs: Long, val recent: Int, val gaveUpAtMs: Long) {
     val empty: Boolean get() = lastRestoredAtMs == 0L && gaveUpAtMs == 0L
 }
 
 /**
- * 助手一侧:Mika 的进程没了、过了 [GRACE_MS] 还没回来时,决定要不要把它拉起来。
- * 只看 Mika 最后交来的 [RestoreWish] 和系统是否把包标成强停;[windowMs] 里最多拉 [maxAttempts] 次,拉起来又马上死掉就停手,等窗口过去。
+ * Helper side: when Shiina's process is gone and has not returned after [GRACE_MS], decide whether to revive it.
+ * Look only at the last [RestoreWish] Shiina handed over and whether the system marks the package force-stopped; revive at most [maxAttempts] times within [windowMs], and stop when a revived process dies again immediately, waiting out the window.
  */
 class HelperRestorePolicy(
     private val maxAttempts: Int = MAX_ATTEMPTS,
@@ -76,13 +76,13 @@ class HelperRestorePolicy(
 ) {
     enum class Decision {
         Restore,
-        /** Mika 没要(用户明确退出了,或没有还在用、需要恢复的能力)。 */
+        /** Shiina did not ask (the user explicitly quit, or no capability still in use needs restoring). */
         NotWanted,
-        /** 用户在系统里强行停止了 Mika;这次死亡不能像异常死亡一样自动拉回。 */
+        /** The user force-stopped Shiina in system settings; this death must not be auto-revived like an abnormal death. */
         ForceStopped,
-        /** 等的这一会儿里 Mika 自己回来了(或正在交接)。 */
+        /** During the wait Shiina came back on its own (or is handing off). */
         AppBack,
-        /** 最近拉得太勤:Mika 一拉起来就又死,不再拉。 */
+        /** Revived too often recently: Shiina dies again as soon as it comes up; stop reviving. */
         BackedOff,
     }
 
@@ -112,41 +112,41 @@ class HelperRestorePolicy(
     }
 
     private fun prune(now: Long) {
-        // 时钟倒退时也清掉:看不清就不算
+        // Also clear when the clock steps backward: when things cannot be seen clearly, do not count
         while (attempts.isNotEmpty() && (now - attempts.first() >= windowMs || now < attempts.first())) attempts.removeFirst()
     }
 
     companion object {
-        /** Mika 死后先等这么久:系统或用户可能马上把它重新打开,那就不用助手动手。 */
+        /** Wait this long after Shiina dies first: the system or user may reopen it immediately, and then the helper need not act. */
         const val GRACE_MS = 8_000L
         const val MAX_ATTEMPTS = 3
         const val WINDOW_MS = 10 * 60_000L
     }
 }
 
-/** 助手把 Mika 拉起来之前,写回无障碍服务的命令(安卓原版 settings 的写法)。 */
+/** Command to write the accessibility service back before the helper revives Shiina (stock Android settings syntax). */
 object RestoreCommands {
     const val ENABLE_ACCESSIBILITY = "settings put secure accessibility_enabled 1"
 
-    /** 列表里没有 Mika 就追加(别的服务一个不动),有就只把总开关打开;[current] 是 `settings get` 读到的原样输出。 */
+    /** Append Shiina when absent from the list (other services untouched), otherwise only turn the master switch on; [current] is the verbatim `settings get` output. */
     fun accessibility(current: String?, component: String): List<String> =
         if (AccessibilityList.contains(current, component)) listOf(ENABLE_ACCESSIBILITY)
         else PermissionCommands.writeAccessibility(AccessibilityList.with(current, component))
 }
 
-/** Mika 启动时看到的无障碍服务问题:被从系统列表里拿掉了,或在列表里却一直没绑定。 */
+/** Accessibility-service problem seen at Shiina startup: removed from the system list, or listed but never binding. */
 enum class A11yLoss { Removed, Unbound }
 
-/** 上一次在 Mika 启动时看到的无障碍服务问题和时间(墙上时钟毫秒)。 */
+/** The accessibility-service problem last seen at Shiina startup, and its time (wall-clock ms). */
 data class A11yLossRecord(val loss: A11yLoss, val atMs: Long)
 
 object A11yStartCheck {
-    /** 等服务连上的时长:进程刚起来时系统通常几秒内就会绑定。 */
+    /** How long to wait for the service to connect: just-started processes usually bind within a few seconds. */
     const val CONNECT_WAIT_MS = 5_000L
 
     /**
-     * [initial] 是 Mika 刚起来时的样子,[connectedSoon] 是 [CONNECT_WAIT_MS] 内连上了没有;
-     * [expected] 为 false(服务从没连上过,比如还没设置)时不算问题。
+     * [initial] is how things looked when Shiina just started, [connectedSoon] whether it connected within [CONNECT_WAIT_MS];
+     * [expected] false (the service never connected, e.g. not set up yet) does not count as a problem.
      */
     fun loss(initial: A11yObservation, connectedSoon: Boolean, expected: Boolean): A11yLoss? = when {
         !expected || initial.connected -> null

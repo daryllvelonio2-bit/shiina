@@ -121,11 +121,11 @@ class KeyPoolManagerTest {
         manager.register("provider1", "badKey, goodKey")
         assertEquals("badKey", manager.getActiveKey("provider1"))
 
-        // 坏 key 撞 401:是耗尽,不是限流冷却
+        // A bad key hitting 401: exhausted, not rate-limit cooldown
         manager.markRejected("provider1", "badKey", status = 401, retryAfterMs = 5_000L)
         assertEquals("goodKey", manager.getActiveKey("provider1"))
 
-        // 冷却时长过去也不会复活(耗尽是永久的)
+        // Even after the cooldown expires it will not revive (exhaustion is permanent)
         fakeTime += 100_000L
         assertEquals("goodKey", manager.getActiveKey("provider1"))
     }
@@ -134,7 +134,7 @@ class KeyPoolManagerTest {
     fun rejected403MarksExhausted() {
         val manager = KeyPoolManager()
         manager.register("provider1", "bannedKey, goodKey")
-        manager.getActiveKey("provider1") // badKey 轮到 bannedKey
+        manager.getActiveKey("provider1") // badKey rolls around to bannedKey
 
         manager.markRejected("provider1", "bannedKey", status = 403)
         assertEquals("goodKey", manager.getActiveKey("provider1"))
@@ -148,14 +148,14 @@ class KeyPoolManagerTest {
         manager.register("provider1", "key1, key2")
         assertEquals("key1", manager.getActiveKey("provider1"))
 
-        // 429 仍是临时冷却,冷却期满回到轮询
+        // 429 is still a temporary cooldown, returning to rotation after it expires
         manager.markRejected("provider1", "key1", status = 429, retryAfterMs = 5_000L)
         assertEquals("key2", manager.getActiveKey("provider1"))
         fakeTime += 6_000L
         assertEquals("key1", manager.getActiveKey("provider1"))
     }
 
-    /** 报给界面的拒绝名单:401/403 标耗尽的在列,限流冷却中的不在,别家池的不混进来;429 的冷却照旧不受影响。 */
+    /** The rejection list reported to the UI: 401/403-exhausted keys are listed, rate-limited cooling keys are not, other providers' pools are not mixed in; 429 cooldown is unaffected. */
     @Test fun rejectedKeysAreReportedUntilEnabledAgain() {
         var fakeTime = 1_000L
         val manager = KeyPoolManager(clock = { fakeTime }, defaultCooldownMs = 10_000L)
@@ -168,17 +168,17 @@ class KeyPoolManagerTest {
 
         manager.reactivate("provider1")
         assertEquals(emptyMap<String, Set<String>>(), manager.rejected.value)
-        // 只放回被拒绝的 key1;key2 还在冷却,池里能用的是另外两把
+        // Only put back the rejected key1; key2 is still cooling, the other two are usable in the pool
         assertEquals(2, manager.activeKeyCount("provider1"))
         assertEquals(setOf("key1", "key3"), (1..4).map { manager.getActiveKey("provider1") }.toSet())
-        // 放回的密钥又被拒,再报出来
+        // A restored key rejected again is reported again
         manager.markRejected("provider1", "key1", status = 403)
         assertEquals(mapOf("provider1" to setOf("key1")), manager.rejected.value)
     }
 
     /**
-     * 被标成被拒绝的密钥只要用成功一次就回到轮换:池里没有可用密钥时请求落回被标过的那把,用成功了不能还挂着「被拒绝」。
-     * 走的是请求路径真正用的那一套:池现取、轮换入口经 [KeyPoolManager.ledger] 记账。
+     * A key marked rejected returns to rotation as soon as it succeeds once: when the pool has no usable key a request falls back to a marked key, and succeeding with it must not leave it still labelled "rejected".
+     * This runs the path real requests use: the pool fetches fresh and ledgering goes through [KeyPoolManager.ledger].
      */
     @Test fun aKeyThatSucceedsIsNoLongerRejected() = kotlinx.coroutines.test.runTest {
         val manager = KeyPoolManager(defaultCooldownMs = 10_000L)
@@ -192,7 +192,7 @@ class KeyPoolManagerTest {
         assertEquals(emptyMap<String, Set<String>>(), manager.rejected.value)
         assertEquals(setOf("key1"), (1..3).map { manager.getActiveKey("provider1") }.toSet())
 
-        // 冷却中的那把用成功了也立即回来;用成功不影响别的池
+        // A cooling key that succeeds also returns immediately; succeeding does not affect other pools
         manager.register("provider2", listOf("other"))
         manager.markRejected("provider2", "other", status = 403)
         manager.ledger("provider1").accepted("key2")
@@ -200,16 +200,16 @@ class KeyPoolManagerTest {
         assertEquals(mapOf("provider2" to setOf("other")), manager.rejected.value)
     }
 
-    /** 移除后重新保存同一把密钥:它重新入池,不再算被拒绝。 */
+    /** Re-saving the same key after removal: it re-enters the pool and no longer counts as rejected. */
     @Test fun savingTheKeysAgainClearsARejectedKey() {
         val manager = KeyPoolManager()
         manager.register("provider1", listOf("key1", "key2"))
-        // 另一家池里有同名密钥:各家的拒绝名单互不影响
+        // Another provider's pool has a same-named key: each provider's rejection list is independent
         manager.register("provider2", listOf("key1"))
         manager.markRejected("provider1", "key1", status = 401)
         manager.markRejected("provider2", "key1", status = 401)
 
-        // 请求时反复注册同一份配置:被拒的密钥不因这个被放回
+        // Registering the same configuration repeatedly at request time: a rejected key is not restored by that
         manager.register("provider1", "key1, key2")
         assertEquals(mapOf("provider1" to setOf("key1"), "provider2" to setOf("key1")), manager.rejected.value)
 

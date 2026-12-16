@@ -17,7 +17,7 @@ import org.junit.Test
 
 /**
  * Wave 11B wiring-readiness checks for the P3/P5 pure seams (see
- * docs/mika-parity-todo.md P3/P5). These classes already existed and were
+ * docs/shiina-parity-todo.md P3/P5). These classes already existed and were
  * already called from ModelCaller/RetryingChatModel/AgentLoop; this file
  * pins the cross-class contracts that a single-class test cannot see:
  * retry classification vs failover classification, the shared 429 governor
@@ -39,15 +39,15 @@ class CoreLoopWiringTest {
             ModelError.Proxy(ProxyFailure.Unreachable),
             ModelError.BadResponse("bad frame", inStream = true),
         )
-        // Server(429) is failover-only in Mika's split: not same-model
+        // Server(429) is failover-only in Shiina's split: not same-model
         // transient (500..599), but Failover/FailoverPolicy switch on it.
         assertFalse(RetryPolicy.transient(ModelError.Server(429)))
         assertTrue(FailoverPolicy.canFailover(ModelError.Server(429)))
-        assertEquals(1, Failover.nextIndex(ModelError.Server(429), 0, emptyList(), 3))
+        assertEquals(1, Failover.nextIndex(ModelError.Server(429), 0, 3))
         for (e in transient) {
             assertTrue("$e should be transient", RetryPolicy.transient(e))
             assertTrue("$e should fail over after retries", FailoverPolicy.canFailover(e))
-            assertEquals("$e should switch to the next chain link", 1, Failover.nextIndex(e, 0, emptyList(), 3))
+            assertEquals("$e should switch to the next chain link", 1, Failover.nextIndex(e, 0, 3))
         }
     }
 
@@ -64,10 +64,10 @@ class CoreLoopWiringTest {
         // Proxy(AuthFailed): not same-model transient, but the main-chain
         // Failover switch treats every Proxy as switchable (Failover.kt).
         assertFalse(RetryPolicy.transient(ModelError.Proxy(ProxyFailure.AuthFailed)))
-        assertEquals(1, Failover.nextIndex(ModelError.Proxy(ProxyFailure.AuthFailed), 0, emptyList(), 3))
+        assertEquals(1, Failover.nextIndex(ModelError.Proxy(ProxyFailure.AuthFailed), 0, 3))
         for (e in permanent) {
             assertFalse("$e must not be retried", RetryPolicy.transient(e))
-            assertNull("$e must not fail over on the main chain", Failover.nextIndex(e, 0, emptyList(), 3))
+            assertNull("$e must not fail over on the main chain", Failover.nextIndex(e, 0, 3))
         }
         // Content refusal is also the one case FailoverPolicy refuses that
         // the chain layer happens to classify the same way (else-branch).
@@ -77,7 +77,7 @@ class CoreLoopWiringTest {
     @Test
     fun accountSideErrorsFailOverWithoutRetrying() {
         // Key/quota/model-name failures: retrying the same model cannot help,
-        // but the next chain link (another key/account) can. Mika-verbatim
+        // but the next chain link (another key/account) can. Shiina-verbatim
         // split between RetryPolicy and Failover.nextIndex.
         val accountSide = listOf<ModelError>(
             ModelError.Auth(),
@@ -98,7 +98,7 @@ class CoreLoopWiringTest {
         val poolSwitchable = accountSide - ModelError.GroupUnavailable("g") - ModelError.GroupExhausted("g")
         for (e in accountSide) {
             assertFalse("$e must not be retried on the same model", RetryPolicy.transient(e))
-            assertEquals("$e should switch links immediately", 1, Failover.nextIndex(e, 0, emptyList(), 3))
+            assertEquals("$e should switch links immediately", 1, Failover.nextIndex(e, 0, 3))
             if (e is ModelError.IllegalHeader || e is ModelError.GroupUnavailable || e is ModelError.GroupExhausted) {
                 assertFalse("$e is not a pool failover", FailoverPolicy.canFailover(e))
             } else {
@@ -108,15 +108,9 @@ class CoreLoopWiringTest {
     }
 
     @Test
-    fun dailyBudgetOnlyFailsOverAcrossProviders() {
-        val exhausted = ModelError.DailyBudgetExceeded("Provider A", limit = 100, used = 100, providerId = "a")
-        // Same provider again: useless. Different provider: useful. No id: no switch.
-        assertEquals(2, Failover.nextIndex(exhausted, 0, listOf("a", "a", "b"), 3))
-        assertEquals(1, Failover.nextIndex(exhausted, 0, listOf("a", "b", "a"), 3))
-        assertNull(Failover.nextIndex(exhausted, 0, listOf("a", null, null), 3))
-        assertNull(Failover.nextIndex(ModelError.DailyBudgetExceeded("?", 1, 1, providerId = null), 0, listOf(null, "b"), 2))
+    fun taskBudgetNeverFailsOverWhateverTheChainHolds() {
         // Task budget is run-wide: never switches, whatever the chain holds.
-        assertNull(Failover.nextIndex(ModelError.TaskBudgetExceeded(100, 100), 0, listOf("a", "b"), 2))
+        assertNull(Failover.nextIndex(ModelError.TaskBudgetExceeded(100, 100), 0, 2))
     }
 
     @Test
@@ -167,7 +161,7 @@ class CoreLoopWiringTest {
     fun usageAnchorCountsResentOutputButNotReasoning() {
         // UsageMeter.of: anchor input + resent output (output minus separately
         // reported reasoning) + later messages + overhead delta, all scaled.
-        val anchorReply = Message(Role.Assistant, listOf(Part.Text("earlier answer")), Author.Mika)
+        val anchorReply = Message(Role.Assistant, listOf(Part.Text("earlier answer")), Author.Shiina)
         val usage = Usage(inputTokens = 10_000, outputTokens = 2_000, reasoningTokens = 500)
         val later = Message(Role.User, listOf(Part.Text("next user turn")), Author.User)
         val anchor = { m: Message -> if (m === anchorReply) UsageMeter.Anchor(usage, overhead = 100) else null }
@@ -230,7 +224,7 @@ class CoreLoopWiringTest {
                 Part.Thinking("provider-private reasoning"),
                 Part.ToolCall("c1", "some_tool", "{}", opaque = "blob"),
             ),
-            Author.Mika,
+            Author.Shiina,
         )
         val stripped = stripForeignPrivate(listOf(own)).single()
         assertEquals(listOf(Part.Text("visible answer"), Part.ToolCall("c1", "some_tool", "{}")), stripped.parts)

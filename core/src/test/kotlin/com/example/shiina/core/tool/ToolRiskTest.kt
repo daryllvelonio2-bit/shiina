@@ -32,11 +32,11 @@ import com.example.shiina.core.model.TtsResponse
 import com.example.shiina.core.testing.SANDBOX_TOOLS
 import com.example.shiina.core.testing.WEB_TOOLS
 
-/** 由工具声明的风险推出的分类,和改成声明之前按名字列的表一样;手机、网页两套屏幕工具各有一份同样的动词。 */
+/** Classification derived from the risks tools declare, identical to the old by-name table from before declarations; the phone and web screen tool sets each carry the same verbs. */
 class ToolRiskTest {
     private fun both(vararg verbs: String) = verbs.flatMap { listOf("phone_$it", "web_$it") }.toSet()
 
-    /** 原来要过锁屏/暂停关卡的工具表。 */
+    /** The tool table that used to pass the lock-screen/pause gate. */
     private val oldWriting = both("tap", "scroll", "swipe", "type_text", "clear_text", "back", "press_key", "diagnose") + setOf(
         "phone_launch_app", "phone_share_text", "phone_share_audio", "phone_share_image", "phone_share_video", "phone_gesture", "hand_to_user",
         "phone_take_user_app", "phone_present_to_user",
@@ -65,8 +65,8 @@ class ToolRiskTest {
     @Test fun readCallsRefuseWhatTheOldListsRefused() = runTest {
         val refused = oldWriting + oldSandbox + WEB_SCRIPT_TOOL +
             setOf("phone_find", "phone_collect", "phone_dialog", "phone_run", "do_each", "phone_system_command", "phone_calendar_bulk_insert", "schedule_task", "spawn_agent", "settings_set", "root_run_command", "web_search", "web_fetch",
-                "mika_open_screen", "mika_open_file", "mika_notify", "mika_copy",
-                "mika_open_in_browser", "mika_search_in_browser", "mika_login_site", "mika_confirm_login", "mika_favorites",
+                "shiina_open_screen", "shiina_open_file", "shiina_notify", "shiina_copy",
+                "shiina_open_in_browser", "shiina_search_in_browser", "shiina_login_site", "shiina_confirm_login", "shiina_favorites",
                 "phone_call_state", "phone_call_dial", "phone_call_answer", "phone_call_hangup", "phone_call_takeover",
                 "list_device_files", "copy_device_file", "search_device_files", "list_device_directory_hints", "update_device_directory_description",
                 "audio_generate", "audio_save", "audio_transcribe", "speak",
@@ -75,7 +75,7 @@ class ToolRiskTest {
                 "phone_data_read", "phone_data_write", "sms_send", "copy_media_to_workspace",
                 "miniapp_open", "miniapp_query", "miniapp_run", "miniapp_undo", "miniapp_save")
         assertEquals(refused, allTools().filter { !it.readOnly }.map { it.name }.toSet())
-        // root 命令、通话工具都只在给了端口时登记:各给一个,所有工具都在
+        // root commands and the call tool are registered only when their port is given: give each one, and every tool is present
         val d = allCapabilitiesDispatcher()
         for (name in names) {
             val r = d.executeRead(Part.ToolCall("c", name, "{}")).content
@@ -86,13 +86,14 @@ class ToolRiskTest {
     @Test fun externalToolsDeclareHowTheirTargetIsJudged() {
         for (t in allTools()) assertEquals(t.name, t.risk == Risk.External, t.gateTarget != null || t.approvalRisk != null)
         assertEquals(both("tap", "type_text", "press_key", "swipe", "scroll") + setOf("web_interact", "web_upload", "schedule_task",
-            "mika_open_in_browser", "mika_search_in_browser", "mika_login_site"),
+            "shiina_open_in_browser", "shiina_search_in_browser", "shiina_login_site"),
             allTools().filter { it.risk == Risk.External }.map { it.name }.toSet())
     }
 
     /**
-     * 原来 needsCheck / classify 按名字分的几支,现在按声明的目标分;每支的判法没动,
-     * 名字到目标的对应和原来一样,判定结果就一样(具体情形由 IrreversibleDetectorTest 覆盖)。
+     * What used to be needsCheck / classify branches by name are now branches by declared target; the judgment inside
+     * each branch is unchanged, the name-to-target mapping is the same as before, so the verdicts are the same
+     * (the concrete cases are covered by IrreversibleDetectorTest).
      */
     @Test fun gateTargetsMatchOldNameBranches() {
         val perVerb = mapOf("tap" to GateTarget.Tap, "type_text" to GateTarget.Enter, "press_key" to GateTarget.Key, "swipe" to GateTarget.Swipe, "scroll" to GateTarget.Swipe)

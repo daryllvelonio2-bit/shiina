@@ -68,7 +68,7 @@ class DiscordRuntimeState(context: Context) {
 
     fun saveCatchUpCursor(id: String?) = synchronized(lock) {
         if (id.isNullOrBlank() || persisted.catchUpCursor == id) return
-        // Monotonic only (Mika latestMessageId): a replayed older DM never walks the cursor back.
+        // Monotonic only (Shiina latestMessageId): a replayed older DM never walks the cursor back.
         val cursor = persisted.catchUpCursor
         if (cursor != null && MESSAGE_ORDER.compare(id, cursor) <= 0) return
         persisted = persisted.copy(catchUpCursor = id)
@@ -152,7 +152,7 @@ class DiscordRuntimeState(context: Context) {
     }
 
     companion object {
-        /** Snowflake order: numeric strings by length, then lexicographically (Mika MESSAGE_ORDER). */
+        /** Snowflake order: numeric strings by length, then lexicographically (Shiina MESSAGE_ORDER). */
         private val MESSAGE_ORDER: Comparator<String> = compareBy<String>({ it.length }, { it })
     }
 }

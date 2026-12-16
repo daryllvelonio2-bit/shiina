@@ -19,7 +19,7 @@ class SourceScreenTest {
 
     @Test
     fun titleLineJoinsPlaceAndTitle() {
-        assertEquals("网站 example.com · Home", sourceTitleLine(source(place = "网站 example.com", title = "Home")))
+        assertEquals("Website example.com · Home", sourceTitleLine(source(place = "Website example.com", title = "Home")))
         assertEquals("com.example.app", sourceTitleLine(source(place = "com.example.app")))
         assertEquals("Home", sourceTitleLine(source(title = "Home")))
     }

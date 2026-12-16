@@ -85,7 +85,7 @@ private fun decodeSourceThumbnail(png: ByteArray): Bitmap? {
 
 /**
  * P62 answer sources: step/place/title, the observed-text excerpt when no
- * screenshot pixels are held for that source (Mika's rule — a screenshot
+ * screenshot pixels are held for that source (Shiina's rule — a screenshot
  * makes the recognised text redundant), and per-mediaId screenshot
  * thumbnails that tap through to a full-screen zoom.
  *
@@ -140,7 +140,7 @@ fun SourceScreen(
                         style = ShiinaType.Hint, color = c.ink3,
                     )
                     if (firstPng == null) {
-                        // Mika's rule: no held pixels -> the observed-text (transcript)
+                        // Shiina's rule: no held pixels -> the observed-text (transcript)
                         // excerpt stands in. When the caller recorded neither, say so
                         // instead of leaving a row that looks like it cites nothing.
                         val excerpt = sourceExcerptText(excerpts[src.obsId])

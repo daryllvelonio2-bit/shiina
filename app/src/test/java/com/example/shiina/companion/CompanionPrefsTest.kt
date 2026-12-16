@@ -37,24 +37,24 @@ class CompanionPrefsTest {
     @Test
     fun installCommandsCarryTagAndPackage() {
         assertEquals(
-            "pipx install 'git+https://github.com/wangzan101/Mika.git@v0.1.0#subdirectory=companions/mika'",
+            "pipx install 'git+https://github.com/daryllvelonio2-bit/shiina.git@v0.1.0#subdirectory=companions/shiina'",
             CompanionInstall.cliInstall("v0.1.0"),
         )
         assertTrue(CompanionInstall.cliUpdate("v0.2.0").contains("--force"))
         assertTrue(CompanionInstall.cliUpdate("v0.2.0").contains("@v0.2.0"))
-        assertEquals("pipx uninstall mika-phone-cli", CompanionInstall.CLI_REMOVE)
-        assertEquals("mika-phone-cli", CompanionInstall.PIPX_PACKAGE)
-        assertEquals("mika --version", CompanionInstall.cliVersionCheck())
+        assertEquals("pipx uninstall shiina-phone-cli", CompanionInstall.CLI_REMOVE)
+        assertEquals("shiina-phone-cli", CompanionInstall.PIPX_PACKAGE)
+        assertEquals("shiina --version", CompanionInstall.cliVersionCheck())
     }
 
     @Test
     fun skillLayoutAndScriptCheckNameBothFiles() {
         assertEquals(
-            "<skills>/mika/SKILL.md + <skills>/mika/scripts/mika_cli.py",
+            "<skills>/shiina/SKILL.md + <skills>/shiina/scripts/shiina_cli.py",
             CompanionInstall.skillLayout("<skills>"),
         )
         assertEquals(
-            "python3 <skills>/mika/scripts/mika_cli.py --version",
+            "python3 <skills>/shiina/scripts/shiina_cli.py --version",
             CompanionInstall.skillScriptCheck("<skills>"),
         )
     }
@@ -62,14 +62,14 @@ class CompanionPrefsTest {
     @Test
     fun connectCommandsOmitOrIncludeSerial() {
         assertEquals(
-            listOf("mika devices --json", "mika connect --json", "mika doctor --json"),
+            listOf("shiina devices --json", "shiina connect --json", "shiina doctor --json"),
             CompanionInstall.connectCommands(),
         )
         assertEquals(
             listOf(
-                "mika devices --json",
-                "mika connect --device SERIAL1 --json",
-                "mika doctor --device SERIAL1 --json",
+                "shiina devices --json",
+                "shiina connect --device SERIAL1 --json",
+                "shiina doctor --device SERIAL1 --json",
             ),
             CompanionInstall.connectCommands("SERIAL1"),
         )

@@ -8,7 +8,7 @@ import com.example.shiina.core.prompt.Prompts
 import com.example.shiina.core.tool.AgentTool
 import com.example.shiina.core.tool.ToolContext
 
-/** 转写能力:把工作区里的音频文件转成文字;动态端口由目录和执行按当前选择过滤。 */
+/** Transcription capability: turn workspace audio files into text; the dynamic port is filtered by catalog and execution per the current selection. */
 const val TRANSCRIBE = "transcribe"
 
 internal class TranscribeCapability(

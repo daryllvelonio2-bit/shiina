@@ -1,31 +1,31 @@
 ---
 name: douyin.com
-display: 抖音
-description: 抖音网页直播间的商品、价格接口与福袋；手机端商城入口
+display: Douyin
+description: Douyin web livestream product and price APIs and lucky bags; mobile mall entry
 domains: ["douyin.com", "jinritemai.com"]
-aliases: ["抖音", "抖音商城", "抖音电商", "douyin", "douyinshop"]
+aliases: ["Douyin", "Douyin Mall", "Douyin e-commerce", "douyin", "douyinshop"]
 apps: ["douyin"]
 open: douyin.com
 mode: desktop
 ---
-## 是什么
-短视频平台，同时有商城和直播带货。短视频、商城、直播是三块不同的功能。手机上对应抖音 App，网页直播在 `live.douyin.com`，电商的商品和店铺在 `jinritemai.com`。
+## What it is
+A short-video platform that also has a mall and livestream selling. Short videos, the mall and livestreams are three different features. On mobile the counterpart is the Douyin app, web livestreams are at `live.douyin.com`, and e-commerce products and stores are at `jinritemai.com`.
 
-## 页面与网址
-网页直播间在 `live.douyin.com` 下。
+## Pages and URLs
+Web livestreams are under `live.douyin.com`.
 
-## 功能
-- **直播间商品**：商品数据通过接口返回，页面上的讲解卡并不一直显示。
-  - 换品时出现 `promotions/pop` 响应；完整商品表在 `promotions/page` 响应里，点直播间页面上的「全部商品」会刷新它。点单个商品卡会离开直播间。
-  - 每件商品有两个 id：`promotion_id` 是这一场里某次上架的编号，`product_id` 是商品本身。同一件商品可能反复上下架。
-  - 价格字段 `min_price` 的单位是分；值为 -1、0 或字段缺失都表示没给价格，不是 0 元。同一商品在 pop 和 page 响应里的价格可能不同。
-  - 商品链接以响应里给出的跳转地址为准。
-- **直播间福袋**：需登录。
-  - 福袋挂件在播放器左上角，只显示倒计时，没有「福袋」字样；倒计时不停重绘，挂件位置会变，需按页面结构定位。
-  - 福袋详情接口只在进入直播间时请求一次，刷新页面不会再发；福袋的出现和开奖是直播间推送的。
-  - 参与条件是否已满足，看响应里用户自己的状态，条件项自带的 `status` 字段不表示完成与否。口令条件的口令在响应里，以原文为准。部分条件要花钻石。
-  - 开奖结果只在开奖那一刻显示在页面上，事后查不到。
+## Features
+- **Livestream products**: product data is returned via APIs; the explanation card on the page is not always shown.
+  - On a product change a `promotions/pop` response appears; the full product table is in the `promotions/page` response, refreshed by tapping "All Products" on the livestream page. Tapping a single product card leaves the livestream.
+  - Each product has two ids: `promotion_id` is the ID of one listing in this stream, and `product_id` is the product itself. The same product may be listed and delisted repeatedly.
+  - The price field `min_price` is in cents; values of -1, 0 or a missing field all mean no price was given, not 0 yuan. The same product's price may differ between pop and page responses.
+  - Product links follow the redirect URL given in the response.
+- **Livestream lucky bags**: sign-in required.
+  - The lucky-bag widget is at the top left of the player and shows only a countdown, with no "lucky bag" wording; the countdown redraws constantly, the widget position changes, so locate it by page structure.
+  - The lucky-bag details API is requested only once when entering the livestream; refreshing the page does not re-send it; lucky-bag appearance and draws are pushed by the livestream.
+  - Whether participation conditions are met is judged from the user's own status in the response; a condition item's own `status` field does not indicate completion. The password condition's password is in the response, verbatim. Some conditions require spending diamonds.
+  - Draw results are shown on the page only at the moment of the draw and cannot be looked up afterwards.
 
-## 已知现象
-- 接口返回空，可能是风控，也可能是还没抓到，不等于直播间没有商品。
-- 画面上的商品序号不能单独用来认商品；画面模糊或被遮挡时，序号容易对错。
+## Known quirks
+- An empty API response may be risk control, or may simply not have been captured yet; it does not mean the livestream has no products.
+- The on-screen product index alone cannot identify a product; when the picture is blurry or obscured, indexes are easily misread.

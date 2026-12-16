@@ -7,14 +7,14 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * [TriggerStore] 的落盘实现(纯 JVM):状态转换全部委托给 [MemoryTriggerStore],每次变更后把整个
- * [TriggerSnapshot] 原子写回 [file](临时文件 + 落盘 + 改名)。读不出来时把原文件挪到
- * `.corrupt-时间戳` 留现场,当作空计划表,不覆盖用户可能还想看的文件——和
- * [com.example.shiina.core.run.FileFollowUpQueueStore] 同一策略。
+ * [TriggerStore]'s on-disk implementation (pure JVM): all state transitions delegate to [MemoryTriggerStore]; after every change the whole
+ * [TriggerSnapshot] is atomically written back to [file] (temp file + fsync + rename). When the file cannot be read, the original is moved aside to
+ * `.corrupt-timestamp` for inspection and treated as an empty plan table, never overwriting a file the user may still want to see —
+ * the same policy as [com.example.shiina.core.run.FileFollowUpQueueStore].
  *
- * Shiina 的 [TriggerDefinition] 本就完整可序列化(条件状态、多个钟点、渠道来历都在主字段里),
- * 所以不需要 Mika 那份「主文件 + 扩展状态」双文件拆分;宿主的 PlanStore 已按同一形状存取。
- * P30 (core; 宿主 picks the file and the alarm/dispatch wiring).
+ * Shiina's [TriggerDefinition] is already fully serializable (condition state, multiple clock times and channel origin all live in main fields),
+ * so no "main file + extended state" two-file split is needed; the host's PlanStore already persists the same shape.
+ * P30 (core; the host picks the file and the alarm/dispatch wiring).
  */
 class FileTriggerStore(
     private val file: File,
@@ -49,7 +49,7 @@ class FileTriggerStore(
 
     @Synchronized override fun remove(id: String) { memory.remove(id); save() }
 
-    /** 保存编辑并终止旧条件检查的派发资格(见 [MemoryTriggerStore.edit]);改动落盘后返回 true。 */
+    /** Saves an edit and ends the old condition check's dispatch eligibility (see [MemoryTriggerStore.edit]); returns true once the change is on disk. */
     @Synchronized fun edit(trigger: TriggerDefinition, original: TriggerDefinition? = null): Boolean {
         val edited = memory.edit(trigger, original)
         if (edited) save()

@@ -23,13 +23,13 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * 把一个滚轮选择器(时间、日期、地区……)转到一个值:一次调用在端口里转到位(能输入就输入,能无障碍滚就滚,
- * 不行就按一格多高拖),不用模型一格一格看。转不到时照实报此刻显示的值。
+ * Turn a wheel picker (time, date, region...) to a value: one call turns it into place at the port (type if possible, accessibility-scroll if possible,
+ * otherwise drag by one step height), sparing the model step-by-step inspection. If it cannot reach the value, honestly report the currently shown value.
  */
 internal object SetWheel : PhoneTool {
     override val verb = Verb.SetWheel
     override val batchable = true
-    override val label = "拨滚轮"
+    override val label = "Turn wheel"
     override val risk = Risk.Write
     override val showsScreenAfter = true
     override val reportsEffect = true

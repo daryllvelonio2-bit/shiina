@@ -17,25 +17,25 @@ import com.example.shiina.core.tool.Verb
 internal const val SKILL_INDEX_HEADER = "All skills you have, one line each (when one fits this task, read its full text with skill_read before acting on it):"
 internal const val KNOWLEDGE_INDEX_HEADER = "App and website knowledge you can refer to (read the full text with knowledge_read when needed):"
 private const val RECOMMEND_COUNT = 3
-/** 索引里每份技能的描述先截到这么长;完整描述 skill_search、skill_read 照样用。 */
+/** Index descriptions are first truncated to this length; skill_search and skill_read still use the full description. */
 internal const val INDEX_DESCRIPTION_CHARS = 200
-/** 不知道上下文多大时技能索引的预算(字)。 */
+/** Skill-index budget (characters) when the context size is unknown. */
 internal const val INDEX_DEFAULT_BUDGET = 8000
 private const val INDEX_MIN_DESCRIPTION = 60
 
 /**
- * 任务开始时的索引(开局上下文里写一次,中途不改):
- * App/站点知识按任务文字检索,沿用原来的取法(与技能一起取前 3 条,只留知识);
- * 技能不挑,按预算列出——内置在前、Mika 自己的个人技能其次、插件技能、导入的技能最后,各按名字排,每份一行(id、显示名、描述),
- * 用不用、用哪份由模型按描述判断,要用时自己用 skill_read 读全文。
- * 预算([budget])只管这第一层:描述先截到 [INDEX_DESCRIPTION_CHARS] 字;超了再按比例截短;还超就按上面的次序留,
- * 末尾写一句还有几份没列、用 skill_search 找。原文标了只能手动调用的导入技能不进索引。
+ * Index at task start (written once in the opening context, never changed mid-task):
+ * App/site knowledge is retrieved from the task text as before (top 3 taken together with skills, knowledge only);
+ * Skills are not filtered, listed within budget - built-ins first, Shiina's own personal skills next, plugin skills, imported skills last, each sorted by name, one line per skill (id, display name, description) -
+ * the model judges from descriptions whether and which to use, reading the full text itself via skill_read when needed.
+ * The budget ([budget]) governs only this first layer: descriptions first truncated to [INDEX_DESCRIPTION_CHARS] characters; if still over, shortened proportionally; if still over, kept in the order above,
+ * with a closing line saying how many more exist unlisted, to find via skill_search. Imported skills marked manual-only in the original are excluded.
  */
 internal object GuideRecommender {
     fun id(info: GuideInfo) = "${info.kind}:${info.name}"
     fun line(info: GuideInfo) = "- ${id(info)}(${info.display}):${info.description}"
 
-    /** 知识与技能各列在自己的标题下;两样都没有为 null。个人技能只有在用和试用的(见 [GuideCatalog.items])。 */
+    /** Knowledge and skills each under their own heading; null when neither exists. Personal skills are only those in use and on trial (see [GuideCatalog.items]). */
     fun index(catalog: GuideCatalog, task: String, contextTokens: Int? = null): String? {
         val knowledge = catalog.find(task, limit = RECOMMEND_COUNT, minScore = RECOMMEND_MIN_SCORE).filter { it.kind in KNOWLEDGE_KINDS }
         val skills = catalog.items.filter { it.kind in SKILL_KINDS && it.indexed }.sortedWith(compareBy({ rank(it) }, { it.name }))
@@ -46,11 +46,11 @@ internal object GuideRecommender {
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
-    /** 技能索引的预算(字):上下文的约 2%(按一个 token 约 3 个字算),不知道上下文时 [INDEX_DEFAULT_BUDGET]。 */
+    /** Skill-index budget (characters): about 2% of context (at roughly 3 characters per token), [INDEX_DEFAULT_BUDGET] when the context is unknown. */
     fun budget(contextTokens: Int?): Int =
         contextTokens?.takeIf { it > 0 }?.let { (it * 0.02 * 3).toInt().coerceAtLeast(4000) } ?: INDEX_DEFAULT_BUDGET
 
-    /** 内置 > Mika 自己的个人技能 > 插件技能 > 导入的技能。 */
+    /** Built-in > Shiina's own personal skills > plugin skills > imported skills. */
     private fun rank(info: GuideInfo): Int = when {
         info.kind == KnowledgeIndex.SKILL -> 0
         info.kind == PERSONAL_KIND && !info.imported -> 1
@@ -79,7 +79,7 @@ internal object GuideRecommender {
         return "- ${id(info)}(${info.display}):" + if (d.length > limit) d.takeWhole(limit - 1) + "…" else d
     }
 
-    /** skill_read 成功读了个人技能时给出技能名。 */
+    /** Give the skill name when skill_read successfully reads a personal skill. */
     fun viewedPersonal(verb: Verb?, content: JsonObject): String? {
         if (verb != Verb.SkillRead || content["ok"] != JsonPrimitive(true)) return null
         if ((content["kind"] as? JsonPrimitive)?.contentOrNull != PERSONAL_KIND) return null

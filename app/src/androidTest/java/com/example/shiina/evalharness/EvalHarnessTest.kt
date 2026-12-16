@@ -32,7 +32,7 @@ import java.io.File
  * model/provider round-trip. Those need device state/grants the harness
  * must not fake.
  *
- * Wave 11J coverage audit (P240): the scripted end-to-end runner Mika
+ * Wave 11J coverage audit (P240): the scripted end-to-end runner Shiina
  * drives from core/eval (EvalTask/EvalReport/EvalTasks.parse+validate+
  * substitute) exists in `:core` but has ZERO app-side runner — no
  * EvalRunner/EvalHooks wiring in `:app` executes an EvalTask against the

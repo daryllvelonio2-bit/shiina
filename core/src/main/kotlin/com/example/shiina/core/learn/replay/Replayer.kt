@@ -28,29 +28,29 @@ import kotlin.math.hypot
 import com.example.shiina.core.tool.Verb
 
 sealed interface ReplayOutcome {
-    /** 走完(或核对通过)的步数。 */
+    /** The number of steps completed (or verified). */
     val done: Int
 
     data class Completed(override val done: Int) : ReplayOutcome
     /**
-     * [executed]:第 done+1 步真的执行了(界面可能已经动过);执行前就被拒的(参数、链接、编号过期、App 被占等)为 false。
-     * [error] 是那一步工具结果的错误码,交还时一并告诉模型。
+     * [executed]: step done+1 really executed (the UI may already have changed); rejected before execution (parameters, links, expired ids, app occupied, etc.) is false.
+     * [error] is that step's tool-result error code, handed back to the model together with the result.
      */
     data class Diverged(
         override val done: Int, val expected: String, val seen: String, val executed: Boolean = false, val error: String? = null,
-        /** 落在哪屏、从这屏能去哪（有屏图时给；交还文案用）。 */
+        /** Which screen it landed on and where it can go from there (given when a screen graph exists; used for the hand-back wording). */
         val screenMap: String? = null,
-        /** 这一步因为环境原因没执行或没能判断(用户正用着这个 App、别的任务占着、读不到屏、动作前的页面还在加载……):不说明路线本身对不上。 */
+        /** This step was not executed, or could not be judged, for environmental reasons (the user is using this app, another task occupies it, the screen cannot be read, the page is still loading before the action, ...): this does not say the route itself mismatches. */
         val blocked: Boolean = false,
     ) : ReplayOutcome
-    /** 下一步是不可逆操作(或判不清),停在它之前交还模型走正常确认流程。 */
+    /** The next step is irreversible (or unclear), so stop before it and hand back to the model for the normal confirmation flow. */
     data class StoppedForConfirmation(override val done: Int) : ReplayOutcome
 }
 
 /**
- * 不调模型地照路线一步步做。每步:锁屏关卡 → 读屏 → 轻量核对(前台包名、动作前锚点、选择器唯一命中)→
- * 经 [ActionExecutor] 执行(守卫一有提示就停;不可逆或判不清都停,回放从不认为用户已同意)→ 核对动作后的变化。
- * 任何一处对不上就停,交还模型。输入的字只来自路线里的固定文字和本次原话里的槽值。
+ * Replay a route step by step without calling the model. Each step: lock-screen gate -> read screen -> lightweight check (foreground package, pre-action anchor, unique selector match) ->
+ * execute via [ActionExecutor] (stop as soon as the guard warns; irreversible or unclear steps also stop -- replay never assumes the user has agreed) -> verify the change after the action.
+ * Stop and hand back to the model at any mismatch. Typed text comes only from fixed text in the route and slot values from this turn's original words.
  */
 class Replayer(
     private val tools: ToolDispatcher,
@@ -58,7 +58,7 @@ class Replayer(
     private val gate: suspend () -> Unit,
     private val sink: RunSink,
     private val clock: () -> Long = System::currentTimeMillis,
-    /** 本 App 的屏图（有则接图核对；没有退回现状）。 */
+    /** This app's screen graph (when present, check against the graph; otherwise fall back to the current state). */
     private val graph: ScreenGraph? = null,
 ) {
     private var seq = 0
@@ -75,21 +75,21 @@ class Replayer(
                 return ReplayOutcome.Diverged(i, describe(step, choice.slots) + " ($why)", seen, executed, error, screenMap, blocked)
             }
             val verb = tools.index[step.tool]?.takeIf { it.routable }?.verb ?: return diverged("not a replayable action", "")
-            // 锁屏、被拿走时先等;等完再读屏,核对和执行都按等完之后的一屏(执行入口不再等第二次)
+            // When locked or taken away, wait first; after waiting, read the screen, and both checking and execution use that one screen (the execution entry does not wait a second time)
             try { gate() } catch (_: com.example.shiina.core.safety.gate.ScreenRecoveryRequired) {
                 return diverged("screen changed during lock; read the current state before continuing", "", blocked = true)
             } catch (e: TargetAppRestoreFailed) {
                 return diverged("could not restore the target app", e.message.orEmpty(), error = TargetAppRestoreFailed.CODE, blocked = true)
             }
             var snap = read() ?: return diverged("the screen could not be read", "", blocked = true)
-            // 读的时候页面还在变、核对又没对上:锚点、目标可能只是还没出来,等它稳定下来重读一次再核对
+            // The page was still changing while reading and the check did not match: the anchor or target may simply not have appeared yet -- wait for it to settle, re-read, then check again
             if (snap.changedDuringRead && !fits(snap, step, choice.slots)) {
                 tools.settle(SETTLE_MS)
                 snap = read() ?: return diverged("the screen could not be read", "", blocked = true)
             }
             if (snap.protected) return diverged("the page is protected", PROTECTED_SEEN)
             val seen = summary(snap)
-            // 等过之后这一屏仍在变(动画、跑马灯、直播一类):核对不上说明不了路线对不上,按环境原因算(连续太多次也停用,见 RouteReplay)
+            // After waiting, this screen is still changing (animation, carousels, live video and the like): a failed check does not show the route is wrong, count it as environmental (too many in a row also stops, see RouteReplay)
             val loading = snap.changedDuringRead
             step.before.packageName?.let { if (snap.packageName != it) return diverged("the foreground app is not $it", seen) }
             if (!anchored(snap, step)) return diverged("the page before the action does not match", seen, blocked = loading)
@@ -99,7 +99,7 @@ class Replayer(
                 find(snap, sel, choice.slots) ?: return diverged("the target element is not unique or not found", seen, blocked = loading)
             }
             if (verb == Verb.Tap && target == null) return diverged("the tap has no target to check", seen)
-            // 链接只开参考资料里此刻还在的:资料改过,路线里记着的链接就不再放行
+            // Only open links that still exist in the reference material right now: if the material changed, links recorded in the route are no longer allowed
             if (verb == Verb.OpenLink) {
                 fun arg(k: String) = (args[k] as? JsonPrimitive)?.contentOrNull
                 if (!tools.linkAllowed(arg("action"), arg("uri"), arg("package"))) return diverged("the link is no longer in the reference material", seen)
@@ -110,34 +110,34 @@ class Replayer(
             val out = when (val o = executor.run(Part.ToolCall(id, step.tool, call.toString()), Origin.Replay)) {
                 is ActionOutcome.Ran -> o
                 is ActionOutcome.Refused -> when (o.code) {
-                    "guard_stopped", "guard_warning" -> return diverged("the action guard raised a warning", seen)
+                    "guard_stopped" -> return diverged("the action guard stopped the task", seen)
                     "confirmation_required", "confirmation_mismatch" -> {
                         event(i, false, "irreversible action, handed back to the model for confirmation")
                         return ReplayOutcome.StoppedForConfirmation(i)
                     }
                     "target_unresolved" -> return diverged("cannot tell which element the tap would hit", seen)
-                    "own_app" -> return diverged("it acts on Mika itself", seen)
-                    // #217:非 Ui/无人值守来源回放到付款步,审批策略自动拒绝——这轮永远等
-                    // 不来同意,不是「等确认」,交还模型向用户说明后按未完成收尾。
+                    "own_app" -> return diverged("it acts on Shiina itself", seen)
+                    // #217: a non-Ui/unattended source replaying to a payment step has its approval policy auto-rejected -- consent will never arrive this turn,
+                    // so this is not "waiting for confirmation"; hand back to the model to explain to the user and finish as incomplete.
                     "approval_unavailable" -> return diverged(
                         "this run cannot get approval for a payment step", seen,
                         error = "approval_unavailable",
                     )
-                    // 用户中途接管、动了屏幕:这一步没做,说明不了路线对不对
+                    // The user took over mid-step and moved the screen: this step did not happen, which says nothing about whether the route is right
                     ManualControl.CHANGED -> return diverged("the user took over the screen", seen, error = o.code, blocked = true)
-                    // 应用访问设置不让动这个 App(或认不出前台)、以及别的拒绝:这一步没做,把错误码交还模型
+                    // App-access settings do not allow touching this app (or the foreground cannot be recognised), and other refusals: this step did not happen; hand the error code back to the model
                     else -> return diverged("the action was refused", seen, error = o.code)
                 }
                 is ActionOutcome.Cancelled -> return diverged("cancelled", seen, blocked = true)
             }
             val exec = out.exec
-            // 动作后只读一屏:路线锚点和「有没有出现预期文字」都用它
+            // Read only one screen after the action: both the route anchor and "whether the expected text appeared" use it
             val fresh = out.seen ?: tools.interfaces.peek()
             val effective = effectiveWrite(verb, exec.content)
             val now = fresh?.let { if (it.protected) PROTECTED_SEEN else summary(it) } ?: seen
             if (exec.outcome != null || exec.content["ok"] != JsonPrimitive(true)) {
                 val error = (exec.content["error"] as? JsonPrimitive)?.contentOrNull
-                // 执行前就被拒的(App 被占着一类):这一步没做,说明不了路线对不对
+                // Rejected before execution (app occupied and the like): this step did not happen, which says nothing about whether the route is right
                 val executed = exec.outcome != null || error !in NOT_EXECUTED
                 return diverged("the action failed" + error?.let { ": $it" }.orEmpty(), now, executed = executed, error = error,
                     blocked = !executed && error in BLOCKED_BEFORE)
@@ -147,7 +147,7 @@ class Replayer(
                 (effective && verb in OPENS) ||
                 step.after.texts.any { it in shown }
             if (!landed) return diverged("no expected change after the action", now, executed = true)
-            // 屏图核对：changed=true 也可能落到错屏，认出落屏和预期屏比对；落错屏重读一次（过渡期读屏可能没跟上导航），仍错才交还
+            // Screen-graph check: changed=true can still land on the wrong screen; recognise the landing screen and compare it with the expected one; on a wrong landing re-read once (the screen may not have caught up with navigation during a transition), and only hand back if still wrong
             val g = graph
             if (g != null && step.after.texts.isNotEmpty()) {
                 val expected = ScreenRecognizer.identify(step.after.texts.toSet(), g.nodes())
@@ -168,19 +168,19 @@ class Replayer(
         return ReplayOutcome.Completed(total)
     }
 
-    /** 动作前锚点:记录时的文字至少有两段(不足两段就全部)还在。 */
+    /** Pre-action anchor: at least two segments of the recorded text (or all of them when there are fewer than two) are still present. */
     private fun anchored(s: ScreenSnapshot, step: RouteStep): Boolean {
         val names = s.elements.map { it.name.trim() }.toSet()
         return step.before.texts.count { it in names } >= minOf(2, step.before.texts.size)
     }
 
-    /** 这一屏对得上这一步:前台 App、动作前锚点、目标元素(有的话)都对上。 */
+    /** This screen matches this step: foreground app, pre-action anchor, and target element (when there is one) all match. */
     private fun fits(s: ScreenSnapshot, step: RouteStep, slots: List<String>): Boolean =
         (step.before.packageName == null || s.packageName == step.before.packageName) && anchored(s, step) &&
             (step.target == null || find(s, step.target, slots) != null)
 
     private suspend fun read(): ScreenSnapshot? = try {
-        // 读路线此刻所在的那块屏(最近一步动作的那块)
+        // Read the screen that the route is currently on (the screen of the most recent action step)
         val dump = tools.index.nameOf(Verb.ListElements, tools.surface)!!
         val r = tools.executeRead(Part.ToolCall("replay-read-${++seq}", dump, "{}"), 0)
         (r.content["snapshotId"] as? JsonPrimitive)?.contentOrNull?.let { tools.interfaces.snapshotFor(tools.declared(dump), JsonObject(mapOf("snapshotId" to JsonPrimitive(it)))) }
@@ -190,7 +190,7 @@ class Replayer(
         null
     }
 
-    /** 去掉编号;每个字符串参数里的 `{n}` 都换成槽值。槽号超出范围、或非字符串参数里带着槽,为 null。 */
+    /** Strip ids; replace every `{n}` in each string parameter with its slot value. A slot number out of range, or a slot in a non-string parameter, is null. */
     private fun build(step: RouteStep, slots: List<String>): JsonObject? {
         val o = Json.jsonObjectOrNull(step.argsJson) ?: return null
         val out = mutableMapOf<String, JsonElement>()
@@ -206,9 +206,9 @@ class Replayer(
     }
 
     /**
-     * 在当前屏里按选择器找唯一的目标。名字为空不比名字;`{n}` 先换成槽值。
-     * 记录时唯一、现在却不止一个:页面已不是那时的样子(如列表里多了同名条目),不认。
-     * 记录时就不唯一:取同序号的那个,且只有它离记录时的位置不超过屏宽 15% 才认。
+     * Find the unique target in the current screen by selector. An empty name does not compare names; `{n}` is replaced with slot values first.
+     * Unique when recorded but more than one now: the page is no longer as it was then (e.g. a same-named item was added to a list), so do not accept it.
+     * Not unique even when recorded: take the one with the same index, and only accept it if it is within 15% of the screen width of its recorded position.
      */
     private fun find(s: ScreenSnapshot, sel: Selector, slots: List<String>): UiElement? {
         val name = fill(sel.name, slots) ?: return null
@@ -227,11 +227,11 @@ class Replayer(
         "${s.packageName ?: "unknown app"}: " + s.elements.map { it.name.trim() }.filter { it.isNotEmpty() }.distinct().take(8).joinToString(", ")
 
     private fun emit(e: RunEvent) {
-        try { sink.event(e) } catch (x: CancellationException) { throw x } catch (x: Exception) { /* 记录失败不影响回放 */ }
+        try { sink.event(e) } catch (x: CancellationException) { throw x } catch (x: Exception) { /* A recording failure must not affect replay */ }
     }
 
     companion object {
-        /** 这些错误在动作执行之前就拒了,界面没被动过。 */
+        /** These errors were rejected before the action executed; the UI was not touched. */
         private val NOT_EXECUTED = setOf(
             "invalid_arguments", "unknown_tool", "invalid_link", "link_unresolved", "ref_expired", "app_in_use_by_other_task",
             "app_wait_would_deadlock", "app_wait_timed_out",
@@ -240,36 +240,36 @@ class Replayer(
         )
 
         /**
-         * 其中属于环境原因、说明不了路线本身对不上的:用户正在自己的屏幕上用这个 App、别的任务占着它(等了也没等到)、
-         * 动作前用户插了话。和「App 没装」「链接打不开」不同,过一会儿或换一次请求多半就好了。
-         * 用户中途接管(manual_control_changed)以拒绝返回,在执行那里单独认。
+         * Of these, the environmental ones that say nothing about the route itself mismatch: the user is on their own screen using this app, another task occupies it (waited but never freed),
+         * the user interjected before the action. Unlike "app not installed" or "link will not open", these usually clear after a while or on a new request.
+         * A mid-step user takeover (manual_control_changed) comes back as a rejection and is recognised separately at the execution point.
          */
         private val BLOCKED_BEFORE = setOf(
             "app_in_use_by_user", "app_in_use_by_other_task", "app_wait_would_deadlock", "app_wait_timed_out",
             SKIPPED_FOR_NEW_MESSAGE,
         )
 
-        /** 读屏时页面还在变:最多等这么久让它稳定再重读。 */
+        /** The screen is still changing while reading: wait at most this long for it to settle before re-reading. */
         private const val SETTLE_MS = 1_500L
 
-        /** 屏宽 15%(0–999 坐标)。 */
+        /** 15% of the screen width (0-999 coordinates). */
         private const val NEAR = 150.0
         private const val PROTECTED_SEEN = "a protected page"
         private val SLOT = Regex("\\{(\\d+)\\}")
 
-        /** 把 `{n}` 换成第 n 个槽值;槽号不存在为 null。 */
+        /** Replace `{n}` with the nth slot value; a missing slot number is null. */
         internal fun fill(s: String, slots: List<String>): String? {
             var bad = false
             val out = SLOT.replace(s) { m -> slots.getOrNull(m.groupValues[1].toInt() - 1) ?: run { bad = true; "" } }
             return out.takeUnless { bad }
         }
 
-        /** 给模型看的一步说明。 */
+        /** A one-step explanation for the model. */
         fun describe(step: RouteStep, slots: List<String>): String {
             val o = Json.jsonObjectOrNull(step.argsJson)
             val what = listOfNotNull(
-                step.target?.name?.let { fill(it, slots) }?.takeIf { it.isNotEmpty() }?.let { "「$it」" },
-                (o?.get("text") as? JsonPrimitive)?.contentOrNull?.let { fill(it, slots) }?.let { "type 「$it」" },
+                step.target?.name?.let { fill(it, slots) }?.takeIf { it.isNotEmpty() }?.let { "\"$it\"" },
+                (o?.get("text") as? JsonPrimitive)?.contentOrNull?.let { fill(it, slots) }?.let { "type \"$it\"" },
                 (o?.get("package") as? JsonPrimitive)?.contentOrNull,
                 (o?.get("direction") as? JsonPrimitive)?.contentOrNull,
                 (o?.get("key") as? JsonPrimitive)?.contentOrNull,

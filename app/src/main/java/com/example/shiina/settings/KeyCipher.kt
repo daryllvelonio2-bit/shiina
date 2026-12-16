@@ -22,7 +22,7 @@ const val DEFAULT_KEY_ALIAS: String = "shiina-provider-keys"
 interface KeyCipher : SecretCipher
 
 /**
- * AES/GCM over the shared `:core` implementation: blob = `IV ‖ 密文 ‖ 认证标签`,
+ * AES/GCM over the shared `:core` implementation: blob = `IV ‖ ciphertext ‖ auth tag`,
  * 12-byte IV generated per encryption and stored with the ciphertext. GCM is
  * authenticated, so a flipped bit or a blob from another key throws instead of
  * decrypting to garbage.
@@ -51,7 +51,7 @@ fun KeystoreKeyCipher(alias: String = DEFAULT_KEY_ALIAS): KeyCipher = AesGcmKeyC
 private fun androidKeystoreKey(alias: String): SecretKey {
     val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
     (store.getKey(alias, null) as? SecretKey)?.let { return it }
-    // 两个并行的任务可能同时第一次用到密钥:生成放在锁里,建出来的那一把大家共用
+    // Two parallel tasks may use the key for the first time at once: generation happens under a lock, and the one built is shared by all.
     synchronized(KEY_GENERATION) {
         (store.getKey(alias, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)

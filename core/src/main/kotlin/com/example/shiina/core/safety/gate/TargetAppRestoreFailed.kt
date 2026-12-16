@@ -1,6 +1,6 @@
 package com.example.shiina.core.safety.gate
 
-/** 目标 App 无法恢复到 Mika 的屏幕,把原因交给模型。 */
+/** The target app could not be restored to Shiina's screen; hand the reason to the model. */
 class TargetAppRestoreFailed(val packageName: String, message: String) : Exception(message) {
     internal companion object { const val CODE = "target_app_restore_failed" }
 }

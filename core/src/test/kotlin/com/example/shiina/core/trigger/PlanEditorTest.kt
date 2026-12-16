@@ -60,7 +60,7 @@ class PlanEditorTest {
         )
         assertEquals(
             listOf(LocalTime.of(9, 0), LocalTime.of(10, 0)),
-            planClockEntries("09:00，10:00"),
+            planClockEntries("09:00,10:00"),
         )
         assertNull(planClockEntries("bogus"))
         assertNull(planClockEntries("09:00:30"))

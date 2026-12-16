@@ -1,14 +1,14 @@
 package com.example.shiina.core.remote
 
 import com.example.shiina.core.device.DeviceAccess
-import com.example.shiina.core.mcp.McpRpc
-import com.example.shiina.core.mcp.McpTaskTools
+import com.example.shiina.core.mcp.McpEndpoint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * HTTP 与 MCP 每次请求都从同一个已认证归属构造任务服务,避免某条协议路径绕过任务、文件或导出权限。
- * 只读 Web 控制台([RemoteCompanion])与任务 API 并列,同样走这里的认证入口。
+ * HTTP and MCP each build their task service from the same authenticated owner on every request, so no
+ * protocol path can work around task, file or export permissions. The read-only web console
+ * ([RemoteCompanion]) sits beside the task API and passes through the same front door.
  */
 class RemoteEndpoints(
     private val tasks: RemoteTasks,
@@ -19,15 +19,23 @@ class RemoteEndpoints(
     private val records: RunExportSource? = null,
     private val calls: com.example.shiina.core.calls.PhoneCallPort? = null,
     private val companion: RemoteCompanion? = null,
-    /** 远程任务记录:电脑开的每个任务记一条(经哪条路、从哪来、要做什么)。 */
+    /** Remote task record: one line per task a computer started (which path, from where, what to do). */
     private val log: RemoteTaskLog? = null,
-    /** 小应用（设计稿 §13）：每次请求现取，总开关关着时给 null，mika_miniapp_* 工具就都不出现。 */
+    /** Mini apps (design doc §13): read per request; while the master switch is off this is null and no shiina_miniapp_* tool exists. */
     private val miniapps: () -> com.example.shiina.core.miniapp.MiniAppPort? = { null },
-    /** 装一个 .mikaapp（和导入页同一条路）；为 null 时没有 mika_miniapp_import。 */
+    /** Installs a .shiinaapp (the same path as the import page); null means no shiina_miniapp_import. */
     private val miniappInstall: (suspend (com.example.shiina.core.miniapp.PackageContent) -> com.example.shiina.core.miniapp.InstallResult)? = null,
+    /** The protocol entry beside the task API; null when this build serves nothing but the task API. */
+    private val protocol: ProtocolEndpoint? = McpEndpoint,
+    /** Utterances another AI hands over, into the conversation front desk; when null, MCP serves the wide task tools instead. */
+    private val desk: ExternalDesk? = null,
+    /** AIs that connected with a token are recorded here (listed on the connection page); null means not recorded. */
+    private val tokenClients: TokenClients? = null,
 ) {
     private val companionApi = companion?.let(::CompanionApi)
     private val clients = LinkedHashMap<String, Long>()
+    /** The name each client ([HttpRequest.connection]) last reported: the old protocol reports it only in the handshake, later requests are recognized by it. */
+    private val names = LinkedHashMap<String, String>()
     private val mutable = MutableStateFlow(RemoteActivity())
     val activity = mutable.asStateFlow()
 
@@ -39,12 +47,11 @@ class RemoteEndpoints(
             log?.let { RemoteTaskLog.origin(req).let { (via, from) -> LoggedRemoteTasks(scoped, it, via, from) } } ?: scoped
         }
         val service = RemoteTaskService(scopedTasks, records = records?.scope(owner))
-        // 亮屏/通话/小应用:MCP 工具和 HTTP 接口用同一份
-        val phone = com.example.shiina.core.mcp.PhoneTools(device.takeIf { deviceAccess }, calls.takeIf { deviceAccess }, miniapps(), miniappInstall)
-        val rpc = McpRpc(McpTaskTools(service, phone), serverVersion) { _, name -> seen(req, name) }
-        if (req.path == McpRpc.PATH) return rpc.handle(req)
+        // Screen wake/unlock, calls and mini apps: the same tools for MCP and the HTTP API
+        val phone = PhoneTools(device.takeIf { deviceAccess }, calls.takeIf { deviceAccess }, miniapps(), miniappInstall)
+        if (protocol != null && req.path == protocol.path) return protocol.handle(req, service, phone, desk, serverVersion) { seen(req, it) }
         if (req.path == RemoteTaskApi.ROOT || req.path.startsWith("${RemoteTaskApi.ROOT}/")) {
-            seen(req, req.header("x-mika-client")?.take(64))
+            seen(req, req.header("x-shiina-client")?.take(64))
             if (companionApi != null && CompanionApi.owns(req.path)) return companionApi.handle(req)
             val api = RemoteTaskApi(service, serverVersion, device.takeIf { deviceAccess }, history.takeIf { historyAccess }, companion = companion != null, phone = phone)
             return api.handle(req)
@@ -53,17 +60,30 @@ class RemoteEndpoints(
     }
 
     /**
-     * 近期连接按「从哪来」记:本地监听就是对方地址;经网关转发的是网关看到的调用方([HttpRequest.source],`relay|…`),
-     * 和远程任务记录认来源的方式一致,所以不同的调用方各算一个客户端,不会都挤在同一个假地址上。
+     * Recent connections are counted per origin: a local listener counts the peer address, and a request
+     * forwarded by the gateway counts the caller the gateway saw ([HttpRequest.source], "relay|..."), the same
+     * origin the remote task log uses, so different callers count as different clients instead of piling up
+     * on one fake address.
      */
     private fun seen(req: HttpRequest, name: String?) {
         val now = clock()
-        synchronized(this) {
-            val who = req.source
-            val key = if (name != null) "$who|$name" else clients.keys.lastOrNull { it.startsWith("$who|") } ?: "$who|"
+        val known = synchronized(this) {
+            val conn = req.connection
+            if (name != null) { names.remove(conn); names[conn] = name; if (names.size > 256) names.keys.firstOrNull()?.let(names::remove) }
+            val known = name ?: names[conn]
+            val key = "$conn|${known.orEmpty()}"
             clients.remove(key); clients[key] = now
             clients.entries.removeAll { now - it.value > RemoteHost.RECENT_MS }
             mutable.value = RemoteActivity(clients.size, now)
+            known
         }
+        // Callers that came with a token (web AIs' OAuth grants are recorded separately) go into the
+        // connected-AIs list: own tokens by token, the shared and USB tokens by name, and a caller whose
+        // name is not known yet (the phone restarted and it has not shaken hands since) is skipped this time.
+        if (req.accessClient == null && req.accessOwner != null)
+            // An own token already says which AI it is: only the name this request itself reported counts, so a
+            // name guessed for the same source cannot overwrite it.
+            tokenClients?.seen(if (req.accessGrant != null) name else known, RemoteTaskLog.origin(req).first, req.accessGrant,
+                usb = req.accessOwner == RemoteOwnership.USB)
     }
 }

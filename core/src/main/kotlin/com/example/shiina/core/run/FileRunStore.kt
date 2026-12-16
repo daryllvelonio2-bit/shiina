@@ -12,12 +12,12 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.File
 
-/** 文件账本里已结束记录默认保留的条数(运行、子任务账本共用)。P24/P28 (core; 宿主 picks the file). */
+/** Default number of ended records kept in a file ledger (shared by the run and child-task ledgers). P24/P28 (core; the host picks the file). */
 const val LEDGER_MAX_ENDED = 500
 
 /**
- * 保留所有未结束的记录和最近 [maxEnded] 条已结束的记录。账本只增不减会让每次状态变化都重写越来越大的文件;
- * 已结束的按 [records] 的插入顺序留新删旧,刚保存的 [justSaved] 无论在哪个位置都保留,写盘和内存才不会分叉。
+ * Keep all unfinished records and the most recent [maxEnded] ended records. A ledger that only grows would rewrite an ever-larger file on every state change;
+ * ended records are kept newest-first by [records] insertion order, dropping old ones; [justSaved] is kept wherever it sits, so disk and memory do not diverge.
  */
 internal fun <K, V> retainRecent(
     records: Map<K, V>,
@@ -36,14 +36,14 @@ internal fun <K, V> retainRecent(
 }
 
 /**
- * App 私有目录里的运行账本(纯 JVM):每次转阶段后原子替换,异常重启不会把半份 JSON 当成记录。
- * 先写盘再改内存,写失败时内存仍和盘上一致;读不出来时把原文件留成 `.corrupt-时间戳` 现场后当作空账本。
- * 终态(Ended/Interrupted)记录只留最近 [maxEnded] 条,未结束的一律保留——恢复善后还要靠它们认领过什么。
- * P24 (core; 宿主 picks the file and feeds it to TaskCenter(store = ...)).
+ * App The run ledger in the app's private directory (pure JVM): atomically replaced after each phase change, so an abnormal restart never mistakes half-written JSON for a record.
+ * Write to disk first, then update memory; when a write fails, memory still matches disk; when unreadable, keep the original file as a `.corrupt-<timestamp>` scene and treat it as an empty ledger.
+ * Terminal (Ended/Interrupted) records keep only the most recent [maxEnded]; unfinished ones are always kept - recovery cleanup still depends on what they claimed.
+ * P24 (core; P24 (core; the host picks the file and feeds it to TaskCenter(store = ...)).
  */
 class FileRunStateStore(
     private val file: File,
-    /** 终态记录最多保留的条数;未结束的记录一律保留。 */
+    /** Maximum terminal records kept; unfinished records are always kept. */
     private val maxEnded: Int = LEDGER_MAX_ENDED,
 ) : RunStore {
     private val records = linkedMapOf<RunId, StoredRun>()
@@ -60,14 +60,14 @@ class FileRunStateStore(
                     o["reply"]?.jsonPrimitive?.contentOrNull, o["deliveryId"]?.jsonPrimitive?.contentOrNull,
                     o["roundInProgress"]?.jsonPrimitive?.content == "true",
                     o["triggerWindowKey"]?.jsonPrimitive?.contentOrNull,
-                    // 布尔值不是字符串:用 content 不能用 contentOrNull(对布尔 primitive 返回 null,会把 false 读丢)
+                    // A boolean is not a string: use content, not contentOrNull (which returns null for a boolean primitive and would lose false)
                     o["runSucceeded"]?.jsonPrimitive?.content?.toBooleanStrictOrNull(),
                     channelPeer(o),
                     o["channelMessageId"]?.jsonPrimitive?.contentOrNull,
                     o["userText"]?.jsonPrimitive?.contentOrNull,
                     o["followUpId"]?.jsonPrimitive?.contentOrNull,
                     o["recordId"]?.jsonPrimitive?.contentOrNull,
-                    // 旧格式没有代次:按 0 读,和从没删过的对话一致(数字同理用 content,不用 contentOrNull)
+                    // The old format has no generation: read as 0, consistent with a conversation that was never deleted (numbers likewise use content, not contentOrNull)
                     o["epoch"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L,
                 )
             }
@@ -78,10 +78,10 @@ class FileRunStateStore(
     }
 
     @Synchronized override fun save(record: StoredRun) {
-        // 先写盘再改内存:写失败时内存仍和盘上一致
-        // 新登记的定时运行在同一次写盘里替下同时段没开始过的记录(见 RunStore.save)
+        // Write to disk first, then update memory: when a write fails, memory still matches disk
+        // A newly registered scheduled run replaces, in the same write to disk, the same-slot record that never started (see RunStore.save)
         val next = LinkedHashMap(records).apply { putTakingOver(record) }
-        // 未结束的记录不能丢；终态只留最近的，账本才不会随使用无限增长
+        // Unfinished records must not be lost; terminal ones keep only the most recent, so the ledger does not grow without bound as it is used
         val retained = retainRecent(next, maxEnded, listOf(record.id)) { it.phase.isTerminal() }
         file.parentFile?.mkdirs()
         val json = JsonArray(retained.values.map { r -> buildJsonObject {
@@ -110,7 +110,7 @@ class FileRunStateStore(
             put("epoch", r.epoch)
         } }).toString()
         check(AtomicFiles.write(file, json, durable = true, move = AtomicFiles.Move.Rename)) { "run store rename failed" }
-        // 盘上已经是裁剪后的账本，内存跟着换，get/all 才不会拿到盘上没有的记录
+        // Disk already holds the trimmed ledger; memory follows it, so get/all never return records that are not on disk
         records.clear()
         records.putAll(retained)
     }

@@ -282,7 +282,7 @@ class AppEvalRunner(
     )
 
     companion object {
-        /** Skipped-line reason (core report's 跳过 section) when no executor is bound. */
+        /** Skipped-line reason (core report's Skipped section) when no executor is bound. */
         const val NOT_RUN_NO_RUNNER =
             "runner absent (no RunEvalTask bound); not run, not passed"
     }

@@ -1,8 +1,8 @@
 package com.example.shiina.cap.phone.shell
 
 /**
- * launch_app cold=true 时能不能结束进程。结束进程会连带清掉这个 App 在任何屏上的状态,
- * 所以只要它在 Mika 的屏以外还有任务(哪怕在后台),就不结束,改为普通启动。
+ * Whether a cold launch_app (cold=true) may end the process. Ending the process also clears this app's state on every display,
+ * so as long as it has a task anywhere besides Shiina's display (even in the background), do not end it; launch normally instead.
  */
 enum class ColdStart {
     RESTART, WARM, IN_USE;

@@ -11,9 +11,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 区域截图:选区映射、裁剪、文字脱敏、长短按和取消后的输入状态。
+/** Region screenshots: selection mapping, cropping, text redaction, long/short press, and input state after cancel.
  *
- * Ported from Mika capsule/region/RegionCaptureTest (package swap only), minus
+ * Shiina capsule/region/RegionCaptureTest (package swap only), minus
  * `onlyTheAskScreenSlotAcceptsARegionLongPress`: Shiina has no ArcItem/LaunchSlot
  * types (arc slots are persisted ids), so that arc-typing assertion has no Shiina
  * counterpart. Everything below is JVM-pure over capsule/region + core screen types. */
@@ -48,7 +48,7 @@ class RegionCaptureTest {
         assertEquals(0f, same.originX)
         assertEquals(100f to 200f, same.viewToBitmap(100f, 200f))
 
-        // 1440×3200 的截图铺在 1080×2400 的视图上,宽高比相同,贴满而不是缩成编辑器
+        // A 1440×3200 screenshot laid over a 1080×2400 view: same aspect ratio, fills the view instead of shrinking into an editor
         val scaled = FrameMap.of(1080, 2400, 1440, 3200)
         assertEquals(0f, scaled.originX)
         assertEquals(0f, scaled.originY)
@@ -394,13 +394,13 @@ class RegionCaptureTest {
         assertEquals(RegionDelivery.Pending, regionDelivery(edit))
         assertEquals(RegionDelivery.Restore, regionDelivery(null))
         assertEquals(RegionDelivery.Restore, regionDelivery(RegionEdit(PxRect(0, 0, 4, 4), emptyList())))
-        val previous = RegionInputState("你好，别删", open = true, screenToken = "old")
+        val previous = RegionInputState("Hello, do not delete", open = true, screenToken = "old")
         assertEquals(previous, regionInputAfter(previous, null))
         val confirmed = regionInputAfter(previous, "region")
-        assertEquals("你好，别删", confirmed.draft)
+        assertEquals("Hello, do not delete", confirmed.draft)
         assertTrue(confirmed.open)
         assertEquals("region", confirmed.screenToken)
-        val empty = RegionInputState("还在", open = false, screenToken = null)
+        val empty = RegionInputState("still here", open = false, screenToken = null)
         assertEquals(empty, regionInputAfter(empty, null))
         assertEquals("region", regionInputAfter(empty, "region").screenToken)
     }
@@ -423,7 +423,7 @@ class RegionCaptureTest {
         assertFalse(cameraClosed.reopenInput)
     }
 
-    @Test fun chineseLabelIsShiftedInsideTheSelection() {
+    @Test fun labelIsShiftedInsideTheSelection() {
         val map = FrameMap.of(200, 400, 200, 400)
         var flow = RegionFlow(
             stage = RegionStage.Editing,
@@ -436,15 +436,15 @@ class RegionCaptureTest {
         flow = flow.pointerUp(map)
         assertEquals(0, flow.model.editing)
         assertEquals("", (flow.model.marks.single() as RegionMark.Label).text)
-        flow = flow.typeText("汉字")
+        flow = flow.typeText("word")
         val label = flow.model.marks.single() as RegionMark.Label
-        assertEquals("汉字", label.text)
+        assertEquals("word", label.text)
         assertTrue(PxRect(0, 0, 100, 50).contains(label.bounds))
         assertTrue(label.bounds.r <= 100 && label.bounds.b <= 50)
         assertEquals(1, flow.history.size)
         flow = flow.finishTyping()
         assertNull(flow.model.editing)
-        assertEquals("汉字", (flow.model.marks.single() as RegionMark.Label).text)
+        assertEquals("word", (flow.model.marks.single() as RegionMark.Label).text)
         var blank = flow.undo().pointerDown(map, 40f, 20f, 12f).pointerUp(map)
         assertEquals("", (blank.model.marks.single() as RegionMark.Label).text)
         blank = blank.pointerDown(map, 90f, 45f, 12f).pointerUp(map)
@@ -488,7 +488,7 @@ class RegionCaptureTest {
 
     @Test fun textHandlesScaleWrapClipAndMoveWithoutBakingChrome() {
         val map = FrameMap.of(200, 400, 200, 400)
-        val text = "一二三四五六七八"
+        val text = "123456789012345678901234"
         val original = RegionMark.Label(text, PxRect(30, 50, 110, 130), fontPx = 20f)
         var flow = RegionFlow(
             stage = RegionStage.Editing,
@@ -587,20 +587,20 @@ class RegionCaptureTest {
     @Test fun textOutsideTheCropOrUnderMosaicIsDroppedAndCoordinatesAreCropLocal() {
         val crop = PxRect(0, 80, 400, 400)
         val spans = listOf(
-            RegionSpan("选区内", PxRect(0, 100, 200, 180)),
-            RegionSpan("整屏机密", PxRect(800, 100, 980, 180)),
-            RegionSpan("跨界", PxRect(390, 120, 450, 160)),
-            RegionSpan("中心在里", PxRect(120, 70, 180, 110)),
-            RegionSpan("密码1234", PxRect(10, 100, 80, 140), secret = true),
-            RegionSpan("支付成功 38元", PxRect(0, 200, 300, 280)),
-            RegionSpan("支付成功", PxRect(10, 210, 120, 250)),
-            RegionSpan("38元", PxRect(140, 210, 220, 250)),
-            RegionSpan("认出来的", PxRect(20, 300, 80, 340), fromOcr = true),
+            RegionSpan("inside selection", PxRect(0, 100, 200, 180)),
+            RegionSpan("whole-screen secret", PxRect(800, 100, 980, 180)),
+            RegionSpan("crossing the boundary", PxRect(390, 120, 450, 160)),
+            RegionSpan("center inside", PxRect(120, 70, 180, 110)),
+            RegionSpan("password1234", PxRect(10, 100, 80, 140), secret = true),
+            RegionSpan("payment successful 38 yuan", PxRect(0, 200, 300, 280)),
+            RegionSpan("payment successful", PxRect(10, 210, 120, 250)),
+            RegionSpan("38 yuan", PxRect(140, 210, 220, 250)),
+            RegionSpan("recognized text", PxRect(20, 300, 80, 340), fromOcr = true),
         )
         val keptOnly = RegionText.apply(spans, emptyList(), crop)
-        assertEquals(listOf("选区内", "支付成功", "38元", "认出来的"), keptOnly.first.map { it.text })
-        assertFalse(keptOnly.first.any { it.text.contains("整屏") || it.text.contains("密码") || it.text.contains("跨界") })
-        val inside = keptOnly.first.first { it.text == "选区内" }
+        assertEquals(listOf("inside selection", "payment successful", "38 yuan", "recognized text"), keptOnly.first.map { it.text })
+        assertFalse(keptOnly.first.any { it.text.contains("whole-screen") || it.text.contains("password") || it.text.contains("boundary") })
+        val inside = keptOnly.first.first { it.text == "inside selection" }
         assertEquals(normalize(100, crop.width), inside.x)
         assertEquals(normalize(60, crop.height), inside.y)
         assertNotEquals(normalize(100, 1000), inside.x)
@@ -608,19 +608,19 @@ class RegionCaptureTest {
         assertTrue(keptOnly.second)
 
         val covered = RegionText.apply(spans, listOf(RegionMark.Mosaic(listOf(110f to 220f), radius = 160f)), crop)
-        assertFalse(covered.first.any { it.text == "选区内" || it.text == "支付成功" || it.text == "38元" || it.text == "认出来的" })
-        assertFalse(covered.first.any { it.text.contains("支付成功 38") })
+        assertFalse(covered.first.any { it.text == "inside selection" || it.text == "payment successful" || it.text == "38 yuan" || it.text == "recognized text" })
+        assertFalse(covered.first.any { it.text.contains("payment successful 38") })
         assertFalse(covered.second)
 
         val noted = RegionText.apply(
             spans,
             listOf(
                 RegionMark.Mosaic(listOf(110f to 220f), radius = 160f),
-                RegionMark.Label("补一句", PxRect(240, 100, 320, 140)),
+                RegionMark.Label("adding a note", PxRect(240, 100, 320, 140)),
             ),
             crop,
         )
-        assertEquals(listOf("补一句"), noted.first.map { it.text })
+        assertEquals(listOf("adding a note"), noted.first.map { it.text })
         assertFalse(noted.second)
 
         val boxed = RegionText.apply(spans, listOf(RegionMark.Box(PxRect(0, 90, 220, 360))), crop)
@@ -630,38 +630,38 @@ class RegionCaptureTest {
             listOf(RegionMark.Smear(listOf(10f to 140f, 180f to 140f), radius = 16f)),
             crop,
         )
-        assertFalse(smeared.first.any { it.text == "选区内" })
-        assertTrue(smeared.first.any { it.text == "支付成功" })
-        assertFalse(smeared.first.any { it.text.contains("整屏") || it.text.contains("密码") })
+        assertFalse(smeared.first.any { it.text == "inside selection" })
+        assertTrue(smeared.first.any { it.text == "payment successful" })
+        assertFalse(smeared.first.any { it.text.contains("whole-screen") || it.text.contains("password") })
     }
 
-    // emoji 占两个单元:切点落在它中间时不留半个(发给模型的是问号),退一格
+    // An emoji takes two units: when the cut lands inside it, keep no half (the model gets a question mark), back off one cell
     @Test fun aLongLineIsNotCutInsideAnEmoji() {
         val spans = listOf(
-            RegionSpan("字".repeat(199) + "🎉后面还有", PxRect(0, 100, 900, 180)),
-            RegionSpan("词".repeat(199) + "😂后面还有", PxRect(0, 300, 900, 380), fromOcr = true),
+            RegionSpan("a".repeat(199) + "🎉and more after", PxRect(0, 100, 900, 180)),
+            RegionSpan("b".repeat(199) + "😂and more after", PxRect(0, 300, 900, 380), fromOcr = true),
         )
         val (lines, _) = RegionText.apply(spans, emptyList(), PxRect(0, 0, 1000, 400))
-        assertEquals(listOf("字".repeat(199) + "…", "词".repeat(199) + "…"), lines.map { it.text })
+        assertEquals(listOf("a".repeat(199) + "…", "b".repeat(199) + "…"), lines.map { it.text })
     }
 
     @Test fun treeSpansUseScreenSpaceAndOcrSpansUseBitmapSpace() {
         val elements = listOf(
-            element("左边", listOf(0, 0, 499, 50)),
-            element("右边整屏", listOf(900, 0, 999, 50)),
+            element("Left", listOf(0, 0, 499, 50)),
+            element("Right full screen", listOf(900, 0, 999, 50)),
         )
-        val ocr = listOf(VisibleTextLine("图里的字", listOf(0, 0, 100, 40)))
+        val ocr = listOf(VisibleTextLine("Text in the image", listOf(0, 0, 100, 40)))
         val spans = spansOf(elements, screenW = 1080, screenH = 2400, ocr, bitmapW = 1440, bitmapH = 3200)
-        val left = spans.first { it.text == "左边" }.bounds
-        val right = spans.first { it.text == "右边整屏" }.bounds
-        val recognized = spans.first { it.text == "图里的字" }
+        val left = spans.first { it.text == "Left" }.bounds
+        val right = spans.first { it.text == "Right full screen" }.bounds
+        val recognized = spans.first { it.text == "Text in the image" }
         assertTrue(recognized.fromOcr)
         assertTrue(left.r < 800)
         assertTrue(right.l > 1200)
         val (lines, _) = RegionText.apply(spans, emptyList(), PxRect(0, 0, 730, 170))
-        assertTrue(lines.any { it.text == "左边" })
-        assertTrue(lines.any { it.text == "图里的字" })
-        assertFalse(lines.any { it.text == "右边整屏" })
+        assertTrue(lines.any { it.text == "Left" })
+        assertTrue(lines.any { it.text == "Text in the image" })
+        assertFalse(lines.any { it.text == "Right full screen" })
     }
 
     @Test fun mosaicDestroysCoveredPixelsAndCropDropsTheRest() {
@@ -704,7 +704,7 @@ class RegionCaptureTest {
     }
 
     @Test fun aLongFastMosaicSegmentCoversPixelsAlongItsWholeLine() {
-        // 一次移动事件里划过 1000 像素,两点之间离线 2 像素的格子仍在半径 3 以内
+        // One move event crosses 1000 pixels; cells 2 pixels off the line between the two points are still within radius 3
         val stroke = listOf(0f to 0f, 1000f to 0f)
         assertTrue(strokeHits(PxRect(7, 2, 8, 3), stroke, radius = 3f))
         assertFalse(strokeHits(PxRect(7, 4, 8, 5), stroke, radius = 3f))
@@ -751,14 +751,14 @@ class RegionCaptureTest {
     @Test fun labelGripAboveTheCropStillStartsAMove() {
         val map = FrameMap.of(200, 400, 200, 400)
         val selection = PxRect(0, 100, 180, 280)
-        val atTop = RegionMark.Label("标签", PxRect(30, 100, 110, 160), fontPx = 20f)
+        val atTop = RegionMark.Label("Label", PxRect(30, 100, 110, 160), fontPx = 20f)
         var flow = RegionFlow(
             stage = RegionStage.Editing,
             tool = RegionTool.Text,
             model = EditorModel(200, 400, selection = selection, marks = listOf(atTop), selected = 0),
             hintConsumed = true,
         )
-        // 框贴着选区顶边,把手画在选区外面
+        // The box hugs the selection's top edge; the handle is drawn outside the selection
         val grip = labelGrip(map.viewRectOf(atTop.bounds), 16f)
         assertTrue(grip.second < map.viewRectOf(selection).t)
         assertEquals(BoxHandle.Move, hitLabel(atTop, map, grip.first, grip.second, 16f))
@@ -773,7 +773,7 @@ class RegionCaptureTest {
     @Test fun draggingTheLabelGripCanReachTheTopOfTheCrop() {
         val map = FrameMap.of(200, 400, 200, 400)
         val selection = PxRect(0, 100, 180, 280)
-        val lower = RegionMark.Label("标签", PxRect(30, 150, 110, 210), fontPx = 20f)
+        val lower = RegionMark.Label("Label", PxRect(30, 150, 110, 210), fontPx = 20f)
         var moving = RegionFlow(
             stage = RegionStage.Editing,
             tool = RegionTool.Text,

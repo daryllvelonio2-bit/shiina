@@ -19,7 +19,7 @@ import java.util.UUID
 /**
  * P203 — one file a remote task produced that the computer may download:
  * a generated-media workspace path (/workspace/out/...) plus its resolved
- * host file. [id] is Mika's stable name-UUID of the path, so the same file
+ * host file. [id] is Shiina's stable name-UUID of the path, so the same file
  * keeps the same id across polls while its conversation is active.
  */
 data class ExportedRemoteFile(val workspacePath: String, val file: File) {
@@ -31,8 +31,8 @@ internal fun remoteFileId(workspacePath: String): String =
     UUID.nameUUIDFromBytes(workspacePath.toByteArray(Charsets.UTF_8)).toString()
 
 /**
- * P203 — app-side [RemoteTaskFiles] for [ChatRemoteTasks] (Mika
- * PhoneTaskFiles mirror, adapted to Shiina's workspace inbox):
+ * P203 — app-side [RemoteTaskFiles] for [ChatRemoteTasks] (Shiina
+ * PhoneTaskFiles mirror, adapted for Shiina's workspace inbox):
  * - uploads: core [PendingUploads] in cache (single-use ids, owner-scoped
  *   by the bridge instance's token slot; core expires them after 30 idle
  *   minutes and wipes the directory on process start).

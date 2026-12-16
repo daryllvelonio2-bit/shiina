@@ -1,111 +1,109 @@
 package com.example.shiina.core.action
 
-/** 子步画面怎么存:交给调用方(模型单步按自己的顺序存)、界面变了才当场存、不存。 */
+/** How sub-step screens are stored: handed to the caller (model single steps store in their own order), stored on the spot only if the UI changed, or not stored. */
 enum class Frames { Caller, WhenChanged, None }
 
-/** 被拦下时的说明写给谁看:模型(中文说明、确认流程)、页面脚本(脚本拿到的错误)、调用方自己按代码说明。 */
+/** Who the blocked explanation is written for: the model (explanations and confirmation flow), page scripts (the error the script receives), or the caller itself by code. */
 enum class RefusalStyle { Model, Script, Code }
 
 /**
- * 一种来源和别的来源有意不同的地方,只在这里写;执行顺序本身对所有来源都一样。
- * [source] 是运行记录里的 source。
+ * Where one origin intentionally differs from the others is written only here; the execution order itself is the same for every origin.
+ * [source] is the source in the run record.
  */
 data class OriginPolicy(
     val source: String,
-    /** 能用用户的同意放行付款;其余来源碰到付款就停,交还模型,从不假设用户同意过。 */
+    /** Can allow payment using the user's consent; other origins stop at payment and hand back to the model, never assuming the user consented. */
     val usesGrant: Boolean,
-    /** 没配确认关卡时也判不可逆:子步命中就停,不靠关卡。 */
+    /** Judge irreversibility even without a configured confirmation gate: stop on a sub-step match rather than relying on a gate. */
     val judgeWithoutGate: Boolean,
-    /** 找不到点在哪个元素上:true 不执行;false 放行但留痕。 */
+    /** No element found to tap: true means do not execute; false means allow but leave a trace. */
     val refuseUnresolved: Boolean,
-    /** 守卫一有提示就不执行(回放照路线做,任何异样都交还模型)。 */
-    val stopOnGuardWarning: Boolean,
-    /** 调用方读屏之前刚等过锁屏关卡(回放要按等完之后的一屏核对),执行前不再等一次。 */
+    /** Just waited at the lock-screen gate before the caller read the screen (a replay must check against the screen after the wait), so do not wait again before execution. */
     val gatedByCaller: Boolean,
-    /** 读只在所属的那次调用里计数,最多提醒、不叫停任务(页面脚本里的轮询读)。 */
+    /** Reads are counted only within their own call, at most warning and never stopping the task (polling reads in page scripts). */
     val isolatedReads: Boolean,
-    /** 一个动作最多等这么久,到点按 action_timeout 交回(动作没做完,让调用方先读屏再接着做)。 */
+    /** An action waits at most this long, then is handed back as action_timeout (the action did not finish; the caller reads the screen first, then continues). */
     val actionCapMs: Long,
-    /** 动作一旦开始就做完并记下(不可取消):页面脚本超时、任务取消都不能把它掐在半中间。 */
+    /** Once started, an action is finished and recorded (not cancellable): a page-script timeout or task cancellation must not cut it off halfway. */
     val finishOnceStarted: Boolean = false,
     val frames: Frames,
-    /** 记路线要的目标元素与前后锚点(开着回放时)。 */
+    /** The target element and before/after anchors needed to record the route (when replay recording is on). */
     val routeTargets: Boolean,
-    /** 被确认关卡拦下的这次调用本身就是交给模型的结果,照常记进运行记录。 */
+    /** A call blocked by a confirmation gate is itself the result handed to the model; record it in the run record as usual. */
     val recordsRefusal: Boolean,
     val refusals: RefusalStyle,
 )
 
-/** 一次动作从哪来;[step] 是它所在的循环轮次。 */
+/** Where an action comes from; [step] is the loop round it belongs to. */
 sealed interface Origin {
     val step: Int
     val policy: OriginPolicy
 
-    /** 模型的一次工具调用。 */
+    /** One tool call by the model. */
     data class Model(override val step: Int) : Origin {
         override val policy get() = MODEL
     }
 
-    /** do_steps 里的一步。 */
+    /** One step in do_steps. */
     data class Batch(override val step: Int) : Origin {
         override val policy get() = BATCH
     }
 
-    /** web_script 里的一个 `mika.*` 动作。 */
+    /** One `shiina.*` action in a web_script. */
     data class Script(override val step: Int) : Origin {
         override val policy get() = SCRIPT
     }
 
-    /** 经验回放的一步(不调模型)。 */
+    /** One step of an experience replay (the model is not called). */
     data object Replay : Origin {
         override val step = 0
         override val policy get() = REPLAY
     }
 
-    /** MCP 服务端的低层工具调用；没有模型，但仍须经过同一执行入口。 */
+    /** A low-level tool call from the MCP server; there is no model, but it must still go through the same execution entry point. */
     data class McpTool(override val step: Int) : Origin {
         override val policy get() = MCP_TOOL
     }
 
     companion object {
-        /** 一个页面脚本动作的上限:打开网址最多等 20 秒加载,再留余量等页面安静。 */
+        /** The limit for one page-script action: opening a URL waits at most 20 seconds for loading, leaving headroom to wait for the page to settle. */
         const val SCRIPT_ACTION_CAP_MS = 40_000L
         /**
-         * 其余来源一个动作的总时限:只兜住卡死、自己又没有时限的动作。要比自带时限最长的工具(沙箱命令 timeoutSec 最多 600 秒、
-         * 等别的任务放开 App 最多 180 秒)更长,不替它们提前掐断;追问、接管、确认等用户的时间不在动作里,不受它限。
+         * The total time limit for one action from other origins: it only catches actions that hang and have no limit of their own. It must exceed the tool with the longest built-in limit (a sandbox command's timeoutSec is at most 600 seconds,
+         * waiting for another task to release an app at most 180 seconds), so it does not cut them off early; time spent waiting for the user (follow-ups, takeover, confirmation) is not inside the action and is not limited by it.
          */
         const val ACTION_CAP_MS = 11 * 60_000L
 
-        // 只有模型单步能经用户同意放行付款;其余来源碰到付款就停下交还
+        // Only model single steps may allow payment with the user's consent; other origins stop at payment and hand back
         private val MODEL = OriginPolicy(
-            "model", usesGrant = true, judgeWithoutGate = false, refuseUnresolved = false, stopOnGuardWarning = false,
+            "model", usesGrant = true, judgeWithoutGate = false, refuseUnresolved = false,
             gatedByCaller = false, isolatedReads = false, actionCapMs = ACTION_CAP_MS, frames = Frames.Caller, routeTargets = true,
             recordsRefusal = true, refusals = RefusalStyle.Model,
         )
         private val BATCH = OriginPolicy(
-            "batch", usesGrant = false, judgeWithoutGate = true, refuseUnresolved = true, stopOnGuardWarning = false,
+            "batch", usesGrant = false, judgeWithoutGate = true, refuseUnresolved = true,
             gatedByCaller = false, isolatedReads = false, actionCapMs = ACTION_CAP_MS, frames = Frames.WhenChanged, routeTargets = true,
             recordsRefusal = false, refusals = RefusalStyle.Code,
         )
-        // 脚本是网页上的一段程序,不能作为路线的一步回放
+        // A script is a program on the web page and cannot be replayed as one route step
         private val SCRIPT = OriginPolicy(
-            "script", usesGrant = false, judgeWithoutGate = true, refuseUnresolved = true, stopOnGuardWarning = false,
+            "script", usesGrant = false, judgeWithoutGate = true, refuseUnresolved = true,
             gatedByCaller = false, isolatedReads = true, actionCapMs = SCRIPT_ACTION_CAP_MS, finishOnceStarted = true, frames = Frames.WhenChanged, routeTargets = false,
             recordsRefusal = false, refusals = RefusalStyle.Script,
         )
-        // 回放与模型单步一致:没配确认关卡时不判
+        // Replays match model single steps: no judgment when no confirmation gate is configured
         private val REPLAY = OriginPolicy(
-            "replay", usesGrant = false, judgeWithoutGate = false, refuseUnresolved = true, stopOnGuardWarning = true,
+            "replay", usesGrant = false, judgeWithoutGate = false, refuseUnresolved = true,
             gatedByCaller = true, isolatedReads = false, actionCapMs = ACTION_CAP_MS, frames = Frames.None, routeTargets = true,
             recordsRefusal = false, refusals = RefusalStyle.Code,
         )
         private val MCP_TOOL = OriginPolicy(
-            "mcp_tool", usesGrant = false, judgeWithoutGate = true, refuseUnresolved = true, stopOnGuardWarning = true,
+            "mcp_tool", usesGrant = false, judgeWithoutGate = true, refuseUnresolved = true,
             gatedByCaller = false, isolatedReads = false, actionCapMs = ACTION_CAP_MS, frames = Frames.None, routeTargets = false,
             recordsRefusal = true, refusals = RefusalStyle.Code,
         )
     }
 }
 
-/** 动作的发起者。保留 Origin 作为旧调用方的名称；RunOrigin 只表示这次运行从哪来。 */
+/** The initiator of an action. Origin is kept as the name used by existing callers; RunOrigin only says where this run comes from. */
 typealias Invoker = Origin

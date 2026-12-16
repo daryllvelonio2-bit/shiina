@@ -9,7 +9,7 @@ import com.example.shiina.core.screen.uistate.ActionResult
 
 /**
  * P32 — app-side [ScreenControl] over the accessibility main-screen port
- * (Mika's TaskRun implements the same interface over its virtual display;
+ * (Shiina's TaskRun implements the same interface over its virtual display;
  * Shiina's takeover UI drives the user's own screen, so the input size is
  * the live snapshot size and preview coordinates map through core
  * [controlPoint]).

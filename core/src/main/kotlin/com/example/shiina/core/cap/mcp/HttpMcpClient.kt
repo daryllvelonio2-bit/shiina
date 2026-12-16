@@ -29,19 +29,19 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** 连接外部 MCP server 失败(网络、HTTP、JSON-RPC 或协议不匹配)。消息不包含令牌/请求头。 */
+/** Connecting to an external MCP server failed (network, HTTP, JSON-RPC, or protocol mismatch). Messages never contain tokens/headers. */
 class McpClientException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
- * 外部 MCP server 的最小 Streamable HTTP 客户端(2025-03-26)。
+ * Minimal Streamable HTTP client for external MCP servers (2025-03-26).
  *
- * [connect] 完成 initialize / notifications/initialized / tools/list,之后 [tools] 返回开局时的目录,
- * [call] 只发 tools/call。目录在连接时冻结,和 [McpEndpoint] 的约定一致。
+ * [connect] completes initialize / notifications/initialized / tools/list, after which [tools] returns the startup catalog,
+ * [call] sends only tools/call. The catalog is frozen at connect time, per the [McpEndpoint] contract.
  *
- * 不自动重试已送达的 tools/call(结果未知,避免重复副作用);会话失效(404)时抛 [McpSessionLostException],
- * 由 [ResilientMcpEndpoint] 重新握手后重发。网络、HTTP 非 2xx、JSON-RPC error 都转成
- * [McpResult.isError] 或 [McpClientException],不抛到任务循环外。
- * 令牌等自定义头只放在请求里,不写日志。
+ * Delivered tools/call requests are never auto-retried (result unknown, avoid duplicate side effects); session loss (404) throws [McpSessionLostException],
+ * and [ResilientMcpEndpoint] re-handshakes and resends. Network, non-2xx HTTP, and JSON-RPC errors all become
+ * [McpResult.isError] or [McpClientException], never thrown outside the task loop.
+ * Custom headers such as tokens live only in requests, never in logs.
  */
 class HttpMcpEndpoint private constructor(
     override val serverId: String,
@@ -60,8 +60,8 @@ class HttpMcpEndpoint private constructor(
     @Volatile private var lastHeaders: Map<String, String>,
 ) : McpRpcEndpoint {
     private val json = Json { ignoreUnknownKeys = true }
-    // MCP 端点不应该靠重定向跳转;禁止重定向,避免把请求(含认证头)带去别的主机。
-    // 读超时跟随 server 的 timeoutSec,不沿用共享客户端的读超时,否则慢工具会提前失败
+    // MCP endpoints must not rely on redirects; redirects are forbidden so requests (including auth headers) cannot be carried to another host.
+    // Read timeout follows the server's timeoutSec, not the shared client's, or slow tools fail early.
     private val client = http.newBuilder().readTimeout(timeoutSec.toLong(), TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).build()
     private val link = McpLinkState()
@@ -71,7 +71,7 @@ class HttpMcpEndpoint private constructor(
     override fun resources(): List<McpResourceDescriptor> = resources
     override fun prompts(): List<McpPromptDescriptor> = prompts
 
-    /** 关闭会话(如果服务端给了会话编号);失败忽略。 */
+    /** Close the session (if the server gave a session id); ignore failures. */
     override fun close() {
         link.markLost(IOException("MCP connection closed"))
         val sid = sessionId ?: return
@@ -81,7 +81,7 @@ class HttpMcpEndpoint private constructor(
                 .header("MCP-Session-Id", sid)
                 .header("MCP-Protocol-Version", protocolVersion)
                 .build()
-            // 关闭不阻塞调用方(设置页/任务收尾);失败忽略
+            // Closing must not block the caller (settings page / task teardown); ignore failures.
             client.newCall(request).enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) = Unit
                 override fun onResponse(call: Call, response: Response) = response.close()
@@ -99,7 +99,7 @@ class HttpMcpEndpoint private constructor(
             put("params", params)
         }
         val response = post(body.toString())
-        // 带会话编号的请求回 404 = 服务端已丢掉这个会话,请求没被处理;标记已断,交给上层重新握手后重发
+        // A 404 on a session-id request means the server dropped the session and never processed it; mark disconnected and let the layer above re-handshake and resend.
         if (response.code == 404 && sessionId != null) {
             link.markLost(IOException("MCP session expired"))
             throw McpSessionLostException("MCP session expired (HTTP 404) for $method")
@@ -121,7 +121,7 @@ class HttpMcpEndpoint private constructor(
             .header("Accept", "application/json, text/event-stream")
             .header("MCP-Protocol-Version", protocolVersion)
         sessionId?.let { builder.header("MCP-Session-Id", it) }
-        // 请求头(含 OAuth 令牌)每次现取:任务很长时令牌过期,由宿主按已有逻辑刷新
+        // Fetch headers (including the OAuth token) fresh each time: long tasks expire tokens, and the host refreshes per existing logic.
         val current = headers().also { lastHeaders = it }
         current.forEach { (k, v) -> if (!k.equals("Content-Type", true) && !k.equals("Accept", true)) builder.header(k, v) }
         val request = builder.post(body.toRequestBody(JSON_MEDIA)).build()
@@ -156,7 +156,7 @@ class HttpMcpEndpoint private constructor(
         return sseMessages(body)
     }
 
-    // 带 method 的是服务端发来的请求,它的 id 和我们的请求编号各自独立;既没有 result 也没有 error 的也不是回复
+    // Requests with a method come from the server; their ids are independent of ours. Messages with neither result nor error are not replies either.
     private fun JsonObject.matchesId(id: Long): Boolean =
         "method" !in this && ("result" in this || "error" in this) &&
             (this["id"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() == id
@@ -167,8 +167,8 @@ class HttpMcpEndpoint private constructor(
         private val json = Json { ignoreUnknownKeys = true }
 
         /**
-         * 连接并读取工具目录。返回的 endpoint 已经初始化;失败时 [Result.failure] 里是 [McpClientException]。
-         * [clientInfo] 里的 name/version 只用于 initialize,不参与认证。
+         * Connect and read the tool catalog. The returned endpoint is initialized; failures carry [McpClientException] in [Result.failure].
+         * name/version in [clientInfo] are only for initialize, not authentication.
          */
         suspend fun connect(
             serverId: String,
@@ -176,14 +176,14 @@ class HttpMcpEndpoint private constructor(
             http: OkHttpClient = OkHttpClient(),
             headers: Map<String, String> = emptyMap(),
             timeoutSec: Int = 60,
-            clientName: String = "Mika",
+            clientName: String = "Shiina",
             clientVersion: String = "1",
             protocolVersion: String = PROTOCOL_VERSION,
             headerSource: (suspend () -> Map<String, String>)? = null,
         ): Result<HttpMcpEndpoint> = runCatching {
             val parsed = url.toHttpUrlOrNull() ?: throw McpClientException("invalid MCP server URL")
             require(timeoutSec in 1..600) { "timeoutSec must be 1..600" }
-            // 每次请求现取请求头;握手用这一刻的
+            // Fetch headers fresh per request; the handshake uses the current ones.
             val source: suspend () -> Map<String, String> = headerSource ?: { headers }
             @Suppress("NAME_SHADOWING") val headers = source()
             val ids = AtomicLong(0)
@@ -254,7 +254,7 @@ class HttpMcpEndpoint private constructor(
                 pages++
             } while (cursor != null && pages < MAX_TOOL_PAGES)
 
-            // resources/prompts 是可选能力:服务端自称支持却报错时,工具照常可用,不让整个连接失败
+            // resources/prompts are optional: if the server claims support but errors, tools still work and the connection stands.
             val caps = initResult["capabilities"] as? JsonObject
             val resources = if (caps?.get("resources") is JsonObject) {
                 try {
@@ -425,7 +425,7 @@ class HttpMcpEndpoint private constructor(
 
 private val JSON_MEDIA = "application/json".toMediaType()
 
-/** OkHttp 的异步调用包成可取消的 suspend;取消时取消底层 call。 */
+/** Wraps an OkHttp async call as a cancellable suspend; cancelling cancels the underlying call. */
 internal suspend fun Call.await(timeoutSec: Int): Response = suspendCancellableCoroutine { continuation ->
     timeout()?.timeout(timeoutSec.toLong(), TimeUnit.SECONDS)
     continuation.invokeOnCancellation { cancel() }
@@ -440,7 +440,7 @@ internal suspend fun Call.await(timeoutSec: Int): Response = suspendCancellableC
     })
 }
 
-/** SSE 长连接不能设整次调用超时(会在一段时间后掐断流);只等响应头,之后的超时由协议层控制。 */
+/** Long-lived SSE connections cannot have a whole-call timeout (it would cut the stream later); wait only for response headers, later timeouts are protocol-controlled. */
 internal suspend fun Call.awaitStream(): Response = suspendCancellableCoroutine { continuation ->
     continuation.invokeOnCancellation { cancel() }
     enqueue(object : Callback {

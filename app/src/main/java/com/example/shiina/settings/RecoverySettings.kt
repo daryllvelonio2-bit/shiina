@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Phone-operation capability records plus the last boot-restore outcome
- * (adapted from Mika's RecoverySettings). The boot receiver and the setup
+ * (Shiina's RecoverySettings). The boot receiver and the setup
  * UI read the same copy in this process.
  */
 class RecoverySettings(private val prefs: SharedPreferences) : RecoveryConsentStore {

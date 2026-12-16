@@ -1,19 +1,19 @@
 package com.example.shiina.core.screen.uistate
 
 /**
- * 模型给这个任务里的 App 定下的「任务结束时怎么办」:留着(keep)还是关掉(close),附一句原因。
- * 没标过的按默认:留在后台,结束时正在出声的关掉(由手机一侧在任务结束时执行)。同一份 App 再标一次以最后一次为准。
- * [userId] 为 null 是本来那份;另一份(分身、工作资料)写那份用户的编号。
+ * What the model decided for an app in this task, "what to do when the task ends": keep it or close it, with a reason.
+ * Unmarked apps follow the default: left in the background, and ones making sound at the end are closed (done by the phone side when the task ends). Marking the same copy again, the last one wins.
+ * [userId] null is the main copy; for another copy (clone, work profile) write that user's id.
  */
 class AfterTaskMarks {
     data class Mark(val packageName: String, val userId: Int?, val keep: Boolean, val reason: String) {
-        /** 和手机一侧约定的键:本来那份是包名,另一份是 包名@用户。 */
+        /** Key agreed with the phone side: the main copy uses the package name, another copy uses package@user. */
         val key: String get() = key(packageName, userId)
     }
 
     private val marks = LinkedHashMap<String, Mark>()
 
-    /** 记下一条;返回这份 App 之前的那一条(没有为 null)。 */
+    /** Record one; returns this app's previous entry (null when there was none). */
     @Synchronized
     fun mark(packageName: String, userId: Int?, keep: Boolean, reason: String): Mark? {
         val m = Mark(packageName, userId, keep, reason)

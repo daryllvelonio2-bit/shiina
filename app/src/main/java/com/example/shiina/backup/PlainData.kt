@@ -6,7 +6,7 @@ import javax.crypto.AEADBadTagException
 
 /**
  * The ledger for the files that older builds stored **in plaintext** on purpose
- * (memory, profile, task memory — see `docs/mika-parity-todo.md` A43): which paths
+ * (memory, profile, task memory — see `docs/shiina-parity-todo.md` A43): which paths
  * they are, which keystore alias they use, and the one helper that tells an old
  * unversioned file apart from a fresh one.
  *
@@ -35,6 +35,23 @@ object PlainData {
 
     /** Every keystore alias mentioned in [FILES]. */
     val ALIASES: Set<String> = FILES.values.toSet()
+
+    /**
+     * D3/M17: prefs values that are sealed with a keystore alias, as
+     * prefs-file -> (key, alias) pairs. [BackupPrefs.encryptedKeys] folds these
+     * in, so this table and the backup registry cannot drift apart.
+     *
+     * Empty today, honestly: the remaining sealed stores in this tree (voice
+     * credentials in `shiina_voice`, call credentials/personas/records in
+     * `shiina_calls`, provider keys and env vars) each seal *fields inside a
+     * JSON document*, which is neither of the two registered shapes
+     * ([BackupPrefs.Shape.WHOLE] for a value that is one sealed text,
+     * [BackupPrefs.Shape.JSON_MAP] for a JSON object of sealed texts). They are
+     * therefore excluded from a backup whole rather than carried, and the media
+     * service keys — which do use the JSON-map shape — are registered directly
+     * in [BackupPrefs.SECRET_KEYS].
+     */
+    val PREFS: Map<String, Pair<String, String>> = emptyMap()
 
     /** Keystore cipher for [alias]. The alias must not change: changing it would orphan files sealed with it. */
     fun cipher(alias: String): KeyCipher = KeystoreKeyCipher(alias)

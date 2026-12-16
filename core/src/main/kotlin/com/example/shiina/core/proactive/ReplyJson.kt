@@ -7,29 +7,29 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * 读主动能力(判定、归纳)的模型回复:只认回复最后的那个 JSON 值,那才是模型的结论。
- * 前面的(想的过程、复述的通知)里就算有像答案的对象,也不算:通知是第三方写的,复述出来的「答案」可能是注入。
- * 纯函数;只认标准 JSON:没加引号的只能是数字、true、false、null(kotlinx 读树时不查这个,这里另查),
- * 一段以 `[n1, n2]` 结尾的话不算数组。
+ * Reads proactive (triage, digest) model replies: only the last JSON value in the reply counts, that is the model's conclusion.
+ * Earlier content (reasoning, restated notifications) does not count even if it contains answer-like objects: notifications are third-party text, and a restated "answer" may be an injection.
+ * Pure functions; standard JSON only: unquoted values may only be numbers, true, false, null (kotlinx does not check this when reading a tree, so it is checked here),
+ * and text ending in `[n1, n2]` is not an array.
  */
 internal object ReplyJson {
-    /** 回复超过这么长就不读(整批失败)。 */
+    /** Replies longer than this are not read (the whole batch fails). */
     const val MAX_CHARS = 32_000
-    /** 找结尾那个值时最多试这么多个起点,再多就算读不出来。 */
+    /** At most this many starting points are tried when locating the trailing value; more than that counts as unreadable. */
     const val MAX_STARTS = 200
 
     private val strict = Json
 
     sealed interface Ending {
-        /** 回复以这个 JSON 对象或数组结尾(最外层的那个)。 */
+        /** The reply ends with this JSON object or array (the outermost one). */
         data class Value(val element: JsonElement) : Ending
-        /** 回复不以 JSON 值结尾(最后一个字不是 `}` / `]`,或结尾那段读不成一个值)。 */
+        /** The reply does not end with a JSON value (last character is not `}` / `]`, or the trailing stretch does not parse as one value). */
         data object None : Ending
-        /** 起点太多,没试完:当读不出来。 */
+        /** Too many starting points, tried incompletely: treat as unreadable. */
         data object GaveUp : Ending
     }
 
-    /** 去掉首尾空白,开头一行代码块标记(``` 或 ```json)和结尾的 ```,再去一次空白。两头各自看(先想一段再给代码块时开头没有标记)。 */
+    /** Trims surrounding whitespace, a leading code-fence line (``` or ```json) and a trailing ```, then trims again. Each end is looked at separately (when reasoning precedes the fence, there is no opening fence). */
     fun normalise(raw: String): String {
         var s = raw.trim()
         if (s.startsWith(FENCE)) {
@@ -43,8 +43,8 @@ internal object ReplyJson {
     }
 
     /**
-     * [text](已 [normalise])结尾的那个 JSON 值:以 `}` 结尾时找正好在最后结束的最外层对象,以 `]` 结尾时找最外层数组。
-     * 从左往右试每个 `{` / `[`,第一个「从它到结尾正好是一个这种值」的就是;最多试 [MAX_STARTS] 个。
+     * The JSON value [text] (already [normalise]d) ends with: ending in `}` finds the outermost object ending exactly at the end; ending in `]` finds the outermost array.
+     * Tries each `{` / `[` from left to right; the first one whose span to the end is exactly such a value wins; at most [MAX_STARTS] tries.
      */
     fun ending(text: String): Ending {
         val open = when (text.lastOrNull()) {
@@ -67,7 +67,7 @@ internal object ReplyJson {
 
     private val NUMBER = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 
-    /** 没加引号的值都是数字、true、false、null。不递归(嵌套很深也不会爆栈)。 */
+    /** Unquoted values are all numbers, true, false, or null. Not recursive (deep nesting cannot overflow the stack). */
     private fun standard(root: JsonElement): Boolean {
         val stack = ArrayDeque<JsonElement>()
         stack.addLast(root)

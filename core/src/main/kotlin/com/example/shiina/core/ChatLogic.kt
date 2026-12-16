@@ -1,6 +1,6 @@
 package com.example.shiina.core
 
-/** Pure logic recreated from Mika's chat copy rules, branded for Shiina. */
+/** Pure logic for Shiina's chat copy rules. */
 object ChatLogic {
     fun greetingForHour(hour: Int): String = when (hour) {
         in 5..10 -> "Good morning"
@@ -8,8 +8,6 @@ object ChatLogic {
         in 18..22 -> "Good evening"
         else -> "Up late"
     }
-
-    const val VALUE_LINE = "Just say it, and Shiina gets it done"
 
     fun placeholder(hasHistory: Boolean, busy: Boolean, answered: Boolean, hasVoice: Boolean): String {
         if (answered) return if (hasVoice) "Type your answer, or hold to talk" else "Answer Shiina’s question"

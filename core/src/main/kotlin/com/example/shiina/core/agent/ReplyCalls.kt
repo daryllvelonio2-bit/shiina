@@ -13,7 +13,7 @@ private const val PROGRESS_CALL = "task_progress"
 internal fun List<Part>.firstActionCall(): Part.ToolCall? =
     filterIsInstance<Part.ToolCall>().firstOrNull { it.name != PROGRESS_CALL }
 
-/** 保留提供方原有的调用顺序和 ID。误写成调用的进度走文字块的校验，实际动作仍只执行一个。 */
+/** Preserve the provider's original call order and IDs. Progress miswritten as a call goes through the text-block validation; still only one actual action executes. */
 internal class ReplyCalls(parts: List<Part>, accept: (CompletionPlanBlock.Extracted) -> Boolean) {
     private val calls = parts.filterIsInstance<Part.ToolCall>()
     val actions = calls.filter { it.name != PROGRESS_CALL }
@@ -38,17 +38,17 @@ internal class ReplyCalls(parts: List<Part>, accept: (CompletionPlanBlock.Extrac
                 put("message", Feedback["parallel_call_skipped"])
             }.toString(), isError = true)
         }
-        return Message(Role.Tool, results, Author.Mika)
+        return Message(Role.Tool, results, Author.Shiina)
     }
 
-    /** 回复被输出上限截断:参数可能只写了一半,一个调用也不执行,每个动作调用回一条截断错误让模型重来。 */
+    /** Reply truncated by the output limit: parameters may be only half written, so no call executes and each action call gets one truncation error for the model to redo. */
     fun truncated(): Message = Message(Role.Tool, calls.map { call ->
         reports[call.id] ?: Part.ToolResult(call.id, buildJsonObject {
             put("ok", false)
             put("error", TRUNCATED_CALL)
             put("message", Feedback["truncated_call"])
         }.toString(), isError = true)
-    }, Author.Mika)
+    }, Author.Shiina)
 
     companion object {
         const val TRUNCATED_CALL = "truncated_tool_call"

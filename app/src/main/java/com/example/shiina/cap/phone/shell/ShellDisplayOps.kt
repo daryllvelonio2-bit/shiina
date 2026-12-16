@@ -12,10 +12,10 @@ import com.example.shiina.cap.phone.shell.ShellService.Companion.FLAG_OWN_DISPLA
 import com.example.shiina.cap.phone.shell.ShellService.Companion.displayFlags
 import com.example.shiina.cap.phone.shell.ShellService.Companion.IME_POLICY
 
-// 助手服务:虚拟屏创建、亮屏保活、方向同步与窗口模式
+// Helper service: virtual display creation, staying awake, orientation sync, and window modes
 internal fun ShellService.createVirtualDisplay(surface: Surface, width: Int, height: Int, dpi: Int, trusted: Boolean): Int {
     val flags = displayFlags(Build.VERSION.SDK_INT, trusted)
-    val vd = displayManager.createVirtualDisplay("mika-agent", width, height, dpi, surface, flags)
+    val vd = displayManager.createVirtualDisplay("shiina-agent", width, height, dpi, surface, flags)
     val id = vd.display.displayId
     synchronized(displays) { displays[id] = vd }
     setFullscreenWindowingMode(id)
@@ -36,7 +36,7 @@ internal fun ShellService.pokeDisplay(displayId: Int): Boolean {
     }
 }
 
-/** 这块屏所在的显示组(DisplayInfo.displayGroupId,隐藏字段);读不到为 null。 */
+/** The display group this display belongs to (DisplayInfo.displayGroupId, a hidden field); null when unreadable. */
 @SuppressLint("PrivateApi")
 internal fun ShellService.displayGroup(displayId: Int): Int? = runCatching {
     val global = Class.forName("android.hardware.display.DisplayManagerGlobal").getMethod("getInstance").invoke(null)!!
@@ -44,13 +44,13 @@ internal fun ShellService.displayGroup(displayId: Int): Int? = runCatching {
     info.javaClass.getField("displayGroupId").getInt(info)
 }.getOrNull()
 
-/** 只往这个服务自己建的虚拟屏上启动,调用方传错屏号(比如主屏)也不会打扰用户。 */
+/** Launch only onto virtual displays this service itself created, so a caller passing a wrong display id (such as the main screen) cannot disturb the user. */
 internal fun ShellService.ownDisplay(displayId: Int): Boolean = synchronized(displays) { displayId in displays }
 
 /**
- * STEAL_TOP_FOCUS_DISABLED 保住主屏焦点,但有的系统因此不再采纳后台 Activity 的转屏请求。
- * 有 Mika 的屏时开一个方向监听,只纠正自己这块屏的方向,保留原来的焦点隔离。
- * 监听在锁外建(注册要走 binder);两次建屏同时进来时只留一个,多出来的关掉。
+ * STEAL_TOP_FOCUS_DISABLED protects main-screen focus, but on some systems it also makes the system ignore background-activity display-move requests.
+ * While a Shiina display exists, run an orientation watcher that corrects only this display's orientation, keeping the focus isolation.
+ * The watcher is created outside the lock (registration needs a binder call); concurrent display creations keep only one watcher, and the extras are closed.
  */
 internal fun ShellService.ensureOrientationWatch() {
     if (Build.VERSION.SDK_INT < 34 || synchronized(displays) { orientationWatch != null }) return
@@ -70,8 +70,8 @@ internal fun ShellService.ensureOrientationWatch() {
 }
 
 /**
- * 按各屏最上面任务的应用窗口比例纠正屏方向。锁里只拍一份屏的快照;
- * 查任务、读字段、freezeDisplayRotation 和退回的 `wm` 命令都在锁外,不挡建屏、放屏和启动。
+ * Correct each display's orientation from its top task's app-window aspect. Inside the lock, only snapshot the displays;
+ * task queries, field reads, freezeDisplayRotation, and fallback `wm` commands all run outside the lock, never blocking creation, release, or launches.
  */
 @SuppressLint("PrivateApi")
 internal fun ShellService.syncDisplayOrientations() {
@@ -83,7 +83,7 @@ internal fun ShellService.syncDisplayOrientations() {
         val taskId = TASK_INFO.getField("taskId").getInt(task)
         val compat = runCatching { TASK_INFO.getField("appCompatTaskInfo").get(task) }.getOrNull() ?: task
         val cls = compat.javaClass
-        // 安卓 15 起另有明确的 letterbox 标志;14 的宽高只在部分 letterbox 模式下填充。
+        // From Android 15 there is an explicit letterbox flag; on 14 the dimensions are filled only in some letterbox modes.
         if (runCatching { cls.getField("topActivityBoundsLetterboxed").getBoolean(compat) }.getOrDefault(true).not()) return@runCatching
         val width = runCatching { cls.getField("topActivityLetterboxWidth").getInt(compat) }.getOrDefault(0)
         val height = runCatching { cls.getField("topActivityLetterboxHeight").getInt(compat) }.getOrDefault(0)
@@ -93,27 +93,27 @@ internal fun ShellService.syncDisplayOrientations() {
             mode.physicalWidth, mode.physicalHeight, display.rotation, width, height,
             requestedOrientations[taskId] ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED,
         ) ?: return@runCatching
-        // 快照之后这块屏可能已经放掉了
+        // This display may already have been released after the snapshot
         if (!ownDisplay(id)) return@runCatching
         val ok = runCatching {
             val wm = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null)!!
             val method = wm.javaClass.methods.first { it.name == "freezeDisplayRotation" }
-            if (method.parameterTypes.size == 3) method.invoke(wm, id, rotation, "mika") else method.invoke(wm, id, rotation)
+            if (method.parameterTypes.size == 3) method.invoke(wm, id, rotation, "shiina") else method.invoke(wm, id, rotation)
         }.isSuccess
         if (!ok) exec("wm", "user-rotation", "-d", "$id", "lock", "$rotation")
     }.onFailure { Log.w(TAG, "orientation sync failed on display $id", it) }
 }
 
 /**
- * 只设置刚建好的 Mika 屏,不改主屏。有的系统会把新建的外接/虚拟屏默认设成 freeform,
- * App 因此缩成小窗,无障碍坐标还会受窗口缩放影响。建屏后、启动任何页面前明确使用全屏模式,
- * 后续的 App 启动、页面跳转和从主屏挪回来的任务都沿用这块屏的策略。
+ * Configure only the just-created Shiina display, never the main screen. Some systems default a new external/virtual display to freeform,
+ * shrinking apps into small windows and making accessibility coordinates suffer from window scaling. Right after creation, before launching anything, explicitly use fullscreen mode,
+ * and later launches, page jumps, and tasks moved back from the main screen all inherit this display's policy.
  */
 @SuppressLint("PrivateApi")
 internal fun ShellService.setFullscreenWindowingMode(displayId: Int) {
     runCatching {
         val wm = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null)!!
-        // WindowConfiguration.WINDOWING_MODE_FULLSCREEN = 1 (隐藏常量)
+        // WindowConfiguration.WINDOWING_MODE_FULLSCREEN = 1 (hidden constant)
         wm.javaClass.getMethod("setWindowingMode", Int::class.java, Int::class.java).invoke(wm, displayId, 1)
     }.onFailure {
         Log.w(TAG, "setWindowingMode failed, falling back to wm", it)
@@ -123,7 +123,7 @@ internal fun ShellService.setFullscreenWindowingMode(displayId: Int) {
     }
 }
 
-/** IWindowManager.setDisplayImePolicy:输入法不弹到用户的主屏。选哪种策略见 IME_POLICY。 */
+/** IWindowManager.setDisplayImePolicy: the IME never pops onto the user's main screen. See IME_POLICY for the chosen strategy. */
 @SuppressLint("PrivateApi")
 internal fun ShellService.setImePolicy(displayId: Int) {
     runCatching {

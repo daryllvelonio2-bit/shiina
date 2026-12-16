@@ -4,29 +4,29 @@ import com.example.shiina.core.model.usage.TaskCost
 import kotlinx.serialization.Serializable
 
 /**
- * 一次运行的小结,全部由运行记录里的事件算出(纯函数,见 [of]),落盘后不随事件清理而丢(见 [RunMetricsStore])。
- * 时间都从 [RunEvent.TaskStarted] 算起:之前的准备(载入知识、连手机)不计。
+ * A summary of one run, computed entirely from events in its run record (pure function, see [of]); persisted so it survives event cleanup (see [RunMetricsStore]).
+ * All times count from [RunEvent.TaskStarted]: preparation before it (loading knowledge, connecting to the phone) is excluded.
  *
- * - [totalMs]:开始到 [RunEvent.TaskEnded];没结束的([ended] 为 false)到最后一个事件。
- * - [firstFeedbackMs]:开始到用户第一次看到这次运行的实际进展——最早一条真执行了的模型回复到手([RunEvent.ModelReply.repliedAtMs],
- *   旧记录用它的 [RunEvent.atMs]):这时界面显示它的进度说明、要做的事或回答;或最早一条活动(回放不经模型时,第一步做完)。
- *   改派掉的轻量模型回复不算(用户看不到);回答逐段显示时第一段字会更早,没记录,不算。两样都没有为 null。
- * - [modelCalls]:模型回复事件数,即主循环的请求次数(含改派掉的轻量模型回复,[lightCalls] 是其中轻量模型的);
- *   [callsWithoutUsage] 是其中服务商没报用量的。token 是这些回复的用量之和([inputTokens] 含 [cachedTokens])。
- * - [allCalls] 等:运行期间经计量的全部外层逻辑调用([RunEvent.ModelCalls],含旁路调用和外层重试);
- *   [allHttpCalls] 是实际 HTTP 请求数(另含适配器内部重发),旧记录没有这项时为 null。
- * - [modelMs]:各次回复的请求耗时之和(最后一次请求发出到收完);之前失败的请求和退避另记在 [retryWaitMs]。
- * - [observeMs] / [actMs]:顶层工具调用(模型直接调的、回放的)的执行耗时,按执行入口给活动定的种类分:风险为只读的是读
- *   (读屏、读网页、列元素、截图、查资料……),其余是操作(点、输入、滑、打开 App……)。一批动作、页面脚本的外层调用里,
- *   子步中的读计入读、其余计入操作,不重复计;没有活动的控制类调用(等待、问用户、请确认、交给用户、说做不成)不算读也不算操作。
- *   [uiWaitMs] 是各次调用为节奏有意停的时间(ToolResult.waitMs,一批动作记在外层;名字沿用旧的),不算操作;
- *   等界面稳定的时间看 [settleMs]。
- * - [settleMs] / [typeMs] / [paceMs] / [readMs] / [shotMs] / [ocrMs] / [gestureMs]:各步(含子步,各记各的不重复)里等界面稳定或变化、
- *   一段一段打字、为节奏有意停、读控件树、截图给模型、认屏上文字、动作本身的时间之和(见 [StepTiming]);都含在读、操作的耗时里,
- *   互不重叠,用来看慢在哪。旧记录没有这几项为 0。
- * - [otherMs]:总时长减模型、读、操作,剩下的是等用户、重试退避、控制类调用、核查与其他开销。
- * - [steps]:主循环走到第几轮(真执行了的回复里最大的步号);[observeCalls] / [actCalls] 是读、操作各做了几次(含子步)。
- * - [outcome]:[RunEvent.TaskEnded.outcome],没结束为 unfinished;[failKind] 是失败的类别;[judged] 是交出回答后另判的结局。
+ * - [totalMs]:- [totalMs]: start to [RunEvent.TaskEnded]; when unfinished ([ended] false), to the last event.
+ * - [firstFeedbackMs]:- [firstFeedbackMs]: start to the user's first sight of actual progress on this run - the earliest truly-executed model reply arriving ([RunEvent.ModelReply.repliedAtMs],
+ *     old records use its [RunEvent.atMs]): the UI then shows its progress note, task, or answer; or the earliest activity (when replay bypasses the model, the first step finishing).
+ *     A reassigned light-model reply does not count (the user never sees it); when an answer streams in segments the first segment would be earlier, but it is unrecorded and does not count. Null when neither exists.
+ * - [modelCalls]:- [modelCalls]: model-reply event count, i.e. main-loop request count (including reassigned light-model replies; [lightCalls] of them are the light model's);
+ *   [callsWithoutUsage]   [callsWithoutUsage] of them had no usage reported by the provider. Tokens are the sum of these replies' usage ([inputTokens] includes [cachedTokens]).
+ * - [allCalls] - [allCalls] etc.: all metered outer logical calls during the run ([RunEvent.ModelCalls], including side calls and outer retries);
+ *   [allHttpCalls]   [allHttpCalls] is the actual HTTP request count (additionally including adapter-internal resends), null when old records lack it.
+ * - [modelMs]:- [modelMs]: sum of each reply's request duration (last request sent to reply completed); earlier failed requests and backoff are recorded separately in [retryWaitMs].
+ * - [observeMs] / [actMs]:- [observeMs] / [actMs]: top-level tool-call execution time (model-called, replayed), split by the activity kind given at the execution entry: read-only risk is a read
+ *   (  (screen reads, web reads, element lists, screenshots, lookups...), the rest are actions (taps, typing, swipes, opening apps...). Inside an outer batch call or page script,
+ *     reads among substeps count as reads and the rest as actions, without double counting; control calls with no activity (waiting, asking the user, requesting confirmation, handing to the user, saying it cannot be done) count as neither read nor action.
+ *   [uiWaitMs]   [uiWaitMs] is each call's deliberate pacing pause (ToolResult.waitMs, recorded on the outer call for a batch; the name is retained from before), not an action;
+ *     UI-settling time is in [settleMs].
+ * - [settleMs] / [typeMs] / [paceMs] / [readMs] / [shotMs] / [ocrMs] / [gestureMs]:- [settleMs] / [typeMs] / [paceMs] / [readMs] / [shotMs] / [ocrMs] / [gestureMs]: summed over steps (substeps each record their own, no double counting) - waiting for the UI to settle or change,
+ *     typing segment by segment, deliberate pacing pauses, reading the control tree, screenshots for the model, recognizing on-screen text, and the actions themselves (see [StepTiming]); all are inside read/action durations,
+ *     non-overlapping, to show where time went. Zero in old records lacking them.
+ * - [otherMs]:- [otherMs]: total minus model, reads, and actions; the remainder is waiting for the user, retry backoff, control calls, verification, and other overhead.
+ * - [steps]:- [steps]: which main-loop round was reached (the largest step number among truly-executed replies); [observeCalls] / [actCalls] are how many reads/actions there were (including substeps).
+ * - [outcome]:[RunEvent.TaskEnded.outcome],- [outcome]: [RunEvent.TaskEnded.outcome], unfinished when not ended; [failKind] is the failure category; [judged] is the outcome judged after handing over the answer.
  */
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
@@ -69,15 +69,15 @@ data class RunMetrics(
 ) {
     val otherMs: Long get() = (totalMs - modelMs - observeMs - actMs).coerceAtLeast(0)
 
-    /** 输入加输出(缓存命中含在输入里)。 */
+    /** Input plus output (cache hits included in input). */
     val tokens: Long get() = inputTokens + outputTokens
 
-    /** 办成了:报了成功(含没能核实的),交出回答后也没判成只办了一部分或办不到。 */
+    /** Done: success was reported (including unverified), and the post-answer judgment also did not find it only partly done or impossible. */
     val succeeded: Boolean get() = outcome in SUCCESS && judged !in NOT_DONE
 
     /**
-     * 按事件顺序累计;[build] 随时可调。运行记录的写线程用它边写边算,不必在收尾时重读整份记录。
-     * 只留每个工具结果的几项数字,不留原文。
+     * Accumulate in event order; [build] can be called any time. The run record's write thread uses it to compute while writing, without re-reading the whole record at finish.
+     * Keeps only a few numbers per tool result, no raw text.
      */
     class Builder(private val runId: String = "") {
         private class Tool(val step: Int, val source: String, val callId: String?, val durationMs: Long, val waitMs: Long)
@@ -100,7 +100,7 @@ data class RunMetrics(
         private var judged: String? = null
         private val tools = mutableListOf<Tool>()
         private var parts = StepTiming()
-        /** (来源, 步, 调用 id) → 活动种类(observe / act)。 */
+        /** ((source, step, call id) -> activity kind (observe / act). */
         private val kinds = HashMap<Triple<String, Int, String?>, String>()
 
         fun add(e: RunEvent) {
@@ -140,7 +140,7 @@ data class RunMetrics(
             if (firstFeedback == null || at < firstFeedback!!) firstFeedback = at
         }
 
-        /** 没有开始事件(记录开了却没跑起来)时为 null。 */
+        /** Null when there is no start event (the record opened but never ran). */
         fun build(): RunMetrics? {
             val start = started ?: return null
             val end = ended
@@ -151,13 +151,13 @@ data class RunMetrics(
             for (t in top) {
                 val kind = kindOf(t)
                 val inner = nested.filter { it.step == t.step }
-                // 外层调用的耗时已含子步:子步里的读计入读,余下的算操作
+                // An outer call's duration already includes substeps: reads among substeps count as reads, the rest as actions
                 val innerObserve = inner.filter { kindOf(it) == OBSERVE }.sumOf { it.durationMs }.coerceAtMost(t.durationMs)
                 when {
                     kind == OBSERVE -> observe += t.durationMs
-                    // 外层调用记的 waitMs 是子步之后按条件等界面的时间,不在子步里,也不算操作
+                    // waitMs on the outer call is the post-substep wait for the UI by condition, not inside substeps and not an action
                     inner.isNotEmpty() -> { observe += innerObserve; act += (t.durationMs - innerObserve - t.waitMs).coerceAtLeast(0) }
-                    // 为节奏补的停留(waitMs)算等待,不算操作
+                    // Pacing top-up dwell (waitMs) counts as waiting, not as an action
                     kind != null -> act += (t.durationMs - t.waitMs).coerceAtLeast(0)
                     else -> Unit
                 }
@@ -209,19 +209,19 @@ data class RunMetrics(
         private const val OBSERVE = "observe"
         private const val ACT = "act"
         private const val ROLE_LIGHT = "light"
-        /** 包在外层调用里的子步:一批动作里的一步、页面脚本里的一个动作。 */
+        /** A substep wrapped in an outer call: one step of a batch, or one action in a page script. */
         private val NESTED = setOf("batch", "script")
         private val SUCCESS = setOf("succeeded", "unverified")
         private val NOT_DONE = setOf("partial", "not_possible")
 
-        /** 一次运行的小结;没有开始事件时为 null。 */
+        /** A summary of one run; null when there is no start event. */
         fun of(events: List<RunEvent>, runId: String = ""): RunMetrics? = Builder(runId).apply { events.forEach(::add) }.build()
     }
 }
 
 /**
- * 多次运行的汇总([of]):办成率、用时与第一次反馈的中位数、平均来回次数与 token,以及时间的去向(各项之和占总时长之和)。
- * 第一次反馈只在有这一项的运行里取中位数;一次都没有为 null。
+ * Aggregate over many runs ([of]): success rate, median duration and first-feedback time, mean round trips and tokens, and where time went (each item's share of total duration).
+ * First feedback is medianed only over runs that have it; null when none ever had it.
  */
 data class RunStats(
     val runs: Int,
@@ -253,7 +253,7 @@ data class RunStats(
             otherMs = runs.sumOf { it.otherMs },
         )
 
-        /** 中位数;偶数个取中间两个的平均(向下取整)。空表为 null。 */
+        /** Median; for an even count, the mean of the two middle values (rounded down). Null for an empty table. */
         fun median(xs: List<Long>): Long? {
             if (xs.isEmpty()) return null
             val s = xs.sorted()

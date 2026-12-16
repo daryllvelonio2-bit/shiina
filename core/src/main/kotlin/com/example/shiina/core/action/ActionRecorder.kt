@@ -11,8 +11,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import com.example.shiina.core.tool.Verb
 
 /**
- * 动作的运行记录:工具结果、确认关卡、画面。截图编号在这里统一发(循环自己存的画面也从这里取号)。
- * 记录失败不影响任务。[saveScreen] 为 null 时子步画面不存(编号也不发)。
+ * The run record of actions: tool results, confirmation gates, screens. Screenshot ids are issued centrally here (screens the loop stores itself also take their ids from here).
+ * A recording failure does not affect the task. When [saveScreen] is null, sub-step screens are not stored (and no ids are issued).
  */
 class ActionRecorder(
     private val sink: RunSink,
@@ -33,7 +33,7 @@ class ActionRecorder(
         } catch (x: CancellationException) {
             throw x
         } catch (x: Throwable) {
-            // 记录失败不影响任务
+            // A recording failure does not affect the task
         }
     }
 
@@ -41,15 +41,15 @@ class ActionRecorder(
         event(RunEvent.Confirmation(clock(), hit.action.name, RunEvent.clip(Redactor.text(hit.matched)), null, null, decision))
 
     /**
-     * 最近一次改了状态的动作(界面上改东西、对外、不可逆,或沙箱里的写操作;报了失败、也没说界面变了的不算)执行之前证据账本的位置;
-     * 之后没有重新读过,回答交出前要另请核查(见 AnswerReview)。还没有这样的动作为 null。
+     * The evidence-ledger position before the most recent state-changing action (changed something on screen, outward, irreversible, or a write operation in the sandbox; actions that reported failure and did not say the UI changed do not count);
+     * if nothing was re-read afterwards, a review must be requested before the answer is handed out (see AnswerReview). Null when there has been no such action yet.
      */
     var lastChangeMark: Int? = null
         private set
 
     fun noteChange(ledgerMark: Int) { lastChangeMark = ledgerMark }
 
-    /** 本任务里放行了几个对外或不可逆的动作(发送、提交、下单、删除……);回答交出前据此决定要不要请核查模型。 */
+    /** How many outward or irreversible actions (send, submit, place order, delete...) were allowed in this task; used before handing out the answer to decide whether to ask a review model. */
     var outwardActs = 0
         private set
 
@@ -59,19 +59,19 @@ class ActionRecorder(
             risk.level.name, risk.payment, decision))
     }
 
-    /** 一次调用的结果;[content] 是交给模型(或调用方)的那份,[extra] 是只进运行记录的字段。 */
+    /** The result of one call; [content] is the copy handed to the model (or caller), [extra] is a field that goes only into the run record. */
     fun result(
         step: Int, tool: String, verb: Verb?, content: JsonObject, extra: JsonObject, changed: Boolean?, shotId: Int?, durationMs: Long,
         source: String, callId: String, waitMs: Long = 0, timing: StepTiming? = null,
     ) {
-        // 用户的回答可能是验证码一类,不进运行记录
+        // The user's answer may be a verification code or similar; it does not enter the run record
         val shown = if (verb == Verb.AskUser && content.containsKey("answer")) JsonObject(content + ("answer" to JsonPrimitive(HIDDEN_ANSWER))) else content
         val recorded = Redactor.result(verb, shown).let { if (extra.isEmpty()) it else JsonObject(it + extra) }
         event(RunEvent.ToolResult(clock(), step, tool, RunEvent.clipResult(Redactor.text(recorded.toString())), changed, shotId, durationMs,
             waitMs = waitMs, source = source, callId = callId, timing = timing?.takeIf { it.any }))
     }
 
-    /** 当场存一张子步画面,返回截图编号;不存画面时为 null。 */
+    /** Store one sub-step screen on the spot and return its screenshot id; null when screens are not stored. */
     fun saveFrame(png: ByteArray): Int? {
         val save = saveScreen ?: return null
         val id = nextShot()
@@ -80,12 +80,12 @@ class ActionRecorder(
         } catch (x: CancellationException) {
             throw x
         } catch (x: Throwable) {
-            // 同上
+            // Same as above
         }
         return id
     }
 
     private companion object {
-        const val HIDDEN_ANSWER = "(用户的回答,不记录)"
+        const val HIDDEN_ANSWER = "(the user's answer, not recorded)"
     }
 }

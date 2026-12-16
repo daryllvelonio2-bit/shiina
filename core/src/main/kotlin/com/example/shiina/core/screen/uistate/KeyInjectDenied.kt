@@ -3,9 +3,9 @@ package com.example.shiina.core.screen.uistate
 import com.example.shiina.core.prompt.Feedback
 
 /**
- * 动作里有按键被系统以缺注入权限拒绝时(见 [com.example.shiina.core.device.shell.KeyInjection])改写给模型的结果:
- * 失败的换成错误码 [REASON],说清是系统拒绝、重试没用;成功的(换别的路做成了)附一句提醒。
- * [fix] 是给用户的改法(按厂商点名那个开关,本地化文字),原样附上,模型转告用户。
+ * The result rewritten for the model when a key in an action was rejected by the system for lacking injection permission (see [com.example.shiina.core.device.shell.KeyInjection]):
+ * failures become the error code [REASON], stating plainly that the system refused and retrying will not help; successes (completed another way) get a reminder sentence.
+ * [fix] is the remedy for the user (naming that vendor's switch, localized text), attached as-is for the model to pass on.
  */
 object KeyInjectDenied {
     const val REASON = "key_inject_denied"

@@ -1,29 +1,29 @@
 ---
 name: ctrip.com
-display: 携程旅行
-description: 酒店、机票、火车票、旅游与门票等旅行查询和预订
+display: Ctrip Travel
+description: Travel search and booking for hotels, flights, trains, tours and tickets
 domains: ["ctrip.com", "m.ctrip.com", "hotels.ctrip.com", "flights.ctrip.com", "trains.ctrip.com", "vacations.ctrip.com"]
-aliases: ["携程", "携程旅行", "Ctrip", "携程网"]
+aliases: ["Ctrip", "Ctrip Travel"]
 open: ctrip.com
 mode: desktop
 ---
-## 是什么
-携程旅行提供酒店、机票、火车票、旅游、门票、用车及商旅服务。首页搜索可按目的地、酒店、景点或航班号查找内容。
+## What it is
+Ctrip Travel provides hotels, flights, trains, tours, tickets, car booking and business-travel services. Home search can look up content by destination, hotel, attraction or flight number.
 
-## 页面与网址
-- 首页:`https://www.ctrip.com/`;移动站为 `https://m.ctrip.com/`。
-- 酒店:`https://hotels.ctrip.com/`,按目的地及入住信息查酒店。
-- 机票:`https://flights.ctrip.com/`;国内机票频道为 `https://flights.ctrip.com/online/channel/domestic`。
-- 航班时刻:`https://flights.ctrip.com/schedule/`。
-- 火车票:`https://trains.ctrip.com/`。
-- 旅游度假:`https://vacations.ctrip.com/`。
+## Pages and URLs
+- Home: `https://www.ctrip.com/`; mobile site `https://m.ctrip.com/`.
+- Hotels: `https://hotels.ctrip.com/`, search hotels by destination and stay information.
+- Flights: `https://flights.ctrip.com/`; domestic flights channel `https://flights.ctrip.com/online/channel/domestic`.
+- Flight schedules: `https://flights.ctrip.com/schedule/`.
+- Trains: `https://trains.ctrip.com/`.
+- Tours and holidays: `https://vacations.ctrip.com/`.
 
-## 功能
-- **酒店**:按城市、酒店或目的地查询,结果可显示酒店位置、价格和榜单等信息。
-- **机票**:查询航班、时刻和票价;机票频道与酒店频道使用不同子域名。
-- **火车票**:按出发地、目的地和日期查车次、发到站、时刻、票价及部分中转方案。
-- **旅游与门票**:提供旅游线路、自由行、周边游、景点及活动等内容。
-- **社区与个人内容**:首页可见社区、消息和我的等入口。
+## Features
+- **Hotels**: query by city, hotel or destination; results can show hotel location, prices and rankings.
+- **Flights**: query flights, schedules and fares; the flights channel and hotels channel use different subdomains.
+- **Trains**: look up trains, departure/arrival stations, times, fares and some transfer options by departure, destination and date.
+- **Tours and tickets**: provides tour itineraries, independent travel, nearby tours, attractions and activities.
+- **Community and personal content**: Home shows entries such as Community, Messages and Mine.
 
-## 已知现象
-查询结果和价格依赖目的地、日期及实时库存。部分频道正文由动态加载产生,直接读取时可能只剩页脚;这不表示频道没有查询功能。
+## Known quirks
+Query results and prices depend on destination, dates and live inventory. Some channel bodies are produced by dynamic loading, and reading directly may leave only the footer; this does not mean the channel has no query feature.

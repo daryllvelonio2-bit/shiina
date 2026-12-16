@@ -17,7 +17,7 @@ import kotlinx.serialization.json.contentOrNull
 import com.example.shiina.core.tool.ToolIndex
 import com.example.shiina.core.tool.Verb
 
-/** [estimate]:[messages] 的 token 粗估(未校准),发出后和真实用量比对用。[rewritten]:这次是否改写了请求前缀。 */
+/** [estimate]: rough token estimate of [messages] (uncalibrated), compared with actual usage after sending. [rewritten]: whether this time rewrote the request prefix. */
 data class Compressed(
     val messages: List<Message>,
     val foldedSteps: Int,
@@ -26,66 +26,66 @@ data class Compressed(
 )
 
 /**
- * 请求按缓存分区:区 0 系统提示词与工具(任务内不变)→ 区 1 开局上下文(只写一次)→ 区 2 历史(只追加)→ 区 3 尾部
- * (这一步的结果、画面、运行时状态)。服务商按前缀缓存,所以发过的消息平常一律原样再发。
+ * Requests are partitioned for caching: zone 0 system prompt and tools (fixed within a task) -> zone 1 opening context (written once) -> zone 2 history (append-only) -> zone 3 tail
+ * (this step's result, image, runtime state). Providers cache by prefix, so sent messages are normally resent verbatim.
  *
- * 只在整份请求的大小([UsageMeter]:最近一次真实用量 + 之后的估算)越过触发点([ContextLimits.trigger])时压缩一次:
- * 先把最近 [keepRecent] 次工具往返之前的旧结果、旧图缩短
- * ([HistoryPruner.prune]),还超就把这些往返折成一条确定性的「之前的步骤」摘要(不调模型);任务原话、插话、参考资料、
- * 交回与追问的往返不折。压缩要压到 [ContextLimits.target] 以下(压不到就用能压到的最小一级),
- * 之后的请求 = 这次压缩的结果 + 其后追加的消息,只追加,直到再次越过触发点(压完至少再长一个 [ContextLimits.margin])。
- * 往返整段删除,调用与结果的配对始终完整。
- * 只返回副本,调用方的完整历史不变。一个任务一个实例;状态按上下文大小分开记。
+ * Compact only once when the whole request size ([UsageMeter]: latest actual usage + estimates since) crosses the trigger ([ContextLimits.trigger]):
+ * first shorten old results and old images before the most recent [keepRecent] tool round trips
+ * ([HistoryPruner.prune]); if still over, fold those round trips into one deterministic "previous steps" summary (no model call); task original words, steers, and reference material,
+ * together with handover and follow-up round trips, are never folded. Compaction must get below [ContextLimits.target] (or the smallest achievable level),
+ * later requests = this compaction's result + messages appended after, append-only, until crossing the trigger again (after compaction it grows by at least one [ContextLimits.margin] before re-triggering).
+ * Round trips are deleted whole, keeping call/result pairing always complete.
+ * Returns copies only; the caller's full history is unchanged. One instance per task; state tracked separately per context size.
  *
- * 摘要里每折一步写一行「动作 → 结局」,下面跟着这一步模型说的话和读到的要点(工具结果里的文字摘录),
- * 要点合起来不超过按上下文大小定的总预算([noteBudget]),逐页收集、比价这类长任务折叠后仍看得到读过的内容。
- * [diffScreens]:动作结果带差异屏幕(inlineScreen)。
+ * Each folded step writes one "action -> outcome" line in the summary, followed by what the model said that step and the key points read (text excerpts from tool results),
+ * key points together within a total budget by context size ([noteBudget]), so long tasks like page-by-page collection and price comparison still show what was read after folding.
+ * [diffScreens]: action results carry diff screens (inlineScreen).
  */
 class ContextCompressor(
-    /** 按调用的工具名查它做的动作。 */
+    /** Look up the action a tool call performed, by tool name. */
     private val tools: ToolIndex,
     private val keepRecent: Int = 12,
     private val diffScreens: Boolean = false,
     private val triggerOverride: Int? = null,
-    /** 按轮数触发:活着的工具往返超过 [keepRecent] + [foldEvery] 时把最早的折进摘要(null=不按轮数,只按大小,即现状)。 */
+    /** Round-count trigger: when live tool round trips exceed [keepRecent] + [foldEvery], fold the earliest into the summary (null = size only, as now). */
     private val foldEvery: Int? = null,
-    /** 模型资料写明的回复上限([Capabilities.maxOutputTokens]);上下文给输出的预留按它算,见 [ContextLimits.of]。 */
+    /** Reply cap stated in model capability data ([Capabilities.maxOutputTokens]); context reserves output space by it, see [ContextLimits.of]. */
     private val maxOutput: Int? = null,
 ) {
-    /** 「真实 / 粗估」比值:每次用量回来就平滑更新([TokenEstimate.calibrated]);只决定什么时候压缩、压到哪一级,不改发过的内容。 */
+    /** "Actual / estimated" ratio: smoothed on every usage report ([TokenEstimate.calibrated]); it only decides when to compact and to which level, never changing sent content. */
     private var observed: Double? = null
     /**
-     * 估算乘的比值。真实用量只用来提高这个保守下限,不把后面的增量往下估:
-     * 普通提示词的用量偏低,不代表随后追加的标点密集 JSON 也有同样的字符/token 比。
+     * Ratio multiplying estimates. Actual usage only raises this conservative floor; later increments are never estimated lower:
+     * Ordinary prompts use fewer tokens per character, but punctuation-dense JSON appended later need not share that character/token ratio.
      */
     internal val scale: Double get() = observed?.coerceAtLeast(UNCALIBRATED_SCALE) ?: UNCALIBRATED_SCALE
 
-    /** 上一次压缩:它覆盖的完整历史开头 [covered],压成的 [base](粗估 [estimate]);[aggressive]:按模型报超长那一档压的。 */
+    /** Last compaction: the full-history prefix it covered [covered], the result [base] (rough estimate [estimate]); [aggressive]: compacted at the model-reported-too-long level. */
     private class View(val covered: List<Message>, val base: List<Message>, val folded: Int, val aggressive: Boolean) {
         val estimate = TokenEstimate.of(base)
     }
     private val views = HashMap<Int, View>()
 
-    /** 一次请求发出后:[estimated] 是这次请求的粗估(含固定开销),[actual] 是服务商报的输入 token。 */
+    /** After a request is sent: [estimated] is this request's rough estimate (including fixed overhead), [actual] is the provider-reported input tokens. */
     fun calibrate(estimated: Int, actual: Int) {
         observed = TokenEstimate.calibrated(observed, estimated, actual)
     }
 
-    /** 新任务:压缩状态清空(校准比值留着,同一个模型)。 */
+    /** New task: compaction state cleared (calibration ratio kept, same model). */
     fun forget() = views.clear()
 
     private fun tokens(ms: List<Message>) = TokenEstimate.of(ms) * scale
 
-    /** 上一次压缩之后实际会发出的消息(没有压缩过就是完整历史);调用方据此算当前上下文大小。 */
+    /** Messages that will actually be sent after the last compaction (full history when never compacted); the caller sizes the current context from this. */
     fun current(history: List<Message>, contextTokens: Int): List<Message> =
         sent(valid(views[contextTokens], history), history)
 
     /**
-     * [currentTokens]:整份请求的大小(含固定开销,见 [UsageMeter]);null 时按 [current] 加 [fixedOverhead] 全量估算。越过触发点才压缩。
-     * [aggressive]:模型已报上下文超长,不看估算,按只留最近 [AGGRESSIVE_KEEP] 次往返压一次(之后照样只追加)。
-     * [fixedOverhead]:每次都要发、但不在 [history] 里的部分(基础提示词、工具定义)的估算(未乘比值);
-     * 只在估算整份请求、以及算消息能占多少时用,触发点本身不扣它。
-     * [maxImages]:服务商一次请求最多收几张图(发过的图平常不换成占位,超过它才从最早的换)。
+     * [currentTokens]: whole-request size (including fixed overhead, see [UsageMeter]); when null, estimate [current] plus [fixedOverhead] in full. Compacts only past the trigger.
+     * [aggressive]: the model already reported context too long; ignore estimates and compact once keeping only the latest [AGGRESSIVE_KEEP] round trips (append-only afterwards).
+     * [fixedOverhead]: estimate of what is sent every time but not in [history] (base prompt, tool definitions), before the ratio;
+     * used only when estimating the whole request and how much room messages have; the trigger itself does not subtract it.
+     * [maxImages]: images a provider accepts per request at most (sent images normally stay; only past this cap are the earliest replaced by placeholders).
      */
     fun compress(
         history: List<Message>,
@@ -100,13 +100,13 @@ class ContextCompressor(
         val view = valid(last, history)
         val sent = sent(view, history)
         val size = currentTokens ?: UsageMeter.of(sent, fixedOverhead, scale)
-        // 回差:压缩之后至少再长一个 margin 才再压,压不到触发点以下的历史也不会每步都压;但不越过可用窗口,越过了每步都得压
+        // Hysteresis: after compaction it must grow by at least one margin before compacting again, so history that cannot get below the trigger is not compacted every step either; but never past the usable window, past which every step must compact
         val trigger = view?.let {
             maxOf(limits.trigger, UsageMeter.estimate(it.estimate + fixedOverhead, scale) + limits.margin).coerceAtMost(limits.usable)
         } ?: limits.trigger
         val compact = (last != null && view == null) || (aggressive && view?.aggressive != true) || size > trigger
-        // 轮数触发:只为控历史长度。大小还没超、模型没报超长时,只把最早超出的往返折进摘要(见 [foldEvery]);
-        // 大小/超长照旧走下面的阶梯。压缩后历史回到 keepRecent 轮,之后只追加,直到又攒够 foldEvery 轮才再折(锯齿,不每步都压)。
+        // Round-count trigger: only to control history length. When size is not over and the model has not reported too-long, fold only the earliest excess round trips into the summary (see [foldEvery]);
+        // size/too-long still follow the ladder below. After round-triggered compaction history returns to keepRecent turns, then appends only, folding again once foldEvery more turns accumulate (sawtooth, not every step).
         val roundOver = foldEvery != null && toolRounds(sent) > keepRecent + foldEvery
         if (!compact && !roundOver) return Compressed(HistoryPruner.limitImages(sent, maxImages), view?.folded ?: 0)
         val next = if (compact) compact(history, limits, fixedOverhead, aggressive) else foldToRecent(history, limits)
@@ -115,8 +115,8 @@ class ContextCompressor(
     }
 
     /**
-     * 模型报了上下文超长:从完整历史重新按狠的一档压一次(上次狠压之后历史又长了也重压)。
-     * 压出来的比刚发出的小才换上并返回 true(调用方据此重发一次);一样大说明压不动了,返回 false。
+     * The model reported context too long: recompress aggressively once from the full history (even if history grew again since the last aggressive compaction).
+     * Swap in and return true only when the result is smaller than what was just sent (the caller resends once); same size means it cannot compress further, return false.
      */
     fun overflow(history: List<Message>, contextTokens: Int, fixedOverhead: Int = 0): Boolean {
         val current = sent(valid(views[contextTokens], history), history)
@@ -126,19 +126,19 @@ class ContextCompressor(
         return true
     }
 
-    /** 压缩覆盖的那段历史没被改过才接着用;否则(不会发生在正常流程里)重新压。 */
+    /** Reuse only when the history segment the compaction covered is unchanged; otherwise recompress (never in the normal flow). */
     private fun valid(v: View?, history: List<Message>) = v?.takeIf { it.covered.size <= history.size && history.subList(0, it.covered.size) == it.covered }
 
-    /** 总是副本:调用方的历史随后还会追加。 */
+    /** Always a copy: the caller's history will still grow afterwards. */
     private fun sent(view: View?, history: List<Message>) =
         if (view == null) history.toList() else view.base + history.subList(view.covered.size, history.size)
 
     /**
-     * 一次压缩,从轻到重,取第一个让整份请求压到 [ContextLimits.target] 以下的(都压不到取最重的):
-     * 只缩短最近 [keepRecent] 次往返之前的旧结果 → 再把它们折进摘要 → 只留最近一次往返原样、其余缩短后再折,
-     * 原样留的往返依次为 [keepRecent]、[AGGRESSIVE_KEEP]、1 次。模型报过超长时从 [AGGRESSIVE_KEEP] 起。
-     * 最重的一级整份请求仍超过 [ContextLimits.usable](最近的结果本身太大)时,从最新的开始缩短大结果,直到放得下。
-     * 比较的是消息的估算:目标和可用窗口先扣掉固定开销(同一个比值),固定开销只算这一次。
+     * One compaction, light to heavy, taking the first level that brings the whole request below [ContextLimits.target] (the heaviest when none does):
+     * shorten only old results before the latest [keepRecent] round trips -> fold them into the summary -> keep only the latest round trip verbatim, shorten and fold the rest,
+     * verbatim round trips kept in sequence: [keepRecent], [AGGRESSIVE_KEEP], 1. When the model reported too-long, start at [AGGRESSIVE_KEEP].
+     * When even the heaviest level leaves the whole request over [ContextLimits.usable] (the latest results themselves are too large), shorten large results newest-first until it fits.
+     * Comparison uses message estimates: target and usable window first subtract fixed overhead (same ratio), counted once.
      */
     private fun compact(history: List<Message>, limits: ContextLimits, fixedOverhead: Int, aggressive: Boolean): View {
         val overhead = UsageMeter.estimate(fixedOverhead, scale)
@@ -160,46 +160,46 @@ class ContextCompressor(
             if (tokens(c.messages) <= target) break
         }
         if (tokens(chosen.messages) > window) chosen = chosen.copy(messages = HistoryPruner.shrinkOversized(chosen.messages) { tokens(it) <= window })
-        // 副本:什么都没裁时 chosen 可能就是调用方那份还会追加的历史
+        // Copy: when nothing was trimmed, chosen may be the caller's still-growing history
         return View(history.toList(), chosen.messages.toList(), chosen.foldedSteps, aggressive)
     }
 
-    /** 只为控轮数:大小没超、模型没报超长,把最早超出的往返折进摘要,留最近 [keepRecent] 个原样(不做按目标的整段缩短,也不换更狠的档)。 */
+    /** Round-count control only: size not over, model not reporting too-long - fold the earliest excess round trips into the summary, keeping the latest [keepRecent] verbatim (no target-based whole trimming, no heavier level). */
     private fun foldToRecent(history: List<Message>, limits: ContextLimits): View {
         val pruned = HistoryPruner.prune(history, tools, HistoryPruner.Cut(keepRecent))
         val folded = fold(pruned, history, keepRecent, aggressive = false, noteBudget(limits))
         return View(history.toList(), folded.messages.toList(), folded.foldedSteps, aggressive = false)
     }
 
-    /** 一段消息里模型发起工具调用的往返数(折叠摘要没有工具调用,不计)。 */
+    /** Number of model tool-call round trips in a message list (fold summaries have no tool calls and do not count). */
     private fun toolRounds(ms: List<Message>) = ms.count { it.role == Role.Assistant && it.parts.any { p -> p is Part.ToolCall } }
 
-    /** 折叠摘要里「读到的要点」的总字符预算:随压缩目标走(只占它的一小部分,压缩照样压得下来),大窗口也有上限。 */
+    /** Total character budget for "key points read" in fold summaries: follows the compaction target (only a small part of it, so compaction still works), capped even for large windows. */
     private fun noteBudget(limits: ContextLimits) = (limits.target / NOTE_TARGET_SHARE).coerceIn(0, NOTE_BUDGET_MAX)
 
-    /** [full]:未缩短的完整历史(与 [pruned] 逐条对应),要点从这里取;[notes]:要点的总字符预算。 */
+    /** [full]: untrimmed full history (parallel to [pruned]); key points come from here. [notes]: total character budget for key points. */
     private fun fold(pruned: List<Message>, full: List<Message>, keep: Int, aggressive: Boolean, notes: Int): Compressed {
-        // 一个往返 = 一条助手消息及其后到下一条助手消息之前的消息;之前的是开头(任务原话、标准等)
+        // One round trip = one assistant message plus following messages up to the next assistant message; what precedes is the head (task original words, standards, etc.)
         val starts = pruned.indices.filter { pruned[it].role == Role.Assistant }
         if (starts.isEmpty()) return Compressed(pruned, 0)
         val toolStarts = starts.filter { i -> pruned[i].parts.any { it is Part.ToolCall } }
         if (toolStarts.size <= keep) return Compressed(pruned, 0)
         val cut = toolStarts[toolStarts.size - keep]
-        // 动作自带屏幕:折叠边界前最近一次全量读屏不折,留下的差异多半接在它后面(之间的差异读取已在缩短时换成占位;狠压缩时照折,分发器随后发全量);
+        // Action-carried screens: the latest full screen read before the fold boundary is not folded, since kept diffs mostly follow it (diff reads in between were already replaced by placeholders when trimming; aggressive compaction folds them anyway and the dispatcher then sends a full read);
         val rounds = starts.mapIndexed { k, start -> pruned.subList(start, starts.getOrElse(k + 1) { pruned.size }) }
         val screenRounds = rounds.map(::screenKind)
         val before = starts.count { it < cut }
-        // 留下的往返里的屏幕自己看得懂(见 selfContained)时,边界前那份全量用不上
+        // when screens in kept round trips are self-contained (see selfContained), the full read before the boundary is not needed
         val anchor = if (aggressive || !diffScreens || selfContained(pruned.subList(cut, pruned.size))) -1
             else (0 until before).lastOrNull { screenRounds[it] == ScreenKind.FULL } ?: -1
 
         val out = ArrayList<Message>(pruned.subList(0, starts.first()))
-        // 要点预算平分给折叠的各步;步数多到每步分不到 [NOTE_STEP_MIN] 时,只给最近的那些步写要点
+        // Split the key-point budget evenly across folded steps; when steps are so many that each gets under [NOTE_STEP_MIN], write key points only for the most recent steps
         val calls = (0 until before).count { rounds[it].first().parts.firstActionCall() != null }
         val perStep = if (calls == 0) 0 else (notes / calls).coerceIn(NOTE_STEP_MIN, NOTE_STEP_MAX)
         val noted = if (calls == 0) 0 else minOf(calls, notes / perStep)
         var ordinal = 0
-        // 每段连续折叠的往返各得一条摘要,放在这一段原来的位置;中间保留的往返把段隔开
+        // Each run of consecutively folded round trips gets one summary at that run's original position; kept round trips in between separate the runs
         var block: MutableList<String>? = null
         var blockAt = 0
         var folded = 0
@@ -210,8 +210,8 @@ class ContextCompressor(
         starts.takeWhile { it < cut }.forEachIndexed { k, start ->
             val end = starts.getOrElse(k + 1) { pruned.size }
             val round = pruned.subList(start, end)
-            // 一轮最多执行一个动作,但误写成调用的 task_progress 可能排在它前面:
-            // 按真正执行的动作判断要不要保留,否则会把这轮连同用户回答一起折掉。
+            // At most one action executes per turn, but a mis-written task_progress call may sit before it:
+            // Judge keeping by the action actually executed, or this turn would be folded together with the user's answer.
             val call = round.first().parts.firstActionCall()
             val withNote = call != null && ordinal++ >= calls - noted
             if (tools.verb(call?.name) in PINNED_VERBS || (anchor >= 0 && k >= anchor && screenRounds[k] != ScreenKind.NONE)) {
@@ -234,7 +234,7 @@ class ContextCompressor(
 
     private enum class ScreenKind { NONE, FULL, DIFF }
 
-    /** 这一轮的结果里有没有屏幕:observe/list_elements 的完整元素列表或 screen.full 为真算全量,其余 screen 算差异。 */
+    /** Whether this turn's result has a screen: a full element list from observe/list_elements or screen.full true counts as full; other screens count as diffs. */
     private fun screenKind(round: List<Message>): ScreenKind {
         val verbs = round.flatMap { it.parts }.filterIsInstance<Part.ToolCall>().associate { it.id to tools.verb(it.name) }
         var kind = ScreenKind.NONE
@@ -251,8 +251,8 @@ class ContextCompressor(
     }
 
     /**
-     * [kept] 里的屏幕不靠更早的读屏也看得懂:至少有一份没被缩短的屏幕,每份差异的基准(`base`)也在其中。
-     * 按 base 对,手机和网页各自的差异链都算得对;缩短成占位的屏幕不算(模型看不到它的内容)。
+     * Screens in [kept] are understandable without earlier reads: at least one untrimmed screen exists, and every diff's base (`base`) is among them.
+     * Matching bases chain correctly for phone and web separately; placeholder-trimmed screens do not count (the model cannot see their content).
      */
     private fun selfContained(kept: List<Message>): Boolean {
         val ids = HashSet<String>()
@@ -270,15 +270,15 @@ class ContextCompressor(
 
     private fun summary(lines: List<String>) = notice((listOf(HEADER, SUMMARY_REMINDER) + lines).joinToString("\n"))
 
-    private fun notice(text: String) = Message(Role.User, listOf(Part.Text(ContextBuilder.envelope(ContextKind.Notice, SUMMARY_SOURCE, text))), Author.Mika)
+    private fun notice(text: String) = Message(Role.User, listOf(Part.Text(ContextBuilder.envelope(ContextKind.Notice, SUMMARY_SOURCE, text))), Author.Shiina)
 
-    /** 模型这一轮说的话。 */
+    /** What the model said this turn. */
     private fun said(round: List<Message>): String? =
         round.first().parts.filterIsInstance<Part.Text>().joinToString(" ") { it.text }.replace('\n', ' ').trim().takeIf { it.isNotEmpty() }
 
     /**
-     * 一步折叠后留下的要点(不超过 [budget] 个字符):模型这一步说的话,和这一步成功的工具结果里读到的文字
-     * (页面正文、屏幕上的文字、命令输出……;编号、坐标这类定位字段不算)。都没有时为空。
+     * Key points kept for one folded step (at most [budget] characters): what the model said this step, and text read in this step's successful tool results
+     * (page bodies, on-screen text, command output...; locating fields like ids and coordinates do not count). Empty when there is none.
      */
     private fun note(round: List<Message>, budget: Int): List<String> {
         val out = ArrayList<String>(2)
@@ -305,7 +305,7 @@ class ContextCompressor(
             is JsonPrimitive -> if (e.isString) e.content.replace('\n', ' ').trim().takeIf { t -> t.length >= 2 && t.any(Char::isLetterOrDigit) }?.let(out::add)
             is JsonArray -> e.forEach { collectText(it, key, out) }
             is JsonObject -> {
-                // 屏幕的元素表([ScreenElementTable]):按列名认字段
+                // Screen element table ([ScreenElementTable]): fields recognised by column name
                 val columns = (e["columns"] as? JsonArray)?.map { (it as? JsonPrimitive)?.contentOrNull }
                 val rows = e["rows"] as? JsonArray
                 if (columns != null && rows != null) rows.forEach { row -> (row as? JsonArray)?.forEachIndexed { i, v -> collectText(v, columns.getOrNull(i), out) } }
@@ -316,7 +316,7 @@ class ContextCompressor(
 
     private fun cut(s: String, limit: Int) = if (s.length <= limit) s else s.takeWhole(limit) + "…"
 
-    /** 折叠时随轮次保留的上下文(参考资料、技能等,见 [ContextKind.pinned])。 */
+    /** Context kept with round trips when folding (reference material, skills, etc., see [ContextKind.pinned]). */
     private fun isPinnedContext(m: Message) = ContextBuilder.kindOf(m)?.pinned == true
 
 
@@ -325,8 +325,8 @@ class ContextCompressor(
         val result = round.firstNotNullOfOrNull { m ->
             m.parts.firstNotNullOfOrNull { (it as? Part.ToolResult)?.takeIf { r -> r.callId == call.id } }
         }
-        // 读屏留下截图编号,折叠后仍能用 view_past_screens 回看
-        // 写操作结果带的屏幕(screen)也有截图编号;没带屏幕时动作后附的画面编号在结果顶层
+        // Screen reads leave screenshot ids, still viewable after folding via view_past_screens
+        // Screens carried by write results (screen) also have screenshot ids; without a screen, the post-action image id is at the result's top level
         val shot = result?.let { parse(it.content) }?.let { o -> if (tools.verb(call.name) in OBSERVATIONS) o["screenshotId"] else (o["screen"] as? JsonObject)?.get("screenshotId") ?: o["screenshotId"] }
             ?.let { it as? JsonPrimitive }?.contentOrNull?.let { " #$it" }.orEmpty()
         return "Step $step ${clip(call.name)}$target$shot → ${outcome(result)}"
@@ -336,13 +336,13 @@ class ContextCompressor(
         r ?: return NO_RESULT
         val obj = parse(r.content)
         if (obj == null) {
-            // 不是 JSON:出错时能认出错误码就写错误码
+            // Not JSON: on error, write the error code when recognisable
             val code = r.content.trim().takeIf { CODE.matches(it) }
             return if (r.isError) code ?: FAILED else APPLIED
         }
         fun s(k: String) = (obj[k] as? JsonPrimitive)?.contentOrNull
         return when {
-            // 只认错误码;说明文字可长可短,不进摘要
+            // Only recognise error codes; explanations of any length do not enter summaries
             r.isError || (obj["ok"] as? JsonPrimitive)?.booleanOrNull == false -> (s("error") ?: s("reason"))?.takeIf { CODE.matches(it) } ?: FAILED
             (obj["changed"] as? JsonPrimitive)?.booleanOrNull == false -> UNCHANGED
             else -> APPLIED
@@ -374,7 +374,7 @@ class ContextCompressor(
         private const val SUMMARY_SOURCE = "earlier steps"
         const val AGGRESSIVE_KEEP = 6
         /**
-         * 还没有真实用量可校准时估算乘的比值。粗估对英文、JSON 常偏少(分词器切得更碎),宁可早一点压,不要先超长再狠压。
+         * Ratio multiplying estimates before any actual usage is available to calibrate. Rough estimates often undercount English and JSON (tokenizers split them finer), so compact a little early rather than go too long and then compact hard.
          */
         const val UNCALIBRATED_SCALE = 1.2
         private const val APPLIED = "applied"
@@ -382,20 +382,20 @@ class ContextCompressor(
         private const val FAILED = "failed"
         private const val NO_RESULT = "no result"
         private const val TARGET_LIMIT = 20
-        /** 要点总预算(字符)= 压缩目标(token)除以它,最多 [NOTE_BUDGET_MAX]。 */
+        /** Total key-point budget (characters) = compaction target (tokens) divided by it, at most [NOTE_BUDGET_MAX]. */
         private const val NOTE_TARGET_SHARE = 10
         private const val NOTE_BUDGET_MAX = 12_000
-        /** 每步要点的上下限(字符)。 */
+        /** Per-step key-point character bounds. */
         private const val NOTE_STEP_MIN = 80
         private const val NOTE_STEP_MAX = 600
         private const val SAID_LIMIT = 200
-        /** 定位、编号、结局这类字段:不是读到的内容,不进要点。 */
+        /** Locating, id, and outcome fields: not read content, so excluded from key points. */
         private val NOTE_SKIP_KEYS = setOf(
             "ok", "changed", "error", "reason", "recoverable", "exitCode", "snapshotId", "screenshotId", "base", "full",
             "ref", "id", "resourceId", "bounds", "class", "className", "role", "columns", "nextOffset", "imageId",
         )
         private val CODE = Regex("[a-z][a-z0-9_:]{0,63}")
-        /** 交回、追问与确认的结果(不论回答是工具结果还是随后的用户消息)整段保留。 */
+        /** Handover, follow-up, and confirmation results (whether the answer is a tool result or a following user message) are kept whole. */
         private val OBSERVATIONS = setOf(Verb.Observe, Verb.ListElements)
         private val PINNED_VERBS = setOf(Verb.HandToUser, Verb.AskUser, Verb.RequestConfirmation)
         private val TARGET_KEYS = listOf("target", "text", "package", "query", "direction", "key", "name", "ref", "seconds")

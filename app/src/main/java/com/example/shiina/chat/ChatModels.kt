@@ -23,6 +23,7 @@ import com.example.shiina.core.agent.TaskState
 import com.example.shiina.core.agent.Turn
 import com.example.shiina.core.agent.UserWords
 import com.example.shiina.core.assembly.DeskToolIndex
+import com.example.shiina.core.frontdesk.DeskAttribution
 import com.example.shiina.core.frontdesk.DeskBrain
 import com.example.shiina.core.frontdesk.DeskLedger
 import com.example.shiina.core.frontdesk.DeskPersona
@@ -71,6 +72,7 @@ import com.example.shiina.core.run.InputReceipt
 import com.example.shiina.core.run.ManualControl
 import com.example.shiina.core.run.RunHandle
 import com.example.shiina.core.run.RunInput
+import com.example.shiina.core.run.RunOrigin
 import com.example.shiina.core.run.record.RunEvent
 import com.example.shiina.core.run.record.RunSink
 import com.example.shiina.task.ChatRunSpec
@@ -112,7 +114,7 @@ enum class Role { User, Assistant }
 
 data class Attachment(val name: String, val kind: String)
 
-/** One post-run memory line under a result bubble (Mika: RunNotes on the exchange). */
+/** One post-run memory line under a result bubble (Shiina: RunNotes on the exchange). */
 data class NoteLine(val text: String, val undoToken: String? = null, val memoryId: String? = null)
 
 data class ChatMsg(
@@ -135,6 +137,13 @@ data class ChatMsg(
     val evidence: EvidenceSource? = null,
     /** Task id behind [evidence], for the capsule's run-detail tap; null on restored turns. */
     val evidenceTaskId: String? = null,
+    /**
+     * The initiator recorded for this turn when the page is painted from stored
+     * turns (a computer-dispatched task carries [Turn.remoteTaskId]); null for a
+     * turn started on the phone. Live turns name their initiator through the task
+     * card's origin instead (see [TaskCard.origin]).
+     */
+    val source: String? = null,
 )
 
 /** One [[screen:id]] line of a user turn, with the metadata its stored-note JSON carries (P67). */
@@ -187,6 +196,13 @@ data class TaskCard(
     val runId: String? = null,
     /** False for cards restored from stored turns: no live run in this process backs them, so no process/how-it-went navigation is offered. */
     val liveRun: Boolean = true,
+    /**
+     * Who handed this task over (the run record's `RunEvent.TaskStarted.origin`,
+     * see [com.example.shiina.core.frontdesk.DeskAttribution]): "mcp" for a
+     * computer, "channel" for a message, "trigger" for a schedule. Null when it
+     * was started on the phone, which is every task this page dispatches itself.
+     */
+    val origin: String? = null,
 )
 
 sealed interface ChatItem {
@@ -199,7 +215,7 @@ sealed interface ChatItem {
 data class QueuedSteer(val id: String = UUID.randomUUID().toString(), val text: String, val taskId: String? = null)
 
 /**
- * Chat UI state, following Mika's two-layer chat loop:
+ * Chat UI state, Shiina's two-layer chat loop:
  *
  * - Talking goes through the front desk ([LlmBrain] / `DeskBrain`): plain
  *   messages are answered by `brain.reply(...)`, streamed token-by-token into
@@ -208,12 +224,12 @@ data class QueuedSteer(val id: String = UUID.randomUUID().toString(), val text: 
  *   `answer_task`, `cancel_task`, `read_task_result`).
  * - Doing goes through the task loop ([ChatLoopRunner] / `AgentLoop`): only a
  *   desk `dispatch_task` (or an attachment send, which bypasses the desk like
- *   Mika's `sendFiles`) starts one. Its [TaskState] stream is reduced into a
- *   task card + result bubble exactly as Mika's ChatReduce maps them.
+ *   Shiina's `sendFiles`) starts one. Its [TaskState] stream is reduced into a
+ *   task card + result bubble exactly as Shiina's ChatReduce maps them.
  *
- * Sending while a task waits for input answers that task first (Mika's Answer
+ * Sending while a task waits for input answers that task first (Shiina's Answer
  * composer priority); sending while a desk reply is streaming queues the next
- * desk turn (Mika's turns lock).
+ * desk turn (Shiina's turns lock).
  */
 class ChatState(
     private val scope: CoroutineScope,
@@ -342,15 +358,28 @@ class ChatState(
         var streamId: String? = null
         var runId: String? = null
         var resultMsgId: String? = null
+        /**
+         * Who handed this task over, from the run record's TaskStarted event
+         * (RunOrigin lowercased); null for a turn started on this phone, which is
+         * every dispatch this page makes itself. Stamped onto the card so the
+         * chat can name the initiator (see [TaskCard.origin]).
+         */
+        var origin: String? = null
         var liveLabel: String? = null
         var finished = false
         var thinkingNow = false
         val steps = mutableListOf<TaskStep>()
-        /** Every RunEvent of this run, for the run-record page (Mika: RunStore file). */
+        /** Every RunEvent of this run, for the run-record page (Shiina: RunStore file). */
         val events = mutableStateListOf<RunEvent>()
         private val _eventsFlow = MutableStateFlow<List<RunEvent>>(emptyList())
         val eventsFlow: StateFlow<List<RunEvent>> = _eventsFlow.asStateFlow()
-        fun recordEvent(e: RunEvent) { events += e; _eventsFlow.value = events.toList() }
+        fun recordEvent(e: RunEvent) {
+            // The run writes who handed it over once it is prepared (see AgentLoop);
+            // until then the card simply has no attribution line.
+            if (e is RunEvent.TaskStarted) origin = e.origin
+            events += e
+            _eventsFlow.value = events.toList()
+        }
         var workPresent = false
         var sources: List<AnswerSource> = emptyList()
         var screenshotIds: List<Int> = emptyList()
@@ -364,7 +393,7 @@ class ChatState(
     private val tasksById = linkedMapOf<String, TaskSession>()
     private var tickerJob: Job? = null
 
-    // Front desk (Mika ChatDesk/DeskChatOps equivalent, single conversation):
+    // Front desk (Shiina ChatDesk/DeskChatOps equivalent, single conversation):
     // a core FrontDesk tracks this conversation's tasks and delivers their
     // reports to [deliverReport]; every user turn and every report is spoken
     // under [turnsLock] by a fresh LlmBrain seeded from the persisted turns.
@@ -386,7 +415,7 @@ class ChatState(
         }
     }
 
-    /** Mika ChatDesk.stopAll's reply half: stop everything the desk is saying, keep the desk itself. */
+    /** Shiina ChatDesk.stopAll's reply half: stop everything the desk is saying, keep the desk itself. */
     private fun stopReplies() {
         replies.toList().forEach { it.cancel(Stopped()) }
     }
@@ -569,12 +598,12 @@ class ChatState(
         for (att in atts) {
             val picked = AttachmentMeta.of(att)
             if (picked == null) {
-                out += "附件:${att.name}(未找到已选文件)"
+                out += "Attachment:${att.name}(selected file not found)"
                 continue
             }
             val dest = copyPickedToInbox(context, convId, picked)
             if (dest == null) {
-                out += "附件:${att.name}(无法复制到工作区)"
+                out += "Attachment:${att.name}(could not copy to workspace)"
                 continue
             }
             out += com.example.shiina.core.agent.AttachmentLines.line(
@@ -660,7 +689,7 @@ class ChatState(
         send()
     }
 
-    // --- P55 branch / re-ask (Mika ChatBranchOps, adapted to this store) ---
+    // --- P55 branch / re-ask (Shiina ChatBranchOps, adapted to this store) ---
 
     /** Index of the stored turn behind [msg] (by exact user text + time), or -1. */
     private fun storedTurnIndexOf(msg: ChatMsg): Int {
@@ -821,14 +850,14 @@ class ChatState(
             startGuestTurn(text)
             return
         }
-        // Attachments bypass the desk (Mika sendFiles): straight to a task.
+        // Attachments bypass the desk (Shiina sendFiles): straight to a task.
         // The goal carries the AttachmentLines the inbox copy produced (P68).
         if (atts.isNotEmpty()) {
             val base = text.ifBlank { atts.joinToString(", ") { it.name } }
             val goal = if (attachmentLines.isEmpty()) base
                 else com.example.shiina.core.agent.AttachmentLines.compose(base, attachmentLines.map { line ->
-                    // attachmentLinesForSend already formatted "附件:path(size)"; re-split for compose().
-                    line.removePrefix("附件:").let { rest ->
+                    // attachmentLinesForSend already formatted "Attachment:path(size)"; re-split for compose().
+                    line.removePrefix("Attachment:").let { rest ->
                         val size = rest.substringAfterLast('(', "").removeSuffix(")")
                         rest.substringBeforeLast('(') to size
                     }
@@ -838,12 +867,12 @@ class ChatState(
         }
         rememberWords(text)
         // Plain talk: the front desk answers; sends queue behind the reply
-        // in flight on the turns lock (Mika DeskChatOps.send), so they are
+        // in flight on the turns lock (Shiina DeskChatOps.send), so they are
         // answered in send order and a dispatch is never lost to a race.
         enqueueDesk(text)
     }
 
-    /** Notes the user's own words in [text] for desk-tool verification (Mika: DeskChatOps.remember). */
+    /** Notes the user's own words in [text] for desk-tool verification (Shiina: DeskChatOps.remember). */
     private fun rememberWords(text: String) {
         val own = UserWords.saidToDesk(text)
         if (own.isNotBlank() && own !in saidWords) saidWords += own
@@ -876,7 +905,7 @@ class ChatState(
         }
     }
 
-    // --- Front desk: the main chat loop (Mika LlmBrain + DeskChatOps.answer) ---
+    // --- Front desk: the main chat loop (Shiina LlmBrain + DeskChatOps.answer) ---
 
     private val deskWords = object : DeskWords {
         override fun said(fragment: String): String? {
@@ -888,7 +917,7 @@ class ChatState(
             currentWord?.takeIf { DeskWords.matches(it, fragment) }
     }
 
-    /** Desk tools -> in-memory AgentLoop tasks (Mika's DeskTaskPort over TaskService). */
+    /** Desk tools -> in-memory AgentLoop tasks (Shiina's DeskTaskPort over TaskService). */
     private val deskTaskPort = object : DeskTaskPort {
         override fun dispatch(words: String, note: String, parentConversation: String): DispatchOutcome {
             // P194 defence in depth: a guest conversation never starts a
@@ -961,7 +990,7 @@ class ChatState(
         override suspend fun deliver(report: DeskReport): Boolean = deliverReport(report)
     }
 
-    /** No surface attached: persist the report row (Mika's DeskNotifier fallback, minus the notification). */
+    /** No surface attached: persist the report row (Shiina's DeskNotifier fallback, minus the notification). */
     private val deskSink = object : DeskSink {
         override suspend fun record(conversationId: String, report: DeskReport) {
             val text = when (val e = report.event) {
@@ -978,7 +1007,7 @@ class ChatState(
         }
     }
 
-    /** Mika's DeskRegistry.executor: one executor per words-check, sharing ledger+port, tracking dispatches. */
+    /** Shiina's DeskRegistry.executor: one executor per words-check, sharing ledger+port, tracking dispatches. */
     private fun executor(check: DeskWords): DeskToolExecutor {
         val report = check === DeskWords.None
         synchronized(this) { (if (report) reportExecutor else userExecutor)?.let { return it } }
@@ -991,10 +1020,10 @@ class ChatState(
         }
     }
 
-    /** A fresh brain per turn (Mika deps.brain), persona re-read from settings each time. */
+    /** A fresh brain per turn (Shiina deps.brain), persona re-read from settings each time. */
     private fun makeBrain(resolved: ProviderModelFactory.Resolved): LlmBrain {
         val prefs = SettingsPrefs.load(appContext)
-        // The core nickname default is Mika's (verbatim copy); Shiina's desk speaks as Shiina.
+        // The core nickname default is Shiina's (verbatim copy); Shiina's desk speaks as Shiina.
         val assistant = PersonaPrompt.nickname(prefs.personaName.takeIf { it.isNotBlank() && it != "Default" })
             .takeIf { it != PersonaPrompt.DEFAULT_NICKNAME } ?: "Shiina"
         val persona = DeskPersona(
@@ -1015,7 +1044,7 @@ class ChatState(
         )
     }
 
-    /** Mika DeskChatOps.prepare: re-read the stored turns, note the user's words, seed the fresh brain. */
+    /** Shiina DeskChatOps.prepare: re-read the stored turns, note the user's words, seed the fresh brain. */
     private fun prepare(brain: DeskBrain) {
         val prior = store.turns(activeId)
         for (w in prior.map { UserWords.saidToDesk(it.userText) }.filter { it.isNotBlank() }) {
@@ -1064,7 +1093,7 @@ class ChatState(
         if (idx >= 0) items.removeAt(idx)
     }
 
-    /** Mika DeskChatOps.context/answer's toolLabel: the small line on the exchange after a desk tool. */
+    /** Shiina DeskChatOps.context/answer's toolLabel: the small line on the exchange after a desk tool. */
     private fun toolChip(name: String, taskId: String?): String? {
         val title = taskId?.let { tasksById[it]?.title }.orEmpty()
         return when (name) {
@@ -1109,7 +1138,7 @@ class ChatState(
 
 
     /**
-     * Mika's AppDeskMemory recall: relevant memories for this user sentence,
+     * Shiina's AppDeskMemory recall: relevant memories for this user sentence,
      * one per line, capped; null when nothing found or reading takes >3s.
      */
     private suspend fun recallMemory(text: String): String? = withTimeoutOrNull(3_000L) {
@@ -1181,7 +1210,7 @@ class ChatState(
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 val replyContext = currentCoroutineContext()
                 // Take the turn's place in send order first (not cancellable),
-                // then answer in the cancellable context, exactly as Mika.
+                // then answer in the cancellable context, exactly as Shiina.
                 withContext(NonCancellable) {
                     turnsLock.withLock {
                         var answering = false
@@ -1258,7 +1287,7 @@ class ChatState(
         refreshBusy()
     }
 
-    // --- FrontDesk reports: how a finished task is spoken (Mika DeskChatOps.deliver) ---
+    // --- FrontDesk reports: how a finished task is spoken (Shiina DeskChatOps.deliver) ---
 
     private suspend fun deliverReport(report: DeskReport): Boolean {
         when (val event = report.event) {
@@ -1281,7 +1310,7 @@ class ChatState(
         }
     }
 
-    /** A succeeded task's answer, verbatim, as its own report row (Mika DeskChatOps.result). */
+    /** A succeeded task's answer, verbatim, as its own report row (Shiina DeskChatOps.result). */
     private fun resultReport(taskId: String, text: String): Boolean {
         if (text.isBlank()) return false
         val session = tasksById[taskId]
@@ -1309,7 +1338,7 @@ class ChatState(
         return true
     }
 
-    /** A failed task is explained by the desk (Mika DeskChatOps.notice); partial speech on stop is kept. */
+    /** A failed task is explained by the desk (Shiina DeskChatOps.notice); partial speech on stop is kept. */
     private suspend fun noticeReport(report: DeskReport, kept: () -> Unit): Boolean = turnsLock.withLock {
         val resolved = resolveForSend() ?: return@withLock false
         val taskId = report.event.taskId
@@ -1381,7 +1410,7 @@ class ChatState(
 
     private fun newDeskRunId(): String = DeskTurn.RUN_PREFIX + UUID.randomUUID()
 
-    // --- Restore + post-run memory notes (Mika ChatSession.withNotes) ---
+    // --- Restore + post-run memory notes (Shiina ChatSession.withNotes) ---
 
     /**
      * Starts on the conversation the app was last in, from its real stored turns
@@ -1408,10 +1437,13 @@ class ChatState(
         for (t in prior) {
             if (t.userText.isNotBlank()) {
                 // P67: screen lines keep their ids; words stay visible as stored.
+                // A turn a computer dispatched (Turn.remoteTaskId) is attributed to it,
+                // so the restored page names who handed the words over.
                 items += ChatItem.Msg(
                     ChatMsg(
                         role = Role.User, text = t.userText, timeMs = t.atMs,
                         screens = parseScreenLines(t.userText),
+                        source = t.remoteTaskId?.let { DeskAttribution.recordedName(RunOrigin.Mcp) },
                     ),
                 )
             }
@@ -1489,7 +1521,7 @@ class ChatState(
         }
     }
 
-    /** Undo one remembered line from a result bubble (Mika ChatNoteOps). */
+    /** Undo one remembered line from a result bubble (Shiina ChatNoteOps). */
     fun undoMemory(line: NoteLine) {
         val token = line.undoToken ?: return
         scope.launch(Dispatchers.IO) {
@@ -1499,7 +1531,7 @@ class ChatState(
         }
     }
 
-    // --- Tasks: attachment sends (Mika sendFiles) and desk dispatches ---
+    // --- Tasks: attachment sends (Shiina sendFiles) and desk dispatches ---
 
     private fun startDirectTask(goal: String, title: String) {
         val resolved = resolveForSend()
@@ -1579,7 +1611,7 @@ class ChatState(
             priorTurns = priorTurns,
             sandbox = sandbox,
             // P194: a marked guest conversation's runs are guest runs
-            // (fixed at runner construction, like Mika's execute start).
+            // (fixed at runner construction, like Shiina's execute start).
             guest = isGuestConversation(activeId),
             guestMemberId = activeId?.let { guestMemberIds[it] },
             // P117: generated media lands on this session (stamped at finish).
@@ -1610,7 +1642,7 @@ class ChatState(
             onGeneratedPhoto = { p -> session.photos = session.photos + p },
             onGeneratedVideo = { v -> session.videos = session.videos + v },
             // P194: a marked guest conversation's runs are guest runs
-            // (fixed here, at construction, like Mika's execute start).
+            // (fixed here, at construction, like Shiina's execute start).
             guest = isGuestConversation(activeId),
             guestMemberId = activeId?.let { guestMemberIds[it] },
         )
@@ -1762,13 +1794,13 @@ class ChatState(
     }
 
     /**
-     * Prior turns for a dispatched task, from the persisted store (Mika's
+     * Prior turns for a dispatched task, from the persisted store (Shiina's
      * child conversation opens on the parent desk turns; the core renders
      * desk turns specially). The current goal travels separately.
      */
     private fun buildPriorTurns(): List<Turn> = store.turns(activeId).takeLast(10)
 
-    // --- Mika ChatReduce semantics, adapted to TaskCard/ChatItem UI state ---
+    // --- Shiina ChatReduce semantics, adapted to TaskCard/ChatItem UI state ---
 
     private fun reduceTask(session: TaskSession, s: TaskState) {
         when (s) {
@@ -1959,7 +1991,7 @@ class ChatState(
         session.finished = true
         session.thinkingNow = false
         finishTaskCard(session, TaskPhase.Cancelled)
-        // Mika: a user-stopped task with no final note says nothing in chat;
+        // Shiina: a user-stopped task with no final note says nothing in chat;
         // the cancelled card is the whole of it.
         refreshBusy()
     }
@@ -2073,6 +2105,7 @@ class ChatState(
                     screenshotIds = session.screenshotIds,
                     audios = session.audios,
                     videos = session.videos,
+                    origin = session.origin,
                 )
             )
             return
@@ -2094,6 +2127,7 @@ class ChatState(
             screenshotIds = session.screenshotIds,
             audios = session.audios,
             videos = session.videos,
+            origin = session.origin,
         )
         session.cardId = card.id
         items += ChatItem.Task(card)
@@ -2124,6 +2158,7 @@ class ChatState(
                     screenshotIds = session.screenshotIds,
                     audios = session.audios,
                     videos = session.videos,
+                    origin = session.origin,
                 )
             )
         }
@@ -2172,7 +2207,7 @@ class ChatState(
         }
     }
 
-    /** Mika ChatDesk.stopAll: stop the desk's speech and every task it dispatched. */
+    /** Shiina ChatDesk.stopAll: stop the desk's speech and every task it dispatched. */
     fun stop() {
         stopReplies()
         tasksById.values.filter { !it.finished }.forEach { it.stopRequested = true; it.runner?.stop() }
@@ -2253,7 +2288,7 @@ class ChatState(
         }
     }
 
-    /** "New chat": the only action that starts a conversation with no turns (Mika: a new conversation row). */
+    /** "New chat": the only action that starts a conversation with no turns (Shiina: a new conversation row). */
     fun newChat() {
         stopWork()
         val created = store.create()
@@ -2364,26 +2399,4 @@ class ChatState(
         if (rel.startsWith("/") || rel.contains("..")) return null
         return java.io.File(conversationWorkspaceDir(), rel)
     }
-
-    /** Installed launchable apps (PackageManager) for the empty-state examples (A10). */
-    fun launchableApps(limit: Int = 24): List<Pair<String, String>> =
-        runCatching {
-            val pm = appContext.packageManager
-            pm.getInstalledApplications(android.content.pm.PackageManager.GET_META_DATA)
-                .filter { pm.getLaunchIntentForPackage(it.packageName) != null }
-                .map { it.packageName to it.loadLabel(pm).toString() }
-                .sortedBy { it.second.lowercase() }
-                .take(limit)
-        }.getOrDefault(emptyList())
-
-    /** Recent conversation titles from the real store (A10); current chat excluded. */
-    fun recentConversationTitles(limit: Int = 6): List<String> =
-        runCatching {
-            store.list()
-                .filter { it.id != activeId }
-                .map { it.title.trim() }
-                .filter { it.isNotBlank() }
-                .distinct()
-                .take(limit)
-        }.getOrDefault(emptyList())
 }

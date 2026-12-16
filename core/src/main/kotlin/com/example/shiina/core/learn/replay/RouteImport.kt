@@ -7,36 +7,36 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 
-/** 导入失败:[kind] 给界面选说法,[problems] 是 [RouteShareLint] 查出的逐条问题。 */
+/** Import failed: [kind] lets the UI choose its wording, [problems] are the per-item problems found by [RouteShareLint]. */
 class RouteImportException(val kind: Kind, val problems: List<String> = emptyList()) :
     IllegalArgumentException("${kind.name}${if (problems.isEmpty()) "" else ": " + problems.joinToString("; ")}") {
     enum class Kind {
-        /** 不是一条分享的路线(不是 JSON、缺字段、字段类型不对)。 */
+        /** Not a shared route (not JSON, missing fields, wrong field types). */
         NotRoute,
-        /** 分享格式的版本这一版认不出。 */
+        /** This version does not recognise the share format version. */
         Unsupported,
-        /** 认得出,但过不了 [RouteShareLint]。 */
+        /** Recognisable, but does not pass [RouteShareLint]. */
         Invalid,
     }
 }
 
 /**
- * 路线的导出与导入(设置 › 记住的操作路线):导出成 [RouteShare] 的 JSON 文字;导入先解析、校验,
- * 预览确认后换成本机的一条路线。只是文件/文字互传,不经任何注册表。
+ * Export and import of routes (Settings > remembered action routes): export as [RouteShare] JSON text; import parses and validates first,
+ * then, after preview confirmation, turns it into a local route. Files/text only, through no registry.
  */
 object RouteImport {
-    /** 列表和分享里给人看的名字:导入时取的标题,没有就是模板原字。 */
+    /** The human-readable name in lists and shares: the title taken on import, or the template text when absent. */
     fun displayName(r: Route): String = r.title?.takeIf { it.isNotBlank() } ?: PageValues.plain(r.template)
 
-    /** 导出:自己的使用记录(成功/失误计数、停用、最近使用时间)不带出去。 */
+    /** Export: the route's own usage record (success/failure counts, disabled state, last used time) does not go out. */
     fun export(route: Route): RouteShare = RouteShare.of(
         route.copy(successes = 0, consecutiveMisses = 0, missStep = null, consecutiveBlocked = 0, blockedStep = null, disabled = false, lastUsedMs = 0L),
         displayName(route),
     )
 
     /**
-     * 解析别人分享来的文字:取第一个 `{` 到最后一个 `}`(聊天软件里转来的常带前后的话),
-     * 再过 [RouteShareLint]。不成时抛 [RouteImportException]。
+     * Parse text shared by someone else: take from the first `{` to the last `}` (text forwarded through chat apps often carries words before and after),
+     * then apply [RouteShareLint]. Throws [RouteImportException] on failure.
      */
     fun parse(text: String, tools: ToolIndex): RouteShare {
         val start = text.indexOf('{')
@@ -57,23 +57,23 @@ object RouteImport {
         return share
     }
 
-    /** 收下时存成本机的一条:新编号、名字取分享标题、使用记录从零开始。 */
+    /** On accepting, store it as a local route: new id, name from the share title, usage record starting from zero. */
     fun toLocal(share: RouteShare, id: String, nowMs: Long, title: String = share.title): Route = share.route.copy(
         id = id, title = title, successes = 0, consecutiveMisses = 0, missStep = null, consecutiveBlocked = 0, blockedStep = null, disabled = false, lastUsedMs = nowMs,
     )
 
-    /** 覆盖时 [route] 使用确认框里那条路线的编号,沿用那条路线的使用记录。 */
+    /** On overwrite, [route] uses the id of the route in the confirmation dialog and carries over that route's usage record. */
     fun save(store: RouteStore, route: Route, overwrite: Boolean) {
         if (overwrite) store.update(route.id) { replacing(route, listOf(it)) }
         else store.put(route)
     }
 
-    /** 按模板查找可能被覆盖的路线。 */
+    /** Find a route that an overwrite might replace, by template. */
     fun duplicates(route: Route, existing: List<Route>): List<Route> = existing.filter { sameTemplate(it, route) }
 
     /**
-     * 另存副本的名字:[base] 没被占用就用它,否则 `base (2)`、`base (3)`……取第一个空着的;
-     * [base] 自己已带 ` (n)` 时从原名接着编,不叠成 `X (2) (2)`。
+     * The name for a saved copy: [base] when free, otherwise `base (2)`, `base (3)`, ... taking the first free one;
+     * when [base] itself already ends in ` (n)`, numbering continues from the original name instead of stacking into `X (2) (2)`.
      */
     fun copyName(base: String, taken: Collection<String>): String {
         if (base !in taken) return base

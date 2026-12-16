@@ -441,7 +441,7 @@ internal val liveWebViews: CopyOnWriteArrayList<WebView> = CopyOnWriteArrayList(
 // P131 — DevTools/CDP host: one CDP session per tab over the abstract
 // socket `webview_devtools_remote_<pid>` (direct connect; when the app
 // sandbox refuses it, [relay] asks the phone helper — shell uid — to
-// connect and hand the fd back, Mika's two routes). Callers must run
+// connect and hand the fd back, Shiina's two routes). Callers must run
 // [attach]/[detach] off the main thread's critical path (attach does
 // socket IO); failures return null, never a fake session.
 

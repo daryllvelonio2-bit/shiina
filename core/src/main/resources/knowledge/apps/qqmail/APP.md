@@ -1,30 +1,30 @@
 ---
 name: qqmail
-display: QQ邮箱
+display: QQ Mail
 packages: ["com.tencent.androidqqmail"]
-aliases: ["QQ邮箱", "QQ Mail", "QQMail", "qq邮箱", "qqmail"]
+aliases: ["QQ Mail", "QQMail", "qqmail"]
 sites: []
-open: QQ邮箱
-description: 收发邮件,可同时登录几个邮箱账号,另有记事本、日历、文件云盘
+open: QQ Mail
+description: Send and receive mail, sign in to several mail accounts at once, plus notes, calendar and file cloud drive
 ---
-## 是什么
-QQ邮箱是邮件 App,包名 `com.tencent.androidqqmail`。可以同时登录几个邮箱账号,一起收发;另带通讯录、记事本、日历、文件云盘、附件管理。
+## What it is
+QQ Mail is a mail app, package name `com.tencent.androidqqmail`. It can sign in to several mail accounts at once and send/receive together; it also brings contacts, notes, calendar, file cloud drive and attachment management.
 
-## 界面
-没有底部标签。打开后的首页是「邮箱」文件夹页:
-- 顶部左边是头像按钮(元素名是「返回」),进「我的邮箱」页:账号资料卡(有「编辑」)、「我的账号」列表、「添加账号」、「设置」。
-- 顶部右边是「+」(元素名「写邮件和设置等功能」),弹出菜单:写邮件、写记事、扫描文件、设置、时光信使。
-- 标题下面是搜索框。
-- 列表分几组:「常用文件夹」(全部收件箱、全部未读邮件、全部已发邮件、全部星标邮件)、「待发送」、「我的邮箱」(每个已登录的账号一行)、「我的应用」(通讯录、文件云盘、附件管理等)。未读数显示在行的右边。
+## Interface
+There are no bottom tabs. The home page after opening is the "Mail" folders page:
+- At the top left is the avatar button (element name "Back"), entering the "My Mailboxes" page: account profile card (with "Edit"), "My Accounts" list, "Add Account", "Settings".
+- At the top right is "+" (element name "Compose mail and other features such as settings"), bringing up a menu: compose mail, write a note, scan files, settings, Time Messenger.
+- Below the title is a search box.
+- The list is split into groups: "Common Folders" (all inboxes, all unread mail, all sent mail, all starred mail), "To Send", "My Mailboxes" (one row per signed-in account), "My Apps" (contacts, file cloud drive, attachment management, etc.). Unread counts are shown at the right of each row.
 
-## 功能
-- **邮件列表**:在首页点一个文件夹进去。顶部有返回、标题「全部账号」(带下拉,切换看哪个账号)和写邮件按钮;下面一排是文件夹下拉(如「全部收件箱」)、「未读」、「管理」。每行有发件人、日期、主题、摘要,未读的有蓝点。
-- **搜索**:点首页的搜索框进入,顶部是输入框和「取消」;下面「搜索指定内容」可以限定在邮件、通讯录、记事本、日历、文件云盘、文档里搜。
-- **设置**:从「+」菜单或「我的邮箱」页进入。上面是已登录的账号(每个带「升级」)和「添加账号」;下面有新邮件提醒、通用、邮件、储存,「隐私」一组(个人信息与权限、个人信息收集清单、第三方信息共享清单),手势密码与指纹,帮助与反馈。
+## Features
+- **Mail list**: tap a folder on Home to enter it. At the top are back, the title "All Accounts" (with a dropdown to switch which account to view) and a compose button; below, a row with the folder dropdown (such as "All Inboxes"), "Unread", "Manage". Each row has sender, date, subject and snippet, with a blue dot for unread.
+- **Search**: enter via the search box on Home; at the top are an input box and "Cancel"; below, "Search specific content" can limit searching to mail, contacts, notes, calendar, file cloud drive and documents.
+- **Settings**: enter from the "+" menu or the "My Mailboxes" page. Above are signed-in accounts (each with "Upgrade") and "Add Account"; below are new-mail alerts, General, Mail, Storage, a "Privacy" group (personal information and permissions, personal-information collection list, third-party information-sharing list), gesture password and fingerprint, help and feedback.
 
-## 已知现象
-- 版本更新后第一次打开,先是几页功能介绍,右上角有「跳过」。
-- 账号登录状态失效时,打开后弹出「登录失效,请重新验证账号」,按钮是「取消」「设置」。
-- 首页的搜索框按元素点可能没反应,点框里「搜索」字样的位置能进入搜索页。
-- 元素列表里有画面上看不到的文字:首页每个文件夹行带「全标已读」「首页不显示」,邮件列表每行带「标为已读/标为未读」「拒收」「删除」(左滑才露出的按钮)。
-- 收件箱列表最上面可能有一条标着「广告」的推广,不是邮件。
+## Known quirks
+- After a version update, the first open shows a few feature-introduction pages first, with "Skip" at the top right.
+- When an account sign-in has expired, opening it pops up "Sign-in expired, please re-verify your account", with buttons "Cancel" and "Settings".
+- Tapping the Home search box by element may do nothing; tapping the position of the "Search" text in the box enters the search page.
+- The element list contains text not visible on screen: each folder row on Home carries "Mark all read" and "Hide from Home", and each mail-list row carries "Mark as read/unread", "Block", "Delete" (buttons revealed only by swiping left).
+- At the very top of the inbox list there may be a promotional item marked "Ad", which is not mail.

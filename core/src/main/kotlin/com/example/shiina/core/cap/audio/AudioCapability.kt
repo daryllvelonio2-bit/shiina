@@ -8,7 +8,7 @@ import com.example.shiina.core.prompt.Prompts
 import com.example.shiina.core.tool.AgentTool
 import com.example.shiina.core.tool.ToolContext
 
-/** 音频能力:把文字合成成音频文件、把音频存进音乐库。没有配置声音模型时整个能力不装。 */
+/** Audio capability: synthesize text into an audio file and save audio into the music library. With no voice model configured, the whole capability is not installed. */
 const val AUDIO = "audio"
 
 internal class AudioCapability(

@@ -1,15 +1,15 @@
 package com.example.shiina.core.cap.transcribe
 
-/** 把一个工作区音频转成文字。 */
+/** Transcribe one workspace audio file to text. */
 interface TranscribePort {
-    /** 路径是 `/workspace/...`；读文件、选服务商、发请求都由 App 侧做。 */
+    /** Paths are `/workspace/...`; file reading, provider selection, and requests are app-side. */
     suspend fun transcribe(path: String, language: String?): Transcript
 }
 
-/** 转写结果；[language] 是服务商/设置给的语言，不知道为 null。 */
+/** Transcription result; [language] is the provider/settings language, null when unknown. */
 class Transcript(val text: String, val language: String? = null)
 
-/** 转写自己的错误；服务商的 HTTP 错误仍用 [com.example.shiina.core.model.ModelError]。 */
+/** Transcription's own errors; provider HTTP errors still use [com.example.shiina.core.model.ModelError]. */
 sealed class TranscribeError(message: String) : Exception(message) {
     class Unsupported(message: String) : TranscribeError(message)
     class TooLarge(val bytes: Long) : TranscribeError("audio is too large")

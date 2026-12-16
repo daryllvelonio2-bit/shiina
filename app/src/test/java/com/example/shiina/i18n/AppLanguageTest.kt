@@ -47,7 +47,7 @@ class AppLanguageTest {
         assertEquals("", AppLanguage.SYSTEM.tag)
         assertEquals("System default", AppLanguage.SYSTEM.label)
         assertEquals("zh-Hans", AppLanguage.SIMPLIFIED_CHINESE.tag)
-        assertEquals("简体中文", AppLanguage.SIMPLIFIED_CHINESE.label)
+        assertEquals("Simplified Chinese", AppLanguage.SIMPLIFIED_CHINESE.label)
         assertEquals("Filipino", AppLanguage.FILIPINO.label)
         assertEquals("Tagalog", AppLanguage.TAGALOG.label)
     }

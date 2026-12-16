@@ -17,6 +17,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.shiina.BuildConfig
+import com.example.shiina.cap.phone.PhoneServices
+import com.example.shiina.core.device.shell.KeyInjection
+import com.example.shiina.device.DeviceProfiles
 import com.example.shiina.settings.AppFacts
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
@@ -69,7 +72,8 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
         AppFacts.appVersion(context, AppFacts.fallbackVersion(BuildConfig.VERSION_NAME, 1L))
     }
     val os = remember { AppFacts.osFacts() }
-    val device = remember { AppFacts.deviceFacts() }
+    // M33: the device name comes from the one identity read (device/DeviceProfiles.identity), not a second Build read.
+    val deviceLabel = remember { DeviceProfiles.identity.modelName }
     val storage = remember(context) { AppFacts.internalStorage(context) }
     val appData = remember(context) { AppFacts.appDataUsage(context) }
 
@@ -78,7 +82,7 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
         GroupCard {
             ListRow(
                 title = "Device",
-                subtitle = AppFacts.deviceLabel(device).ifBlank { "Unknown device" },
+                subtitle = deviceLabel.ifBlank { "Unknown device" },
                 first = true, chevron = false,
             )
             ListRow("Android", subtitle = AppFacts.osLabel(os), chevron = false)
@@ -92,6 +96,9 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
                 subtitle = "${AppFacts.storageLabel(storage)} · app data ${AppFacts.appDataLabel(appData)}",
                 chevron = false,
             )
+            // M30 — the helper's key-injection permission, real reason with the vendor switch named.
+            val keyInject = remember { keyInjectionState(context) }
+            ListRow("Key injection", subtitle = KeyInjection.diagnostics(keyInject), chevron = false)
         }
 
         GroupLabel(if (entries.isEmpty()) "Recent log" else "Recent log (${entries.size} shown)")
@@ -181,7 +188,7 @@ private fun copyDiagnosticsToClipboard(context: Context): Boolean {
         val version = AppFacts.appVersion(context, AppFacts.fallbackVersion(BuildConfig.VERSION_NAME, 1L))
         append("Shiina diagnostics\n")
         append("App: ${AppFacts.versionLabel(version)} (${context.packageName})\n")
-        append("Device: ${AppFacts.deviceLabel(AppFacts.deviceFacts())}\n")
+        append("Device: ${DeviceProfiles.identity.modelName}\n")
         append("Android: ${AppFacts.osLabel(AppFacts.osFacts())}\n")
         append("Storage: ${AppFacts.storageLabel(AppFacts.internalStorage(context))}\n")
         append("App data: ${AppFacts.appDataLabel(AppFacts.appDataUsage(context))}\n")
@@ -195,6 +202,10 @@ private fun copyDiagnosticsToClipboard(context: Context): Boolean {
 }
 
 /** Local-time label for one stored entry, e.g. "Dec 15, 14:03:22". Pure formatting of [atMs]. */
+/** M30 — the connected phone-control helper's key-injection state; null when the helper cannot be asked. */
+private fun keyInjectionState(context: android.content.Context): Int? =
+    runCatching { PhoneServices.of(context)?.hub?.shell?.value?.keyInjectState() }.getOrNull()
+
 private fun formatDiagTime(atMs: Long): String {
     if (atMs <= 0L) return "unknown time"
     return SimpleDateFormat("MMM d, HH:mm:ss", Locale.getDefault()).format(Date(atMs))

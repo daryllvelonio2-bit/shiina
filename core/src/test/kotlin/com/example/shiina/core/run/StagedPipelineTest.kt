@@ -8,20 +8,20 @@ import org.junit.Test
 
 /**
  * P25 — [StagedPipeline] is the single declared staged-pipeline order:
- * every Mika `Run*Stage` maps to exactly one Shiina stage with a real
+ * every Shiina `Run*Stage` maps to exactly one Shiina stage with a real
  * owner, per-run stages validate in declared order, process-level
  * recovery is never a per-run step, and [StagedPipeline.executePerRun]
  * runs blocks in that order without silently skipping a stage.
  */
 class StagedPipelineTest {
 
-    @Test fun declaredPipelineCoversEveryMikaStageExactlyOnce() {
+    @Test fun declaredPipelineCoversEveryShiinaStageExactlyOnce() {
         assertEquals(
             listOf(
                 "RunPrepStages", "RunPhoneStage", "RunToolStage", "RunAgentStage",
                 "RunTeardown", "RunAssembly", "RunRecovery", "RunLearning",
             ).sorted(),
-            StagedPipeline.stages.map { it.mikaName }.sorted(),
+            StagedPipeline.stages.map { it.shiinaName }.sorted(),
         )
         assertEquals(RunStage.entries.toList(), StagedPipeline.stages)
         assertTrue(StagedPipeline.stages.all { it.owner.isNotBlank() })

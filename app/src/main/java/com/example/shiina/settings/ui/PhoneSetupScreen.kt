@@ -130,7 +130,13 @@ fun PhoneSetupScreen(
         navigation = navigationScope.launch {
             val profile = profileLookup.await() ?: return@launch
             if (lifecycle.currentState != Lifecycle.State.RESUMED) return@launch
-            if (runAssistedDeveloperSetup(phone, context, service, profile) == AssistOutcome.Failed) assistFailed = true
+            // M28: a system without wireless debugging stops the assisted run after USB debugging;
+            // the guide switches to "start once with a computer" (the same route as asking for USB).
+            when (runAssistedDeveloperSetup(phone, context, service, profile)) {
+                AssistOutcome.Failed -> assistFailed = true
+                AssistOutcome.NeedsComputer -> usbAsked = true
+                else -> Unit
+            }
         }
     }
 
@@ -189,6 +195,25 @@ fun PhoneSetupScreen(
     LaunchedEffect(Unit) { phone.shellManager.usbScript.refresh() }
     val usbCommand = remember { phone.shellManager.usbScript.command() }
 
+    // M28 — one thing per screen: the assisted route renders Start/Ready/Running/Computer;
+    // manual (or failed) renders the classic checklist. Manual is reachable from Running ("Stop,
+    // set it up myself"), after which the user drives the checklist.
+    var manualPicked by rememberSaveable { mutableStateOf(false) }
+    val assisting = navigation?.isActive == true
+    val screen = SetupScreens.pick(
+        view,
+        wirelessMissing = inputs.wirelessMissing,
+        auto = assistAvailable && !manualPicked,
+        assisting = assisting,
+        canConfirmAccessibility = view.canConfirmAccessibility,
+    )
+    val progress = AutoProgress(
+        developerOptions = DeveloperSettings.developerOptions(context.contentResolver),
+        usbDebugging = DeveloperSettings.usbDebugging(context.contentResolver),
+        wirelessDebugging = DeveloperSettings.wirelessDebugging(context.contentResolver),
+        computer = inputs.wirelessMissing,
+    )
+
     PhoneSetupContent(
         view = view,
         discovery = discovery,
@@ -196,6 +221,17 @@ fun PhoneSetupScreen(
         usbCommand = usbCommand,
         assistPairing = assistPairing,
         assistFailed = assistFailed,
+        screen = screen,
+        progress = progress,
+        onStartAssist = {
+            navigation?.cancel()
+            val service = ScreenAccessibility.instance.value
+            if (service != null) startAssistedSetup(service)
+        },
+        onManualStop = {
+            navigation?.cancel()
+            manualPicked = true
+        },
         onStepAction = { step ->
             when (step) {
                 SetupStep.DeveloperOptions -> {

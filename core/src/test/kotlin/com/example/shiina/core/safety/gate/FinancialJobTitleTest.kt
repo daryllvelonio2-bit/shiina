@@ -21,16 +21,16 @@ class FinancialJobTitleTest {
 
     @Test fun financialJobTitlesAreNotPaymentActions() {
         for (title in listOf(
-            "跨境支付产品经理", "支付产品经理", "支付工程师", "支付运营", "支付架构师",
-            "付款专员", "转账会计", "结算会计", "支付研发工程师", "支付运营经理",
-            "支付产品经理 北京", "支付产品经理（跨境）", "支付产品经理 20–40K·15薪",
+            "Cross-border payment product manager", "Payment product manager", "Payment engineer", "Payment operations", "Payment architect",
+            "Payment specialist", "Transfer accountant", "Settle accountant", "Payment development engineer", "Payment operations manager",
+            "Payment product manager Beijing", "Payment product manager (cross-border)", "Payment product manager 20–40K·15 months pay",
         )) {
             assertNull(title, detector.matchName(title))
         }
     }
 
     @Test fun jobTitleClicksWorkForReferencesCoordinatesAndFallbackLabels() {
-        val title = "跨境支付产品经理"
+        val title = "Payment engineer"
         val s = screen(element(title))
         for (call in listOf(
             """{"ref":"@e1","snapshotId":"s1"}""",
@@ -45,46 +45,46 @@ class FinancialJobTitleTest {
     }
 
     @Test fun jobTitleDoesNotSupplyPaymentContext() {
-        val title = element("跨境支付产品经理", clickable = false)
-        val salary = element("150-200元/天", "@e2", clickable = false).copy(bounds = listOf(100, 400, 900, 450))
+        val title = element("Transfer accountant", clickable = false)
+        val salary = element("150-200 yuan/day", "@e2", clickable = false).copy(bounds = listOf(100, 400, 900, 450))
         val s = screen(title, salary)
         assertNull(detector.paymentPage(s))
         assertFalse(detector.hasPayableAmount(s))
-        assertNull(detector.matchName("确定", screen(title)))
+        assertNull(detector.matchName("Confirm", screen(title)))
     }
 
     @Test fun explicitActionsAndOtherOccurrencesStillMatch() {
         for (label in listOf(
-            "支付", "确认支付", "立即付款", "转账给会计", "付款给经理", "使用支付宝支付", "支付 工程师",
-            "确认支付产品经理", "确认 支付产品经理", "立即付款专员", "请支付工程师", "请先支付工程师",
-            "现在就支付工程师", "支付工程师 ¥100", "付款会计（￥100）",
-            "支付产品经理服务费", "支付工程师工资", "支付产品经理 付款", "支付工程师支付",
+            "Pay", "Confirm pay", "Pay immediately", "Transfer to accountant", "Pay to manager", "Pay with Alipay", "Pay engineer",
+            "Confirm payment product manager", "Confirm payment engineer", "Immediately pay specialist", "Please pay engineer", "Please first pay engineer",
+            "Pay engineer right now", "Pay engineer ¥100", "Pay accountant (¥100)",
+            "Payment product manager service fee", "Payment engineer salary", "Payment product manager pay", "Payment engineer pay",
         )) assertEquals(label, IrrevAction.pay, detector.matchName(label))
-        assertEquals(IrrevAction.delete, detector.matchName("删除支付产品经理"))
-        assertEquals(IrrevAction.order, detector.matchName("购买产品经理课程"))
-        assertEquals(IrrevAction.order, detector.matchName("提交订单"))
-        assertEquals(IrrevAction.order, detector.matchName("结算会计 100元"))
-        assertEquals(IrrevAction.submit, detector.matchName("立即沟通"))
+        assertEquals(IrrevAction.delete, detector.matchName("Delete payment product manager"))
+        assertEquals(IrrevAction.order, detector.matchName("Buy product manager course"))
+        assertEquals(IrrevAction.order, detector.matchName("Submit order"))
+        assertEquals(IrrevAction.order, detector.matchName("Settle accountant 100 yuan"))
+        assertEquals(IrrevAction.submit, detector.matchName("Contact now"))
     }
 
     @Test fun jobTitleCannotHidePaymentResourceOrFreshPaymentButton() {
-        val old = screen(element("跨境支付产品经理"))
+        val old = screen(element("Payment engineer"))
         val tap = args("""{"ref":"@e1","snapshotId":"s1"}""")
-        val now = screen(element("立即支付"), id = "fresh")
+        val now = screen(element("Pay now"), id = "fresh")
         assertEquals(IrrevAction.pay, detector.classify(GateTarget.Tap, tap, old, now)?.action)
-        val resource = screen(element("跨境支付产品经理").copy(resourceId = "com.example:id/btn_pay"))
+        val resource = screen(element("Payment engineer").copy(resourceId = "com.example:id/btn_pay"))
         assertEquals(IrrevAction.pay, detector.classify(GateTarget.Tap, tap, resource)?.action)
-        val checkout = screen(element("跨境支付产品经理"),
-            element("确认支付", "@e2").copy(bounds = listOf(100, 800, 900, 900)))
+        val checkout = screen(element("Payment engineer"),
+            element("Confirm pay", "@e2").copy(bounds = listOf(100, 800, 900, 900)))
         assertEquals(IrrevAction.pay, detector.classify(GateTarget.Tap,
             args("""{"ref":"@e2","snapshotId":"s1"}"""), checkout)?.action)
-        assertEquals(IrrevAction.pay, detector.matchName("确定", checkout))
+        assertEquals(IrrevAction.pay, detector.matchName("Confirm", checkout))
     }
 
     @Test fun occupationFollowedByPaymentDetailsIsStillAPayment() {
-        for (label in listOf("支付工程师 工资", "支付产品经理（服务费）", "付款专员-费用", "转账会计 报酬")) {
+        for (label in listOf("Payment engineer salary", "Payment product manager (service fee)", "Payment specialist - fee", "Transfer accountant remuneration")) {
             assertEquals(label, IrrevAction.pay, detector.matchName(label))
         }
-        assertEquals(IrrevAction.order, detector.matchName("结算会计 工资"))
+        assertEquals(IrrevAction.order, detector.matchName("Settle accountant salary"))
     }
 }

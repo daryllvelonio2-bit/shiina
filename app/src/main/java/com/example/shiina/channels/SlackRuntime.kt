@@ -9,6 +9,7 @@ import com.example.shiina.core.cap.slack.SlackSocket
 import com.example.shiina.core.cap.slack.SlackSocketDisabledException
 import com.example.shiina.core.net.NetProxy
 import com.example.shiina.core.run.ChannelPeer
+import com.example.shiina.core.run.ChannelPairing as Pairing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
@@ -19,7 +20,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
 data class SlackPairingSession(
@@ -28,10 +28,10 @@ data class SlackPairingSession(
 )
 
 /**
- * P199 app-side Slack runtime (Mika `SlackRuntime`): Socket Mode session
+ * P199 app-side Slack runtime (Shiina `SlackRuntime`): Socket Mode session
  * (mentions only when group policy is on), staged-inbox drain on a side
  * coroutine so socket envelopes ack fast, pairing by DM code.
- * HTTP clients go through NetProxy.shared (the settings proxy), as in Mika.
+ * HTTP clients go through NetProxy.shared (the settings proxy), as in Shiina.
  */
 class SlackRuntime(
     context: Context,
@@ -113,9 +113,7 @@ class SlackRuntime(
         }
 
     fun generatePairingSession(identity: SlackBotIdentity): SlackPairingSession {
-        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        val rnd = SecureRandom()
-        val code = buildString(6) { repeat(6) { append(alphabet[rnd.nextInt(alphabet.length)]) } }
+        val code = Pairing.generate()
         return SlackPairingSession(
             code = code,
             dmUrl = SlackApi.dmDeepLink(identity.teamId, identity.userId),
@@ -135,7 +133,7 @@ class SlackRuntime(
         val paired = CompletableDeferred<SlackMessage>()
         val listener = launch {
             pairingSessions(appToken) { message ->
-                if (message.userId != identity.userId && SlackApi.extractPairCode(message.text, code)) paired.complete(message)
+                if (message.userId != identity.userId && Pairing.matches(message.text, code)) paired.complete(message)
             }
         }
         val message = paired.await()

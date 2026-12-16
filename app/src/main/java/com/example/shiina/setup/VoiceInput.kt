@@ -97,9 +97,9 @@ class VoiceInputController(private val context: Context) {
      * The recognizer to talk to. When Shiina itself is the system-default
      * recognition service (the user picked Shiina as the default assistant,
      * which also swaps the default recognizer to our placeholder
-     * `ShiinaRecognitionService`, Mika-parity), the default would answer
+     * `ShiinaRecognitionService`, Shiina-parity), the default would answer
      * every request with `ERROR_CLIENT` — so name the first other exported
-     * recognition service instead (Mika `SystemSpeech` skip-default rule).
+     * recognition service instead (Shiina `SystemSpeech` skip-default rule).
      * No other service registered: fall back to the default and let its
      * honest error surface in [VoiceUiState.error].
      */

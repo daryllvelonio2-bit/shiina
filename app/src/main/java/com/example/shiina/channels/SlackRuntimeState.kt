@@ -34,7 +34,7 @@ data class SlackAccount(
 /**
  * P199 app-side: Slack binding state. File:
  * `filesDir/channels/slack-state.json`; staging file for socket events:
- * `slack-staged.json` (events journaled before ack — Mika staging).
+ * `slack-staged.json` (events journaled before ack — Shiina staging).
  */
 class SlackRuntimeState(context: Context) {
 
@@ -157,7 +157,7 @@ class SlackRuntimeState(context: Context) {
     fun stage(staged: Staged) {
         val list = stagedAll().filterNot { it.eventId == staged.eventId } + staged
         writeStaged(list)
-        // Mika store.stage parity: a staged top-level DM advances the DM
+        // Shiina store.stage parity: a staged top-level DM advances the DM
         // catch-up cursor now, so reconnect catch-up starts after it instead
         // of replaying the whole DM history since pairing on every restart.
         // (DM peer ⟺ channelType "im"; threaded replies don't move the cursor

@@ -10,77 +10,77 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 不同模型写回答、引原文的格式各不相同:比对前两边统一写法,对的回答不因格式判成「找不到」。 */
+/** Models write answers and quotes in many different formats: both sides are normalised before comparison, so a correct answer is never judged "not found" over formatting. */
 class GroundingFormatsTest {
-    private val screen = listOf("当前 App:com.example.notes\nJetpack Compose 入门\n阅读 5.3万\n价格 ¥128")
+    private val screen = listOf("Current app:com.example.notes\nGetting Started with Jetpack Compose\nReads 53,000\nPrice ¥128")
 
     @Test fun citationStylesAreNotPartOfTheAnswer() {
         val styles = listOf(
-            "最新一篇是「Jetpack Compose 入门」（@e16）\n依据: 屏上标题「Jetpack Compose 入门」(@e16)",
-            "最新一篇是「Jetpack Compose 入门」[@e16, @e17]\n依据: 「Jetpack Compose 入门」",
-            "最新一篇是“Jetpack Compose 入门”[1]\n依据：“Jetpack Compose 入门”[^1]",
-            "最新一篇是 Jetpack Compose 入门 @e16。\n依据: Jetpack Compose 入门【2】",
-            // 全角字母数字、全角冒号
-            "最新一篇是「Ｊｅｔｐａｃｋ Ｃｏｍｐｏｓｅ 入门」\n依据：「Ｊｅｔｐａｃｋ Ｃｏｍｐｏｓｅ 入门」",
+            "The latest one is \"Getting Started with Jetpack Compose\" (@e16)\nGrounding: the on-screen title \"Getting Started with Jetpack Compose\" (@e16)",
+            "The latest one is \"Getting Started with Jetpack Compose\" [@e16, @e17]\nGrounding: \"Getting Started with Jetpack Compose\"",
+            "The latest one is \"Getting Started with Jetpack Compose\" [1]\nGrounding: \"Getting Started with Jetpack Compose\"[^1]",
+            "The latest one is Getting Started with Jetpack Compose @e16.\nGrounding: Getting Started with Jetpack Compose [2]",
+            // No-break spaces: NFKC folds them away, same as full-width forms
+            "The latest one is \"Getting\u00A0Started\u00A0with\u00A0Jetpack\"\nGrounding: \"Getting\u00A0Started\u00A0with\u00A0Jetpack\"",
         )
-        for (a in styles) assertEquals(a, true, Grounding.found("最新一篇是什么", a, screen))
+        for (a in styles) assertEquals(a, true, Grounding.found("What is the latest article", a, screen))
     }
 
     @Test fun numbersWithUnitsCompareByValue() {
-        assertEquals(true, Grounding.found("阅读量多少", "阅读 53000\n依据: 阅读 5.3万", screen))
-        assertEquals(true, Grounding.found("阅读量多少", "5.3万次阅读\n依据: 「阅读 5.3万」", screen))
-        assertEquals(true, Grounding.found("多少钱", "价格 128 元\n依据：价格 ¥128", screen))
-        // 数不对照样对不上
-        assertEquals(false, Grounding.found("阅读量多少", "阅读 6.3万\n依据: 阅读 6.3万", screen))
-        assertEquals(false, Grounding.found("多少钱", "128.5 元(@e3)\n依据: 价格 128.5", screen))
+        assertEquals(true, Grounding.found("How many reads", "Reads 53000\nGrounding: 53,000 reads", screen))
+        assertEquals(true, Grounding.found("How many reads", "53,000 reads\nGrounding: \"53,000 reads\"", screen))
+        assertEquals(true, Grounding.found("How much", "Price 128 yuan\nGrounding: price ¥128", screen))
+        // A mismatched number still does not match
+        assertEquals(false, Grounding.found("How many reads", "63,000 reads\nGrounding: 63,000 reads", screen))
+        assertEquals(false, Grounding.found("How much", "128.5 yuan (@e3)\nGrounding: price 128.5", screen))
     }
 
-    /** 回答里有空引号(JSON 的 ""、空的「」):以前在取引文时抛 NoSuchElementException,整个任务「异常中断」。 */
+    /** Empty quotes in the answer (JSON "", empty quote brackets) used to throw NoSuchElementException when extracting quotes, aborting the whole task as an exception. */
     @Test fun emptyQuotesAreSkipped() {
-        // 多一个空字段不改变判断结果(键名本身算不算引文是另一回事,这里只比有无空引号)
-        val withEmpty = "```json\n{\"title\": \"Jetpack Compose 入门\", \"recent\": \"\", \"price\": \"¥128\"}\n```"
-        val without = "```json\n{\"title\": \"Jetpack Compose 入门\", \"price\": \"¥128\"}\n```"
-        assertEquals(Grounding.found("标题和价格", without, screen), Grounding.found("标题和价格", withEmpty, screen))
-        assertEquals(true, Grounding.found("标题", "标题是「Jetpack Compose 入门」,标签「」", screen))
-        assertEquals(false, Grounding.found("价格", "{\"price\": \"¥256\", \"recent\": \"\"}", screen))
+        // An extra empty field does not change the verdict (whether a key name counts as a quote is another matter; here we only compare the presence of empty quotes)
+        val withEmpty = "```json\n{\"title\": \"Getting Started with Jetpack Compose\", \"recent\": \"\", \"price\": \"¥128\"}\n```"
+        val without = "```json\n{\"title\": \"Getting Started with Jetpack Compose\", \"price\": \"¥128\"}\n```"
+        assertEquals(Grounding.found("Title and price", without, screen), Grounding.found("Title and price", withEmpty, screen))
+        assertEquals(true, Grounding.found("Title", "The title is \"Getting Started with Jetpack Compose\", tags \"\"", screen))
+        assertEquals(false, Grounding.found("Price", "{\"price\": \"¥256\", \"recent\": \"\"}", screen))
     }
 
     @Test fun refsInQuotesStillMatch() {
-        assertTrue(Grounding.quoteInReads("Jetpack Compose 入门 (@e16)", screen))
-        assertFalse(Grounding.quoteInReads("Kotlin 协程 (@e16)", screen))
+        assertTrue(Grounding.quoteInReads("Getting Started with Jetpack Compose (@e16)", screen))
+        assertFalse(Grounding.quoteInReads("Kotlin coroutines (@e16)", screen))
     }
 
-    /** 网页标题在工具结果里、不在页面正文里:也是证据,核查器看得到,兜底也认。 */
+    /** A web page title lives in the tool result, not in the page body: still evidence, visible to the verifier and accepted by the fallback. */
     @Test fun toolFactsAreEvidence() = runTest {
-        val criteria = Criteria(listOf("回答给出页面的大标题"), "read", fallback = false)
-        val pass = """{"checks": [{"criterion": "回答给出页面的大标题", "status": "met", "quote": "Example Domain"}], "verdict": "pass", "reason": "标题对得上"}"""
+        val criteria = Criteria(listOf("The answer gives the page's main heading"), "read", fallback = false)
+        val pass = """{"checks": [{"criterion": "The answer gives the page's main heading", "status": "met", "quote": "Example Domain"}], "verdict": "pass", "reason": "The heading matches"}"""
         val m = FakeModel(ModelReply(listOf(Part.Text(pass)), StopReason.EndTurn, null))
-        val e = Evidence(freshOf("当前网页:https://example.com/\n这个域名可用于文档示例"), null,
-            ledgerOf(facts = listOf("web_navigate:网址 https://example.com/,网页标题「Example Domain」,HTTP 状态 200")), listOf("第1步 web_navigate(https://example.com) 生效"),
+        val e = Evidence(freshOf("Current page:https://example.com/\nThis domain is for use in illustrative examples"), null,
+            ledgerOf(facts = listOf("web_navigate:URL https://example.com/, page title \"Example Domain\", HTTP status 200")), listOf("Step 1 web_navigate(https://example.com) took effect"),
             protected = false, appOpened = false)
-        val v = Verifier(m, null).verify("打开 example.com 告诉我大标题", criteria, "页面标题是「Example Domain」\n依据: 网页标题「Example Domain」", e)
+        val v = Verifier(m, null).verify("Open example.com and tell me the main heading", criteria, "The page title is \"Example Domain\"\nGrounding: page title \"Example Domain\"", e)
         assertEquals(Verdict.Pass, v.verdict)
         val body = (m.requests.single().single().parts.single() as Part.Text).text
         assertTrue(body, "\"kind\":\"fact\"" in body && "Example Domain" in body)
     }
 
-    // 屏上被截断的文字(以 … 结尾)只是值的一部分:建立在它上面的回答不算完整核实
+    // Truncated text on screen (ending with …) is only part of the value: an answer built on it does not count as fully verified
     @Test fun truncatedTextIsPartialEvidence() = runTest {
-        val shown = listOf("当前 App:com.example.jobs\nAndroid 工程师 · Kotlin + Jetpack…\n薪资 25-40K")
-        assertTrue(Grounding.builtOnTruncated("岗位要求「…Kotlin + Jetpack ...」\n依据: 列表第一条", shown))
-        assertTrue(Grounding.builtOnTruncated("要求 Kotlin + Jetpack...\n依据: 列表第一条", shown))
-        assertTrue(Grounding.builtOnTruncated("要求「Kotlin + Jetpack」\n依据: 列表第一条", shown))
-        // 没截断的值、或另有完整原文:照常
-        assertFalse(Grounding.builtOnTruncated("薪资「25-40K」\n依据: 列表第一条", shown))
-        assertFalse(Grounding.builtOnTruncated("要求「Kotlin + Jetpack」\n依据: 详情页", shown + "岗位要求 Kotlin + Jetpack Compose"))
+        val shown = listOf("Current app:com.example.jobs\nAndroid Engineer · Kotlin + Jetpack…\nSalary 25-40K")
+        assertTrue(Grounding.builtOnTruncated("The role requires \"…Kotlin + Jetpack ...\"\nGrounding: first list entry", shown))
+        assertTrue(Grounding.builtOnTruncated("Requires Kotlin + Jetpack...\nGrounding: first list entry", shown))
+        assertTrue(Grounding.builtOnTruncated("Requires \"Kotlin + Jetpack\"\nGrounding: first list entry", shown))
+        // An untruncated value, or full source text elsewhere: as usual
+        assertFalse(Grounding.builtOnTruncated("Salary \"25-40K\"\nGrounding: first list entry", shown))
+        assertFalse(Grounding.builtOnTruncated("Requires \"Kotlin + Jetpack\"\nGrounding: the detail page", shown + "The role requires Kotlin + Jetpack Compose"))
 
-        val criteria = Criteria(listOf("回答给出岗位要求"), "read", fallback = false)
-        val pass = """{"checks": [{"criterion": "回答给出岗位要求", "status": "met", "quote": "Kotlin + Jetpack…"}], "verdict": "pass", "reason": "有"}"""
-        val v = Verifier(FakeModel(ModelReply(listOf(Part.Text(pass)), StopReason.EndTurn, null)), null).verify("岗位要求是什么", criteria,
-            "要求「Kotlin + Jetpack…」\n依据: 列表第一条「Kotlin + Jetpack…」",
+        val criteria = Criteria(listOf("The answer gives the role requirements"), "read", fallback = false)
+        val pass = """{"checks": [{"criterion": "The answer gives the role requirements", "status": "met", "quote": "Kotlin + Jetpack…"}], "verdict": "pass", "reason": "Present"}"""
+        val v = Verifier(FakeModel(ModelReply(listOf(Part.Text(pass)), StopReason.EndTurn, null)), null).verify("What are the role requirements", criteria,
+            "Requires \"Kotlin + Jetpack…\"\nGrounding: first list entry \"Kotlin + Jetpack…\"",
             Evidence(freshOf(shown.single()), null, EvidenceLedger(), emptyList(), protected = false))
         assertEquals(Verdict.CannotVerify, v.verdict)
         assertEquals(Verifier.TRUNCATED, v.reason)
-        assertTrue("截断" in Verifier.PROMPT)
+        assertTrue("truncated" in Verifier.PROMPT)
     }
 }

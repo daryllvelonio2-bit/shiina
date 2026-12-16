@@ -13,53 +13,53 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 
-/** 句柄所指文件的类型与身份(fstat/lstat)。 */
+/** Type and identity of the file a handle points to (fstat/lstat). */
 data class FdStat(val kind: Kind, val nlink: Long, val size: Long, val dev: Long, val ino: Long) {
     enum class Kind { FILE, DIR, LINK, OTHER }
 }
 
-/** 打开一次得到的句柄;实际是哪个文件只看句柄本身(安卓上读 /proc/self/fd/N),不再按路径重走。 */
+/** A handle from one open; which file it is is read from the handle itself (on Android, /proc/self/fd/N), never re-resolved by path. */
 interface OpenFd : Closeable {
     fun realPath(): String
     fun stat(): FdStat
-    /** 文件句柄上的通道(读或写,看打开方式);目录没有。 */
+    /** Channel on a file handle (read or write per open mode); directories have none. */
     fun channel(): FileChannel
     fun truncate(size: Long)
 }
 
 enum class OpenHow { READ, CREATE_NEW, WRITE, APPEND }
 
-/** [FdSys] 报的系统调用错误,由 [WorkspaceFileGate] 换成工具层的错误码。 */
+/** System-call errors reported by [FdSys], converted by [WorkspaceFileGate] into tool-layer error codes. */
 class FdSysException(val kind: Kind, cause: Throwable? = null) : IOException(kind.name, cause) {
     enum class Kind { NOT_FOUND, EXISTS, LINK, NOT_DIR, NOT_FILE }
 }
 
 /**
- * 系统调用那一层。带 dir 的调用都以那个已打开的目录为准,[name] 是单段名字,最后一段不跟随链接。
- * 安卓上的实现在 app(open O_NOFOLLOW + /proc/self/fd/N);[NioFdSys] 是 JVM 上按路径的近似,只给 JVM 测试用。
+ * The syscall layer. Calls taking a dir anchor on that already-open directory; [name] is a single segment; the final segment never follows links.
+ * The Android implementation lives in app (open O_NOFOLLOW + /proc/self/fd/N); [NioFdSys] is a by-path approximation on the JVM, for JVM tests only.
  */
 interface FdSys {
-    /** 根目录本身(调用方给的、沙箱碰不到的路径);最后一段是链接时报 LINK。 */
+    /** The root directory itself (a caller-given path the sandbox cannot touch); reports LINK when the final segment is a link. */
     fun openRoot(path: File): OpenFd
     fun openDir(dir: OpenFd, name: String, create: Boolean): OpenFd
     fun openFile(dir: OpenFd, name: String, how: OpenHow): OpenFd
-    /** 不跟随链接;不存在为 null。 */
+    /** Does not follow links; null when absent. */
     fun lstat(dir: OpenFd, name: String): FdStat?
     fun readlink(dir: OpenFd, name: String): String?
     fun list(dir: OpenFd): List<String>
-    /** 删掉这一项本身(文件、链接或空目录),不跟随链接。 */
+    /** Delete this entry itself (file, link, or empty directory) without following links. */
     fun remove(dir: OpenFd, name: String)
-    /** 同一目录里改名,[to] 已有(文件或链接)时整个换掉。 */
+    /** Rename within the same directory; an existing [to] (file or link) is replaced wholesale. */
     fun rename(dir: OpenFd, from: String, to: String)
     fun symlink(dir: OpenFd, name: String, target: String)
     fun chmod(fd: OpenFd, mode: Int)
-    /** 按名字改子项权限。删树前用来把只读目录先改成可写(只对 lstat 确认是目录的项调用)。 */
+    /** Change a child's permissions by name. Used before tree deletion to make read-only directories writable first (only called on entries lstat confirms are directories). */
     fun chmodAt(dir: OpenFd, name: String, mode: Int)
 }
 
 /**
- * JVM 上的近似实现:按路径解析,检查与使用之间有空隙。只用于 JVM 单元测试(macOS 上没有 /proc/self/fd);
- * 手机上一律用 app 里的安卓实现。
+ * JVM approximation: resolves by path, with a check-to-use gap. JVM unit tests only (macOS has no /proc/self/fd);
+ * phones always use the Android implementation in app.
  */
 object NioFdSys : FdSys {
     private class Fd(val path: Path, private val ch: FileChannel?) : OpenFd {
@@ -102,7 +102,7 @@ object NioFdSys : FdSys {
         val p = fd(dir).path.resolve(name)
         val a = attrs(p)
         if (a?.isSymbolicLink == true) throw FdSysException(if (how == OpenHow.CREATE_NEW) FdSysException.Kind.EXISTS else FdSysException.Kind.LINK)
-        // NIO 打不开 O_NONBLOCK:FIFO 之类先按类型拒掉,免得读写时卡住
+        // NIO cannot open O_NONBLOCK: reject FIFOs and similar by type first, to avoid blocking on read/write
         if (a != null && !a.isRegularFile) throw FdSysException(if (how == OpenHow.CREATE_NEW) FdSysException.Kind.EXISTS else FdSysException.Kind.NOT_FILE)
         val opts = when (how) {
             OpenHow.READ -> setOf(StandardOpenOption.READ)

@@ -40,31 +40,34 @@ import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * [PrefixStabilityTest] 的同一个假任务,换成另外几种接口的适配器(Responses、Anthropic、Gemini,以及带显式缓存标记的
- * OpenAI 兼容接口),按线上字节查同样几条:区 0(系统提示词、工具)只在展开一组时变,展开时排在前面的工具逐字不变;
- * 历史只追加,只有压缩的那几次改写;回放的思考(加密思考、带签名的思考、thoughtSignature)每一步都带齐;
- * 区 0 和消息以外的顶层字段(思考档位、输出上限等)每次相同。
- * 缓存标记(cache_control)每次挪到最后一条,标记本身不进缓存的键,比对前去掉;Anthropic 一次请求的标记不超过 4 个。
+ * The same fake task as [PrefixStabilityTest], switched to adapters of several other APIs (Responses, Anthropic, Gemini,
+ * plus an OpenAI-compatible API with explicit cache marks), checked on the wire bytes by the same rules: zone 0 (system
+ * prompt, tools) only changes when a group is expanded, and tools ranked earlier at expansion time stay byte-identical;
+ * history is append-only, rewritten only on the compaction passes; replayed thinking (encrypted thinking, signed thinking,
+ * thoughtSignature) is carried complete on every step; top-level fields other than zone 0 and messages (reasoning effort,
+ * output cap, etc.) are identical every time.
+ * The cache mark (cache_control) moves to the last entry each time; the mark itself is not part of the cache key and is
+ * stripped before comparing; Anthropic allows at most 4 marks per request.
  */
 class PrefixStabilityAdaptersTest {
     private val servers = mutableListOf<MockWebServer>()
-    private val pad = "第几项内容".repeat(30)
+    private val pad = "some item text ".repeat(30)
 
     @After fun tearDown() = servers.forEach { it.shutdown() }
 
-    /** 一种接口:怎么建适配器、请求怎么拆成区 0 与逐条消息、怎么回工具调用和最终回答。 */
+    /** One API: how to build the adapter, how a request splits into zone 0 and per-entry messages, how tool calls and the final answer are replied. */
     private interface Api {
         fun model(url: String, vision: Boolean, contextTokens: Int): ChatModel
-        /** 区 0 与逐条消息占的顶层字段;其余顶层字段每次请求都该一样。 */
+        /** Top-level fields occupied by zone 0 and the per-entry messages; every other top-level field should be the same on each request. */
         val keys: Set<String>
-        /** 假回复里每一步回放值的前缀(第 n 步是前缀加 n);没有回放的接口为 null。 */
+        /** Prefix of the per-step replay value in the fake replies (step n is the prefix plus n); null for APIs without replay. */
         val replay: String?
-        /** 80K 窗口下改写前缀的请求(压缩),见 [PrefixStabilityTest.compaction]。 */
+        /** Requests that rewrite the prefix under the 80K window (compactions), see [PrefixStabilityTest.compaction]. */
         val compactions: List<Int>
         fun zone0(body: JsonObject): String
-        /** 逐条消息(条目),去掉了缓存标记。 */
+        /** The per-entry messages (entries), with cache marks stripped. */
         fun messages(body: JsonObject): List<String>
-        /** 逐个工具的原样字节与名字。 */
+        /** Raw bytes and name of each tool. */
         fun tools(body: JsonObject): List<Pair<String, String>>
         fun call(step: Int, name: String, args: JsonObject, promptTokens: Int): MockResponse
         fun answer(promptTokens: Int): MockResponse
@@ -88,7 +91,7 @@ class PrefixStabilityAdaptersTest {
         )
         override val keys = setOf("instructions", "tools", "input")
         override val replay = "ENC"
-        // 工具定义算进估算的上下文,沙箱一组展开后多了几个工具,压缩各提前两次
+        // Tool definitions count toward the estimated context; a few more tools after the sandbox group expands, so each compaction fires two steps earlier
         override val compactions = listOf(10, 18, 27)
         override fun zone0(body: JsonObject) = body["instructions"].toString() + body["tools"]
         override fun messages(body: JsonObject) = body["input"]!!.jsonArray.map { it.toString() }
@@ -104,7 +107,7 @@ class PrefixStabilityAdaptersTest {
             )
         }
         override fun answer(promptTokens: Int) = sse(
-            """{"type":"response.output_item.done","item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"看完了"}]}}""",
+            """{"type":"response.output_item.done","item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"All done."}]}}""",
             completed(promptTokens),
         )
         private fun completed(promptTokens: Int) =
@@ -121,12 +124,12 @@ class PrefixStabilityAdaptersTest {
         override fun messages(body: JsonObject) = body["messages"]!!.jsonArray.map { strip(it).toString() }
         override fun tools(body: JsonObject) = body["tools"]!!.jsonArray.map { strip(it).toString() to it.jsonObject.str("name")!! }
         override fun call(step: Int, name: String, args: JsonObject, promptTokens: Int) = json(
-            """{"content":[{"type":"thinking","thinking":"想第${step}步","signature":"SIG$step"},""" +
+            """{"content":[{"type":"thinking","thinking":"thinking ${step}","signature":"SIG$step"},""" +
                 """{"type":"tool_use","id":"tu_$step","name":"$name","input":$args}],""" +
                 """"stop_reason":"tool_use","usage":{"input_tokens":$promptTokens,"output_tokens":10}}""",
         )
         override fun answer(promptTokens: Int) = json(
-            """{"content":[{"type":"text","text":"看完了"}],"stop_reason":"end_turn","usage":{"input_tokens":$promptTokens,"output_tokens":10}}""",
+            """{"content":[{"type":"text","text":"All done."}],"stop_reason":"end_turn","usage":{"input_tokens":$promptTokens,"output_tokens":10}}""",
         )
     }
 
@@ -135,8 +138,8 @@ class PrefixStabilityAdaptersTest {
             GeminiModel(url, "k", "m", Capabilities(true, vision, contextTokens, true), OkHttpClient(), reasoningEffort = "medium")
         override val keys = setOf("systemInstruction", "tools", "contents")
         override val replay = "TS"
-        // 请求字节比另外三种略少,离触发点只差一点:提示词或工具说明长短一变,越过触发点的那一步就可能和另外三种差一步
-        // (曾经是 13、24);现在和另外三种同一步越过
+        // Request bytes are slightly fewer than the other three, and the trigger point is close: if the prompt or tool descriptions change length, the step crossing the trigger may differ from the other three by one step
+        // (it used to be 13, 24); it now crosses on the same step as the other three
         override val compactions = listOf(10, 18, 27)
         override fun zone0(body: JsonObject) = body["systemInstruction"].toString() + body["tools"]
         override fun messages(body: JsonObject) = body["contents"]!!.jsonArray.map { it.toString() }
@@ -145,14 +148,14 @@ class PrefixStabilityAdaptersTest {
         }
         override fun call(step: Int, name: String, args: JsonObject, promptTokens: Int) =
             reply("""{"functionCall":{"name":"$name","args":$args},"thoughtSignature":"TS$step"}""", promptTokens)
-        override fun answer(promptTokens: Int) = reply("""{"text":"看完了"}""", promptTokens)
+        override fun answer(promptTokens: Int) = reply("""{"text":"All done."}""", promptTokens)
         private fun reply(part: String, promptTokens: Int) = json(
             """{"candidates":[{"content":{"role":"model","parts":[$part]},"finishReason":"STOP"}],""" +
                 """"usageMetadata":{"promptTokenCount":$promptTokens,"candidatesTokenCount":10}}""",
         )
     }
 
-    /** OpenAI 兼容接口里要标缓存的那种(部分服务商的兼容接口如此):每次把标记挪到最后一条。 */
+    /** The OpenAI-compatible API variant that wants cache marks (some providers' compatible APIs are like this): the mark moves to the last entry each time. */
     private val explicitCompat = object : Api {
         override fun model(url: String, vision: Boolean, contextTokens: Int) = OpenAiCompatModel(
             "$url/v1", "k", "m", Capabilities(true, vision, contextTokens, false, promptCaching = PromptCaching.Explicit), OkHttpClient(),
@@ -166,9 +169,10 @@ class PrefixStabilityAdaptersTest {
             body["tools"]!!.jsonArray.map { it.toString() to it.jsonObject["function"]!!.jsonObject.str("name")!! }
 
         /**
-         * 标记时字符串内容换成一段文字块,不再是最后一条时又是字符串:比对时当成同一条。依据是某服务商兼容接口的
-         * 上下文缓存文档(2026-11-01 查的)的例子:第一次以数组带标记发 system 消息,
-         * 第二次同样的内容以字符串发,照样命中;文档只举了 system 消息,别的角色同样处理是推断。
+         * When marked, the string content becomes a text block, and once it is no longer the last entry it is a string again:
+         * treat them as the same entry when comparing. Basis: the example in a provider's compatible-API context caching docs
+         * (checked 2026-11-01): the first time the system message is sent as an array with a mark, the second time the same
+         * content is sent as a string and still hits; the docs only show the system message, so treating other roles the same is an inference.
          */
         private fun plain(m: JsonObject): JsonObject {
             val block = (m["content"] as? JsonArray)?.singleOrNull() as? JsonObject ?: return m
@@ -181,10 +185,10 @@ class PrefixStabilityAdaptersTest {
                 """"usage":{"prompt_tokens":$promptTokens,"completion_tokens":10}}""",
         )
         override fun answer(promptTokens: Int) =
-            json("""{"choices":[{"finish_reason":"stop","message":{"content":"看完了"}}],"usage":{"prompt_tokens":$promptTokens,"completion_tokens":10}}""")
+            json("""{"choices":[{"finish_reason":"stop","message":{"content":"All done."}}],"usage":{"prompt_tokens":$promptTokens,"completion_tokens":10}}""")
     }
 
-    /** 跑一遍 [PrefixStabilityTest] 的假任务,返回服务端收到的请求。 */
+    /** Run the fake task of [PrefixStabilityTest] once, return the requests the server received. */
     private fun run(api: Api, vision: Boolean = false, contextTokens: Int = 1_000_000): List<JsonObject> {
         val bodies = CopyOnWriteArrayList<JsonObject>()
         val server = MockWebServer().also { servers += it }.apply {
@@ -210,21 +214,21 @@ class PrefixStabilityAdaptersTest {
             start()
         }
         val model = api.model(server.url("/").toString().trimEnd('/'), vision, contextTokens)
-        val screens = (1..40).map { n -> Screen("com.x", (1..12).map { label("@e$it", "第${n}屏第${it}项$pad", 100 + it * 50) }) }
+        val screens = (1..40).map { n -> Screen("com.x", (1..12).map { label("@e$it", "Screen${n} item${it} $pad", 100 + it * 50) }) }
         val scripted = ScriptedScreen(screens)
         val port: ScreenPort = if (!vision) scripted else object : ScreenPort by scripted {
             override suspend fun screenshotPng() = byteArrayOf(1, 2, 3)
         }
-        val sb = FakeSandbox().apply { next = { r -> CommandResult(0, false, false, 10, "输出${r.argv}" + "行".repeat(6000), 0, false) } }
+        val sb = FakeSandbox().apply { next = { r -> CommandResult(0, false, false, 10, "output ${r.argv}" + "row".repeat(6000), 0, false) } }
         runTest {
             AgentLoop(model, toolDispatcher(port, sandbox = sb, workspace = { "w" }, visionEnabled = vision),
                 SystemPrompt.identity(), STEPS + 5, clock = { 0L }, zone = ZoneOffset.UTC,
-            ).run("把每一屏都看一遍").also { assertTrue("$it", it is TaskState.Succeeded) }
+            ).run("go through every screen.").also { assertTrue("$it", it is TaskState.Succeeded) }
         }
         return bodies.toList()
     }
 
-    /** 最近一次读屏里第一个元素的编号与读屏编号;结果在各家的线上格式里转义层数不同,按转义不限地找。 */
+    /** The ref of the first element in the most recent screen read, and the snapshot id; the result is escaped to different depths in each API's wire format, so search without assuming an escaping level. */
     private fun lastRead(text: String): Pair<String, String> {
         val at = ELEMENTS.findAll(text).last().range.first
         return REF.find(text, at)!!.groupValues[1] to SNAPSHOT.findAll(text.substring(0, at)).last().groupValues[1]
@@ -238,8 +242,9 @@ class PrefixStabilityAdaptersTest {
     )
 
     /**
-     * 两条消息里第一处不同:内容是块(或 part)的列表时细到块。同一角色的连续消息并成一条的接口(Anthropic、Gemini)
-     * 把摘要并进开头那条用户消息,那条也装着开局上下文;细到块才分得清改的是摘要还是开局上下文。
+     * First difference between two messages: when the content is a list of blocks (or parts), drill down to the block. APIs
+     * that merge consecutive same-role messages into one (Anthropic, Gemini) fold the summary into the leading user message,
+     * which also carries the opening context; only drilling down to blocks can tell whether the summary or the opening context changed.
      */
     private fun firstDiff(old: String, new: String): Pair<String, String> {
         val (a, b) = Json.parseToJsonElement(old).jsonObject to Json.parseToJsonElement(new).jsonObject
@@ -251,17 +256,17 @@ class PrefixStabilityAdaptersTest {
 
     private class Result(val changed: List<Int>, val share: Double, val opened: List<Int>)
 
-    /** 同 [PrefixStabilityTest] 的几条;[appendOnly]:没越过触发点,一次也不该改写。 */
+    /** Same checks as [PrefixStabilityTest]; [appendOnly]: without crossing the trigger point, nothing may ever be rewritten. */
     private fun check(api: Api, bodies: List<JsonObject>, label: String, appendOnly: Boolean = true): Result {
         val zone0 = bodies.map(api::zone0)
         val msgs = bodies.map(api::messages)
         val opened = (1 until bodies.size).filter { zone0[it] != zone0[it - 1] }
-        assertTrue("$label:区 0 变了 $opened 次", opened.size <= 2)
+        assertTrue("$label: zone 0 changed $opened times", opened.size <= 2)
         for (i in opened) {
             val (a, b) = api.tools(bodies[i - 1]) to api.tools(bodies[i])
             val same = a.zip(b).takeWhile { (x, y) -> x.first == y.first }.size
-            assertTrue("$label 第 ${i + 1} 次请求:展开时改了一组前面的工具 ${a.getOrNull(same)?.second}", same == a.size || a[same].second in entries)
-            assertTrue("$label 第 ${i + 1} 次请求:展开只加不减", b.size > a.size)
+            assertTrue("$label request ${i + 1}: rewrote an earlier tool at expansion ${a.getOrNull(same)?.second}", same == a.size || a[same].second in entries)
+            assertTrue("$label request ${i + 1}: expansion only adds, never removes", b.size > a.size)
         }
         val changed = mutableListOf<Int>()
         for (i in 1 until bodies.size) {
@@ -269,29 +274,29 @@ class PrefixStabilityAdaptersTest {
             val same = a.zip(b).takeWhile { (x, y) -> x == y }.size
             if (same == a.size) continue
             changed += i
-            // 第一处改写的就是被裁掉的那条,或者摘要本身(再压一次时摘要换成新的)
+            // The first rewritten entry is the one trimmed out, or the summary itself (on a second compaction the summary is replaced with the new one)
             val (old, new) = firstDiff(a[same], b[same])
-            assertTrue("$label 第 ${i + 1} 次请求第 $same 条改写不是压缩:${new.take(300)}",
+            assertTrue("$label request ${i + 1}, entry $same rewritten but not a compaction: ${new.take(300)}",
                 markers.any { it in new && it !in old } || ContextCompressor.HEADER in new)
         }
-        if (appendOnly) assertEquals("$label:没越过触发点却改写了前缀", emptyList<Int>(), changed)
+        if (appendOnly) assertEquals("$label: prefix rewritten without crossing the trigger point", emptyList<Int>(), changed)
         val rest = bodies.map { b -> JsonObject(b.filterKeys { it !in api.keys }) }.distinct()
-        assertEquals("$label:区 0 和消息以外的字段变了", 1, rest.size)
+        assertEquals("$label: fields other than zone 0 and messages changed", 1, rest.size)
         val full = bodies.indices.map { zone0[it] + msgs[it].joinToString("") }
         val pairs = full.zipWithNext().withIndex().filter { (i, _) -> i + 1 !in opened }.map { it.value }
         val share = pairs.sumOf { (a, b) -> a.commonPrefixWith(b).length.toLong() }.toDouble() / pairs.sumOf { (_, b) -> b.length.toLong() }
         return Result(changed, share, opened)
     }
 
-    /** 最后一次请求带齐了 30 步的回放:前后两次一致地都不带,上面几条查不出来。 */
+    /** The last request carries the replays for all 30 steps: if two consecutive requests consistently both omit them, the checks above cannot catch it. */
     private fun replaysAll(api: Api, bodies: List<JsonObject>, label: String) {
         val prefix = api.replay ?: return
         val last = bodies.last().toString()
         val missing = (1..STEPS).filter { "\"$prefix$it\"" !in last }
-        assertEquals("$label:最后一次请求缺了这几步的回放", emptyList<Int>(), missing)
+        assertEquals("$label: last request is missing replays for these steps", emptyList<Int>(), missing)
     }
 
-    // 读屏、大结果(和画面):30 步里一次也不改写,区 0 只在第一次用手机、第一次用沙箱时展开
+    // Screen reads, large results (and screenshots): never rewritten across the 30 steps; zone 0 expands only on first phone use and first sandbox use
     private fun appendOnly(api: Api, label: String) {
         for (vision in listOf(false, true)) {
             val l = if (vision) "$label vision" else label
@@ -303,7 +308,7 @@ class PrefixStabilityAdaptersTest {
         }
     }
 
-    // 80K 窗口:只在压缩的那几次改写,序号和 [PrefixStabilityTest.compaction] 的算法一样(Gemini 见它的 compactions)
+    // 80K window: rewritten only on the compaction passes; the step numbers follow the same algorithm as [PrefixStabilityTest.compaction] (for Gemini see its compactions)
     private fun compaction(api: Api, label: String) {
         val bodies = run(api, contextTokens = 80_000)
         val r = check(api, bodies, "$label compaction", appendOnly = false)
@@ -321,10 +326,10 @@ class PrefixStabilityAdaptersTest {
     @Test fun explicitCompatAppendOnly() = appendOnly(explicitCompat, "compat explicit")
     @Test fun explicitCompatCompaction() = compaction(explicitCompat, "compat explicit")
 
-    // 系统提示词、最后一个工具、最后一条用户消息各一个;Anthropic 一次请求最多 4 个,多了整次请求被拒(400)
+    // One mark each on the system prompt, the last tool, and the last user message; Anthropic allows at most 4 marks per request — more and the whole request is rejected (400)
     @Test fun anthropicCacheMarksStayWithinLimit() {
         for (body in run(anthropic, contextTokens = 80_000)) {
-            assertEquals("缓存标记个数", 3, CACHE_MARK.findAll(body.toString()).count())
+            assertEquals("number of cache marks", 3, CACHE_MARK.findAll(body.toString()).count())
         }
     }
 

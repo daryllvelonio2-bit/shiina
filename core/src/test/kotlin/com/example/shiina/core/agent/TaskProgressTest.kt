@@ -17,36 +17,36 @@ import org.junit.Test
 class TaskProgressTest {
     @Test fun progressBlockMergesQuantityAndBoundaryWithoutLeakingIntoNarration() {
         val first = CompletionPlanBlock.extract("""
-            <task_progress>{"criteria":["36 条都已保存"],"metric":{"name":"已保存","done":12,"total":36,"boundary":"第 12 条"},"complete":false}</task_progress>
-            继续保存
+            <task_progress>{"criteria":["all 36 entries saved"],"metric":{"name":"saved","done":12,"total":36,"boundary":"entry 12"},"complete":false}</task_progress>
+            keep saving
         """.trimIndent())
-        assertEquals("继续保存", first.text)
+        assertEquals("keep saving", first.text)
         assertTrue(first.errors.isEmpty())
         val plan = CompletionPlan().apply(first.updates.single())
-        assertEquals(listOf("36 条都已保存"), plan.criteria)
+        assertEquals(listOf("all 36 entries saved"), plan.criteria)
         assertEquals(12, plan.metric?.done)
-        assertEquals("第 12 条", plan.metric?.boundary)
+        assertEquals("entry 12", plan.metric?.boundary)
         assertFalse(plan.complete)
 
-        val update = CompletionPlanBlock.extract("""<task_progress>{"metric":{"done":36,"boundary":"第 36 条"}}</task_progress>""")
+        val update = CompletionPlanBlock.extract("""<task_progress>{"metric":{"done":36,"boundary":"entry 36"}}</task_progress>""")
         val done = plan.apply(update.updates.single())
         assertEquals(36, done.metric?.done)
         assertEquals(36, done.metric?.total)
-        assertEquals("第 36 条", done.metric?.boundary)
+        assertEquals("entry 36", done.metric?.boundary)
         assertTrue(done.complete)
-        assertEquals("已保存 · 36/36 · 第 36 条", done.metric?.state()?.display)
+        assertEquals("saved · 36/36 · entry 36", done.metric?.state()?.display)
 
         val event = RunEvent.decode(RunEvent.encode(done.event(7))) as RunEvent.Criteria
-        assertEquals(RunEvent.Progress("已保存", 36, 36, "第 36 条"), event.progress)
+        assertEquals(RunEvent.Progress("saved", 36, 36, "entry 36"), event.progress)
         assertTrue(event.complete)
     }
 
     @Test fun explicitCriteriaCompletionDoesNotRequireAMetric() {
-        val parsed = CompletionPlanBlock.extract("""<task_progress>{"criteria":["已回答目标"],"complete":true}</task_progress>完成""")
+        val parsed = CompletionPlanBlock.extract("""<task_progress>{"criteria":["goal answered"],"complete":true}</task_progress>done""")
         val plan = CompletionPlan().apply(parsed.updates.single())
         assertTrue(plan.complete)
         assertNull(plan.metric)
-        assertEquals("完成", parsed.text)
+        assertEquals("done", parsed.text)
     }
 
     @Test fun invalidConfirmationsAndDuplicatesCannotAdvanceOrRefreshTheChecklist() {
@@ -71,83 +71,83 @@ class TaskProgressTest {
 
     @Test fun subquantityForSingleGoalDoesNotFinishTheTask() {
         val tracker = TaskProgressTracker({ 0L }) {}
-        tracker.accept("""<task_progress>{"criteria":["总结五篇笔记"],"metric":{"name":"已读","scope":"part","done":4,"total":5}}</task_progress>""", 1)
+        tracker.accept("""<task_progress>{"criteria":["summarise five notes"],"metric":{"name":"read","scope":"part","done":4,"total":5}}</task_progress>""", 1)
         tracker.accept("""<task_progress>{"metric":{"done":5}}</task_progress>""", 2)
         assertFalse(tracker.plan.complete)
-        tracker.accept("""总结好了<task_progress>{"confirmed":[{"id":1,"evidence":"已给出三点小结"}]}</task_progress>""", 3)
+        tracker.accept("""summary done<task_progress>{"confirmed":[{"id":1,"evidence":"gave a three-point summary"}]}</task_progress>""", 3)
         assertTrue(tracker.plan.complete)
     }
 
     @Test fun malformedProgressIsRemovedAndReportedWithoutBreakingTheReply() {
-        val parsed = CompletionPlanBlock.extract("""<task_progress>{"metric":{"done":-1}}</task_progress>继续""")
-        assertEquals("继续", parsed.text)
+        val parsed = CompletionPlanBlock.extract("""<task_progress>{"metric":{"done":-1}}</task_progress>continue""")
+        assertEquals("continue", parsed.text)
         assertTrue(parsed.updates.isEmpty())
         assertTrue(parsed.errors.isNotEmpty())
         assertFalse(CompletionPlan().complete)
     }
 
     @Test fun incompleteProgressIsHiddenFromStreamingAndReportedAtTheEnd() {
-        assertEquals("保存", CompletionPlanBlock.visible("保存<task_pro"))
-        assertEquals("保存", CompletionPlanBlock.visible("保存<task_progress>{\"done\":"))
-        assertEquals("前后", CompletionPlanBlock.visible("前<task_progress>{\"done\":1}</task_progress>后"))
-        val parsed = CompletionPlanBlock.extract("继续<task_progress>{\"done\":")
-        assertEquals("继续", parsed.text)
+        assertEquals("saved", CompletionPlanBlock.visible("saved<task_pro"))
+        assertEquals("saved", CompletionPlanBlock.visible("saved<task_progress>{\"done\":"))
+        assertEquals("beforeafter", CompletionPlanBlock.visible("before<task_progress>{\"done\":1}</task_progress>after"))
+        val parsed = CompletionPlanBlock.extract("continue<task_progress>{\"done\":")
+        assertEquals("continue", parsed.text)
         assertTrue(parsed.errors.any { "unclosed" in it })
     }
 
     @Test fun onlyRealNewDataResetsTheStreak() {
         val tracker = NewDataTracker()
         fun seen(text: String, verb: Verb = Verb.Observe) = tracker.after(verb, exec(text))
-        assertFalse(seen("第 1 条"))
-        assertFalse(seen("第 1 条"))
+        assertFalse(seen("entry 1"))
+        assertFalse(seen("entry 1"))
         assertEquals(1, tracker.stale)
-        assertFalse(seen("第 1 条", Verb.Tap)) // 非采集调用既不清零也不递增
+        assertFalse(seen("entry 1", Verb.Tap)) // a non-collecting call neither resets nor increases the count
         assertEquals(1, tracker.stale)
-        assertFalse(seen("第 2 条", Verb.Scroll))
+        assertFalse(seen("entry 2", Verb.Scroll))
         assertEquals(0, tracker.stale)
-        // 滚动、滑动没读到新内容不算一次:列表还在加载、滚到底换方向都是正常的长滚动
-        repeat(NewDataTracker.LIMIT * 2) { assertFalse(seen("第 2 条", Verb.Scroll)); assertFalse(seen("第 2 条", Verb.Swipe)) }
+        // A scroll or swipe that reads no new content does not count: a list still loading, or reaching the end and turning back, is a normal long scroll
+        repeat(NewDataTracker.LIMIT * 2) { assertFalse(seen("entry 2", Verb.Scroll)); assertFalse(seen("entry 2", Verb.Swipe)) }
         assertEquals(0, tracker.stale)
-        repeat(NewDataTracker.LIMIT - 1) { assertFalse(seen("第 2 条")) }
-        assertTrue(seen("第 2 条"))
+        repeat(NewDataTracker.LIMIT - 1) { assertFalse(seen("entry 2")) }
+        assertTrue(seen("entry 2"))
         assertEquals(NewDataTracker.LIMIT, tracker.stale)
     }
 
     @Test fun overlappingScreensWithAnyNewContentAreProgress() {
         val tracker = NewDataTracker()
-        assertFalse(tracker.after(Verb.Scroll, exec("旧条目\n新条目 1")))
-        assertFalse(tracker.after(Verb.Scroll, exec("新条目 1\n新条目 2")))
+        assertFalse(tracker.after(Verb.Scroll, exec("old entry\nnew entry 1")))
+        assertFalse(tracker.after(Verb.Scroll, exec("new entry 1\nnew entry 2")))
         assertEquals(0, tracker.stale)
     }
 
     @Test fun newResultsFromOtherToolsAlsoResetTheStreak() {
         val tracker = NewDataTracker()
-        assertFalse(tracker.after(Verb.Observe, exec("第 1 条")))
-        assertFalse(tracker.after(Verb.Observe, exec("第 1 条")))
+        assertFalse(tracker.after(Verb.Observe, exec("entry 1")))
+        assertFalse(tracker.after(Verb.Observe, exec("entry 1")))
         assertEquals(1, tracker.stale)
-        // 命令跑出新结果、子 Agent 交回新成果:任务仍在推进,不能算进连续的采集重复
-        assertFalse(tracker.after(Verb.RunCommand, exec("测试 1 通过")))
+        // A command producing new results, or a sub-agent handing back new work, means the task is still progressing; it must not count as a repeated collection
+        assertFalse(tracker.after(Verb.RunCommand, exec("test 1 passed")))
         assertEquals(0, tracker.stale)
-        assertFalse(tracker.after(Verb.Observe, exec("第 1 条")))
+        assertFalse(tracker.after(Verb.Observe, exec("entry 1")))
         assertEquals(1, tracker.stale)
-        assertFalse(tracker.after(Verb.SpawnAgent, exec("子 Agent:检查完成")))
+        assertFalse(tracker.after(Verb.SpawnAgent, exec("sub-agent: check complete")))
         assertEquals(0, tracker.stale)
-        // 重复的采集结果仍然累计
-        repeat(NewDataTracker.LIMIT - 1) { assertFalse(tracker.after(Verb.Observe, exec("第 1 条"))) }
-        assertTrue(tracker.after(Verb.Observe, exec("第 1 条")))
+        // Repeated collection results still add up
+        repeat(NewDataTracker.LIMIT - 1) { assertFalse(tracker.after(Verb.Observe, exec("entry 1"))) }
+        assertTrue(tracker.after(Verb.Observe, exec("entry 1")))
         assertEquals(NewDataTracker.LIMIT, tracker.stale)
     }
 
     @Test fun repeatedResultsFromOtherToolsDoNotResetTheStreak() {
         val tracker = NewDataTracker()
-        assertFalse(tracker.after(Verb.RunCommand, exec("同样的输出")))
-        assertFalse(tracker.after(Verb.Observe, exec("第 1 条")))
-        assertFalse(tracker.after(Verb.Observe, exec("第 1 条")))
+        assertFalse(tracker.after(Verb.RunCommand, exec("the same output")))
+        assertFalse(tracker.after(Verb.Observe, exec("entry 1")))
+        assertFalse(tracker.after(Verb.Observe, exec("entry 1")))
         assertEquals(1, tracker.stale)
-        // 和上次一样的结果不是新进展:既不清零也不递增
-        assertFalse(tracker.after(Verb.RunCommand, exec("同样的输出")))
+        // A result identical to the last one is no progress: it neither resets nor increases the count
+        assertFalse(tracker.after(Verb.RunCommand, exec("the same output")))
         assertEquals(1, tracker.stale)
-        assertFalse(tracker.after(Verb.RunCommand, exec("同样的输出")))
+        assertFalse(tracker.after(Verb.RunCommand, exec("the same output")))
         assertEquals(1, tracker.stale)
     }
 

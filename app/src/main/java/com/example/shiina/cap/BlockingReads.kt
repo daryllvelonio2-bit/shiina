@@ -4,18 +4,18 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.util.concurrent.CompletableFuture
 
-// 阻塞读进程输出用的小工具:读不能取消,所以放在自己的守护线程上,并且限长。
+// A small tool to block the output of the reading process: read cannot be cancelled, so it is placed on its own line of protection and is limited to length.
 
-/** 在单独的守护线程 [name] 上做阻塞的事(不占公共线程池);结果或抛出的异常交给返回的 future。 */
+/** Blocking on a separate guardian line [name] (not taking advantage of the public pool); passing the result or dropping the anomaly to the returned future. */
 internal fun <T> onDaemonThread(name: String, block: () -> T): CompletableFuture<T> = CompletableFuture<T>().also { f ->
     Thread({ runCatching(block).fold({ f.complete(it) }, { f.completeExceptionally(it) }) }, name).apply { isDaemon = true }.start()
 }
 
-/** 把 [stream] 读到结束,最多留 [limit] 字节,多的读掉丢弃并计数;读出错就停在那里,已读到的照样返回。 */
+/** Read [stream] to the end, leaving a maximum [limit] byte, more reading and dropping and counting; read error stops there and read it back. */
 internal fun drainBounded(stream: InputStream, limit: Int): Pair<ByteArray, Long> =
     OutputCollector(limit).also { runCatching { it.drain(stream) } }.snapshot()
 
-/** 读到流结束;最多留 [limit] 字节,多的读掉丢弃并计数(不读完命令会卡在写输出上)。读的途中也能取快照。 */
+/** Read to the end of stream; leave a maximum of [limit] bytes, and read more about discarding and counting (which is stuck on the output if the command is not read out). */
 internal class OutputCollector(private val limit: Int) {
     private val kept = ByteArrayOutputStream(minOf(limit, READ_CHUNK))
     private var dropped = 0L

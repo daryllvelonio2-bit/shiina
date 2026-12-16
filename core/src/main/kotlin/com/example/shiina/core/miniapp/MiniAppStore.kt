@@ -10,21 +10,21 @@ import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
-/** 小应用从哪来：自己造的、导入的、从目录装的。 */
+/** Where a miniapp came from: built by oneself, imported, or installed from a directory. */
 @Serializable
 enum class AppOrigin { Own, Imported, Directory }
 
-/** 一个小应用的一条数据来源的开关状态；[apps] 是通知类绑定的应用，[triggerId] 是排上的触发器。 */
+/** The switch state of one of a miniapp's feeds; [apps] is the apps a notification feed is bound to, [triggerId] the scheduled trigger. */
 @Serializable
 data class FeedState(val enabled: Boolean = false, val apps: List<String> = emptyList(), val triggerId: String? = null)
 
-/** Mika 起草的一条改进建议（设计稿 §11.5）：[text] 给人看，[goal] 可直接当迭代目标，[signal] 是起因。 */
+/** An improvement suggestion drafted by Shiina (design doc section 11.5): [text] is for people, [goal] can be used directly as an iteration goal, [signal] is the cause. */
 @Serializable
 data class Suggestion(val id: String, val text: String, val goal: String, val signal: String, val atMs: Long)
 
 /**
- * index.json 里的一条登记；[version] 是当前版本，[feeds] 按数据来源 id。
- * [suggestions] 是还没处理的改进建议；[drafted] 是每种信号最近一次起草建议的时间（建议被删了也还记着，管 7 天不重复）。
+ * One registry entry in index.json; [version] is the current version, [feeds] keyed by feed id.
+ * [suggestions] are the improvement suggestions not yet handled; [drafted] is when each kind of signal most recently drafted a suggestion (kept even after the suggestion is deleted, preventing repeats for 7 days).
  */
 @Serializable
 data class MiniAppEntry(
@@ -42,40 +42,40 @@ data class MiniAppEntry(
     val drafted: Map<String, Long> = emptyMap(),
 )
 
-/** 版本列表里的一项，存在 `versions/<n>/note.json`。 */
+/** One item in the version list, stored at `versions/<n>/note.json`. */
 data class VersionInfo(val version: Int, val atMs: Long, val note: String)
 
-/** 回退的结果（设计稿 §11.4）。 */
+/** The result of a rollback (design doc section 11.4). */
 sealed interface RollbackResult {
     data object Done : RollbackResult
 
-    /** 那一版的表结构不是现在的子集：要恢复 [atMs] 时的快照，之后记的 [newerRows] 条会丢，用户同意了再带 useSnapshot 调。 */
+    /** That version's table structure is not a subset of the current one: restoring the snapshot from [atMs] is needed, and the [newerRows] rows recorded since will be lost; call again with useSnapshot once the user agrees. */
     data class NeedsSnapshot(val atMs: Long, val newerRows: Int) : RollbackResult
 
-    /** 不是子集，也没有能用的快照。 */
+    /** Not a subset, and no usable snapshot either. */
     data object NoSnapshot : RollbackResult
 }
 
 /**
- * 小应用的文件布局（设计稿 §6.1）：
+ * A miniapp's file layout (design doc section 6.1):
  * ```
- * <root>/index.json                 全部登记
- * <root>/<id>/versions/<n>/         第 n 版：app.json、note.json、界面和脚本文件
- * <root>/<id>/current               当前版本号
- * <root>/<id>/data/app.db           数据库（不随版本走）
- * <root>/<id>/data/files/           file 列存的文件
- * <root>/<id>/data/snapshots/<n>.db 从第 n 版迁走前的快照
+ * <root>/index.json                 all registry entries
+ * <root>/<id>/versions/<n>/         version n: app.json, note.json, UI and script files
+ * <root>/<id>/current               current version number
+ * <root>/<id>/data/app.db           database (does not follow versions)
+ * <root>/<id>/data/files/           files stored in file columns
+ * <root>/<id>/data/snapshots/<n>.db snapshot taken before migrating away from version n
  * ```
- * 登记、文件和版本的读写都在一把锁里；动作写入走 [engine]，不经这把锁。
+ * Registry, file and version reads/writes all happen under one lock; action writes go through [engine], not this lock.
  */
 class MiniAppStore(
     val root: File,
     private val opener: SqlOpener,
-    /** 登记、版本、变化记录用的时钟；端口刷新「最近使用」也用它。 */
+    /** Clock for the registry, versions and change log; the port's "recently used" refresh uses it too. */
     val clock: () -> Long,
     private val random: Random = Random.Default,
 ) {
-    /** 某个小应用的数据变了（动作写入、撤销、存新版本、回退）；打开着的界面靠它刷新。 */
+    /** A miniapp's data changed (action write, undo, new version saved, rollback); open UIs refresh from this. */
     var onChange: (String) -> Unit = {}
 
     private val lock = Any()
@@ -83,18 +83,18 @@ class MiniAppStore(
     private val readDbs = HashMap<String, SqlDb>()
     private val dataVersions = ConcurrentHashMap<String, Long>()
 
-    /** 备份恢复期间（[beginRestore] 到 [endRestore]）不为 null：要开库的人在这里等着，换完文件才开。 */
+    /** Non-null during a backup restore ([beginRestore] to [endRestore]): whoever needs to open a database waits here until the files are swapped before opening. */
     @Volatile private var restoreGate: java.util.concurrent.CountDownLatch? = null
 
-    // ---- 登记 ----
+    // ---- Registry ----
 
     fun list(): List<MiniAppEntry> = synchronized(lock) { loadIndex() }
 
     fun entry(id: String): MiniAppEntry? = if (!ID.matches(id)) null else list().firstOrNull { it.id == id }
 
     /**
-     * 改一条登记（用过的时间、数据来源开关、建议等）；不能改 id。
-     * 绑到了另一个对话时这条挪到登记末尾：登记的先后就是建立或绑定的先后，[boundTo] 靠它挑最近的。
+     * Changes one registry entry (last-used time, feed switches, suggestions, etc.); the id cannot change.
+     * When bound to another conversation this entry moves to the end of the registry: registry order is creation/binding order, and [boundTo] picks the most recent by it.
      */
     fun update(id: String, f: (MiniAppEntry) -> MiniAppEntry): Unit = synchronized(lock) {
         known(id)
@@ -106,10 +106,12 @@ class MiniAppStore(
         saveIndex(if (rebound) all.filter { it.id != id } + new else all.map { if (it.id == id) new else it })
     }
 
-    /** 绑定了这个对话的小应用（迭代对话，设计稿 §11.2）；绑了几个时取最近建立或最近绑上的。 */
+    /** The miniapp bound to this conversation (iteration conversation, design doc section 11.2); with several bound, the most recently created or bound. */
     fun boundTo(conversationId: String): String? = list().lastOrNull { it.conversationId == conversationId }?.id
 
-    /** 名字里的拉丁字母、数字连成小写短横线串（没有就用 app），再加 4 位随机十六进制；和已有的不重。 */
+    /**
+     * The Latin letters and digits in a name, joined into a lowercase hyphenated string (the name "app" when there are none), plus 4 random hex digits; never collides with existing ones.
+     */
     fun newId(name: String): String = synchronized(lock) {
         val slug = name.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }.joinToString("-")
             .take(MAX_SLUG).trimEnd('-').ifEmpty { "app" }
@@ -119,8 +121,8 @@ class MiniAppStore(
     }
 
     /**
-     * 名字和别的小应用（[self] 自己不算）撞了就加上「 (2)」「 (3)」……，不撞原样返回；比较时不看两头空白和大小写。
-     * 新建、导入、从目录装、改名都经这里：用户和模型靠名字认小应用，同名的两个分不清，会查错、写错那一个。
+     * When a name collides with another miniapp's ([self] itself excluded), append " (2)", " (3)", ...; unchanged when it does not collide; comparison ignores leading/trailing whitespace and case.
+     * Creation, import, directory install and renaming all go through here: users and the model identify miniapps by name, and two miniapps with the same name cannot be told apart, leading to reads and writes against the wrong one.
      */
     private fun distinctName(m: MiniAppManifest, self: String?): MiniAppManifest {
         fun key(n: String) = n.trim().lowercase()
@@ -131,9 +133,9 @@ class MiniAppStore(
         return m.copy(name = name)
     }
 
-    // ---- 版本内容 ----
+    // ---- Version contents ----
 
-    /** 指定版本读原清单；当前清单用登记名（回退时旧名可能已被占用）。 */
+    /** Reads the manifest as of a specific version; the current manifest uses the registry name (the old name may already be taken at rollback time). */
     fun manifest(id: String, version: Int? = null): MiniAppManifest = synchronized(lock) {
         val n = version ?: currentVersion(known(id))
         val m = parseManifest(versionDir(known(id), n).resolve(APP_JSON).readText()).getOrThrow()
@@ -144,7 +146,7 @@ class MiniAppStore(
     private fun indexedName(id: String, version: Int): String? =
         loadIndex().firstOrNull { it.id == id && it.version == version }?.name
 
-    /** 第 [version] 版的界面、脚本等文件：相对路径 → 字节数（不含 app.json）。 */
+    /** The UI, script and other files of version [version]: relative path -> byte size (app.json excluded). */
     fun files(id: String, version: Int? = null): Map<String, Long> {
         val dir = versionDir(known(id), version ?: currentVersion(id))
         return dir.walkTopDown().filter { it.isFile }
@@ -153,7 +155,7 @@ class MiniAppStore(
             .toMap(sortedMapOf())
     }
 
-    /** 读第 [version] 版里的一个文件；路径不合规或不存在时为 null。 */
+    /** Reads one file of version [version]; null when the path is non-compliant or the file does not exist. */
     fun read(id: String, path: String, version: Int? = null): ByteArray? {
         if (!ID.matches(id) || (pathIssue(path) != null && path != APP_JSON)) return null
         if (path == APP_JSON && version == null) return synchronized(lock) {
@@ -168,10 +170,10 @@ class MiniAppStore(
         return if (f.isFile) f.readBytes() else null
     }
 
-    /** 当前版本的目录：界面地址 `https://app.mika.local/` 映射到这里，清单里的 ui 相对它。 */
+    /** The current version's directory: UI addresses `https://app.shiina.local/` map here, and the manifest's ui is relative to it. */
     fun uiDir(id: String): File = versionDir(known(id), currentVersion(id))
 
-    /** 版本列表，按版本号从小到大。 */
+    /** The version list, ascending by version number. */
     fun versions(id: String): List<VersionInfo> = synchronized(lock) {
         versionNumbers(known(id)).map { n ->
             val note = JSON.decodeFromString(VersionNote.serializer(), versionDir(id, n).resolve(NOTE_JSON).readText())
@@ -179,11 +181,11 @@ class MiniAppStore(
         }
     }
 
-    // ---- 新建与存新版本 ----
+    // ---- Create and save new version ----
 
     /**
-     * 新建：写第 1 版（[note] 是这一版的变更说明）、建库、登记。任何一步失败都把这个小应用的目录删掉再抛出。
-     * 名字撞上已有的小应用时存成 [requested] 加「 (2)」这样的名字，以返回的登记为准。
+     * Create: writes version 1 ([note] is this version's change note), builds the database, registers it. Any failed step deletes this miniapp's directory and then throws.
+     * When the name collides with an existing miniapp it is stored as [requested] plus a name like " (2)"; the returned registry entry is authoritative.
      */
     fun create(
         requested: MiniAppManifest,
@@ -213,10 +215,10 @@ class MiniAppStore(
     }
 
     /**
-     * 存新版本（设计稿 §11.3 第 3、5 步）：有迁移时先快照 → [SchemaDiff.apply]（自带事务，也会把 schema_version 加 1）
-     * → 写 `versions/<最大号+1>/` → 改 current 与登记；保留最近 20 个版本、3 份快照。
-     * 任一步失败：库、文件、current、登记都回到调用前，再抛出。
-     * 改的名字撞上别的小应用时存成 [requested] 加「 (2)」这样的名字，以返回的登记为准。
+     * Saves a new version (design doc section 11.3 steps 3 and 5): with migration, snapshot first -> [SchemaDiff.apply] (transactional, also bumps schema_version by 1)
+     * -> write `versions/<max+1>/` -> update current and the registry; keeps the most recent 20 versions and 3 snapshots.
+     * Any failed step: database, files, current and registry all return to their pre-call state, then it throws.
+     * When the changed name collides with another miniapp it is stored as [requested] plus a name like " (2)"; the returned registry entry is authoritative.
      */
     fun commit(
         id: String,
@@ -281,12 +283,12 @@ class MiniAppStore(
         return entry
     }
 
-    // ---- 回退 ----
+    // ---- Rollback ----
 
     /**
-     * 回到第 [version] 版（设计稿 §11.4）。那一版的表结构是库里现有结构的子集（只少了后来加的列或表）就直接回，
-     * 多出来的列、表留着不显示；不是子集要恢复快照：[useSnapshot] 为 false 时只返回 [RollbackResult.NeedsSnapshot]。
-     * 回退不新建版本，只把 current 指过去。
+     * Rolls back to version [version] (design doc section 11.4). When that version's table structure is a subset of the database's current structure (only columns or tables added later are missing) it rolls back directly,
+     * keeping extra columns and tables around but unshown; when not a subset a snapshot must be restored: with [useSnapshot] false only [RollbackResult.NeedsSnapshot] is returned.
+     * Rollback creates no new version; it only points current there.
      */
     fun rollback(id: String, version: Int, useSnapshot: Boolean): RollbackResult {
         val result = synchronized(lock) {
@@ -306,26 +308,26 @@ class MiniAppStore(
         return result
     }
 
-    // ---- 库 ----
+    // ---- Databases ----
 
-    /** 读写连接，每个小应用缓存一个；调用方不要关。 */
+    /** Read-write connection, one cached per miniapp; callers must not close it. */
     fun db(id: String): SqlDb = synchronized(lock) {
         known(id)
         awaitRestore()
         dbs.getOrPut(id) { opener.open(dbFile(id).also { it.parentFile.mkdirs() }, false) }
     }
 
-    /** 只读连接（只读 SQL 用），每个小应用缓存一个；调用方不要关。 */
+    /** Read-only connection (for read-only SQL), one cached per miniapp; callers must not close it. */
     fun readDb(id: String): SqlDb = synchronized(lock) {
-        // 先确保写连接打开过：库文件和 WAL 设置都由它建好
+        // Ensure the write connection has been opened first: the database file and WAL settings are built by it
         db(id)
         readDbs.getOrPut(id) { opener.open(dbFile(id), true) }
     }
 
-    /** 按当前版本清单执行动作的引擎；每次写入或撤销后数据版本号加一。回退或存新版本后要重新取。 */
+    /** The engine executing actions per the current version's manifest; the data version bumps after each write or undo. Re-fetch after a rollback or a new version is saved. */
     fun engine(id: String, zone: ZoneId): ActionEngine = ActionEngine(db(known(id)), manifest(id), clock, zone) { bump(id) }
 
-    /** 通知写入和开关、换版共用这把锁，避免核对过的来源在写入前又变了。 */
+    /** Notification writes and switch/version changes share this lock, so a checked source cannot change before writing. */
     internal fun runIfNoticeFeedCurrent(
         id: String,
         version: Int,
@@ -341,16 +343,16 @@ class MiniAppStore(
         write()
     }
 
-    /** file 列存的文件所在目录 `data/files/`（不随版本走；列里存的是相对它的路径）。 */
+    /** The directory holding files stored in file columns, `data/files/` (does not follow versions; columns store paths relative to it). */
     fun filesDir(id: String): File = dataDir(known(id)).resolve("files")
 
-    /** 内存里的数据版本号：动作写入、存新版本、回退后加一。 */
+    /** The in-memory data version: bumped after action writes, saving a new version, and rollbacks. */
     fun dataVersion(id: String): Long = dataVersions[id] ?: 0L
 
     /**
-     * 导入包里带的数据（设计稿 §12.2 第 3 步）：按当前清单把 [source] 里的行拷进这个小应用的库（[ImportedData.copy]：
-     * 先查过，只拷清单声明的列，来源一律 import），拷完数据版本号加一。库文件本身不换，所以不用关连接；
-     * [source] 是调用方的临时副本，这里会打开它。返回拷进去的行数；数据不能用时抛 [IllegalArgumentException]，库不变。
+     * Data carried in an import package (design doc section 12.2 step 3): per the current manifest copies the rows of [source] into this miniapp's database ([ImportedData.copy]:
+     * already checked, only manifest-declared columns, sources always import); on completion the data version bumps. The database file itself is not swapped, so connections need not be closed;
+     * [source] is the caller's temporary copy; it is opened here. Returns rows copied; throws [IllegalArgumentException] when the data is unusable, leaving the database unchanged.
      */
     fun importData(id: String, source: File): Int {
         known(id)
@@ -360,9 +362,9 @@ class MiniAppStore(
     }
 
     /**
-     * 关掉全部缓存的连接（备份恢复要换库文件前后）：开着的连接会接着读写已经被换掉的旧文件。
-     * 下次 [db]、[readDb] 按盘上的文件重新打开。[reopened] 为真时（文件换完之后）每个登记着的小应用数据版本号加一，
-     * 打开着的界面重读、重新取连接。
+     * Closes all cached connections (around a backup restore's file swap): an open connection would keep reading and writing the already-swapped-out old file.
+     * Next time [db] and [readDb] reopen from the file on disk. When [reopened] is true (after the files are swapped) each registered miniapp's data version bumps,
+     * so open UIs re-read and re-fetch connections.
      */
     fun closeAll(reopened: Boolean = false) {
         val ids = synchronized(lock) {
@@ -373,8 +375,8 @@ class MiniAppStore(
     }
 
     /**
-     * 备份恢复要换库文件了：关掉全部连接，并且在 [endRestore] 之前谁也开不了库（[db]、[readDb] 等着）。
-     * 不拦的话，通知分发、数据来源这时开的连接抓着将被换掉的旧文件，换完关它时会按路径删掉恢复回来的 -wal、-shm。
+     * A backup restore is about to swap database files: close all connections, and until [endRestore] nobody can open a database ([db] and [readDb] wait).
+     * Unblocked, a notification dispatch or feed opening a connection at this moment would hold the old file about to be swapped out, and closing it after the swap would delete the restored -wal and -shm by path.
      */
     fun beginRestore(): Unit = synchronized(lock) {
         restoreGate = java.util.concurrent.CountDownLatch(1)
@@ -382,9 +384,9 @@ class MiniAppStore(
     }
 
     /**
-     * 恢复换完文件（或换到一半失败）：放开等着开库的人（他们开到的是盘上换好的文件），每个登记着的小应用数据版本号加一，
-     * 打开着的界面重读。不再关一遍连接：门关着时没人开得了库，放开后开的连接都连着新文件，关掉反而断了正在用的人。
-     * 放开不拿 [lock]：等着的人是在 [lock] 里等的。
+     * Restore finished swapping files (or failed halfway): release threads waiting to open a database (they open the files now on disk), bump each registered miniapp's data version,
+     * open UIs re-read. Connections are not closed again: while the gate was shut nobody could open a database, connections opened after release attach to the new files, and closing them would instead cut off users in flight.
+     * Releasing does not take [lock]: the waiters are waiting inside [lock].
      */
     fun endRestore() {
         restoreGate?.countDown()
@@ -392,7 +394,7 @@ class MiniAppStore(
         synchronized(lock) { loadIndex().map { it.id } }.forEach(::bump)
     }
 
-    /** 删掉这个小应用：关连接、删目录、去登记。 */
+    /** Deletes this miniapp: closes connections, deletes the directory, removes the registry entry. */
     fun delete(id: String): Unit = synchronized(lock) {
         if (!ID.matches(id)) return
         closeDbs(id)
@@ -401,11 +403,11 @@ class MiniAppStore(
         if (all.any { it.id == id }) saveIndex(all.filter { it.id != id })
     }
 
-    // ---- 内部 ----
+    // ---- Internals ----
 
     /**
-     * id 要是 [newId] 造出来的样子，不合规的当没有这个小应用（和登记里找不到一样抛 NoSuchElementException），
-     * 不拼进路径。纵深防御：调用方（工具、桥、MCP）都先查过登记，存储自己不靠这个。
+     * An id must look like one made by [newId]; a non-compliant id is treated as no such miniapp (NoSuchElementException, like not found in the registry),
+     * never spliced into a path. Defense in depth: callers (tools, bridge, MCP) all check the registry first; the store itself does not rely on this.
      */
     private fun known(id: String): String = id.takeIf { ID.matches(it) } ?: throw NoSuchElementException("no mini app $id")
 
@@ -429,7 +431,7 @@ class MiniAppStore(
         AtomicFiles.write(root.resolve(id).resolve("current"), n.toString(), durable = true)
     }
 
-    /** 现有的版本号（目录名是纯数字的）。 */
+    /** Existing version numbers (directory names that are pure digits). */
     private fun versionNumbers(id: String): List<Int> =
         versionsDir(id).list().orEmpty().mapNotNull { it.toIntOrNull() }.sorted()
 
@@ -440,7 +442,7 @@ class MiniAppStore(
         dir.resolve(NOTE_JSON).writeText(JSON.encodeToString(VersionNote.serializer(), VersionNote(atMs, note)))
     }
 
-    /** current 指到第 [version] 版，登记用该版名字并按保存时的规则去重。 */
+    /** Points current at version [version]; the registry uses that version's name, deduplicated by the save-time rule. */
     private fun pointTo(id: String, version: Int, target: MiniAppManifest) {
         val name = distinctName(target, id).name
         val all = loadIndex()
@@ -448,28 +450,28 @@ class MiniAppStore(
         saveIndex(all.map { if (it.id == id) it.copy(name = name, version = version, updatedMs = clock()) else it })
     }
 
-    /** 只保留最近 20 个版本；当前版本不删。 */
+    /** Keeps only the most recent 20 versions; the current version is never deleted. */
     private fun pruneVersions(id: String, current: Int) {
         versionNumbers(id).dropLast(KEEP_VERSIONS).filter { it != current }.forEach { versionDir(id, it).deleteRecursively() }
     }
 
-    /** 只保留最近 3 份快照（按快照时间）。 */
+    /** Keeps only the most recent 3 snapshots (by snapshot time). */
     private fun pruneSnapshots(id: String) {
         snapshots(id).sortedByDescending { it.second }.drop(KEEP_SNAPSHOTS).forEach { (f, _) -> (sidecars(f) + f).forEach(File::delete) }
     }
 
-    /** 现有的快照：文件 → 快照时间。 */
+    /** Existing snapshots: file -> snapshot time. */
     private fun snapshots(id: String): List<Pair<File, Long>> =
         snapshotsDir(id).listFiles().orEmpty().filter { it.isFile && SNAPSHOT_NAME.matches(it.name) }.map { it to snapshotAt(it) }
 
-    /** VACUUM INTO 拷一份，再在拷出来的库里记下快照时间（回退提示「恢复 X 时的数据」要用）。 */
+    /** Copies one out with VACUUM INTO, then records the snapshot time in the copied database (used by the rollback prompt "restore data as of X"). */
     private fun takeSnapshot(id: String, target: File, now: Long) {
         target.parentFile.mkdirs()
         target.delete()
         db(id).vacuumInto(target)
         opener.open(target, false).use { snap ->
-            snap.exec("INSERT OR REPLACE INTO _mika_meta (key, value) VALUES (?, ?)", listOf(SNAPSHOT_AT, now.toString()))
-            // 快照改回普通日志模式：之后只读打开（查快照时间）不会再留下 -wal、-shm，快照始终只有一个文件
+            snap.exec("INSERT OR REPLACE INTO _shiina_meta (key, value) VALUES (?, ?)", listOf(SNAPSHOT_AT, now.toString()))
+            // Snapshots switch back to ordinary journal mode: afterwards, opening read-only (to read the snapshot time) leaves no -wal or -shm; a snapshot is always a single file
             snap.exec("PRAGMA journal_mode=DELETE")
         }
         sidecars(target).forEach(File::delete)
@@ -477,13 +479,13 @@ class MiniAppStore(
 
     private fun snapshotAt(file: File): Long = runCatching {
         opener.open(file, true).use { db ->
-            (db.query("SELECT value FROM _mika_meta WHERE key = ?", listOf(SNAPSHOT_AT)).rows.single().single() as String).toLong()
+            (db.query("SELECT value FROM _shiina_meta WHERE key = ?", listOf(SNAPSHOT_AT)).rows.single().single() as String).toLong()
         }
     }.getOrElse { file.lastModified() }
 
     /**
-     * 用 [source] 换掉库：先关掉缓存的连接，删 WAL，拷过去再打开；快照时间那一条删掉。
-     * 换之前记下发出过的最大撤销编号，换完写回新库（取两边较大的）：快照之后发给用户的编号不会再被发一次。
+     * Swaps the database for [source]: first close the cached connection, delete WAL, copy over, then open; the snapshot-time record is removed.
+     * Before swapping, note the largest undo number issued; after swapping, write it back into the new database (taking the larger of the two): numbers given to the user after the snapshot will not be issued again.
      */
     private fun restoreDb(id: String, source: File) {
         val high = BatchNumbers.high(db(id))
@@ -493,18 +495,18 @@ class MiniAppStore(
         source.copyTo(target)
         val db = db(id)
         db.tx {
-            db.exec("DELETE FROM _mika_meta WHERE key = ?", listOf(SNAPSHOT_AT))
+            db.exec("DELETE FROM _shiina_meta WHERE key = ?", listOf(SNAPSHOT_AT))
             BatchNumbers.record(db, maxOf(high, BatchNumbers.high(db)))
         }
     }
 
     /**
-     * 恢复期间在这里等（在 [lock] 里调；[endRestore] 放开时不拿锁，所以不会互等）。
-     * 等太久（恢复卡住了）就抛错，不让开库的人永远挂着。
+     * Waits here during a restore (called inside [lock]; [endRestore] releases without taking the lock, so there is no mutual wait).
+     * Waiting too long (the restore is stuck) throws, rather than leaving whoever opens a database hanging forever.
      */
     private fun awaitRestore() {
         val gate = restoreGate ?: return
-        check(gate.await(RESTORE_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) { "正在恢复备份，小应用的库暂时打不开" }
+        check(gate.await(RESTORE_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) { "Restoring a backup; miniapp databases are temporarily unavailable" }
     }
 
     private fun closeDbs(id: String) {
@@ -514,8 +516,8 @@ class MiniAppStore(
     private fun sidecars(db: File) = listOf(File(db.path + "-wal"), File(db.path + "-shm"), File(db.path + "-journal"))
 
     /**
-     * [target] 的表结构是否是库里现有结构的子集：每张表、每一列库里都有，存储类型一样；
-     * 当前清单也声明了的列，列类型还得一样（money 和 time 都存整数，光看存储类型分不出来）。
+     * Whether [target]'s table structure is a subset of the database's current structure: every table and column exists in the database with the same storage type;
+     * columns also declared by the current manifest must additionally have the same column type (money and time both store integers, so storage type alone cannot tell them apart).
      */
     private fun isSubset(id: String, target: MiniAppManifest): Boolean {
         val current = manifest(id)
@@ -534,8 +536,8 @@ class MiniAppStore(
     }
 
     /**
-     * 能把库换回 [target] 那一版结构的快照：快照所属版本的表声明和 [target] 一样（包括 [target] 那一版自己的快照），
-     * 取最新的一份。版本目录已被清掉的快照认不出结构，不用。
+     * A snapshot that can swap the database back to [target]'s version structure: the snapshot version's table declarations are identical to [target]'s (including [target] version's own snapshots),
+     * taking the newest one. Snapshots whose version directory has been cleaned away have unrecognizable structure and are not used.
      */
     private fun findSnapshot(id: String, target: MiniAppManifest): Pair<File, Long>? =
         snapshots(id).filter { (file, _) ->
@@ -543,10 +545,10 @@ class MiniAppStore(
             n in versionNumbers(id) && manifest(id, n).tables == target.tables
         }.maxByOrNull { it.second }
 
-    /** 快照之后新记或改过的行数（换回快照会丢的）。 */
+    /** Rows newly recorded or changed after the snapshot (what swapping back to the snapshot would lose). */
     private fun newerRows(id: String, atMs: Long): Int {
         val db = db(id)
-        val tables = db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_mika\\_%' ESCAPE '\\'")
+        val tables = db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_shiina\\_%' ESCAPE '\\'")
             .rows.map { it.single() as String }
         return tables.sumOf { t ->
             (db.query("SELECT count(*) FROM ${SchemaSql.quote(t)} WHERE _created > ? OR _updated > ?", listOf(atMs, atMs)).rows.single().single() as Long).toInt()
@@ -557,7 +559,7 @@ class MiniAppStore(
         val f = indexFile()
         if (!f.isFile) return emptyList()
         return runCatching { JSON.decodeFromString(Index.serializer(), f.readText()).apps }.getOrElse {
-            // 坏了的登记留现场，不让整个功能起不来；各小应用的目录还在
+            // A corrupt registry entry is left in place rather than preventing the whole feature from starting; each miniapp's directory remains
             AtomicFiles.quarantine(f, AtomicFiles.Quarantine.RenameCorrupt, clock())
             emptyList()
         }
@@ -581,7 +583,7 @@ class MiniAppStore(
     companion object {
         const val KEEP_VERSIONS = 20
         const val KEEP_SNAPSHOTS = 3
-        /** 恢复期间开库最多等这么久；换文件是几次改名，正常远用不了。 */
+        /** During a restore, opening a database waits at most this long; swapping files is a few renames, normally far less. */
         private const val RESTORE_WAIT_MS = 30_000L
         private const val APP_JSON = "app.json"
         private const val NOTE_JSON = "note.json"
@@ -591,12 +593,12 @@ class MiniAppStore(
         private const val MAX_SLUG = 32
         private val SNAPSHOT_NAME = Regex("^[0-9]+\\.db$")
 
-        /** [newId] 造出来的 id：小写字母数字短横线串，加 4 位十六进制。 */
+        /** An id made by [newId]: a lowercase alphanumeric hyphenated string plus 4 hex digits. */
         val ID = Regex("^[a-z0-9]+(-[a-z0-9]+)*-[0-9a-f]{4}$")
         private val PATH = Regex("^[a-zA-Z0-9_\\-./]+$")
         private val JSON = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 
-        /** 版本里的文件路径哪里不合规；null 表示可以。app.json 由清单写出，note.json 是版本说明，都不收。 */
+        /** What is non-compliant about a version file path; null means fine. app.json is written by the manifest and note.json is the version note; neither is accepted. */
         fun pathIssue(path: String): String? = when {
             !PATH.matches(path) -> "only letters, digits, _ - . / are allowed"
             path.startsWith("/") -> "must be relative"

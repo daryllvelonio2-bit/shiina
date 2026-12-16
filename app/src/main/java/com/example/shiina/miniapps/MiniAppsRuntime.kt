@@ -54,9 +54,9 @@ import java.util.UUID
  * - `MiniAppPackage.read/export`, `ManifestCheck.issues`, `ImportedData.check`.
  *
  * Blocked on the host (reported, not faked): a real [MiniAppHost] needs the
- * chat/task service (`askMika`), a light-model call (`ai`), and the sandbox
+ * chat/task service (`askShiina`), a light-model call (`ai`), and the sandbox
  * (`script`, `scriptsAvailable`). Until the host wires those, the default
- * host below rejects ai/script honestly and `askMika` reports that no chat
+ * host below rejects ai/script honestly and `askShiina` reports that no chat
  * task service is wired. Chat-driven save/iterate is likewise host work.
  */
 class MiniAppsRuntime private constructor(context: Context) {
@@ -83,8 +83,8 @@ class MiniAppsRuntime private constructor(context: Context) {
         override fun scriptsAvailable(): Boolean =
             hostOverride?.scriptsAvailable() ?: false
 
-        override suspend fun askMika(appId: String, goal: String): String =
-            hostOverride?.askMika(appId, goal)
+        override suspend fun askShiina(appId: String, goal: String): String =
+            hostOverride?.askShiina(appId, goal)
                 ?: "Chat task service is not wired yet, so this ask cannot run. Goal: $goal"
 
         override suspend fun ai(appId: String, prompt: String): String =
@@ -115,7 +115,7 @@ class MiniAppsRuntime private constructor(context: Context) {
         val manifest = MiniAppManifest(
             name = name,
             description = "New mini app",
-            forMika = "A blank mini app named $name.",
+            forShiina = "A blank mini app named $name.",
             ui = "ui/index.html",
         )
         return saver.install(manifest, mapOf("ui/index.html" to blankPage(name).toByteArray()), AppOrigin.Own, "Created blank")
@@ -128,7 +128,7 @@ class MiniAppsRuntime private constructor(context: Context) {
         <title>${name.escapeHtml()}</title>
         <style>body{font-family:system-ui,sans-serif;margin:24px;color:#222}h1{font-size:20px}</style></head>
         <body><h1>${name.escapeHtml()}</h1><p>This mini app is a blank page. Edit it from chat or by re-importing a package.</p>
-        <script>if(window.mika){window.mika.schema().then(function(s){document.body.insertAdjacentHTML('beforeend','<p>'+Object.keys(s.tables||{}).length+' table(s), '+Object.keys(s.actions||{}).length+' action(s).</p>');});}</script>
+        <script>if(window.shiina){window.shiina.schema().then(function(s){document.body.insertAdjacentHTML('beforeend','<p>'+Object.keys(s.tables||{}).length+' table(s), '+Object.keys(s.actions||{}).length+' action(s).</p>');});}</script>
         </body></html>
     """.trimIndent()
 
@@ -148,9 +148,9 @@ private fun String.escapeHtml(): String = replace("&", "&amp;").replace("<", "&l
 
 /**
  * `UiProbe` for `MiniAppSaver`: loads the candidate page in a detached
- * WebView with the fake `window.mika` bridge (no real DB writes), collects
+ * WebView with the fake `window.shiina` bridge (no real DB writes), collects
  * console errors, failed own-host requests and probe errors for ~1.5s.
- * Mirrors Mika's WebUiProbe contract without its WebRTC/preconnect guard.
+ * Mirrors Shiina's WebUiProbe contract without its WebRTC/preconnect guard.
  */
 class WebUiProbe(context: Context) : UiProbe {
     private val app = context.applicationContext
@@ -215,7 +215,7 @@ class WebUiProbe(context: Context) : UiProbe {
             web.loadUrl(MiniAppWebSetup.entryUrl(manifest))
             delay(WAIT_MS)
             errors += collected(web) ?: listOf("the page did not respond (a script may be stuck)")
-            // Component errors rendered into the DOM (mika-ui puts .mk-error boxes there).
+            // Component errors rendered into the DOM (shiina-ui puts .mk-error boxes there).
             errors += collectedDom(web)
         } finally {
             web.stopLoading()
@@ -253,7 +253,7 @@ class WebUiProbe(context: Context) : UiProbe {
         const val HEIGHT_DP = 640
         const val WAIT_MS = 1500L
         const val COLLECT_WAIT_MS = 2000L
-        const val COLLECT = """JSON.stringify(window.__mikaProbeErrors || [])"""
+        const val COLLECT = """JSON.stringify(window.__shiinaProbeErrors || [])"""
     }
 }
 

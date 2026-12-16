@@ -12,7 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * P24 — lifecycle control for one [TaskRun], adapted from Mika's
+ * P24 — lifecycle control for one [TaskRun], adapted from Shiina's
  * TaskRunControl onto Shiina's public ChatLoopRunner API
  * (`start`/`stop`/`send`/`handle`/`currentState`/`activeAskId` in
  * chat/ChatLoopRunner.kt) plus the core TaskCenter marks

@@ -14,13 +14,13 @@ import kotlinx.serialization.json.put
 import kotlin.math.roundToInt
 
 /**
- * 给执行入口(不可逆判定、运行记录、路线)看的一次调用的目标:按哪一屏判、@vN 换成什么坐标、端口编号是什么、
- * 写操作前的目标元素与锚点。都按调用所属那块屏的读屏状态([session])看;只读,不执行任何动作。
+ * The target of one call, for the execution entry (irreversibility judgment, run record, route) to look at: which screen to judge by, what coordinates @vN resolves to, what the port ref is,
+ * the target element and anchor before a write. Everything is viewed through the screen-read state ([session]) of the screen the call belongs to; read-only, executing no action.
  */
 internal class GateView {
     fun snapshotFor(session: ScreenSession, args: JsonObject): ScreenSnapshot? {
         val id = args.argStr("snapshotId")
-        // 旧一屏的编号仍在最新一屏:动作落在最新一屏里的它,按最新一屏判(编号相同,snapshotId 照模型给的)
+        // An old screen's ref still on the latest screen: the action lands on it in the latest screen, so judge by the latest screen (same ref, snapshotId as the model gave)
         val ref = args.argStr("ref")
         val stabilizer = session.stabilizer
         if (stabilizer != null && id != null && ref != null && !LOCATED_REF.matches(ref)) {
@@ -41,9 +41,9 @@ internal class GateView {
     }
 
     /**
-     * 点 @vN 时换成它登记的坐标,连同找的是什么(target)、原文(text)、视觉模型看到的字(seen),按坐标点击来判;
-     * 往 @vN 上打字、清空时同样换成坐标,其余参数(回车)照留。
-     * 其余原样返回(不认识的 @vN 执行时会是 ref_expired,不会点下去)。
+     * When tapping @vN, replace it with its registered coordinates, together with what was searched for (target), the original text (text), and what the vision model saw (seen), and judge as a coordinate tap;
+     * Typing into and clearing @vN likewise become coordinates; other parameters (such as Enter) are kept.
+     * Everything else is returned as-is (an unknown @vN will be ref_expired at execution and never tapped).
      */
     fun gateArgs(session: ScreenSession, verb: Verb?, args: JsonObject): JsonObject {
         val ref = locatedRef(verb, args) ?: return args
@@ -59,8 +59,8 @@ internal class GateView {
     }
 
     /**
-     * 登记过的 @vN,或看过 describe 之后带 target 的坐标点击(不带 target 的会被参数校验退回)。
-     * 这类点击由大小模型分工交主模型做(见 [com.example.shiina.core.action.ConfirmDecision.mayBeIrreversible])。
+     * A registered @vN, or a coordinate tap with a target after describe was viewed (one without a target is rejected by parameter validation).
+     * This kind of tap is handed to the main model in the large/small model split (see [com.example.shiina.core.action.ConfirmDecision.mayBeIrreversible]).
      */
     fun visionSourced(session: ScreenSession, verb: Verb?, args: JsonObject): Boolean {
         if (verb != Verb.Tap) return false
@@ -75,7 +75,7 @@ internal class GateView {
         return session.locatedInfo[ref.first]?.seen?.takeIf { it.isNotBlank() }
     }
 
-    /** 点击,和往一点上打字、清空接受 @vN。 */
+    /** Tapping, and typing into or clearing a point, accept @vN. */
     private fun locatedRef(verb: Verb?, args: JsonObject): Pair<String, String>? {
         if (verb != Verb.Tap && verb != Verb.TypeText && verb != Verb.ClearText) return null
         val ref = args.argStr("ref")?.takeIf(LOCATED_REF::matches) ?: return null
@@ -83,14 +83,14 @@ internal class GateView {
         return ref to sid
     }
 
-    /** 路线用:写操作执行前从当时的读屏取的目标元素、锚点和那一屏。 */
+    /** For routes: the target element, anchor, and screen taken from the screen read at write-execution time. */
     class Capture(val target: Selector?, val before: Anchors, val snapshot: ScreenSnapshot?)
     var capture: Capture? = null
 
     fun anchorsAfter(after: ScreenSnapshot): Anchors? = capture?.let { RouteAnchors.after(it.snapshot, after) }
 
     fun captureTarget(session: ScreenSession, verb: Verb, o: JsonObject): Capture {
-        // @vN 按登记的坐标认
+        // Recognize @vN by its registered coordinates
         val checked = gateArgs(session, verb, o)
         val ref = checked.argStr("ref")
         val own = snapshotFor(session, checked)
@@ -104,7 +104,7 @@ internal class GateView {
         val el = when {
             ref != null -> own?.elements?.firstOrNull { it.ref == ref }
             verb == Verb.Tap && x != null && y != null -> s?.let { RouteAnchors.elementAt(it, x, y) }
-            // 输入、清空作用在有焦点的输入框
+            // Typing and clearing act on the focused input box
             verb == Verb.TypeText || verb == Verb.ClearText -> s?.elements?.firstOrNull { it.focused && it.editable }
             else -> null
         }

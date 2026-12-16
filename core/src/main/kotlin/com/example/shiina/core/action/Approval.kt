@@ -6,71 +6,71 @@ import com.example.shiina.core.run.RunOrigin
 import com.example.shiina.core.run.RunProvenance
 
 /**
- * 一个动作的风险等级(记进审批记录,核查据此知道任务做过对外的事)。[Read] 只看或只在界面间移动;[Change] 在界面上改东西(点、打字);
- * [External] 把东西交给别人(发送、提交);[Irreversible] 做了收不回(付款、下单、删除);[Unknown] 看不清点的是什么。
+ * An action's risk level (recorded in the approval record, so review knows the task did outward things). [Read] only looks or moves between screens; [Change] changes something on screen (tap, type);
+ * [External] hands something to someone else (send, submit); [Irreversible] cannot be undone once done (pay, place order, delete); [Unknown] what was tapped is unclear.
  */
 enum class ActionRisk { Read, Change, External, Irreversible, Unknown;
 
-    /** 会影响屏幕之外的世界(或拿不准会不会)。 */
+    /** Affects the world beyond the screen (or it is uncertain whether it does). */
     val outward: Boolean get() = this == External || this == Irreversible || this == Unknown
 }
 
 /**
- * [payment] 为 true 时这一步真要花钱(付款、下单,或屏上有应付金额时的确认):询问时先问用户。
- * [ask] 不为空时是不在屏上、工具按这次的参数声明要问的一步(拨号、重置清空),询问时也先问用户,
- * 给用户看的就是它;同意只放行一字不差的这一步。
+ * [payment] is true when this step really spends money (payment, placing an order, or a confirmation when the screen shows an amount payable): ask the user first.
+ * [ask] non-null means a step that is not on screen and that the tool declared, based on this call's parameters, must be asked about (dialing, reset/clear); when asking, also ask the user first;
+ * what the user sees is that text; consent allows exactly this step and nothing else.
  */
 data class Risk(val level: ActionRisk, val payment: Boolean = false, val ask: ConfirmationRequest? = null) {
     /**
-     * 这类确认能不能「这次任务内同类都允许」:工具声明要问的([ask])、不花钱的一步都能(如拨号);
-     * 只有花钱的照旧每次都问。放行按同类(动作、App、对象)分,换对象照旧问。
+     * Whether this kind of confirmation may offer "allow the same kind for the rest of this task": steps the tool declares must be asked about ([ask]) and steps that cost nothing can (such as dialing);
+     * only money-spending steps are still asked every time. Allowance is per kind (action, app, object); a different object is still asked.
      */
     val taskWide: Boolean get() = ask != null && !payment
 }
 
 /**
- * 用户在确认卡片上的选择:同意这一次,这次任务内同类都同意([Task],花钱的确认不给,见 [Risk.taskWide];
- * 同类见 [com.example.shiina.core.safety.gate.ConfirmationGate.sameKind]),或不同意。
+ * The user's choice on the confirmation card: consent this once, or consent to the same kind for the rest of this task ([Task]; money-spending confirmations do not offer it, see [Risk.taskWide]);
+ * same kind is defined in [com.example.shiina.core.safety.gate.ConfirmationGate.sameKind]), or decline.
  */
 enum class ConfirmChoice { Once, Task, Deny;
 
     val approved: Boolean get() = this != Deny
 }
 
-/** 询问 / 自主:此刻是不是自主模式(中途换成自主时,正在跑的任务从下一步起照它)。由设置提供,测试里换成固定值。 */
+/** Ask / autonomous: whether autonomous mode is on right now (if switched to autonomous mid-task, the running task follows it from the next step). Provided by settings; replaced with a fixed value in tests. */
 fun interface ApprovalSettings {
-    /** 自主模式:连付款也不先问。 */
+    /** Autonomous mode: does not ask first even for payments. */
     fun autonomous(): Boolean
 
     companion object {
-        /** 询问(默认):付款和工具声明要问的那几步(拨号、重置清空,见 [Risk.ask])先问。 */
+        /** Ask (default): payment and the steps the tool declares must be asked about (dialing, reset/clear, see [Risk.ask]) are asked first. */
         val ASK = ApprovalSettings { false }
     }
 }
 
 sealed interface Approval {
-    /** 不用问。 */
+    /** No need to ask. */
     data object Allow : Approval
-    /** 要用户这一次的同意(有一次性同意就核对并用掉它)。 */
+    /** Needs the user's consent this time (if a one-time consent exists, check and consume it). */
     data object Ask : Approval
-    /** 本次运行不能向用户要同意，动作必须停下。 */
+    /** This run cannot ask the user for consent; the action must stop. */
     data object Deny : Approval
 }
 
 /**
- * 审批判定:纯函数。要问的只有三类:花钱(只在手机上问)、工具声明要问的(拨号、重置清空,见 [Risk.ask])。
- * 机主自己的任务([RunProvenance.ownerTask]:手机上、机主私聊渠道、定时)里不可逆的一步(发短信、删一条、挂电话)照做;
- * 要问的在手机上问,渠道里在那段私聊里问,定时任务问机主绑定的渠道(问不到就不做)。
- * 群聊、电脑交来的(MCP)、子任务照旧:花钱、要问的、不可逆的都不做。
+ * Approval decision: a pure function. Only these kinds must be asked about: spending money (asked only on the phone), and steps the tool declares must be asked about (dialing, reset/clear, see [Risk.ask]).
+ * In the owner's own tasks ([RunProvenance.ownerTask]: on the phone, the owner's private-chat channel, scheduled), an irreversible step (send a text, delete one item, hang up) is done as-is;
+ * steps that must be asked about are asked on the phone, in a channel in that private chat, and for scheduled tasks via the channel bound to the owner (if unreachable, do nothing).
+ * Group chats, tasks from a computer (MCP) and sub-tasks are unchanged: money-spending, must-ask and irreversible steps are not done.
  */
 object ApprovalPolicy {
     fun decide(risk: Risk, run: RunProvenance = RunProvenance()): Approval = when {
-        // 付款只在手机上、有人在时问
+        // Payment is asked about only on the phone, and only when someone is present
         risk.payment -> if (run.origin == RunOrigin.Ui && run.attendance != Attendance.Unattended) Approval.Ask else Approval.Deny
-        // 群聊、电脑、子任务:要问的、不可逆的都不做;只读、界面改动、对外但可撤销的照做
+        // Group chats, computers, sub-tasks: must-ask and irreversible steps are not done; read-only, on-screen changes, and outward-but-reversible steps proceed
         !run.ownerTask -> if (risk.ask != null || risk.level == ActionRisk.Irreversible) Approval.Deny else Approval.Allow
         risk.ask == null -> Approval.Allow
-        // 手机上没人(无人值守的手机任务)问不到;定时任务问不问得到由问的那一侧看有没有绑定的渠道
+        // Nobody is at the phone (an unattended phone task), so it cannot be asked; for scheduled tasks, whether it can be asked depends on whether the asking side has a bound channel
         run.origin == RunOrigin.Ui && run.attendance == Attendance.Unattended -> Approval.Deny
         else -> Approval.Ask
     }

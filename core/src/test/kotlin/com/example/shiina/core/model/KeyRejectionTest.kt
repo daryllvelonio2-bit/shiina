@@ -5,7 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** 语音等不经 RawResponse 的调用,按抛出的 ModelError 判断「这把密钥被拒」并轮换。 */
+/** For calls that do not go through RawResponse (speech etc.), judge "this key was rejected" by the thrown ModelError and rotate. */
 class KeyRejectionTest {
     @Test fun `rate limit auth and rejecting server statuses are key rejections, through wrappers`() {
         assertEquals(KeyRejection(429, 1500L), keyRejectionOf(ModelError.RateLimited(1500L)))
@@ -22,8 +22,8 @@ class KeyRejectionTest {
     }
 
     /**
-     * 「这把密钥被拒」只有一处判定:鉴权失败耗尽;限流、额度/余额用完、这个模型额度为零(都按账号算)冷却;
-     * 403 没开通这个模型只在这次请求里换 Key、不记账;模型不存在、参数不对、服务端故障都不换 Key。包在别的异常里也认得出。
+     * "This key was rejected" has a single judgement: auth failure exhausts it; rate limiting, exhausted quota/balance, and a zero quota for this model (all per-account) cool it down;
+     * a 403 for a model not enabled only swaps keys within this request, without ledgering; a nonexistent model, bad parameters and server failures do not swap keys. It is recognised even wrapped in another exception.
      */
     @Test fun `key rejection is judged in one place for every rotation path`() {
         assertEquals(KeyRejection(401, null), keyRejectionOf(ModelError.Auth()))
@@ -67,7 +67,7 @@ class KeyRejectionTest {
         assertEquals("ok:k2", result)
     }
 
-    /** 记下每把密钥的结果:被拒和用成功各一列。 */
+    /** Record each key's result: one column for rejected, one for succeeded. */
     private class Ledger : KeyLedger {
         val rejected = mutableListOf<String>()
         val accepted = mutableListOf<String>()
@@ -75,7 +75,7 @@ class KeyRejectionTest {
         override fun accepted(key: String) { accepted += key }
     }
 
-    /** 所有轮换入口共用的规则:只有这把真用成功了才报 accepted;被拒、别的失败(服务端错、参数错)都不算。 */
+    /** The rule shared by every rotation entry point: only a key that truly succeeded reports accepted; rejected and other failures (server errors, bad parameters) do not count. */
     @Test fun `only a key that actually succeeded is reported as accepted`() = runTest {
         val generic = Ledger()
         withKeyRotation(

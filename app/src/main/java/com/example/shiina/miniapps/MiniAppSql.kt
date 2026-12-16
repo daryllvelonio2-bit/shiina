@@ -18,7 +18,7 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * P211: `SqlDb` on the system SQLite (contract copied from Mika's app-side
+ * P211: `SqlDb` on the system SQLite (contract Shiina's app-side
  * `AndroidSqlDb`): one thread at a time, nested tx joins the outer one,
  * WAL for writable, OPEN_READONLY for read-only, no android_metadata table.
  */

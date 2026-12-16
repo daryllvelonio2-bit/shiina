@@ -37,26 +37,26 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * P131 — runs one page script (`web_script`) in an isolated world in the
- * tab's main frame over an attached CDP session (adapted from Mika's
+ * tab's main frame over an attached CDP session (adapted from Shiina's
  * app-side `cap/web/cdp/PageScriptRunner.kt`, Apache-2.0; core's
  * [PageScriptProtocol] is already ported).
  *
- * The script world only holds the outbox/`mika` shim from the protocol
+ * The script world only holds the outbox/`shiina` shim from the protocol
  * prelude, so model code can reach no page object by construction; every
- * `mika.*` call lands in the outbox, is handed one at a time to
+ * `shiina.*` call lands in the outbox, is handed one at a time to
  * [bridge] (core's guarded action path), and the result is settled back
  * in the same world via `Runtime.evaluate`. Query/read calls are
  * validated and counted by the bridge and answered here from a second,
  * reader-only isolated world ([PageScriptProtocol.READER]).
  *
- * Backstops, as in Mika: a network request issued by the script itself,
- * or a main-frame navigation requested while no `mika` action is running
+ * Backstops, as in Shiina: a network request issued by the script itself,
+ * or a main-frame navigation requested while no `shiina` action is running
  * (`Page.stopLoading` first), ends the run with an error; a full-page
  * navigation destroys the worlds and ends the run as
  * [ScriptRun.Navigated]. The time limit counts only the script's own
- * time: while a `mika` action runs (lock screen gate included) the clock
+ * time: while a `shiina` action runs (lock screen gate included) the clock
  * does not tick, and on expiry the in-flight action finishes before
- * teardown. [preflight] runs before every `mika` call; a non-null result
+ * teardown. [preflight] runs before every `shiina` call; a non-null result
  * ends the script (tab crashed / handed over / changed mid-run).
  */
 class PageScriptRunner(
@@ -95,7 +95,7 @@ class PageScriptRunner(
                         val frame = mainFrame.get() ?: return@collect
                         if (context.get() >= 0 && !outcome.isCompleted && PageScriptProtocol.navigationOutsideAction(p, frame, busy.isLocked)) {
                             stopNavigation.set(true) // sent in teardown: a fresh coroutine would be cancelled with the scope
-                            outcome.complete(ScriptRun.Failed(BLOCKED_NAVIGATION, "the page tried to navigate to ${p.str("url").orEmpty()} while no mika action was running; it was stopped. Use mika.navigate or mika.tap to move between pages"))
+                            outcome.complete(ScriptRun.Failed(BLOCKED_NAVIGATION, "the page tried to navigate to ${p.str("url").orEmpty()} while no shiina action was running; it was stopped. Use shiina.navigate or shiina.tap to move between pages"))
                         }
                     }
                 }
@@ -180,7 +180,7 @@ class PageScriptRunner(
                 }
             }
 
-            // The clock only ticks while no mika action is running.
+            // The clock only ticks while no shiina action is running.
             launch {
                 var left = timeoutMs
                 while (left > 0) {
@@ -232,7 +232,7 @@ class PageScriptRunner(
     /**
      * Builds the two isolated worlds (Runtime stays disabled: enabling it is
      * detectable by pages; isolated worlds and evaluation do not need it):
-     * script world (outbox + `mika`, no page objects) and reader world
+     * script world (outbox + `shiina`, no page objects) and reader world
      * (only the fixed [PageScriptProtocol.READER]).
      */
     private suspend fun setUp(world: String): Worlds {

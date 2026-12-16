@@ -47,8 +47,8 @@ enum class LicenseScope(val label: String) {
 }
 
 /**
- * Every dependency the two build files declare, one entry each, plus the Mika reference
- * the UI language is recreated from. Add an entry here whenever a dependency is added.
+ * Every dependency the two build files declare, one entry each, plus Shiina itself.
+ * Add an entry here whenever a dependency is added.
  */
 val SHIINA_LICENSES: List<LicenseEntry> = listOf(
     // --- ships in the app ---------------------------------------------------
@@ -80,8 +80,8 @@ val SHIINA_LICENSES: List<LicenseEntry> = listOf(
     LicenseEntry("Conscrypt (OpenJDK Uber)", "Apache-2.0", LicenseScope.Test, "TLS in core tests"),
     LicenseEntry("SQLite JDBC (Xerial)", "Apache-2.0", LicenseScope.Test, "stands in for Android SQLite"),
     LicenseEntry("org.json (JSON-java)", "Public domain", LicenseScope.Test, "JSON round-trip tests"),
-    // --- reference ----------------------------------------------------------
-    LicenseEntry("Mika (wangzan101/Mika)", "Apache-2.0", LicenseScope.Reference, "UI/UX recreated for Shiina"),
+    // --- Shiina itself --------------------------------------------------------
+    LicenseEntry("Shiina", "Apache-2.0", LicenseScope.Runtime, "by xyn"),
 )
 
 /**

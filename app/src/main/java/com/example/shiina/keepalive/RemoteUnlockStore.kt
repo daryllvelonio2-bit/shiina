@@ -6,10 +6,10 @@ import android.content.SharedPreferences
 /**
  * P32/P203 — the phone-side switches behind device wake/unlock permissions.
  *
- * Two independent levers, deliberately kept apart exactly like Mika's:
+ * Two independent levers, deliberately kept apart exactly like Shiina's:
  * - [remoteEnabled]: an authenticated computer (MCP/HTTP/relay) may wake
  *   the main screen and, with a locally stored credential, unlock it
- *   (`mika_wake_device` / `mika_unlock_device`, core `DeviceAccess`).
+ *   (`shiina_wake_device` / `shiina_unlock_device`, core `DeviceAccess`).
  *   Default off; nothing remote wakes or unlocks the phone until the user
  *   turns it on (Computer access page). This is the switch
  *   [TaskUnlockPolicy] previously hard-coded as `{ false }` — there was

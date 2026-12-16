@@ -7,8 +7,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 一把唤醒锁的拿/放。实现是宿主的(PowerManager 的屏幕锁/ CPU 锁,在 app task 切片里建);
- * 核心只定形状 + 按任务状态拿放的规则。P32 (pure core; host supplies the lock).
+ * Taking/releasing a wake lock. The implementation is the host's (PowerManager screen lock / CPU lock, built in the app task slice);
+ * core defines only the shape and the take/release rules by task state. P32 (pure core; host supplies the lock).
  */
 interface WakeLockPort {
     fun acquire()
@@ -16,22 +16,22 @@ interface WakeLockPort {
 }
 
 /**
- * 任务在跑时屏幕不熄灭:持有屏幕唤醒锁,不改任何系统设置、不改亮度。
- * 熄屏后系统会丢弃注入的触摸并随后上锁,所以 Agent 干活期间不能让屏幕自动熄灭;
- * 但用户没在操作时屏幕不必全亮,到了系统的超时照常变暗(锁的选型在宿主实现里)。
+ * While a task runs, the screen does not turn off: hold the screen wake lock, change no system setting, and change no brightness.
+ * After the screen turns off, the system discards injected touches and then locks, so the screen must not auto-off while the Agent works;
+ * but when the user is not operating, the screen need not stay fully bright; at the system's timeout it dims as usual (lock selection lives in the host implementation).
  *
- * 只在 Running(含等另一个任务用完某个 App)和排在别的任务后面等虚拟屏时持有。等待接管/回答/继续/解锁时屏幕不需要为 Agent 亮着,
- * 再保持 [GRACE_MS](用户多半正要处理,别让屏幕在他眼前熄掉)后释放,任务继续跑时重新持有。
- * 结束、失败、取消立即释放。锁随进程走:宿主异常退出时系统自动收回,不需要持久化恢复。
- * 用户按电源键照样能熄屏(宿主实现不带 ACQUIRE_CAUSES_WAKEUP),这时任务一侧的关卡会让任务等待解锁。
+ * Held only while Running (including waiting for another task to finish with an app) and while queued behind another task waiting for a virtual display. While waiting for takeover/answer/continue/unlock, the screen need not stay lit for the Agent,
+ * then released after keeping [GRACE_MS] (the user is probably about to handle it; do not let the screen turn off before their eyes); re-held when the task resumes running.
+ * End, failure, and cancel release immediately. The lock follows the process: when the host exits abnormally, the system reclaims it automatically, with no persistence or recovery needed.
+ * The user can still turn the screen off with the power key (the host implementation carries no ACQUIRE_CAUSES_WAKEUP); the task side's gate then makes the task wait for unlock.
  *
- * CPU 锁用同一套规则,只是 keepThroughEnd:从开跑一直撑到任务收尾(结果送达、账本记好),
- * 等你处理时同样过了宽限就放开,不让一个等回答的任务整晚撑着 CPU。
+ * CPU The CPU lock uses the same rules, except keepThroughEnd: hold from start through task finish (result delivered, ledger written),
+ * and likewise release after the grace period while waiting for you, so a task waiting for an answer does not hold the CPU all night.
  */
 class KeepAwake(
     private val lock: WakeLockPort,
     private val scope: CoroutineScope,
-    /** 到了终态(和开跑前的 Idle)也接着持有、直到 [close]:CPU 锁要撑到结果送达、账本记好;屏幕锁不用。 */
+    /** Still held at a terminal state (and pre-start Idle) until [close]: the CPU lock must last until the result is delivered and the ledger written; the screen lock need not. */
     private val keepThroughEnd: Boolean = false,
     private val graceMs: Long = GRACE_MS,
 ) {
@@ -44,9 +44,9 @@ class KeepAwake(
         if (closed) return
         when (state) {
             is TaskState.Running -> hold()
-            // 排在别的任务后面等虚拟屏:还在干活、不用你处理,照样持有;
-            // 宽限后放开的话,那个任务一结束、放开它那份,屏幕就可能当场熄掉,接着建屏开干时只能等解锁。
-            // 等手机座位不算:等多久没准(占座的可能正等你回话),不替别的任务撑着屏幕;拿到座位后熄屏走正常的解锁
+            // Queued behind another task waiting for a virtual display: still working, needing nothing from you, so still held;
+            // if released after the grace period, when that task ends and releases its share the screen might turn off on the spot, leaving only an unlock wait when screen creation resumes work.
+            // Waiting for a phone seat does not count: how long it takes is uncertain (the seat holder may be waiting for your reply), so do not hold the screen for another task; after getting a seat, a dark screen goes through the normal unlock
             is TaskState.Held -> if (state.reason.queued) hold() else releaseLater()
             TaskState.Idle, is TaskState.Succeeded, is TaskState.Failed, TaskState.Cancelled -> if (keepThroughEnd) hold() else release()
             else -> releaseLater()
@@ -84,7 +84,7 @@ class KeepAwake(
         }
     }
 
-    /** 任务结束:释放并忽略之后到达的任何状态(旁路协程里迟到的发布不能重新拿锁)。 */
+    /** Task ended: release, and ignore any state arriving later (a late publish from a side coroutine cannot retake the lock). */
     @Synchronized
     fun close() {
         closed = true
@@ -97,8 +97,8 @@ class KeepAwake(
 }
 
 /**
- * 几个任务共用一把唤醒锁:每个任务拿一份 [lease],第一份持有时获取、最后一份放开时释放。
- * 每份自己记着拿没拿,重复获取或释放不会多算。
+ * Several tasks share one wake lock: each task takes a [lease]; the first holding acquires it, the last releasing releases it.
+ * Each share records whether it took one, so duplicate acquires or releases do not over-count.
  */
 class SharedWakeLock(private val lock: WakeLockPort) {
     private var count = 0

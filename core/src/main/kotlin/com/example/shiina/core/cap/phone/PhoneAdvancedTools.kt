@@ -28,12 +28,12 @@ import com.example.shiina.core.screen.uistate.lastOrSnapshot
 import com.example.shiina.core.screen.uistate.screen
 import com.example.shiina.core.screen.uistate.session
 
-/** 按界面实际内容推进，直到找到目标或内容停止变化。 */
+/** Advance by the UI's actual content until the target is found or content stops changing. */
 internal object PhoneFind : PhoneTool {
     override val verb = Verb.PhoneFind
     override val risk = Risk.Write
     override val composite = true
-    override val label = "滚动查找"
+    override val label = "Scroll and find"
     override val def = ToolDef("phone_find", Prompts.tool("phone_find"), mapOf(
         "text" to str("Text or accessibility description to find."),
         "resourceId" to str("Full or partial Android resource ID."),
@@ -89,11 +89,11 @@ internal object PhoneFind : PhoneTool {
     }
 }
 
-/** 按无障碍事件醒来，避免固定间隔反复读屏。 */
+/** Wake on accessibility events instead of re-reading the screen at fixed intervals. */
 internal object PhoneWait : PhoneTool {
     override val verb = Verb.WaitFor
     override val risk = Risk.Read
-    override val label = "等待界面条件"
+    override val label = "Wait for UI condition"
     override val yieldsToSteer = true
     override val def = ToolDef("phone_wait", Prompts.tool("phone_wait"), mapOf(
         "condition" to str("appear, disappear, activity, or stable.", listOf("appear", "disappear", "activity", "stable")),
@@ -114,7 +114,7 @@ internal object PhoneWait : PhoneTool {
 internal object PhoneEventTool : PhoneTool {
     override val verb = Verb.PhoneEvent
     override val risk = Risk.Read
-    override val label = "等待界面事件"
+    override val label = "Wait for UI event"
     override val yieldsToSteer = true
     override val def = ToolDef("phone_event", Prompts.tool("phone_event"), mapOf(
         "kind" to str("window, content, notification, or any.", listOf("window", "content", "notification", "any")),
@@ -150,11 +150,11 @@ internal object PhoneEventTool : PhoneTool {
     }
 }
 
-/** 结构化读取当前可见窗口，保留列表行和表单字段的父子关系。 */
+/** Read the current visible window structurally, keeping parent-child relations of list rows and form fields. */
 internal object PhoneExtract : PhoneTool {
     override val verb = Verb.PhoneExtract
     override val risk = Risk.Read
-    override val label = "提取界面数据"
+    override val label = "Extract UI data"
     override val def = ToolDef("phone_extract", Prompts.tool("phone_extract"), mapOf(
         "mode" to str("text, list, or form.", listOf("text", "list", "form")),
         "maxItems" to int("Maximum records, 1-200 (default 100).", 1, 200),
@@ -212,12 +212,12 @@ internal object PhoneExtract : PhoneTool {
     }
 }
 
-/** 查顶层弹窗；指定按钮文字时才点击，避免猜测弹窗用途。 */
+/** Inspect top-level dialogs; click only when button text is specified, never guessing a dialog's purpose. */
 internal object PhoneDialog : PhoneTool {
     override val verb = Verb.PhoneDialog
     override val risk = Risk.Write
     override val composite = true
-    override val label = "检查弹窗"
+    override val label = "Inspect dialog"
     override val def = ToolDef("phone_dialog", Prompts.tool("phone_dialog"), mapOf(
         "buttonText" to str("Optional exact visible button label to dismiss the dialog."),
     ))
@@ -272,11 +272,11 @@ internal object PhoneDialog : PhoneTool {
     private fun containsDialog(node: UiTreeNode): Boolean = node.role.contains("Dialog", true) || node.children.any(::containsDialog)
 }
 
-/** 单指路径或双指缩放，所有坐标均为 0-999。 */
+/** Single-finger path or two-finger pinch; all coordinates are 0-999. */
 internal object PhoneGesture : PhoneTool {
     override val verb = Verb.PhoneGesture
     override val risk = Risk.Write
-    override val label = "多点手势"
+    override val label = "Multi-point gesture"
     override val showsScreenAfter = true
     override val reportsEffect = true
     override val logged = true
@@ -308,25 +308,25 @@ internal object PhoneGesture : PhoneTool {
     }
 }
 
-/** Android shell 身份命令；与沙箱进程的命令入口分开。 */
+/** Android shell-identity commands; separate from the sandbox process command entry. */
 internal object PhoneCommand : PhoneTool {
-    /** 连着失败这么多次就提醒别再换着写法试。 */
+    /** After this many consecutive failures, warn against trying reworded variants. */
     private const val REPEATED_FAILURES = 2
     override val verb = Verb.PhoneCommand
     override val risk = Risk.Write
     override val offScreen = true
-    /** 不靠屏幕也有用(查包、读设置):手机那一组收着时也要看得到,不然模型会拿沙箱的 run_command 去试 */
+    /** Useful without the screen (package lookup, settings reads): keep visible even when the phone group is withheld, or the model will try the sandbox's run_command. */
     override val entry = Entry.Opens
-    override val label = "系统命令"
+    override val label = "System command"
     override val def = ToolDef("phone_system_command", Prompts.tool("phone_system_command"), mapOf(
-        "command" to str("Android shell command. MIKA_DISPLAY_ID is the current task's virtual display ID."),
+        "command" to str("Android shell command. SHIINA_DISPLAY_ID is the current task's virtual display ID."),
     ), listOf("command"))
 
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
         val command = a.str("command", max = 4_000)!!
         val phone = ctx.phone
         val purpose = CommandSteer.purpose(command)
-        // 已提醒过还在用 shell 点、打字、按键、启动,或用 shell 分享文字:不执行,只说该用哪个工具
+        // Already reminded yet still using shell for taps, typing, keys, launches, or shell share-text: do not run, only name the right tool.
         if (CommandSteer.refuses(purpose, phone.commandSteered)) return ToolExecution(buildJsonObject {
             put("ok", false); put("error", "use_phone_tool")
             put("hint", Feedback.format("system_command.refused", "use" to Feedback[purpose!!.feedbackKey]))
@@ -334,7 +334,7 @@ internal object PhoneCommand : PhoneTool {
         val result = ctx.screen.systemCommand(command) ?: return fail("no_app_open")
         phone.commandFailures = if (result.exitCode == 0) 0 else phone.commandFailures + 1
         if (purpose != null) phone.commandSteered = true
-        // 模仿专门工具的命令、连着失败的命令:第一次提醒换回专门工具,照样执行
+        // Commands imitating dedicated tools, or consecutively failing: first time, remind to switch back and still run.
         val hints = listOfNotNull(
             purpose?.let { Feedback[it.feedbackKey] },
             Feedback["system_command.failed_again"].takeIf { phone.commandFailures >= REPEATED_FAILURES },

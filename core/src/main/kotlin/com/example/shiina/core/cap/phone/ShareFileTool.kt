@@ -19,13 +19,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * 把工作区里的一个文件分享给一个 App(ACTION_SEND + EXTRA_STREAM),在 Mika 的屏上打开它的分享页:
- * 只打开,不发出;收件人和「发送」由模型在那一页上用屏幕工具完成,发送仍走现有的确认关卡。
- * 音频、图片、视频三个工具只差文件种类、文案和屏上的那一个调用。
+ * Share a workspace file to an app (ACTION_SEND + EXTRA_STREAM), opening its share page on Shiina's display:
+ * open only, never send; the model completes recipient and "send" on that page with screen tools, and sending still passes the existing confirmation gates.
+ * The audio, image, and video tools differ only in file kind, wording, and the one on-screen call.
  *
- * @param kind 英文种类词(audio / image / video),拼进参数说明和报错
- * @param kindZh 中文种类词,拼进观察文本
- * @param pathExample 参数 path 说明里的示例路径
+ * @param kind English kind word (audio / image / video), used in parameter text and errors
+ * @param kindZh English kind word, used in observation text
+ * @param pathExample Example path in the path parameter description
  */
 internal abstract class ShareFileTool(
     toolName: String,
@@ -44,7 +44,7 @@ internal abstract class ShareFileTool(
         ),
         listOf("package", "path"))
 
-    /** 屏上真正打开分享页的那一步。 */
+    /** The step that actually opens the share page on screen. */
     protected abstract suspend fun share(ctx: ToolContext, packageName: String, path: String, text: String?): ActionResult
 
     override fun offered(ctx: ToolContext) = available(ctx)
@@ -58,7 +58,7 @@ internal abstract class ShareFileTool(
             throw ArgError("path", "must be a workspace $kind path under $prefix")
         }
         val text = a.str("text", max = 2000)
-        // 换了 App,之前被拒的付款申报就不是这次的了
+        // App switched: an earlier refused payment declaration no longer applies.
         ctx.refusedPay = null
         val r = ctx.action(share(ctx, p, path, text))
         if (r.content["ok"] != JsonPrimitive(true)) return r
@@ -72,7 +72,7 @@ internal abstract class ShareFileTool(
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog): List<Observation> {
         if (r.content["ok"] != JsonPrimitive(true)) return emptyList()
         return listOfNotNull((o["package"] as? JsonPrimitive)?.content?.let { p ->
-            Observation(ObsKind.Fact, "$name 打开了 $p 的${kindZh}分享页(还没发出)", source = PHONE)
+            Observation(ObsKind.Fact, "$name opened the $p ${kindZh} share page (not sent yet)", source = PHONE)
         })
     }
 }

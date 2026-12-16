@@ -10,7 +10,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * P199 app-side: group-mention switches, all off by default (Mika
+ * P199 app-side: group-mention switches, all off by default (Shiina
  * `ChannelGroupPolicy` + `ChannelGroups`, verbatim semantics):
  * - [allowGroupMentions]: reply when the owner @mentions the bot in a group.
  * - [allowAnyone]: also reply to other people's @mentions.
@@ -84,7 +84,7 @@ fun groupPeer(channelId: String, senderId: String, groupId: String): ChannelPeer
 
 /**
  * P199: recognizing "@Shiina" in group messages and stripping the marker
- * (Mika `ChannelGroupMentions`). A bare mention with nothing attached and
+ * (Shiina `ChannelGroupMentions`). A bare mention with nothing attached and
  * no quote is not a task: channels ignore it entirely (no journal, no reply).
  */
 object ChannelGroupMentions {

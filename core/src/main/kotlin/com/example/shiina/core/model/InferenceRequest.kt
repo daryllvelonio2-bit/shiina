@@ -57,7 +57,7 @@ internal suspend inline fun Request.Builder.postInference(
     protocol: InferenceProtocol, payload: JsonObject, provider: () -> String = { protocol.provider },
 ): Request.Builder {
     val context = currentCoroutineContext()
-    // 追踪和请求计数都靠这个标记辨认推理流量；同协程里的令牌刷新、目录请求不能算成模型调用。
+    // Tracing and request counting rely on this marker to recognize inference traffic; a token refresh or catalog request in the same coroutine must not count as a model call.
     if (context[TraceCall] != null || context[ModelHttpAttempts] != null) {
         tag(InferenceRequest::class.java, InferenceRequest(protocol, payload, provider()))
     }

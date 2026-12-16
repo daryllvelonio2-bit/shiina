@@ -6,27 +6,27 @@ import java.time.ZoneOffset
 import java.util.regex.PatternSyntaxException
 
 /**
- * 逐条检查清单：返回的每条是一句英文，以出错处的路径开头（如 `actions.add.table: no table "entry"`），
- * 给造小应用的模型和导入界面直接看。空列表即通过。
+ * Checks a manifest item by item: each returned item is one English sentence starting with the path of where it went wrong (for example `actions.add.table: no table "entry"`),
+ * shown directly to the model building a miniapp and to the import UI. An empty list means it passed.
  */
 object ManifestCheck {
-    /** 表名、列名、动作名、数据来源 id 共用的名字规则。 */
+    /** The naming rule shared by table names, column names, action names and feed ids. */
     private val NAME = Regex("^[a-z][a-z0-9_]{0,39}$")
     private val HH_MM = Regex("^([01][0-9]|2[0-3]):[0-5][0-9]$")
     private val FILTER_OPS = setOf("=", "!=", "<", "<=", ">", ">=", "like")
     private const val FILTER_FORM = "expected \"<column> <op>\" with op one of = != < <= > >= like"
 
-    /** 运行时给每张表自动加的列，动作里可以引用。 */
+    /** The columns the runtime adds automatically to every table; actions may reference them. */
     private val INTERNAL_COLUMNS = setOf("_id", "_created", "_updated", "_source")
     private val WRITE_KINDS = setOf(ActionKind.insert, ActionKind.update, ActionKind.delete)
     private val TABLE_KINDS = WRITE_KINDS + setOf(ActionKind.query, ActionKind.aggregate)
 
-    /** 这些动作种类要先在 uses 里声明对应能力。 */
-    internal val KIND_USES = mapOf(ActionKind.ai to "ai", ActionKind.ask_mika to "task", ActionKind.script to "script")
+    /** These action kinds must declare the corresponding capability in uses first. */
+    internal val KIND_USES = mapOf(ActionKind.ai to "ai", ActionKind.ask_shiina to "task", ActionKind.script to "script")
     private const val MIN_EVERY_MINUTES = 15
     private const val MAX_LIMIT = 1000
 
-    /** [files] 是这一版包里的文件路径（相对版本目录），用来核对 ui 和脚本在不在。 */
+    /** [files] is this version's package file paths (relative to the version directory), used to check that ui and scripts exist. */
     fun issues(m: MiniAppManifest, files: Set<String>): List<String> = buildList {
         if (m.schema != 1) add("schema: unsupported ${m.schema}")
         if (m.name.isBlank()) add("name: empty")
@@ -74,16 +74,16 @@ object ManifestCheck {
                 else -> checkColumns(at, a, table.columns.keys + INTERNAL_COLUMNS)
             }
         }
-        // insert 的 params 漏了必填又没缺省值的列：引擎不给就拒为必填、给了拒为未知参数，这个动作写不进去
+        // insert's params omits a required column without a default: the engine rejects it as required when missing and as unknown when given, so this action can never write
         if (a.kind == ActionKind.insert && a.params != null) {
             a.table?.let { m.tables[it] }?.columns.orEmpty().filter { (col, d) -> d.required && d.default == null && col !in a.params }
                 .keys.forEach { add("$at.params: required column \"$it\" has no default and is not a param") }
         }
         if (a.limit != null && a.limit !in 1..MAX_LIMIT) add("$at.limit: must be 1..$MAX_LIMIT")
-        if (a.kind == ActionKind.ask_mika && a.goal.isNullOrBlank()) add("$at.goal: required for ask_mika")
+        if (a.kind == ActionKind.ask_shiina && a.goal.isNullOrBlank()) add("$at.goal: required for ask_shiina")
         if (a.kind == ActionKind.ai && a.prompt.isNullOrBlank()) add("$at.prompt: required for ai")
-        // 模板只能引用这次调用的参数（设计稿 §7.1）：引用到的都得写进 params
-        listOfNotNull(a.goal?.takeIf { a.kind == ActionKind.ask_mika }?.let { "goal" to it }, a.prompt?.takeIf { a.kind == ActionKind.ai }?.let { "prompt" to it })
+        // Templates may only reference this call's parameters (design doc section 7.1): everything referenced must be written in params
+        listOfNotNull(a.goal?.takeIf { a.kind == ActionKind.ask_shiina }?.let { "goal" to it }, a.prompt?.takeIf { a.kind == ActionKind.ai }?.let { "prompt" to it })
             .forEach { (field, template) ->
                 templateParams(template).filter { it !in a.params.orEmpty() }
                     .forEach { add("$at.$field: placeholder {{$it}} is not a declared param of $name") }
@@ -96,7 +96,7 @@ object ManifestCheck {
         a.writes.filter { writeActionIssue(m, it) != null }.forEach { add("$at.writes: \"$it\" is not a write action") }
     }
 
-    /** 动作里引用到的列都要在表里（含内部列）；filters 的值是「列 比较符」。 */
+    /** Every column referenced in an action must be in the table (internal columns included); a filters value is "<column> <comparator>". */
     private fun MutableList<String>.checkColumns(at: String, a: ActionDecl, known: Set<String>) {
         fun refs(field: String, cols: List<String>) = cols.filter { it !in known }.forEach { add("$at.$field: no column \"$it\"") }
         refs("params", a.params.orEmpty())
@@ -121,7 +121,7 @@ object ManifestCheck {
         refs("max", a.max)
     }
 
-    /** [name] 不是一个写动作时说明原因，是则为 null。 */
+    /** Null when [name] is a write action, otherwise explains why not. */
     private fun writeActionIssue(m: MiniAppManifest, name: String): String? {
         val target = m.actions[name] ?: return "no action \"$name\""
         return if (target.kind in WRITE_KINDS) null else "not a write action"
@@ -146,7 +146,7 @@ object ManifestCheck {
         on.notification?.let { n ->
             try { Regex(n.match) } catch (_: PatternSyntaxException) { add("$at.on.notification.match: bad regex") }
         }
-        // 定时、网页条件由无人在场的 Run 去取，得告诉它去办什么
+        // Schedules and web conditions are fetched by an unattended Run, so it must be told what to do
         kinds.filter { it != "notification" }.forEach { if (f.goal.isNullOrBlank()) add("$at.goal: required for $it") }
         val issue = writeActionIssue(m, f.then)
         if (issue != null) add("$at.then: $issue")
@@ -159,7 +159,7 @@ object ManifestCheck {
                     if (keyIssue != null) {
                         add("$at.fill: $keyIssue")
                     } else if (groups != null && key !in groups && !(f.ai && key in accepted && !Feeds.present(value))) {
-                        // 只查没有其他来源能覆盖的值；命名组是否参与匹配，留给实际通知决定
+                        // Only check values no other source can cover; whether a named group took part in a match is left to the actual notification
                         fillValueIssue(table, key, value)?.let { add("$at.fill: $it") }
                     }
                 }
@@ -170,19 +170,19 @@ object ManifestCheck {
     }
 
     /**
-     * 通知类数据来源 [f] 命中时参数只有三个来处，和 [Feeds.matchNotice]、[Feeds.fillExtracted] 一致：fill 写的；
-     * 正则命名组取到、且是 then 动作收的列；开了 ai 时轻量模型补的、且是动作收的列。then 动作的必填参数（[Feeds.requiredParams]：
-     * insert 必填且没缺省值的列，update、delete 的 `_id`）哪个来处都没有，每条命中都写不进去、也不留痕迹，存的时候就指出来。
-     * 定时、网页条件的由 Mika 去办，参数它自己给，不走这里。
+     * When a notification feed [f] hits, its parameters have only three sources, consistent with [Feeds.matchNotice] and [Feeds.fillExtracted]: what fill writes;
+     * what a regex named group captures that is a column the then action accepts; and, when ai is on, what the lightweight model fills in that is a column the action accepts. For a required parameter of the then action ([Feeds.requiredParams]:
+     * insert's required columns without defaults, update's and delete's `_id`) with no source at all, every hit would fail to write and leave no trace, so it is pointed out at save time.
+     * Schedules and web conditions are handled by Shiina itself, which supplies its own parameters and does not go through here.
      */
     private fun requiredParamIssues(
         m: MiniAppManifest, f: FeedDecl, then: ActionDecl, accepted: Set<String>, groups: Set<String>,
     ): List<String> {
-        // insert 的必填列动作本身不收时，动作哪里来的参数都写不进，已在 actions.*.params 报过，这里不重复
+        // When insert's required columns are not accepted by the action itself, no parameter arriving at the action can write them; already reported at actions.*.params, not repeated here
         return Feeds.requiredParams(then, m)
             .filter { p -> p !in f.fill && (if (p in accepted) p !in groups && !f.ai else then.kind != ActionKind.insert) }
             .map { p ->
-                // 改、删指的那一行只能由 fill 固定写死：别引着去编一个 _id，要每条通知记一笔就该接 insert
+                // The row an update or delete points at can only come from fill fixed in advance: do not fabricate an _id by referencing around; to record one entry per notification, hook up insert instead
                 if (p == "_id") "${then.kind} action \"${f.then}\" needs \"_id\" in fill: a notification can only " +
                     "${then.kind} one fixed row; to record each notification, use an insert action"
                 else "required param \"$p\" of ${f.then} has no source: put it in fill, " +
@@ -191,8 +191,8 @@ object ManifestCheck {
     }
 
     /**
-     * fill 的键 [key] 交给写动作 [then]（名字 [name]）时会不会被拒，和动作引擎收参数的规则一致：
-     * _id 只有改、删收；别的内部列由引擎填；其余要是动作收的列（insert、update 是 params，没写时整张表的列；delete 不收列）。null 表示可以。
+     * Whether fill's key [key] would be rejected when given to write action [then] (named [name]), consistent with how the action engine accepts parameters:
+     * _id is accepted only by update and delete; other internal columns are filled by the engine; everything else must be a column the action accepts (insert and update use params, unwritten meaning all of the table's columns; delete accepts no columns). Null means it is fine.
      */
     private fun fillIssue(name: String, then: ActionDecl, table: TableDecl, key: String): String? = when {
         key == "_id" && then.kind != ActionKind.insert -> null
@@ -202,10 +202,10 @@ object ManifestCheck {
         else -> null
     }
 
-    /** 复用写入的列值转换。校验只看能否转换，"now"、"today" 仍按实际写入时间取值。 */
+    /** Reuses write-time column value conversion. Validation only checks convertibility; "now" and "today" still take the actual write time. */
     private fun fillValueIssue(table: TableDecl, key: String, value: JsonElement): String? {
         if (key == "_id") {
-            // 改、删的行号参数和普通 ref 列不同，只接收 JSON 整数
+            // The row-number parameter of update/delete differs from an ordinary ref column: only JSON integers are accepted
             val id = (value as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toLongOrNull()
             return if (id == null) "_id: expected an integer row id" else null
         }
@@ -213,7 +213,7 @@ object ManifestCheck {
         return try {
             Values.toDb(key, column, value, 0L, ZoneOffset.UTC).exceptionOrNull()?.let { it.message ?: "$key: bad value" }
         } catch (_: ArithmeticException) {
-            // 极端的时间或金额在转换到库里的单位时可能溢出
+            // Extreme times or amounts may overflow when converted to the stored unit
             "$key: bad value"
         }
     }

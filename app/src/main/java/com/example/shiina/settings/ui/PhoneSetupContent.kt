@@ -66,6 +66,10 @@ fun PhoneSetupContent(
     usbCommand: String,
     assistPairing: Boolean,
     assistFailed: Boolean,
+    screen: SetupScreen = SetupScreen.Checklist,
+    progress: AutoProgress = AutoProgress(),
+    onStartAssist: () -> Unit = {},
+    onManualStop: (() -> Unit)? = null,
     onStepAction: (SetupStep) -> Unit,
     onFailureFix: (BuiltinShellFix) -> Unit,
     onAllowNotifications: () -> Unit,
@@ -98,6 +102,7 @@ fun PhoneSetupContent(
             return@Column
         }
         val working = view.phase == SetupPhase.Working
+        val oneThing = screen != SetupScreen.Checklist
         val at = view.current ?: SetupStep.Connect.takeIf { working }
         if (view.phase == SetupPhase.Success) {
             GroupCard {
@@ -106,31 +111,56 @@ fun PhoneSetupContent(
                     Text(PhoneSetupCopy.SUCCESS_SUB, Modifier.padding(top = 4.dp), style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2)
                 }
             }
-        } else if (at != null && at in view.order) {
+        } else if (at != null && at in view.order && !oneThing) {
             GroupLabel(PhoneSetupCopy.progress(view.order.indexOf(at) + 1, view.order.size))
         }
-        GroupCard {
-            view.order.forEachIndexed { index, step ->
-                val mark = view.marks.getValue(step)
-                val connecting = working && step == SetupStep.Connect
-                val value = when (mark) {
-                    StepMark.Done -> PhoneSetupCopy.step(step).done
-                    StepMark.Skipped -> PhoneSetupCopy.ACCESSIBILITY_SKIPPED
-                    else -> null
-                }
-                StepRow(
-                    step, index + 1, mark, expanded = step == view.current || connecting, first = index == 0, value = value,
-                    onClick = if (revisitable(step)) ({ onRevisit(step) }) else null,
-                ) {
-                    if (step == view.current) CurrentStepBody(
-                        step, view, onStepAction, onFailureFix, onAllowNotifications, onOpenPairingChannel,
-                        onConfirmStep, onSubmit, onAppInfo, onSkipAccessibility, onRevisit,
-                        onConnectPort, assistPairing, assistFailed,
-                        onAskUsb = if (!view.usbFallback) onAskUsb else null,
-                    )
-                    if (connecting) WorkingLine(scanning)
-                    if (view.usbFallback && (step == view.current || connecting)) {
-                        UsbStartCard(view.restart, usbCommand, onCopyUsbCommand)
+        when {
+            // M28 — one thing per screen: Start / Ready / Running / Computer are centred hero screens
+            screen == SetupScreen.Start -> SetupCentered(Modifier.weight(1f)) {
+                SetupHero(
+                    { SetupPhoneTile() },
+                    "Set up phone control",
+                    "Shiina can tap the system settings for you: open accessibility, and it takes care of the rest.",
+                )
+            }
+            screen == SetupScreen.Ready -> SetupCentered(Modifier.weight(1f)) {
+                SetupHero(
+                    { SetupDoneTile() },
+                    if (view.canConfirmAccessibility) "Accessibility is on" else "Set up phone control",
+                    "Shiina opens developer options, USB debugging and pairing on its own; you just tap any system confirmations.",
+                )
+            }
+            screen == SetupScreen.Running -> SetupCentered(Modifier.weight(1f)) {
+                SetupHero({ SetupRing() }, "Setting things up", null)
+                SetupRunList(progress, working)
+            }
+            screen == SetupScreen.Computer -> SetupComputerStart(
+                usbCommand, onCopyUsbCommand, Modifier.weight(1f),
+                again = view.restart == HelperRestart.UsbCommand,
+            )
+            else -> GroupCard {
+                view.order.forEachIndexed { index, step ->
+                    val mark = view.marks.getValue(step)
+                    val connecting = working && step == SetupStep.Connect
+                    val value = when (mark) {
+                        StepMark.Done -> PhoneSetupCopy.step(step).done
+                        StepMark.Skipped -> PhoneSetupCopy.ACCESSIBILITY_SKIPPED
+                        else -> null
+                    }
+                    StepRow(
+                        step, index + 1, mark, expanded = step == view.current || connecting, first = index == 0, value = value,
+                        onClick = if (revisitable(step)) ({ onRevisit(step) }) else null,
+                    ) {
+                        if (step == view.current) CurrentStepBody(
+                            step, view, onStepAction, onFailureFix, onAllowNotifications, onOpenPairingChannel,
+                            onConfirmStep, onSubmit, onAppInfo, onSkipAccessibility, onRevisit,
+                            onConnectPort, assistPairing, assistFailed,
+                            onAskUsb = if (!view.usbFallback) onAskUsb else null,
+                        )
+                        if (connecting) WorkingLine(scanning)
+                        if (view.usbFallback && (step == view.current || connecting)) {
+                            UsbStartCard(view.restart, usbCommand, onCopyUsbCommand)
+                        }
                     }
                 }
             }
@@ -140,10 +170,23 @@ fun PhoneSetupContent(
         when (view.phase) {
             SetupPhase.Success -> ShiinaButton(PhoneSetupCopy.SUCCESS_DONE, onClose)
             SetupPhase.Unavailable -> ShiinaButton("Got it", onClose)
-            SetupPhase.Guide, SetupPhase.Working, SetupPhase.Failed -> Text(
-                PhoneSetupCopy.LATER, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2,
-                modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onClose() }.padding(10.dp),
-            )
+            SetupPhase.Guide, SetupPhase.Working, SetupPhase.Failed -> {
+                when (screen) {
+                    SetupScreen.Start -> ShiinaButton("Open accessibility") { onStepAction(SetupStep.Accessibility) }
+                    SetupScreen.Ready -> ShiinaButton("Start assisted setup", onStartAssist)
+                    SetupScreen.Running -> if (onManualStop != null) Text(
+                        "Stop, set it up myself",
+                        style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2,
+                        modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onManualStop() }.padding(10.dp),
+                    ) else {}
+                    SetupScreen.Computer -> SetupWaitLine(if (working) PhoneSetupCopy.WORKING else "Waiting for the computer to run the command")
+                    else -> {}
+                }
+                Text(
+                    PhoneSetupCopy.LATER, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onClose() }.padding(10.dp),
+                )
+            }
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -405,8 +448,8 @@ private fun ManualCode(askPort: Boolean, onSubmit: (String, Int?) -> Unit) {
 /** Manual connect port: accepts a pasted "IP:port" (takes the tail after the last colon), spaces and full-width digits. */
 internal object ConnectPortInput {
     fun parse(text: String): Int? {
-        val tail = text.substringAfterLast(':').substringAfterLast('：')
-        val digits = tail.filterNot { it.isWhitespace() }.map { ch -> if (ch in '０'..'９') '0' + (ch - '０') else ch }.joinToString("")
+        val tail = text.substringAfterLast(':').substringAfterLast(':')
+        val digits = tail.filterNot { it.isWhitespace() }.map { ch -> if (ch in '0'..'9') '0' + (ch - '0') else ch }.joinToString("")
         return PairingCode.port(digits)
     }
 }

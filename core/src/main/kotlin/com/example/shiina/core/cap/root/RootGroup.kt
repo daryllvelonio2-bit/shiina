@@ -25,23 +25,23 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
-/** root 命令申报的「在哪里」:确认卡片据此显示成 root 命令,而不是某个 App。 */
+/** The "where" a root command declares: confirmation cards show it as a root command, not some app. */
 const val ROOT_CONFIRM_APP = "root"
 
-/** 命令最长多少字;会改动东西的那几条确认卡片上整条显示。 */
+/** Maximum command length in characters; mutating commands display in full on confirmation cards. */
 private const val COMMAND_MAX = 4_000
 private const val DEFAULT_TIMEOUT_SEC = 30
 private const val MAX_TIMEOUT_SEC = 300
 
 /**
- * 以 root 跑一条 Android shell 命令(经 su,uid 0),返回退出码、标准输出与标准错误(长的留头尾)。
- * 只读的命令(见 [RootCommandClass])直接跑;其余按参数声明成要问的一步:询问时先给用户看这条命令,同意了才跑。
- * 不动屏幕,进动作清单。
+ * Run one Android shell command as root (via su, uid 0), returning exit code, stdout, and stderr (long output keeps head and tail).
+ * Read-only commands (see [RootCommandClass]) run directly; others are declared per-argument as ask-first steps: show the command to the user when confirmation is requested, run only on consent.
+ * Never touches the screen; enters the action list.
  */
 internal object RootRunCommand : AgentTool {
     override val capability: String get() = ROOT
     override val verb = Verb.RootCommand
-    override val label = "root 命令"
+    override val label = "root command"
     override val risk = Risk.Write
     override val offScreen = true
     override val logged = true
@@ -56,7 +56,7 @@ internal object RootRunCommand : AgentTool {
 
     override fun available(ctx: ToolContext) = ctx.rootPort != null
 
-    /** 只读命令算只读;会改动的算不可逆(记进审批),但不再逐条问——用户打开「允许 root 命令」本身就是授权。 */
+    /** Read-only commands count as read-only; mutating ones count as irreversible (recorded for approval) but are no longer asked per command -- enabling "Allow root commands" is itself the authorization. */
     override fun approvalRisk(args: JsonObject): ApprovalRisk {
         val command = (args["command"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
         return if (command.isNotEmpty() && RootCommandClass.classify(command) == RootCommandClass.Kind.ReadOnly) ApprovalRisk(ActionRisk.Read)
@@ -75,8 +75,8 @@ internal object RootRunCommand : AgentTool {
     }
 
     /**
-     * 跑完的结果。输出(失败的也是事实)可能被回答引用,记成一条观察:命令是助手自己写的,输出里原样的回显不算读到的;
-     * 读的多是别的 App 的数据,只当数据。
+     * The finished result. Output (failures are facts too) may be cited by the answer, recorded as one observation: the command was written by the assistant itself, and verbatim echoes inside output do not count as read;
+     * Mostly reads other apps' data; treat output purely as data.
      */
     private fun done(r: RootRun.Done, command: String): ToolExecution {
         val (out, outClipped) = OutputClip.clip(r.stdout)
@@ -90,11 +90,11 @@ internal object RootRunCommand : AgentTool {
             put("stdout", Untrusted.wrap(out)); put("stderr", Untrusted.wrap(err))
             if (r.droppedBytes > 0) put("droppedBytes", r.droppedBytes)
             if (hints.isNotEmpty()) put("hint", hints.joinToString(" "))
-        }, observations = listOf(Observation(ObsKind.Output, "退出码 ${r.exitCode}:\n$out", source = ROOT,
-            place = Place.command("root_run_command「${command.take(200)}」"), trust = Trust.Untrusted, authored = command)))
+        }, observations = listOf(Observation(ObsKind.Output, "Exit code ${r.exitCode}:\n$out", source = ROOT,
+            place = Place.command("root_run_command ${command.take(200)}"), trust = Trust.Untrusted, authored = command)))
     }
 
-    /** root 命令失败一律不可重试。 */
+    /** Root command failures are never retryable. */
     private fun fail(error: String, message: String) = com.example.shiina.core.tool.fail(error, message, recoverable = false)
 
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext) = o.argStr("command")

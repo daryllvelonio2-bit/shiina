@@ -41,7 +41,7 @@ data class SharedExport(
 
 object ShareFileExporter {
 
-    /** Mika's ShareRules cap for a single exported file (100 MiB). */
+    /** Shiina's ShareRules cap for a single exported file (100 MiB). */
     const val MAX_FILE_BYTES = ShareRules.MAX_BYTES
 
     private const val DOWNLOADS_SUBDIR = "Shiina"

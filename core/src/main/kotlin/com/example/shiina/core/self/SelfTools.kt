@@ -23,11 +23,11 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
 /**
- * 自身工具:读自身状态、打开自己的页面/文件、发通知、写剪贴板。
+ * Self tools: read own status, open own pages/files, send notifications, write the clipboard.
  *
- * 这些工具不动屏幕(offScreen),不经过手机/网页那套屏幕关卡;只给手机上、有用户的 UI 主任务,
- * 敏感动作还要在 execute 里用 [com.example.shiina.core.tool.AskPort] 当次问用户。
- * 手机工具仍然不能碰 Mika 自己的包(见 ConfirmDecision.ownApp),这里不是绕过它,而是另一条正门。
+ * These tools never touch the screen (offScreen) and skip the phone/web screen gates; they are only for on-phone, user-present UI main tasks,
+ * and sensitive actions must still ask the user per-action in execute via [com.example.shiina.core.tool.AskPort].
+ * Phone tools still must never touch Shiina's own package (see ConfirmDecision.ownApp); this is not a bypass around it, but a separate front door.
  */
 internal interface SelfTool : AgentTool {
     override val offScreen: Boolean get() = true
@@ -40,15 +40,15 @@ private fun port(ctx: ToolContext): SelfPort =
 private fun operate(ctx: ToolContext): SelfPort =
     ctx.config.selfOperate ?: error("self tools are only offered to UI tasks")
 
-/** 只读:自身状态。 */
-internal object MikaStatus : SelfTool {
+/** Read-only: own status. */
+internal object ShiinaStatus : SelfTool {
     override val verb = Verb.SelfStatus
-    override val label = "查看自身状态"
+    override val label = "View own status"
     override val risk = Risk.Read
-    /** 只读、不碰屏幕;走只读调用那条路,不经过写操作入口。 */
+    /** Read-only, screen-free; goes the read-only call path, never the write entry. */
     override val offScreen = false
     override val concurrency = Concurrency.ParallelSafe
-    override val def = ToolDef("mika_status", Prompts.tool("mika_status"))
+    override val def = ToolDef("shiina_status", Prompts.tool("shiina_status"))
 
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
         val status = port(ctx).status()
@@ -56,16 +56,16 @@ internal object MikaStatus : SelfTool {
     }
 }
 
-/** 打开 Mika 自己的一页;只改用户眼前的页面,不改任何设置。 */
-internal object MikaOpenScreen : SelfTool {
+/** Open one of Shiina's own pages; changes only the page in front of the user, no settings. */
+internal object ShiinaOpenScreen : SelfTool {
     override val verb = Verb.SelfOpenScreen
-    override val label = "打开 Mika 的页面"
+    override val label = "Open Shiina page"
     override val risk = Risk.Write
     override val def = ToolDef(
-        "mika_open_screen",
-        Prompts.tool("mika_open_screen"),
+        "shiina_open_screen",
+        Prompts.tool("shiina_open_screen"),
         mapOf(
-            "screen" to str("Which Mika screen to open.", SelfScreen.entries.map { it.wire }),
+            "screen" to str("Which Shiina screen to open.", SelfScreen.entries.map { it.wire }),
             "note" to str("Optional short reason shown to the user, in the user's language."),
         ),
         listOf("screen"),
@@ -81,14 +81,14 @@ internal object MikaOpenScreen : SelfTool {
     }
 }
 
-/** 用 App 内查看器打开工作区里的文件。 */
-internal object MikaOpenFile : SelfTool {
+/** Open a workspace file in the in-app viewer. */
+internal object ShiinaOpenFile : SelfTool {
     override val verb = Verb.SelfOpenFile
-    override val label = "打开文件"
+    override val label = "Open file"
     override val risk = Risk.Write
     override val def = ToolDef(
-        "mika_open_file",
-        Prompts.tool("mika_open_file"),
+        "shiina_open_file",
+        Prompts.tool("shiina_open_file"),
         mapOf(
             "path" to str("Sandbox path of a file under /workspace, e.g. /workspace/out/report.pdf."),
             "name" to str("Optional display name; defaults to the file name."),
@@ -108,18 +108,18 @@ internal object MikaOpenFile : SelfTool {
     }
 }
 
-/** 给用户发一条通知;每任务最多 3 条。 */
-internal object MikaNotify : SelfTool {
+/** Send the user a notification; at most 3 per task. */
+internal object ShiinaNotify : SelfTool {
     override val verb = Verb.SelfNotify
-    override val label = "发通知"
+    override val label = "Send notification"
     override val risk = Risk.Write
     override val def = ToolDef(
-        "mika_notify",
-        Prompts.tool("mika_notify"),
+        "shiina_notify",
+        Prompts.tool("shiina_notify"),
         mapOf(
             "title" to str("Short notification title, in the user's language."),
             "body" to str("What happened, in one or two sentences, in the user's language."),
-            "screen" to str("Optional Mika screen to open from the notification.", SelfScreen.entries.map { it.wire }),
+            "screen" to str("Optional Shiina screen to open from the notification.", SelfScreen.entries.map { it.wire }),
         ),
         listOf("title", "body"),
     )
@@ -141,14 +141,14 @@ internal object MikaNotify : SelfTool {
     private const val MAX_NOTIFY = 3
 }
 
-/** 写剪贴板;不读。 */
-internal object MikaCopy : SelfTool {
+/** Write the clipboard; never read it. */
+internal object ShiinaCopy : SelfTool {
     override val verb = Verb.SelfCopy
-    override val label = "复制文字"
+    override val label = "Copy text"
     override val risk = Risk.Write
     override val def = ToolDef(
-        "mika_copy",
-        Prompts.tool("mika_copy"),
+        "shiina_copy",
+        Prompts.tool("shiina_copy"),
         mapOf("text" to str("The text to put on the clipboard.")),
         listOf("text"),
     )
@@ -162,16 +162,16 @@ internal object MikaCopy : SelfTool {
     }
 }
 
-/** 在用户看得见的浏览器里打开一页;用户当次点头才开。 */
-internal object MikaOpenInBrowser : SelfTool {
+/** Open a page in the browser the user can see; only with the user's per-action approval. */
+internal object ShiinaOpenInBrowser : SelfTool {
     override val verb = Verb.SelfOpenBrowser
-    override val label = "在浏览器里打开"
+    override val label = "Open in browser"
     override val risk = Risk.External
     override val approvalRisk = ApprovalRisk(ActionRisk.External)
     override val logged = true
     override val def = ToolDef(
-        "mika_open_in_browser",
-        Prompts.tool("mika_open_in_browser"),
+        "shiina_open_in_browser",
+        Prompts.tool("shiina_open_in_browser"),
         mapOf(
             "url" to str("http/https URL to open in the user's browser."),
             "show" to bool("Switch to the page now (default true). Background tabs need multi-tab support."),
@@ -196,16 +196,16 @@ internal object MikaOpenInBrowser : SelfTool {
         o.argStr("url")?.let(SelfUrlPolicy::host) ?: o.argStr("url")
 }
 
-/** 用浏览器的默认搜索引擎搜索并打开结果页。 */
-internal object MikaSearchInBrowser : SelfTool {
+/** Search with the browser's default search engine and open the results page. */
+internal object ShiinaSearchInBrowser : SelfTool {
     override val verb = Verb.SelfSearch
-    override val label = "在浏览器里搜索"
+    override val label = "Search in browser"
     override val risk = Risk.External
     override val approvalRisk = ApprovalRisk(ActionRisk.External)
     override val logged = true
     override val def = ToolDef(
-        "mika_search_in_browser",
-        Prompts.tool("mika_search_in_browser"),
+        "shiina_search_in_browser",
+        Prompts.tool("shiina_search_in_browser"),
         mapOf(
             "query" to str("What to search for, 1-200 characters."),
             "show" to bool("Switch to the results now (default true)."),
@@ -229,15 +229,15 @@ internal object MikaSearchInBrowser : SelfTool {
     override fun logTarget(o: kotlinx.serialization.json.JsonObject, r: ToolExecution, ctx: ToolContext): String? = o.argStr("query")
 }
 
-/** 站点登记表:哪些已登录、哪些最近被验证码/风控拦过。只读。 */
-internal object MikaSites : SelfTool {
+/** Site registry: which sites are signed in, which recently hit verification codes / risk control. Read-only. */
+internal object ShiinaSites : SelfTool {
     override val verb = Verb.SelfSites
-    override val label = "查看网站登录"
+    override val label = "View site sign-ins"
     override val risk = Risk.Read
-    /** 走只读调用那条路,不碰屏幕。 */
+    /** Goes the read-only call path; screen-free. */
     override val offScreen = false
     override val concurrency = Concurrency.ParallelSafe
-    override val def = ToolDef("mika_sites", Prompts.tool("mika_sites"))
+    override val def = ToolDef("shiina_sites", Prompts.tool("shiina_sites"))
 
     override fun available(ctx: ToolContext) = ctx.config.selfOperate != null
 
@@ -257,14 +257,14 @@ internal object MikaSites : SelfTool {
     }
 }
 
-/** 用户浏览器此刻的页面;只读。 */
-internal object MikaUserPage : SelfTool {
+/** The user browser's current page; read-only. */
+internal object ShiinaUserPage : SelfTool {
     override val verb = Verb.SelfUserPage
-    override val label = "查看正在看的网页"
+    override val label = "View page being viewed"
     override val risk = Risk.Read
     override val offScreen = false
     override val concurrency = Concurrency.ParallelSafe
-    override val def = ToolDef("mika_user_page", Prompts.tool("mika_user_page"))
+    override val def = ToolDef("shiina_user_page", Prompts.tool("shiina_user_page"))
 
     override fun available(ctx: ToolContext) = ctx.config.selfOperate != null
 
@@ -281,16 +281,16 @@ internal object MikaUserPage : SelfTool {
     }
 }
 
-/** 打开「给 Mika 登录」页,让用户自己登录。 */
-internal object MikaLoginSite : SelfTool {
+/** Open the "Sign in for Shiina" page so the user signs in themselves. */
+internal object ShiinaLoginSite : SelfTool {
     override val verb = Verb.SelfLogin
-    override val label = "请你登录网站"
+    override val label = "Please sign in to the site"
     override val risk = Risk.External
     override val approvalRisk = ApprovalRisk(ActionRisk.External)
     override val logged = true
     override val def = ToolDef(
-        "mika_login_site",
-        Prompts.tool("mika_login_site"),
+        "shiina_login_site",
+        Prompts.tool("shiina_login_site"),
         mapOf("host" to str("Site host to sign in to, e.g. example.com.")),
         listOf("host"),
     )
@@ -309,13 +309,13 @@ internal object MikaLoginSite : SelfTool {
     override fun logTarget(o: kotlinx.serialization.json.JsonObject, r: ToolExecution, ctx: ToolContext): String? = o.argStr("host")
 }
 
-/** 用户说登录好了:核对一次并记下登录状态。 */
-internal object MikaConfirmLogin : SelfTool {
+/** The user says sign-in is done: verify once and record the sign-in state. */
+internal object ShiinaConfirmLogin : SelfTool {
     override val verb = Verb.SelfConfirmLogin
-    override val label = "核对登录"
+    override val label = "Verify sign-in"
     override val risk = Risk.Write
     override val logged = true
-    override val def = ToolDef("mika_confirm_login", Prompts.tool("mika_confirm_login"))
+    override val def = ToolDef("shiina_confirm_login", Prompts.tool("shiina_confirm_login"))
 
     override fun available(ctx: ToolContext) = ctx.config.selfOperate != null
 
@@ -323,15 +323,15 @@ internal object MikaConfirmLogin : SelfTool {
         ToolExecution(operate(ctx).confirmLogin().toJson())
 }
 
-/** 常用网站:list / add / remove;改动可逆,不要当次同意。 */
-internal object MikaFavorites : SelfTool {
+/** Favorite sites: list / add / remove; changes are reversible, no per-action consent needed. */
+internal object ShiinaFavorites : SelfTool {
     override val verb = Verb.SelfFavorites
-    override val label = "常用网站"
+    override val label = "Favorite sites"
     override val risk = Risk.Write
     override val logged = true
     override val def = ToolDef(
-        "mika_favorites",
-        Prompts.tool("mika_favorites"),
+        "shiina_favorites",
+        Prompts.tool("shiina_favorites"),
         mapOf(
             "op" to str("list (default), add, or remove.", listOf("list", "add", "remove")),
             "host" to str("Site host for add/remove, e.g. example.com."),
@@ -367,7 +367,7 @@ internal object MikaFavorites : SelfTool {
 
 internal object SelfGroup {
     val tools: List<AgentTool> = listOf(
-        MikaStatus, MikaOpenScreen, MikaOpenFile, MikaNotify, MikaCopy,
-        MikaOpenInBrowser, MikaSearchInBrowser, MikaSites, MikaUserPage, MikaLoginSite, MikaConfirmLogin, MikaFavorites,
+        ShiinaStatus, ShiinaOpenScreen, ShiinaOpenFile, ShiinaNotify, ShiinaCopy,
+        ShiinaOpenInBrowser, ShiinaSearchInBrowser, ShiinaSites, ShiinaUserPage, ShiinaLoginSite, ShiinaConfirmLogin, ShiinaFavorites,
     )
 }

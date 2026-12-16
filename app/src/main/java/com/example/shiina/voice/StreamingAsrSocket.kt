@@ -14,28 +14,28 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
 /**
- * Extracted verbatim from Mika `voice/StreamingAsr.kt` lines 31-100 (the
+ * Extracted in Shiina `voice/StreamingAsr.kt` lines 31-100 (the
  * shared streaming-ASR OkHttp client, [AsrWebSocket] and [openAsrWebSocket];
  * only the `ModelError` import swaps to Shiina's existing
- * `com.example.shiina.core.model.ModelError`). The rest of that Mika file —
+ * `com.example.shiina.core.model.ModelError`). The rest of that Shiina file —
  * `AsrStream` (line 106) and `StreamingAsrSession` (line 154) — is adapted
  * voice-locally in `VendorAsrSession.kt` (`VendorAsrStream`/
- * `VendorAsrSession`, [VendorAsrCallbacks] in place of Mika's
+ * `VendorAsrSession`, [VendorAsrCallbacks] in place of Shiina's
  * `SpeechSession`/`SpeechEvent`/`SessionEvents` from `voice/SpeechSession.kt`,
  * which remains unported and unneeded here).
  *
- * 流式识别(豆包、自建 Fun-ASR、百炼)共用的一个 client,也就只有一个连接池。
- * 独立于对话模型的 client:不跟随重定向(凭据只发往填的那个地址),读不设超时(说话时可能很久没有结果),不自动重试。
+ * Streaming recognition (Doubao, self-hosted Fun-ASR, Bailian) shares one client, and thus one connection pool.
+ * A client independent of the chat model client: no redirect following (credentials go only to the entered address), no read timeout (a result may not arrive for a long time while speaking), no automatic retries.
  */
 internal val streamingAsrHttp: OkHttpClient = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(0, TimeUnit.MILLISECONDS).followRedirects(false).followSslRedirects(false)
     .retryOnConnectionFailure(false).build()
 
-/** 连好的识别 WebSocket:服务端消息进有界的 [incoming],连接断了就关上(异常断开时带着原因)。 */
+/** Connected recognition WebSocket: server messages enter the bounded [incoming]; close when the connection drops (with the reason on abnormal disconnect). */
 internal class AsrWebSocket<T>(val incoming: Channel<T>, private val socket: WebSocket) {
     fun sendText(text: String) { if (!socket.send(text)) throw IOException("ASR send failed") }
 
-    /** 发送队列积压超过 256 KiB(网络卡住了)就算失败,不无限攒音频。 */
+    /** Fail when the send queue backlog exceeds 256 KiB (network stuck) instead of buffering audio without limit. */
     fun sendBinary(data: ByteArray) {
         if (socket.queueSize() > MAX_QUEUE || !socket.send(data.toByteString())) throw IOException("ASR send failed")
     }
@@ -46,9 +46,9 @@ internal class AsrWebSocket<T>(val incoming: Channel<T>, private val socket: Web
 }
 
 /**
- * 连上就返回;握手失败时 401/403 报 [ModelError.Auth]、429 报 [ModelError.RateLimited],别的状态码(对方不是这种 WebSocket 服务)
- * 报 [ModelError.Server],根本没连上算网络错误;都不带服务端原话。
- * 收到的消息经 [fromText]/[fromBytes] 转成 [T](可以抛 IOException 拒收);单条超过 1 MiB([size] 量)或缓冲满了就断开。
+ * Return once connected; on handshake failure report 401/403 as [ModelError.Auth] and 429 as [ModelError.RateLimited]; other status codes (the peer is not this kind of WebSocket service))
+ * report [ModelError.Server]; never connecting counts as a network error; none carry the server's words.
+ * Received messages are converted via [fromText]/[fromBytes] to [T] (may throw IOException to reject); disconnect when a single message exceeds 1 MiB (measured by [size]) or the buffer is full.
  */
 internal suspend fun <T> openAsrWebSocket(
     client: OkHttpClient,
@@ -78,8 +78,8 @@ internal suspend fun <T> openAsrWebSocket(
             val error = when (val code = response?.code) {
                 401, 403 -> ModelError.Auth()
                 429 -> ModelError.RateLimited(null)
-                // 连上了、对方却不肯升级成 WebSocket(地址填成了 HTTPS 接口、路径不对、协议选错):报服务拒绝和状态码,
-                // 别说成网络不通,用户才知道该去核对地址和协议
+                // Connected, but the peer refused to upgrade to WebSocket (address entered as an HTTPS endpoint, wrong path, wrong protocol): report service refusal and the status code,,
+                // do not call it a network failure, so the user knows to check the address and protocol
                 null -> ModelError.Network(t)
                 else -> ModelError.Server(code)
             }

@@ -16,12 +16,12 @@ import kotlinx.serialization.json.put
 /**
  * P203 — app-side core [PhoneCallPort] over Shiina's live Telecom holder
  * ([CallStateHolder], fed by ShiinaInCallService) for the computer-facing
- * call tools (`mika_call_state/dial/answer/hangup/takeover` in core
- * McpCallTools). Every answer/hangup acts on the exact Telecom call behind
+ * call tools (`shiina_call_state/dial/answer/hangup/takeover` in core
+ * [com.example.shiina.core.remote.CallTools]). Every answer/hangup acts on the exact Telecom call behind
  * the reported `call_id` ([CallStateHolder.LiveCall.phoneCallId]); a
  * changed call is refused, never guessed at.
  *
- * Honest bounds (this is a port adapter, not Mika's CallRuntime):
+ * Honest bounds (this is a port adapter, not Shiina's CallRuntime):
  * - [state] reports the real readiness checklist, SIMs and live call.
  * - [dial] places a real Telecom call only when the checklist is fully
  *   ready (default phone app + permissions + bound in-call service);
@@ -64,7 +64,7 @@ class TelecomCallPort(context: Context) : PhoneCallPort {
         }
         val sims = realSimList(app).first
         if (simId != null && sims.size > 1 && sims.none { it.simId == simId }) {
-            return result(false, "Unknown sim_id $simId; pass one from mika_call_state sims.")
+            return result(false, "Unknown sim_id $simId; pass one from shiina_call_state sims.")
         }
         if (simId != null && sims.size > 1) {
             return result(false, "SIM selection is not supported by this build; omit sim_id when the default SIM is acceptable.")
@@ -73,7 +73,7 @@ class TelecomCallPort(context: Context) : PhoneCallPort {
             ?: return result(false, "TelecomManager unavailable on this phone.")
         return try {
             telecom.placeCall(Uri.parse("tel:${Uri.encode(number.trim())}"), null)
-            result(true, "Dial submitted. This is not proof of connection; follow mika_call_state.")
+            result(true, "Dial submitted. This is not proof of connection; follow shiina_call_state.")
         } catch (e: Exception) {
             result(false, "Dial failed: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -116,9 +116,9 @@ class TelecomCallPort(context: Context) : PhoneCallPort {
     private fun callChangedMessage(callId: String): String {
         val live = CallStateHolder.current.value
         return if (live == null) {
-            "No live call for call_id $callId; check mika_call_state."
+            "No live call for call_id $callId; check shiina_call_state."
         } else {
-            "Call changed since mika_call_state (live call_id is ${live.phoneCallId}); not acting on the replacement automatically."
+            "Call changed since shiina_call_state (live call_id is ${live.phoneCallId}); not acting on the replacement automatically."
         }
     }
 

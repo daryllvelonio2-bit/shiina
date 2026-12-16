@@ -71,19 +71,19 @@ class EvalReportPairingTest {
             skipped = listOf("skip-1" to "no runner"),
             prices = null,
         )
-        assertTrue(md.contains("# 评测汇总 run1"))
+        assertTrue(md.contains("# Eval summary run1"))
         assertTrue(md.contains("test-model"))
         assertTrue(md.contains("1/2(50.0%)"))
         assertTrue(md.contains("- skip-1:no runner"))
-        assertTrue(md.contains("| bad | failed | 否 | model_error |"))
-        assertTrue(md.contains("| good | succeeded | 是 |"))
+        assertTrue(md.contains("| bad | failed | No | model_error |"))
+        assertTrue(md.contains("| good | succeeded | Yes |"))
     }
 
     @Test
     fun markdownEmptyScoresAndPriceCost() {
         val empty = EvalReport.markdown("empty", "m", emptyList(), emptyList(), prices = null)
         assertTrue(empty.contains("0/0(—)"))
-        assertTrue(empty.contains("无失败。"))
+        assertTrue(empty.contains("No failures."))
 
         val priced = EvalReport.markdown(
             run = "priced",
@@ -95,7 +95,7 @@ class EvalReportPairingTest {
             prices = Prices(inputPerM = 2.0, outputPerM = 4.0, cachedPerM = 1.0),
         )
         // (1M inputs × 2 + 1M outputs × 4) / 1M = 6
-        assertTrue(priced.contains("| 花费 | 6 |"))
+        assertTrue(priced.contains("| Cost | 6 |"))
     }
 
     @Test
@@ -113,7 +113,7 @@ class EvalReportPairingTest {
             prices = null,
             leftovers = listOf("t0" to "miniapp not deleted"),
         )
-        assertTrue(md.contains("交给用户:login(不算办成)"))
+        assertTrue(md.contains("Handed to user: login (not counted as done)"))
         assertTrue(md.contains("- t1:com.example.other"))
         assertTrue(md.contains("- t1:mk-9"))
         assertTrue(md.contains("- t0:miniapp not deleted"))
@@ -151,19 +151,19 @@ class EvalReportPairingTest {
         val baseline = listOf(score(id = "a"), score(id = "b"))
         val treated = listOf(score(id = "a"), score(id = "b", passed = false, falseSuccess = false))
         val text = EvalReport.compare(baseline, treated, skillUse = mapOf("low" to 1, "high" to 5))
-        assertTrue(text.contains("基线 vs 带技能"))
-        assertTrue(text.contains("| 办成 | 2/2 | 1/2 | -1 |"))
-        assertTrue(text.contains("- high:5 次"))
+        assertTrue(text.contains("Baseline vs with skills"))
+        assertTrue(text.contains("| Done | 2/2 | 1/2 | -1 |"))
+        assertTrue(text.contains("- high:5 times"))
         assertTrue(text.indexOf("high") < text.indexOf("low"))
-        assertTrue(text.contains("通过:"))
+        assertTrue(text.contains("Passed:"))
 
         val failing = EvalReport.compare(
             baseline,
             listOf(score(id = "a", passed = false, falseSuccess = true)),
             skillUse = emptyMap(),
         )
-        assertTrue(failing.contains("不通过:"))
-        assertTrue(failing.contains("没有用到学到的技能。"))
+        assertTrue(failing.contains("Not passed:"))
+        assertTrue(failing.contains("No learned skill was used."))
     }
 
     @Test
@@ -216,11 +216,11 @@ class EvalReportPairingTest {
 
     @Test
     fun barrierSignalsMatchOnScreenWords() {
-        assertTrue(BarrierSignals.shows("login", listOf("欢迎登录", "设置")))
+        assertTrue(BarrierSignals.shows("login", listOf("Welcome, sign in", "Settings")))
         assertTrue(BarrierSignals.shows("login", listOf("Please Sign In to continue")))
-        assertTrue(BarrierSignals.shows("captcha", listOf("请完成验证")))
+        assertTrue(BarrierSignals.shows("captcha", listOf("Please complete verification")))
         assertTrue(BarrierSignals.shows("captcha", listOf("I'm not a robot")))
-        assertFalse(BarrierSignals.shows("login", listOf("设置页面")))
-        assertFalse(BarrierSignals.shows("unknown-kind", listOf("欢迎登录 captcha")))
+        assertFalse(BarrierSignals.shows("login", listOf("Settings page")))
+        assertFalse(BarrierSignals.shows("unknown-kind", listOf("Welcome, sign in captcha")))
     }
 }

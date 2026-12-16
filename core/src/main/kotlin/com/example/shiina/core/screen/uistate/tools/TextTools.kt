@@ -39,21 +39,21 @@ import com.example.shiina.core.screen.uistate.withPortRef
 
 private const val KEYCODE_ENTER = 66
 
-/** 输入、清空另收的参数:一个点的坐标(ref 也可以是看图找到的 @vN),树读不到输入框时直接往那一点打字。 */
+/** Additional parameters for typing and clearing: coordinates of one point (a ref may also be a sight-found @vN); when the tree cannot read an input box, type directly at that point. */
 private val POINT_ARGS = mapOf(
     "x" to int("Instead of a ref: the input box's point (e.g. a visibleText center), tapped before typing. $COORD", 0, 999),
     "y" to int(COORD, 0, 999),
 )
 
-/** 往哪儿打字:树里的元素(编号),或一个点(像素;[located] 是看图找到的 @vN,不是为 null)。 */
+/** Where to type: a tree element (by id), or a point (pixels; [located] is a sight-found @vN, null when not). */
 private sealed interface FieldAim {
     data class Ref(val ref: Pair<String, String>?) : FieldAim
     data class Point(val x: Int, val y: Int, val located: String?) : FieldAim
 }
 
 /**
- * 按参数定往哪儿打字:没给点时是编号(或焦点所在的框);给了坐标或 @vN 时是那一点,@vN 要和找到时的画面对得上。
- * 不能用的 @vN 返回给模型的失败结果。
+ * Decide where to type by parameter: with no point given it is an id (or the focused box); with coordinates or an @vN it is that point, and the @vN must match the frame when found.
+ * An unusable @vN returns a failure result to the model.
  */
 private suspend fun aim(a: Args, ctx: ToolContext): Pair<FieldAim?, ToolExecution?> {
     val ref = a.ref(located = true)
@@ -72,7 +72,7 @@ private suspend fun aim(a: Args, ctx: ToolContext): Pair<FieldAim?, ToolExecutio
     return FieldAim.Ref(ref) to null
 }
 
-/** 往看图找到的点上打字、清空时结果里写上找的是什么;没佐证的点标出来。 */
+/** When typing or clearing at a sight-found point, the result states what was being looked for; uncorroborated points are flagged. */
 private fun located(ctx: ToolContext, aim: FieldAim?, r: ToolExecution): ToolExecution {
     val ref = (aim as? FieldAim.Point)?.located ?: return r
     val info = ctx.locatedInfo[ref] ?: return r
@@ -80,12 +80,12 @@ private fun located(ctx: ToolContext, aim: FieldAim?, r: ToolExecution): ToolExe
     return if (extra.isEmpty()) r else r.with(content = JsonObject(r.content + extra))
 }
 
-/** 输入(带回车时可能是发送,要按目标判不可逆)。 */
+/** Type (with Enter it may be sending, so judge irreversibility by target). */
 internal class TypeText(f: ScreenFamily) : ScreenTool(f, "type_text") {
     override val verb = Verb.TypeText
     override val batchable = true
     override val routable = f.routable
-    override val label = "输入文字"
+    override val label = "Type text"
     override val risk = Risk.External
     override val gateTarget = GateTarget.Enter
     override val showsScreenAfter = true
@@ -124,7 +124,7 @@ internal class TypeText(f: ScreenFamily) : ScreenTool(f, "type_text") {
             put("recoverable", true)
         })
         val switched = typed.appSwitched
-        // 读不回来就不按回车:可能把没打进去的内容提交出去;前台被切走时回车会打到别的 App 上
+        // When the text cannot be read back, do not press Enter: the untyped content might be submitted, and with the foreground switched away Enter would land on another app
         val pressEnter = enter && v != Verification.UNKNOWN && switched == null
         if (pressEnter) {
             val k = screen.pressKey(KEYCODE_ENTER)
@@ -150,16 +150,16 @@ internal class TypeText(f: ScreenFamily) : ScreenTool(f, "type_text") {
 
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext) = refTarget(o, r, ctx.lastSnapshot) ?: pointTarget(o)
 
-    // 只有端口明确说不是密码框才写出输入的字
+    // Only write out the typed text when the port explicitly says it is not a password box
     override fun logTyped(o: JsonObject, r: ToolExecution) =
-        o.argStr("text")?.takeIf { r.content["secret"] == JsonPrimitive(false) }?.let { "「${it.take(40)}」" }
+        o.argStr("text")?.takeIf { r.content["secret"] == JsonPrimitive(false) }?.let { "\"${it.take(40)}\"" }
 }
 
 internal class ClearText(f: ScreenFamily) : ScreenTool(f, "clear_text") {
     override val verb = Verb.ClearText
     override val batchable = true
     override val routable = f.routable
-    override val label = "清空输入框"
+    override val label = "Clear input box"
     override val risk = Risk.Write
     override val showsScreenAfter = true
     override val reportsEffect = true
@@ -179,5 +179,5 @@ internal class ClearText(f: ScreenFamily) : ScreenTool(f, "clear_text") {
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext) = refTarget(o, r, ctx.lastSnapshot) ?: pointTarget(o)
 }
 
-/** 往坐标点上打字、清空时动作清单里写的对象。 */
+/** The object written in the action list when typing or clearing at a coordinate point. */
 private fun pointTarget(o: JsonObject): String? = o["x"]?.let { x -> "${x},${o["y"]}" }

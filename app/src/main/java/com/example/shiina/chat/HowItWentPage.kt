@@ -53,11 +53,11 @@ fun HowItWentRoute(state: ChatState, taskId: String, onBack: () -> Unit) {
 }
 
 /**
- * Read-only "How it went" page for one run. Layout copied from Mika's
+ * Read-only "How it went" page for one run. Layout copied from Shiina's
  * `RunTimelineScreen`: result summary card, criteria card, collapsed
  * "More details" card, then the step list. Shiina has no run-record
- * export/share, trace or screenshots, so none of Mika's are shown, and
- * `said` is plain text (Mika rendered it as Markdown).
+ * export/share, trace or screenshots, so none of Shiina's are shown, and
+ * `said` is plain text (Shiina rendered it as Markdown).
  */
 @Composable
 fun HowItWentPage(header: TimelineHeader, steps: List<TimelineStep>, onBack: () -> Unit) {
@@ -204,7 +204,7 @@ private fun TimelineStepRow(s: TimelineStep, first: Boolean) {
     val c = LocalShiinaColors.current
     var open by rememberSaveable(s.step) { mutableStateOf(false) }
     val hasMore = s.said.isNotEmpty() || s.activities.isNotEmpty()
-    // Result pill only when it says something the title does not (Mika's showResult).
+    // Result pill only when it says something the title does not (Shiina's showResult).
     val showResult = s.resultLabel != null && s.resultLabel != s.title
     Column {
         if (!first) {

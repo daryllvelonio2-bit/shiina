@@ -12,43 +12,43 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AnswerCarryTest {
-    private val table = "| 版本 | 状态 | 停止支持 |\n|---|---|---|\n| 3.13 | 仅安全更新 | 2029-10 |\n| 3.12 | 仅安全更新 | 2028-10 |"
+    private val table = "| version | Status | End of support |\n|---|---|---|\n| 3.13 | Security updates only | 2029-10 |\n| 3.12 | Security updates only | 2028-10 |"
 
     @Test fun shortNoteIsNotABody() {
-        assertTrue(!AnswerCarry.isBody("我先打开下载页看看"))
+        assertTrue(!AnswerCarry.isBody("Let me open the download page first"))
         assertTrue(AnswerCarry.isBody(table))
-        assertTrue(AnswerCarry.isBody("找到这几款:\n- 甲,299 元\n- 乙,349 元"))
-        assertTrue(AnswerCarry.isBody("1. 甲\n2. 乙"))
+        assertTrue(AnswerCarry.isBody("Found these models:\n- A,299 yuan\n- B,349 yuan"))
+        assertTrue(AnswerCarry.isBody("1. A\n2. B"))
     }
 
-    // 多行、很长的进度说明不是正文:不能接到回答前面
+    // A multi-line, very long progress note is not body text: it must not be attached in front of the answer
     @Test fun multiLineProgressNoteIsNotABody() {
-        val note = "已打开设置。\n现在核对 WLAN 页面上列出的已连接网络名称和信号强度,确认和用户说的是同一个网络,再决定下一步要不要切换到另一个网络或者忘记当前网络重新连接。"
+        val note = "Opened Settings.\nNow check the connected network name and signal strength listed on the WLAN page, confirm it is the same network the user mentioned, then decide whether to switch to another network or forget the current one and reconnect."
         assertTrue(!AnswerCarry.isBody(note))
-        assertEquals("已连上家里的网络。", AnswerCarry.merge(note, "已连上家里的网络。"))
+        assertEquals("Connected to the home network.", AnswerCarry.merge(note, "Connected to the home network."))
     }
 
     @Test fun bodyMissingFromTheAnswerIsPutInFront() {
-        assertEquals("$table\n\n上面表格列出了两个版本。", AnswerCarry.merge(table, "上面表格列出了两个版本。"))
+        assertEquals("$table\n\nThe table above lists both versions.", AnswerCarry.merge(table, "The table above lists both versions."))
     }
 
     @Test fun answerThatAlreadyHasTheBodyIsKept() {
-        val full = "Python 版本:\n$table\n都还在支持期内。"
+        val full = "Python versions:\n$table\nBoth are still within their support periods."
         assertEquals(full, AnswerCarry.merge(table, full))
-        assertEquals("好了", AnswerCarry.merge("我先打开下载页看看", "好了"))
-        assertEquals("好了", AnswerCarry.merge(null, "好了"))
+        assertEquals("Done", AnswerCarry.merge("Let me open the download page first", "Done"))
+        assertEquals("Done", AnswerCarry.merge(null, "Done"))
     }
 
-    // 整段循环:表格写在最后一次调用旁边、收尾只说「如上」,交出的回答带着表格(核对退回后再交也一样);中间隔了一次没写正文的调用就不接
+    // Full loop: the table sits beside the last call and the finish only says "as above", so the delivered answer carries the table (same when rejected by verification and resubmitted); an intervening call without body text breaks the carry
     @Test fun loopCarriesTheBodyWrittenWithTheLastCall() = runTest {
         fun withText(id: String, text: String) = ModelReply(listOf(Part.Text(text), Part.ToolCall(id, "phone_list_apps", "{}")), StopReason.ToolUse, null)
         val bare = ModelReply(listOf(Part.ToolCall("c2", "phone_list_apps", "{}")), StopReason.ToolUse, null)
-        val carried = AgentLoop(FakeModel(withText("c1", table), answerReply("已按要求列出,见上面表格。"), repeatLast = true), toolDispatcher(FakeScreen()), "BASE")
-            .run("列出 Python 版本的支持状态").let { it as? TaskState.Succeeded ?: error("ended as $it") }
-        assertEquals("$table\n\n已按要求列出,见上面表格。", carried.answer)
+        val carried = AgentLoop(FakeModel(withText("c1", table), answerReply("Listed as requested; see the table above."), repeatLast = true), toolDispatcher(FakeScreen()), "BASE")
+            .run("List the support status of Python versions").let { it as? TaskState.Succeeded ?: error("ended as $it") }
+        assertEquals("$table\n\nListed as requested; see the table above.", carried.answer)
 
-        val stale = AgentLoop(FakeModel(withText("c1", table), bare, answerReply("好了"), repeatLast = true), toolDispatcher(FakeScreen()), "BASE")
-            .run("列出 Python 版本的支持状态").let { it as? TaskState.Succeeded ?: error("stale ended as $it") }
-        assertEquals("好了", stale.answer)
+        val stale = AgentLoop(FakeModel(withText("c1", table), bare, answerReply("Done"), repeatLast = true), toolDispatcher(FakeScreen()), "BASE")
+            .run("List the support status of Python versions").let { it as? TaskState.Succeeded ?: error("stale ended as $it") }
+        assertEquals("Done", stale.answer)
     }
 }

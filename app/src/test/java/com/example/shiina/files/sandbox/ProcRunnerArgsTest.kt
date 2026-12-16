@@ -13,12 +13,12 @@ import org.junit.Test
 import java.io.File
 import java.util.TimeZone
 
-// Adapted from Mika's ProcRunnerArgsTest (Apache-2.0): same argv/env/timezone
+// Shiina's ProcRunnerArgsTest (Apache-2.0): same argv/env/timezone
 // assertions, with Shiina path layout (workspaces live in files/workspaces,
 // not files/sandbox/work) and JVM gate from core's NioFdSys. Pure seams only:
 // no Android classes are touched (SandboxDirs is built from Files directly).
 
-/** JVM 测试里的关口(按路径的近似;手机上是 AndroidFdSys.gate)。 */
+/** JVM-test gate (path-based approximation; on device it is AndroidFdSys.gate). */
 private val JVM_GATE = WorkspaceFileGate(NioFdSys)
 
 class ProcRunnerArgsTest {
@@ -30,7 +30,7 @@ class ProcRunnerArgsTest {
     @Test fun argvOrderAndBinds() {
         val argv = ProcRunner.argv(dirs, ws, "sub/dir", 60, network = false, standIns = listOf("stat"),
             command = listOf("/bin/sh", "-lc", "echo hi"), devices = listOf("-b", "/dev/null"))
-        assertEquals("/data/app/lib/arm64/libmikarun.so", argv[0])
+        assertEquals("/data/app/lib/arm64/libshiinarun.so", argv[0])
         assertTrue(argv.hasPair("--timeout", "60"))
         assertTrue(argv.hasPair("--net", "off"))
         assertTrue("default single-file limit is the default workspace limit", argv.hasPair("--max-file-mb", "4096"))
@@ -42,8 +42,8 @@ class ProcRunnerArgsTest {
         assertFalse("whole /dev must not be bound", argv.hasPair("-b", "/dev"))
         assertTrue(argv.hasPair("-b", "/data/m/files/sandbox/proc/stat:/proc/stat"))
         assertTrue(argv.hasPair("-b", "/data/m/files/workspaces/c-conv1:/workspace"))
-        assertTrue(argv.hasPair("-b", "/data/m/files/sandbox/skills:/opt/mika/skills"))
-        assertTrue(argv.hasPair("-b", "/data/m/files/sandbox/mcp-cache:/opt/mika/mcp-cache"))
+        assertTrue(argv.hasPair("-b", "/data/m/files/sandbox/skills:/opt/shiina/skills"))
+        assertTrue(argv.hasPair("-b", "/data/m/files/sandbox/mcp-cache:/opt/shiina/mcp-cache"))
         assertTrue(argv.hasPair("-w", "/workspace/sub/dir"))
         assertEquals(listOf("/bin/sh", "-lc", "echo hi"), argv.takeLast(3))
         assertTrue(argv.indexOf("-w") < argv.size - 3)
@@ -66,7 +66,7 @@ class ProcRunnerArgsTest {
         assertEquals("/bin/sh", argv.last())
     }
 
-    /** 工作区档位调大后,启动器的单文件上限跟着档位走,不再固定 2048 MB。 */
+    /** After the workspace tier grows, the launcher's single-file limit follows the tier instead of a fixed 2048 MB. */
     @Test fun maxFileLimitFollowsTheWorkspaceTier() {
         for (mb in listOf(4096L, 8192L, 16384L, 32768L)) {
             val argv = ProcRunner.argv(
@@ -91,20 +91,20 @@ class ProcRunnerArgsTest {
         val env = ProcRunner.env(dirs, null, null, "conv1", pty = true)
         assertEquals("xterm-256color", env["TERM"])
         assertEquals("/dev/null", env["HISTFILE"])
-        assertTrue(env.keys.none { it == "MIKA_BRIDGE" || it == "MIKA_TOKEN" })
+        assertTrue(env.keys.none { it == "SHIINA_BRIDGE" || it == "SHIINA_TOKEN" })
     }
 
     @Test fun envIsMinimal() {
         val env = ProcRunner.env(dirs, null, null, "conv1")
-        assertEquals(setOf("PROOT_LOADER", "PROOT_TMP_DIR", "HOME", "PATH", "LANG", "TMPDIR", "TZ", "MIKA_CONVERSATION"), env.keys)
+        assertEquals(setOf("PROOT_LOADER", "PROOT_TMP_DIR", "HOME", "PATH", "LANG", "TMPDIR", "TZ", "SHIINA_CONVERSATION"), env.keys)
         assertEquals("/data/app/lib/arm64/libproot_loader.so", env["PROOT_LOADER"])
         assertEquals("/data/m/cache/proot-tmp", env["PROOT_TMP_DIR"])
         assertTrue(env.keys.none { it == "LD_PRELOAD" || it.startsWith("ANDROID_") })
-        val bridged = ProcRunner.env(dirs, "mika-bridge-x", "tok", "conv1")
-        assertEquals("mika-bridge-x", bridged["MIKA_BRIDGE"]); assertEquals("tok", bridged["MIKA_TOKEN"])
+        val bridged = ProcRunner.env(dirs, "shiina-bridge-x", "tok", "conv1")
+        assertEquals("shiina-bridge-x", bridged["SHIINA_BRIDGE"]); assertEquals("tok", bridged["SHIINA_TOKEN"])
     }
 
-    /** 解析出的 stdio 秘密环境只在显式 allowlist 上追加:保留 PATH/HOME/TZ 等基础项,不继承宿主/App 环境,非法键与 NUL 值拒绝。 */
+    /** Parsed stdio secret env is appended only via the explicit allowlist: base items like PATH/HOME/TZ stay, host/app env is not inherited, illegal keys and NUL values are rejected. */
     @Test fun sandboxProcessEnvironmentUsesExplicitAllowlist() {
         val env = ProcRunner.env(dirs, null, null, "conv1", extra = mapOf("SECRET_API_KEY" to "k", "REGION" to "cn"))
         assertEquals("/root", env["HOME"])
@@ -124,7 +124,7 @@ class ProcRunnerArgsTest {
         }
     }
 
-    /** 代理只在给了时出现:大小写两套变量都给(有的工具只认大写),本机地址照旧直连。 */
+    /** The proxy appears only when given: both cases of the variables are set (some tools only read uppercase), local addresses still bypass it. */
     @Test fun proxyIsPassedOnlyWhenGiven() {
         val none = ProcRunner.env(dirs, null, null, "conv1", proxy = "")
         assertTrue(none.keys.none { it.lowercase().endsWith("_proxy") })
@@ -148,7 +148,7 @@ class ProcRunnerArgsTest {
     }
 
     @Test fun fixedOffsetTimezonesKeepTheirSign() {
-        // POSIX 的 TZ 里 GMT+8 表示比 UTC 慢 8 小时,不能把 GMT+08:00 原样给出。
+        // In POSIX TZ, GMT+8 means 8 hours behind UTC, so GMT+08:00 must not be passed through as-is.
         val cases = mapOf(
             "GMT+08:00" to "Etc/GMT-8", "GMT-05:00" to "Etc/GMT+5", "GMT+05:45" to "<+0545>-05:45",
             "GMT-03:30" to "<-0330>03:30", "GMT" to "UTC", "UTC" to "UTC",
@@ -159,7 +159,7 @@ class ProcRunnerArgsTest {
     }
 
     @Test fun oddConversationIdsStayInsideWork() {
-        for (id in listOf("../../etc", "a/b", "", "对话一", "p:abc")) {
+        for (id in listOf("../../etc", "a/b", "", "café-1", "p:abc")) {
             val f = dirs.workspace(WorkspaceKey.Conversation(id))
             assertEquals(id, dirs.work, f.parentFile)
             assertFalse(id, f.name.contains(".."))
@@ -167,7 +167,7 @@ class ProcRunnerArgsTest {
             assertEquals(id, SandboxWorkspaceDirs.dirNameFor(id), f.name)
         }
         assertEquals(dirs.workspace(WorkspaceKey.Conversation("x/y")), dirs.workspace(WorkspaceKey.Conversation("x/y")))
-        // 简单名字和哈希名字分在两个前缀下:「h-…」样子的 ID 不会撞上别的对话的哈希目录;项目工作区固定为 p-<id>
+        // Simple names and hashed names live under two prefixes: an 'h-…' id never collides with another conversation's hashed directory; project workspaces are fixed as p-<id>
         val hashed = dirs.workspace(WorkspaceKey.Conversation("a/b")).name
         assertTrue(hashed, hashed.startsWith("h-"))
         assertEquals("c-$hashed", dirs.workspace(WorkspaceKey.Conversation(hashed)).name)

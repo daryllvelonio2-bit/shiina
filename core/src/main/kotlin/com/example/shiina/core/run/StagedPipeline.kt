@@ -2,11 +2,11 @@ package com.example.shiina.core.run
 
 /**
  * P25 — the single authoritative declaration of Shiina's staged run
- * pipeline: stage order, the Mika stage name each Shiina stage replaces,
+ * pipeline: stage order, the Shiina stage name each Shiina stage replaces,
  * and the file(s) that actually execute it today.
  *
  * No separate `Run*Stage` classes are ported (honest class-parity gap,
- * see docs/mika-parity-todo.md P25): execution stays where it already
+ * see docs/shiina-parity-todo.md P25): execution stays where it already
  * lives — the host `ChatLoopRunner` (prep reads, tool assembly, terminal
  * learning/teardown) and core `AgentLoop` (`AgentLoopPrep` /
  * `AgentLoopFinish` / `AgentLoopBatch`, with `RunAssembler` supplying the
@@ -37,50 +37,50 @@ package com.example.shiina.core.run
  *   step of a live run (`perRun = false`; [executePerRun] rejects it).
  */
 enum class RunStage(
-    /** Mika's stage class name this Shiina stage replaces. */
-    val mikaName: String,
+    /** Shiina's stage class name this Shiina stage replaces. */
+    val shiinaName: String,
     /** The Shiina file(s) that execute this stage today. */
     val owner: String,
     /** True when the stage runs once per run; false for process-level stages. */
     val perRun: Boolean,
 ) {
     PREP(
-        mikaName = "RunPrepStages",
+        shiinaName = "RunPrepStages",
         owner = "app chat/ChatLoopRunner.start prep reads + core/agent/AgentLoopPrep.kt (prepareOpening/prepareHistory)",
         perRun = true,
     ),
     ASSEMBLY(
-        mikaName = "RunAssembly",
+        shiinaName = "RunAssembly",
         owner = "core/assembly/TaskTools.kt toolDispatcher -> RunAssembler.assemble(RunSpec)",
         perRun = true,
     ),
     PHONE(
-        mikaName = "RunPhoneStage",
+        shiinaName = "RunPhoneStage",
         owner = "phone capability opened by assembly (app PhoneScreenPort) + core AgentLoop gate (phone seat, host-supplied)",
         perRun = true,
     ),
     TOOL(
-        mikaName = "RunToolStage",
+        shiinaName = "RunToolStage",
         owner = "core/agent/AgentLoop.kt handleTool via ActionExecutor + core/agent/AgentLoopBatch.kt batch (BatchRunner)",
         perRun = true,
     ),
     AGENT(
-        mikaName = "RunAgentStage",
+        shiinaName = "RunAgentStage",
         owner = "core/agent/AgentLoop.kt loop/LoopSession + core/agent/AgentLoopFinish.kt (conclude/finalTurn)",
         perRun = true,
     ),
     LEARNING(
-        mikaName = "RunLearning",
+        shiinaName = "RunLearning",
         owner = "app chat/ChatLoopRunner.kt learnAftermath + terminal skill-outcome/task-memory block",
         perRun = true,
     ),
     TEARDOWN(
-        mikaName = "RunTeardown",
+        shiinaName = "RunTeardown",
         owner = "app chat/ChatLoopRunner.kt terminal persist/release (incl. RouteRecorder.saveRoute) + core AgentLoop.runInternal finally + app task/TaskService onRunFinished marks/delivery",
         perRun = true,
     ),
     RECOVERY(
-        mikaName = "RunRecovery",
+        shiinaName = "RunRecovery",
         owner = "core/run/RunRecovery.kt driven by app task/TaskService onCreate/onDestroy",
         perRun = false,
     ),
@@ -105,10 +105,10 @@ object StagedPipeline {
         val errors = mutableListOf<String>()
         val seen = mutableSetOf<RunStage>()
         for (stage in candidate) {
-            if (!seen.add(stage)) errors += "duplicate stage ${stage.name} (${stage.mikaName})"
+            if (!seen.add(stage)) errors += "duplicate stage ${stage.name} (${stage.shiinaName})"
         }
         for (stage in stages) {
-            if (stage !in seen) errors += "missing stage ${stage.name} (${stage.mikaName})"
+            if (stage !in seen) errors += "missing stage ${stage.name} (${stage.shiinaName})"
         }
         val expectedPerRun = perRunStages.filter { it in seen }
         val actualPerRun = candidate.filter { it.perRun }.distinct()
@@ -119,7 +119,7 @@ object StagedPipeline {
         if (lastPerRun >= 0) {
             candidate.forEachIndexed { index, stage ->
                 if (!stage.perRun && index < lastPerRun) {
-                    errors += "process-level stage ${stage.name} (${stage.mikaName}) must not be interleaved between per-run stages"
+                    errors += "process-level stage ${stage.name} (${stage.shiinaName}) must not be interleaved between per-run stages"
                 }
             }
         }

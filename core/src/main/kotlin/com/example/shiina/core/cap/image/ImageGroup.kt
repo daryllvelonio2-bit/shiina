@@ -2,12 +2,12 @@ package com.example.shiina.core.cap.image
 
 import com.example.shiina.core.tool.AgentTool
 
-/** 图片一组:花一次钱生成/改图、把工作区里的图存进相册。保存的工具只在用户允许时提供。 */
+/** Image group: spend once to generate/edit, and save workspace images to the gallery. Save tools are offered only when the user allows them. */
 internal object ImageGroup {
-    /** 全部声明(不认识本任务的开关);给 knownTools、运行记录认名字用。 */
+    /** All declarations (unaware of this task's toggles); used by knownTools and run records to recognize names. */
     val tools: List<AgentTool> = listOf(ImageGenerate, ImageEdit, ImageSave(ask = true))
 
-    /** 本任务实际给的工具:保存没打开时连声明都不发。 */
+    /** Tools actually given to this task: with saving off, not even declarations are sent. */
     fun forTask(saveEnabled: Boolean, askBeforeSave: Boolean): List<AgentTool> = buildList {
         add(ImageGenerate)
         add(ImageEdit)

@@ -13,12 +13,13 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.example.shiina.a11y.ScreenAccessibility
 import com.example.shiina.a11y.breadthFirst
 import com.example.shiina.a11y.selfAndAncestors
+import com.example.shiina.device.SystemPackages
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Continues a phone setup explicitly started by the user in Mika. */
+/** Continues a phone setup explicitly started by the user in Shiina. */
 internal object DeveloperOptionsNavigator {
     private const val TIMEOUT_MS = 60_000L
     private const val WINDOW_DELAY_MS = 350L
@@ -26,16 +27,15 @@ internal object DeveloperOptionsNavigator {
     private const val SCROLL_DELAY_MS = 600L
     private const val MAX_NODES = 400
     private const val MAX_SCROLLS = 6
-    /** 翻到底还找不到要点的那一项,再看这么几次就算没成,交回手动,不干等到超时。 */
+    /** If the item to tap still is not found after scrolling to the end, check this many more times, then give up to manual steps instead of waiting out the timeout. */
     private const val MAX_IDLE_CHECKS = 4
 
     private val aboutTitles = setOf(
         "About phone", "About device", "About tablet", "About emulated device",
-        "关于手机", "关于本机", "关于设备", "关于平板电脑", "關於手機", "關於裝置",
     )
-    private val developerTitles = setOf("Developer options", "开发者选项", "开发人员选项", "開發人員選項", "開發者選項")
-    private val usbDebuggingTitles = setOf("USB debugging", "USB 调试", "USB 偵錯", "USB 除錯", "USB 調試")
-    private val systemPromptPackages = setOf("android", "com.android.systemui")
+    private val developerTitles = setOf("Developer options")
+    private val usbDebuggingTitles = setOf("USB debugging")
+    private val systemPromptPackages = setOf("android", SystemPackages.SYSTEM_UI)
     private val modalIds = setOf("alertTitle", "button1", "button2", "password_entry", "pinEntry", "lockPattern", "lockPatternView", "lock_password")
 
     /** Package-pin the given intent to the system Settings app. Keep the wizard's manual fallback when resolution fails. */
@@ -81,7 +81,7 @@ internal object DeveloperOptionsNavigator {
         return frame.settingsPage(settings) != null
     }
 
-    /** 配对成功回调可能先于系统弹窗收起，等设置页恢复焦点再返回 Mika。 */
+    /** The pairing-success callback may fire before the system dialog dismisses; wait for Settings to regain focus before returning to Shiina. */
     suspend fun awaitSettingsAfterPairing(service: ScreenAccessibility): Boolean {
         val settings = settingsPackage(service.packageManager) ?: return false
         return awaitSettings(service, settings, service = { service }, timeoutMs = 2_000L, alreadyInSettings = true) { true } != null
@@ -250,8 +250,8 @@ internal object DeveloperOptionsNavigator {
     }
 
     private class FocusedApplication(val packageName: String, val title: String?, val root: AccessibilityNodeInfo) {
-        fun isOtherApplication(settings: String, mika: String, settingsSeen: Boolean): Boolean =
-            packageName != settings && packageName !in systemPromptPackages && (settingsSeen || packageName != mika)
+        fun isOtherApplication(settings: String, shiina: String, settingsSeen: Boolean): Boolean =
+            packageName != settings && packageName !in systemPromptPackages && (settingsSeen || packageName != shiina)
 
         fun settingsPage(settings: String): SettingsPage? = runCatching {
             if (packageName != settings) return@runCatching null

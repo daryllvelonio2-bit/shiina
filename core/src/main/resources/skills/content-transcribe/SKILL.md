@@ -1,37 +1,37 @@
 ---
 name: content-transcribe
-display: 把内容整理成文字
-description: 把视频、播客、文章整理成文字:摘要、分章节、摘引文或改写成文章
-aliases: ["总结视频", "整理播客", "文章摘要", "提取字幕"]
+display: Organize content into text
+description: Turn videos, podcasts, and articles into text: summaries, chapters, quoted excerpts, or a rewritten article
+aliases: ["summarize video", "organize podcast", "article summary", "extract subtitles"]
 apps: ["bilibili", "xiaohongshu"]
 sites: ["youtube.com", "xiaoyuzhoufm.com"]
-terms: ["摘要", "总结", "转录", "字幕", "播客", "章节", "要点", "引文", "文字稿"]
+terms: ["summary", "summarize", "transcript", "subtitles", "podcast", "chapters", "key points", "quotations", "transcript text"]
 ---
-## 入口
+## Entry
 
-先问清要哪种结果:全文文字稿、摘要、章节、引文,还是改写成一篇文章。用户没说时,做一份五到十句的摘要。
+First confirm which result is wanted: a full transcript, a summary, chapters, quotations, or a rewrite as an article. If the user did not say, make a five-to-ten-sentence summary.
 
-文字从内容所在的地方取:文章读网页正文;视频取字幕或简介里的文字稿;播客看节目页有没有文字稿或节目笔记。只有音频时先用 `audio_transcribe` 转写(`/workspace/inbox/` 或下载下来的文件);这个工具没有提供,说明用户还没配置服务商转写模型,再请用户给文字稿或字幕文件。
+Get the text from wherever the content lives: read the webpage body for articles; take subtitles or the transcript in the description for videos; check the episode page for a transcript or show notes for podcasts. With audio only, transcribe first with `audio_transcribe` (files in `/workspace/inbox/` or downloaded); if that tool is not available, the user has not configured a provider transcription model yet, so ask the user for a transcript or subtitle file.
 
-## 步骤
+## Steps
 
-1. **取全文**:用 `web_read_page` 读页面正文;用户发来的字幕或文字稿文件在 `/workspace/inbox/`,用 `read_file` 读;只有音频时用 `audio_transcribe` 转写。
-2. **分段读**:内容长时分几段读,段与段之间留一点重叠,读完去掉重复,确认从头到尾没有漏段。
-3. **按要的形式写**:各种形式的写法和样例见 `references/transcript-output-formats.md`,写之前读一遍。摘要的骨架是:一两句总述;按出现顺序列三到八个主题,每个带大致的开始时间和两三句内容;最后列值得记下的观点、数字和提到的书或作品。
-4. **用原内容的语言写**,用户另有要求时照用户的。
-5. **复读**:写完对照原文看一遍:顺序对不对,有没有漏掉的主题,时间和引文能不能在原文里找到。
+1. **Get the full text**: read the page body with `web_read_page`; subtitle or transcript files the user sent are in `/workspace/inbox/`, read them with `read_file`; transcribe audio-only content with `audio_transcribe`.
+2. **Read in sections**: for long content, read in several sections with a little overlap between them, remove the duplicates afterwards, and confirm no section was missed from start to finish.
+3. **Write in the requested form**: see `references/transcript-output-formats.md` for how each form is written, with examples; read it before writing. A summary skeleton: one or two overview sentences; three to eight topics in order of appearance, each with an approximate start time and two or three sentences of content; finally, notable claims, numbers, and books or works mentioned.
+4. **Write in the original content's language**, unless the user asks otherwise.
+5. **Re-read**: after writing, check against the original: is the order right, are any topics missing, and can every time and quotation be found in the original?
 
-## 容易出错的地方
+## Common pitfalls
 
-- 字幕只有文字,画面里的图表、演示和屏幕上的字读不到,写的时候不能说成看过画面。
-- 自动生成的字幕常有错字和断句错误,专有名词、人名和数字要结合上下文或简介核对。
-- 时间是根据字幕位置估的,就写「约第 23 分钟」,不写成精确到秒。
-- 听不清、字幕缺失的段落要标出来,不去补写。
+- Subtitles are text only; charts, demonstrations, and on-screen text in the video cannot be read, so never claim to have seen the visuals.
+- Auto-generated subtitles often contain typos and bad sentence breaks; verify proper nouns, names, and numbers against the context or description.
+- Times are estimated from subtitle positions, so write 'around minute 23', not a precise-to-the-second time.
+- Mark passages that are inaudible or missing from the subtitles; do not fill them in.
 
-## 怎样算办成(核实证据)
+## What counts as done (verification evidence)
 
-结果覆盖原内容的全部段落;每条引文和时间都能在取到的字幕或正文里找到。
+The result covers every passage of the original content; every quotation and time can be found in the retrieved subtitles or body text.
 
-## 什么时候停下交给用户
+## When to stop and hand over to the user
 
-内容要登录或付费才能看,或者只有音频、`audio_transcribe` 又没提供/转写失败时,告诉用户缺什么,请用户提供文字稿。
+When the content needs sign-in or payment to view, or there is only audio and `audio_transcribe` is unavailable or transcription failed, tell the user what is missing and ask them to provide a transcript.

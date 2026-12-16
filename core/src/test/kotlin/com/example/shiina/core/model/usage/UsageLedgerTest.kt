@@ -20,12 +20,13 @@ class UsageLedgerTest {
     private val hour = UsageLedger.HOUR_MS
     private var clock = 1_000 * hour + 123
     private val file get() = File(tmp.root, "usage/usage.json")
-    // 写出不靠后台定时:测试里直接调 flush
+    // Writing does not depend on the background timer: tests call flush directly
     private fun ledger() = UsageLedger(file, now = { clock }, flushDelayMs = 60_000)
 
-    private val main = UsageSource("p1", "服务商甲", "m1", UsagePurpose.Main)
-    private val light = UsageSource("p1", "服务商甲", "m1", UsagePurpose.Light)
-    private val other = UsageSource("p2", "服务商乙", "m9", UsagePurpose.Vision)
+    private val main = UsageSource("p1", "Provider A", "m1", UsagePurpose.Main)
+    private val light = UsageSource("p1", "Provider A", "m1", UsagePurpose.Light)
+    private val other = UsageSource("p2", "Provider B", "m9", UsagePurpose.Vision)
+    private val proactive = main.copy(purpose = UsagePurpose.Proactive)
 
     private fun UsageLedger.row(h: Long, s: UsageSource): UsageCounts? =
         snapshot().rows.firstOrNull { it.hour == h && it.key == UsageKey(s.providerId, s.model, s.purpose) }?.counts
@@ -61,52 +62,29 @@ class UsageLedgerTest {
         assertEquals(4, l.snapshot().rows.size)
         assertEquals(UsageCounts(2, 2, 0, 1, 0), l.row(1000, light))
         assertEquals(UsageCounts(4, 4, 0, 1, 0), l.row(1001, main))
-        assertEquals(mapOf("p1" to "服务商甲", "p2" to "服务商乙"), l.snapshot().providerNames)
+        assertEquals(mapOf("p1" to "Provider A", "p2" to "Provider B"), l.snapshot().providerNames)
     }
 
-    @Test fun providerBudgetTotalsAllModelsAndPurposesOnTheLocalCalendarDay() {
-        val utc = ZoneId.of("UTC")
-        clock = Instant.parse("2026-11-09T12:00:00Z").toEpochMilli()
-        val l = UsageLedger(file, now = { clock }, zone = { utc })
-        l.record(main, Usage(100, 20, cachedInputTokens = 60))
-        l.record(light.copy(model = "m2"), Usage(50, 5))
-        l.record(other, Usage(999, 999))
-        assertEquals("同一家跨模型、跨用途相加，缓存输入不重复计", 175L, l.providerTokensToday("p1"))
-        assertEquals(1_998L, l.providerTokensToday("p2"))
-        assertEquals(0L, l.providerTokensToday("missing"))
-
-        clock = Instant.parse("2026-11-09T23:59:59Z").toEpochMilli()
-        assertEquals(175L, l.providerTokensToday("p1"))
-        clock = Instant.parse("2026-11-10T00:00:00Z").toEpochMilli()
-        assertEquals("本地日期变更后重新计数", 0L, l.providerTokensToday("p1"))
-        l.record(light, Usage(7, 3))
-        assertEquals(10L, l.providerTokensToday("p1"))
-    }
-
-    @Test fun proactiveUsageIsLeftOutOfProviderBudgetAndSummedAcrossProvidersOnTheLocalDay() {
+    @Test fun proactiveUsageIsSummedAcrossProvidersOnTheLocalDay() {
         val zone = ZoneId.of("Asia/Shanghai")
-        // 本地 2026-11-10 23:30
+        // local 2026-11-10 23:30
         clock = Instant.parse("2026-11-10T15:30:00Z").toEpochMilli()
         val l = UsageLedger(file, now = { clock }, zone = { zone }, flushDelayMs = 60_000)
         l.record(main, Usage(100, 20))
         l.record(main.copy(purpose = UsagePurpose.Proactive), Usage(40, 2))
         l.record(other.copy(purpose = UsagePurpose.Proactive), Usage(7, 1))
-        assertEquals("主动能力不占服务商的每日预算", 120L, l.providerTokensToday("p1"))
-        assertEquals(0L, l.providerTokensToday("p2"))
-        assertEquals("各服务商合计", 50L, l.proactiveTokensToday())
-        assertEquals("统计里照样算进去", 170L, l.snapshot().rows.sumOf { it.counts.input + it.counts.output })
+        assertEquals("all providers together", 50L, l.proactiveTokensToday())
+        assertEquals("still counted in the chart", 170L, l.snapshot().rows.sumOf { it.counts.input + it.counts.output })
 
-        // 本地零点后重新计数
+        // counts restart after local midnight
         clock = Instant.parse("2026-11-10T16:00:00Z").toEpochMilli()
         assertEquals(0L, l.proactiveTokensToday())
         l.record(main.copy(purpose = UsagePurpose.Proactive), Usage(5, 5))
         assertEquals(10L, l.proactiveTokensToday())
-        assertEquals(0L, l.providerTokensToday("p1"))
 
         l.flush()
         val reopened = UsageLedger(file, now = { clock }, zone = { zone })
-        assertEquals("用途写进文件、读回来还是主动能力", 10L, reopened.proactiveTokensToday())
-        assertEquals(0L, reopened.providerTokensToday("p1"))
+        assertEquals("purpose is written to the file and reads back as proactive", 10L, reopened.proactiveTokensToday())
     }
 
     @Test fun proactivePurposeKeyRoundTripsAndUnknownKeysStayOther() {
@@ -127,35 +105,36 @@ class UsageLedgerTest {
         val zone = ZoneId.of("Asia/Kolkata")
         clock = Instant.parse("2026-11-10T18:25:00Z").toEpochMilli()
         val l = UsageLedger(file, now = { clock }, zone = { zone }, flushDelayMs = 60_000)
-        l.record(main, Usage(100, 10))
+        l.record(proactive, Usage(100, 10))
         clock = Instant.parse("2026-11-10T18:40:00Z").toEpochMilli()
-        assertEquals(0L, l.providerTokensToday("p1"))
-        l.record(main, Usage(10_000, 10))
-        assertEquals(10_010L, l.providerTokensToday("p1"))
+        assertEquals(0L, l.proactiveTokensToday())
+        l.record(proactive, Usage(10_000, 10))
+        assertEquals(10_010L, l.proactiveTokensToday())
         assertEquals(10_120L, l.snapshot().rows.single().counts.let { it.input + it.output })
         l.flush()
         val reopened = UsageLedger(file, now = { clock }, zone = { zone })
-        assertEquals(10_010L, reopened.providerTokensToday("p1"))
+        assertEquals(10_010L, reopened.proactiveTokensToday())
         assertEquals(l.snapshot().rows, reopened.snapshot().rows)
     }
 
-    @Test fun dailyBudgetFollowsTheTimeZoneChangedWhileRunning() {
-        // 进程没退出时手机改了时区(系统会改进程的默认时区):「今天」和拆格都按改过之后的时区算,不按建账本时的
+    @Test fun todayFollowsTheTimeZoneChangedWhileRunning() {
+        // The phone changed time zone without the process exiting (the system updates the process default):
+        // "today" and the cells are computed with the new zone, not the one the ledger was built with.
         val before = TimeZone.getDefault()
         try {
             TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"))
             clock = Instant.parse("2026-11-10T15:30:00Z").toEpochMilli()
             val l = ledger()
-            l.record(main, Usage(100, 10))
+            l.record(proactive, Usage(100, 10))
             clock = Instant.parse("2026-11-10T17:00:00Z").toEpochMilli()
-            assertEquals("上海已过午夜", 0L, l.providerTokensToday("p1"))
+            assertEquals("Shanghai is past midnight", 0L, l.proactiveTokensToday())
             TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"))
-            assertEquals("加尔各答还是 11 月 10 日,15:30Z 那笔算今天", 110L, l.providerTokensToday("p1"))
+            assertEquals("Kolkata is still on Nov 10: the 15:30Z entry counts as today", 110L, l.proactiveTokensToday())
             clock = Instant.parse("2026-11-10T18:25:00Z").toEpochMilli()
-            l.record(main, Usage(1_000, 0))
+            l.record(proactive, Usage(1_000, 0))
             clock = Instant.parse("2026-11-10T18:40:00Z").toEpochMilli()
-            l.record(main, Usage(5, 5))
-            assertEquals("这个整点按加尔各答的午夜 18:30Z 拆开", 10L, l.providerTokensToday("p1"))
+            l.record(proactive, Usage(5, 5))
+            assertEquals("this hour is split at Kolkata's midnight, 18:30Z", 10L, l.proactiveTokensToday())
         } finally {
             TimeZone.setDefault(before)
         }
@@ -171,7 +150,7 @@ class UsageLedgerTest {
         val back = ledger()
         assertEquals(l.snapshot().rows.toSet(), back.snapshot().rows.toSet())
         assertEquals(l.snapshot().providerNames, back.snapshot().providerNames)
-        assertTrue("临时文件不留下", !File(file.parentFile, file.name + ".tmp").exists())
+        assertTrue("no temporary file is left behind", !File(file.parentFile, file.name + ".tmp").exists())
     }
 
     @Test fun flushWritesInBackgroundAfterTheDelay() {
@@ -188,10 +167,10 @@ class UsageLedgerTest {
         clock += 49 * hour
         l.record(main, Usage(2, 2))
         l.flush()
-        assertEquals("写出时丢掉两天以前的", listOf(1049L), l.snapshot().rows.map { it.hour })
+        assertEquals("rows older than two days are dropped on write", listOf(1049L), l.snapshot().rows.map { it.hour })
         clock += 49 * hour
         val back = UsageLedger(file, now = { clock }, keepDays = 2)
-        assertTrue("读入时也丢", back.snapshot().rows.isEmpty())
+        assertTrue("dropped on read too", back.snapshot().rows.isEmpty())
     }
 
     @Test fun corruptFileStartsEmpty() {

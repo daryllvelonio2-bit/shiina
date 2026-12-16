@@ -26,7 +26,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.min
 
-/** P199 app-side connection state shown in channel settings (Mika ChannelConnectionState). */
+/** P199 app-side connection state shown in channel settings (Shiina ChannelConnectionState). */
 sealed interface ChannelConnectionState {
     data object NeedsBinding : ChannelConnectionState
     data object Off : ChannelConnectionState
@@ -72,7 +72,7 @@ object UnavailableChannelTaskRoute : ChannelTaskRoute {
 }
 
 /**
- * P199 app-side: one remote channel's runtime (Mika `ChannelLinkRuntime`
+ * P199 app-side: one remote channel's runtime (Shiina `ChannelLinkRuntime`
  * + `ChannelRuntime`, adapted): owns the core [ChannelGateway]
  * registration (owner check + reply-1 confirmations live in core),
  * the monitor loop with backoff, revoked-credential stop, connection
@@ -317,13 +317,13 @@ abstract class ChannelLinkRuntime(protected val context: Context) {
     }
 
     companion object {
-        /** Last-active stamps for default owner-delivery channel choice (Mika ChannelActivity). */
+        /** Last-active stamps for default owner-delivery channel choice (Shiina ChannelActivity). */
         fun init() { /* prefs-backed, no init needed */ }
 
     }
 }
 
-/** Owner last-active stamps in SharedPreferences (Mika ChannelActivity). */
+/** Owner last-active stamps in SharedPreferences (Shiina ChannelActivity). */
 object ChannelActivity {
     private const val PREFS = "channel_activity"
 
@@ -337,7 +337,7 @@ object ChannelActivity {
             .mapNotNull { (k, v) -> (v as? Long)?.let { k to it } }.toMap()
 }
 
-/** Starts a channel keep-alive foreground service; failure becomes state, never a crash (Mika startChannelService). */
+/** Starts a channel keep-alive foreground service; failure becomes state, never a crash (Shiina startChannelService). */
 fun Context.startChannelService(service: Class<out android.app.Service>, onFailure: (Throwable) -> Unit) {
     runCatching { startForegroundService(Intent(this, service)) }
         .onSuccess { if (it == null) onFailure(IllegalStateException("startForegroundService returned null")) }

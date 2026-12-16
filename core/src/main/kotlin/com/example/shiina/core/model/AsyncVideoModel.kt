@@ -19,10 +19,10 @@ import java.net.UnknownHostException
 import java.util.Base64
 
 /**
- * 「提交任务 → 轮询 → 拿下载地址」这一类视频接口的共同流程;各家只写怎么提交、怎么读任务号、怎么查、怎么读状态。
+ * The shared flow for video APIs of the "submit a task -> poll -> get a download URL" kind; each provider only writes how to submit, how to read the task id, how to query, and how to read the status.
  *
- * 计费安全和 [ArkSeedanceModel] 一样:提交不自动重发(连接失败不重试);请求发出后连接断了抛 [VideoModelError.Unconfirmed];
- * 轮询有总时限,偶发的网络 / 5xx / 限流容忍几次。这几家的文档都没有取消任务的接口,本地放弃时任务在服务商那边照样跑完。
+ * Billing safety is the same as [ArkSeedanceModel]: submission is never automatically resent (no connect-failure retry); if the connection drops after the request was sent, throw [VideoModelError.Unconfirmed];
+ * polling has an overall limit and tolerates a few occasional network / 5xx / rate-limit failures. None of these providers' docs offer a cancel endpoint, so a locally abandoned task still runs to completion at the provider.
  */
 abstract class AsyncVideoModel(
     protected val endpoint: VideoEndpoint,
@@ -35,29 +35,29 @@ abstract class AsyncVideoModel(
     protected val json = Json { ignoreUnknownKeys = true }
     private val submitHttp = endpoint.http.newBuilder().retryOnConnectionFailure(false).build()
 
-    /** 轮询读到的一步。 */
+    /** One step read by polling. */
     sealed interface Poll {
         data class Done(val url: String) : Poll
         data class Failed(val reason: String) : Poll
         data class Waiting(val stage: VideoJobStage?) : Poll
     }
 
-    /** 提交请求;[key] 已经取好。 */
+    /** The submission request; [key] is already obtained. */
     protected abstract fun submitRequest(request: VideoRequest, key: String): Request
 
-    /** 从提交的回复里读任务号。 */
+    /** Read the task id from the submission reply. */
     protected abstract fun jobIdOf(body: JsonObject): String?
 
-    /** 查一次任务的请求。 */
+    /** The request for one task query. */
     protected abstract fun pollRequest(jobId: String, key: String): Request
 
-    /** 读查询结果;成功后要再查一步才有地址的(MiniMax 的文件)在 [resolve] 里做。 */
+    /** Read the query result; providers that need one more query after success before there is a URL (MiniMax files) do that in [resolve]. */
     protected abstract fun pollOf(body: JsonObject): Poll
 
-    /** 成功后把服务商给的结果变成能下载的地址;多数家就是它本身。 */
+    /** After success, turn the provider's result into a downloadable URL; for most providers it already is one. */
     protected open suspend fun resolve(done: String, key: String): String = done
 
-    /** 回复是 200 但服务商在 body 里报错(MiniMax 的 base_resp):返回错误原因,没有为 null。 */
+    /** The reply is 200 but the provider reported an error in the body (MiniMax's base_resp): return the error reason, or null when there is none. */
     protected open fun bodyError(body: JsonObject): String? = null
 
     override suspend fun generate(request: VideoRequest, onProgress: suspend (VideoJobStage) -> Unit): VideoOutput {
@@ -126,7 +126,7 @@ abstract class AsyncVideoModel(
     private fun parse(body: String): JsonObject =
         runCatching { json.parseToJsonElement(body).jsonObject }.getOrElse { throw VideoModelError.BadResponse("bad response") }
 
-    // ---- 各家共用的小工具 ----
+    // ---- Small helpers shared by all providers ----
 
     protected fun post(url: String, key: String, body: JsonObject, extra: Map<String, String> = emptyMap()): Request =
         Request.Builder().url(url).withHeaders(endpoint.headers).apply { extra.forEach { (k, v) -> header(k, v) } }
@@ -147,7 +147,7 @@ abstract class AsyncVideoModel(
         private fun ModelError.transient(): Boolean =
             this is ModelError.Network || this is ModelError.RateLimited || (this is ModelError.Server && status >= 500)
 
-        /** 沿 [path] 往下取字符串;数组取第一个。 */
+        /** Walk [path] down to a string; for an array, take the first element. */
         internal fun JsonElement?.at(vararg path: String): String? {
             var cur: JsonElement? = this
             for (p in path) {
@@ -158,7 +158,7 @@ abstract class AsyncVideoModel(
             return (cur as? JsonPrimitive)?.contentOrNull
         }
 
-        /** 地址的 scheme + host(+ 端口),各家任务接口挂在根上、不在兼容地址的路径下。 */
+        /** The URL's scheme + host (+ port); each provider's task API hangs off the root, not under the compatible endpoint's path. */
         internal fun origin(baseUrl: String): String {
             val u = baseUrl.trim().toHttpUrlOrNull() ?: return baseUrl.trimEnd('/')
             return u.newBuilder().encodedPath("/").query(null).build().toString().trimEnd('/')

@@ -14,7 +14,7 @@ import java.util.UUID
 /**
  * P149 on-device store for learned app-knowledge supplements
  * (`knowledge/app-drafts`, one meta.json + APP.md per version, archive +
- * journal kept so revisions behave like Mika's). Adapted from Mika's
+ * journal kept so revisions behave like Shiina's). Adapted from Shiina's
  * `knowledge/AppKnowledgeFiles.kt` (Apache-2.0): same stage rules
  * (one pending draft per app, one injected supplement, trial revision
  * shadows the verified one until it verifies or is archived), written

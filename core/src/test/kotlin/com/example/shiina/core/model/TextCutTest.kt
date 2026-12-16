@@ -12,7 +12,7 @@ class TextCutTest {
         assertEquals("ab$emoji ", "ab$emoji tail".takeWhole(5))
     }
 
-    /** 退了会空(上限为 1、开头就是 emoji)时不退:这一处仍是半个字符,但调用方不会拿到空串。 */
+    /** When stepping back would empty it (limit 1, starts with an emoji) do not step back: this one place is still half a character, but the caller will not get an empty string. */
     @Test fun aOneUnitCutIsLeftAlone() {
         assertEquals(loneHigh, emoji.takeWhole(1))
     }
@@ -24,7 +24,7 @@ class TextCutTest {
             assertEquals("max=$max", expected, s.takeWhole(max))
         }
         assertEquals("", "".takeWhole(5))
-        // 切点后面不是低代理(本来就畸形的文字):照旧,不多削
+        // If what follows the cut is not a low surrogate (text that was malformed to begin with): as usual, do not trim more
         assertEquals("a$loneHigh", "a$loneHigh".takeWhole(5))
         assertEquals("a$loneHigh", "a${loneHigh}b".takeWhole(2))
     }

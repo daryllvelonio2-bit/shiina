@@ -1,11 +1,11 @@
 package com.example.shiina.core.learn.teach
 
 /**
- * 进程重启后怎么接着用硬盘上的会话。
+ * How to continue using on-disk sessions after a process restart.
  *
- * 采集、暂停都不能在重启后继续采，改成已停下。
- * 已经在总结、但草稿还没存下来的会话，要退回总结中再整理一次：只有总结中才允许写入草稿和失败原因，
- * 停在总结好会让这次示范一直卡在「没能写成草稿」，草稿即使写成了也显示不出来。
+ * Recording and paused sessions cannot continue recording after a restart; they become stopped.
+ * A session already summarising whose draft was not yet stored must go back to summarising and be summarised again: only in the summarising phase may drafts and failure reasons be written,
+ * stopping at summarised would leave this demonstration stuck at "could not be written as a draft", and even a written draft would not be shown.
  */
 object TeachRecovery {
     fun afterLoad(session: TeachSession): TeachSession = when {

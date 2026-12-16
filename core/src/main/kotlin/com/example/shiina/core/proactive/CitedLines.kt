@@ -6,22 +6,22 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * 当日消息归纳各级共用的读法:模型的回复是一串句子,每句必须指向它依据的输入条目(这一次请求里的 id),指不上的不要;
- * 引用的 id 里有一个不是这次请求里的,也整句不要。
- * 只认回复结尾的那个 JSON 值([ReplyJson]):`{"<key>":[…]}` 或直接一个数组;别的写法、超长的读不出来。
- * 每句的文字按通知文字的办法清洗,截到 [maxLen](网址、单号、电话照原样留着);
- * 过不了敏感信息这一关([LearnText.sensitive]:密码、验证码、卡号之类,加上登录码这些别的叫法)的整句不要。
+ * Shared reading for each level of day/message digests: the model's reply is a list of sentences, each must point to the input entries it is based on (ids from this request); sentences that cannot be traced are dropped;
+ * if any cited id is not from this request, the whole sentence is dropped.
+ * Only the JSON value at the end of the reply is recognized ([ReplyJson]): `{"<key>":[...]}` or a bare array; other forms and overlong replies cannot be read.
+ * Each sentence's text is cleaned the same way as notification text and capped at [maxLen] (URLs, tracking numbers, and phone numbers are kept as-is);
+ * sentences that fail the sensitive-information check ([LearnText.sensitive]: passwords, verification codes, card numbers, and similar, plus login codes under other names) are dropped entirely.
  */
 internal object CitedLines {
     /**
-     * [brief]:回复里和句子并排给的一句概述(只有 `{"<key>":[…],"brief":"…"}` 这种写法才有;当日、周、月归纳用)。
-     * 它不指向任何输入,所以只在它说的就是收下的这些句子时才留:一句都没收下、或有句子因为说不出依据、过不了敏感信息那一关
-     * 之类被丢掉了([NoteDrop.OverLimit] 不算——那只是写多了),概述里可能还带着被丢掉的内容,不要。没有、不合格为 null。
+     * [brief]: one overview sentence given alongside the sentences in the reply (only present in the `{"<key>":[...],"brief":"..."}` form; used by day, week, and month digests).
+     * It points to no input, so it is kept only when it describes exactly the sentences that were kept: if no sentence was kept, or some sentence was dropped for lacking a basis or failing the sensitive check
+     * and the like ([NoteDrop.OverLimit] does not count -- that is merely writing too many), the overview may still carry dropped content, so drop it. Null when absent or invalid.
      */
     class Parsed(val lines: List<NoteSignal>, val dropped: Map<NoteDrop, Int>, val brief: String? = null)
 
     /**
-     * [idPrefix] 加序号是输入条目的 id(`e1`…、`s1`…),一共 [count] 个;一次最多认 [maxItems] 句。读不出来为 null。
+     * [idPrefix] plus a sequence number is an input entry's id (`e1`..., `s1`...), [count] of them in total; at most [maxItems] sentences are accepted at once. Null when unreadable.
      */
     fun parse(raw: String, key: String, idPrefix: String, count: Int, maxItems: Int, maxLen: Int): Parsed? {
         if (raw.length > ReplyJson.MAX_CHARS) return null
@@ -37,8 +37,8 @@ internal object CitedLines {
             }
             else -> return null
         }
-        // 给了东西、却没有一条是对象(比如 [1,2,3]):回复的结构就不对,读不出来——不能当成「一句都没写」收下
-        // (分段归纳那边,一句都没写的一批会把原文标成做过了)
+        // Content was given, yet not a single item is an object (e.g. [1,2,3]): the reply's structure is wrong and unreadable -- must not be accepted as "no sentences written"
+        // (on the span-digest side, a batch with no sentences written marks the raw text as done).
         if (items.isNotEmpty() && items.none { it is JsonObject }) return null
         val dropped = LinkedHashMap<NoteDrop, Int>()
         fun drop(d: NoteDrop) { dropped[d] = (dropped[d] ?: 0) + 1 }
@@ -48,7 +48,7 @@ internal object CitedLines {
             val o = e as? JsonObject ?: return@forEachIndexed drop(NoteDrop.Malformed)
             val ids = (o.field("ids") as? JsonArray).orEmpty()
                 .map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim()?.let { id -> index(id, idPrefix, count) } }
-            // 引用了这次请求里没有的 id:这句有一部分说不出依据,整句不要(不是只把那个 id 划掉)
+            // Cited an id that is not in this request: part of this sentence has no basis, so drop the whole sentence (do not just strike that id).
             if (ids.any { it == null }) return@forEachIndexed drop(NoteDrop.UnknownId)
             val valid = ids.filterNotNull().distinct()
             if (valid.isEmpty()) return@forEachIndexed drop(NoteDrop.NoIds)

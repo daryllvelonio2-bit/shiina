@@ -6,12 +6,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.serialization.Serializable
 
-/** 条件满足时什么时候执行动作。存盘用枚举名,[wire] 是 schedule_task 参数里的写法。 */
+/** When to run the action once the condition is met. Stored by enum name; [wire] is the schedule_task parameter spelling. */
 @Serializable
 enum class ConditionNotify(val wire: String) {
-    /** 只在条件从不满足变成满足时执行。 */
+    /** Run only when the condition turns from unmet to met. */
     BecomesMet("becomes_met"),
-    /** 每次检查满足都执行。 */
+    /** Run on every check that is met. */
     EachTimeMet("each_time_met");
 
     companion object {
@@ -19,17 +19,17 @@ enum class ConditionNotify(val wire: String) {
     }
 }
 
-/** 一次有效检查之后:要不要执行动作、不执行的原因(时段账本里的机器码)、更新后的计划。 */
+/** After one valid check: whether to run the action, the no-run reason (machine code in the slot ledger), and the updated plan. */
 data class ConditionDecision(val fire: Boolean, val reason: String?, val next: TriggerDefinition)
 
 const val CONDITION_NOT_MET = "condition_not_met"
 const val CONDITION_UNCHANGED = "condition_unchanged"
 const val CONDITION_COOLDOWN = "cooldown"
 const val CONDITION_PLAN_EDITED = "plan_edited"
-/** 用户暂停了条件计划:正在跑的那次检查办完也不再派发动作。 */
+/** The user paused the condition plan: the check already running finishes but dispatches no action. */
 const val CONDITION_PLAN_DISABLED = "plan_disabled"
 
-/** 编辑界面可能打开了很久，保留存储中的最新检查状态，除非用户修改了检查规则。 */
+/** The edit screen may have been open a long time; keep the newest check state from storage unless the user changed the check rule. */
 internal fun TriggerDefinition.withConditionHistoryFrom(previous: TriggerDefinition): TriggerDefinition {
     val sameCondition = conditionGoal == previous.conditionGoal && notifyWhen == previous.notifyWhen &&
         cooldownMs == previous.cooldownMs && reminderText == previous.reminderText
@@ -43,12 +43,12 @@ internal fun TriggerDefinition.withConditionHistoryFrom(previous: TriggerDefinit
 }
 
 /**
- * 有效检查之后怎么办。想执行:满足,且每次满足都执行或上次不是满足。
- * 冷却从上次执行动作那次检查的计划时间([slotMs])算起,检查跑得快慢不影响;
- * 冷却期内想执行的这次跳过、不补跑:[TriggerDefinition.lastConditionMet] 不动,冷却结束后的检查满足照样执行;
- * 设备的真实时间回调到上次执行之前时算冷却已结束;
- * 计划时间早于上次执行(如「立即执行」之后才认领的晚到时段)仍算冷却期内,执行了也不把上次执行时间往回改。
- * 基准从没有过时记下这次看到的值;执行时换成这次的值(没给值时留着原来的)。基准时间用实际时间 [nowMs]。
+ * What to do after a valid check. Want to run: met, and (every-met-runs or the previous check was not met).
+ * Cooldown counts from the planned time of the check that last ran the action ([slotMs]); how fast checks run does not matter;
+ * a run wanted inside the cooldown is skipped, never made up: [TriggerDefinition.lastConditionMet] stays put, and a met check after the cooldown still runs;
+ * when the device's real clock falls back before the last run, the cooldown counts as over;
+ * a planned time earlier than the last run (e.g. a late slot claimed after an "run now") still counts as inside the cooldown, and running it never moves the last-run time backwards.
+ * With no baseline yet, record this seen value as the baseline; on running, replace it with this value (no value given: keep the original). Baseline time uses the real time [nowMs].
  */
 fun TriggerDefinition.afterCheck(outcome: ConditionOutcome.Checked, nowMs: Long, slotMs: Long = nowMs): ConditionDecision {
     val want = outcome.met && (notifyWhen == ConditionNotify.EachTimeMet || lastConditionMet != true)
@@ -68,8 +68,8 @@ fun TriggerDefinition.afterCheck(outcome: ConditionOutcome.Checked, nowMs: Long,
 }
 
 /**
- * 动作没能启动:当作这次没有执行,下次满足再试。检查前已有基准时退回它;检查前没有基准时留着这次记下的
- * (仍是「第一次检查到的值」)。这次检查看到的值([TriggerDefinition.lastValue])留着。
+ * The action failed to start: treat as not run this time, retry on the next met check. With a baseline before the check, fall back to it; without one, keep this recorded one
+ * ( * (still "the first checked value"). This check's seen value ([TriggerDefinition.lastValue]) is kept.
  */
 fun TriggerDefinition.revertFire(before: TriggerDefinition): TriggerDefinition =
     copy(lastConditionMet = false, lastFiredAtMs = before.lastFiredAtMs,
@@ -78,7 +78,7 @@ fun TriggerDefinition.revertFire(before: TriggerDefinition): TriggerDefinition =
 
 private val CHECK_TIME: DateTimeFormatter = DateTimeFormatter.ISO_OFFSET_DATE_TIME
 
-/** 条件检查运行的目标:条件原文、比较基准、只输出 JSON 的要求。没有条件时为 null。 */
+/** The target of a condition check run: the condition text unchanged, the comparison baseline, and the JSON-only-output requirement. Null when there is no condition. */
 fun TriggerDefinition.conditionCheckGoal(zone: ZoneId): String? {
     val condition = conditionGoal ?: return null
     val baseline = baselineValue

@@ -13,13 +13,13 @@ import com.example.shiina.core.run.TaskRelock
  * KeyguardManager lock state, and executes a LOCK decision only through a
  * host-registered [lockNow] seam.
  *
- * Lock execution (P32, Mika parity): Mika has NO DeviceAdmin receiver
- * (grep of Mika main sources finds no DeviceAdmin / lockNow /
+ * Lock execution (P32, Shiina parity): Shiina has NO DeviceAdmin receiver
+ * (grep of Shiina main sources finds no DeviceAdmin / lockNow /
  * DevicePolicyManager at all) — its TaskRelockOps locks via the
  * accessibility service's GLOBAL_ACTION_LOCK_SCREEN and polls for keyguard
  * confirmation. Mirrored here: [create] registers [lockNow] to perform that
  * global action on the connected accessibility service and poll
- * isKeyguardLocked briefly (Mika's RELOCK_POLL_TRIES x RELOCK_POLL_MS). No
+ * isKeyguardLocked briefly (Shiina's RELOCK_POLL_TRIES x RELOCK_POLL_MS). No
  * service connected, or the action refused/unconfirmed, makes lockNow
  * return false and evaluation surfaces [TaskRelock.Decision.WARN] — never a
  * fake lock. evaluate() confirms the obligation only after lockNow()
@@ -36,7 +36,7 @@ class TaskRelockHost(
 ) {
     private val core = TaskRelock()
 
-    /** Host-registered locker; [create] wires Mika's accessibility lock (see KDoc). Null = WARN path. */
+    /** Host-registered locker; [create] wires Shiina's accessibility lock (see KDoc). Null = WARN path. */
     @Volatile
     var lockNow: (() -> Boolean)? = null
 
@@ -76,11 +76,11 @@ class TaskRelockHost(
     fun confirmedLocked() = core.confirmed()
 
     companion object {
-        // Mika TaskService RELOCK_POLL_TRIES / RELOCK_POLL_MS (confirmation poll).
+        // Shiina TaskService RELOCK_POLL_TRIES / RELOCK_POLL_MS (confirmation poll).
         private const val RELOCK_POLL_TRIES = 20
         private const val RELOCK_POLL_MS = 100L
 
-        /** Live Android seams, with Mika's accessibility locker registered as [lockNow] (see class KDoc). */
+        /** Live Android seams, with Shiina's accessibility locker registered as [lockNow] (see class KDoc). */
         fun create(context: Context): TaskRelockHost {
             val app = context.applicationContext
             val keyguard = app.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager

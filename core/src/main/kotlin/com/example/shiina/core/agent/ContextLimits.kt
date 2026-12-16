@@ -3,31 +3,31 @@ package com.example.shiina.core.agent
 import com.example.shiina.core.model.OutputLimit
 
 /**
- * 一个模型上下文窗口上的几条线。全部按**整份请求**计(系统提示词 + 工具定义 + 消息,和服务商报的输入 token 同一口径),
- * 固定开销不在这里扣,由量的那一边([UsageMeter])算进去,只算一次。触发点只在 [of] 一处算。
+ * The lines on one model's context window. All counted over the **whole request** (system prompt + tool definitions + messages, the same basis as provider-reported input tokens),
+ * fixed overhead is not subtracted here; the measuring side ([UsageMeter]) adds it in, counted once. The trigger is computed in [of] only.
  *
- * - [usable]:窗口扣掉给输出的预留。预留就是请求里的回复上限([OutputLimit.of]:模型资料写明的上限或默认值,
- *   封顶 [OutputLimit.CAP],小窗口按窗口的四分之一),输入压到 [usable] 以内,加上回复上限也不超过窗口。
- * - [margin]:触发点离 [usable] 的余量(最多 [MARGIN_TOKENS],小窗口按 [usable] 的四分之一);也是压缩后的回差,
- *   压完至少再长这么多才会再压,不会每步都压。
- * - [trigger]:当前请求超过它就压缩一次。不低于窗口的 [MIN_TRIGGER_SHARE],不高于 [usable]。
- * - [target]:一次压缩要把整份请求压到它以下([usable] 的 [AFTER_COMPACTION],且至少比触发点低一个 [margin])。
+ * - [usable]: window minus the output reserve. The reserve is the reply cap in the request ([OutputLimit.of]: the cap stated in model data or the default,
+ *   capped at [OutputLimit.CAP], a quarter of the window for small windows); input compressed within [usable] plus the reply cap still fits the window.
+ * - [margin]: trigger headroom below [usable] (at most [MARGIN_TOKENS], a quarter of [usable] for small windows); also the post-compaction hysteresis,
+ *   so it must grow by at least this much after compacting before compacting again, not every step.
+ * - [trigger]: compact once when the current request exceeds it. At least [MIN_TRIGGER_SHARE] of the window, at most [usable].
+ * - [target]: one compaction must bring the whole request below it ([AFTER_COMPACTION] of [usable], and at least one [margin] below the trigger).
  */
 class ContextLimits private constructor(
     val window: Int, val usable: Int, val trigger: Int, val margin: Int, val target: Int,
     val minTrigger: Int,
 ) {
     companion object {
-        /** 触发点离可用窗口留的余量上限。 */
+        /** Cap on trigger headroom below the usable window. */
         const val MARGIN_TOKENS = 13_000
-        /** 一次压缩要压到可用窗口的这个比例以下。 */
+        /** One compaction must get below this share of the usable window. */
         const val AFTER_COMPACTION = 0.5
-        /** 触发点的下限(占窗口的比例):给了别的触发点也不会低到一开局就压。 */
+        /** Trigger floor (share of window): even a given trigger never drops so low as to compact right at the start. */
         const val MIN_TRIGGER_SHARE = 0.5
 
         /**
-         * [window]:模型上下文长度。[triggerOverride]:按模型单独给的触发点(整份请求的 token);限在下限和 [usable] 之间。
-         * [maxOutput]:模型资料写明的回复上限([com.example.shiina.core.model.Capabilities.maxOutputTokens]),不知道为 null。
+         * [window]: model context length. [triggerOverride]: per-model trigger (whole-request tokens); clamped between the floor and [usable].
+         * [maxOutput]: reply cap stated in model data ([com.example.shiina.core.model.Capabilities.maxOutputTokens]), null when unknown.
          */
         fun of(window: Int, triggerOverride: Int? = null, maxOutput: Int? = null): ContextLimits {
             val w = window.coerceAtLeast(0)

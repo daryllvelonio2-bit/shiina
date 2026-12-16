@@ -3,7 +3,7 @@ package com.example.shiina.settings2
 import com.example.shiina.settings.SettingsRoute
 
 /**
- * P225/P227 — the 29 `SettingsPage` destinations (Mika `SettingsNavigation.kt`,
+ * P225/P227 — the 29 `SettingsPage` destinations (Shiina `SettingsNavigation.kt`,
  * copied as data only), each with the Shiina host target that exists today
  * or the exact blocker when none does.
  *
@@ -57,7 +57,7 @@ fun SettingsPage.depth(): Int =
     if (this == SettingsPage.Home) 0 else 1 + parent().depth()
 
 /**
- * Ancestor labels for [page], nearest last, excluding Home (Mika search
+ * Ancestor labels for [page], nearest last, excluding Home (Shiina search
  * paths never name the home groups, only the parent pages). Home -> empty.
  */
 internal fun settingsPathOf(page: SettingsPage): List<String> {
@@ -81,7 +81,7 @@ data class SettingsDestination(
     val blocker: String = "",
     /**
      * Ancestor page labels, nearest last (`"Advanced › Developer options"`),
-     * excluding Home — the search path shown under the label (Mika parity).
+     * excluding Home — the search path shown under the label (Shiina parity).
      * Blank for Home itself.
      */
     val path: String = "",
@@ -162,7 +162,7 @@ const val DEEP_LINK_PREFIX: String = "shiina://settings/"
  * Resolves a [SettingsSearchDestination] to the Shiina host target the
  * shell passes its callback (`Route.X` / `Route.Feature:<key>`, blank when
  * the destination has no page). In-page appearance-family items route to
- * the Appearance page, which owns accent/background in Shiina (Mika keeps
+ * the Appearance page, which owns accent/background in Shiina (Shiina keeps
  * them on the Language page); all other in-page items route to their page.
  */
 internal fun searchHostTarget(destination: SettingsSearchDestination): String =
@@ -277,7 +277,7 @@ private fun hostTarget(page: SettingsPage): Pair<String, String> = when (page) {
     SettingsPage.Sandbox -> "Route.Feature:Runtime" to ""
     SettingsPage.EnvVars -> "Route.Feature:Environment variables" to ""
     SettingsPage.ProactiveDiag -> "Route.Feature:Read notifications" to ""
-    // Mika's Recommendations page is the saved-tasks list (RecommendedTasksScreen);
+    // Shiina's Recommendations page is the saved-tasks list (RecommendedTasksScreen);
     // Shiina's equivalent is Route.SavedTasks (tasks/SavedTasksRoot). The
     // provider-support RecommendationsRoot is a ModelsHub sub-row, indexed
     // separately in SettingsSearchIndex as "provider_recommendations".
@@ -327,7 +327,7 @@ private val KEYWORDS = mapOf(
     SettingsPage.Slack to "slack channel messaging bot",
 ) 
 
-/** All 29 destinations in Mika enum order; labels are Shiina's existing titles. */
+/** All 29 destinations in Shiina enum order; labels are Shiina's existing titles. */
 val SETTINGS_DESTINATION_INDEX: List<SettingsDestination> =
     SettingsPage.entries.map { page ->
         val (target, blocker) = hostTarget(page)
@@ -344,7 +344,7 @@ val SETTINGS_DESTINATION_INDEX: List<SettingsDestination> =
 
 /**
  * Pure filter over the 29-page index: blank query = the whole index in
- * registration order (the shell's landing list); otherwise Mika-ranked
+ * registration order (the shell's landing list); otherwise Shiina-ranked
  * multi-word matching ([SettingsSearch.search]) over label (title), path,
  * and aliases (keywords + page name + host target). Every query word must
  * match somewhere; single-word queries behave as the old substring filter

@@ -13,20 +13,20 @@ import org.junit.Test
 import java.util.Base64
 
 /**
- * Anthropic、Responses 和不接池的能力(图片、朗读、决策、视频、搜索接地)也按密钥池轮换:
- * 每次请求现取一把,被拒(429/401/403)记账换下一把,每把最多试一次;不会把连起来的整串密钥当成一把发出去。
+ * Anthropic, Responses and capabilities that do not take the pool (images, speech, decision, video, search grounding) also rotate by key pool:
+ * fetched fresh per request, rejected (429/401/403) keys are ledgered and replaced with the next, each key tried at most once; a whole concatenated key string is never sent as one key.
  */
 class KeyPoolCoverageTest {
     private val caps = Capabilities(true, false, 32000, false)
 
-    /** 一张 1x1 的 PNG,图片适配器按文件头认格式,随便几个字节过不了。 */
+    /** A 1x1 PNG; the image adapter recognises the format by file header, a few random bytes will not do. */
     private val png = Base64.getEncoder().encodeToString(
         Base64.getDecoder().decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
         ),
     )
 
-    /** 记下每次被拒的密钥和状态、用成功的密钥;池按被拒的密钥返回下一把,和 [KeyPoolManager] 同一套记账。 */
+    /** Record every rejected key and status, and the key that succeeded; the pool returns the next key by the rejected key, the same ledger as [KeyPoolManager]. */
     private class Pool(vararg poolKeys: String) {
         val keys = poolKeys.toMutableList()
         val rejected = mutableListOf<Pair<String, Int>>()
@@ -109,7 +109,7 @@ class KeyPoolCoverageTest {
         } finally { server.shutdown() }
     }
 
-    /** 订阅登录、账号登录的 Responses 不接密钥池:令牌被拒照旧报错,不换密钥。 */
+    /** Subscription-login and account-login Responses do not take the key pool: a rejected token errors as usual, without swapping keys. */
     @Test fun `responses without a pool does not rotate`() = runTest {
         val server = MockWebServer().also { it.start() }
         try {
@@ -156,7 +156,7 @@ class KeyPoolCoverageTest {
                 OkHttpClient(), keySupplier = pool.next, keyLedger = pool.reject)
 
             assertEquals(1, model.generate(ImageRequest("a cat")).images.size)
-            // 403 和 401 在适配器里都归 ModelError.Auth,池对两者一样标耗尽;这里只认「换的是这把、换成了」
+            // 403 and 401 both map to ModelError.Auth in the adapter, and the pool exhausts both alike; here only "the swapped one is this key, and it was swapped" is recognised
             assertEquals(listOf("k1"), pool.rejected.map { it.first })
             assertEquals(listOf("k1", "k2"), (1..2).map { image.takeRequest().getHeader("x-goog-api-key") })
         } finally { image.shutdown() }
@@ -202,7 +202,7 @@ class KeyPoolCoverageTest {
         } finally { server.shutdown() }
     }
 
-    /** 流式朗读:密钥被拒时换下一把重发;换成的那把也被拒才照常报错,不会把同一把试两次。 */
+    /** Streaming speech: a rejected key swaps to the next and resends; only when the swapped-in key is also rejected does it error as usual, never trying the same key twice. */
     @Test fun `streaming speech rotates before any audio is delivered`() = runTest {
         val server = MockWebServer().also { it.start() }
         try {
@@ -239,7 +239,7 @@ class KeyPoolCoverageTest {
         } finally { server.shutdown() }
     }
 
-    /** 不接池的适配器照旧用构造时给的那把;没给就不发 Key 的头。 */
+    /** Adapters that do not take the pool use the key given at construction as usual; with none given, no Key header is sent. */
     @Test fun `adapters without a pool keep sending the single configured key`() = runTest {
         val server = MockWebServer().also { it.start() }
         try {
@@ -269,7 +269,7 @@ class KeyPoolCoverageTest {
         } finally { server.shutdown() }
     }
 
-    /** 视频:提交被拒时换下一把密钥重发;任务建好后的查询、取消都用提交时那把。 */
+    /** Video: a rejected submission swaps to the next key and resends; queries and cancellation after the task is created use the submission key. */
     @Test fun `video submit rotates and later polls keep the submitting key`() = runBlocking {
         val server = MockWebServer().also { it.start() }
         try {
@@ -293,7 +293,7 @@ class KeyPoolCoverageTest {
         } finally { server.shutdown() }
     }
 
-    /** OpenAI 视频(和上一条同构):提交被拒时换下一把密钥重发;任务建好后的查询、下载都用提交时那把。 */
+    /** OpenAI video (isomorphic to the previous): a rejected submission swaps to the next key and resends; queries and downloads after task creation use the submission key. */
     @Test fun `openai video submit rotates and later polls and downloads keep the submitting key`() = runBlocking {
         val server = MockWebServer().also { it.start() }
         try {
@@ -338,7 +338,7 @@ class KeyPoolCoverageTest {
         } finally { server.shutdown() }
     }
 
-    /** 没有池就照旧:一把 Key、被拒就抛,不重发。 */
+    /** With no pool, as before: one Key, rejection throws, no resend. */
     @Test fun `openai video submit without a pool does not rotate`() = runBlocking {
         val server = MockWebServer().also { it.start() }
         try {
@@ -353,7 +353,7 @@ class KeyPoolCoverageTest {
         } finally { server.shutdown() }
     }
 
-    /** 接线处把池放在 VideoEndpoint 里:后端要把它交到适配器手上。 */
+    /** The wiring puts the pool into VideoEndpoint: the backend must hand it to the adapter. */
     @Test fun `openai video backend hands the pool to the adapter`() = runBlocking {
         val server = MockWebServer().also { it.start() }
         try {
@@ -375,7 +375,7 @@ class KeyPoolCoverageTest {
         } finally { server.shutdown() }
     }
 
-    /** 直接把失败抛出来的调用:每把密钥最多试一次,池里没有别的可用密钥就把最后一次的异常原样抛回。 */
+    /** A call that throws failures directly: each key tried at most once, and with no other usable key in the pool the last exception is thrown back verbatim. */
     @Test fun `failure based rotation tries each key once and rethrows the last failure`() = runTest {
         val pool = Pool("k1", "k2")
         val sent = mutableListOf<String?>()
@@ -403,8 +403,8 @@ class KeyPoolCoverageTest {
     }
 
     /**
-     * 403 说「这个账号用不了这个模型」:多把 Key 常来自不同账号,这次请求换下一把(另一个账号可能开通了)就成功;
-     * 第一把在池里不记账——它对别的模型照样能用。
+     * 403 saying "this account cannot use this model": several keys often come from different accounts, so this request swaps to the next key (another account may have it enabled) and succeeds;
+     * the first key is not ledgered in the pool -- it still works for other models.
      */
     @Test fun `403 model not available switches key for this request without marking it`() = runTest {
         val server = MockWebServer().also { it.start() }
@@ -415,7 +415,7 @@ class KeyPoolCoverageTest {
             server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(
                 """{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}""",
             ))
-            // 和真池一样轮询:没被记账的那把还在池里
+            // Poll like the real pool: the unledgered key stays in the pool
             val keys = listOf("k1", "k2")
             var turn = 0
             val rejected = mutableListOf<Pair<String, Int>>()
@@ -423,12 +423,12 @@ class KeyPoolCoverageTest {
                 keySupplier = { keys[turn++ % keys.size] }, keyLedger = { key, _, status -> rejected += key to status })
 
             assertEquals(listOf(Part.Text("ok")), model.complete("s", emptyList(), emptyList()).parts)
-            assertTrue("不该记账:$rejected", rejected.isEmpty())
+            assertTrue("must not be ledgered: $rejected", rejected.isEmpty())
             assertEquals(listOf("k1", "k2"), (1..2).map { server.takeRequest().getHeader("x-api-key") })
         } finally { server.shutdown() }
     }
 
-    /** 池里每把都没开通这个模型:每把试一次,报最后一个错误,都不记账。 */
+    /** No key in the pool has this model enabled: each tried once, the last error is reported, none ledgered. */
     @Test fun `403 model not available on every key reports the last error without marking any`() = runTest {
         val server = MockWebServer().also { it.start() }
         try {
@@ -445,13 +445,13 @@ class KeyPoolCoverageTest {
 
             val error = runCatching { model.complete("s", emptyList(), emptyList()) }.exceptionOrNull()
 
-            assertTrue("期望 ModelNotAvailable,实际 $error", error is ModelError.ModelNotAvailable)
-            assertTrue("不该记账:$rejected", rejected.isEmpty())
+            assertTrue("expected ModelNotAvailable, actually $error", error is ModelError.ModelNotAvailable)
+            assertTrue("must not be ledgered: $rejected", rejected.isEmpty())
             assertEquals(2, server.requestCount)
         } finally { server.shutdown() }
     }
 
-    /** Responses 的 429 说 `insufficient_quota` 是这把 Key 所属账号余额用完:冷却这把,换下一把重发。 */
+    /** Responses' 429 saying `insufficient_quota` means that key's account balance is exhausted: cool this key down, swap to the next and resend. */
     @Test fun `responses 429 insufficient quota cools down the key and rotates`() = runTest {
         val server = MockWebServer().also { it.start() }
         try {
@@ -474,8 +474,8 @@ class KeyPoolCoverageTest {
     }
 
     /**
-     * Gemini 的 429 说这个账号在这个模型上的额度是零(limit: 0):额度按账号算,冷却这把换下一把;
-     * 池里都一样时如实报成这个模型用不了,交给备援换模型。
+     * Gemini's 429 saying this account's quota on this model is zero (limit: 0): quota is per account, so cool this key down and swap to the next;
+     * when the pool is uniform, report honestly that this model is unusable and let backups switch models.
      */
     @Test fun `gemini 429 zero quota for the model cools down the key and rotates`() = runTest {
         val server = MockWebServer().also { it.start() }
@@ -491,13 +491,13 @@ class KeyPoolCoverageTest {
 
             val error = runCatching { model.complete("s", emptyList(), emptyList()) }.exceptionOrNull()
 
-            assertTrue("期望 ModelNotAvailable,实际 $error", error is ModelError.ModelNotAvailable)
+            assertTrue("expected ModelNotAvailable, actually $error", error is ModelError.ModelNotAvailable)
             assertEquals(listOf("k1" to 429, "k2" to 429), pool.rejected)
             assertEquals(2, server.requestCount)
         } finally { server.shutdown() }
     }
 
-    /** Gemini 对失效 Key 回 HTTP 400 + API_KEY_INVALID:坏 Key 耗尽,换下一把健康 Key 重发并成功。 */
+    /** Gemini answers an invalid Key with HTTP 400 + API_KEY_INVALID: the bad key is exhausted, swap to the next healthy key, resend and succeed. */
     @Test fun `gemini http 400 api key invalid exhausts that key and rotates`() = runTest {
         val server = MockWebServer().also { it.start() }
         try {
@@ -511,13 +511,13 @@ class KeyPoolCoverageTest {
                 keySupplier = pool.next, keyLedger = pool.reject)
 
             assertEquals(listOf(Part.Text("ok")), model.complete("s", emptyList(), emptyList()).parts)
-            // 记账带上游原样的 400:池按 429 之外的状态同样把坏密钥标耗尽
+            // The ledger carries upstream's verbatim 400: the pool exhausts bad keys by status the same as for 429-external statuses
             assertEquals(listOf("bad" to 400), pool.rejected)
             assertEquals(listOf("bad", "good"), (1..2).map { server.takeRequest().getHeader("x-goog-api-key") })
         } finally { server.shutdown() }
     }
 
-    /** 普通的 400(参数写错)不是 Key 的事:立刻失败,既不耗尽 Key 也不换 Key 重发。 */
+    /** An ordinary 400 (bad parameter) is not a Key matter: fail immediately, neither exhausting the key nor swapping/resending. */
     @Test fun `gemini plain 400 fails without burning or rotating the key`() = runTest {
         val server = MockWebServer().also { it.start() }
         try {
@@ -530,13 +530,13 @@ class KeyPoolCoverageTest {
 
             val error = runCatching { model.complete("s", emptyList(), emptyList()) }.exceptionOrNull()
 
-            assertTrue("期望 400 的失败,实际 $error", error is ModelError.Server && error.status == 400)
-            assertTrue("不该记账:${pool.rejected}", pool.rejected.isEmpty())
+            assertTrue("expected a 400 failure, actually $error", error is ModelError.Server && error.status == 400)
+            assertTrue("must not be ledgered: ${pool.rejected}", pool.rejected.isEmpty())
             assertEquals(1, server.requestCount)
         } finally { server.shutdown() }
     }
 
-    /** Gemini 图像、朗读共用同一套 400 API_KEY_INVALID 判定:坏 Key 耗尽,换下一把健康 Key 成功。 */
+    /** Gemini images and speech share the same 400 API_KEY_INVALID judgement: bad key exhausted, swap to the next healthy key and succeed. */
     @Test fun `gemini image and tts also treat http 400 api key invalid as a rejected key`() = runTest {
         val image = MockWebServer().also { it.start() }
         val tts = MockWebServer().also { it.start() }
@@ -564,7 +564,7 @@ class KeyPoolCoverageTest {
                 keySupplier = ttsPool.next, keyLedger = ttsPool.reject)
                 .synthesize(TtsRequest("hi", "Kore"))
 
-            // 失败式轮换把 Auth 报成 401(池按它标耗尽),坏的那把换掉、好的一把成功
+            // Failure-style rotation reports Auth as 401 (the pool exhausts by it), the bad key is swapped out and the good one succeeds
             assertEquals(listOf("bad" to 401), pool.rejected)
             assertEquals(listOf("bad" to 401), ttsPool.rejected)
             assertEquals(2, image.requestCount)

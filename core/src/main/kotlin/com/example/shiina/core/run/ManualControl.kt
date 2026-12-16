@@ -14,7 +14,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
-/** 每个运行独立的控制权。接管先等当前屏幕动作结束，交回先等用户输入结束。 */
+/** Per-run control ownership. A takeover first waits for the current screen action to end; a hand-back first waits for user input to end. */
 class ManualControl(private val cancelManualTouch: suspend () -> Unit = {}) {
     enum class State { Automatic, Requesting, Manual, Closed }
     class Interrupted : Exception("The user changed the screen. Read the current screen again before acting.")
@@ -30,7 +30,7 @@ class ManualControl(private val cancelManualTouch: suspend () -> Unit = {}) {
     class Observer { @Volatile internal var version = 0L }
     private val defaultObserver = Observer()
 
-    /** 一次接管申请。小窗退出时可取消这次申请，也可只交还由它取得的控制权。 */
+    /** One takeover request. When the mini-window exits it can cancel this request, or return only the control it took. */
     class Session {
         internal val cancelled = MutableStateFlow(false)
         val isCancelled: Boolean get() = cancelled.value
@@ -62,7 +62,7 @@ class ManualControl(private val cancelManualTouch: suspend () -> Unit = {}) {
         val planned = currentCoroutineContext()[Plan]?.takeIf { it.owner === this }?.version ?: version
         while (true) {
             awaitAutomatic()
-            // 普通任务的父/子动作可以并行。只在切换控制权或改尺寸时排空已开始的动作。
+            // A normal task's parent/child actions may run in parallel. Drain already-started actions only when switching control or resizing.
             val admitted = ownership.withLock {
                 if (_state.value != State.Automatic) false
                 else { activeActions.update { it + 1 }; true }
@@ -111,13 +111,13 @@ class ManualControl(private val cancelManualTouch: suspend () -> Unit = {}) {
         }
     }
 
-    /** 返回 null 表示已失去控制权，不能把旧触点送进后来启动的任务。 */
+    /** Returning null means control was lost; old touch points must not be sent into a later-started task. */
     suspend fun <T : Any> userInput(session: Session? = null, block: suspend () -> T): T? = input.withLock {
         if (_state.value != State.Manual || (session != null && (session !== currentSession || session.isCancelled))) null
         else block()
     }
 
-    /** 改变屏幕布局时排空自动/人工输入，不改变归属；旧模型计划和观察同时失效。 */
+    /** When changing the screen layout, drain automatic/manual input without changing ownership; old model plans and observations are invalidated at the same time. */
     suspend fun reconfigure(block: suspend () -> Boolean): Boolean {
         suspend fun resize() = block().also { if (it) version++ }
         while (true) {
@@ -142,7 +142,7 @@ class ManualControl(private val cancelManualTouch: suspend () -> Unit = {}) {
 
     suspend fun end(session: Session? = null, accepted: suspend () -> Boolean = { true }) = input.withLock {
         if (session != null && session !== currentSession) return@withLock
-        // 旧通知和失败的主屏接管请求不应交出当前虚拟屏的控制权。
+        // An old notification and a failed main-screen takeover request must not hand over control of the current virtual display.
         if (accepted() && _state.value == State.Manual) {
             cancelManualTouch()
             currentSession = null

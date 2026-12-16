@@ -1,17 +1,17 @@
 package com.example.shiina.cap.phone.shell
 
 /**
- * 剪贴板换出与还原的判断,不碰系统剪贴板,方便单测。
- * 读剪贴板可能被系统悄悄拦下:取到的内容为空,但「有没有内容」「内容描述」显示有。这时分不清「原来是空的」
- * 和「有内容但看不到」,一律当读不到,不能把它当成空的去清空或覆盖。
+ * Decisions for clipboard swap-out and restore, without touching the system clipboard, for easy unit testing.
+ * Reading the clipboard may be silently blocked by the system: the fetched content is empty while 'has content' and the clip description say otherwise. Then 'was already empty'
+ * cannot be told apart from 'has content but unreadable', so always treat it as unreadable and never clear or overwrite it as if empty.
  */
 internal object ShellClip {
     enum class Read {
-        /** 确实是空的(内容、有无、描述都说没有)。 */
+        /** Truly empty (content, presence, and description all say none). */
         Empty,
-        /** 读到了内容。 */
+        /** Content was read. */
         Has,
-        /** 有内容但读不到。 */
+        /** Has content but unreadable. */
         Unreadable,
     }
 
@@ -21,22 +21,22 @@ internal object ShellClip {
         else -> Read.Empty
     }
 
-    /** 还原前剪贴板此刻的样子。 */
+    /** The clipboard's current state before restore. */
     enum class Now { Ours, Empty, Other, Unreadable }
 
     enum class Restore {
-        /** 把用户原来的放回去。 */
+        /** Put the user's original clip back. */
         PutBack,
-        /** 原来就是空的,把 Mika 的清掉。 */
+        /** It was originally empty: clear Shiina's clip. */
         Clear,
-        /** 不动:用户中途复制了别的、或此刻读不到。 */
+        /** Leave it alone: the user copied something else midway, or it is unreadable now. */
         Leave,
     }
 
     /**
-     * [priorEmpty] 为 true 表示换出前读到的确实是空的(读不到的情况根本不会换出)。
-     * 剪贴板被别人清空了(比如系统定时自动清空)而原来有内容时也放回去:空的剪贴板不是用户新复制的东西,
-     * 放回去不会盖掉用户的内容;不放回去用户原来的就丢了。
+     * [priorEmpty] true means the swap-out read found it truly empty (an unreadable clipboard is never swapped out at all).
+     * When someone else cleared the clipboard (say a system timed auto-clear) while it originally had content, restore anyway: an empty clipboard is not something the user freshly copied,
+     * so restoring cannot clobber user content; not restoring would lose the user's original clip.
      */
     fun restore(priorEmpty: Boolean, now: Now): Restore = when (now) {
         Now.Ours -> if (priorEmpty) Restore.Clear else Restore.PutBack

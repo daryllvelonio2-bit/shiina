@@ -35,13 +35,13 @@ private fun call(name: String, args: String = "{}") = Part.ToolCall("l${++seq}",
 private fun tools(vararg calls: Part.ToolCall) = ModelReply(calls.toList(), StopReason.ToolUse, null)
 private fun finish() = com.example.shiina.core.testing.answerReply("done")
 
-/** 屏上有一个操作按钮;每次读取另有新序号,路由测试不会被无新数据收尾打断。 */
-private class SendScreen(private val label: String = "发送", private val inner: FakeScreen = FakeScreen()) : com.example.shiina.core.screen.uistate.ScreenPort by inner {
+/** A screen with one action button; every read carries a fresh sequence number, so routing tests are not cut short by the no-new-data guard. */
+private class SendScreen(private val label: String = "Send", private val inner: FakeScreen = FakeScreen()) : com.example.shiina.core.screen.uistate.ScreenPort by inner {
     private var reads = 0
     override suspend fun snapshot() = ScreenSnapshot("s1", "com.x",
         listOf(
             UiElement("@e1", "button", label, 500, 500, listOf(400, 450, 600, 550), null, true, false, false),
-            UiElement("@e2", "text", "读取 ${++reads}", 500, 700, listOf(400, 650, 600, 750), null, false, false, false),
+            UiElement("@e2", "text", "read ${++reads}", 500, 700, listOf(400, 650, 600, 750), null, false, false, false),
         ), 1080, 2400)
 }
 
@@ -52,13 +52,13 @@ class AgentLoopLightTest {
         AgentLoop(main, toolDispatcher(screen), "BASE", sink = sink, flags = on, router = ModelRouter(main, light))
 
     @Test fun cleanStepsGoToLightAndAreRecorded() = runTest {
-        // 第 1 步主模型;第 2 步前台 App 只见过一次,主模型;第 3 步起两步同 App、无错 → 轻量
+        // step 1 the main model; step 2 the foreground app has only been seen once, main model; from step 3 two steps on the same app with no error -> light
         val main = Named("main", FakeModel(tools(call("phone_observe")), tools(call("phone_observe")), finish()))
         val light = Named("light", FakeModel(tools(call("phone_observe")), finish()))
         val sink = Events()
         val r = loop(main, light, sink).run("t")
         assertTrue(r is TaskState.Succeeded)
-        // 第 4 步轻量模型想交结果,改问主模型
+        // at step 4 the light model wants to hand in a result, so the main model is asked instead
         assertEquals(2, light.requests.size)
         assertEquals(3, main.requests.size)
         val replies = sink.list.filterIsInstance<RunEvent.ModelReply>()
@@ -66,7 +66,7 @@ class AgentLoopLightTest {
         assertEquals(listOf("main", "main", "light", "light", "main"), replies.map { it.model })
     }
 
-    // 不带调用的回复是最终回答,只由主模型给:轻量模型这样回就改问主模型
+    // a reply with no tool call is the final answer and only the main model gives it: when the light model replies that way the main model is asked instead
     @Test fun lightAnswerIsAskedAgainOfMain() = runTest {
         val main = Named("main", FakeModel(tools(call("phone_observe")), tools(call("phone_observe")), finish()))
         val light = Named("light", FakeModel(com.example.shiina.core.testing.answerReply("LIGHT_ANSWER")))
@@ -77,7 +77,7 @@ class AgentLoopLightTest {
         assertEquals(3, main.requests.size)
         assertTrue(sink.list.any { it is RunEvent.State && it.name == "light_to_main" && it.detail == "no_tool" })
         assertEquals(listOf("main", "main", "light_rejected", "main"), sink.list.filterIsInstance<RunEvent.ModelReply>().map { it.role })
-        // 改派后主模型看到的历史里没有那条没执行的回复
+        // after the hand-off the history the main model sees has no trace of that reply that was not executed
         val asked = main.requests.last()
         assertTrue(asked.flatMap { it.parts }.filterIsInstance<Part.Text>().none { "LIGHT_ANSWER" in it.text })
         assertEquals(asked.size, light.requests.single().size)
@@ -85,7 +85,7 @@ class AgentLoopLightTest {
 
     @Test fun lightCoordinateAndLocatedTapsGoToMain() = runTest {
         for (args in listOf("""{"x":500,"y":500}""", """{"ref":"@v1"}""", """{"x":900,"y":900}""")) {
-            val main = Named("main", FakeModel(tools(call("phone_observe")), tools(call("phone_observe")), tools(call("end_not_done", """{"message":"不点"}"""))))
+            val main = Named("main", FakeModel(tools(call("phone_observe")), tools(call("phone_observe")), tools(call("end_not_done", """{"message":"not tapping"}"""))))
             val light = Named("light", FakeModel(tools(call("phone_tap", args))))
             val sink = Events()
             loop(main, light, sink, SendScreen()).run("t")
@@ -95,21 +95,21 @@ class AgentLoopLightTest {
     }
 
     @Test fun confirmationBlockedStepForcesMain() = runTest {
-        // 第 2 步主模型点「提交订单」被确认关卡拦下:之后两步主模型,第 5 步才轮到轻量模型
+        // at step 2 the main model taps "Submit order" and the confirmation gate stops it: the next two steps also use the main model, and only step 5 reaches the light model
         val main = Named("main", FakeModel(tools(call("phone_observe")), tools(call("phone_tap", """{"ref":"@e1","snapshotId":"s1"}""")),
             tools(call("phone_observe")), tools(call("phone_observe")), finish()))
         val light = Named("light", FakeModel(tools(call("phone_observe")), finish()))
         val sink = Events()
-        loop(main, light, sink, SendScreen("提交订单")).run("t")
+        loop(main, light, sink, SendScreen("Submit order")).run("t")
         assertEquals(listOf("main", "main", "main", "main", "light", "light_rejected", "main"),
             sink.list.filterIsInstance<RunEvent.ModelReply>().map { it.role })
         assertTrue((sink.list.filterIsInstance<RunEvent.ToolResult>().first { it.tool == "phone_tap" }).resultJson.contains("confirmation_required"))
     }
 
-    @Test fun permanentLightErrorsTurnRoutingOffIncludingTheDailyBudget() = runTest {
+    @Test fun permanentLightErrorsTurnRoutingOff() = runTest {
         for (error in listOf(
             com.example.shiina.core.model.ModelError.Auth(),
-            com.example.shiina.core.model.ModelError.DailyBudgetExceeded("轻量服务商", 10_000, 10_000),
+            com.example.shiina.core.model.ModelError.QuotaExceeded(),
         )) {
             val main = Named("main", FakeModel(*Array(6) { tools(call("phone_observe")) }, finish()))
             val light = Named("light", FakeModel(error))
@@ -127,7 +127,7 @@ class AgentLoopLightTest {
         val end = loop(main, light).run("t")
         assertTrue("$end", end is TaskState.Failed && end.kind == FailKind.TokenLimit)
         assertEquals(1, light.requests.size)
-        assertEquals("不能用主模型继续消耗同一任务预算", 2, main.requests.size)
+        assertEquals("must not keep spending the same task budget with the main model", 2, main.requests.size)
     }
 
     @Test fun otherModelsThinkingAndOpaqueAreNotSentAcross() = runTest {
@@ -137,7 +137,7 @@ class AgentLoopLightTest {
             tools(call("phone_observe")), tools(call("phone_observe")), tools(call("phone_observe")), finish()))
         val light = Named("light", FakeModel(ModelReply(listOf(Part.Thinking("tl"), theirs), StopReason.ToolUse, null), finish()))
         loop(main, light).run("t")
-        // 第 3 步轻量模型;第 4 步它要交结果,改问主模型:轻量模型那条去掉思考和私有数据,主模型自己的原样
+        // step 3 the light model; at step 4 it wants to hand in a result so the main model is asked instead: the light model's entry loses thinking and private data, and the main model's own entry stays as it is
         val toMain = main.requests[2].filter { it.role == com.example.shiina.core.model.Role.Assistant }.flatMap { it.parts }
         assertTrue(mine in toMain && Part.Thinking("tm") in toMain)
         assertTrue(theirs.copy(opaque = null) in toMain && Part.Thinking("tl") !in toMain)
@@ -147,7 +147,7 @@ class AgentLoopLightTest {
 
     @Test fun lightIrreversibleTapIsAskedAgainOfMain() = runTest {
         val tapSend = """{"ref":"@e1","snapshotId":"s1"}"""
-        val main = Named("main", FakeModel(tools(call("phone_observe")), tools(call("phone_observe")), tools(call("end_not_done", """{"message":"不发"}"""))))
+        val main = Named("main", FakeModel(tools(call("phone_observe")), tools(call("phone_observe")), tools(call("end_not_done", """{"message":"not sending"}"""))))
         val light = Named("light", FakeModel(tools(call("phone_tap", tapSend))))
         val sink = Events()
         loop(main, light, sink, SendScreen()).run("t")
@@ -159,7 +159,7 @@ class AgentLoopLightTest {
     @Test fun screenshotsNeverGoToTextOnlyLight() = runTest {
         val main = Named("main", FakeModel(tools(call("phone_observe")), tools(call("phone_observe")), tools(call("phone_observe")), finish()))
         val light = Named("light", FakeModel())
-        // 主模型看图:observe 附截图,轻量模型不看图就不接
+        // the main model sees images: observe attaches a screenshot, so the light model that does not see images is not handed the step
         val seeing = object : ChatModel by main {
             override val capabilities = main.capabilities.copy(vision = true)
         }
@@ -173,7 +173,7 @@ class AgentLoopLightTest {
         val light = Named("light", FakeModel(com.example.shiina.core.model.ModelError.Network()))
         val r = loop(main, light).run("t")
         assertTrue(r is TaskState.Succeeded)
-        // 轻量模型出错不重试,这一步直接改问主模型
+        // a light model error is not retried; this step asks the main model directly
         assertEquals(1, light.requests.size)
         assertEquals(3, main.requests.size)
     }
@@ -183,7 +183,7 @@ class AgentLoopLightTest {
         val light = Named("light", FakeModel(com.example.shiina.core.model.ModelError.Server(503)))
         val r = loop(main, light).run("t")
         assertTrue(r is TaskState.Succeeded)
-        // 503 没有重发给轻量模型,这一步由主模型接
+        // 503 is not resent to the light model; the main model takes this step
         assertEquals(1, light.requests.size)
         assertEquals(3, main.requests.size)
     }
@@ -197,12 +197,12 @@ class AgentLoopLightTest {
         assertEquals(3, main.requests.size)
     }
 
-    // 用户插了话的那一步要重新理解目标:给主模型,不给轻量模型;之后照常分工
+    // the step where the user steered has to re-read the goal: it goes to the main model, not the light one; the split goes on as usual afterwards
     @Test fun stepAfterUserSteerGoesToMain() = runTest {
         val main = Named("main", FakeModel(tools(call("phone_observe")), tools(call("phone_observe")), tools(call("phone_observe")), finish()))
         val light = Named("light", FakeModel(tools(call("phone_observe")), finish()))
         val inbox = RunInbox()
-        // 第 3 步轻量模型读屏时用户插话:不在模型请求进行中发,不会撤掉请求
+        // the user steers during step 3 while the light model reads the screen: it is not sent while a model request is in flight, so the request is not withdrawn
         val screen = object : com.example.shiina.core.screen.uistate.ScreenPort by FakeScreen() {
             private var sent = false
             override suspend fun snapshot(): ScreenSnapshot {
@@ -217,7 +217,7 @@ class AgentLoopLightTest {
         assertEquals(listOf("main", "main", "light", "main", "light_rejected", "main"),
             sink.list.filterIsInstance<RunEvent.ModelReply>().map { it.role })
         fun List<Message>.saidSteer() = flatMap { it.parts }.filterIsInstance<Part.Text>().any { "STEER_WORDS" in it.text }
-        assertTrue("插话之后的那一步问的是主模型", main.requests[3].saidSteer())
+        assertTrue("the step after the steer asks the main model", main.requests[3].saidSteer())
         assertTrue(!light.requests[0].saidSteer())
     }
 }

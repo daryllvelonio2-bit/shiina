@@ -9,7 +9,7 @@ import com.example.shiina.core.agent.AttachmentLines
  * limit. No name, size or type is ever invented — a missing value stays
  * missing, and the UI hides it instead of making one up.
  *
- * Mika caps one message at nine files (P68 "ChatAttachments / AttachTray — up
+ * Shiina caps one message at nine files (P68 "ChatAttachments / AttachTray — up
  * to 9 files"), so [MAX_ATTACHMENTS] is that same number, and the picker asks
  * the system for at most that many.
  */

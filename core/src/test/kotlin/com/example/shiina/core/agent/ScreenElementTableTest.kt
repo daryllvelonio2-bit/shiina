@@ -24,8 +24,8 @@ class ScreenElementTableTest {
     @Test fun fullRowsRoundTripWithoutChangingTreeMetadataOrDiffs() {
         val rows = buildJsonArray {
             repeat(24) { i -> addJsonObject {
-                if (i == 3) put("name", "酒店$i")
-                put("ref", "@e$i"); if (i != 3) put("name", "酒店$i")
+                if (i == 3) put("name", "hotel$i")
+                put("ref", "@e$i"); if (i != 3) put("name", "hotel$i")
                 put("bounds", JsonArray(listOf(JsonPrimitive(i))))
                 if (i in 4..13) put("hint", JsonNull)
                 if (i > 13) put("enabled", false)
@@ -65,7 +65,7 @@ class ScreenElementTableTest {
     }
 
     private suspend fun observeAndTap(enabled: Boolean): String {
-        val screen = ScriptedScreen(listOf(Screen("com.example.fixture", (1..14).map { button("@e$it","选项$it") })))
+        val screen = ScriptedScreen(listOf(Screen("com.example.fixture", (1..14).map { button("@e$it","option$it") })))
         val dispatcher = toolDispatcher(screen)
         val events = mutableListOf<RunEvent>()
         val views = mutableListOf<Part.ToolResult>()
@@ -79,24 +79,24 @@ class ScreenElementTableTest {
                     2 -> {
                         val s = Json.parseToJsonElement(result!!.content).jsonObject
                         assertEquals(enabled, "elementTables" in s); assertEquals(!enabled, "elements" in s)
-                        val target = (if (enabled) unpack(s) else s.getValue("elements").jsonArray).single { it.jsonObject["name"] == JsonPrimitive("选项7") }.jsonObject
+                        val target = (if (enabled) unpack(s) else s.getValue("elements").jsonArray).single { it.jsonObject["name"] == JsonPrimitive("option7") }.jsonObject
                         Part.ToolCall("tap", "phone_tap", buildJsonObject {
                             put("ref",target.getValue("ref")); put("snapshotId",s.getValue("snapshotId"))
                         }.toString())
                     }
-                    else -> return answerReply("已选择")
+                    else -> return answerReply("selected")
                 }
                 return ModelReply(listOf(call), StopReason.ToolUse, null)
             }
         }
         val outcome = AgentLoop(model, dispatcher, "BASE", flags = SpeedFlags(tablesAtBirth = enabled),
-            sink = object : RunSink { override fun event(e: RunEvent) { events += e } }).run("选择选项7")
+            sink = object : RunSink { override fun event(e: RunEvent) { events += e } }).run("select option7")
         assertTrue(outcome.toString(), outcome is TaskState.Succeeded)
         assertEquals(listOf("tap @e7 s1"), screen.calls)
         assertEquals(2, views.size); assertEquals(views.first().content, views.last().content)
         val recorded = events.filterIsInstance<RunEvent.ToolResult>().single { it.tool == "phone_observe" }
         assertTrue(recorded.resultJson.contains("\"elements\"")); assertFalse(recorded.resultJson.contains("elementTables"))
-        assertTrue("s1" in visibleReads(listOf(Message(Role.Tool, listOf(views.first()), Author.Mika))))
+        assertTrue("s1" in visibleReads(listOf(Message(Role.Tool, listOf(views.first()), Author.Shiina))))
         return views.first().content
     }
 }

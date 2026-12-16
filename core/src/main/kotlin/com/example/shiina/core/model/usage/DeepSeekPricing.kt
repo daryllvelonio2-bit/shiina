@@ -14,7 +14,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
-/** DeepSeek 官方接口的计价:人民币;北京时间工作日的高峰时段可能按高峰价,时段记成 [PEAK]。 */
+/** Pricing for DeepSeek's official endpoint: CNY; Beijing-time weekday peak hours may bill at peak rates, recorded as [PEAK]. */
 object DeepSeekTariff : Tariff {
     override val id = "deepseek"
     override val currency = "CNY"
@@ -27,7 +27,7 @@ object DeepSeekTariff : Tariff {
 
     override fun bucket(time: Instant): Int {
         val local = time.atZone(china)
-        // 工作日名义高峰也可能是法定假日，按两种价分别计算区间。
+        // A nominal weekday peak may be a statutory holiday, so the range is computed at both rates.
         val peak = local.dayOfWeek.value <= 5 && peakWindows.any { (from, to) -> local.toLocalTime() >= from && local.toLocalTime() < to }
         return if (peak) PEAK else OFF_PEAK
     }
@@ -36,7 +36,7 @@ object DeepSeekTariff : Tariff {
 }
 
 class DeepSeekPriceTable private constructor(private val models: Map<String, Pair<Rates, Rates>>) : PriceTable {
-    /** 空闲时段只有空闲价;可能的高峰时段在空闲价与高峰价之间。 */
+    /** Off-peak has only the off-peak rate; a possible peak lies between the off-peak and peak rates. */
     override fun rates(model: String, bucket: Int): Pair<Rates, Rates>? = models[model]?.let { (offPeak, peak) ->
         if (bucket == DeepSeekTariff.PEAK) offPeak to peak else offPeak to offPeak
     }
@@ -44,8 +44,8 @@ class DeepSeekPriceTable private constructor(private val models: Map<String, Pai
     companion object {
         private val directUrls = setOf("https://api.deepseek.com", "https://api.deepseek.com/v1", "https://api.deepseek.com/anthropic")
         private val modelId = Regex("(deepseek-[a-z0-9-]+)(?:\\([0-9]+\\))?")
-        private val yuan = Regex("([0-9]{1,7}(?:\\.[0-9]{1,8})?)元")
-        private val peakPolicy = Regex("北京时间周一至周五[（(]不含中国法定节假日[）)]9:00[-–]12:00、14:00[-–]18:00为高峰时段")
+        private val yuan = Regex("¥?\\s*([0-9]{1,7}(?:\\.[0-9]{1,8})?)\\s*(?:yuan|rmb|cny)?", RegexOption.IGNORE_CASE)
+        private val peakPolicy = Regex("(?i)beijing.*monday.*friday.*9:00.*12:00.*14:00.*18:00.*peak")
 
         fun isOfficialEndpoint(baseUrl: String): Boolean = baseUrl.trim().toHttpUrlOrNull()?.toString()?.trimEnd('/') in directUrls
 
@@ -55,22 +55,23 @@ class DeepSeekPriceTable private constructor(private val models: Map<String, Pai
             val rows = markdown.lineSequence().filter { it.trimStart().startsWith('|') }.map { row ->
                 row.trim().removePrefix("|").removeSuffix("|").split('|').map { it.trim().trim('`') }
             }.toList()
-            val header = rows.firstOrNull { it.size >= 4 && it.take(3).all { cell -> cell == "模型" } } ?: return null
+            val header = rows.firstOrNull { it.size >= 4 && it.take(3).all { cell -> cell.equals("model", ignoreCase = true) } } ?: return null
             val ids = header.drop(3).map { modelId.matchEntire(it)?.groupValues?.get(1) ?: return null }
             if (ids.distinct().size != ids.size) return null
             val prices = mutableMapOf<Pair<Boolean, Int>, List<BigDecimal>>()
-            for (row in rows.filter { it.firstOrNull()?.startsWith("价格") == true }) {
+            for (row in rows.filter { it.firstOrNull()?.startsWith("price", ignoreCase = true) == true }) {
                 if (row.size != header.size) return null
-                val category = row[1].filterNot(Char::isWhitespace)
+                val category = row[1].lowercase().filterNot(Char::isWhitespace)
                 val meter = when {
-                    category.startsWith("百万tokens输入") && "缓存未命中" in category -> 1
-                    category.startsWith("百万tokens输入") && "缓存命中" in category -> 0
-                    category == "百万tokens输出" -> 2
+                    "input" in category && ("cachemiss" in category || "cacheunhit" in category || "uncached" in category || "notcached" in category) -> 1
+                    "input" in category && ("cachehit" in category || "cached" in category) -> 0
+                    "output" in category -> 2
                     else -> return null
                 }
-                val peak = when (row[2]) {
-                    "高峰时段" -> true
-                    "空闲时段" -> false
+                val period = row[2].lowercase()
+                val peak = when {
+                    "off" in period || "idle" in period || "non-peak" in period || "nonpeak" in period -> false
+                    "peak" in period -> true
                     else -> return null
                 }
                 val amounts = row.drop(3).map { yuan.matchEntire(it)?.groupValues?.get(1)?.toBigDecimalOrNull() ?: return null }
@@ -84,7 +85,7 @@ class DeepSeekPriceTable private constructor(private val models: Map<String, Pai
                 id to (at(false) to at(true))
             }.toMap().toMutableMap()
             rates["deepseek-flash"]?.let { flash ->
-                if ("按Flash价格计费" in compact) {
+                if (Regex("(?i)flash.*pric").containsMatchIn(compact)) {
                     for (alias in listOf("deepseek-v4-flash", "deepseek-v4-flash-vision-exp")) {
                         if ("`$alias`" in markdown) rates.putIfAbsent(alias, flash)
                     }
@@ -95,7 +96,7 @@ class DeepSeekPriceTable private constructor(private val models: Map<String, Pai
     }
 }
 
-/** 价目表由官网发布。单次读取失败时，短时间内沿用已验证的价目表。 */
+/** The price table is published on the official site. When a single fetch fails, keep using the last verified table briefly. */
 class DeepSeekPriceCache(http: OkHttpClient, private val now: () -> Instant = Instant::now) {
     private val http = http.newBuilder().followRedirects(false).callTimeout(1500, TimeUnit.MILLISECONDS).build()
     private val mutex = Mutex()

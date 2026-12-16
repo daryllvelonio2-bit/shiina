@@ -4,8 +4,8 @@ import com.example.shiina.core.run.record.RunEvent
 import com.example.shiina.core.run.record.RunSink
 
 /**
- * 运行记录按因果先后写:一次调用里读到、记进证据账本的观察([observed])先存着,跟在这次调用的工具结果后面写出;
- * 没有工具结果的读取(交还时读的一屏、批做完后看的一眼)在下一条别的事件之前写出。模型回复与工具结果之间不插别的。
+ * The run record is written in causal order: observations read during a call and entered into the evidence ledger ([observed]) are held first and written right after that call's tool result;
+ * Reads without a tool result (the screen read at handback, the look after a batch finishes) are written before the next other event. Nothing is inserted between a model reply and its tool result.
  */
 internal class RecordOrder(private val sink: RunSink) : RunSink {
     private val pending = mutableListOf<RunEvent.Observed>()
@@ -20,7 +20,7 @@ internal class RecordOrder(private val sink: RunSink) : RunSink {
         if (e is RunEvent.ToolResult) flush()
     }
 
-    override fun media(mediaId: Int, png: ByteArray) = sink.media(mediaId, png)
+    override fun media(runId: String?, mediaId: Int, png: ByteArray) = sink.media(runId, mediaId, png)
 
     private fun flush() {
         val out = synchronized(pending) { pending.toList().also { pending.clear() } }

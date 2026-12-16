@@ -26,13 +26,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
 
-/** 音乐库审批卡上的 App 字段;不是真实包名。 */
-private const val MUSIC_CONFIRM_APP = "mika:music"
+/** The App field on the music-library approval card; not a real package name. */
+private const val MUSIC_CONFIRM_APP = "shiina:music"
 
 internal object AudioGenerate : AgentTool {
     override val capability: String get() = AUDIO
     override val verb = Verb.AudioGenerate
-    override val label = "生成语音"
+    override val label = "Generate speech"
     override val risk = Risk.Write
     override val offScreen = true
     override val logged = true
@@ -87,7 +87,7 @@ internal object AudioGenerate : AgentTool {
 internal class AudioSave(private val ask: Boolean) : AgentTool {
     override val capability: String get() = AUDIO
     override val verb = Verb.AudioSave
-    override val label = "保存音频"
+    override val label = "Save audio"
     override val risk = Risk.Write
     override val offScreen = true
     override val logged = true
@@ -100,10 +100,10 @@ internal class AudioSave(private val ask: Boolean) : AgentTool {
 
     override fun available(ctx: ToolContext) = ctx[AudioCapability.KEY]?.let { it.port != null && it.saveEnabled } == true
 
-    /** 保存是改到音乐库的一步:默认每次都要用户这一次的同意。 */
+    /** Saving changes the music library: by default it always needs the user's one-time consent. */
     override fun approvalRisk(args: JsonObject): ApprovalRisk = if (ask) {
         ApprovalRisk(ActionRisk.Change, ask = ConfirmationRequest(
-            IrrevAction.other, "", "保存音频到音乐库:${nameOf(args)}", null, MUSIC_CONFIRM_APP,
+            IrrevAction.other, "", "Save audio to music library:${nameOf(args)}", null, MUSIC_CONFIRM_APP,
         ))
     } else {
         ApprovalRisk(ActionRisk.Change)
@@ -154,11 +154,11 @@ private fun failure(e: Throwable): ToolExecution = when (e) {
     else -> fail("audio_failed", e.message?.take(300) ?: "Speech generation failed.")
 }
 
-/** 让 Mika 在本机主动说一句;默认不提供,用户在声音设置里打开后才给。 */
+/** Let Shiina speak up locally on its own; not offered by default, only after the user enables it in voice settings. */
 internal object Speak : AgentTool {
     override val capability: String get() = AUDIO
     override val verb = Verb.Speak
-    override val label = "说话"
+    override val label = "Speak"
     override val risk = Risk.Read
     override val offScreen = true
     override val entry = Entry.Opens

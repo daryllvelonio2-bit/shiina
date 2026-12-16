@@ -9,6 +9,7 @@ import com.example.shiina.core.cap.slack.SlackMessage
 import com.example.shiina.core.run.Channel
 import com.example.shiina.core.run.ChannelInputSink
 import com.example.shiina.core.run.ChannelPeer
+import com.example.shiina.core.run.ChannelPairing as Pairing
 import com.example.shiina.core.run.Delivery
 import com.example.shiina.core.run.SendOutcome
 import com.example.shiina.core.run.sendOutcomeOf
@@ -20,7 +21,7 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 /**
- * P199 app-side Slack adapter (Mika `SlackChannel`, adapted):
+ * P199 app-side Slack adapter (Shiina `SlackChannel`, adapted):
  * DMs only from the bound owner; channels only @mentions the group
  * policy lets in. Socket events are STAGED to disk before the socket
  * acks their envelope ([stageIncoming]), then drained serially:
@@ -248,10 +249,7 @@ class SlackChannelAdapter(
     private suspend fun dispatch(pending: PendingChannelMessage, input: ChannelInputSink) =
         inbox.dispatch(pending, input, acknowledge = { state.journal.acknowledge(pending.messageId) })
 
-    private fun isPairingCommand(text: String): Boolean {
-        val lower = text.trim().lowercase()
-        return lower.startsWith("!pair ") || lower.startsWith("/pair ")
-    }
+    private fun isPairingCommand(text: String): Boolean = Pairing.isPairingCommand(text)
 
     companion object {
         const val ID = "slack"

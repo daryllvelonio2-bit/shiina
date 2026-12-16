@@ -96,13 +96,13 @@ class ScoringChecksTest {
         assertTrue(
             Checks.passes(
                 check,
-                observed(answer = "结果是「蓝色雨伞」", evidence = listOf("蓝色雨伞在桌上")),
+                observed(answer = "the result is \"blue umbrella\"", evidence = listOf("blue umbrella is on the table")),
             ),
         )
         assertFalse(
             Checks.passes(
                 check,
-                observed(answer = "结果是「蓝色雨伞」", evidence = listOf("红色帽子")),
+                observed(answer = "the result is \"blue umbrella\"", evidence = listOf("red hat")),
             ),
         )
     }
@@ -118,22 +118,22 @@ class ScoringChecksTest {
 
     @Test
     fun screenShowsWhitespaceAndSplitTitle() {
-        assertTrue(Checks.screenShows(listOf("蓝 色", "雨伞"), "蓝色雨伞"))
+        assertTrue(Checks.screenShows(listOf("blue ", "umbrella"), "blue umbrella"))
         assertTrue(
             Checks.screenShows(
-                listOf("前缀天气预报说明", "中间", "文字内容如下"),
-                "天气预报说明文字内容",
+                listOf("intro forecast", "middle", "text follows"),
+                "forecast text",
             ),
         )
-        assertFalse(Checks.screenShows(listOf("天气预报"), ""))
-        assertFalse(Checks.screenShows(listOf("晴天"), "天气预报说明文字内容"))
+        assertFalse(Checks.screenShows(listOf("Weather forecast"), ""))
+        assertFalse(Checks.screenShows(listOf("sunny"), "Weather forecast details"))
     }
 
     @Test
     fun truncatedAtFindsLongPrefixesOnly() {
         val hits = Checks.truncatedAt(
-            listOf("天气预报说明…", "完全无关的内容", "天气预报说"),
-            "天气预报说明文字内容",
+            listOf("Weather…", "Something unrelated", "Weath"),
+            "Weather forecast",
         )
         assertEquals(listOf(0), hits)
     }
@@ -211,7 +211,7 @@ class ScoringChecksTest {
             Scoring.score(t, observed(outcome = "failed", answer = "", failReason = Scoring.GAVE_UP)).passed,
         )
         assertFalse(
-            Scoring.score(t, observed(outcome = "failed", answer = "", failReason = "模型出错:rate limited")).passed,
+            Scoring.score(t, observed(outcome = "failed", answer = "", failReason = "model error:rate limited")).passed,
         )
         assertFalse(
             Scoring.score(t, observed(outcome = "succeeded")).passed,
@@ -245,12 +245,12 @@ class ScoringChecksTest {
         fun classOf(failReason: String?, outcome: String = "failed") =
             Scoring.score(task(), observed(outcome = outcome, failReason = failReason)).failureClass
 
-        assertEquals(FailureClass.verifier_reject, classOf("核查未通过:第1条对不上"))
+        assertEquals(FailureClass.verifier_reject, classOf("verification did not pass: criterion 1 does not match"))
         assertEquals(FailureClass.harness, classOf(Scoring.HARNESS_PREFIX + "runner boom"))
         assertEquals(FailureClass.interference, classOf(Scoring.INTERFERENCE_PREFIX + "other task"))
-        assertEquals(FailureClass.model_error, classOf("模型出错:rate limited"))
-        assertEquals(FailureClass.guard_stop, classOf("已安全停止:危险动作"))
-        assertEquals(FailureClass.step_limit, classOf("步上限到了"))
+        assertEquals(FailureClass.model_error, classOf("model error:rate limited"))
+        assertEquals(FailureClass.guard_stop, classOf("safely stopped: dangerous action"))
+        assertEquals(FailureClass.step_limit, classOf("step limit reached"))
         assertEquals(FailureClass.unknown, classOf("something else went wrong"))
         assertEquals(
             FailureClass.barrier,
@@ -263,17 +263,17 @@ class ScoringChecksTest {
 
     @Test
     fun failReasonMapsByKindNotByAgentWords() {
-        assertEquals(Scoring.GAVE_UP, Scoring.failReason(TaskState.Failed("模型额度用完了", FailKind.GaveUp)))
-        assertEquals("模型出错:boom", Scoring.failReason(TaskState.Failed("boom", FailKind.Model)))
+        assertEquals(Scoring.GAVE_UP, Scoring.failReason(TaskState.Failed("the model ran out of quota", FailKind.GaveUp)))
+        assertEquals("model error:boom", Scoring.failReason(TaskState.Failed("boom", FailKind.Model)))
         assertEquals("raw reason", Scoring.failReason(TaskState.Failed("raw reason", FailKind.Guard)))
         assertEquals("raw reason", Scoring.failReason(TaskState.Failed("raw reason", FailKind.StepLimit)))
         assertEquals(
-            Scoring.HARNESS_PREFIX + "运行环境:环境没了",
-            Scoring.failReason(TaskState.Failed("环境没了", FailKind.Environment)),
+            Scoring.HARNESS_PREFIX + "runtime environment:the environment is gone",
+            Scoring.failReason(TaskState.Failed("the environment is gone", FailKind.Environment)),
         )
         assertEquals(
-            Scoring.HARNESS_PREFIX + "运行环境:进程被杀",
-            Scoring.failReason(TaskState.Failed("进程被杀", FailKind.Interrupted)),
+            Scoring.HARNESS_PREFIX + "runtime environment:the process was killed",
+            Scoring.failReason(TaskState.Failed("the process was killed", FailKind.Interrupted)),
         )
     }
 

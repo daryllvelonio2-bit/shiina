@@ -20,7 +20,7 @@ import java.io.File
  * Core `Delivery`/`DeliveryRecord` carry no serializer, so persistence
  * goes through the DTOs below (app-side only; core untouched).
  *
- * Retention (Mika FileOutboxStore parity): Pending/Attempting records
+ * Retention (Shiina FileOutboxStore parity): Pending/Attempting records
  * are never dropped; ended ones (Delivered/Failed/Uncertain) keep only
  * the most recent [LEDGER_MAX_ENDED], just-saved ids always kept, so
  * the file does not grow without bound. Core's retainRecent is

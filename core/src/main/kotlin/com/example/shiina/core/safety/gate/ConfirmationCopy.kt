@@ -4,19 +4,19 @@ import com.example.shiina.core.cap.root.ROOT_CONFIRM_APP
 import com.example.shiina.core.model.takeWhole
 
 /**
- * 确认卡片和通知上的文字(纯文本规则)。字段都是模型写的:只当纯文本用(不解析任何标记);
- * 换行、行分隔符压成空格,去掉控制字符、零宽字符和文字方向控制符;
- * 字段里的「·」和冒号换成别的符号,拼不出假的「· 金额:」一类字段。
+ * Text on confirmation cards and notifications (plain-text rules). All fields are model-written: used as plain text only (no markup is parsed);
+ * newlines and line separators collapse to spaces; control characters, zero-width characters and text-direction controls are removed;
+ * the middle dot and colons in fields are replaced with other symbols, so fake fields like "· Amount:" cannot be assembled.
  *
- * 措辞走宿主的字符串资源,这里用固定英文说明交给宿主的通知通道(和 ResultDelivery 同一做法);
- * 宿主的通知/卡片照此拼装,不自己拼模型字段。P31 (core; Mika's ConfirmationCopy 纯子集).
+ * Wording normally comes from host string resources; here fixed English is used to describe what is handed to the host's notification channel (same approach as ResultDelivery);
+ * the host assembles notifications/cards from this and never splices model fields itself. P31 (core; ConfirmationCopy plain subset).
  */
 object ConfirmationCopy {
-    /** 收起时那一行里内容显示的字数。 */
+    /** Characters of content shown in the collapsed line. */
     const val CONTENT_MAX = 60
-    /** 展开的卡片和通知里内容最多显示的字数(和申报时的上限一致)。 */
+    /** Max characters of content shown in the expanded card and notification (matches the limit at declaration time). */
     const val DETAIL_MAX = 200
-    /** 确认卡片上的说明:只有申报里写明的操作要你同意,每次只同意这一次。 */
+    /** Note on the confirmation card: only the action declared here needs your approval, and only for this once. */
     const val NOTE = "Only the action shown here is approved, once."
 
     fun actionLabel(action: IrrevAction): String = when (action) {
@@ -28,17 +28,17 @@ object ConfirmationCopy {
         IrrevAction.other -> "Action"
     }
 
-    /** root 命令不在哪个 App 里:卡片标题说是 root 命令,「在哪里」说整部手机,命令整条显示(会改动东西的才问)。 */
+    /** A root command lives in no app: the card title says root command, the "where" field says the whole phone, and the full command is shown (only things that change something are asked about). */
     private fun root(r: ConfirmationRequest) = r.app == ROOT_CONFIRM_APP
 
     fun title(r: ConfirmationRequest): String =
         if (root(r)) "Confirm root command" else "Confirm ${actionLabel(r.action)}"
 
-    /** 收起的一行:「在 <App 名> · 对象:<对谁> · 内容:<前 60 字> · 金额:<多少>」;空的字段不写。 */
+    /** The collapsed line: "In <app name> · Target:<who> · Content:<first 60 chars> · Amount:<how much>"; empty fields are omitted. */
     fun body(r: ConfirmationRequest, appName: String): String =
         fields(r, appName, CONTENT_MAX).joinToString(" · ")
 
-    /** 展开的卡片和通知大字:一行一个字段,内容显示完整(最多 200 字)。 */
+    /** The expanded card/notification body: one field per line, content shown in full (at most 200 chars). */
     fun detail(r: ConfirmationRequest, appName: String): String =
         fields(r, appName, if (root(r)) Int.MAX_VALUE else DETAIL_MAX).joinToString("\n")
 
@@ -57,6 +57,6 @@ object ConfirmationCopy {
 
     private fun plain(s: String): String = s.replace(INVISIBLE, "").replace(SPACES, " ")
         .filterNot { Character.isISOControl(it) }
-        .replace('·', '/').replace(':', '∶').replace('：', '∶')
+        .replace('·', '/').replace(':', '∶').replace('\uFF1A', '∶')
         .trim()
 }

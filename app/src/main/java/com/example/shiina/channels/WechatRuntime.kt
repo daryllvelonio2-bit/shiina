@@ -16,10 +16,10 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 /**
- * P199 app-side WeChat runtime (Mika `WechatRuntime`): ilink long-poll
+ * P199 app-side WeChat runtime (Shiina `WechatRuntime`): ilink long-poll
  * session, QR login binding (confirm = bound owner + context token from
  * the next inbound message), keep-alive via [WechatKeepAliveService].
- * HTTP goes through NetProxy.shared (the settings proxy), as in Mika.
+ * HTTP goes through NetProxy.shared (the settings proxy), as in Shiina.
  */
 class WechatRuntime(
     context: Context,

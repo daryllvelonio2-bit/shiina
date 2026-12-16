@@ -9,22 +9,22 @@ import com.example.shiina.core.tool.Verb
 import com.example.shiina.core.screen.uistate.sessions
 
 /**
- * 一套屏幕工具里的一个:名字是 `<屏>_<动词>`,只作用在 [family] 那块屏上(分发器在调用前记下它)。
- * 说明用共用模板 prompts/tools/<动词>.md(这块屏有自己的一份时用 <屏>_<动词>.md),模板里点名的工具都换成这一套的名字。
+ * One tool in a screen-tool set: its name is `<screen>_<verb>`, acting only on the [family] screen (the dispatcher records which screen it is before calling).
+ * Descriptions use the shared template prompts/tools/<verb>.md (when this screen has its own, <screen>_<verb>.md), with tools named in the template replaced by this set's names.
  */
 internal abstract class ScreenTool(val family: ScreenFamily, val base: String) : AgentTool {
     final override val name: String = family.tool(base)
     override val capability: String get() = family.id
-    /** 手机这一套里结果是文字的可从沙箱调;看图的(图片结果、要视觉模型)不开放。 */
+    /** Text results in the phone set may be called from the sandbox; image-seeing ones (image results, needing a vision model) are not opened up. */
     override val sandboxCallable: Boolean get() = family.sandboxCallable && verb !in IMAGE_VERBS
     override val promptFile: String get() = if (base in family.ownPrompts) name else base
 
-    /** 这块屏接上了端口才提供;[usable] 是各工具另外的条件。 */
+    /** Provided only when this screen has a port connected; [usable] is each tool's additional condition. */
     final override fun available(ctx: ToolContext): Boolean = family.id in ctx.sessions && usable(ctx)
 
     protected open fun usable(ctx: ToolContext): Boolean = true
 
-    /** 说明全文:模板里的 {{动词}} 换成这一套里的工具名,{{keys}} 是这块屏能按的键。 */
+    /** The full description: {{verb}} in the template becomes this set's tool names, {{keys}} are the keys this screen can press. */
     protected fun describe(vararg vars: Pair<String, Any?>): String =
         Prompts.tool(promptFile, *(MIRRORED.map { it to family.tool(it) } + ("keys" to keyNames(family)) + vars).toTypedArray())
 
@@ -33,17 +33,17 @@ internal abstract class ScreenTool(val family: ScreenFamily, val base: String) :
     companion object {
         private val IMAGE_VERBS = setOf(Verb.Screenshot, Verb.Describe, Verb.FindVisually)
 
-        /** 每块屏都有的动词,按发给模型的顺序。 */
+        /** Verbs every screen has, in the order sent to the model. */
         val MIRRORED = listOf(
             "observe", "list_elements", "screenshot", "describe", "find_visually",
             "tap", "scroll", "swipe", "type_text", "clear_text", "back", "press_key", "diagnose",
         )
 
-        /** 一块屏上 press_key 能按的键名。 */
+        /** Key names press_key can press on one screen. */
         fun keyNames(f: ScreenFamily): String =
             PressKeys.BY_NAME.filterValues { f.keys == null || it in f.keys }.keys.joinToString()
 
-        /** 一块屏的那一套屏幕工具,按 [MIRRORED] 的顺序。 */
+        /** One screen's set of screen tools, in [MIRRORED] order. */
         fun of(f: ScreenFamily): List<AgentTool> = listOf(
             Observe(f), ListElements(f), Screenshot(f), Describe(f), FindVisually(f),
             Tap(f), Scroll(f), Swipe(f), TypeText(f), ClearText(f), Back(f), PressKey(f), Diagnose(f),

@@ -42,6 +42,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.ChatLogic
+import com.example.shiina.core.frontdesk.DeskAttribution
+import com.example.shiina.core.frontdesk.DeskInitiator
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
@@ -67,7 +69,7 @@ fun TimeMarkLine(ms: Long) {
 }
 
 @Composable
-fun UserTurn(msg: ChatMsg, state: ChatState? = null) {
+fun UserTurn(msg: ChatMsg, state: ChatState? = null, source: String? = null) {
     val c = LocalShiinaColors.current
     val bubble: @Composable () -> Unit = {
         Column(
@@ -77,15 +79,89 @@ fun UserTurn(msg: ChatMsg, state: ChatState? = null) {
             if (msg.attachments.isNotEmpty()) FileCards(msg.attachments)
             Surface(color = c.userBubble, shape = RoundedCornerShape(16.dp), modifier = Modifier.widthIn(max = 320.dp)) {
                 if (msg.text.isNotEmpty()) {
-                    Text(
-                        msg.text, style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp)),
-                        color = c.ink, modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-                    )
+                    if (source == null) {
+                        Text(
+                            msg.text, style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                            color = c.ink, modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                        )
+                    } else {
+                        UserBubbleText(msg.text, source)
+                    }
                 }
             }
         }
     }
     if (state != null) MessageLongPress(msg, state) { bubble() } else bubble()
+}
+
+/**
+ * The words of a user turn with the small grey attribution line naming who
+ * handed them over (upstream `UserBubbleText`): the line sits at the end of the
+ * text's last line, baseline-aligned, exactly like a messenger's timestamp; when
+ * it does not fit there it gets its own line, right-aligned. Without a source the
+ * bubble is a plain text block.
+ */
+@Composable
+private fun UserBubbleText(words: String, source: String) {
+    val c = LocalShiinaColors.current
+    val style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp))
+    val padding = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
+    val lastLine = remember { IntArray(1) }
+    androidx.compose.ui.layout.Layout(
+        content = {
+            Text(words, style = style, color = c.ink, onTextLayout = { r ->
+                lastLine[0] = if (r.lineCount == 0) 0 else kotlin.math.ceil(r.getLineRight(r.lineCount - 1)).toInt()
+            })
+            Text(source, style = ShiinaType.Micro, color = c.ink3, maxLines = 1)
+        },
+        modifier = padding,
+    ) { measurables, constraints ->
+        val text = measurables[0].measure(constraints.copy(minWidth = 0))
+        val tag = measurables[1].measure(androidx.compose.ui.unit.Constraints())
+        val gap = 8.dp.roundToPx()
+        val tail = lastLine[0] + gap + tag.width
+        val inline = !constraints.hasBoundedWidth || tail <= constraints.maxWidth
+        val width = maxOf(text.width, if (inline) tail else tag.width)
+            .coerceAtMost(if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE)
+        val textBase = text[androidx.compose.ui.layout.LastBaseline]
+        val tagBase = tag[androidx.compose.ui.layout.FirstBaseline]
+        val tagY = if (inline && textBase != androidx.compose.ui.layout.AlignmentLine.Unspecified &&
+            tagBase != androidx.compose.ui.layout.AlignmentLine.Unspecified
+        ) {
+            textBase - tagBase
+        } else if (inline) text.height - tag.height else text.height + 2.dp.roundToPx()
+        val height = maxOf(text.height, tagY + tag.height)
+        layout(width, height) {
+            text.placeRelative(0, 0)
+            tag.placeRelative(width - tag.width, tagY)
+        }
+    }
+}
+
+/**
+ * Who handed over the turn that starts at [index]: the origin its task card
+ * carries (see [TaskCard.origin]), read from the run record — else, for a page
+ * painted from stored turns, the turn's own recorded source ([ChatMsg.source]).
+ * Null for a turn started on this phone, so no line is drawn.
+ */
+fun taskSourceLabel(items: List<ChatItem>, index: Int): String? {
+    for (i in index + 1 until items.size) {
+        when (val item = items[i]) {
+            is ChatItem.Task -> sourceLabel(item.card.origin)?.let { return it }
+            // The next user turn begins a new exchange: nothing left to attribute.
+            is ChatItem.Msg -> if (item.msg.role == Role.User) break
+            is ChatItem.Work -> Unit
+        }
+    }
+    return sourceLabel((items.getOrNull(index) as? ChatItem.Msg)?.msg?.source)
+}
+
+/** Upstream DirectTurn.sourceLabel: the three initiators that get a line; a phone turn says nothing. */
+fun sourceLabel(origin: String?): String? = when (DeskAttribution.initiator(origin)) {
+    DeskInitiator.Computer -> "From a computer"
+    DeskInitiator.Channel -> "From a channel"
+    DeskInitiator.Schedule -> "Scheduled task"
+    null -> null
 }
 
 /** P69 FileCards for file/attachment turns. */
@@ -116,7 +192,7 @@ fun AssistantTurn(msg: ChatMsg, onUndoMemory: (NoteLine) -> Unit = {}, state: Ch
             Surface(color = c.answer, shape = RoundedCornerShape(16.dp), modifier = Modifier.widthIn(max = 360.dp)) {
                 Column(Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
                     // P72: assistant bubbles render Markdown; P70 splits a
-                    // pre-sources-era "依据:" tail into the evidence capsule.
+                    // pre-sources-era "evidence:" tail into the evidence capsule.
                     val (main, _) = splitEvidence(msg.text)
                     MarkdownText(main)
                 }
@@ -427,7 +503,7 @@ fun evidenceSource(
     return EvidenceSource(place, shots.filter { it.step == lastStep }.map { it.mediaId }.distinct())
 }
 
-private const val WEBSITE_PREFIX = "网站 "
+private const val WEBSITE_PREFIX = "Website "
 
 private fun evidencePlaceLabel(place: String, appLabel: (String) -> String): String = when {
     place.startsWith(WEBSITE_PREFIX) -> place.removePrefix(WEBSITE_PREFIX)
@@ -437,14 +513,14 @@ private fun evidencePlaceLabel(place: String, appLabel: (String) -> String): Str
     else -> place
 }
 
-/** "Sources · <place> · N screenshots" — segments omitted when unknown (Mika sourceLabel). */
+/** "Sources · <place> · N screenshots" — segments omitted when unknown (Shiina sourceLabel). */
 fun sourceLabel(source: EvidenceSource?): String = listOfNotNull(
     "Sources",
     source?.place,
     source?.screenshots?.size?.takeIf { it > 0 }?.let { n -> if (n == 1) "1 screenshot" else "$n screenshots" },
 ).joinToString(" · ")
 
-/** P70: answer/evidence split for pre-sources-era text ("依据: …" tail). */
+/** P70: answer/evidence split for pre-sources-era text ("evidence: ..." tail). */
 fun splitEvidence(answer: String): Pair<String, String?> {
     val m = EVIDENCE_SPLIT.find(answer) ?: return answer.trim() to null
     val evidence = answer.substring(m.range.last + 1).trim()
@@ -453,4 +529,4 @@ fun splitEvidence(answer: String): Pair<String, String?> {
     return main to evidence
 }
 
-private val EVIDENCE_SPLIT = Regex("""(^|\n|[。.!！?？]\s*)[\s*#>\-]*\**(?:依据|证据|来源)\**\s*[:：]\**""")
+private val EVIDENCE_SPLIT = Regex("""(^|\n|[.!?]\s*)[\s*#>\-]*\**(?:evidence|source)\**\s*[:]\**""")

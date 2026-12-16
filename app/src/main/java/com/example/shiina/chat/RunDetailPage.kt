@@ -141,9 +141,10 @@ fun RunDetailPage(
                 // sources still zoom after the process (or its 48-entry
                 // pixel cache) is gone.
                 resolvePng = { id ->
-                    SourcePixelStore.get(id)
-                        ?: state.runIdFor(taskId)?.let { rid ->
-                            com.example.shiina.runrecords.RunEventsStore.screenFile(ctx, rid, id)?.readBytes()
+                    val rid = state.runIdFor(taskId)
+                    SourcePixelStore.get(rid, id)
+                        ?: rid?.let {
+                            com.example.shiina.runrecords.RunEventsStore.screenFile(ctx, it, id)?.readBytes()
                         }
                 },
             )

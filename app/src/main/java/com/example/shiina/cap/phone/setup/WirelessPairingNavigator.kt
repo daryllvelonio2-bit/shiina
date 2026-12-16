@@ -16,12 +16,13 @@ import com.example.shiina.a11y.ScreenAccessibility
 import com.example.shiina.a11y.SystemPickers
 import com.example.shiina.a11y.breadthFirst
 import com.example.shiina.a11y.selfAndAncestors
+import com.example.shiina.device.SystemPackages
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** 用户从 Mika 发起配对后，打开无线调试和配对窗口。系统 WLAN 提示由用户确认。 */
+/** After the user starts pairing from Shiina, open wireless debugging and the pairing window. The user confirms the system WLAN prompt. */
 internal object WirelessPairingNavigator {
     private const val TIMEOUT_MS = 60_000L
     private const val CHECK_INTERVAL_MS = 400L
@@ -32,13 +33,13 @@ internal object WirelessPairingNavigator {
     private const val MAX_ROW_NODES = 24
     private const val MAX_CLICK_ATTEMPTS = 2
 
-    private val developerTitles = setOf("Developer options", "开发者选项", "开发人员选项", "開發人員選項", "開發者選項")
-    private val wirelessTitles = setOf("Wireless debugging", "无线调试", "無線偵錯", "無線除錯", "無線調試")
-    private val wirelessSwitchTitles = setOf("Enable wireless debugging", "Use wireless debugging", "启用无线调试", "啟用無線偵錯", "啟用無線調試")
-    private val pairingTitles = setOf("Pair device with pairing code", "使用配对码配对设备", "输入配对码配对设备", "使用配對碼配對裝置")
+    private val developerTitles = setOf("Developer options")
+    private val wirelessTitles = setOf("Wireless debugging")
+    private val wirelessSwitchTitles = setOf("Enable wireless debugging", "Use wireless debugging")
+    private val pairingTitles = setOf("Pair device with pairing code")
     private val switchIds = setOf("android:id/switch_widget", "android:id/checkbox")
     private val dialogIds = setOf("alertTitle", "button1", "button2")
-    private val consentPackages = setOf("android", "com.android.systemui")
+    private val consentPackages = setOf("android", SystemPackages.SYSTEM_UI)
 
     suspend fun openPairing(
         context: Context,
@@ -76,7 +77,7 @@ internal object WirelessPairingNavigator {
                 } else {
                     emptyList()
                 }
-                // 部分厂商把确认框和设置页放进同一窗口。等用户点完再继续找配对入口。
+                // Some vendors put the confirmation dialog and the settings page in one window. Wait for the user to tap before continuing to look for the pairing entry.
                 val hasDialog = nodes.any { it.isDialogControl() }
                 onConfirmation(hasDialog || foregroundPackage in consentPackages || settingsSeen && wirelessSwitchTapped && nodes.isEmpty())
                 if (nodes.isEmpty() || hasDialog) {
@@ -119,7 +120,7 @@ internal object WirelessPairingNavigator {
                 } else {
                     null
                 }
-                // 开关变化期间设置页可能先刷新再弹出 WLAN 确认框。等配对入口稳定后再点。
+                // While the switch changes, the settings page may refresh first and then pop the WLAN confirmation dialog. Tap only once the pairing entry is stable.
                 if (pairingRow != null && pairingRowVisible) {
                     if (pairingRow.runAction(AccessibilityNodeInfo.ACTION_CLICK) || tapVisibleNode(service, pairingRow)) return@withTimeoutOrNull true
                     if (++pairingAttempts == MAX_CLICK_ATTEMPTS) return@withTimeoutOrNull false
@@ -160,7 +161,7 @@ internal object WirelessPairingNavigator {
             .getOrNull()?.activityInfo?.packageName
     }
 
-    /** 使用当前系统语言的设置原文，厂商删改资源名时继续用内置常见译名。 */
+    /** Use the Settings text in the current system language; when a vendor removes or renames resources, keep using the built-in common translations. */
     @SuppressLint("DiscouragedApi")
     private fun Resources?.strings(settings: String, vararg names: String): List<String> {
         val resources = this ?: return emptyList()

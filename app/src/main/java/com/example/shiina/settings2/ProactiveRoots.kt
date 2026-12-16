@@ -139,7 +139,7 @@ fun ProactiveRoot(onBack: () -> Unit) {
 
 /**
  * P227/P193 ProactiveDiag destination — diagnostics over the LIVE producer
- * (Mika `ProactiveDiagScreen`, minus LearnRunner counts which Shiina has no
+ * (Shiina `ProactiveDiagScreen`, minus LearnRunner counts which Shiina has no
  * producer for yet, said plainly below).
  *
  * Everything reads [ProactiveRuntime.current] — never builds one: with no
@@ -147,7 +147,7 @@ fun ProactiveRoot(onBack: () -> Unit) {
  * listener state (connected / unauthorized / unbound), today's inbox
  * counts, proactive budget usage, hint feedback, triage status/counts,
  * retry-failed action, sensitive-inference state (P193: never produced,
- * Mika LearnRunner runs with `sensitive = { false }`), and the newest 20
+ * Shiina LearnRunner runs with `sensitive = { false }`), and the newest 20
  * inbox records with their triage labels (reason as plain text).
  */
 @Composable

@@ -8,21 +8,21 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
 /**
- * 经 USB 的电脑连接:电脑用 adb 打开、只在本机回环上监听,电脑经 `adb forward` 连进来。
- * 这里是和电脑之间的约定:连接信息文件的内容、电脑上跑的脚本。都只用安卓原版 sh 和 toybox 里有的命令。
+ * Connection from a computer over USB: the computer uses adb to open it and listens only on the local loopback; the computer connects in via `adb forward`.
+ * The agreement with the computer lives here: the contents of the connection-information file and the script run on the computer. Only commands available in the stock Android sh and toybox are used.
  */
 object McpUsb {
-    /** 连接信息文件名,放在 App 的外部文件目录里:安卓 11 起别的 App 读不到,电脑经 USB 调试以 shell 身份读。 */
+    /** The connection-information file name, placed in the app's external files directory: other apps cannot read it from Android 11 on, and the computer reads it over USB debugging as shell. */
     const val INFO_FILE = "mcp-usb.json"
 
-    /** 电脑上跑的脚本文件名,和「用电脑启动」的脚本放在一起。 */
+    /** The script file name run on the computer, kept alongside the "start from the computer" script. */
     const val SCRIPT = "connect-computer.sh"
 
     private val pretty = Json { prettyPrint = true }
 
     /**
-     * 连接信息:电脑上的 MCP 客户端要填的地址和请求头,加上要先跑的端口转发。
-     * [boot] 是这次开机的编号(和 shell 里 `settings get global boot_count` 读到的一样),脚本据此认出不是上次开机留下的旧文件。
+     * Connection information: the address and request headers the MCP client on the computer must fill in, plus the port forwarding to run first.
+     * [boot] is this boot's id (the same as `settings get global boot_count` reads in the shell); the script uses it to recognise a stale file left over from a previous boot.
      */
     fun info(port: Int, token: String, boot: String): String = pretty.encodeToString(
         kotlinx.serialization.json.JsonObject.serializer(),
@@ -39,21 +39,21 @@ object McpUsb {
         },
     ) + "\n"
 
-    /** 电脑上把本机端口转到手机回环端口的命令;拔插数据线后要再跑一次。 */
+    /** The command on the computer that forwards the local port to the phone's loopback port; run it again after replugging the cable. */
     fun forward(port: Int) = "adb forward tcp:$port tcp:$port"
 
     /**
-     * 电脑经 USB 调试跑的脚本(`adb shell sh <scriptPath>`,关掉时末尾加 `off`)。不带任何口令或令牌,可以一直放着。
-     * 打开:先跑一次「用电脑启动」的脚本 [helperScript](手机助手不在就起,在就说一句),
-     * 再以 shell 身份起 Mika 的前台服务 [component]、动作 [onAction],等到这次开机的连接信息文件 [infoPath] 写好,把它打出来。
-     * 关掉:起同一服务、动作 [offAction],等连接信息文件被删掉(令牌随之作废)。
-     * 不是 shell 身份时不跑:服务只收持有 shell 级权限的调用方,普通 App 起不了它。
+     * The script run on the computer over USB debugging (`adb shell sh <scriptPath>`, with `off` appended when turning off). It carries no password or token and can stay in place permanently.
+     * Turning on: first run the "start from the computer" script [helperScript] once (starts the phone assistant when absent, says so when present),
+     * then as shell start Shiina's foreground service [component] with action [onAction], wait until this boot's connection-information file [infoPath] is written, and print it out.
+     * Turning off: start the same service with action [offAction], and wait until the connection-information file is deleted (invalidating the token).
+     * When not running as shell, do not run: the service only accepts callers holding shell-level permission, and ordinary apps cannot start it.
      */
     fun script(scriptPath: String, helperScript: String, infoPath: String, component: String, onAction: String, offAction: String, port: Int): String {
         val again = "adb shell sh $scriptPath"
         return """
             |#!/system/bin/sh
-            |# Written by Mika. Lets AI tools on a computer use Mika over USB: $again   (turn off: $again off)
+            |# Written by Shiina. Lets AI tools on a computer use Shiina over USB: $again   (turn off: $again off)
             |if [ "${'$'}(id -u)" != "2000" ]; then
             |  echo "Run this from a computer over USB: $again"
             |  exit 1
@@ -65,7 +65,7 @@ object McpUsb {
             |  i=0
             |  while [ -f "${'$'}info" ]; do
             |    i=${'$'}((i + 1))
-            |    if [ ${'$'}i -gt 10 ]; then echo "Mika did not confirm. Open Mika > Settings > Computer access (MCP) and turn off USB there."; exit 1; fi
+            |    if [ ${'$'}i -gt 10 ]; then echo "Shiina did not confirm. Open Shiina > Settings > Computer access (MCP) and turn off USB there."; exit 1; fi
             |    sleep 1
             |  done
             |  echo "Computer access over USB is off. The old token no longer works."
@@ -76,11 +76,11 @@ object McpUsb {
             |fi
             |boot=${'$'}(settings get global boot_count 2>/dev/null)
             |out=${'$'}(am start-foreground-service -n ${quote(component)} -a ${quote(onAction)} 2>&1)
-            |case "${'$'}out" in *rror*|*xception*) echo "${'$'}out"; echo "Is Mika installed and up to date?"; exit 1 ;; esac
+            |case "${'$'}out" in *rror*|*xception*) echo "${'$'}out"; echo "Is Shiina installed and up to date?"; exit 1 ;; esac
             |i=0
             |until grep -q "\"boot\": *\"${'$'}boot\"" "${'$'}info" 2>/dev/null; do
             |  i=${'$'}((i + 1))
-            |  if [ ${'$'}i -gt 15 ]; then echo "Mika did not open the connection. Open Mika > Settings > Computer access (MCP) to see why, then run this again."; exit 1; fi
+            |  if [ ${'$'}i -gt 15 ]; then echo "Shiina did not open the connection. Open Shiina > Settings > Computer access (MCP) to see why, then run this again."; exit 1; fi
             |  sleep 1
             |done
             |echo "Computer access over USB is on. On the computer, run: ${forward(port)}"

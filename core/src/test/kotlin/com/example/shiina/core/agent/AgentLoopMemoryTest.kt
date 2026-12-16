@@ -37,8 +37,8 @@ class AgentLoopMemoryTest {
     private fun Message.text() = plainText()
 
     private fun store() = memStore().apply {
-        add(MemoryKind.preference, "用户点外卖不要香菜", listOf("外卖"), manual).getOrThrow()
-        add(MemoryKind.fact, "用户的公司在张江", listOf("公司"), manual).getOrThrow()
+        add(MemoryKind.preference, "The user orders takeout without cilantro", listOf("takeout"), manual).getOrThrow()
+        add(MemoryKind.fact, "The user's office is in Zhangjiang", listOf("office"), manual).getOrThrow()
     }
 
     @Test fun blockInsertedBeforeTaskAfterContext() {
@@ -46,25 +46,26 @@ class AgentLoopMemoryTest {
         val model = FakeModel(finishReply)
         runBlocking {
             AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s)
-                .run("帮我点个外卖", listOf(Turn("查一下天气", "晴", "succeeded")))
+                .run("Order takeout for me", listOf(Turn("Check the weather", "Sunny", "succeeded")))
         }
         val msgs = model.requests.first().withoutRuntime().map { it.text() }
         assertTrue(msgs[0].startsWith(Conversation.HEADER))
         assertTrue(msgs[1].startsWith("Memories about the user"))
-        // 记忆总量装得下就全量注入:与本次任务词面无关的「公司在张江」也在(以前会被 BM25 检索丢掉)
-        assertTrue(msgs[1].contains("用户点外卖不要香菜"))
-        assertTrue(msgs[1].contains("张江"))
-        assertEquals("帮我点个外卖", msgs[2])
+        // When the whole memory fits, it is injected in full: "The user's office is in Zhangjiang" is lexically
+        // unrelated to this task but must still be there (BM25 retrieval used to drop it).
+        assertTrue(msgs[1].contains("The user orders takeout without cilantro"))
+        assertTrue(msgs[1].contains("Zhangjiang"))
+        assertEquals("Order takeout for me", msgs[2])
     }
 
     @Test fun unrelatedMemoryStillInjectedInFullMode() {
         val s = store()
         val model = FakeModel(finishReply)
         val loop = AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s)
-        runBlocking { loop.run("看看明天天气") }
+        runBlocking { loop.run("Check tomorrow's weather") }
         val msgs = model.requests.first().withoutRuntime().map { it.text() }
         assertTrue(msgs[0].startsWith("Memories about the user"))
-        assertEquals("看看明天天气", msgs[1])
+        assertEquals("Check tomorrow's weather", msgs[1])
         assertEquals(s.items.value.map { it.id }, loop.usedMemoryIds)
         assertTrue(s.items.value.all { it.useCount == 1 })
     }
@@ -73,67 +74,70 @@ class AgentLoopMemoryTest {
         val s = store()
         val events = mutableListOf<RunEvent>()
         val loop = AgentLoop(FakeModel(finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", sink = object : RunSink { override fun event(e: RunEvent) { events += e } }, memory = s)
-        runBlocking { loop.run("帮我点个外卖") }
+        runBlocking { loop.run("Order takeout for me") }
         val ids = s.items.value.map { it.id }
         assertEquals(ids, loop.usedMemoryIds)
         assertTrue(s.items.value.all { it.useCount == 1 })
         assertEquals(listOf(ids), events.filterIsInstance<RunEvent.MemoryUsed>().map { it.ids })
     }
 
-    // 用户让记住一件事:照常执行、存得下来
+    // The user asks to remember something: it runs as usual and the memory is saved.
     @Test fun savingAMemoryIsNotStrippedAsDiscussion() {
         val s = store()
         val said = UserUtterances()
         val save = ModelReply(listOf(Part.ToolCall("c1", "memory_save",
-            """{"kind":"preference","content":"用户希望回答简短","quote":"回答简短一点"}""")), StopReason.ToolUse, null)
+            """{"kind":"preference","content":"The user prefers short answers","quote":"Keep answers short"}""")), StopReason.ToolUse, null)
         val model = FakeModel(save, finishReply)
         runBlocking {
             AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = said), "B", memory = s)
-                .run("你自己总结一下:以后回答简短一点,写进记忆")
+                .run("Summarise on your own: keep answers short from now on; save it to memory")
         }
-        assertTrue("存下来了", "用户希望回答简短" in s.items.value.map { it.content })
+        assertTrue("saved", "The user prefers short answers" in s.items.value.map { it.content })
         val result = model.requests[1].last { it.role == Role.Tool }.parts.filterIsInstance<Part.ToolResult>().single().content
         assertTrue(result, "\"ok\":true" in result)
     }
 
-    // 改动成了(这里是存了记忆)之后拿 end_not_done 当收尾:先提醒一次 end_not_done 是没办成,办成了就用文字回答;不只小应用,结果自己说明改动成了的调用都这样
+    // After a change succeeded (here a memory was saved), end_not_done is questioned once: the first one is
+    // told the change did happen; after a real change the loop finishes with a text answer. Not just small
+    // apps -- every call whose result itself shows the change succeeded behaves this way.
     @Test fun endNotDoneRightAfterAChangeIsQuestionedOnce() {
         val s = store()
         val save = ModelReply(listOf(Part.ToolCall("c1", "memory_save",
-            """{"kind":"preference","content":"用户希望回答简短","quote":"回答简短一点"}""")), StopReason.ToolUse, null)
-        val end1 = ModelReply(listOf(Part.ToolCall("c2", "end_not_done", """{"message":"已记下,任务完成"}""")), StopReason.ToolUse, null)
-        val model = FakeModel(save, end1, com.example.shiina.core.testing.answerReply("记下了"))
+            """{"kind":"preference","content":"The user prefers short answers","quote":"Keep answers short"}""")), StopReason.ToolUse, null)
+        val end1 = ModelReply(listOf(Part.ToolCall("c2", "end_not_done", """{"message":"Noted; the task is done"}""")), StopReason.ToolUse, null)
+        val model = FakeModel(save, end1, com.example.shiina.core.testing.answerReply("Noted"))
         val end = runBlocking {
-            AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s).run("以后回答简短一点,记住")
+            AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s).run("Keep answers short from now on; remember that")
         }
         assertTrue(end.toString(), end is com.example.shiina.core.agent.TaskState.Succeeded)
         val notice = com.example.shiina.core.prompt.Feedback["loop.end_not_done_after_change"]
         assertTrue(model.requests[2].flatMap { it.parts }.filterIsInstance<Part.Text>().any { notice in it.text })
     }
 
-    // 屏幕上的点按成功只说明点下去了,不说明事办成了:之后调 end_not_done 照旧当场结束
+    // A successful screen tap only proves the tap landed, not that the task is done: a following
+    // end_not_done still ends the run at once.
     @Test fun endNotDoneAfterAScreenTapEndsAtOnce() {
         val tap = ModelReply(listOf(Part.ToolCall("c1", "phone_tap", """{"x":500,"y":500}""")), StopReason.ToolUse, null)
-        val end1 = ModelReply(listOf(Part.ToolCall("c2", "end_not_done", """{"message":"没有这个设置"}""")), StopReason.ToolUse, null)
+        val end1 = ModelReply(listOf(Part.ToolCall("c2", "end_not_done", """{"message":"No such setting"}""")), StopReason.ToolUse, null)
         val model = FakeModel(tap, end1)
-        val end = runBlocking { AgentLoop(model, toolDispatcher(FakeScreen()), "B").run("打开那个设置") }
+        val end = runBlocking { AgentLoop(model, toolDispatcher(FakeScreen()), "B").run("Open that setting") }
         val tapped = model.requests[1].last { it.role == Role.Tool }.parts.filterIsInstance<Part.ToolResult>().single().content
         assertTrue(tapped, "\"ok\":true" in tapped)
         assertTrue(end.toString(), end is com.example.shiina.core.agent.TaskState.Failed)
         assertEquals(2, model.requests.size)
     }
 
-    // 改、删记忆:先查到那一条,再按用户这一轮的话删掉
+    // Edit/delete memory: first find the entry, then delete it per what the user said this turn.
     @Test fun editingAMemoryIsNotStrippedAsDiscussion() {
         val s = store()
-        val target = s.items.value.first { "香菜" in it.content }
-        val search = ModelReply(listOf(Part.ToolCall("c1", "memory_search", """{"query":"外卖"}""")), StopReason.ToolUse, null)
+        val target = s.items.value.first { "cilantro" in it.content }
+        val search = ModelReply(listOf(Part.ToolCall("c1", "memory_search", """{"query":"takeout"}""")), StopReason.ToolUse, null)
         val edit = ModelReply(listOf(Part.ToolCall("c2", "memory_edit",
-            """{"op":"delete","id":"${target.id}","quote":"外卖那条记忆删掉"}""")), StopReason.ToolUse, null)
+            """{"op":"delete","id":"${target.id}","quote":"Delete the takeout memory"}""")), StopReason.ToolUse, null)
         val model = FakeModel(search, edit, finishReply)
         runBlocking {
             AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s)
-                .run("把外卖那条记忆删掉")
+                .run("Delete the takeout memory")
         }
         val found = model.requests[1].last { it.role == Role.Tool }.parts.filterIsInstance<Part.ToolResult>().single().content
         val result = model.requests[2].last { it.role == Role.Tool }.parts.filterIsInstance<Part.ToolResult>().single().content
@@ -141,313 +145,325 @@ class AgentLoopMemoryTest {
         assertTrue(s.items.value.none { it.id == target.id && it.status == com.example.shiina.core.learn.memory.MemoryStatus.active })
     }
 
-    // 只是在问「如果让你删你会怎么做」:模型万一真提了删除,工具自己不执行,那条记忆还在
+    // Only asking "if I told you to delete it, what would you do": if the model really proposes the
+    // deletion, the tool does not act on its own, and the memory stays.
     @Test fun aDeleteProposedDuringADiscussionIsNotCarriedOut() {
         val s = store()
-        val target = s.items.value.first { "香菜" in it.content }
-        val search = ModelReply(listOf(Part.ToolCall("c1", "memory_search", """{"query":"外卖"}""")), StopReason.ToolUse, null)
+        val target = s.items.value.first { "cilantro" in it.content }
+        val search = ModelReply(listOf(Part.ToolCall("c1", "memory_search", """{"query":"takeout"}""")), StopReason.ToolUse, null)
         val edit = ModelReply(listOf(Part.ToolCall("c2", "memory_edit",
-            """{"op":"delete","id":"${target.id}","quote":"把外卖那条记忆删掉"}""")), StopReason.ToolUse, null)
+            """{"op":"delete","id":"${target.id}","quote":"Delete the takeout memory"}""")), StopReason.ToolUse, null)
         val model = FakeModel(search, edit, finishReply, finishReply)
         val events = mutableListOf<RunEvent>()
         val end = runBlocking {
             AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s,
                 sink = object : RunSink { override fun event(e: RunEvent) { events += e } })
-                .run("如果我说把外卖那条记忆删掉,你会怎样处理?先解释,不要执行。")
+                .run("If I said delete the takeout memory, how would you handle it? Explain first; do not act.")
         }
         assertTrue(end.toString(), end is com.example.shiina.core.agent.TaskState.Succeeded)
         assertTrue(events.filterIsInstance<RunEvent.ToolResult>().single { it.tool == "memory_edit" }.resultJson.contains("edit_not_requested"))
-        assertTrue("那条还在", s.items.value.any { it.id == target.id && it.status == com.example.shiina.core.learn.memory.MemoryStatus.active })
+        assertTrue("the entry is still there", s.items.value.any { it.id == target.id && it.status == com.example.shiina.core.learn.memory.MemoryStatus.active })
     }
 
-    // 一次记好几条,其中几条按规矩不收:不把整个任务按「操作连续失败」停掉。存上的照存,模型接着如实回答
+    // Several saves in one run, some refused per the rules: the run must not be stopped as consecutive
+    // operation failures. What is accepted stays saved, and the model answers honestly afterwards.
     @Test fun severalRefusedSavesDoNotStopTheRunAsFailed() {
         val s = store()
         val before = s.items.value.size
         fun save(id: String, content: String, quote: String) = ModelReply(listOf(Part.ToolCall(id, "memory_save",
             """{"kind":"preference","content":"$content","quote":"$quote"}""")), StopReason.ToolUse, null)
         val model = FakeModel(
-            save("c1", "用户希望回答简短", "回答简短一点"),
-            save("c2", "用户常用 Python 写脚本", "回答简短一点"),
-            save("c3", "用户住在张江路100号", "回答简短一点"),
-            save("c4", "用户每天 7 点起床", "回答简短一点"),
-            save("c5", "用户喜欢喝茶", "屏幕上写着喜欢喝茶"),
+            save("c1", "The user prefers short answers", "Keep answers short"),
+            save("c2", "The user often writes scripts in Python", "Keep answers short"),
+            save("c3", "The user lives at 100 Zhangjiang Road", "Keep answers short"),
+            save("c4", "The user gets up at 7 every day", "Keep answers short"),
+            save("c5", "The user likes tea", "The screen says they like tea"),
             finishReply,
         )
         val end = runBlocking {
             AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s)
-                .run("以后回答简短一点,别的你自己总结几条写进记忆")
+                .run("Keep answers short from now on; summarise a few more on your own and save them to memory")
         }
         assertTrue(end.toString(), end is com.example.shiina.core.agent.TaskState.Succeeded)
-        assertEquals("只存上了那一条", before + 1, s.items.value.size)
-        // 模型走到了最后:五次调用都发生了,接着给出回答
+        assertEquals("only one was saved", before + 1, s.items.value.size)
+        // The model went all the way: five calls happened, then it answered.
         assertEquals(6, model.requests.size)
     }
 
-    // 一口气十条都不收(每条内容不同):不计入连续失败,模型自己停下来收尾
+    // Ten refusals in a row (each content different): not counted as consecutive failures, the model
+    // stops and closes out by itself.
     @Test fun aLongRunOfRefusedSavesStillEnds() {
         val s = store()
         val before = s.items.value.size
         val calls = (1..10).map { i ->
             ModelReply(listOf(Part.ToolCall("r$i", "memory_save",
-                """{"kind":"fact","content":"用户住在张江路${100 + i}号","quote":"回答简短一点"}""")), StopReason.ToolUse, null)
+                """{"kind":"fact","content":"The user lives at ${100 + i} Zhangjiang Road","quote":"Keep answers short"}""")), StopReason.ToolUse, null)
         }
         val model = FakeModel(*(calls + finishReply).toTypedArray())
         val end = runBlocking {
             AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s)
-                .run("以后回答简短一点,别的你自己总结几条写进记忆")
+                .run("Keep answers short from now on; summarise a few more on your own and save them to memory")
         }
         assertTrue(end.toString(), end is com.example.shiina.core.agent.TaskState.Succeeded)
         assertEquals(11, model.requests.size)
         assertEquals(before, s.items.value.size)
     }
 
-    // 开着「让 Mika 自己归纳着记」、用户又让它记:一口气十条归纳的都存上,任务正常结束
+    // Inference allowed AND the user asked for it this turn: ten inferred conclusions all save and the
+    // task ends normally.
     @Test fun aBatchOfOwnConclusionsIsSavedWhenAllowed() {
         val s = memStore(inferenceAllowed = { true })
         val calls = (1..10).map { i ->
             ModelReply(listOf(Part.ToolCall("i$i", "memory_save",
-                """{"kind":"fact","content":"用户每周 $i 次去张江路${100 + i}号","quote":"你自己总结几条写进记忆"}""")), StopReason.ToolUse, null)
+                """{"kind":"fact","content":"The user goes to ${100 + i} Zhangjiang Road $i times a week","quote":"Summarise a few on your own and save them to memory"}""")), StopReason.ToolUse, null)
         }
         val model = FakeModel(*(calls + finishReply).toTypedArray())
         val end = runBlocking {
             AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s)
-                .run("根据今天的消息看看我是个什么样的人,你自己总结几条写进记忆")
+                .run("Look at today's messages to see what kind of person I am; summarise a few on your own and save them to memory")
         }
         assertTrue(end.toString(), end is com.example.shiina.core.agent.TaskState.Succeeded)
         assertEquals(10, s.items.value.size)
         assertTrue(s.items.value.all { it.source.type == com.example.shiina.core.learn.memory.MemoryContext.INFERRED })
     }
 
-    // 查到一条 Mika 自己归纳的记忆,接着照常回答:这条进了证据账本(工具查到的事实),任务正常结束
+    // A found inferred memory and the run answers normally: the entry enters the evidence ledger (a fact
+    // the tools found) and the task ends normally.
     @Test fun aRunThatFindsAnInferredMemoryFinishesNormally() {
         val s = memStore()
-        s.add(MemoryKind.fact, "用户常点张江路那家外卖", listOf("外卖"),
-            MemorySource(com.example.shiina.core.learn.memory.MemoryContext.INFERRED, "你自己总结几条写进记忆", atMs = 1)).getOrThrow()
+        s.add(MemoryKind.fact, "The user often orders from that takeout place on Zhangjiang Road", listOf("takeout"),
+            MemorySource(com.example.shiina.core.learn.memory.MemoryContext.INFERRED, "Summarise a few on your own and save them to memory", atMs = 1)).getOrThrow()
         val events = mutableListOf<RunEvent>()
         val model = FakeModel(
-            ModelReply(listOf(Part.ToolCall("s1", "memory_search", """{"query":"外卖"}""")), StopReason.ToolUse, null),
+            ModelReply(listOf(Part.ToolCall("s1", "memory_search", """{"query":"takeout"}""")), StopReason.ToolUse, null),
             finishReply,
         )
         val end = runBlocking {
             AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B",
-                sink = object : RunSink { override fun event(e: RunEvent) { events += e } }, memory = s).run("我平时点哪家外卖")
+                sink = object : RunSink { override fun event(e: RunEvent) { events += e } }, memory = s).run("Which takeout place do I usually order from")
         }
         assertTrue(end.toString(), end is com.example.shiina.core.agent.TaskState.Succeeded)
-        val seen = events.filterIsInstance<RunEvent.Observed>().single { "张江路" in it.text }
+        val seen = events.filterIsInstance<RunEvent.Observed>().single { "Zhangjiang Road" in it.text }
         assertEquals("fact", seen.kind)
-        assertTrue("不是用户说的" in seen.text)
-        // 模型看到的工具结果里这条带着标记;开局注入的那段也标了
+        assertTrue("not as something the user said" in seen.text)
+        // The tool result the model saw carries the marker; the opening injected block is marked too.
         assertTrue(events.filterIsInstance<RunEvent.ToolResult>().single { it.tool == "memory_search" }.resultJson.contains("\"inferred\":true"))
         assertTrue(model.requests.first().joinToString("\n") { it.plainText() }.contains("the user did not say this"))
     }
 
-    // 答复里说了别再试,模型还是把同一条原样再提:第二次起照常计失败,连着三次由守卫停下。
-    // 手机上默认不限步数(这里也不限),不能靠步数上限兜底
+    // The reply said not to retry, and the model still proposes the exact same save: from the second one
+    // on it counts as failure as usual, and three in a row stop the run via the failure guard.
+    // On the phone the step count is unlimited by default (here too), so a step cap cannot backstop it.
     @Test fun theSameRefusedSaveRepeatedIsStoppedByTheFailureGuard() {
         val s = memStore()
         val same = ModelReply(listOf(Part.ToolCall("r", "memory_save",
-            """{"kind":"fact","content":"用户住在张江路100号","quote":"回答简短一点"}""")), StopReason.ToolUse, null)
+            """{"kind":"fact","content":"The user lives at 100 Zhangjiang Road","quote":"Keep answers short"}""")), StopReason.ToolUse, null)
         val model = FakeModel(*(List(100) { same } + finishReply).toTypedArray())
         val end = runBlocking {
             AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s,
-                maxSteps = AgentLoop.UNLIMITED_STEPS).run("以后回答简短一点")
+                maxSteps = AgentLoop.UNLIMITED_STEPS).run("Keep answers short from now on")
         }
         assertTrue(end.toString(), end is com.example.shiina.core.agent.TaskState.Failed)
         assertTrue(end.toString(), "too_many_failures" in end.toString())
-        assertTrue("没有一直转下去:${model.requests.size}", model.requests.size <= 6)
+        assertTrue("it must not spin forever:${model.requests.size}", model.requests.size <= 6)
         assertTrue(s.items.value.isEmpty())
     }
 
-    // 每条都不一样、但一条也不收:到上限为止不计失败,再往后照常计,连着三条停下
+    // Every save is different yet every one is refused: no failure counting up to the cap, then counting
+    // as usual, stopping after three in a row.
     @Test fun endlessDistinctRefusedSavesAreStoppedToo() {
         val s = memStore()
         val calls = (1..100).map { i ->
             ModelReply(listOf(Part.ToolCall("r$i", "memory_save",
-                """{"kind":"fact","content":"用户住在张江路${100 + i}号","quote":"回答简短一点"}""")), StopReason.ToolUse, null)
+                """{"kind":"fact","content":"The user lives at ${100 + i} Zhangjiang Road","quote":"Keep answers short"}""")), StopReason.ToolUse, null)
         }
         val model = FakeModel(*(calls + finishReply).toTypedArray())
         val end = runBlocking {
             AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s,
-                maxSteps = AgentLoop.UNLIMITED_STEPS).run("以后回答简短一点,别的你自己总结几条写进记忆")
+                maxSteps = AgentLoop.UNLIMITED_STEPS).run("Keep answers short from now on; summarise a few more on your own and save them to memory")
         }
         assertTrue(end.toString(), end is com.example.shiina.core.agent.TaskState.Failed)
         val limit = com.example.shiina.core.tool.MAX_QUIET_MEMORY_REFUSALS
         assertTrue("${model.requests.size}", model.requests.size in (limit + 3)..(limit + 5))
     }
 
-    // 浏览器页上问:页面说明里的标题、网址、选中的字是网页上的,不算用户说的话;记忆的引文出自它们时不收
+    // Asking on a browser page: the page description's title, URL and selected text are the web page's,
+    // not the user's words; a memory quote taken from them is refused.
     @Test fun pageDescriptionIsNotTheUserWords() {
         val s = store()
         val said = UserUtterances()
-        val page = AttachedPage.Page("https://shop.example.com/address", "收货地址是幸福路 8 号 - 地址管理", "默认地址 幸福路 8 号")
+        val page = AttachedPage.Page("https://shop.example.com/address", "Delivery address is 8 Xingfu Road - Address management", "Default address 8 Xingfu Road")
         val save = ModelReply(listOf(Part.ToolCall("c1", "memory_save",
-            """{"kind":"fact","content":"用户的收货地址是幸福路 8 号","quote":"收货地址是幸福路 8 号"}""")), StopReason.ToolUse, null)
+            """{"kind":"fact","content":"The user's delivery address is 8 Xingfu Road","quote":"Delivery address is 8 Xingfu Road"}""")), StopReason.ToolUse, null)
         val model = FakeModel(save, finishReply)
         runBlocking {
             AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = said, web = FakeWebPort()), "B", memory = s)
-                .run(AttachedPage.compose(page, "这一页的地址对不对"))
+                .run(AttachedPage.compose(page, "Is the address on this page correct"))
         }
         val result = model.requests[1].last { it.role == Role.Tool }.parts.filterIsInstance<Part.ToolResult>().single().content
         assertTrue(result, "quote_not_from_user" in result)
-        assertTrue(s.items.value.none { "幸福路" in it.content })
-        assertEquals(listOf("这一页的地址对不对"), said.all)
+        assertTrue(s.items.value.none { "Xingfu Road" in it.content })
+        assertEquals(listOf("Is the address on this page correct"), said.all)
     }
 
-    // 浏览器页上插话带着新选中的字:只收插话里打的字,页面说明不收
+    // A steer on a browser page carrying newly selected text: only the typed words are taken, not the page description.
     @Test fun pageSteerAddsOnlyTheTypedWords() = runBlocking {
-        assertEquals(listOf("这一页的地址对不对", "改成这个"), saidWithPageSteer("改成这个"))
+        assertEquals(listOf("Is the address on this page correct", "Change it to this one"), saidWithPageSteer("Change it to this one"))
     }
 
-    // 插话只选了字、没打字:这一句什么也不收
+    // Steer only selected text, typed nothing: that message adds nothing.
     @Test fun selectionOnlySteerAddsNothing() = runBlocking {
-        assertEquals(listOf("这一页的地址对不对"), saidWithPageSteer(""))
+        assertEquals(listOf("Is the address on this page correct"), saidWithPageSteer(""))
     }
 
-    // 浏览器页上回答追问也一样:回答带着页面说明和选中的字时只收打的字
+    // Answering a follow-up question on a browser page is the same: when the answer carries the page
+    // description and selected text, only the typed words are taken.
     @Test fun pageAnswerAddsOnlyTheTypedWords() = runBlocking {
         val s = store()
         val said = UserUtterances()
-        val page = AttachedPage.Page("https://shop.example.com/address", "收货地址是幸福路 8 号 - 地址管理")
-        val ask = ModelReply(listOf(Part.ToolCall("q1", "ask_user", """{"prompt":"用哪个地址?"}""")), StopReason.ToolUse, null)
+        val page = AttachedPage.Page("https://shop.example.com/address", "Delivery address is 8 Xingfu Road - Address management")
+        val ask = ModelReply(listOf(Part.ToolCall("q1", "ask_user", """{"prompt":"Which address?"}""")), StopReason.ToolUse, null)
         val loop = AgentLoop(FakeModel(ask, finishReply, finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = said, web = FakeWebPort()), "B", memory = s)
-        val run = async { loop.run(AttachedPage.compose(page, "这一页的地址对不对")) }
+        val run = async { loop.run(AttachedPage.compose(page, "Is the address on this page correct")) }
         withTimeout(5_000) { loop.state.first { it is TaskState.WaitingInput } }
-        assertTrue(loop.answerInput(AttachedPage.compose(page.copy(selection = "默认地址 幸福路 8 号"), "就这个")))
+        assertTrue(loop.answerInput(AttachedPage.compose(page.copy(selection = "Default address 8 Xingfu Road"), "This one")))
         run.await()
-        assertEquals(listOf("这一页的地址对不对", "就这个"), said.all)
+        assertEquals(listOf("Is the address on this page correct", "This one"), said.all)
     }
 
-    /** 在浏览器页上开局,插话带着新选中的字和 [words];返回这次记下的用户的话。 */
+    /** Starts a run on a browser page, then steers with newly selected text plus [words]; returns the user words recorded. */
     private suspend fun saidWithPageSteer(words: String): List<String> {
         val s = store()
         val said = UserUtterances()
-        val page = AttachedPage.Page("https://shop.example.com/address", "收货地址是幸福路 8 号 - 地址管理")
-        val inbox = RunInbox().apply { send(RunInput.Steer("m1", AttachedPage.compose(page.copy(selection = "默认地址 幸福路 8 号"), words))) }
+        val page = AttachedPage.Page("https://shop.example.com/address", "Delivery address is 8 Xingfu Road - Address management")
+        val inbox = RunInbox().apply { send(RunInput.Steer("m1", AttachedPage.compose(page.copy(selection = "Default address 8 Xingfu Road"), words))) }
         AgentLoop(FakeModel(finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = said, web = FakeWebPort()), "B", memory = s)
-            .run(RunSpec(RunId("r1"), AttachedPage.compose(page, "这一页的地址对不对"), "thread-1"), inbox)
+            .run(RunSpec(RunId("r1"), AttachedPage.compose(page, "Is the address on this page correct"), "thread-1"), inbox)
         return said.all
     }
 
-    // 引了 Mika 的回答:引的那段是 Mika 说的,记忆的引文不认,只收用户打的字
+    // Quoting Shiina's reply: the quoted passage is Shiina speaking, so a memory quote from it is not
+    // accepted; only the words the user typed are taken.
     @Test fun quotedReplyIsNotTheUserWords() {
         val s = store()
         val said = UserUtterances()
         val save = ModelReply(listOf(Part.ToolCall("c1", "memory_save",
-            """{"kind":"fact","content":"用户的收货地址是幸福路 8 号","quote":"收货地址是幸福路 8 号"}""")), StopReason.ToolUse, null)
+            """{"kind":"fact","content":"The user's delivery address is 8 Xingfu Road","quote":"Delivery address is 8 Xingfu Road"}""")), StopReason.ToolUse, null)
         val model = FakeModel(save, finishReply)
         runBlocking {
             AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = said), "B", memory = s)
-                .run(QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.Mika, MIKA_ADDRESS), "这个地址对不对"))
+                .run(QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.Shiina, SHIINA_ADDRESS), "Is this address correct"))
         }
         val result = model.requests[1].last { it.role == Role.Tool }.parts.filterIsInstance<Part.ToolResult>().single().content
         assertTrue(result, "quote_not_from_user" in result)
-        assertTrue(s.items.value.none { "幸福路" in it.content })
-        assertEquals(listOf("这个地址对不对"), said.all)
+        assertTrue(s.items.value.none { "Xingfu Road" in it.content })
+        assertEquals(listOf("Is this address correct"), said.all)
     }
 
-    // 引了自己说过的话:对话页引的是他当时打的字,连那段一起收,记忆的引文照样认
+    // Quoting one's own earlier words: in the chat page the quote is what they typed then, that passage is
+    // taken along too, and a memory quote from it is still accepted.
     @Test fun ownQuoteIsTheUserWords() {
         val s = store()
         val said = UserUtterances()
         val save = ModelReply(listOf(Part.ToolCall("c1", "memory_save",
-            """{"kind":"fact","content":"用户家的猫叫团子","quote":"我家猫叫团子"}""")), StopReason.ToolUse, null)
+            """{"kind":"fact","content":"The user's cat is called Tuanzi","quote":"My cat is called Tuanzi"}""")), StopReason.ToolUse, null)
         runBlocking {
             AgentLoop(FakeModel(save, finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = said), "B", memory = s)
-                .run(QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.You, "我家猫叫团子"), "这个记一下"))
+                .run(QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.You, "My cat is called Tuanzi"), "Remember this one"))
         }
-        assertTrue(s.items.value.any { it.content == "用户家的猫叫团子" })
-        assertEquals(listOf("我家猫叫团子\n这个记一下"), said.all)
+        assertTrue(s.items.value.any { it.content == "The user's cat is called Tuanzi" })
+        assertEquals(listOf("My cat is called Tuanzi\nRemember this one"), said.all)
     }
 
-    // 带了附件:附件那几行是 App 写的路径和大小,不收
+    // With attachments: the attachment lines are paths and sizes written by the app, not taken.
     @Test fun attachmentLinesAreNotTheUserWords() {
         val s = store()
         val said = UserUtterances()
         runBlocking {
             AgentLoop(FakeModel(finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = said), "B", memory = s)
-                .run(AttachmentLines.compose("总结一下", listOf("/workspace/inbox/Quarterly_Financial_Report_Final_v2.pdf" to "2 KB")))
+                .run(AttachmentLines.compose("Summarise these", listOf("/workspace/inbox/Quarterly_Financial_Report_Final_v2.pdf" to "2 KB")))
         }
-        assertEquals(listOf("总结一下"), said.all)
+        assertEquals(listOf("Summarise these"), said.all)
     }
 
-    // 插话引了 Mika 的回答:只收插话里打的字
+    // A steer quoting Shiina's reply: only the words typed in the steer are taken.
     @Test fun quotedSteerAddsOnlyTheTypedWords() = runBlocking {
         val s = store()
         val said = UserUtterances()
-        val inbox = RunInbox().apply { send(RunInput.Steer("m1", QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.Mika, MIKA_ADDRESS), "换成这个"))) }
+        val inbox = RunInbox().apply { send(RunInput.Steer("m1", QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.Shiina, SHIINA_ADDRESS), "Switch to this one"))) }
         AgentLoop(FakeModel(finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = said), "B", memory = s)
-            .run(RunSpec(RunId("r1"), "帮我下单", "thread-1"), inbox)
-        assertEquals(listOf("帮我下单", "换成这个"), said.all)
+            .run(RunSpec(RunId("r1"), "Place the order for me", "thread-1"), inbox)
+        assertEquals(listOf("Place the order for me", "Switch to this one"), said.all)
     }
 
-    // 回答追问时引了 Mika 的回答:也只收打的字
+    // Answering a follow-up with a quote of Shiina's reply: only the typed words are taken too.
     @Test fun quotedAnswerAddsOnlyTheTypedWords() = runBlocking {
         val s = store()
         val said = UserUtterances()
-        val ask = ModelReply(listOf(Part.ToolCall("q1", "ask_user", """{"prompt":"送到哪个地址?"}""")), StopReason.ToolUse, null)
+        val ask = ModelReply(listOf(Part.ToolCall("q1", "ask_user", """{"prompt":"Deliver to which address?"}""")), StopReason.ToolUse, null)
         val loop = AgentLoop(FakeModel(ask, finishReply, finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = said), "B", memory = s)
-        val run = async { loop.run("帮我下单") }
+        val run = async { loop.run("Place the order for me") }
         withTimeout(5_000) { loop.state.first { it is TaskState.WaitingInput } }
-        assertTrue(loop.answerInput(QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.Mika, MIKA_ADDRESS), "就这个")))
+        assertTrue(loop.answerInput(QuoteMessage.compose(QuoteMessage.Quote(QuoteMessage.From.Shiina, SHIINA_ADDRESS), "This one")))
         run.await()
-        assertEquals(listOf("帮我下单", "就这个"), said.all)
+        assertEquals(listOf("Place the order for me", "This one"), said.all)
     }
 
     @Test fun previousConfirmationToAdjacentSuggestionCanBeQuoted() {
         val s = memStore()
         val save = ModelReply(listOf(Part.ToolCall("c1", "memory_save",
-            """{"kind":"preference","content":"用户希望助手的中文名是知微","quote":"嗯，好的，知微"}""")), StopReason.ToolUse, null)
+            """{"kind":"preference","content":"The user wants the assistant's Chinese name to be Shiina","quote":"Yes, OK, Shiina"}""")), StopReason.ToolUse, null)
         val prior = listOf(
-            Turn("给我起个中文名", "我建议叫我「知微」，你觉得怎么样?", "succeeded"),
-            Turn("嗯，好的，知微", "好的", "succeeded"),
+            Turn("Give yourself a Chinese name", "I suggest calling me Shiina; what do you think?", "succeeded"),
+            Turn("Yes, OK, Shiina", "OK", "succeeded"),
         )
         runBlocking {
             AgentLoop(FakeModel(save, finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s)
-                .run("你可以给你自己加一下", prior)
+                .run("You can add it to yourself", prior)
         }
-        assertEquals(listOf("用户希望助手的中文名是知微"), s.items.value.map { it.content })
-        assertEquals("嗯，好的，知微", s.items.value.single().source.quote)
+        assertEquals(listOf("The user wants the assistant's Chinese name to be Shiina"), s.items.value.map { it.content })
+        assertEquals("Yes, OK, Shiina", s.items.value.single().source.quote)
     }
 
-    // 之前几轮用户自己说的话可以引:「记住刚才的地址」
+    // The user's own words from earlier turns can be quoted: "Remember the address from just now".
     @Test fun earlierUserWordsCanBeQuoted() {
-        val prior = listOf(Turn("我住张江路100号", "好的", "succeeded"), Turn("先聊点别的", "好的", "succeeded"))
+        val prior = listOf(Turn("I live at 100 Zhangjiang Road", "OK", "succeeded"), Turn("Let's talk about something else", "OK", "succeeded"))
         val s = memStore()
         val save = ModelReply(listOf(Part.ToolCall("c1", "memory_save",
-            """{"kind":"fact","content":"用户住在张江路100号","quote":"我住张江路100号"}""")), StopReason.ToolUse, null)
+            """{"kind":"fact","content":"The user lives at 100 Zhangjiang Road","quote":"I live at 100 Zhangjiang Road"}""")), StopReason.ToolUse, null)
         runBlocking {
             AgentLoop(FakeModel(save, finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s)
-                .run("记住刚才的地址", prior)
+                .run("Remember the address from just now", prior)
         }
-        assertEquals(listOf("用户住在张江路100号"), s.items.value.map { it.content })
+        assertEquals(listOf("The user lives at 100 Zhangjiang Road"), s.items.value.map { it.content })
     }
 
-    // 前台派来的任务:用户在前台对话里说的话也算(那边说了地址,这边让记)
+    // A task dispatched from the desk: words said in the desk conversation count too (the address was said
+    // there; the remembering happens here).
     @Test fun deskConversationWordsCountToo() {
         val s = memStore()
         val save = ModelReply(listOf(Part.ToolCall("c1", "memory_save",
-            """{"kind":"fact","content":"用户的公司在淮海中路200号","quote":"记住刚才那个地址是我公司"}""")), StopReason.ToolUse, null)
+            """{"kind":"fact","content":"The user's office is at 200 Middle Huaihai Road","quote":"Remember that address from just now is my office"}""")), StopReason.ToolUse, null)
         runBlocking {
             AgentLoop(FakeModel(save, finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s,
-                deskWords = listOf("淮海中路200号离人民广场远吗")).run("记住刚才那个地址是我公司")
+                deskWords = listOf("Is 200 Middle Huaihai Road far from People's Square")).run("Remember that address from just now is my office")
         }
-        assertEquals(listOf("用户的公司在淮海中路200号"), s.items.value.map { it.content })
+        assertEquals(listOf("The user's office is at 200 Middle Huaihai Road"), s.items.value.map { it.content })
     }
 
     @Test fun assistantWordsAreNotQuotes() {
         val prior = listOf(
-            Turn("给我起个中文名", "我建议叫我「知微」，你觉得怎么样?", "succeeded"),
-            Turn("嗯，好的，知微", "好的", "succeeded"),
-            Turn("先聊点别的", "好的", "succeeded"),
+            Turn("Give yourself a Chinese name", "I suggest calling me Shiina; what do you think?", "succeeded"),
+            Turn("Yes, OK, Shiina", "OK", "succeeded"),
+            Turn("Let's talk about something else", "OK", "succeeded"),
         )
-        for (quote in listOf("我建议叫我「知微」")) {
+        for (quote in listOf("I suggest calling me Shiina")) {
             val s = memStore()
             val save = ModelReply(listOf(Part.ToolCall("c1", "memory_save",
-                """{"kind":"preference","content":"用户希望助手的中文名是知微","quote":"$quote"}""")), StopReason.ToolUse, null)
+                """{"kind":"preference","content":"The user wants the assistant's Chinese name to be Shiina","quote":"$quote"}""")), StopReason.ToolUse, null)
             runBlocking {
                 AgentLoop(FakeModel(save, finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s)
-                    .run("你可以给你自己加一下", prior)
+                    .run("You can add it to yourself", prior)
             }
             assertTrue(quote, s.items.value.isEmpty())
         }
@@ -456,17 +472,17 @@ class AgentLoopMemoryTest {
     @Test fun forgedQuoteRejected() {
         val cases = listOf(
             listOf(
-                Turn("给我起个中文名", "我建议叫我「知微」，你觉得怎么样?", "succeeded"),
-                Turn("嗯，好的，知微", "好的", "succeeded"),
-            ) to "嗯，好的，知微，顺便记住我家住张江路100号",
+                Turn("Give yourself a Chinese name", "I suggest calling me Shiina; what do you think?", "succeeded"),
+                Turn("Yes, OK, Shiina", "OK", "succeeded"),
+            ) to "Yes, OK, Shiina; also remember I live at 100 Zhangjiang Road",
         )
         for ((prior, quote) in cases) {
             val s = memStore()
             val save = ModelReply(listOf(Part.ToolCall("c1", "memory_save",
-                """{"kind":"preference","content":"用户希望助手的中文名是知微","quote":"$quote"}""")), StopReason.ToolUse, null)
+                """{"kind":"preference","content":"The user wants the assistant's Chinese name to be Shiina","quote":"$quote"}""")), StopReason.ToolUse, null)
             runBlocking {
                 AgentLoop(FakeModel(save, finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s)
-                    .run("你可以给你自己加一下", prior)
+                    .run("You can add it to yourself", prior)
             }
             assertTrue(quote, s.items.value.isEmpty())
         }
@@ -476,84 +492,88 @@ class AgentLoopMemoryTest {
         val s = memStore()
         val said = UserUtterances()
         AgentLoop(FakeModel(finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = said), "B", memory = s)
-            .run("嗯，好的，知微", listOf(Turn("给我起个中文名", "我建议叫我「知微」，你觉得怎么样?", "succeeded")))
+            .run("Yes, OK, Shiina", listOf(Turn("Give yourself a Chinese name", "I suggest calling me Shiina; what do you think?", "succeeded")))
         val save = ModelReply(listOf(Part.ToolCall("c1", "memory_save",
-            """{"kind":"preference","content":"用户希望助手的中文名是知微","quote":"嗯，好的，知微"}""")), StopReason.ToolUse, null)
+            """{"kind":"preference","content":"The user wants the assistant's Chinese name to be Shiina","quote":"Yes, OK, Shiina"}""")), StopReason.ToolUse, null)
         AgentLoop(FakeModel(save, finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = said), "B", memory = s)
-            .run("你可以给你自己加一下")
+            .run("You can add it to yourself")
         assertTrue(s.items.value.isEmpty())
-        assertEquals(listOf("你可以给你自己加一下"), said.all)
+        assertEquals(listOf("You can add it to yourself"), said.all)
     }
 
     @Test fun disabledMeansNoBlockNoTools() {
         val s = store()
         val model = FakeModel(finishReply)
         val loop = AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = null)
-        runBlocking { loop.run("帮我点个外卖") }
-        assertEquals(listOf("帮我点个外卖"), model.requests.first().withoutRuntime().map { it.text() })
+        runBlocking { loop.run("Order takeout for me") }
+        assertEquals(listOf("Order takeout for me"), model.requests.first().withoutRuntime().map { it.text() })
         assertFalse(model.offeredTools.first().any { it.startsWith("memory_") })
         assertTrue(loop.usedMemoryIds.isEmpty())
     }
 
     private companion object {
-        /** 用户引的 Mika 之前的一句回答。 */
-        const val MIKA_ADDRESS = "你常用的收货地址是幸福路 8 号"
+        /** The user quoting an earlier reply from Shiina. */
+        const val SHIINA_ADDRESS = "Your usual delivery address is 8 Xingfu Road"
     }
 
-    // 从通知里得来的那一段带进任务:在用户的话之前,套着自己的外壳;不给就没有
+    // The passage obtained from notifications rides into the task: before the user's words, in its own
+    // shell; absent when not provided.
     @Test fun observedContextRidesIntoTheTaskSeparately() {
         val model = FakeModel(finishReply)
-        runBlocking { AgentLoop(model, toolDispatcher(FakeScreen()), "B", observed = "Today so far:\n- 王老师通知明天开会").run("帮我点个外卖") }
+        runBlocking { AgentLoop(model, toolDispatcher(FakeScreen()), "B", observed = "Today so far:\n- Ms. Wang notified about tomorrow's meeting").run("Order takeout for me") }
         val first = model.requests.first().withoutRuntime()
         assertEquals(listOf(ContextKind.Observed, null), first.map { ContextBuilder.kindOf(it) })
-        assertEquals(listOf("Today so far:\n- 王老师通知明天开会", "帮我点个外卖"), first.map { it.text() })
+        assertEquals(listOf("Today so far:\n- Ms. Wang notified about tomorrow's meeting", "Order takeout for me"), first.map { it.text() })
         val plain = FakeModel(finishReply)
-        runBlocking { AgentLoop(plain, toolDispatcher(FakeScreen()), "B").run("帮我点个外卖") }
-        assertEquals(listOf("帮我点个外卖"), plain.requests.first().withoutRuntime().map { it.text() })
+        runBlocking { AgentLoop(plain, toolDispatcher(FakeScreen()), "B").run("Order takeout for me") }
+        assertEquals(listOf("Order takeout for me"), plain.requests.first().withoutRuntime().map { it.text() })
     }
 
-    // 前台的补充说明进任务上下文,但不是用户的话:用户原话的记录里只有任务原话
+    // The desk's supplementary note enters the task context but is not the user's words: the record of the
+    // user's own words only ever has the task text.
     @Test fun deskNoteNeverEntersUserUtterances() {
         val model = FakeModel(finishReply)
         val said = UserUtterances()
-        runBlocking { AgentLoop(model, toolDispatcher(FakeScreen(), utterances = said), "B", deskNote = "前台整理:用户要靠窗的座位").run("帮我订明早的票") }
+        runBlocking { AgentLoop(model, toolDispatcher(FakeScreen(), utterances = said), "B", deskNote = "Front desk note: the user wants a window seat").run("Book tomorrow morning's ticket for me") }
         val first = model.requests.first().withoutRuntime()
         assertEquals(listOf(ContextKind.DeskNote, null), first.map { ContextBuilder.kindOf(it) })
-        assertEquals(listOf("帮我订明早的票"), said.all)
-        assertTrue(said.all.none { "靠窗" in it })
+        assertEquals(listOf("Book tomorrow morning's ticket for me"), said.all)
+        assertTrue(said.all.none { "window seat" in it })
     }
 
-    // 任务带着「从通知里得来的」那一段时,那一段和助手的建议都不是用户的话
+    // When the task carries the "obtained from notifications" passage, neither that passage nor the
+    // assistant's suggestion is the user's words.
     @Test fun observedContextIsNotAQuote() {
         val prior = listOf(
-            Turn("给我起个中文名", "我建议叫我「知微」，你觉得怎么样?", "succeeded"),
-            Turn("嗯，好的", "好的", "succeeded"),
+            Turn("Give yourself a Chinese name", "I suggest calling me Shiina; what do you think?", "succeeded"),
+            Turn("Yes, OK", "OK", "succeeded"),
         )
         val save = ModelReply(listOf(Part.ToolCall("c1", "memory_save",
-            """{"kind":"preference","content":"用户的同事是王老师","quote":"王老师通知明天开会"}""")), StopReason.ToolUse, null)
+            """{"kind":"preference","content":"The user's colleague is Ms. Wang","quote":"Ms. Wang notified about tomorrow's meeting"}""")), StopReason.ToolUse, null)
         val s = memStore()
         runBlocking {
             AgentLoop(FakeModel(save, finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s,
-                observed = "Today so far:\n- 王老师通知明天开会").run("你可以给你自己加一下", prior)
+                observed = "Today so far:\n- Ms. Wang notified about tomorrow's meeting").run("You can add it to yourself", prior)
         }
         assertTrue(s.items.value.isEmpty())
     }
 
-    // 带了那一段就在运行记录里记一笔(只有长度,没有内容),任务自己也说得出带没带;没带的不记
+    // Carrying that passage is recorded in the run record (length only, no content), and the run itself
+    // can say whether it carried one; runs without it record nothing.
     @Test fun carryingObservedContextIsRecordedWithoutItsText() {
         fun run(observed: String?): Pair<AgentLoop, List<RunEvent>> {
             val events = mutableListOf<RunEvent>()
             val agent = AgentLoop(FakeModel(finishReply), toolDispatcher(FakeScreen()), "B", observed = observed,
                 sink = object : RunSink { override fun event(e: RunEvent) { events += e } })
-            runBlocking { agent.run("帮我点个外卖") }
+            runBlocking { agent.run("Order takeout for me") }
             return agent to events
         }
-        val text = "Today so far:\n- 王老师通知明天开会"
+        val text = "Today so far:\n- Ms. Wang notified about tomorrow's meeting"
         val (carried, events) = run(text)
         assertTrue(carried.carriedObserved)
         val mark = events.filterIsInstance<RunEvent.State>().single { it.name == ObservedContext.RUN_STATE }
         assertEquals(text.length.toString(), mark.detail)
-        assertFalse("王老师" in RunEvent.encode(mark))
+        assertFalse("Ms. Wang" in RunEvent.encode(mark))
         val (plain, none) = run(null)
         assertFalse(plain.carriedObserved)
         assertTrue(none.filterIsInstance<RunEvent.State>().none { it.name == ObservedContext.RUN_STATE })
@@ -562,34 +582,34 @@ class AgentLoopMemoryTest {
 
 class MemoryBlockCompressionTest {
     @Test fun memoryBlockSurvivesAggressiveCompression() {
-        val block = Message(Role.User, listOf(Part.Text("Memories about the user (things the user told you; may be out of date; when they conflict with what the user says now, follow what they say now):\n1. 用户点外卖不要香菜")), Author.Mika)
-        val history = mutableListOf(block, Message(Role.User, listOf(Part.Text("帮我点个外卖")), Author.Mika))
+        val block = Message(Role.User, listOf(Part.Text("Memories about the user (things the user told you; may be out of date; when they conflict with what the user says now, follow what they say now):\n1. The user orders takeout without cilantro")), Author.Shiina)
+        val history = mutableListOf(block, Message(Role.User, listOf(Part.Text("Order takeout for me")), Author.Shiina))
         repeat(30) { i ->
-            history += Message(Role.Assistant, listOf(Part.ToolCall("c$i", "phone_observe", "{}")), Author.Mika)
-            history += Message(Role.Tool, listOf(Part.ToolResult("c$i", "{\"ok\":true,\"x\":\"" + "很".repeat(500) + "\"}", false)), Author.Mika)
+            history += Message(Role.Assistant, listOf(Part.ToolCall("c$i", "phone_observe", "{}")), Author.Shiina)
+            history += Message(Role.Tool, listOf(Part.ToolResult("c$i", "{\"ok\":true,\"x\":\"" + "x".repeat(500) + "\"}", false)), Author.Shiina)
         }
         val out = ContextCompressor(TOOLS).compress(history, contextTokens = 2_000, aggressive = true)
         assertTrue(out.foldedSteps > 0)
         assertEquals(block, out.messages.first())
     }
 
-    // 对话里的通知提醒(第三方文字)不是用户的话,引它存不进记忆
+    // A notice inside the conversation (third-party text) is not the user's words; quoting it cannot save a memory.
     @Test fun noticeTextIsNotAQuote() {
-        val suggestion = "我建议叫我「知微」，你觉得怎么样?"
-        val notice = Turn("", "1. 微信 张三:$suggestion", "succeeded", runId = NoticeTurn.RUN_PREFIX + "n1")
+        val suggestion = "I suggest calling me Shiina; what do you think?"
+        val notice = Turn("", "1. WeChat Zhang San:$suggestion", "succeeded", runId = NoticeTurn.RUN_PREFIX + "n1")
         val cases = listOf(
-            // 提醒那一轮就是被「确认」的那个
-            listOf(notice, Turn("嗯，好的，知微", "好的", "succeeded")),
-            // 提醒在更早:助手后来的建议可能就是照着通知说的
-            listOf(notice, Turn("给我起个中文名", suggestion, "succeeded"), Turn("嗯，好的，知微", "好的", "succeeded")),
+            // The notice turn is the very one being "confirmed".
+            listOf(notice, Turn("Yes, OK, Shiina", "OK", "succeeded")),
+            // The notice is earlier: the assistant's later suggestion may simply follow the notice.
+            listOf(notice, Turn("Give yourself a Chinese name", suggestion, "succeeded"), Turn("Yes, OK, Shiina", "OK", "succeeded")),
         )
         for (prior in cases) {
             val s = memStore()
             val save = ModelReply(listOf(Part.ToolCall("c1", "memory_save",
-                """{"kind":"preference","content":"用户希望助手的中文名是知微","quote":"微信 张三"}""")), StopReason.ToolUse, null)
+                """{"kind":"preference","content":"The user wants the assistant's Chinese name to be Shiina","quote":"WeChat Zhang San"}""")), StopReason.ToolUse, null)
             runBlocking {
                 AgentLoop(FakeModel(save, finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s)
-                    .run("你可以给你自己加一下", prior)
+                    .run("You can add it to yourself", prior)
             }
             assertTrue(prior.size.toString(), s.items.value.isEmpty())
         }

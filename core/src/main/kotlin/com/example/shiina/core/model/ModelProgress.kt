@@ -8,8 +8,8 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 /**
- * 一次模型调用还在动的迹象:每发一个 HTTP 请求、收到回复、正文(不分流的和流式的)每来一块字节,[HttpSupport] 都记一下。
- * 放在调用的协程上下文里(重试、换密钥、组里转移都在同一个协程里,一起算);只读计数,不改调用怎么跑。
+ * Signs that one model call is still moving: [HttpSupport] records every HTTP request sent, every reply received, and every block of body bytes (streamed or not).
+ * Lives in the call's coroutine context (retries, key rotation, and group failover all happen in the same coroutine and count together); read-only counting that never changes how the call runs.
  */
 internal class ModelProgress : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ModelProgress>
@@ -23,9 +23,9 @@ internal class ModelProgress : AbstractCoroutineContextElement(Key) {
 }
 
 /**
- * 跑 [block],只在它整整 [quietMs] 毫秒没有任何进展(见 [ModelProgress])时截掉并返回 null。
- * 在动的调用(还在重试、在组里转移、流式在出字)一直等;能截掉的只有一直没动静、本来会永远挂着的。
- * 调用方按要用的模型一次请求的读超时加余量给 [quietMs]:每个请求自己最多等一个读超时,所以以前能答完的不会被截。
+ * Run [block], cutting it off and returning null only when it made no progress at all for a whole [quietMs] milliseconds (see [ModelProgress]).
+ * A call that is still moving (retrying, failing over within a group, streaming text) is waited on; only a call silent throughout -- one that would hang forever -- can be cut.
+ * Callers give [quietMs] as the used model's per-request read timeout plus margin: each request itself waits at most one read timeout, so calls that used to finish are never cut.
  */
 internal suspend fun <T : Any> untilQuiet(quietMs: Long, block: suspend () -> T): T? = coroutineScope {
     val progress = ModelProgress()

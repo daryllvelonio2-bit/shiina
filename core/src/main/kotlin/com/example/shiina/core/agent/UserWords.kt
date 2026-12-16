@@ -5,27 +5,27 @@ import com.example.shiina.core.screen.user.UserScreenMessage
 import com.example.shiina.core.tool.ToolDispatcher
 
 /**
- * 用户一句话里他自己的话(开局、插话、回答追问、前台核对派单的话一个口径)。语言提示和回答的语言检查只看他这次打的字([typed]);
- * 记忆、技能的引文、前台派单时核对的原话还认他引的自己说过的话([said]),引的 Mika 的回答不算。
- * 小应用页面填进派活目标的值([PageValues])在这里一律去掉,哪个调用方都一样(任务里、前台、引的自己那段里)。
+ * The user's own words in one sentence (opening, interjection, follow-up answers, foreground dispatch words, one measure): language hints and answer-language checks look only at what they typed this time ([typed]);
+ * memory and skill quotes, and foreground-dispatch verbatim checks, also accept what the user quoted of their own words ([said]); quoted Shiina answers do not count.
+ * Values a small-app page fills into a dispatch goal ([PageValues]) are removed here alike for every caller (in-task, foreground, quoted own words).
  */
 object UserWords {
     /**
-     * [text] 是去掉屏幕说明后的那句(见 [UserScreenTurns]);再先后去掉浏览器页的页面说明([ToolDispatcher.userWords])、
-     * 最前面引的那一段([QuoteMessage])和末尾的附件行([AttachmentLines])。都没有时是原话;只引了一段、只选了字、只带了附件时为空。
+     * [text] is the sentence with screen explanations removed (see [UserScreenTurns]); then successively remove the browser page explanation ([ToolDispatcher.userWords]),
+     * the leading quoted passage ([QuoteMessage]) and the trailing attachment lines ([AttachmentLines]). With none of these it is the verbatim; quoting only one passage, selecting only words, or carrying only attachments leaves it empty.
      */
     fun typed(text: String, tools: ToolDispatcher): String = typed(tools.userWords(text))
 
-    /** [typed] 之外,引的是用户自己说过的话时连引的那段一起算(对话页引的是他当时打的字),放在前面;引的是 Mika 的回答时只有 [typed]。 */
+    /** Beyond [typed], when the quote is the user's own words, count the quoted passage too, placed first (the conversation page quotes what was typed then); when it quotes a Shiina answer, only [typed]. */
     fun said(text: String, tools: ToolDispatcher): String = said(tools.userWords(text))
 
     /**
-     * 前台用的口径:前台手里没有工具分发器,屏幕的说明([UserScreenMessage])和浏览器页的页面说明([AttachedPage])都先去掉,再同 [said]。
-     * 引的 Mika 的回答、附件行都不算用户说的话,前台派单时核对不过。
+     * Foreground measure: the foreground has no tool dispatcher, so remove the screen explanation ([UserScreenMessage]) and the browser page explanation ([AttachedPage]) first, then as [said].
+     * Quoted Shiina answers and attachment lines are not user words and fail the foreground dispatch check.
      */
     fun saidToDesk(text: String): String = said(AttachedPage.words(UserScreenMessage.parse(text).words))
 
-    /** [text] 已去掉各能力的说明。 */
+    /** [text] already has each capability's explanations removed. */
     private fun typed(text: String): String = AttachmentLines.words(QuoteMessage.words(PageValues.ownWords(text)))
 
     private fun said(text: String): String {

@@ -251,7 +251,7 @@ fun PlanEditorDialog(
                                 enabled = runCatching { LocalTime.parse(addClock.trim()) }.isSuccess,
                                 onClick = {
                                     val current = runCatching {
-                                        clockText.split(',', '，', '、', ';', '；', '\n')
+                                        clockText.split(',', ';', '\n')
                                             .mapNotNull { runCatching { LocalTime.parse(it.trim()) }.getOrNull() }
                                     }.getOrDefault(emptyList())
                                     val t = runCatching { LocalTime.parse(addClock.trim()) }.getOrNull() ?: return@TextButton

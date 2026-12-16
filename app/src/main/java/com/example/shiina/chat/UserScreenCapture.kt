@@ -27,7 +27,7 @@ import java.io.File
  * screenshot + foreground tree read; all storage/mapping policy is in the
  * pure `UserScreenFiles.kt` / core `UserScreenText`).
  *
- * Mirror of Mika's `MainScreenCapture` + capsule `captureScreen`, adapted
+ * Mirror of Shiina's `MainScreenCapture` + capsule `captureScreen`, adapted
  * to Shiina's seams:
  * - screenshot: `ScreenAccessibility.instance.value?.takeMainScreenshot()`
  *   (API 30+ a11y `takeScreenshot`, the same seam `ShiinaApp`'s capsule
@@ -37,23 +37,23 @@ import java.io.File
  *   host capture callback — otherwise the capsule card can be in the shot.
  * - foreground app + lines: main-display `TYPE_APPLICATION` windows'
  *   visible, non-password node texts (text → contentDescription → hint),
- *   read immediately after the shot (Mika `shoot()` order), mapped to
+ *   read immediately after the shot (Shiina `shoot()` order), mapped to
  *   0–999 line centers by [screenLinesFromElements]. No OCR supplement:
  *   Shiina has no OCR reader yet, so an inadequate tree simply yields
  *   fewer/no lines — never invented ones.
  * - blocked: `MainShot.Secure`, or a mostly-black frame while an app
  *   window is present (pre-API-34 secure windows screenshot near-black;
- *   `capsule.isMostlyBlack`, ported there from Mika), is stored as
+ *   `capsule.isMostlyBlack`, ported there from Shiina), is stored as
  *   `blocked=true` with no image and no lines. A failed shot, a missing
  *   a11y service, or a foreground package the app-access policy refuses
- *   to share (`AppAccessStore.state(...).canShare`, Mika `canShare`
+ *   to share (`AppAccessStore.state(...).canShare`, Shiina `canShare`
  *   parity) yields null and stores nothing.
  *
- * Deliberate divergence from Mika: no self-package refusal. Mika's
+ * Deliberate divergence from Shiina: no self-package refusal. Shiina's
  * `MainScreenCapture.Result.Self` returns null when the foreground app is
- * Mika itself (its capsule flow only captures over other apps); Shiina's
+ * Shiina itself (its capsule flow only captures over other apps); Shiina's
  * explicit capture of its own chat screen is legitimate, so a Shiina
- * foreground package is recorded like any other. Callers wanting Mika
+ * foreground package is recorded like any other. Callers wanting Shiina
  * parity can check the returned `packageName` themselves.
  */
 object UserScreenCapture {

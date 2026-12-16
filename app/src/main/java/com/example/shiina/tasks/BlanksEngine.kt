@@ -108,7 +108,7 @@ object BlanksEngine {
         }
     }
 
-    /** Human list rendering: blanks shown as `[name]` (Mika FillMarkers.plain parity). */
+    /** Human list rendering: blanks shown as `[name]` (Shiina FillMarkers.plain parity). */
     fun plain(template: String): String =
         MARKER.replace(template) { "[${it.groupValues[1].trim()}]" }
 

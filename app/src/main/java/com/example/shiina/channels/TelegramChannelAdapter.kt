@@ -9,6 +9,7 @@ import com.example.shiina.core.cap.telegram.TelegramUpdate
 import com.example.shiina.core.run.Channel
 import com.example.shiina.core.run.ChannelInputSink
 import com.example.shiina.core.run.ChannelPeer
+import com.example.shiina.core.run.ChannelPairing as Pairing
 import com.example.shiina.core.run.Delivery
 import com.example.shiina.core.run.SendOutcome
 import com.example.shiina.core.run.sendOutcomeOf
@@ -21,7 +22,7 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 /**
- * P199 app-side Telegram adapter (Mika `TelegramChannel`, adapted to
+ * P199 app-side Telegram adapter (Shiina `TelegramChannel`, adapted to
  * [ChannelStore] binding + [ChannelJournalStore]):
  * - Private chats: only the bound owner (`ownerChatId`/`ownerUserId`).
  * - Groups: only @bot / reply-to-bot messages the group policy lets in.
@@ -248,7 +249,7 @@ class TelegramChannelAdapter(
             state.journal.journal(PendingChannelMessage(messageId, peer, inbox.unsupportedText(), noticeOnly = true))
         } else if (imageSources.isEmpty()) {
             if (rawText.isBlank()) return true
-            if (TelegramApi.extractStartPayload(rawText) != null || rawText == "/start") return true
+            if (Pairing.isStartCommand(rawText)) return true
             val replyTo = inbox.textReplyTo(askId, rawText, quotesMessage = quotesMessage)
             state.journal.journal(PendingChannelMessage(messageId, peer, rawText, replyTo))
         } else {

@@ -6,7 +6,7 @@ import java.util.Locale
 /**
  * P232 — app-language + clock-format model (groundwork).
  *
- * Mika parity target: `i18n/AppLanguage.kt` (14 entries: System + 13 locales)
+ * Shiina parity target: `i18n/AppLanguage.kt` (14 entries: System + 13 locales)
  * and `ClockFormat` (locale pattern re-shaped to system 12/24h). Shiina's
  * state: this pure model + [I18nPrefs] (clock format) and the SettingsPrefs
  * language tag are the stores; `res/values-fil|ar|fa` subsets ship (see
@@ -17,18 +17,18 @@ import java.util.Locale
  * `ChatLogic.formatTimeMark` still hardcodes 12-hour `am/pm` (host-owned),
  * so [ClockFormat] is persisted but not yet consumed by chat clocks.
  *
- * [LOCALES] mirrors Mika's 13 shipped tags. Android resource dirs differ:
+ * [LOCALES] mirrors Shiina's 13 shipped tags. Android resource dirs differ:
  * Indonesian is `values-in`, Traditional Chinese `values-b+zh+Hant`.
  * `ShippedLocales` (ShippedLocales.kt) encodes the shipped dirs.
  */
 enum class AppLanguage(val tag: String, val label: String, val speechTag: String?) {
     SYSTEM("", "System default", null),
-    SIMPLIFIED_CHINESE("zh-Hans", "简体中文", "zh-CN"),
-    TRADITIONAL_CHINESE("zh-Hant", "繁體中文", "zh-TW"),
+    SIMPLIFIED_CHINESE("zh-Hans", "Simplified Chinese", "zh-CN"),
+    TRADITIONAL_CHINESE("zh-Hant", "Traditional Chinese", "zh-TW"),
     ARABIC("ar", "العربية", "ar-MA"),
     PERSIAN("fa", "فارسی", "fa-IR"),
     ENGLISH("en", "English", "en-US"),
-    JAPANESE("ja", "日本語", "ja-JP"),
+    JAPANESE("ja", "Japanese", "ja-JP"),
     KOREAN("ko", "한국어", "ko-KR"),
     SPANISH("es", "Español", "es-ES"),
     PORTUGUESE("pt", "Português", "pt-BR"),
@@ -64,7 +64,7 @@ enum class AppLanguage(val tag: String, val label: String, val speechTag: String
             "in" -> "id"; "iw" -> "he"; "ji" -> "yi"; else -> language
         }
 
-        /** Exact tag, then Chinese script rule, then language code; unknown -> ENGLISH (Mika rule). */
+        /** Exact tag, then Chinese script rule, then language code; unknown -> ENGLISH (Shiina rule). */
         fun fromTag(tag: String?): AppLanguage {
             if (tag.isNullOrBlank()) return SYSTEM
             entries.firstOrNull { it.tag.equals(tag.trim(), true) }?.let { return it }
@@ -94,7 +94,7 @@ enum class AppLanguage(val tag: String, val label: String, val speechTag: String
 /**
  * Clock-format choice. SettingsPrefs has no clock field, so [I18nPrefs] owns it.
  * [patternFor] reshapes a locale short-time pattern to the chosen hour cycle,
- * preserving quoted literals and day-period placement (Mika `ClockFormat` rule).
+ * preserving quoted literals and day-period placement (Shiina `ClockFormat` rule).
  */
 enum class ClockFormat(val id: String, val label: String) {
     SYSTEM("system", "System default"),

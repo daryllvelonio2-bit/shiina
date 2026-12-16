@@ -5,39 +5,39 @@ import kotlin.random.Random
 import com.example.shiina.core.screen.uistate.PlacePace
 
 /**
- * 网页上一页一页往下看的节奏(纯逻辑,不碰时钟和页面):人打开一页总要看一会儿才翻下一页、点开下一条。
- * 每来一页新内容([noteLoad]:打开了新地址,或往下滚时页面自己又拉来一批内容)按这个网站最近看过几页定下这一页要停留多久;
- * 之后要换页的动作(打开同站网址、点击、后退、往下滚、按键)之前先问 [waitBefore]:这一页还没停够就补足余下的时间。
+ * Page-by-page web browsing pace (pure logic, no clock or page access): a person studies a page a while before turning to the next or opening the next item.
+ * Each new page of content ([noteLoad]: a new URL, or a batch the page loads while scrolling) sets this page's dwell by how many pages this site recently saw;
+ * before later page-changing actions (same-site URL, click, back, scroll, keys) ask [waitBefore]: top up the remainder while this page is under-dwelled.
  *
- * - 一个网站里的第一页不停(刚到这个网站,第一个动作照常);
- * - 从第二页起,停留时长在 [Limits.firstDwellMs] 里随机取,最近 [Limits.windowMs] 里看得越多,上下限各加一截([Limits.perPageMs]),
- *   都不超过 [Limits.maxDwellMs];
- * - 停留从那一页来的时刻算起,模型自己想、读页面花掉的时间都算在内,只补不够的部分;
- * - 网站按可注册域名认(www.example.com 和 m.example.com 是同一个);去另一个网站不等,那边从第一页算起。
- * - 站点知识说这个网站限制浏览快慢([PlacePace.CAREFUL])时,这个网站的页按 [careful] 的范围停留(更久)。
- * - 给了页数上限([Limits.pageCap])时,一个任务里同一个网站来的页至多这么多,到了之后 [capReached] 为真,调用方不再换页;
- *   默认不设(硬停下来问人会让读、汇总一类的任务和没人在旁边的任务做不完,被拦的风险靠停留去压);
- *   用户答过话([userAnswered])后重新计数。上限只管浏览:本任务在这个网站上做过对外动作([outwardDone],发送、提交一类)之后,
- *   这个网站在本任务余下的时间里不再设上限(成批联系、投递要能做到网站自己的上限),停留照旧。
+ * - the first page of a site never dwells (just arrived; the first action proceeds normally);
+ * - from the second page, dwell is random in [Limits.firstDwellMs] and both bounds grow by [Limits.perPageMs] per page seen within [Limits.windowMs],
+ *   never exceeding [Limits.maxDwellMs];
+ * - dwell counts from that page's arrival; model thinking and page-reading time count toward it, only the shortfall is topped up;
+ * - sites are keyed by registrable domain (www.example.com and m.example.com are one); switching sites never waits, and the new site starts at page one.
+ * - When site knowledge marks a site browsing-capped ([PlacePace.CAREFUL]), its pages dwell per the [careful] ranges (longer).
+ * - With a page cap ([Limits.pageCap]), one task sees at most that many pages per site; afterwards [capReached] is true and the caller stops changing pages;
+ *   unset by default (hard-stopping to ask would strand read/aggregate tasks and unattended ones; longer dwells suppress interception risk instead);
+ *   recounting restarts after the user answers ([userAnswered]). The cap governs browsing only: after this task does an outward action on the site ([outwardDone], send/submit and the like),
+ *   this site gets no cap for the rest of the task (batch outreach/delivery must reach the site's own caps), while dwells continue as usual.
  *
- * [Off] 从不等待,也不设页数上限(测试、不需要节奏的调用方用它)。
+ * [Off] never waits and sets no page cap (tests and paceless callers use it).
  */
 class PagePacing(private val random: Random?, val limits: Limits = Limits(), val careful: Limits = Limits.CAREFUL) {
-    /** 时长单位毫秒。 */
+    /** Durations are in milliseconds. */
     data class Limits(
-        /** 一个网站的第二页的停留范围。 */
+        /** Dwell range for a site's second page. */
         val firstDwellMs: LongRange = 4_000L..7_000L,
-        /** 之后每多一页,上下限各加多少(下限、上限)。 */
+        /** Added to both bounds per extra page (lower, upper). */
         val perPageMs: Pair<Long, Long> = 600L to 1_000L,
-        /** 停留的上限:一页再多也不超过它。 */
+        /** Dwell cap: no page exceeds it. */
         val maxDwellMs: Long = 12_000L,
-        /** 算「最近看过几页」的时间窗。 */
+        /** Time window for "recently seen pages". */
         val windowMs: Long = 10 * 60_000L,
-        /** 一个任务里(用户答话之间)同一个网站最多来多少页;null 为不设上限(默认)。 */
+        /** Maximum pages per site within one task (between user answers); null means no cap (default). */
         val pageCap: Int? = null,
     ) {
         companion object {
-            /** 限制浏览快慢的网站:每页停得更久。 */
+            /** Browsing-capped sites: dwell longer per page. */
             val CAREFUL = Limits(firstDwellMs = 10_000L..16_000L, perPageMs = 600L to 1_000L, maxDwellMs = 30_000L)
         }
     }
@@ -46,18 +46,18 @@ class PagePacing(private val random: Random?, val limits: Limits = Limits(), val
 
     private val loads = ArrayDeque<Load>()
 
-    /** 本任务里(上次用户答话以来)各网站来过几页;不随时间窗清掉。 */
+    /** Within this task (since the user's last answer), pages seen per site; not cleared by the time window. */
     private val pages = HashMap<String, Int>()
 
-    /** 本任务里做过对外动作的网站:页数上限对它们不再算;用户答话也不清。 */
+    /** Sites where this task did an outward action: page caps no longer apply, and answering does not clear that. */
     private val outward = HashSet<String>()
 
-    /** 有节奏(不是 [Off])。 */
+    /** Has pacing (not [Off]). */
     val paced: Boolean get() = random != null
 
     /**
-     * 网站在 [site] 上来了一页新内容(主机名或网址都行);返回这一页定下的停留时长。
-     * [pace] 是站点知识对这个网站浏览快慢的说法。
+     * A new page of content arrived on [site] (hostname or URL); returns this page's decided dwell.
+     * [pace] is site knowledge's browsing-speed verdict for this site.
      */
     @Synchronized
     fun noteLoad(site: String, nowMs: Long, pace: PlacePace = PlacePace.NORMAL): Long {
@@ -72,31 +72,31 @@ class PagePacing(private val random: Random?, val limits: Limits = Limits(), val
         return dwell
     }
 
-    /** 本任务里(上次用户答话以来)[site] 上来过几页。 */
+    /** Within this task (since the user's last answer), pages arrived on [site]. */
     @Synchronized
     fun pagesOn(site: String): Int = key(site)?.let { pages[it] } ?: 0
 
-    /** 按 [pace] 的页数上限;null 为不设。 */
+    /** Page cap per [pace]; null means unset. */
     fun capFor(pace: PlacePace): Int? = limitsFor(pace).pageCap
 
-    /** [site] 上来的页已到上限:再换页之前要先停下(用户答应了再看)。做过对外动作的网站([outwardDone])、[Off] 恒为 false。 */
+    /** [site]'s pages are at cap: stop before changing pages again (ask the user first). Outward-done sites ([outwardDone]) and [Off] are always false. */
     @Synchronized
     fun capReached(site: String, pace: PlacePace = PlacePace.NORMAL): Boolean =
         random != null && key(site)?.let { it in outward } != true && capFor(pace)?.let { pagesOn(site) >= it } == true
 
-    /** 本任务在 [site] 上做了一次对外动作(发送、提交):这个网站余下的时间里不再设页数上限。 */
+    /** This task did an outward action (send/submit) on [site]: no page cap for this site for the rest of the task. */
     @Synchronized
     fun outwardDone(site: String) {
         key(site)?.let(outward::add)
     }
 
-    /** 用户答过话(回答了追问、交回了接管):各网站的页数重新算。 */
+    /** The user has answered (answered a follow-up question, handed back a takeover): recount each site's page count from scratch. */
     @Synchronized
     fun userAnswered() = pages.clear()
 
     /**
-     * 在 [site] 上要做一个可能换页的动作之前还要等多久:最近一页来自这个网站且还没停够时是余下的时间,否则 0。
-     * [Off] 恒为 0。
+     * How long to wait before an action on [site] that may change the page: the remaining time when the most recent page came from this site and its dwell is not yet complete, otherwise 0.
+     * [Off] is always 0.
      */
     @Synchronized
     fun waitBefore(site: String?, nowMs: Long): Long {
@@ -107,7 +107,7 @@ class PagePacing(private val random: Random?, val limits: Limits = Limits(), val
         return (last.dwellMs - (nowMs - last.atMs)).coerceIn(0, last.limits.maxDwellMs)
     }
 
-    /** 在 [site] 上已经为最近这一页停够了(调用方等完了):这一页之后的动作不再等。 */
+    /** Dwell for the most recent page on [site] is complete (the caller finished waiting): later actions on this page no longer wait. */
     @Synchronized
     fun served(site: String) {
         val key = key(site) ?: return
@@ -116,7 +116,7 @@ class PagePacing(private val random: Random?, val limits: Limits = Limits(), val
 
     private fun limitsFor(pace: PlacePace) = if (pace == PlacePace.CAREFUL) careful else limits
 
-    /** 第 [n] 页(n ≥ 2)按 [l] 的停留时长。 */
+    /** Page [n] (n >= 2) dwells for [l]'s duration. */
     private fun dwellFor(n: Int, l: Limits): Long {
         val r = random ?: return 0
         val extra = (n - 2).toLong()
@@ -135,10 +135,10 @@ class PagePacing(private val random: Random?, val limits: Limits = Limits(), val
     }
 
     companion object {
-        /** 从不等待。 */
+        /** Never wait. */
         val Off = PagePacing(null)
 
-        /** 像人看网页的节奏;[random] 可换成固定种子(测试)。 */
+        /** A human-like web page pace; [random] may take a fixed seed (tests). */
         fun human(random: Random = Random.Default, limits: Limits = Limits(), careful: Limits = Limits.CAREFUL) =
             PagePacing(random, limits, careful)
     }

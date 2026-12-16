@@ -1,25 +1,25 @@
 ---
 name: dianping
-display: 大众点评
+display: Dianping
 packages: ["com.dianping.v1"]
-aliases: ["大众点评", "点评", "Dianping"]
+aliases: ["Dianping", "Dianping review"]
 sites: ["dianping.com"]
-open: 大众点评
-description: 查找本地商户、评价、榜单、团购与生活服务内容
+open: Dianping
+description: Find local businesses, reviews, rankings, group deals and local-life services
 ---
-## 是什么
-大众点评是本地生活服务 App,安卓包名 `com.dianping.v1`,覆盖餐饮、休闲娱乐、酒店民宿、景点、丽人及电影演出等商户和内容。
+## What it is
+Dianping is a local-life services app, Android package name `com.dianping.v1`, covering restaurants, leisure and entertainment, hotels and homestays, attractions, beauty services, movies and shows, and other merchants and content.
 
-## 界面
-首页顶部有关注、附近、热点等频道,城市选择和搜索框支持商户或地点查询,搜索框旁有扫一扫及拍照入口。业务网格包括美食、休闲玩乐、酒店民宿、景点游玩、美团外卖、医疗口腔、特价团、按摩足疗、丽人美发和电影演出等。底部通常是首页、地图、打卡、消息、我的,首页下部是图文或视频信息流。
+## Interface
+At the top of the home page are channels such as Following, Nearby and Hot, the city selector and search box support merchant or place queries, and next to the search box are Scan and Photo entries. The business grid includes Food, Leisure and Fun, Hotels and Homestays, Attractions, Meituan Takeout, Medical and Dental, Special-deal Group Buys, Massage and Foot Care, Beauty and Hairdressing, and Movies and Shows. The bottom is usually Home, Map, Check-in, Messages, Mine, and the lower part of Home is an image/text or video feed.
 
-## 功能
-- **搜索与附近**:按关键词或当前城市、附近位置找商户和服务。
-- **分类查找**:从业务网格进入对应品类;「美团外卖」是独立业务入口。
-- **点评榜单**:首页榜单区域可按吃喝玩乐指南查看上榜商户及排名等信息。
-- **地图**:底部地图入口按地理位置浏览周边内容。
-- **打卡与内容**:信息流包含用户发布的商户体验、图片和视频,打卡用于发布内容。
-- **优惠**:免费试、特价团等卡片展示活动或套餐价格。
+## Features
+- **Search and Nearby**: find merchants and services by keyword or by current city / nearby location.
+- **Browse by category**: enter a category from the business grid; "Meituan Takeout" is a separate business entry.
+- **Dianping rankings**: the rankings area on Home lets you view listed merchants and their ranking by the Eat, Drink, Play and Fun guide.
+- **Map**: the bottom Map entry browses nearby content by geographic location.
+- **Check-in and content**: the feed contains user-posted merchant experiences, images and videos, and check-in is used to publish content.
+- **Deals**: cards such as Free Trial and Special-deal Group Buys show campaign or bundle prices.
 
-## 已知现象
-首页分类网格可横向翻页,首屏不是全部分类。信息流内容、商户距离、价格和榜单会随城市及位置变化;首页的外卖入口与美团外卖 App 不是同一个应用。
+## Known quirks
+The home category grid can be paged sideways; the first screen is not all categories. Feed content, merchant distances, prices and rankings vary with city and location; the takeout entry on Home is not the same app as the Meituan Takeout app.

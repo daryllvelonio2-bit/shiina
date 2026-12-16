@@ -12,7 +12,7 @@ import org.json.JSONObject
 /**
  * Persisted model groups (P39) over the core [ModelGroup] shape.
  *
- * The core `GroupMember.configId` points at Mika's `ProviderConfig` id, which
+ * The core `GroupMember.configId` points at Shiina's `ProviderConfig` id, which
  * Shiina does not have; here a member id is the stable [MemberKey] form
  * `"providerName/model"` ([memberKeyOf]), and [RoleChoices.resolveGroup]
  * reconciles it against the saved [StoredProvider]s (provider by name, model

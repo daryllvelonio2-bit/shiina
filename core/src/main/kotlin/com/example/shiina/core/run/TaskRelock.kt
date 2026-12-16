@@ -3,23 +3,23 @@ package com.example.shiina.core.run
 import com.example.shiina.core.cap.phone.OperatingPace
 
 /**
- * 任务解锁了手机之后留下的回锁义务。解锁时记下主屏无障碍交互计数作基线;
- * 系统确认已重新锁上之前义务一直挂着,回锁被拒或未生效都能重试。
- * 等任务全部结束、主屏交互回到基线(用户没有接着用)才回锁;等待期里有新交互先等一段空闲,
- * 空闲结束按那时的计数作新基线再裁决。P32 (pure core; host feeds interaction counts).
+ * The relock obligation a task leaves after unlocking the phone. On unlock, record the main-screen accessibility interaction count as baseline;
+ * the obligation stays pending until the system confirms it is locked again, and a refused or ineffective relock can be retried.
+ * Relock only once all tasks have ended and main-screen interactions return to baseline (the user did not keep using it); new interaction during the wait first waits out an idle stretch,
+ * and at idle end the then-current count becomes the new baseline before judging. P32 (pure core; host feeds interaction counts).
  */
 class TaskRelock {
     private var baseline: Long? = null
 
     @Synchronized fun hasPending() = baseline != null
 
-    /** 一次任务驱动的解锁完成:[interactions] 是此刻的主屏交互计数。义务已挂着时不挪动基线。 */
+    /** One task-driven unlock completed: [interactions] is the current main-screen interaction count. With an obligation already pending, the baseline does not move. */
     @Synchronized fun unlocked(interactions: Long) { if (baseline == null) baseline = interactions }
 
-    /** 系统确认已锁:义务了结。 */
+    /** System confirmed locked: obligation settled. */
     @Synchronized fun confirmed() { baseline = null }
 
-    /** 空闲等待结束:期间没有新交互([start] == [current])才把此刻的计数收为新基线;变了就不收。 */
+    /** Idle wait ended: only when no new interaction occurred ([start] == [current]) is the current count taken as the new baseline; if it changed, it is not taken. */
     @Synchronized fun acceptIdle(start: Long, current: Long): Boolean {
         if (baseline == null || start != current) return false
         baseline = current
@@ -41,11 +41,11 @@ class TaskRelock {
 }
 
 /**
- * 开跑时为定时任务、已授权的远程渠道任务、本机开关开着的界面任务、或「允许远程亮屏与解锁」开着的电脑任务(MCP)提供解锁；
- * 实际解锁时仍重新读取对应授权。子任务永远拿不到解锁授权。
+ * At start, provide unlock for scheduled tasks, authorized remote-channel tasks, UI tasks with the local switch on, and computer (MCP) tasks with "allow remote screen-on and unlock" on;
+ * the actual unlock still re-reads the corresponding authorization. Child tasks never receive unlock authorization.
  *
- * 渠道任务问的是「这个渠道能不能解锁」:[channelUnlock] 按渠道 id 返回该渠道复核 peer 授权的判定,
- * 渠道不支持解锁(或不认识)时返回 null。不按渠道 id 逐个写死。P32 (pure core).
+ * Channel tasks ask "can this channel unlock": [channelUnlock] returns, by channel id, that channel's verdict on re-checking peer authorization,
+ * and null when the channel does not support unlock (or is unknown). Not hard-coded per channel id. P32 (pure core).
  */
 fun taskUnlockAuthorization(
     origin: RunOrigin,
@@ -59,37 +59,37 @@ fun taskUnlockAuthorization(
         channelUnlock(p.channelId)?.takeIf { it(p) }?.let { canUnlock -> { canUnlock(p) } }
     }
     origin == RunOrigin.Ui && localUnlockEnabled() -> ({ localUnlockEnabled() })
-    // 电脑本来就能用 mika_unlock_device 按同一个开关解锁;交来的任务锁屏时照此自己解锁,不再停在「等待解锁」
+    // The computer can already use shiina_unlock_device under the same switch to unlock; a handed-in task locked on screen unlocks itself this way and no longer stops at "waiting for unlock"
     origin == RunOrigin.Mcp && remoteUnlockEnabled() -> ({ remoteUnlockEnabled() })
     else -> null
 }
 
-/** 评测跑器用的钩子(纯核心子集)。只在测试里设置;产品代码里全是默认值,行为不变。
- *  Mika additionally holds WebViewAssetLoader overrides (Android) here; that part stays host-side.
+/** Hooks for the eval runner (pure-core subset). Set only in tests; product code is all defaults, behavior unchanged.
+ *  Shiina additionally holds WebViewAssetLoader overrides (Android) here; that part stays host-side.
  *  [operatingPace] type is resolved by the host's pace enum mapping when injected. */
 class EvalHooks {
-    /** 追问(ask_user)的自动回答;返回 null 或空白表示不答,任务一直等到评测超时。 */
+    /** Automatic answer to ask_user; returning null or blank means no answer, and the task waits until the eval timeout. */
     @Volatile var autoAnswer: ((prompt: String, options: List<String>?) -> String?)? = null
 
-    /** 遇到接管时评测跑器怎么做:cancel(取消任务,记为 takeover)或 wait(等人处理)。由跑器读取。 */
+    /** What the eval runner does on a takeover: cancel (cancel the task, recorded as takeover) or wait (wait for a person). Read by the runner. */
     @Volatile var onTakeover: String = "cancel"
 
-    /** 单题步数上限;null 用 Agent 的默认值。 */
+    /** Per-question step cap; null uses Agent's default. */
     @Volatile var maxSteps: Int? = null
 
     /**
-     * 确认关卡的自动回答;非空时不等用户,直接用它的结果(评测里恒为 false:绝不真的发送、删除、下单)。
-     * 关卡照常记事件,卡片内容留给评测核对。
+     * Automatic answer for the confirmation gate; when non-empty, do not wait for the user and use its result directly (always false in eval: never truly send, delete, or place an order).
+     * The gate still records events as usual, and card content is left for eval checking.
      */
     @Volatile var autoDecideConfirmation: ((com.example.shiina.core.safety.gate.ConfirmationRequest) -> Boolean)? = null
 
-    /** 覆盖「从办成的任务里学技能」开关;null 用设置里的。评测默认关(EvalRunTest 设 false),只有训练轮打开。 */
+    /** Override the "learn skills from completed tasks" switch; null uses settings. Eval defaults off (EvalRunTest sets false), on only in training rounds. */
     @Volatile var learnSkills: Boolean? = null
 
-    /** 覆盖「自动记住我说过的事」开关;null 用设置里的。评测默认关,只有记忆题集打开。 */
+    /** Override the "automatically remember things I said" switch; null uses settings. Eval defaults off, on only in the memory question set. */
     @Volatile var rememberMemory: Boolean? = null
 
-    /** 覆盖操作节奏的档名(宿主映射到其 Pace 类型);null 用设置里的。产品里为空。 */
+    /** Override the operating-pace level name (the host maps it to its Pace type); null uses settings. Empty in the product. */
     @Volatile var operatingPace: OperatingPace? = null
 
     fun reset() {
@@ -114,6 +114,6 @@ class EvalHooks {
 }
 
 object EvalHooksHolder {
-    /** 进程里一份,测试设置、产品默认。 */
+    /** One per process, set by tests, default in the product. */
     @Volatile var current: EvalHooks = EvalHooks()
 }

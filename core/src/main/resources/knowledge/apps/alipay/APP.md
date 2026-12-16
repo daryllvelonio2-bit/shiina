@@ -1,24 +1,24 @@
 ---
 name: alipay
-display: 支付宝
+display: Alipay
 packages: ["com.eg.android.AlipayGphone"]
-aliases: ["支付宝", "Alipay"]
-open: 支付宝
-description: 付款码、收付款、账单与余额等资金和本地生活服务
+aliases: ["Alipay"]
+open: Alipay
+description: Payment codes, paying and receiving, bills and balance, and other money and local-life services
 ---
-## 是什么
-阿里巴巴旗下的支付与生活服务 App,安卓包名 `com.eg.android.AlipayGphone`。登录账号下有余额、余额宝、银行卡、账单和会员信息,也能进入外卖、出行、缴费等本地生活服务。
+## What it is
+Alibaba's payment and lifestyle-services app, Android package `com.eg.android.AlipayGphone`. Under the signed-in account are balance, Yu'e Bao, bank cards, bills and membership information, plus entry to food delivery, travel, bill payment and other local-life services.
 
-## 界面
-首页顶部是「扫一扫」「收付款」「出行」「卡包」等快捷入口,下面是应用网格和推荐内容;底部标签通常有首页、理财、生活、消息、我的。搜索框在首页顶部,可以按服务名或商家名搜索。
+## Interface
+Shortcuts such as "Scan", "Pay/Receive", "Travel" and "Card wallet" sit at the top of Home, with an app grid and recommendations below; bottom tabs are usually Home, Wealth, Life, Messages and Me. The search box is at the top of Home and searches by service or merchant name.
 
-## 功能
-- **收付款**:首页「收付款」进入,里面有付款码、收款码;付款码页面显示条码、二维码和优先付款方式。
-- **扫一扫**:首页「扫一扫」进入,可扫二维码,也能从相册里选二维码图片。
-- **账单**:「我的」里的「账单」按时间列出收付款记录,点开一条能看到金额、状态、商户、订单号和支付方式;顶部可按月筛选,也能搜商户名。
-- **余额与余额宝**:「我的」里能看到余额;「余额宝」页面显示金额、收益和转入转出入口。
-- **卡包**:首页「卡包」里是优惠券、会员卡、证件和票券。
-- **转账**:首页或「更多」里的「转账」,可转到支付宝账号、银行卡,或按手机号找人。
+## Features
+- **Pay/Receive**: entered from "Pay/Receive" on Home; inside are a payment code and a receive code; the payment-code page shows a barcode, a QR code and the preferred payment method.
+- **Scan**: entered from "Scan" on Home; scans QR codes, and can also pick a QR-code image from the photo album.
+- **Bills**: "Bills" under "Me" lists pay/receive records by time; opening one shows amount, status, merchant, order number and payment method; filter by month at the top, or search merchant names.
+- **Balance and Yu'e Bao**: balance is visible under "Me"; the "Yu'e Bao" page shows amount, earnings and transfer-in/transfer-out entries.
+- **Card wallet**: "Card wallet" on Home holds coupons, membership cards, documents and tickets.
+- **Transfer**: "Transfer" on Home or under "More"; can transfer to an Alipay account or bank card, or find a person by phone number.
 
-## 已知现象
-首页网格里的入口和底部标签有时同名,但落到不同频道。付款码页面切到后台再回来会刷新条码和二维码。账单按笔显示,同一笔交易退款后会另有一条退款记录。
+## Known quirks
+Grid entries and bottom tabs on Home sometimes share a name but land on different channels. Returning to the payment-code page from the background refreshes its barcode and QR code. Bills are shown per transaction; after a refund the same transaction gains a separate refund record.

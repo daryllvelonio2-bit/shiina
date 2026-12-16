@@ -4,10 +4,10 @@ import com.example.shiina.core.agent.TaskStage
 import com.example.shiina.core.agent.TaskState
 
 /**
- * 收起的任务提示/通知短文案(Mika `taskChip`/`chipDetail` 的纯核心版)。
- * 文案走 [TaskChipTexts] 注入:默认是 Mika 英文串的原样;宿主按语言资源覆盖。
- * [TaskChip.detail] 的工具名说法([toolLabel])和状态描述([describe])也由宿主给 ——
- * 核心不认识工具目录和通知样式。P31 (core).
+ * Short collapsed task prompt/notification copy (the pure-core version of Shiina's `taskChip`/`chipDetail`).
+ * Copy is injected via [TaskChipTexts]: by default Shiina's English strings as-is; the host overrides from language resources.
+ * [TaskChip.detail] The tool-name wording ([toolLabel]) and state descriptions ([describe]) in [TaskChip.detail] are also given by the host -
+ * core does not know the tool catalog or notification styles. P31 (core).
  */
 data class TaskChipTexts(
     val waitingApproval: String = "Waiting for your OK",
@@ -23,7 +23,7 @@ data class TaskChipTexts(
 )
 
 object TaskChip {
-    /** 收起时优先显示需要用户处理的事项，运行中显示当前大阶段。 */
+    /** When collapsed, show first whatever needs the user; while running, show the current major phase. */
     fun chip(
         origin: RunOrigin, state: TaskState, stage: TaskStage? = null,
         texts: TaskChipTexts = TaskChipTexts(),
@@ -35,7 +35,7 @@ object TaskChip {
             is TaskState.WaitingTakeover -> texts.takeOver
             is TaskState.Held -> when {
                 state.reason.queued -> null
-                // 等手机座位仍在干活:和运行中一样
+                // Still working while waiting for a phone seat: same as running
                 state.reason.waitingSeat -> stage?.compact ?: texts.running
                 state.reason.waitingUnlock -> texts.waitingUnlock
                 state.reason.needsYou -> texts.needsYou
@@ -46,7 +46,7 @@ object TaskChip {
         }
     }
 
-    /** 没有旁白时展开卡片也能看懂当前动作；等模型时不沿用上一步的工具名。 */
+    /** Without narration, the expanded card still makes the current action clear; while waiting for the model, do not reuse the previous step's tool name. */
     fun detail(
         state: TaskState.Running, stage: TaskStage? = null,
         texts: TaskChipTexts = TaskChipTexts(),

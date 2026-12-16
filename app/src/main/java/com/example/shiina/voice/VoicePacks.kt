@@ -1,10 +1,7 @@
 package com.example.shiina.voice
 
 import android.content.Context
-import android.net.Uri
 import android.os.StatFs
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,7 +18,6 @@ import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.RowValue
-import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
@@ -33,7 +29,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.util.zip.ZipInputStream
 
 /** One downloadable file of a [PackCatalogEntry] (P152 multi-file packs). */
 data class PackFile(val url: String, val fileName: String)
@@ -41,7 +36,7 @@ data class PackFile(val url: String, val fileName: String)
 data class PackCatalogEntry(val id: String, val title: String, val detail: String, val files: List<PackFile>)
 
 /**
- * Downloadable sherpa-onnx packs (P152). Entries mirror Mika's bundled
+ * Downloadable sherpa-onnx packs (P152). Entries mirror Shiina's bundled
  * voice-models catalog (`assets/voice-models/catalog.json`): complete
  * SenseVoice / Whisper packs (model + tokens, encoder + decoder + tokens)
  * from the upstream sherpa-onnx model hosts, so a downloaded pack passes
@@ -90,7 +85,7 @@ object VoicePackCatalog {
  * native runtime library present in this build AND the
  * `com.k2fsa.sherpa.onnx.*` API classes resolvable at runtime AND non-empty
  * model files in the pack directory; otherwise the row says exactly what is
- * missing. Nothing here claims an imported pack works offline.
+ * missing. Nothing here claims a downloaded pack works offline.
  *
  * Offline recognition (P152): the sherpa-onnx 2.0.3 static AAR is bundled
  * (`app/libs/sherpa-onnx-2.0.3-static.aar`, arm64-v8a only — other ABIs
@@ -99,17 +94,18 @@ object VoicePackCatalog {
  * Enabling additionally requires the pack to match a loadable shape
  * ([SherpaOfflineStt.detectShape]).
  *
- * Download/import never write into the live pack directory: they stage under
- * `.staging/` and commit by rename only once the whole file/zip landed, so a
+ * Downloading never writes into the live pack directory: files stage under
+ * `.staging/` and commit by rename only once the whole pack landed, so a
  * failed or killed transfer cannot leave a half-written pack that [scan] would
- * present as installed (Mika `VoicePackStore` staging discipline, simplified:
+ * present as installed (Shiina `VoicePackStore` staging discipline, simplified:
  * no versioned catalog/sizes in Shiina). Deletes are confined to the packs
- * root and never follow symlinks out of it.
+ * root and never follow symlinks out of it. M21 removed the import-from-file
+ * and copy-URL entry points: downloading is the only way a pack arrives.
  */
 object VoicePacksStore {
     const val DIR_NAME = "voice-packs"
 
-    /** Staging area for download/import; never a pack itself, excluded from [scan]. */
+    /** Staging area for download; never a pack itself, excluded from [scan]. */
     const val STAGING_DIR = ".staging"
 
     /** File that marks the currently enabled pack (its directory name). */
@@ -241,16 +237,16 @@ object VoicePacksStore {
         return ok && !Files.exists(path, LinkOption.NOFOLLOW_LINKS)
     }
 
-    /** Fresh empty staging directory for one download/import ([tag] sanitised). */
+    /** Fresh empty staging directory for one download ([tag] sanitised). */
     private fun stagingDir(context: Context, tag: String): File {
         val rootDir = root(context)
-        val dir = File(File(rootDir, STAGING_DIR), safeChildName(tag, "import"))
+        val dir = File(File(rootDir, STAGING_DIR), safeChildName(tag, "download"))
         deleteTreeInside(rootDir, dir)
         dir.mkdirs()
         return dir
     }
 
-    /** Drop a failed staging directory; called on every download/import failure path. */
+    /** Drop a failed staging directory; called on every download failure path. */
     private fun abandonStaging(context: Context, staging: File) {
         runCatching { deleteTreeInside(root(context), staging) }
         runCatching { staging.parentFile?.delete() } // only succeeds when now empty
@@ -271,37 +267,6 @@ object VoicePacksStore {
         }
         runCatching { staging.parentFile?.delete() } // staging root, when now empty
         return target
-    }
-
-    /** First unused pack directory name for [base] under the packs root. */
-    private fun uniquePackName(context: Context, base: String): String {
-        var name = base
-        var suffix = 2
-        while (File(root(context), name).exists()) {
-            name = "$base-$suffix"
-            suffix++
-        }
-        return name
-    }
-
-    /** Copy a SAF-picked file into a new pack directory. [displayName] is the
-     * file's own name from the picker; returns the created pack dir. */
-    fun importFile(context: Context, uri: Uri, displayName: String): File {
-        val rawName = displayName.substringAfterLast('/').substringAfterLast('\\')
-        val fileName = safeChildName(rawName, "model.bin")
-        val base = safeChildName(fileName.substringBeforeLast('.', fileName), "imported-pack")
-        val staging = stagingDir(context, "import-$base")
-        try {
-            val target = File(staging, fileName)
-            context.applicationContext.contentResolver.openInputStream(uri)?.use { input ->
-                target.outputStream().use { output -> input.copyTo(output) }
-            } ?: error("Could not read the picked file.")
-            if (!target.isFile || target.length() == 0L) error("The picked file is empty.")
-            return commitStaging(context, staging, uniquePackName(context, base))
-        } catch (e: Exception) {
-            abandonStaging(context, staging)
-            throw e
-        }
     }
 
     /**
@@ -342,36 +307,6 @@ object VoicePacksStore {
         }
     }
 
-    /** Unzip a SAF-picked .zip into a new pack directory (staged; entry paths confined to the pack). */
-    fun importZip(context: Context, uri: Uri, displayName: String): File {
-        val rawName = displayName.substringAfterLast('/').substringAfterLast('\\')
-        val base = safeChildName(rawName.substringBeforeLast('.', rawName), "imported-pack")
-        val staging = stagingDir(context, "import-$base")
-        try {
-            context.applicationContext.contentResolver.openInputStream(uri)?.use { input ->
-                ZipInputStream(input).use { zip ->
-                    var e = zip.nextEntry
-                    while (e != null) {
-                        val out = File(staging, e.name).canonicalFile
-                        // Separator-aware containment: a sibling such as
-                        // "<pack>-evil" must not pass a plain prefix check.
-                        if (out != staging.canonicalFile && !isInsideDir(staging, out)) {
-                            error("Zip entry escapes pack folder: ${e.name}")
-                        }
-                        if (e.isDirectory) out.mkdirs()
-                        else { out.parentFile?.mkdirs(); out.outputStream().use { o -> zip.copyTo(o) } }
-                        zip.closeEntry(); e = zip.nextEntry
-                    }
-                }
-            } ?: error("Could not read the picked file.")
-            if (!staging.walkTopDown().any { it.isFile }) error("The zip contains no files.")
-            return commitStaging(context, staging, uniquePackName(context, base))
-        } catch (e: Exception) {
-            abandonStaging(context, staging)
-            throw e
-        }
-    }
-
     /**
      * Delete [pack] inside the packs root (symlink-safe, see [deleteTreeInside]);
      * anything outside the root — or the staging area itself — is refused.
@@ -399,22 +334,6 @@ fun VoicePacksRoot(onBack: () -> Unit) {
     var tick by remember { mutableStateOf(0) }
     var notice by remember { mutableStateOf<String?>(null) }
 
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                notice = runCatching {
-                    val name = withContext(Dispatchers.IO) { queryDisplayName(context, uri) }
-                    val pack = withContext(Dispatchers.IO) {
-                        if (name.endsWith(".zip", ignoreCase = true)) VoicePacksStore.importZip(context, uri, name)
-                        else VoicePacksStore.importFile(context, uri, name)
-                    }
-                    "Imported “${pack.name}” into voice packs."
-                }.exceptionOrNull()?.let { "Import failed: ${it.message ?: it.javaClass.simpleName}" }
-                tick++
-            }
-        }
-    }
-
     PlainPage(title = "Voice packs", onBack = onBack) {
         val packs = remember(tick) { VoicePacksStore.scan(context) }
         val enabledName = remember(tick) { VoicePacksStore.enabledPackName(context) }
@@ -433,7 +352,7 @@ fun VoicePacksRoot(onBack: () -> Unit) {
         if (packs.isEmpty()) {
             GroupCard {
                 Text(
-                    "No voice packs imported yet. Import a model file and it will appear here.\n" +
+                    "No voice packs on this phone yet. Download one below and it will appear here.\n" +
                         "Packs live in files/voice-packs. A pack can only be turned on " +
                         "when this build carries the sherpa runtime and the pack folder " +
                         "really contains model files.",
@@ -499,7 +418,7 @@ fun VoicePacksRoot(onBack: () -> Unit) {
 
         Text(
             if (sherpaPresent) "Sherpa runtime library found in this build (`com.k2fsa.sherpa.onnx.*` AAR present)."
-            else "Blocked: the sherpa runtime is not fully in this build \u2014 it needs `app/libs/sherpa-onnx-2.0.3-static.aar` + `com.k2fsa.sherpa.onnx.OfflineRecognizer` + its bundled native library. Packs can be imported, stored, downloaded and deleted, but not used offline until that AAR is added.",
+            else "Blocked: the sherpa runtime is not fully in this build \u2014 it needs `app/libs/sherpa-onnx-2.0.3-static.aar` + `com.k2fsa.sherpa.onnx.OfflineRecognizer` + its bundled native library. Packs can be stored, downloaded and deleted, but not used offline until that AAR is added.",
             style = ShiinaType.Caption,
             color = c.ink3,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -521,34 +440,12 @@ fun VoicePacksRoot(onBack: () -> Unit) {
                     })
             }
         }
-        ShiinaButton(
-            text = "Import pack file or .zip",
-            onClick = { importLauncher.launch(arrayOf("*/*")) },
-            large = false,
-        )
-        Text(
-            "Import copies the picked file into files/voice-packs. It does not download anything and does not make a pack usable by itself.",
-            style = ShiinaType.Caption,
-            color = c.ink3,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+        // M21: the import-from-file entry point (SAF picker) and its copy-URL
+        // counterpart are gone, exactly like upstream — the download list above
+        // is the only way a pack arrives. Nothing else referenced either entry.
         // Keep RowValue referenced for host reuse parity with plain-list rows.
         RowValue("")
     }
-}
-
-private fun queryDisplayName(context: Context, uri: Uri): String {
-    val appContext = context.applicationContext
-    appContext.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst()) {
-            val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0) {
-                val name = cursor.getString(idx)
-                if (!name.isNullOrBlank()) return name
-            }
-        }
-    }
-    return uri.lastPathSegment?.substringAfterLast('/') ?: "imported-pack"
 }
 
 /** Named screen for P152 (routes to [VoicePacksRoot]). */

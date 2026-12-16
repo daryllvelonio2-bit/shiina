@@ -50,7 +50,7 @@ data class DevOptions(
     val tracesEndpoint: String = "",
     /**
      * P238: optional single custom header name sent with the OTLP POST
-     * (Mika defaults its dialog to `Authorization`; blank here). Only sent
+     * (Shiina defaults its dialog to `Authorization`; blank here). Only sent
      * when [tracesHeaderValue] is non-empty; validated by
      * `runrecords/OtlpSender.validHeader` (token shape, reserved names
      * rejected).

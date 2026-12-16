@@ -8,7 +8,7 @@ import com.example.shiina.core.learn.knowledge.ScriptEntry
 import com.example.shiina.core.workspace.WorkspaceFileGate
 import com.example.shiina.core.workspace.SandboxTree
 
-/** 宿主目录放在临时目录里的沙箱;命令不真跑,按 [next] 回结果并记下收到的参数。 */
+/** A sandbox whose host directory lives in a temp directory; commands never really run, replies follow [next] and received parameters are recorded. */
 class FakeSandbox(var status: SandboxStatus = SandboxStatus.Ready(network = false)) : SandboxPort {
     class Run(val workspace: String, val argv: List<String>, val cwd: String?, val timeoutMs: Long)
 
@@ -29,7 +29,7 @@ class FakeSandbox(var status: SandboxStatus = SandboxStatus.Ready(network = fals
 
     override fun status() = status
 
-    /** awaitReady 之后的状态(模拟后台准备好了或失败了);null = 不变。 */
+    /** State after awaitReady (simulates background preparation succeeding or failing); null = unchanged. */
     var afterWait: SandboxStatus? = null
     var waits = 0
 
@@ -68,23 +68,23 @@ class FakeSandbox(var status: SandboxStatus = SandboxStatus.Ready(network = fals
         else -> skillsDir to normalized.removePrefix(SandboxPaths.SKILLS).trimStart('/')
     }
 
-    override suspend fun share(file: File, name: String): String { shared += file to name; return "Download/Mika/$name" }
+    override suspend fun share(file: File, name: String): String { shared += file to name; return "Download/Shiina/$name" }
     override fun freeBytes() = free
     override fun workspaceBytes(workspace: String) = used
     override fun workspaceMaxBytes() = workspaceMax
 
     override fun saveOutput(workspace: String, text: String): String {
-        val rel = ".mika/out-${++outputs}.txt"
+        val rel = ".shiina/out-${++outputs}.txt"
         val f = SandboxPaths.resolveHost(workspaceDir(workspace), rel) ?: throw java.io.IOException("$rel escapes the workspace")
         f.parentFile.mkdirs()
         f.writeText(text)
-        return "${SandboxPaths.WORKSPACE}/.mika/out-$outputs.txt"
+        return "${SandboxPaths.WORKSPACE}/.shiina/out-$outputs.txt"
     }
 
     override fun scriptManifest(skillPath: String): List<ScriptEntry> = manifests[skillPath].orEmpty()
 
     var prepares = 0
-    /** 与打包的那份不一致(且恢复不了)的脚本:"<技能>/<文件>"。 */
+    /** Scripts inconsistent with the bundled copy (and unrecoverable): "<skill>/<file>". */
     val tampered = mutableSetOf<String>()
     override suspend fun prepare() { prepares++ }
     override suspend fun verifyScript(skillPath: String, file: String) = "$skillPath/$file" !in tampered

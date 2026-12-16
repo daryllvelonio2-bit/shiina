@@ -3,7 +3,7 @@ package com.example.shiina.core.cap.video
 import com.example.shiina.core.model.VideoCapabilities
 import com.example.shiina.core.model.VideoJobStage
 
-/** 一段生成好的视频:工作区路径、尺寸/时长、封面(JPEG,可为空)。 */
+/** One generated video: workspace path, dimensions/duration, cover (JPEG, may be empty). */
 class VideoTake(
     val path: String,
     val durationMs: Long?,
@@ -12,7 +12,7 @@ class VideoTake(
     val poster: ByteArray? = null,
 )
 
-/** 一次生成请求;firstFramePath 是工作区路径,由 App 侧读成字节后交给模型。 */
+/** One generation request; firstFramePath is a workspace path the app side reads as bytes for the model. */
 class VideoGenerationRequest(
     val prompt: String,
     val durationSec: Int,
@@ -22,16 +22,16 @@ class VideoGenerationRequest(
 )
 
 /**
- * 生成能力的 App 侧实现:调 VideoModel、下载到工作区、抽一帧当封面;进度由端口自己报给任务卡片。
- * 端口不认服务商:哪家、什么协议由 [com.example.shiina.core.model.VideoBackend] 决定。
+ * App-side generation: call VideoModel, download into the workspace, extract one frame as cover; the port reports progress to the task card itself.
+ * The port knows no provider: which one and which protocol are decided by [com.example.shiina.core.model.VideoBackend].
  */
 interface VideoGenerationPort {
     val modelName: String
     val capabilities: VideoCapabilities
 
     /**
-     * 提交、等到可下载、存进工作区。失败抛 ModelError/VideoModelError/VideoError。
-     * 任务每进一步也报给 [onStage]:工具据 [VideoJobStage.Submitted] 知道服务商已经收下(开始计费),之后失败不退额度。
+     * Submit, wait until downloadable, store into the workspace. Failures throw ModelError/VideoModelError/VideoError.
+     * Every step also reports to [onStage]: from [VideoJobStage.Submitted] the tool knows the provider accepted the job (billing started), and later failures keep the quota spent.
      */
     suspend fun generate(request: VideoGenerationRequest, onStage: suspend (VideoJobStage) -> Unit = {}): VideoTake
 }

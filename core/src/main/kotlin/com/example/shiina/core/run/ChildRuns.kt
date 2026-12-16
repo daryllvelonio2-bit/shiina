@@ -20,7 +20,7 @@ import java.io.File
 
 @Serializable data class ChildRecord(val id: String, val parentId: String, val phase: ChildPhase,
     val result: String? = null, val atMs: Long,
-    /** 派下去的问题;界面上一行字说清这个子任务在干什么。 */
+    /** The delegated question; one line on the UI says what this child task is doing. */
     val goal: String = "")
 
 interface ChildRunStore {
@@ -37,13 +37,13 @@ class MemoryChildRunStore : ChildRunStore {
 }
 
 /**
- * 子 Run 的独立文件账本(纯 JVM):重启时进行中的子 Run 变成未知,绝不自动重跑或给用户单独投递。
- * 先写盘再改内存,写失败时内存仍和盘上一致;读不出来时把原文件留成现场后当作空账本。
- * 已结束的只留最近 [maxEnded] 条,进行中的一律保留。P28 (core; 宿主 picks the file).
+ * A child Run's own file ledger (pure JVM): on restart, in-progress child Runs become unknown; never automatically rerun or delivered to the user separately.
+ * Write to disk first, then update memory; when a write fails, memory still matches disk; when unreadable, keep the original file as the scene and treat it as an empty ledger.
+ * Ended entries keep only the most recent [maxEnded]; in-progress entries are always kept. P28 (core; the host picks the file).
  */
 class FileChildRunStore(
     private val file: File,
-    /** 已结束的子 Run 最多保留的条数；进行中的一律保留。 */
+    /** Maximum ended child Runs kept; in-progress ones are always kept. */
     private val maxEnded: Int = LEDGER_MAX_ENDED,
 ) : ChildRunStore {
     private val records = linkedMapOf<String, ChildRecord>()
@@ -57,9 +57,9 @@ class FileChildRunStore(
     }
 
     @Synchronized override fun save(record: ChildRecord) {
-        // 先写盘再改内存:写失败时内存仍和盘上一致
+        // Write to disk first, then update memory: when a write fails, memory still matches disk
         val next = LinkedHashMap(records).apply { put(record.id, record) }
-        // 进行中的不能丢；已结束的只留最近的，账本才不会随使用无限增长
+        // In-progress entries must not be lost; ended ones keep only the most recent, so the ledger does not grow without bound as it is used
         val retained = retainRecent(next, maxEnded, listOf(record.id)) { it.phase != ChildPhase.Running }
         persist(retained.values.toList())
         records.clear()
@@ -79,7 +79,7 @@ data class ChildResult(val id: RunId, val phase: ChildPhase, val text: String)
 
 fun interface ChildRunHost { suspend fun spawn(spec: RunSpec, format: String?): ChildResult }
 
-/** 子 Run 先保存结论预览再交给父 Run；父 Run 消失时保留 Unknown 记录，不自动重跑。 */
+/** A child Run saves a conclusion preview before handing it to the parent Run; when the parent Run is gone, keep the Unknown record and do not rerun automatically. */
 class ChildAgentRunner(
     private val create: (RunSpec, ResourceScope) -> AgentLoop,
     private val store: ChildRunStore,
@@ -119,8 +119,8 @@ class ChildAgentRunner(
                 TaskState.Cancelled -> INTERRUPTED
                 else -> "no result"
             }
-            // 失败不能记成完成:spawn_agent 的 ok 就是按 Completed 判的,以前 Failed 被写成 Completed,
-            // 父模型会把失败的子任务当成成功结果汇总。
+            // A failure must not be recorded as completion: spawn_agent's ok is judged on Completed, and Failed was previously written as Completed,
+            // so the parent model would summarize a failed child task as a successful result.
             val phase = when (end) {
                 is TaskState.Failed -> ChildPhase.Failed
                 TaskState.Cancelled -> ChildPhase.Interrupted
@@ -128,7 +128,7 @@ class ChildAgentRunner(
             }
             val checked = if (format == "json" && runCatching { Json.parseToJsonElement(raw) }.isFailure)
                 "$raw\n(the child run's JSON did not pass validation; the original text is kept)" else raw
-            // 只截短落盘预览;交回父 Run 的原文由 spawn_agent 按本次请求的额度截断并报告原长。
+            // Only truncate the on-disk preview; the original handed back to the parent Run is truncated by spawn_agent to this request's allowance and its original length is reported.
             val preview = checked.take(MAX_RESULT_CHARS)
             store.save(ChildRecord(spec.id.value, parent.value, phase, preview, clock(), goal = goal))
             if (!ownerAlive(parent)) {
@@ -147,7 +147,7 @@ class ChildAgentRunner(
     fun cancelAll(parent: RunId) { synchronized(active) { active[parent]?.toList() }.orEmpty().forEach(AgentLoop::cancel) }
 
     companion object {
-        /** 子任务记录的落盘预览上限,不是交回父任务的结果上限。 */
+        /** Cap on a child task record's on-disk preview, not on the result handed back to the parent task. */
         const val MAX_RESULT_CHARS = 4000
         private const val INTERRUPTED = "interrupted"
     }

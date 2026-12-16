@@ -9,7 +9,7 @@ import com.example.shiina.core.proactive.NoticeRecord
 
 /**
  * P191 app-side: StatusBarNotification -> the raw fields cleanup happens on,
- * then a pure [RawNotice.toRecord]. Ported from Mika's `NoticeMapper`:
+ * then a pure [RawNotice.toRecord]. Shiina's `NoticeMapper`:
  * extras are another app's payload and can throw on any read, so [read]
  * swallows everything and reports "unreadable" as no record at all.
  */

@@ -7,7 +7,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
-/** 服务端工具描述的统一解析;HTTP/SSE 两种传输共用同一套风险注解读取。 */
+/** Unified parsing of server tool descriptions; HTTP/SSE transports share one risk-annotation reader. */
 internal fun mcpToolDescriptor(o: JsonObject): McpToolDescriptor {
     val annotations = o["annotations"] as? JsonObject
     return McpToolDescriptor(
@@ -23,7 +23,7 @@ internal fun mcpToolDescriptor(o: JsonObject): McpToolDescriptor {
     )
 }
 
-/** JSON-RPC error 的文字;只取服务端 message,不含正文。 */
+/** JSON-RPC error text; only the server message is taken, never bodies. */
 internal fun mcpErrorMessage(error: kotlinx.serialization.json.JsonElement?, fallback: String = "JSON-RPC error"): String =
     (error as? JsonObject)?.get("message")?.let { (it as? JsonPrimitive)?.contentOrNull } ?: fallback
 
@@ -49,13 +49,13 @@ internal fun mcpPromptDescriptor(o: JsonObject): McpPromptDescriptor = McpPrompt
 )
 
 /**
- * 结果里的二进制(图片、音频、资源 blob)统一收集成附件,文字里只留带编号的占位;
- * 落盘、给模型看图由 mcpExecution 统一处理,不把 base64 塞进上下文。
+ * Binaries in results (images, audio, resource blobs) are uniformly collected as attachments, leaving numbered placeholders in text;
+ * disk writes and model image delivery are handled uniformly by mcpExecution; base64 never enters the context.
  */
 internal class McpAttachments {
     val list = mutableListOf<McpAttachment>()
 
-    /** 解出 base64 就登记一个附件并返回占位;没有数据或解不开返回 null,由调用方退回旧占位。 */
+    /** Decoded base64 registers an attachment and returns its placeholder; no data or undecodable returns null so the caller falls back to the old placeholder. */
     fun add(kind: String, mime: String?, base64: String?): String? {
         val bytes = base64?.let { runCatching { java.util.Base64.getMimeDecoder().decode(it) }.getOrNull() } ?: return null
         val type = mime?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
@@ -63,7 +63,7 @@ internal class McpAttachments {
         return "[$kind: $type, attachment ${list.size}]"
     }
 
-    /** 嵌入资源:有 text 给文字,有 blob 按 mime 归成图片/音频/文件附件。 */
+    /** Embedded resource: text is given as text, blobs become image/audio/file attachments by mime. */
     fun resource(resource: JsonObject?): String? {
         (resource?.get("text") as? JsonPrimitive)?.contentOrNull?.let { return it }
         val mime = (resource?.get("mimeType") as? JsonPrimitive)?.contentOrNull
@@ -73,7 +73,7 @@ internal class McpAttachments {
     }
 }
 
-/** MIME 的类型部分(去掉 `; charset=…` 这类参数、去空白、转小写),和落盘时的扩展名解析同一个口径。 */
+/** The MIME type part (dropping `; charset=...` parameters, trimming whitespace, lowercasing), matching the disk extension parsing. */
 internal fun mcpMediaType(mime: String): String = mime.substringBefore(';').trim().lowercase()
 
 internal fun mcpAttachmentKind(mime: String?): String {
@@ -85,7 +85,7 @@ internal fun mcpAttachmentKind(mime: String?): String {
     }
 }
 
-/** resources/read 的 contents[];blob 变成附件。 */
+/** resources/read contents[]; blobs become attachments. */
 internal fun mcpResourceResult(result: JsonObject): McpResult {
     val contents = result["contents"] as? kotlinx.serialization.json.JsonArray
     val attachments = McpAttachments()
@@ -93,7 +93,7 @@ internal fun mcpResourceResult(result: JsonObject): McpResult {
     return McpResult(text.ifEmpty { result.toString() }, attachments = attachments.list)
 }
 
-/** prompts/get 的 description + messages[];角色和文本拼成可读的一段。 */
+/** prompts/get description + messages[]; role and text are assembled into a readable passage. */
 internal fun mcpPromptResult(result: JsonObject): McpResult {
     val description = (result["description"] as? JsonPrimitive)?.contentOrNull.orEmpty()
     val messages = result["messages"] as? kotlinx.serialization.json.JsonArray
@@ -118,7 +118,7 @@ internal fun mcpPromptResult(result: JsonObject): McpResult {
         .joinToString("\n"), attachments = attachments.list)
 }
 
-/** tools/call 的 content[]、structuredContent 和成本;三种传输共用。 */
+/** tools/call content[], structuredContent, and cost; shared by all three transports. */
 internal fun mcpToolResult(result: JsonObject): McpResult {
     val isError = (result["isError"] as? JsonPrimitive)?.booleanOrNull == true
     val content = result["content"] as? kotlinx.serialization.json.JsonArray
@@ -143,7 +143,7 @@ internal fun mcpToolResult(result: JsonObject): McpResult {
         }
     }?.joinToString("\n").orEmpty()
     val structured = result["structuredContent"]
-    // 只有占位说明(图片、音频、资源链接)时,structuredContent 也一并给模型
+    // When only placeholder notes exist (images, audio, resource links), structuredContent also goes to the model.
     val full = when {
         text.isEmpty() -> structured?.toString().orEmpty()
         hasText || structured == null -> text

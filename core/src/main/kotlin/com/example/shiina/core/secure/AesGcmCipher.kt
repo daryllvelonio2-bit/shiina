@@ -26,7 +26,7 @@ class AesGcmCipher(private val key: () -> SecretKey) : SecretCipher {
     }
 
     override fun decrypt(data: ByteArray): ByteArray {
-        // 比 IV 还短:不是这里写出来的东西,调用方按「不是密文」处理
+        // Shorter than an IV: not something written here; the caller treats it as "not ciphertext"
         require(data.size > IV_BYTES) { "ciphertext too short" }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, data, 0, IV_BYTES))

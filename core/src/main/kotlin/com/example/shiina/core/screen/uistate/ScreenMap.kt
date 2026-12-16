@@ -8,8 +8,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * OCR 与无障碍树的空间关联。原始 tree / visibleText 仍是依据；这里不改节点，也不推断图标的含义。
- * 只关联确实落在可操作节点内的文字，重叠控件无法确定归属时不输出关联。
+ * Spatial association between OCR and the accessibility tree. The original tree / visibleText remain the basis; nodes are not modified here, and icon meanings are not inferred.
+ * Only associate text that truly falls inside an operable node; when overlapping controls make ownership uncertain, output no association.
  */
 internal object ScreenMap {
     private data class PositionedNode(val path: String, val node: UiTreeNode, val layer: Int) {
@@ -30,13 +30,13 @@ internal object ScreenMap {
 
         val linked = linkedMapOf<String, Pair<PositionedNode, MutableList<Int>>>()
         ocr.forEachIndexed { index, line ->
-            // 上层窗口遮住的下层控件，即使坐标重合也不是这行可见文字的主人。
+            // A lower-window control covered by an upper window is not the owner of this line of visible text even if their coordinates coincide.
             val topLayer = nodes.asSequence().filter { containsMost(it.node.bounds, line.bounds) }.maxOfOrNull { it.layer }
                 ?: return@forEachIndexed
             val candidates = controls.filter { it.layer == topLayer && containsMost(it.node.bounds, line.bounds) }
                 .sortedWith(compareBy<PositionedNode> { it.area }.thenByDescending { it.path.count { c -> c == '/' } })
             val best = candidates.firstOrNull() ?: return@forEachIndexed
-            // 不相关的两个控件覆盖同一行且大小相近时，不把文字武断地挂到其中一个上。
+            // When two unrelated controls cover the same row at similar sizes, do not arbitrarily attach the text to either one.
             if (candidates.drop(1).any { other -> other.area <= best.area * 12 / 10 &&
                     !isAncestor(other.path, best.path) && !isAncestor(best.path, other.path) }) return@forEachIndexed
             linked.getOrPut(best.path) { best to mutableListOf() }.second += index

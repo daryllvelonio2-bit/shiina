@@ -16,7 +16,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 
-/** 远程网关仅接受 HTTPS 源地址。HTTP 回环只供 JVM 集成测试显式打开,产品没有降级开关。 */
+/** The remote gateway only accepts HTTPS origins. Plain HTTP loopback is only explicitly enabled by JVM integration tests; the product has no downgrade switch. */
 class RelayGateway(val url: HttpUrl, private val http: OkHttpClient) {
     class Failure(val unauthorized: Boolean = false, val rateLimited: Boolean = false) : IOException("Remote gateway request failed")
 
@@ -59,8 +59,8 @@ class RelayGateway(val url: HttpUrl, private val http: OkHttpClient) {
     }
 
     /**
-     * 网关拒绝配对时回 401/403 加 JSON 正文,`error` 说明原因:配对码无效 `invalid_pairing_code`、配对太频繁 `access_denied`。
-     * 中间设备拦下来的页面、空正文、别的错误码都不是网关对配对的说法,给 null。回复正文不进异常。
+     * When the gateway rejects pairing it returns 401/403 with a JSON body, and `error` explains why: invalid pairing code `invalid_pairing_code`, pairing too frequent `access_denied`.
+     * Pages intercepted by intermediate devices, empty bodies, and other error codes are not the gateway's answer about pairing, so return null. The response body never enters an exception.
      */
     private fun gatewayError(response: Response): String? {
         if (response.code !in listOf(401, 403)) return null
@@ -84,7 +84,7 @@ class RelayGateway(val url: HttpUrl, private val http: OkHttpClient) {
     }
 }
 
-/** 不用 data class,避免生成带凭据的 toString。整个配置只经手机的加密存储保留。 */
+/** Not a data class, to avoid generating a toString that contains credentials. The whole configuration is kept only via the phone's encrypted storage. */
 class RelayPairing(val gateway: String, val deviceToken: String)
 
 @Serializable private data class PairRequest(val code: String)

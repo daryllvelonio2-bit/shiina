@@ -23,6 +23,7 @@ import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
 import com.example.shiina.a11y.A11yHelpers
 import com.example.shiina.a11y.ShiinaNotificationListener
+import com.example.shiina.device.DeviceProfiles
 import com.example.shiina.files.SandboxWorkspaceDirs
 import com.example.shiina.core.cap.phonedata.PhoneDataPort
 import com.example.shiina.core.cap.phonedata.VerificationCode
@@ -644,9 +645,11 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
         val dm = appContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
         return ok {
             putJsonObject("device") {
-                put("model", Build.MODEL)
-                put("manufacturer", Build.MANUFACTURER)
-                put("sdk", Build.VERSION.SDK_INT)
+                // M33 — one identity read: the model name is the derived spelling used everywhere.
+                val identity = DeviceProfiles.identity
+                put("model", identity.modelName)
+                put("manufacturer", identity.manufacturer)
+                put("sdk", identity.sdk)
                 put("totalMemBytes", mem.totalMem)
                 put("availMemBytes", mem.availMem)
                 put("lowMem", mem.lowMemory)
@@ -1472,7 +1475,7 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
      * `checkSelfPermission` result, `ok` is true only when every listed
      * permission is already granted, and the message points core at the
      * fallback — operating the app UI (accessibility) for anything missing.
-     * There is no helper/shell in Shiina, so the Mika `PhoneDataAutoGrant`
+     * There is no helper/shell in Shiina, so the Shiina `PhoneDataAutoGrant`
      * one-go grant through the helper is honestly not available here.
      */
     fun grantPermissions(permissions: List<String>): JsonObject {

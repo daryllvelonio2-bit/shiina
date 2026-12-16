@@ -34,34 +34,34 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 一次配对的全过程:找配对窗口、无障碍开着时自己读配对码([PairingCodeReader])、
- * 读不到就弹带输入框的通知、把码交给内置助手 [control]、显示结果。
- * 跟着进程走,不跟界面(用户在系统设置里看配对码时 Mika 的界面已经不在前台):由 [com.example.shiina.cap.phone.PhoneServices] 建一份。
+ * A whole pairing run: find the pairing window, read the pairing code itself while accessibility is on ([PairingCodeReader]),
+ * post a notification with an input field when it cannot be read, hand the code to the built-in helper [control], and show the result.
+ * Lives with the process, not the UI (Shiina's UI is no longer in the foreground while the user reads the code in system Settings): built by [com.example.shiina.cap.phone.PhoneServices].
  */
 class PairingCoordinator(context: Context, private val control: BuiltinShellControl) {
     private val app = context.applicationContext
-    /** 配对、重试、解除配对这类动作也放这里跑:界面关了也要做完。 */
+    /** Pairing, retries, and unpairing also run here: they must finish even after the UI closes. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var watch: Job? = null
     private val deadline = SlidingDeadline(WINDOW_MS) { SystemClock.elapsedRealtime() }
-    /** 通知上此刻显示的;再次提醒前对一下,已经换成别的(比如刚填了码)就不再弹旧的。 */
+    /** What the notification currently shows; check before re-alerting, since a newer state (such as a just-submitted code) supersedes the old one. */
     @Volatile private var shown: PairingNotice? = null
     private val _repairing = MutableStateFlow(false)
-    /** 用户点了「重新配对」且新的配对还没开始:助手即便在运行也要等新配对。 */
+    /** The user tapped 'Pair again' and the new pairing has not started yet: even a running helper must wait for the new pairing. */
     val repairing: StateFlow<Boolean> = _repairing
     /**
-     * 填了码、配对还没开始([submit] 起,到 [pair] 把状态改成「正在配对」为止):这段时间通知一律是「正在配对」。
-     * 通知不再按填码前的状态弹出错误或输入框,也不在这时结束跟踪,见 [PairingNotice.follow]。
+     * A code was submitted but pairing has not started yet (from [submit] until [pair] sets the state to 'Pairing'): throughout this time the notification always says 'Pairing'.
+     * The notification no longer posts an error or input field based on the pre-submit state, and tracking does not end now either; see [PairingNotice.follow].
      */
     @Volatile private var submitted = false
-    /** 区分这次向导实际配过对和已配对的助手自行重连。 */
+    /** Distinguishes this wizard actually pairing from an already-paired helper reconnecting on its own. */
     @Volatile private var pairingAttempted = false
 
     fun startRepair() { _repairing.value = true }
 
     fun cancelRepair() { _repairing.value = false }
 
-    /** 开始一次配对:状态一变成「正在配对」就结束重新配对的等待(免得被运行中的旧状态抢先判成已完成)和填码后的等待([submitted])。 */
+    /** Start a pairing run: as soon as the state becomes 'Pairing', end both the wait for re-pairing (so a stale running state cannot win as 'already done') and the post-submit wait ([submitted]). */
     suspend fun pair(code: String, port: Int?) = coroutineScope {
         Log.i(TAG, "pairing with ${if (port != null) "port $port" else "the found port"}")
         pairingAttempted = true
@@ -82,7 +82,7 @@ class PairingCoordinator(context: Context, private val control: BuiltinShellCont
         }
     }
 
-    /** 开始看着配对;已经在看就把时限从现在起重新算 [WINDOW_MS],不重来一遍(免得通知又从头弹)。 */
+    /** Start watching for pairing; if already watching, restart the deadline at [WINDOW_MS] from now instead of redoing everything (so the notification does not restart from the top). */
     fun begin() = begin(discover = true)
 
     @Synchronized
@@ -98,20 +98,20 @@ class PairingCoordinator(context: Context, private val control: BuiltinShellCont
         watch = scope.launch {
             val reader = launch { PairingCodeReader.run(app, control, this@PairingCoordinator) }
             val notices = launch {
-                // 三样各由一个协程送进 combine,送到的先后不一定是改的先后(先改的「正在配对」可能后到):每次都按此刻的值算。
-                // 按写入的反序读:pair 先写「正在配对」再清 repairing 和 submitted
+                // The three values each arrive via their own coroutine, not necessarily in write order (an earlier 'Pairing' write may arrive late): always compute from the current values.
+                // Read in reverse write order: pair writes 'Pairing' first, then clears repairing and submitted
                 combine(control.status, control.pairingDiscovery, _repairing) { _, _, _ ->
                     val pending = submitted
                     val r = _repairing.value
                     val status = control.status.value
-                    // 配对码错误的状态发布前,引擎先保留收到答复的端口。
+                    // Before publishing the bad-pairing-code state, the engine first keeps the port it received the reply on.
                     val discovery = control.pairingDiscovery.value
                     PairingNotice.follow(status, discovery, r, pending)
                 }
                     .distinctUntilChanged()
                     .onEach { (notice, done) -> Log.i(TAG, "notice ${notice?.let { it::class.simpleName } ?: "none"} (discovery ${control.pairingDiscovery.value}, status ${control.status.value})${if (done) "; done" else ""}") }
                     .transformWhile { emit(it.first); !it.second }
-                    // 状态一变就丢掉还没到点的弹出和再次提醒
+                    // On any state change, drop pending posts and re-alerts that are not due yet
                     .collectLatest { notice ->
                         if (notice == null) return@collectLatest
                         post(notice)
@@ -136,7 +136,7 @@ class PairingCoordinator(context: Context, private val control: BuiltinShellCont
         }.onFailure { Log.w(TAG, "could not return to Shiina after pairing", it) }
     }
 
-    /** 发出 [notice];没人理就隔一阵再弹,次数有上限。 */
+    /** Post [notice]; if ignored, post again after an interval, up to a cap. */
     private suspend fun post(notice: PairingNotice) {
         delay(PairingNotice.delayBefore(notice, autoRead = ScreenAccessibility.instance.value != null))
         show(notice)
@@ -171,8 +171,8 @@ class PairingCoordinator(context: Context, private val control: BuiltinShellCont
     }
 
     /**
-     * 通知或引导页里填的码。不是 6 位数字就原地提示重填、不去试,返回 null;对的话马上换成「正在配对」,免得输入框一直转圈,
-     * 返回这次配对(通知那边据此等它做完再结束广播,见 [PairingCodeInput])。
+     * The code entered in the notification or guide page. Unless it is 6 digits, prompt a re-entry in place without trying, and return null; if valid, switch to 'Pairing' at once so the input field does not spin forever,
+     * and return this pairing run (the notification side waits for it to finish before ending the broadcast; see [PairingCodeInput]).
      */
     fun submit(raw: String, port: Int?): Job? {
         val code = PairingCode.normalize(raw)
@@ -189,14 +189,14 @@ class PairingCoordinator(context: Context, private val control: BuiltinShellCont
 
     private companion object {
         const val TAG = "ShiinaPairing"
-        /** 配对窗口开着的时间有限;从最后一次 [begin] 起超过这么久没配上就不再找,下次 [begin] 再开始。 */
+        /** The pairing window stays open only briefly; if pairing has not succeeded this long after the last [begin], stop looking and wait for the next [begin]. */
         const val WINDOW_MS = 10 * 60_000L
     }
 }
 
 /**
- * 通知输入框的落点。系统可能冻结后台的 Mika:收到广播时先解冻它,广播一结束又可能马上冻住,
- * 配对停在半路。所以等配对做完(或最多 [HOLD_MS])再结束广播,这段时间进程算在处理广播,不会被当成后台冻住。
+ * Landing spot for the notification input field. The system may freeze background Shiina: receiving the broadcast unfreezes it, and it may freeze again as soon as the broadcast ends,
+ * leaving pairing half done. So wait for pairing to finish (at most [HOLD_MS]) before ending the broadcast; during this time the process counts as handling the broadcast and will not be frozen as background.
  */
 open class PairingCodeInput : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -215,7 +215,7 @@ open class PairingCodeInput : BroadcastReceiver() {
     }
 
     private companion object {
-        /** 广播最短 10 秒不结束就算无响应,留余量。够找配对端口(5 秒)再配对;之后的连接被冻住也只是晚一点,配对已经记下了。 */
+        /** A broadcast that does not end within its minimum 10 seconds counts as unresponsive; leave margin. That covers finding the pairing port (5 seconds) and then pairing; if the later connection is frozen it is merely delayed, and pairing is already recorded. */
         const val HOLD_MS = 8_000L
     }
 }

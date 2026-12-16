@@ -2,30 +2,30 @@ package com.example.shiina.core.cap.web
 
 import com.example.shiina.core.screen.uistate.PageDialog
 
-/** 页面弹框的回话:浏览器等着这一句才让页面接着跑。各实现只会被调用一次。 */
+/** Answering a page dialog: the browser waits for this reply before letting the page continue. Each implementation is called exactly once. */
 interface DialogReply {
-    /** 确定;[text] 只有输入框弹框(prompt)用。 */
+    /** OK; [text] only for input dialogs (prompt). */
     fun accept(text: String?)
     fun dismiss()
 }
 
 sealed interface DialogAnswer {
-    /** 此刻没有等回话的弹框。 */
+    /** No dialog is currently awaiting an answer. */
     data object NoDialog : DialogAnswer
-    /** [textIgnored]:给了文字,但这个弹框不是输入框弹框,文字没用上。 */
+    /** [textIgnored]: text was given, but this is not an input dialog, so the text went unused. */
     data class Answered(val dialog: PageDialog, val accepted: Boolean, val textIgnored: Boolean) : DialogAnswer
 }
 
 /**
- * 一个标签上等回话的页面弹框(alert、confirm、prompt、离开页面确认)。
- * 弹框出现时只记下来,不替用户点:标签在后台、模型这一步没处理也一直挂着,下次读屏照样看得到,直到 [answer] 或 [close]。
- * 记下不占任何线程:浏览器那边只是停住这个页面的脚本,界面线程照常。
- * 同一时刻页面只会有一个弹框;万一又来一个(别的框架),旧的按取消回掉,只留新的。线程安全。
+ * A page dialog awaiting an answer on one tab (alert, confirm, prompt, leave-page confirmation).
+ * Record it when it appears; never answer for the user: backgrounded or unhandled this step, it stays pending and visible at the next read until [answer] or [close].
+ * Recording costs no thread: the browser merely pauses this page's scripts, the UI thread runs on.
+ * A page shows one dialog at a time; if another arrives (another frame), the old one is answered as cancelled and only the new one remains. Thread-safe.
  */
 class PageDialogs {
     private var pending: Pair<PageDialog, DialogReply>? = null
 
-    /** 此刻等回话的弹框;没有为 null。 */
+    /** The dialog awaiting an answer now; null when none. */
     val current: PageDialog? @Synchronized get() = pending?.first
 
     fun open(dialog: PageDialog, reply: DialogReply) {
@@ -33,7 +33,7 @@ class PageDialogs {
         old?.second?.dismiss()
     }
 
-    /** 回话并清掉;没有等回话的弹框时什么都不做。 */
+    /** Answer and clear it; does nothing when no dialog awaits. */
     fun answer(accept: Boolean, text: String?): DialogAnswer {
         val (dialog, reply) = synchronized(this) { pending.also { pending = null } } ?: return DialogAnswer.NoDialog
         val prompt = dialog.kind == PageDialog.PROMPT
@@ -42,7 +42,7 @@ class PageDialogs {
         return DialogAnswer.Answered(dialog, accept, textIgnored = text != null && (!prompt || !accept))
     }
 
-    /** 标签关掉、页面换走时:按取消回掉,免得页面一直停着。 */
+    /** On tab close or navigation: answer as cancelled so the page never hangs. */
     fun close() {
         val old = synchronized(this) { pending.also { pending = null } }
         old?.second?.dismiss()

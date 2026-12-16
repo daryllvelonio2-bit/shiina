@@ -29,9 +29,9 @@ import java.io.IOException
 import com.example.shiina.shell.IShiinaShell
 
 /**
- * Shiina 进程里内置助手 Binder 的落点。助手经 [HandoffProvider] 交来 Binder,在这里核对后收下;
- * 由 [com.example.shiina.cap.phone.PhoneServices] 建一份(助手只认一个进程里的一个落点),
- * [BuiltinShellConnection] 和看门狗都看它的 [shell]。
+ * Landing spot, inside the Shiina process, for the built-in helper's Binder. The helper hands its Binder over via [HandoffProvider]; it is checked here and accepted;
+ * built by [com.example.shiina.cap.phone.PhoneServices] (the helper recognizes only one landing spot per process),
+ * and both [BuiltinShellConnection] and the watchdog watch its [shell].
  */
 class HelperHub internal constructor(
     context: Context,
@@ -40,19 +40,19 @@ class HelperHub internal constructor(
     private val app = context.applicationContext
 
     private val _shell = MutableStateFlow<IShiinaShell?>(initialShell)
-    /** 现在手里的助手接口;助手进程死了就变回 null。 */
+    /** The helper interface currently held; back to null once the helper process dies. */
     val shell: StateFlow<IShiinaShell?> = _shell.asStateFlow()
 
     private val _restores = MutableStateFlow<HelperRestoreReport?>(null)
-    /** 助手交接时报来的「Mika 被杀后由它拉起来」的记录(诊断信息用);没拉过为 null。 */
+    /** The record the helper reported at handover, 'brought back up after Shiina was killed' (for diagnostics); null if it never cured a death. */
     val restores: StateFlow<HelperRestoreReport?> = _restores.asStateFlow()
 
     private val handoffDiagnostics = HandoffDiagnostics()
 
-    /** 本次启动尝试的交接拒绝;不含口令、Binder、包路径或具体 UID。 */
+    /** Handover rejections of this launch attempt; excludes passwords, Binders, package paths, and concrete UIDs. */
     val lastHandoffRejection: String? get() = handoffDiagnostics.lastRejection
 
-    /** 经助手代连本进程的 WebView 调试套接字;助手不在时抛 IOException,助手拒绝或连不上为 null。 */
+    /** Connect, via the helper, to this process's WebView debugging socket; throws IOException with no helper, null when the helper refuses or the connection fails. */
     fun openDevtoolsSocket(endpoint: String): ParcelFileDescriptor? {
         val sh = shell.value ?: throw IOException("phone helper is not running")
         return sh.openDevtoolsSocket(endpoint)
@@ -88,32 +88,32 @@ class HelperHub internal constructor(
         } else response
     }
 
-    /** 以助手的 shell 权限列目录;字段及错误见 IShiinaShell.listFiles。 */
+    /** List a directory with the helper's shell privileges; fields and errors: see IShiinaShell.listFiles. */
     fun listFiles(path: String, afterName: String?, limit: Int): Bundle = deviceFileCall { it.listFiles(path, afterName, limit) }
 
     fun searchFiles(path: String, name: String?, extension: String?, after: Long, before: Long, depth: Int, entries: Int, timeout: Int): Bundle =
         deviceFileCall { it.searchFiles(path, name, extension, after, before, depth, entries, timeout) }
 
-    /** 成功时调用方须关闭返回的 fd。 */
+    /** On success the caller must close the returned fd. */
     fun openFile(path: String): Bundle = deviceFileCall { it.openFile(path) }
 
-    /** 交给助手的本进程令牌:Shiina 进程一死,助手就从它的死亡通知得知,撤掉 Mika 留下的改动。 */
+    /** Token for this process, given to the helper: as soon as the Shiina process dies, the helper learns from its death notification and undoes Shiina's changes. */
     private val token = Binder()
     private val nonces: HandoffNonces by lazy { HandoffNonces(PrefsNonceStore(app), SystemClock::elapsedRealtime, System::currentTimeMillis) }
 
-    /** 经 adbd 起新助手前调:这个一次性口令经 exec 流的标准输入交给助手。 */
+    /** Called before starting a new helper via adbd: this one-time password goes to the helper over the exec stream's standard input. */
     fun issueLaunchNonce(): String {
         handoffDiagnostics.launchStarted()
         return nonces.issueLaunch()
     }
 
-    /** 写进「用电脑启动」脚本的一次性口令(见 [HandoffNonces.usbNonce]);交接走的是同一个 [offer]。 */
+    /** The one-time password written into the 'start from a computer' script (see [HandoffNonces.usbNonce]); handover goes through the same [offer]. */
     fun usbNonce(): String = nonces.usbNonce()
 
-    /** 口令被整体作废的次数(见 [HandoffNonces.resets]):「用电脑启动」脚本跟着它重写。 */
+    /** How many times passwords were voided wholesale (see [HandoffNonces.resets]): the 'start from a computer' script is rewritten to follow it. */
     val nonceResets: StateFlow<Int> get() = nonces.resets
 
-    /** 解除配对:口令全部作废(还活着的助手下次交接会被拒绝并退出),手里的接口也放掉。 */
+    /** Unpair: void every password (a still-living helper will be rejected at its next handover and exit), and drop the held interface too. */
     fun forget() {
         nonces.clear()
         handoffDiagnostics.clear()
@@ -123,8 +123,8 @@ class HelperHub internal constructor(
     }
 
     /**
-     * 助手来交接。只收 shell(uid 2000)、自报 uid/pid 与调用方一致、跑的是当前这份 APK、口令对的;
-     * 再调一次 Binder 确认它确实在来交接的这个进程里,最后才用掉口令并换发下一枚。
+     * The helper comes to hand over. Accept only shell (uid 2000), a self-reported uid/pid matching the caller, running this current APK, with the correct password;
+     * then call its Binder once more to confirm it really is in the process that came to hand over, and only then spend the password and issue the next one.
      */
     @Synchronized
     fun offer(extras: Bundle?, callingUid: Int, callingPid: Int): Bundle {
@@ -139,7 +139,7 @@ class HelperHub internal constructor(
         )?.let { return reject(callingUid, it) }
         val gate = nonces
         val nonce = extras?.getString(HelperHandoff.KEY_NONCE)
-        // 口令不对就不碰对方给的 Binder
+        // Wrong password: never touch the Binder it offers
         if (!gate.matches(nonce)) return reject(callingUid, HelperHandoff.Reject.BadNonce)
         val shell = IShiinaShell.Stub.asInterface(binder!!)
         val ids = runCatching { shell.identity() }.getOrNull()
@@ -152,7 +152,7 @@ class HelperHub internal constructor(
         } catch (e: Exception) {
             return reject(callingUid, HelperHandoff.Reject.NoBinder)
         }
-        // 换了新的助手:旧的随后会被新的结束,它的死亡通知因为不是当前这个而被忽略
+        // A new helper arrived: the new one ends the old one next, and the old one's death notice is ignored as not current
         handoffDiagnostics.clear()
         synchronized(deviceFilesLock) {
                         _shell.value = shell
@@ -202,7 +202,7 @@ class HelperHub internal constructor(
         return shell
     }
 
-    /** Detach the Shizuku-backed helper and release any resources it held for Mika. */
+    /** Detach the Shizuku-backed helper and release any resources it held for Shiina. */
     fun detachShizuku(shell: IShiinaShell? = null) {
         val target = synchronized(deviceFilesLock) {
             val current = _shell.value
@@ -238,7 +238,7 @@ class HelperHub internal constructor(
             prefs.getString("resume", null), prefs.getString("launch", null), prefs.getLong("launchAt", 0),
             prefs.getString("usb", null), prefs.getLong("usbAt", 0),
         )
-        // 同步写:助手拿到新口令后 Mika 可能马上被杀,新进程要认得它
+        // Write synchronously: after the helper gets the new password Shiina may be killed at once, and the new process must recognize it
         override fun save(slots: NonceSlots) {
             prefs.edit().putString("resume", slots.resume).putString("launch", slots.launch).putLong("launchAt", slots.launchAt)
                 .putString("usb", slots.usb).putLong("usbAt", slots.usbAt).commit()
@@ -247,10 +247,10 @@ class HelperHub internal constructor(
 }
 
 /**
- * 内置助手交接 Binder 的入口。要对 shell 开放所以是 exported,清单里另要求 INTERACT_ACROSS_USERS_FULL
- * (shell 有,普通 App 没有),普通 App 连 provider 都拿不到;真正的把关在 [HelperHub.offer]。
- * 落点是 App 的那一份([PhoneServices.of]):App 对象在 provider 之前就构造好了,但交接调用可能早于或与 Application.onCreate 同时到达;
- * 安全靠 PhoneServices 与 [HelperHub] 里口令都是同步的 lazy(谁先到谁建、只建一次),[HelperHub.offer] 本身也加了锁,不依赖 onCreate 先跑完。
+ * Entry point for the built-in helper to hand over its Binder. Exported because it must be open to shell, with INTERACT_ACROSS_USERS_FULL additionally required in the manifest
+ * (shell has it, ordinary apps do not), so ordinary apps cannot even obtain this provider; the real gatekeeping is in [HelperHub.offer].
+ * The landing spot is the app's own ([PhoneServices.of]): the app object is built before the provider, but a handover call may arrive earlier than, or together with, Application.onCreate;
+ * safety relies on the passwords in PhoneServices and [HelperHub] both being synchronous lazies (whoever arrives first builds it, once only), and [HelperHub.offer] itself is locked, so nothing depends on onCreate finishing first.
  */
 open class HandoffProvider : ContentProvider() {
     override fun onCreate() = true

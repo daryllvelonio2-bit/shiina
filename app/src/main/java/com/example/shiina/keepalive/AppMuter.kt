@@ -14,13 +14,13 @@ import kotlinx.coroutines.flow.asStateFlow
  * P32 — the mute/restore/silence port [AppMuter] drives, one key
  * (`package` or `package@user`, see [AppAudioKey]) at a time.
  *
- * Mika's app-side AudioMute additionally recorded each app's prior
+ * Shiina's app-side AudioMute additionally recorded each app's prior
  * PLAY_AUDIO mode in its own persisted marker store, because its shell
  * helper process could die mid-task. Shiina's helper already keeps that
  * ledger shell-side (`cap/phone/shell/AudioMuteLedger`, persisted file,
  * restored on helper start), so this port delegates straight to it: the
  * helper records the prior mode on first mute and writes it back on
- * unmute. [restore]'s `force` is accepted for the Mika-shaped call
+ * unmute. [restore]'s `force` is accepted for the Shiina-shaped call
  * surface; the shell ledger is process-wide, so a restore always writes
  * the recorded prior mode back (there is no per-task ledger to defer to).
  */
@@ -61,7 +61,7 @@ class ShellAudioMute(private val shell: () -> IShiinaShell?) : AudioMutePort {
     override fun silence(key: String): Boolean {
         val (pkg, user) = AppAudioKey.parse(key) ?: return false
         val sh = shell() ?: return false
-        // silencePlayers takes a concrete user id; 本来那份 = this app's own user.
+        // silencePlayers takes a concrete user id; the original copy = this app's own user.
         val userId = user ?: Process.myUid() / PER_USER_RANGE
         return runCatching { sh.silencePlayers(pkg, userId) }.getOrDefault(false)
     }
@@ -73,7 +73,7 @@ class ShellAudioMute(private val shell: () -> IShiinaShell?) : AudioMutePort {
 }
 
 /**
- * P32 — task-time app muting policy (Mika `task/AppMuter.kt`, logic ported;
+ * P32 — task-time app muting policy (Shiina `task/AppMuter.kt`, logic ported;
  * the AudioMute persistence half lives shell-side here, see [AudioMutePort]).
  *
  * Apps on the agent's screen must not make sound during a task:
@@ -301,8 +301,8 @@ class AppMuter(
 
     companion object {
         /**
-         * Live factory (Mika PhoneRuntime.appMuter mirror): one helper-backed
-         * [ShellAudioMute]; muting is always enabled (Mika's muteTarget() is
+         * Live factory (Shiina PhoneRuntime.appMuter mirror): one helper-backed
+         * [ShellAudioMute]; muting is always enabled (Shiina's muteTarget() is
          * the constant true — no Shiina setting gates it), own package and
          * launcher-less system packages are never mutable, main-screen
          * visibility asks the helper and defaults to "visible" (never mute

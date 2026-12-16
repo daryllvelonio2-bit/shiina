@@ -14,7 +14,7 @@ import java.io.File
 import java.util.Locale
 
 /**
- * P238 — persisted per-run files, the writer half of the layout Mika's
+ * P238 — persisted per-run files, the writer half of the layout Shiina's
  * `record/RunStore.kt` writes (adapted, not copied wholesale):
  *
  * ```
@@ -27,22 +27,22 @@ import java.util.Locale
  * filesDir/traces/<runId>/       (core TraceStore — spans; see OtlpExport)
  * ```
  *
- * Differences from Mika, deliberate: run ids are Shiina's `shiina-<uuid>`
+ * Differences from Shiina, deliberate: run ids are Shiina's `shiina-<uuid>`
  * (the same ids `RunRecordStore.recordRun` and the trace store use, so all
  * three stores join on one id), writes happen once at run terminal from
  * ChatLoopRunner's accumulated events instead of on a writer thread (the
  * runner already collects every event in memory), and pruning keeps the
  * newest [MAX_RUN_DIRS] run directories to match
- * [RunRecordStore.MAX_RECORDS] instead of Mika's keep-days/byte quota
+ * [RunRecordStore.MAX_RECORDS] instead of Shiina's keep-days/byte quota
  * (trace archives keep their own core TraceDisk quota).
  *
  * Everything here is best-effort by contract: [persist] never throws into
- * the run (each file write is guarded), mirroring Mika's "disk errors only
+ * the run (each file write is guarded), mirroring Shiina's "disk errors only
  * log, never affect the task". Reads return empty/null for missing,
  * corrupt, or unsafe (`../`) ids — the id shape is core TraceDisk's
  * (`[a-zA-Z0-9_-]{1,80}`, see [OtlpExport.TRACE_ID]) so a stored id can
  * never escape the runs directory. Screenshot bytes arriving via
- * `RunSink.media` are re-encoded to JPEG here (Mika's 720px/q70 rule);
+ * `RunSink.media` are re-encoded to JPEG here (Shiina's 720px/q70 rule);
  * if decoding fails the raw PNG bytes are stored under the same `.jpg`
  * name — `BitmapFactory` sniffs content, so playback decodes either.
  */
@@ -54,6 +54,10 @@ object RunEventsStore {
 
     /** Newest run directories kept on disk; matches [RunRecordStore.MAX_RECORDS]. */
     const val MAX_RUN_DIRS = 200
+
+    /** The single [RunMetricsStore] this module hands out (see [metricsStore]); never constructed per page or per run. */
+    @Volatile
+    private var sharedMetricsStore: RunMetricsStore? = null
 
     // ------------------------------------------------------------ paths
 
@@ -82,7 +86,7 @@ object RunEventsStore {
         return dir.listFiles()?.any { it.isFile } == true
     }
 
-    /** Mika's frame path shape (`screens/%04d.jpg`). Pure. */
+    /** Shiina's frame path shape (`screens/%04d.jpg`). Pure. */
     fun screenPath(mediaId: Int): String = "$SCREENS_DIR/%04d.jpg".format(Locale.US, mediaId)
 
     // --------------------------------------------------------- pure logic
@@ -96,7 +100,7 @@ object RunEventsStore {
      * Folds [events] into the stored summary: the fallback fields (goal
      * already redacted by the caller, model, start, terminal outcome) seed
      * the summary, then every event applies [RunSummary.with] exactly as
-     * Mika's writer thread does — so a `TaskEnded` in the stream wins over
+     * Shiina's writer thread does — so a `TaskEnded` in the stream wins over
      * the fallback outcome, and token/step counters come only from events.
      * Pure.
      */
@@ -213,9 +217,18 @@ object RunEventsStore {
         }.getOrNull()
     }
 
-    /** The shared metrics store (`filesDir/run-metrics.jsonl`, core-owned format). */
-    fun metricsStore(context: Context): RunMetricsStore =
-        RunMetricsStore(File(context.applicationContext.filesDir, RunMetricsStore.FILE_NAME))
+    /**
+     * The one metrics store for the whole process (`filesDir/run-metrics.jsonl`, core-owned format).
+     * Every caller gets this same instance instead of constructing its own: [RunMetricsStore] serializes
+     * reads and writes on the instance, so one instance per file is what keeps a page reading while a run
+     * finishes from interleaving mid-file.
+     */
+    fun metricsStore(context: Context): RunMetricsStore = sharedMetricsStore
+        ?: synchronized(this) {
+            sharedMetricsStore ?: RunMetricsStore(
+                File(context.applicationContext.filesDir, RunMetricsStore.FILE_NAME),
+            ).also { sharedMetricsStore = it }
+        }
 
     // ------------------------------------------------------------ framing
 

@@ -3,8 +3,10 @@ package com.example.shiina.core.tool
 import com.example.shiina.core.model.Part
 
 /**
- * 自己不动界面的工具(页面脚本)里的一个动作交回循环执行:守卫、锁屏关卡、不可逆判定、运行记录都和模型单独调用这个工具时一样。
- * 被拦下没执行时,结果里 error 为 confirmation_required / guard_stopped / target_unresolved,executed 为 false。
+ * One action inside a tool that does not touch the UI itself (page scripts) is handed back to the loop to
+ * execute: guards, the lock-screen gate, the irreversibility check, and run recording all behave exactly as
+ * when the model calls the tool on its own. When it is blocked and not executed, the result's error is
+ * confirmation_required / guard_stopped / target_unresolved and executed is false.
  */
 fun interface SubActions {
     suspend fun run(call: Part.ToolCall): ToolExecution

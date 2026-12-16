@@ -15,6 +15,21 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+      # Go sidecar for the built-in Tailscale node (companions/tailscale). It is skipped until that
+      # directory is vendored, so the workflow stays green while the program itself is not in the repo.
+      - uses: actions/setup-go@v5
+        if: ${{ hashFiles('companions/tailscale/go.mod') != '' }}
+        with:
+          go-version-file: companions/tailscale/go.mod
+          cache-dependency-path: companions/tailscale/go.sum
+      - name: Go sidecar (vet and unit tests)
+        if: ${{ hashFiles('companions/tailscale/go.mod') != '' }}
+        run: cd companions/tailscale && go vet ./... && go test ./...
+      # Offline drift guard for the checked-in model catalog: fails when the file was hand-edited or a
+      # provider preset changed without regenerating it (tools/models/refresh-catalog.py --check). It never
+      # reaches models.dev, so CI stays green regardless of that service being up.
+      - name: Model catalog is current
+        run: python3 tools/models/refresh-catalog.py --check
       - name: Install Android SDK 36
         run: |
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -1)"

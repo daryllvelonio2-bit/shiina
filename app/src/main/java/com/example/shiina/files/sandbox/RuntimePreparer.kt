@@ -10,8 +10,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-// Ported from Mika's RuntimePreparer (Apache-2.0) with two adaptations:
-//  - No foreground service: Mika started SandboxForeground (a dataSync FGS +
+// Shiina's RuntimePreparer (Apache-2.0) with two adaptations:
+//  - No foreground service: Shiina started SandboxForeground (a dataSync FGS +
 //    notification) so the process survives a long first-run unpack. That
 //    service and its manifest entry are not ported (manifest is out of scope
 //    for this change), so preparation here runs in-process on IO only. Honest
@@ -19,24 +19,24 @@ import kotlinx.coroutines.launch
 //    the last completed step next launch (RootfsInstaller/SandboxState rules).
 //  - ensure() takes optional [dirs]/[state] so the wired SandboxPortImpl path
 //    prepares under ITS tree (same exclusive lock as run/openProcess); the
-//    context-only form uses the SandboxState.get singleton. Mika got both
+//    context-only form uses the SandboxState.get singleton. Shiina got both
 //    from SandboxOwner.
 
 /**
- * 在后台准备运行环境:App 启动时、Mika 升级后、重置后、任务要用而还没准备好时,也补装升级时没装完的包。
- * 只在进程里准备(无前台服务通知,见文件头说明)。
+ * Prepare the runtime in the background: at App start, after a Shiina upgrade, after a reset, when a task needs it but it is not ready yet; also finish reinstalling packages left unfinished by an upgrade.
+ * Preparation happens only in-process (no foreground-service notification; see the file-header notes).
  */
 object RuntimePreparer {
     private const val TAG = "RuntimePreparer"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var job: Job? = null
-    /** 这个进程里准备失败过:App 启动时不再自动重试,任务要用时([ensure] 的 retryFailed)才再试。 */
+    /** Preparation already failed in this process: App start no longer auto-retries; retry only when a task needs it ([ensure]'s retryFailed). */
     @Volatile private var failed = false
 
-    /** 正在进行的准备;没有为 null。 */
+    /** The preparation in progress; null when there is none. */
     val current: Job? get() = job?.takeIf { it.isActive }
 
-    /** 需要准备就开始,返回这次准备(已在准备就返回那一个);不需要返回 null。[dirs]/[state] 不给时用单例状态那一份。 */
+    /** Start preparing if needed and return that preparation (the in-progress one if already running); return null if not needed. When [dirs]/[state] are not given, use the singleton-state copy. */
     @Synchronized
     fun ensure(context: Context, retryFailed: Boolean = false, dirs: SandboxDirs? = null, state: SandboxState? = null): Job? {
         current?.let { return it }
@@ -63,14 +63,14 @@ object RuntimePreparer {
         return j
     }
 
-    /** 导入备份后关闭应用时调:取消解包;进度文件仍由安装器按原子写入规则保留,下次打开可重新准备。 */
+    /** Called when closing the app after importing a backup: cancel extraction; the progress file is still kept by the installer under its atomic-write rules, and preparation can restart next launch. */
     @Synchronized
     fun stop() {
         job?.cancel()
         job = null
     }
 
-    /** 要不要准备:没装、版本过期、出过错,或者联网后需要重装软件包。 */
+    /** Whether preparation is needed: not installed, version out of date, previously errored, or packages need reinstalling after networking came up. */
     internal fun needsWork(
         status: SandboxStatus, installed: String?, bundled: String, skipBroken: Boolean, pendingPackages: Boolean = false,
     ): Boolean = when (status) {

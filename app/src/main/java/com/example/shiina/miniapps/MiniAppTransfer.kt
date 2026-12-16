@@ -33,7 +33,7 @@ import java.util.UUID
 import java.util.zip.ZipInputStream
 
 /**
- * P212–P213 transfer: `.mikaapp` (zip) import/export and the market.
+ * P212–P213 transfer: `.shiinaapp` (zip) import/export and the market.
  *
  * Import accepts local files (`OpenDocument`/`GetContent` content URIs) and
  * URL zips; both are size-capped at the core package limit (5 MB packed and
@@ -71,7 +71,7 @@ object MiniAppTransfer {
         MiniAppsRuntime.get(context).store.engine(appId, MiniAppsRuntime.get(context).zone).counts().values.sum()
 
     /**
-     * Packs [appId] and writes `<name>.mikaapp` under the export cache dir.
+     * Packs [appId] and writes `<name>.shiinaapp` under the export cache dir.
      * Throws [TooLarge] over the core limits; verifies the bytes read back.
      */
     fun export(context: Context, appId: String, withData: Boolean): Uri {
@@ -86,7 +86,7 @@ object MiniAppTransfer {
         val data = if (withData) exportData(context, appId) else null
         val content = PackageContent(
             m, files,
-            PackageMeta(mikaVersion = appVersionName(context), lib = m.lib, note = note, withData = withData),
+            PackageMeta(shiinaVersion = appVersionName(context), lib = m.lib, note = note, withData = withData),
             data,
         )
         val packed = MiniAppPackage.export(content)
@@ -130,7 +130,7 @@ object MiniAppTransfer {
     }
 
     fun exportFileName(name: String): String =
-        name.replace(UNSAFE_NAME, "_").trim('.', '_', ' ').take(60).ifEmpty { "mini-app" } + ".mikaapp"
+        name.replace(UNSAFE_NAME, "_").trim('.', '_', ' ').take(60).ifEmpty { "mini-app" } + ".shiinaapp"
 
     /** Writes [fill] to a fresh export dir and returns a FileProvider URI for it. */
     fun writeExportFile(context: Context, name: String, fill: (File) -> Unit): Uri {
@@ -317,7 +317,7 @@ object MiniAppMarket {
         require(validName(app.name) && app.bytes in 1..MiniAppPackage.MAX_BYTES && hash.matches(app.sha256)) { "bad entry" }
         val (owner, name) = repo.trim().split('/')
         val bytes = fetch(
-            "https://raw.githubusercontent.com/$owner/$name/main/miniapps/${app.name}.mikaapp",
+            "https://raw.githubusercontent.com/$owner/$name/main/miniapps/${app.name}.shiinaapp",
             app.bytes,
         )
         require(bytes.size.toLong() == app.bytes) { "size does not match the directory" }

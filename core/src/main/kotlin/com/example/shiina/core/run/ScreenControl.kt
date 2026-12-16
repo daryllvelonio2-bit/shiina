@@ -1,8 +1,9 @@
 package com.example.shiina.core.run
 
 /**
- * 界面只依赖本次运行的控制入口,设备测试可替换输入端口(宿主实现,见 Shiina app 的
- * takeover/RunDetailPage 接管路径)。核心只定形状 + 预览坐标到真实输入坐标的换算。P32.
+ * The UI depends only on this run's control entry point; device tests can swap the input port
+ * (host implementation, see the takeover/RunDetailPage takeover path in the Shiina app).
+ * Core defines only the shape plus the preview-coordinate to real-input-coordinate conversion. P32.
  */
 interface ScreenControl {
     val key: String
@@ -15,7 +16,7 @@ interface ScreenControl {
     suspend fun screenText(width: Int, height: Int, text: String): Boolean
 }
 
-/** 手机预览经过缩放,输入端口使用完整虚拟屏像素;网页也走同一比例转换。 */
+/** The phone preview is scaled; the input port uses full virtual-screen pixels. The web uses the same ratio conversion. */
 fun controlPoint(x: Int, y: Int, previewWidth: Int, previewHeight: Int, inputWidth: Int, inputHeight: Int): Pair<Int, Int> {
     require(previewWidth > 0 && previewHeight > 0 && inputWidth > 0 && inputHeight > 0)
     require(x in 0 until previewWidth && y in 0 until previewHeight)

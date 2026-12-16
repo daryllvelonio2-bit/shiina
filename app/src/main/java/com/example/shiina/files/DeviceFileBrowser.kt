@@ -113,7 +113,7 @@ object LibraryScanner {
                         // The terminal log is a record, not a user file.
                         val rel = f.relativeTo(convDir).path.replace(File.separatorChar, '/')
                         if (rel == SandboxWorkspaceDirs.TERMINAL_LOG_REL) return@forEach
-                        if (rel.startsWith(".mika/out-")) return@forEach
+                        if (rel.startsWith(".shiina/out-")) return@forEach
                         add(f, LibrarySource.Workspace, label)
                     }
                 }

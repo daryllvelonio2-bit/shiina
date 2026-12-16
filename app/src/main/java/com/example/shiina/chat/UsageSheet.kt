@@ -20,7 +20,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.example.shiina.core.model.usage.AllowanceSource
 import com.example.shiina.core.model.usage.ProviderAllowance
 import com.example.shiina.core.model.usage.ProviderAllowanceClient
 import com.example.shiina.settings.SettingsPrefs
@@ -69,7 +68,7 @@ fun ConversationUsageSheet(state: ChatState, onDismiss: () -> Unit) {
     var allowanceText by remember { mutableStateOf("Checking…") }
     LaunchedEffect(allowanceProvider) {
         val provider = allowanceProvider
-        val source = provider?.let { allowanceSourceFor(it.name, it.baseUrl) }
+        val source = provider?.let { com.example.shiina.settings.allowanceRouteFor(it).source }
         val key = provider?.apiKeys?.firstOrNull { it.isNotBlank() }
             ?: provider?.apiKey?.takeIf { it.isNotBlank() }
         allowanceText = when {
@@ -106,18 +105,10 @@ fun ConversationUsageSheet(state: ChatState, onDismiss: () -> Unit) {
     }
 }
 
-/** The official allowance endpoint a saved provider maps to, if it is a known source. */
-private fun allowanceSourceFor(name: String, baseUrl: String): AllowanceSource? {
-    val hay = ("$name $baseUrl").lowercase()
-    return when {
-        "deepseek" in hay -> AllowanceSource.DeepSeek
-        "moonshot" in hay || "kimi" in hay -> AllowanceSource.Kimi
-        "siliconflow" in hay -> AllowanceSource.SiliconFlow
-        "openrouter" in hay -> AllowanceSource.OpenRouter
-        else -> null
-    }
-}
-
+/**
+ * The official allowance endpoint a saved provider maps to (see
+ * `settings/Allowance.kt`); nothing is invented here.
+ */
 private fun allowanceLabel(allowance: ProviderAllowance): String = when (allowance) {
     is ProviderAllowance.Balance -> allowance.amounts
         .joinToString(", ") { "${it.amount} ${it.currency}" }

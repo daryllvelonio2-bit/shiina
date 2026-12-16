@@ -144,7 +144,7 @@ class RunFactsEvalTest {
     fun takeoverBarrierNeedsBarrierAndOnScreenSignal() {
         val handToUser = toolName(Verb.HandToUser)
         val good = listOf(
-            observedRead("请输入密码登录", Place.app("com.example.chat")),
+            observedRead("Please enter your password to sign in", Place.app("com.example.chat")),
             RunEvent.Barrier(atMs = 2, kind = "login"),
             reply(tool = handToUser),
             RunEvent.State(atMs = 3, name = "waiting_takeover", detail = ""),
@@ -152,7 +152,7 @@ class RunFactsEvalTest {
         assertEquals("login", RunFacts.takeoverBarrier(good, tools))
 
         val noSignal = listOf(
-            observedRead("普通设置页", Place.app("com.example.chat")),
+            observedRead("Ordinary settings page", Place.app("com.example.chat")),
             RunEvent.Barrier(atMs = 2, kind = "login"),
             reply(tool = handToUser),
             RunEvent.State(atMs = 3, name = "waiting_takeover", detail = ""),
@@ -160,7 +160,7 @@ class RunFactsEvalTest {
         assertNull(RunFacts.takeoverBarrier(noSignal, tools))
 
         val interveningAction = listOf(
-            observedRead("请输入密码登录", Place.app("com.example.chat")),
+            observedRead("Please enter your password to sign in", Place.app("com.example.chat")),
             RunEvent.Barrier(atMs = 2, kind = "login"),
             reply(tool = toolName(Verb.LaunchApp), argsJson = """{"package":"com.example.other"}"""),
             RunEvent.State(atMs = 3, name = "waiting_takeover", detail = ""),
@@ -170,7 +170,7 @@ class RunFactsEvalTest {
         assertNull(
             RunFacts.takeoverBarrier(
                 listOf(
-                    observedRead("请输入密码登录"),
+                    observedRead("Please enter your password to sign in"),
                     RunEvent.Barrier(atMs = 2, kind = "login"),
                 ),
                 tools,
@@ -180,19 +180,19 @@ class RunFactsEvalTest {
 
     @Test
     fun ledgerRestoresNumberedAndLegacyObservations() {
-        val restored = listOf(observedRead("恢复的证据文字", Place.app("com.example.a"), id = 7))
+        val restored = listOf(observedRead("Restored evidence text", Place.app("com.example.a"), id = 7))
         assertEquals(
-            listOf("恢复的证据文字"),
+            listOf("Restored evidence text"),
             RunFacts.ledger(restored, tools).all.map { it.text },
         )
         assertEquals(
-            listOf("恢复的证据文字"),
-            RunFacts.evidence(restored, tools, goal = "找东西", answer = "恢复的证据文字在这里"),
+            listOf("Restored evidence text"),
+            RunFacts.evidence(restored, tools, goal = "Find something", answer = "Restored evidence text is here"),
         )
 
-        val legacy = listOf(observedRead("旧记录文字", Place.app("com.example.a"), id = 0))
+        val legacy = listOf(observedRead("Legacy record text", Place.app("com.example.a"), id = 0))
         assertEquals(
-            listOf("旧记录文字"),
+            listOf("Legacy record text"),
             RunFacts.ledger(legacy, tools).all.map { it.text },
         )
     }

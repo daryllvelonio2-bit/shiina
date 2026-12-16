@@ -13,35 +13,35 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 
-// Ported from Mika's SandboxDirs (Apache-2.0) with Shiina layout adaptations,
+// Shiina's SandboxDirs (Apache-2.0) with Shiina layout adaptations,
 // because SandboxPortImpl already owns a host layout in files/SandboxPortImpl.kt
 // and the executor must bind the SAME workspace directories it does:
-//  - work root: Mika `files/sandbox/work` -> Shiina `files/workspaces`
+//  - work root: Shiina `files/sandbox/work` -> Shiina `files/workspaces`
 //    ([SandboxWorkspaceDirs.workspacesRoot]); passed in as [workRoot] so the
 //    executor and SandboxPortImpl can never see different /workspace dirs.
 //  - dir names: computed by [SandboxWorkspaceDirs.dirNameFor] for both
-//    [WorkspaceKey] and raw wire strings (identical to Mika's rule for every
+//    [WorkspaceKey] and raw wire strings (identical to Shiina's rule for every
 //    valid id; for a `p:` wire with an invalid project id Shiina's rule wins,
 //    which is the rule SandboxPortImpl.workspaceDir already used).
 //  - gate: reuses Shiina's existing [AndroidFdSys].gate (files/AndroidFdSys in
-//    SandboxPortImpl.kt is Mika's AndroidFdSys verbatim) instead of a second one.
-//  - tree: injected. Mika read it from SandboxOwner (the Application); Shiina
+//    SandboxPortImpl.kt is Shiina's AndroidFdSys verbatim) instead of a second one.
+//  - tree: injected. Shiina read it from SandboxOwner (the Application); Shiina
 //    has no SandboxOwner, so the wiring passes SandboxPortImpl.tree in. The
 //    Context constructor's default is a fresh standalone tree for executor-only
 //    use — a wired SandboxPortImpl MUST pass its own tree (see wiring snippet).
 
 /**
- * 沙箱在宿主上的目录:`files/sandbox/` 下的根文件系统、技能、/proc 替身;工作区在
- * [workRoot](Shiina 是 `files/workspaces/`);PRoot 的临时目录在缓存里;
- * 可执行文件只在 [nativeDir](安卓 10 起数据目录里的文件不能 execve)。
+ * Sandbox directories on the host: the root filesystem, skills, and /proc stand-ins under `files/sandbox/`; workspaces live in
+ * [workRoot] (Shiina's is `files/workspaces/`); PRoot temp directories are in the cache;
+ * executables live only in [nativeDir] (since Android 10, files in the data directory cannot be execve'd).
  */
 class SandboxDirs internal constructor(
     val root: File, val tmp: File, val nativeDir: File,
-    /** 宿主侧读写这些目录(沙箱碰得到)都过它;手机上是 [AndroidFdSys.gate],JVM 测试传按路径的那份。 */
+    /** Host-side reads/writes of these directories (reachable from the sandbox) all go through it; on the phone it is [AndroidFdSys.gate], in JVM tests the path-based one. */
     val gate: WorkspaceFileGate,
-    /** 往这棵树里写都先拿它的许可;接线时传 SandboxPortImpl.tree,保证命令/清理/安装互斥。 */
+    /** Every write into this tree first takes its permission; wiring passes SandboxPortImpl.tree so commands/cleanup/install are mutually exclusive. */
     val tree: SandboxTree,
-    /** 工作区根目录(主机侧 `/workspace` 们的上一层);默认取 [root] 的上一级 `workspaces/`(Shiina 布局)。 */
+    /** Workspace root (the parent of the `files/workspaces/`-style roots on the host side); by default the `workspaces/` sibling of [root] (Shiina layout). */
     val workRoot: File = File(root.parentFile, SandboxWorkspaceDirs.WORKSPACES_DIR),
 ) {
     constructor(context: Context, tree: SandboxTree = SandboxTree()) : this(
@@ -52,39 +52,39 @@ class SandboxDirs internal constructor(
     )
 
     val rootfs: File get() = File(root, "rootfs")
-    /** Shiina 的工作区根:`files/workspaces/`(Mika 是 `files/sandbox/work/`,见文件头说明)。 */
+    /** Shiina's workspace root: `files/workspaces/` (Shiina's is `files/sandbox/work/`; see the file-header notes). */
     val work: File get() = workRoot
     val skills: File get() = File(root, "skills")
     val procStandIns: File get() = File(root, "proc")
-    /** 各工作区共享、沙箱可写的 MCP 包缓存(装好的 npm/pypi 包,非用户数据)。 */
+    /** MCP package cache shared by all workspaces and writable from the sandbox (installed npm/pypi packages, not user data). */
     val mcpCache: File get() = File(root, "mcp-cache")
-    /** 用户家目录(沙箱里的 /root):放在根文件系统之外,换运行环境时不动;重置时随 `files/sandbox/` 一起删。 */
+    /** The user's home directory (the sandbox's /root): outside the root filesystem, untouched when the runtime is swapped; deleted with `files/sandbox/` on reset. */
     val home: File get() = File(root, "home")
 
-    /** 一个工作区对应一个目录:项目为 `p-<ID>`,对话为 `c-<ID>` 或 `h-<哈希>`(与 `p-` 永不撞名)。 */
+    /** One directory per workspace: `p-<ID>` for a project, `c-<ID>` or `h-<hash>` for a conversation (never colliding with `p-`). */
     fun workspace(key: WorkspaceKey): File = File(work, dirName(key))
 
-    /** Wire-string form ([com.example.shiina.core.cap.sandbox.SandboxPort] 的 workspace 参数);与 SandboxPortImpl.workspaceDir 同一规则。 */
+    /** Wire-string form (the workspace parameter of [com.example.shiina.core.cap.sandbox.SandboxPort]); same rule as SandboxPortImpl.workspaceDir. */
     fun workspace(workspace: String): File = File(work, SandboxWorkspaceDirs.dirNameFor(workspace))
 
     fun lib(name: String): File = File(nativeDir, name)
 
     /**
-     * 删、换沙箱里的命令写得到的整棵目录(工作区、运行环境)都经这里:拿着 [tree] 的独占许可在 IO 线程里做,
-     * 等在跑的命令和别的写入都结束才开始,做完之前新的命令、导入也等着,免得一边删一边有人往里写。
-     * 代价:删一个大目录要多久,所有对话的沙箱命令就要等多久。等许可时情况可能变了(比如对话又有了任务),
-     * 要看的条件在 [block] 里拿到许可后再查。
+     * Deleting or swapping whole directories the sandbox's commands can write to (workspaces, the runtime) all goes through here: take [tree]'s exclusive permission on an IO thread,
+     * start only after running commands and other writes finish, and new commands/imports also wait until it is done, so nobody writes while a deletion is underway.
+     * Cost: however long deleting a large directory takes, every conversation's sandbox commands wait that long. Conditions may have changed while waiting for permission (e.g. the conversation has a task again),
+     * so re-check conditions inside [block] after acquiring permission.
      */
     suspend fun <T> exclusiveWrite(block: suspend () -> T): T = tree.exclusive { withContext(Dispatchers.IO) { block() } }
 
-    /** 删掉 [key] 对应的整个工作区(按句柄删、不跟进链接,见 [exclusiveWrite])。 */
+    /** Delete the whole workspace for [key] (by handle, not following links; see [exclusiveWrite]). */
     suspend fun deleteWorkspace(key: WorkspaceKey) = deleteWorkDir(workspace(key).name)
 
     /**
-     * 删掉 `work/` 下名为 [dirName] 的工作区。本来就没有(没往里写过东西)时直接返回,不拿独占许可:
-     * 拿独占许可要收回所有租约([SandboxTree.lease]),别的对话开着的终端、在跑的 stdio MCP server 都会被停掉,而这里什么也不用删。
-     * 这一查在许可之外:已经拿到共享许可、还没建出目录的写入(命令、导入附件、存屏幕)不再等它做完,
-     * 它建出的工作区会留下来,在设置的「已用空间」里列成「已删除的对话」,可以清掉。
+     * Delete the workspace named [dirName] under `work/`. Return directly when there was never anything (nothing was ever written), without taking exclusive permission:
+     * exclusive permission would reclaim every lease ([SandboxTree.lease]) and stop other conversations' open terminals and running stdio MCP servers, when here there is nothing to delete.
+     * This check is outside the permission: a write that already holds shared permission but has not created the directory yet (a command, an import, a saved screen) no longer waits for it to finish,
+     * and the workspace it creates is left behind, listed in Settings' "Used space" as a "deleted conversation", where it can be cleared.
      */
     suspend fun deleteWorkDir(dirName: String) {
         if (withContext(Dispatchers.IO) { !Files.exists(File(work, dirName).toPath(), LinkOption.NOFOLLOW_LINKS) }) return
@@ -92,8 +92,8 @@ class SandboxDirs internal constructor(
     }
 
     /**
-     * 绑定前把要绑的目录都建好:源目录不存在时 PRoot 会往标准错误写一句警告,
-     * 而标准错误并进了命令输出,模型会看到。技能目录还没同步时就是空目录。
+     * Create every directory to be bound before binding: when the source directory does not exist PRoot writes a warning to standard error,
+     * and standard error is merged into the command output, which the model would see. An empty directory when skills have not been synced yet.
      */
     fun ensureBindSources(workspace: File) {
         for (d in listOf(workspace, skills, tmp, mcpCache)) d.mkdirs()
@@ -101,8 +101,8 @@ class SandboxDirs internal constructor(
     }
 
     /**
-     * 还没有 [home] 时建出来:根文件系统里原有的 /root 整个搬过去(同一分区改名,只搬这一次),原处留一个空目录作挂载点。
-     * 搬不动就保留原状、不挡命令:[home] 不存在时 [ProcRunner.argv] 不绑,命令照旧用根文件系统里的 /root。
+     * Create [home] if absent yet: move the whole existing /root out of the root filesystem (rename within the same partition, only this once), leaving an empty directory there as the mount point.
+     * If the move fails, leave things as they are and do not block commands: when [home] does not exist [ProcRunner.argv] does not bind it, and commands keep using /root in the root filesystem.
      */
     internal fun ensureHome() {
         if (Files.isDirectory(home.toPath(), LinkOption.NOFOLLOW_LINKS) || !rootfs.isDirectory) return
@@ -115,7 +115,7 @@ class SandboxDirs internal constructor(
                 Files.createDirectory(home.toPath())
             }
         } catch (_: IOException) {
-            // 并发的另一条命令先搬了,或者搬不动:都按当时盘上的样子走
+            // Another concurrent command moved it first, or the move failed: proceed with whatever is on disk now
         }
     }
 

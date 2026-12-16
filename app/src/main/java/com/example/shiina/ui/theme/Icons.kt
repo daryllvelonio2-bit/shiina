@@ -11,7 +11,7 @@ import androidx.compose.ui.unit.dp
 /**
  * Shiina's own outline icon set: 24dp viewport, 1.7 stroke, round caps/joins,
  * tinted by the call site. Paths are simple geometric constructions written
- * for Shiina, matching Mika's visual weight at 20-22dp.
+ * for Shiina, matching Shiina's visual weight at 20-22dp.
  */
 object ShiinaIcons {
     private fun stroke(name: String, vararg paths: String, width: Float = 1.7f): ImageVector =

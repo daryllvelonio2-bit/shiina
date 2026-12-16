@@ -1,24 +1,24 @@
 ---
 name: meituan
-display: 美团
+display: Meituan
 packages: ["com.sankuai.meituan"]
-aliases: ["美团", "Meituan"]
+aliases: ["Meituan"]
 sites: ["meituan.com"]
-open: 美团
-description: 外卖、到店团购、酒店旅行与本地生活服务
+open: Meituan
+description: Takeout, in-store group deals, hotels and travel, and local-life services
 ---
-## 是什么
-美团旗下的本地生活服务 App,安卓包名 `com.sankuai.meituan`。首页按外卖、到店、酒店旅行、电影、买药等业务分频道,账号下有订单、地址、优惠券和会员信息。
+## What it is
+Meituan's local-life services app, Android package name `com.sankuai.meituan`. Home is split into channels by takeout, in-store, hotels and travel, movies, pharmacy and other businesses, and the account holds orders, addresses, coupons and membership information.
 
-## 界面
-首页顶部是城市与搜索框,中间是外卖、美食、酒店、电影等业务入口,下面是推荐信息流;底部标签通常有首页、订单、我的。外卖频道里是商家列表,点进商家后是菜单页和购物车。
+## Interface
+At the top of Home are the city and search box, in the middle business entries such as Takeout, Food, Hotels and Movies, below a recommended feed; the bottom tabs usually are Home, Orders, Mine. The takeout channel is a merchant list; tapping into a merchant leads to a menu page and cart.
 
-## 功能
-- **外卖**:外卖频道按距离、评分、销量排商家;商家页有菜单、起送价、配送费、预计送达时间和满减信息。
-- **订单**:底部「订单」里外卖订单和到店团购订单分开列;外卖订单详情有订单号、菜品、实付款、配送地址和骑手信息。
-- **团购与到店**:商家页里的套餐和代金券,购买后生成券码,在「订单」里按待使用、已使用分组。
-- **酒店旅行**:频道里按城市、日期、位置搜酒店,列表显示价格、评分和房型。
-- **搜索**:首页搜索框可搜商家名、菜品名和品类。
+## Features
+- **Takeout**: the takeout channel ranks merchants by distance, rating and sales; a merchant page has menu, minimum order amount, delivery fee, estimated delivery time and full-order discount information.
+- **Orders**: takeout orders and in-store group-deal orders are listed separately under the bottom "Orders"; a takeout order details page has order number, dishes, amount actually paid, delivery address and rider information.
+- **Group deals and in-store**: bundles and vouchers on a merchant page generate a voucher code after purchase, grouped under "Orders" as to-use and used.
+- **Hotels and travel**: search hotels in the channel by city, date and location; the list shows price, rating and room types.
+- **Search**: the Home search box can search merchant names, dish names and categories.
 
-## 已知现象
-首页网格里的「外卖」和底部或频道页的「外卖」可能是不同路径。外卖商家页的配送费和预计送达时间会随地址变化。同一商家在团购和外卖里是两套订单,不会出现在同一列表。
+## Known quirks
+The "Takeout" in the Home grid and "Takeout" at the bottom or on a channel page may be different paths. Delivery fee and estimated delivery time on a takeout merchant page vary with address. The same merchant has separate orders in group deals and takeout and will not appear in the same list.

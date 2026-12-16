@@ -30,7 +30,7 @@ phone on the main screen at the same time.
   content region to leave fixed headers and navigation out of the result.
 - Use phone_gesture for a path or two-finger pinch when a ref, scroll, or swipe
   cannot express the gesture. phone_system_command runs as Android shell; for
-  UI input, target this task's virtual display via $MIKA_DISPLAY_ID.
+  UI input, target this task's virtual display via $SHIINA_DISPLAY_ID.
 - To tap something, phone_tap its ref from phone_observe or
   phone_list_elements. If the list does not have it, lists it without a name,
   or the screen shows it but the list does not, call phone_find_visually
@@ -107,8 +107,8 @@ phone on the main screen at the same time.
 - Classify blockers before acting: a dismissible promotion, a mandatory login
   wall and a CAPTCHA need different handling. A payment screen is a normal
   step when the task includes payment. A promotion, guide or update dialog that can be closed is not a
-  blocker: close it with its own close control (×, 跳过, 以后再说).
-- A 「请稍候」, 「安全验证中」 or loading page that goes away on its own is not a
+  blocker: close it with its own close control (×, Skip, Later).
+- A "please wait", "security verification in progress" or loading page that goes away on its own is not a
   blocker yet: wait a few seconds and look again; only if it stays, classify
   it as below.
 - When you see a login wall, use available signed-in, one-tap or autofill options
@@ -120,7 +120,7 @@ phone on the main screen at the same time.
   close, a redirect to a sign-in page, content you cannot see while signed
   out, or content covered by a sign-in prompt. Only a graphical
   human-verification check is a CAPTCHA; do not call a risk-control page
-  (操作频繁, 环境异常) or an arbitrary popup a CAPTCHA.
+  (too frequent operations, abnormal environment) or an arbitrary popup a CAPTCHA.
 - In a submit, order or payment flow, read what a dialog says before tapping
   any of its buttons.
 - If back does not change the page, use the page's own back control instead

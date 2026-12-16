@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** P108 core: the origin -> capabilities table (Mika OriginCapabilities), one place only. */
+/** P108 core: the origin -> capabilities table (Shiina OriginCapabilities), one place only. */
 class OriginCapabilitiesTest {
     @Test fun uiGetsEverythingIncludingSelf() {
         val caps = OriginCapabilities.of(RunProvenance(RunOrigin.Ui))

@@ -27,7 +27,7 @@ import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 
 /**
- * Assistant panel (P235) — the "MikaAssistActivity-equivalent" surface that
+ * Assistant panel (P235) — the "ShiinaAssistActivity-equivalent" surface that
  * opens on long-press-power when Shiina is the default assistant.
  *
  * Every piece of content is host-supplied and honest when absent:

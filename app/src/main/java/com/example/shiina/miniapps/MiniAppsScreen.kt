@@ -59,7 +59,7 @@ import kotlinx.coroutines.withContext
  *
  * Backed by core `MiniAppStore` at `filesDir/miniapps/index.json` (+ real
  * imported dirs under it). New = blank scaffold through `MiniAppSaver`;
- * Import = local `.mikaapp`/zip (SAF) or URL zip, validated before install;
+ * Import = local `.shiinaapp`/zip (SAF) or URL zip, validated before install;
  * Market = user-saved repos only, honest empty state when none are saved.
  */
 @Composable
@@ -98,7 +98,7 @@ fun MiniAppsRoot(
         }
     }
 
-    // Local import picker: .mikaapp is a zip; accept any file and validate by content.
+    // Local import picker: .shiinaapp is a zip; accept any file and validate by content.
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -115,12 +115,12 @@ fun MiniAppsRoot(
                 onClick = { showNew = true },
             )
             ListRow(
-                title = "Import package", subtitle = ".mikaapp / zip from this device",
+                title = "Import package", subtitle = ".shiinaapp / zip from this device",
                 icon = ShiinaIcons.FolderPlus, chevron = false,
                 onClick = { importLauncher.launch(arrayOf("*/*")) },
             )
             ListRow(
-                title = "Import from URL", subtitle = "Direct .mikaapp / zip link",
+                title = "Import from URL", subtitle = "Direct .shiinaapp / zip link",
                 icon = ShiinaIcons.Link, chevron = false,
                 onClick = { showImport = true },
             )
@@ -342,7 +342,7 @@ private fun ImportUrlDialog(onDismiss: () -> Unit, onImport: (String) -> Unit) {
         title = { Text("Import from URL") },
         text = {
             Column {
-                Text("Downloads a .mikaapp/zip (max 5 MB), validates it, and only then installs it.")
+                Text("Downloads a .shiinaapp/zip (max 5 MB), validates it, and only then installs it.")
                 Spacer(Modifier.height(8.dp))
                 MiniAppTextField("Package URL", url) { url = it }
             }
@@ -410,7 +410,7 @@ fun MiniAppExportDialog(appId: String, onDismiss: () -> Unit, onDone: (String) -
             title = { Text("Export mini app") },
             text = {
                 Column {
-                    Text("Exports a .mikaapp package without this app's data by default (notification app bindings are cleared).")
+                    Text("Exports a .shiinaapp package without this app's data by default (notification app bindings are cleared).")
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth()) {
                         Text("Include data", style = ShiinaType.Body, modifier = Modifier.weight(1f))
@@ -498,7 +498,7 @@ fun MiniAppMarketScreen(onDismiss: () -> Unit) {
 
     PlainPage(title = "Mini app market", onBack = onDismiss) {
         Text(
-            "Add a GitHub repository (owner/repo) that publishes miniapps/index.json and .mikaapp files on its main branch. " +
+            "Add a GitHub repository (owner/repo) that publishes miniapps/index.json and .shiinaapp files on its main branch. " +
                 "Sync only downloads and checksums packages; installing always goes through validation first.",
             style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

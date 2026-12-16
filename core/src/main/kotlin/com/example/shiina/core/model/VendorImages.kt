@@ -20,18 +20,18 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.Base64
 
 /**
- * 各家自己写法的出图接口(都是一次请求直接回图),照官方文档(2026-12 核对):
- * - [DashScope] 百炼:万相 2.7 / 2.6、千问图像,POST `/api/v1/services/aigc/multimodal-generation/generation`,图在 `output.choices[].message.content[].image`。
- * - [Seedream] 火山方舟:`/images/generations`,和 OpenAI 相近,`size` 写「宽x高」、带 `watermark:false`,参考图放 `image`。
- * - [Zhipu] 智谱:`/images/generations`,一次一张,回 `data[].url`。
- * - [SiliconFlow] 硅基流动:`/images/generations`,但字段是 `image_size`,回 `images[].url`(1 小时有效)。
- * - [MiniMax]:`/image_generation`,`aspect_ratio` + `n`,要 base64,错误在 `base_resp`。
- * - [Xai]:`/images/generations` 和 `/images/edits` 都是 JSON,比例用 `aspect_ratio`,不收 `size`。
+ * Each provider's own image endpoint spelling (all return images directly in one request), per the official docs (checked 2026-12):
+ * - [DashScope] (Bailian): Wanxiang 2.7 / 2.6, Qwen image, POST `/api/v1/services/aigc/multimodal-generation/generation`, image at `output.choices[].message.content[].image`.
+ * - [Seedream] (Volcano Ark): `/images/generations`, similar to OpenAI, `size` written "width x height", with `watermark:false`, reference images in `image`.
+ * - [Zhipu]: `/images/generations`, one image at a time, replies `data[].url`.
+ * - [SiliconFlow]: `/images/generations`, but the field is `image_size`, replies `images[].url` (valid 1 hour).
+ * - [MiniMax]: `/image_generation`, `aspect_ratio` + `n`, requires base64, errors in `base_resp`.
+ * - [Xai]: `/images/generations` and `/images/edits` are both JSON, aspect ratio via `aspect_ratio`, no `size` accepted.
  */
 enum class ImageDialect {
     DashScope, Seedream, Zhipu, SiliconFlow, MiniMax, Xai;
 
-    /** 这一家这个模型能做什么。认不出的模型给各模型都支持的那部分。 */
+    /** What this model from this provider can do. Unrecognized models get the part every model supports. */
     fun capabilities(model: String): ImageCapabilities {
         val m = model.lowercase()
         return when (this) {
@@ -85,7 +85,7 @@ class VendorImageModel(
 
     private fun ImageReference.dataUrl() = "data:$mime;base64,${Base64.getEncoder().encodeToString(bytes)}"
 
-    /** 各家要的尺寸:都在官方文档允许的范围里(像素总数、边长倍数)。 */
+    /** Sizes each provider wants: all within the ranges the official docs allow (total pixels, side multiples). */
     private fun size(aspect: ImageAspect, sep: String = "x"): String {
         val (w, h) = when (dialect) {
             ImageDialect.DashScope -> when (aspect) {

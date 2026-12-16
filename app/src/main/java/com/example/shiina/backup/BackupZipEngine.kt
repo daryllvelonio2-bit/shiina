@@ -54,6 +54,8 @@ data class ZipImportReport(
     val refusedReason: String? = null,
     val results: List<ZipRestoreFileResult> = emptyList(),
     val skippedSealed: List<String> = emptyList(),
+    /** D3/M17: sealed entries that this install could not re-seal (dropped, names only). */
+    val skippedKeys: List<String> = emptyList(),
     val sourceAppVersion: String? = null,
 ) {
     val okCount: Int get() = results.count { it.ok }
@@ -80,6 +82,7 @@ data class ZipImportReport(
  * files/channels/channels.json     (ONLY when it carries no plaintext token —
  *                                  see [isSealedOnlyChannels])
  * shared_prefs/shiina_settings_prefs.xml  (see below: spliced, never raw)
+ * prefs/shiina_media_keys.json       (D3/M17: media service keys, per item)
  * ```
  *
  * Secrets policy (fail-closed, never copy a Keystore key — keys are not
@@ -144,9 +147,18 @@ object BackupZipEngine {
     const val MANIFEST_ENTRY = "manifest.json"
     const val SETTINGS_ENTRY = "shared_prefs/shiina_settings_prefs.xml"
 
+    /**
+     * D3/M17: the media service keys travel as one plaintext JSON entry ("service
+     * id -> key") that is produced by opening each sealed entry on export and
+     * re-sealed with this install's own key on import; an entry that cannot be
+     * re-sealed is dropped and named. Never a raw prefs copy.
+     */
+    const val MEDIA_KEYS_ENTRY = "prefs/shiina_media_keys.json"
+
     const val KIND_PLAIN = "plain"
     const val KIND_SEALED = "sealed"
     const val KIND_SETTINGS = "settings-snapshot"
+    const val KIND_MEDIA_KEYS = "media-keys"
 
     /** Zip entry prefixes this engine will ever write on restore. */
     private val ALLOWED_PREFIXES = listOf(
@@ -244,6 +256,20 @@ object BackupZipEngine {
             val settingsTemp = File(destDir, ".settings-snapshot-${UUID.randomUUID().toString().take(8)}.json")
             val settingsKind = collectSettingsEntry(app, settingsTemp, excluded)
             if (settingsKind != null) staged[SETTINGS_ENTRY] = settingsTemp to settingsKind
+            // D3/M17: the media service keys (image/video vendors with no chat
+            // endpoint) are carried per item: every entry that opens here goes into
+            // one plaintext JSON map, and the ones that do not are named.
+            val (mediaKeys, droppedKeys) = com.example.shiina.media.MediaServiceKeys.exportPlain(app)
+            droppedKeys.forEach { id -> excluded += "$MEDIA_KEYS_ENTRY#$id" to "sealed entry does not open on this phone — dropped" }
+            val mediaTemp = File(destDir, ".media-keys-${UUID.randomUUID().toString().take(8)}.json")
+            if (mediaKeys.isNotEmpty()) {
+                val doc = JSONObject()
+                mediaKeys.forEach { (id, key) -> doc.put(id, key) }
+                mediaTemp.writeText(doc.toString(), Charsets.UTF_8)
+                staged[MEDIA_KEYS_ENTRY] = mediaTemp to KIND_MEDIA_KEYS
+            } else {
+                excluded += MEDIA_KEYS_ENTRY to "no media service key stored"
+            }
 
             val entries = mutableListOf<ZipBackupEntry>()
             ZipOutputStream(FileOutputStream(zipFile).buffered()).use { zip ->
@@ -252,7 +278,7 @@ object BackupZipEngine {
                     val size = src.length()
                     val sha = sha256Of(src)
                     entries += ZipBackupEntry(entry, size, sha, kind)
-                    if (kind == KIND_PLAIN || kind == KIND_SETTINGS) included += entry
+                    if (kind == KIND_PLAIN || kind == KIND_SETTINGS || kind == KIND_MEDIA_KEYS) included += entry
                     zip.putNextEntry(ZipEntry(entry))
                     src.inputStream().use { it.copyTo(zip) }
                     zip.closeEntry()
@@ -263,6 +289,7 @@ object BackupZipEngine {
                 zip.closeEntry()
             }
             settingsTemp.delete()
+            mediaTemp.delete()
             ExportOutcome(zipFile, included, excluded, sealedIncluded)
         } catch (t: Throwable) {
             zipFile?.delete()
@@ -373,8 +400,9 @@ object BackupZipEngine {
             val (manifest, stagedFiles, skippedSealed) = parsed
 
             val results = mutableListOf<ZipRestoreFileResult>()
+            val skippedKeys = mutableListOf<String>()
             stagedFiles.forEach { (entry, stagedFile) ->
-                results += swapOne(app, entry, stagedFile)
+                results += swapOne(app, entry, stagedFile, skippedKeys)
             }
             // Post-restore consistency for in-memory stores (same order the
             // existing JSON engine uses): reload conversations from disk so a
@@ -387,6 +415,7 @@ object BackupZipEngine {
                 verified = true,
                 results = results,
                 skippedSealed = skippedSealed,
+                skippedKeys = skippedKeys,
                 sourceAppVersion = manifest.optString("appVersion").ifBlank { null },
             )
             if (results.any { it.ok }) RestoreGate.markRestorePending(app, sourceZip = zipFile.name)
@@ -503,13 +532,24 @@ object BackupZipEngine {
      * through [SettingsPrefs.save]; everything else is an atomic file copy
      * (stage bytes → temp beside target → [AtomicFiles] move).
      */
-    private fun swapOne(app: Context, entry: String, stagedFile: File): ZipRestoreFileResult {
+    private fun swapOne(app: Context, entry: String, stagedFile: File, skippedKeys: MutableList<String>): ZipRestoreFileResult {
         return try {
             when {
                 entry == SETTINGS_ENTRY -> {
                     val snapshot = fromJson(stagedFile.readText(Charsets.UTF_8))
                     SettingsPrefs.save(app, snapshot)
                     ZipRestoreFileResult(entry, true)
+                }
+                // D3/M17: the carried media service keys are plaintext per item here;
+                // they are re-sealed with this install's own keystore key, and the
+                // entries that cannot be sealed are dropped and named.
+                entry == MEDIA_KEYS_ENTRY -> {
+                    val doc = runCatching { JSONObject(stagedFile.readText(Charsets.UTF_8)) }.getOrNull()
+                        ?: return ZipRestoreFileResult(entry, false, "not a JSON object")
+                    val plain = buildMap { doc.keys().forEach { id -> put(id, doc.optString(id)) } }
+                    val failed = com.example.shiina.media.MediaServiceKeys.importPlain(app, plain)
+                    skippedKeys += failed.map { id -> "$entry#$id" }
+                    ZipRestoreFileResult(entry, true, if (failed.isEmpty()) "" else "dropped: ${failed.joinToString(", ")}")
                 }
                 else -> {
                     val rel = entry.removePrefix("files/")
@@ -611,7 +651,7 @@ object BackupZipEngine {
     // --- helpers ---------------------------------------------------------------
 
     private fun isAllowedEntry(path: String): Boolean =
-        path == SETTINGS_ENTRY || ALLOWED_PREFIXES.any { path.startsWith(it) }
+        path == SETTINGS_ENTRY || path == MEDIA_KEYS_ENTRY || ALLOWED_PREFIXES.any { path.startsWith(it) }
 
     /** Zip-slip guard: entry must stay under [staging root]. */
     private fun stageTarget(staging: File, entry: String): File? {

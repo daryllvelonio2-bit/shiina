@@ -14,24 +14,24 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * 「用电脑启动」的脚本:电脑经 USB 调试跑 `adb shell sh <外部文件目录>/usb-start.sh`,起的是和无线调试同一个助手,
- * 交接也走同一个 [HelperHub.offer](同样核对 shell 身份、口令、签名)。
- * 助手不在时写带一次性口令的脚本;助手连着时换成不带口令的说明,磁盘上不留能用的口令。
- * 外部文件目录 App 自己写不用权限,shell 也读得到;别的 App 读不到。
+ * The 'start from a computer' script: the computer runs `adb shell sh <external files dir>/usb-start.sh` over USB debugging, starting the same helper as wireless debugging,
+ * and handover goes through the same [HelperHub.offer] (checking shell identity, password, and signature alike).
+ * With no helper, write a script carrying a one-time password; while the helper is connected, replace it with password-free instructions so no usable password stays on disk.
+ * The app writes the external files dir itself without permission, and shell can read it; other apps cannot.
  */
 class UsbStartScript(context: Context, private val hub: HelperHub) {
     private val app = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var started = false
 
-    /** 脚本在手机上的位置;外部存储暂时不可用时为 null。 */
+    /** Where the script lives on the phone; null when external storage is temporarily unavailable. */
     private fun file(): File? = app.getExternalFilesDir(null)?.let { File(it, HelperHandoff.USB_SCRIPT) }
 
-    /** 电脑上要跑的那条命令(引导页显示、复制的就是它)。 */
+    /** The command to run on the computer (what the guide page shows and copies). */
     fun command(): String =
         HelperHandoff.usbCommand(file()?.absolutePath ?: "/storage/emulated/0/Android/data/${app.packageName}/files/${HelperHandoff.USB_SCRIPT}")
 
-    /** App 启动时调:跟着助手在不在、口令有没有被作废(解除配对)重写脚本。 */
+    /** Called at app start: rewrite the script following whether the helper is present and whether the password was voided (unpairing). */
     @Synchronized
     fun start() {
         if (started) return
@@ -39,7 +39,7 @@ class UsbStartScript(context: Context, private val hub: HelperHub) {
         scope.launch { HelperHandoff.usbScriptWrites(hub.shell, hub.nonceResets).collect { write(connected = it) } }
     }
 
-    /** 有人要用助手却没有、打开引导页时调:再写一遍(口令还新就沿用,见 [HelperHub.usbNonce])。 */
+    /** Called when someone needs the helper but there is none, as the guide page opens: write it again (reuse the password while still fresh; see [HelperHub.usbNonce]). */
     fun refresh() {
         scope.launch { write(connected = hub.shell.value != null) }
     }
@@ -55,7 +55,7 @@ class UsbStartScript(context: Context, private val hub: HelperHub) {
             Log.w(TAG, "cannot build ${f.name}", it)
             return
         }
-        // 先写临时文件再改名:电脑那边正在读时不会读到半截
+        // Write a temporary file first, then rename: a computer reading meanwhile never sees half a script
         runCatching {
             check(AtomicFiles.write(f, text, durable = false, move = AtomicFiles.Move.Rename, fallback = AtomicFiles.Fallback.DeleteAndRetry)) { "rename failed" }
         }.onFailure { Log.w(TAG, "cannot write ${f.name}", it) }
@@ -66,7 +66,7 @@ class UsbStartScript(context: Context, private val hub: HelperHub) {
     }
 }
 
-/** Mika 签名证书的指纹:助手每次交接前都拿它核对 Mika(两种启动方式共用),取自本 App 自己的安装信息。 */
+/** Fingerprint of Shiina's signing certificate: the helper checks Shiina against it before every handover (shared by both start methods), taken from this app's own install info. */
 internal fun ownCertPin(context: Context): String {
     val signers = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
         .signingInfo?.apkContentsSigners?.map { it.toByteArray() }
