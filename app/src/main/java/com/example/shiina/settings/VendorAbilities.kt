@@ -3,6 +3,7 @@ package com.example.shiina.settings
 import com.example.shiina.core.model.ImageDialect
 import com.example.shiina.core.model.VideoBackends
 import com.example.shiina.core.search.WebSearchProvider
+import kotlinx.coroutines.flow.getAndUpdate
 
 /**
  * D3/M15: one vendor catalogue for every "add provider" entry.
@@ -137,7 +138,7 @@ object VendorDirectoryRequest {
     val pending = kotlinx.coroutines.flow.MutableStateFlow<Ask?>(null)
 
     /** Takes the pending ask, if any, and clears it. */
-    fun take(): Ask? = pending.getAndSet(null)
+    fun take(): Ask? = pending.getAndUpdate { null }
 }
 
 /**

@@ -247,7 +247,7 @@ fun ConnectAiRoot(onBack: () -> Unit, holder: RemoteHostHolder? = null) {
                                 }
                             })
                         }
-                    }
+                    )
                 }
             }
         }

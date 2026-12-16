@@ -1015,9 +1015,7 @@ fun VendorFormPage(
                 )
                 ListRow("${ProviderModelFactory.canDoFor(vendorKind(vendor, preset))} · ${savedModels.size}", chevron = false)
             }
-            if (trial != null) {
-                FooterNote(trial)
-            }
+            trial?.let { FooterNote(it) }
             Spacer(Modifier.height(12.dp))
             ShiinaButton("Done", onDone)
             return@PlainPage

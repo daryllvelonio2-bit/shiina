@@ -955,7 +955,7 @@ class ChatLoopRunner(
                 // their Media event. Publish to the in-memory source store
                 // the chat source rows read, and keep a bounded copy for
                 // the persisted playback file at terminal.
-                override fun media(mediaId: Int, png: ByteArray) {
+                override fun media(runId: String?, mediaId: Int, png: ByteArray) {
                     SourcePixelStore.put(mediaId, png)
                     synchronized(runFrames) {
                         runFrames[mediaId] = png.copyOf()

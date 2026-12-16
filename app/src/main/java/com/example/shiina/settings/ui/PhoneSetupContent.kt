@@ -59,7 +59,7 @@ import com.example.shiina.ui.theme.ShiinaType
  * All live state arrives via [view]; actions emit up to the caller.
  */
 @Composable
-fun PhoneSetupContent(
+internal fun PhoneSetupContent(
     view: SetupView,
     discovery: PairingDiscovery,
     scanning: Boolean,
@@ -172,7 +172,7 @@ fun PhoneSetupContent(
             SetupPhase.Unavailable -> ShiinaButton("Got it", onClose)
             SetupPhase.Guide, SetupPhase.Working, SetupPhase.Failed -> {
                 when (screen) {
-                    SetupScreen.Start -> ShiinaButton("Open accessibility") { onStepAction(SetupStep.Accessibility) }
+                    SetupScreen.Start -> ShiinaButton("Open accessibility", onClick = { onStepAction(SetupStep.Accessibility) })
                     SetupScreen.Ready -> ShiinaButton("Start assisted setup", onStartAssist)
                     SetupScreen.Running -> if (onManualStop != null) Text(
                         "Stop, set it up myself",

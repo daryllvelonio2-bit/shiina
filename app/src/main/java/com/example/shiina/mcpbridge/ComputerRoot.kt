@@ -22,7 +22,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.shiina.core.remote.RemoteStage
 import com.example.shiina.remoteapp.RemoteHostHolder
-import com.example.shiina.setup.PhoneSetupPortsimport com.example.shiina.setup.copyToClipboard
+import com.example.shiina.setup.PhoneSetupPorts
+import com.example.shiina.setup.copyToClipboard
 import com.example.shiina.setup.readPhoneChecks
 import com.example.shiina.setup.usbStartCommands
 import com.example.shiina.ui.components.FooterNote
@@ -188,7 +189,7 @@ fun ComputerRoot(
                     )
                     Spacer(Modifier.height(6.dp))
                 }
-                RowPill("Copy USB commands") { copyToClipboard(context, "adb commands", usbStartCommands()) }
+                RowPill("Copy USB commands", onClick = { copyToClipboard(context, "adb commands", usbStartCommands()) })
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Run on a computer. Shiina does not run these itself, and pairing cannot be " +

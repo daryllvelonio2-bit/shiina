@@ -130,7 +130,7 @@ private fun SetupArtTile(icon: androidx.compose.ui.graphics.vector.ImageVector, 
 
 /** The spinning circle of an assisted run, phone in the middle. */
 @Composable
-private fun SetupRing() {
+internal fun SetupRing() {
     val c = LocalShiinaColors.current
     Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(Modifier.fillMaxSize(), color = c.ink, trackColor = c.hair, strokeWidth = 3.dp)
