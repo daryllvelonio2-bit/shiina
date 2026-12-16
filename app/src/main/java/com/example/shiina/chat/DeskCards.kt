@@ -453,37 +453,18 @@ fun FollowUpBar(state: ChatState) {
     }
 }
 
-/** P62/P67/P69 extras under a finished card: sources, kept page, screenshot note, media. */
+/**
+ * P62/P67/P69 extras under a finished card: kept page and generated media.
+ * What the task saw (source excerpts, screenshot thumbnails) is deliberately
+ * NOT shown in the conversation -- it stays on the run-detail page
+ * ([SourceList] via "See process"), keeping the chat to the user's words and
+ * the answer. The answer bubble's one-line Sources capsule is the only
+ * trace of it here.
+ */
 @Composable
-fun DeskTaskExtras(card: TaskCard, onZoomScreenshot: () -> Unit = {}) {
-    val c = LocalShiinaColors.current
+fun DeskTaskExtras(card: TaskCard) {
     Column(Modifier.fillMaxWidth().padding(start = 2.dp, bottom = 8.dp)) {
         KeptPageRow(card)
-        if (card.sources.isNotEmpty()) {
-            // P62: SourceScreen zooms by mediaId from SourcePixelStore first;
-            // onZoomScreenshot (live capture) is only its fallback. When the
-            // in-memory pixels are gone (process death), fall back to the
-            // persisted run frames (runs/<runId>/screens/%04d.jpg).
-            val context = androidx.compose.ui.platform.LocalContext.current
-            SourceScreen(
-                card.sources,
-                onZoomSource = { onZoomScreenshot() },
-                excerpts = card.sourceExcerpts,
-                resolvePng = { id ->
-                    SourcePixelStore.get(card.runId, id)
-                        ?: card.runId?.let { rid ->
-                            com.example.shiina.runrecords.RunEventsStore.screenFile(context, rid, id)?.readBytes()
-                        }
-                },
-            )
-        }
-        if (card.screenshotIds.isNotEmpty()) {
-            Text(
-                "Screenshot recorded (${card.screenshotIds.size}).",
-                style = ShiinaType.Hint, color = c.ink3,
-                modifier = Modifier.padding(top = 4.dp).clip(CircleShape).clickable(role = Role.Button) { onZoomScreenshot() }.padding(4.dp),
-            )
-        }
         // Generated media on restored cards (P69) via the same cards as bubbles.
         if (card.audios.isNotEmpty() || card.videos.isNotEmpty()) {
             GeneratedMediaCards(ChatMsg(role = com.example.shiina.chat.Role.Assistant, text = "", audios = card.audios, videos = card.videos))

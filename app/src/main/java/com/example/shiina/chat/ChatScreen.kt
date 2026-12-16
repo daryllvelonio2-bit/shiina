@@ -66,7 +66,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -117,7 +116,6 @@ fun ChatScreen(
     var showThinking by rememberSaveable { mutableStateOf(false) }
     var pipVisible by rememberSaveable { mutableStateOf(true) }
     var takeoverVisible by rememberSaveable { mutableStateOf(false) }
-    var zoomPng by remember { mutableStateOf<ByteArray?>(null) }
     var composerNote by rememberSaveable { mutableStateOf<String?>(null) }
     // P91/P92 replace guard: filling a saved task over a non-empty draft asks first.
     var pendingCapture by remember { mutableStateOf<CaptureTarget?>(null) }
@@ -279,9 +277,7 @@ fun ChatScreen(
                                 onSeeHowItWent = { onOpenHowItWent(item.card.id) },
                                 onNeed = { state.resolveNeed(it) },
                             )
-                            DeskTaskExtras(item.card, onZoomScreenshot = {
-                                scope.launch { state.liveScreenshotPng()?.let { zoomPng = it } }
-                            })
+                            DeskTaskExtras(item.card)
                         }
                         is ChatItem.Work -> WorkBlock(item.progress, item.steps, item.elapsedSeconds, onSeeProcess = { onOpenRunDetail(item.taskId) }, onSeeHowItWent = { onOpenHowItWent(item.taskId) })
                     }
@@ -474,9 +470,6 @@ fun ChatScreen(
             onDismiss = { showDeskTasks = false },
             onOpenTask = { taskId -> showDeskTasks = false; onOpenRunDetail(taskId) },
         )
-    }
-    zoomPng?.let { png ->
-        ScreenshotZoomDialog(png) { zoomPng = null }
     }
 }
 
@@ -748,26 +741,4 @@ private fun ChatMoreMenuItem(label: String, icon: androidx.compose.ui.graphics.v
         leadingIcon = { Icon(icon, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
         onClick = onClick,
     )
-}
-
-@Composable
-private fun ScreenshotZoomDialog(png: ByteArray, onDismiss: () -> Unit) {
-    val bmp = remember(png) { android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size) }
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(16.dp), color = LocalShiinaColors.current.surface) {
-            Column(Modifier.padding(12.dp)) {
-                if (bmp != null) {
-                    androidx.compose.foundation.Image(
-                        bitmap = bmp.asImageBitmap(), contentDescription = "Screenshot",
-                        contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    Text("Screenshot could not be decoded.", style = ShiinaType.Caption, color = LocalShiinaColors.current.bad)
-                }
-                Text("Close", style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2,
-                    modifier = Modifier.align(Alignment.End).padding(top = 8.dp).clickable { onDismiss() })
-            }
-        }
-    }
 }
