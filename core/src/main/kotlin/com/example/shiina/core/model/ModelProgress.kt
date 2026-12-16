@@ -1,7 +1,11 @@
 package com.example.shiina.core.model
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -46,15 +50,35 @@ internal suspend fun <T : Any> untilQuiet(quietMs: Long, block: suspend () -> T)
  * failovers in the caller's coroutine, and a nested owner of it (a mini-app host call, say) must keep seeing those ticks, so a per-call
  * watchdog reads its own counter instead ([HttpSupport]'s bytes received, see `HttpSupport.answered`). The first window starts when the call
  * does: only a call that has shown nothing at all for the whole window is cut, never one that is still moving however slowly.
+ *
+ * The window timer runs on [Dispatchers.Default] (wall clock) on purpose, not as a coroutine timeout on the caller's dispatcher: the
+ * block's HTTP completes on real OkHttp threads while the caller may run on virtual time (tests fast-forwarding delays), and a
+ * virtual-time timeout fires instantly against healthy real replies, cancelling them. The block itself keeps the caller's dispatcher,
+ * so its own delays still behave as the caller expects.
  */
 internal suspend fun <T : Any> untilAnswered(limitMs: Long, ticks: () -> Long, block: suspend () -> T): T? = coroutineScope {
     val call = async { block() }
     var seen = ticks()
-    var done: T? = withTimeoutOrNull(limitMs) { call.await() }
-    while (done == null && ticks() != seen) {
-        seen = ticks()
-        done = withTimeoutOrNull(limitMs) { call.await() }
+    try {
+        while (true) {
+            val timer = async(Dispatchers.Default) { delay(limitMs); null as T? }
+            val done = try {
+                select<T?> {
+                    call.onAwait { it }
+                    timer.onAwait { it }
+                }
+            } finally {
+                timer.cancel()
+            }
+            if (done != null || (call.isCompleted && !call.isCancelled)) return@coroutineScope call.await()
+            if (ticks() == seen) {
+                call.cancel()
+                return@coroutineScope null
+            }
+            seen = ticks()
+        }
+    } catch (e: CancellationException) {
+        call.cancel()
+        throw e
     }
-    if (done == null) call.cancel()
-    done
 }

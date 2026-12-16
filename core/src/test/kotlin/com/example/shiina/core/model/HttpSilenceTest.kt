@@ -3,8 +3,6 @@ package com.example.shiina.core.model
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -28,25 +26,30 @@ import java.util.concurrent.atomic.AtomicLong
  * is never cut.
  */
 class HttpSilenceTest {
-    /** The primitive: a block that has shown nothing at all for the whole window is cut off, one that keeps ticking is waited for. */
-    @Test fun aBlockThatNeverTicksIsCutOff() = runTest {
+    /**
+     * The primitive, in wall-clock time: the watchdog timer is real-time (Dispatchers.Default), so these run under runBlocking with
+     * short windows -- a block that has shown nothing at all for the whole window is cut off, one that keeps ticking is waited for.
+     */
+    @Test fun aBlockThatNeverTicksIsCutOff() = runBlocking {
         val ticks = AtomicLong()
-        val started = currentTime
-        assertNull(untilAnswered(150_000L, { ticks.get() }) { CompletableDeferred<String>().await() })
-        assertEquals(150_000L, currentTime - started)
+        val started = System.nanoTime()
+        assertNull(untilAnswered(300L, { ticks.get() }) { CompletableDeferred<String>().await() })
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        assertTrue("cut off after the window, took ${elapsedMs} ms", elapsedMs in 300..10_000)
     }
 
-    @Test fun aBlockThatKeepsTickingIsWaitedFor() = runTest {
+    @Test fun aBlockThatKeepsTickingIsWaitedFor() = runBlocking {
         val ticks = AtomicLong()
-        val reply = untilAnswered(150_000L, { ticks.get() }) {
-            repeat(10) {
-                delay(100_000L)
+        val started = System.nanoTime()
+        val reply = untilAnswered(250L, { ticks.get() }) {
+            repeat(5) {
+                delay(100L)
                 ticks.incrementAndGet()
             }
             "ok"
         }
         assertEquals("ok", reply)
-        assertEquals(1_000_000L, currentTime)
+        assertTrue("waited past several windows while ticking", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) >= 400)
     }
 
     /**
