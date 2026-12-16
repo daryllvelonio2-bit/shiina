@@ -87,5 +87,7 @@ internal suspend fun <T : Any> untilAnswered(limitMs: Long, ticks: () -> Long, b
         throw e
     } finally {
         watchdog.cancel()
+        // inner is our Job: withContext does not complete a caller-supplied Job, and the caller's job cannot finish while it is open.
+        inner.cancel()
     }
 }
