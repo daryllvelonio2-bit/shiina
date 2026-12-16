@@ -11,10 +11,14 @@ accessibility service, sandbox/Shizuku transports, protobuf/OTLP trace
 export, voice vendor transports (`voice/**`), calls and the browser
 WebView — build/test-verified 2026-12-16 (see Verification status);
 individual screens are pending device screenshot pass. Not ported: ML Kit (no
-dependency or code in this repo). The sherpa-onnx runtime is not bundled:
-`voice/VoicePacks.kt` can
-catalog, import, store and delete packs, but offline recognition is
-blocked on the missing sherpa AAR/API classes.
+dependency or code in this repo). Offline recognition is bundled: the
+sherpa-onnx 2.0.3 AAR is pinned in `app/libs/` (SHA-256 in its README,
+arm64-v8a only), `voice/SherpaOnnxBackend.kt` transcribes enabled packs
+(SenseVoice/Whisper shapes; catalog downloads are complete multi-file
+packs), and Speech models offers Listen (offline pack). The Linux sandbox
+executor is ported (`files/sandbox/`, MikaRunExecutor over bundled
+libproot/libmikarun + `assets/runtime/rootfs.tar.xz`); its phone bridge
+(`mika phone/share` inside the sandbox) is the one omitted piece.
 
 Package `com.example.shiina`, label **Shiina**, folder `~/Documents/GitHub/shiina`.
 

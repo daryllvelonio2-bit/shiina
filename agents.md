@@ -126,18 +126,20 @@ and are superseded where they conflict with those sources.
   At that time drawer destinations without a screen said "not built yet"
   plainly (ShiinaApp.kt PlaceholderRoute); that placeholder is gone —
   drawer destinations now open real screens (see README).
-- Verification (rename-time snapshot, historical): at rename time the
-  build passed (`:core:test` 5, `:app:testDebugUnitTest` 1); `aapt`
-  showed `com.example.shiina` 0.1.0 label Shiina. Those counts are NOT
-  current: counted 2026-12-16 by `@Test` annotations over `*.kt` under
-  `core/src/test` + `app/src/test`, the tree has 2,957 (core 2,305 +
-  app 652) in 342 test files — recount before quoting (annotations, not
-  executed runs). Latest host verification status is in README
-  "Verification status"; do not treat this bullet as a green claim for
-  the current tree. Device partial: Welcome + Model-setup screenshots
-  verified on 192.168.43.1:5555; chat/task/drawer/settings states **not**
-  screenshot-verified (device in active use by owner during the pass).
-  Task status: **partial**, not done per §3 until those states are visited.
+- Verification (current, 2026-12-16): builds/tests run ONLY on GitHub
+  Actions (`.github/workflows/build.yml` on push to main; locally the
+  Kotlin daemon stack-overflows on ChatLoopRunner, so never build
+  locally). Latest green runs: `ef36a33` (run 49689627885) and the
+  parity-residuals commit after it — see README "Verification status"
+  for the exact test counts of the latest run; do not quote the
+  rename-time counts (5 + 1) ever again. `@Test` annotations counted
+  2026-12-16: 2,957 (core 2,305 + app 652) in 342 test files before the
+  offline/sandbox/labels test additions — recount before quoting.
+  Device partial: Welcome + Model-setup screenshots verified on
+  192.168.43.1:5555, chat-home launch smoke verified; most
+  chat/task/drawer/settings states are code-landed + CI-green but not
+  individually screenshot-verified. Task status: **partial**, not done
+  per §3 until those states are visited.
 - `:core` holds `ChatLogic` (greeting by hour, composer hint text, clock
   format) and `Greeter`, both retained, alongside the agent/run/prompt/
   trigger/safety/eval packages; all with JVM tests under `core/src/test`.
@@ -152,4 +154,10 @@ and are superseded where they conflict with those sources.
 
 - JDK 17, Android SDK at `~/Android/Sdk` (via git-ignored `local.properties`).
 - Build command: `./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug`
-- APK: `app/build/outputs/apk/debug/app-debug.apk`
+  — but run it ONLY via GitHub Actions (push to `main` triggers
+  `.github/workflows/build.yml`, which uploads `shiina-debug-apk`).
+  Local Gradle runs are forbidden (user rule + Kotlin daemon
+  stack-overflow on the large ChatLoopRunner.start): push, then read
+  failures from `gh run view <id> --log-failed`.
+- APK: `app/build/outputs/apk/debug/app-debug.apk` locally;
+  `shiina-debug-apk` artifact in CI.

@@ -126,9 +126,19 @@ class MikaRunExecutor internal constructor(
         allowNetwork = allowNetwork ?: { state.networkAllowed },
         proxy = { SettingsPrefs.getNetworkProxy(context.applicationContext) ?: "" },
         workspaceMax = workspaceMaxBytes,
-        clientScript = { runCatching { context.applicationContext.assets.open("sandbox/mika").use { it.readBytes() } }.getOrNull() },
+        clientScript = {
+            try {
+                context.applicationContext.assets.open("sandbox/mika").use { it.readBytes() }
+            } catch (e: Exception) {
+                null
+            }
+        },
         workspaceEnv = { ws ->
-            val store = runCatching { ProjectStore.of(context.applicationContext) }.getOrNull()
+            val store = try {
+                ProjectStore.of(context.applicationContext)
+            } catch (e: Exception) {
+                null
+            }
             when {
                 store == null -> emptyMap()
                 ws.startsWith("p:") -> store.find(ws.removePrefix("p:"))?.env.orEmpty()
