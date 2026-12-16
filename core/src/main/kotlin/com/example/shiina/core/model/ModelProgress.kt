@@ -1,12 +1,17 @@
 package com.example.shiina.core.model
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -51,40 +56,33 @@ internal suspend fun <T : Any> untilQuiet(quietMs: Long, block: suspend () -> T)
  * watchdog reads its own counter instead ([HttpSupport]'s bytes received, see `HttpSupport.answered`). The first window starts when the call
  * does: only a call that has shown nothing at all for the whole window is cut, never one that is still moving however slowly.
  *
- * The window timer runs on [Dispatchers.Default] (wall clock) on purpose, not as a coroutine timeout on the caller's dispatcher: the
- * block's HTTP completes on real OkHttp threads while the caller may run on virtual time (tests fast-forwarding delays), and a
- * virtual-time timeout fires instantly against healthy real replies, cancelling them. The block itself keeps the caller's dispatcher,
- * so its own delays still behave as the caller expects.
+ * The block runs in the caller's own coroutine (under a child [Job] the watchdog can cancel), never in a separate async: HTTP
+ * cancellation and stream completion keep their original timing that way. Only the watchdog's waiting is wall-clock
+ * ([Dispatchers.Default] delays): the block's HTTP completes on real OkHttp threads while the caller may run on virtual time
+ * (tests fast-forwarding delays), and a virtual-time timeout would fire instantly against healthy real replies, cancelling them.
+ * The block itself keeps the caller's dispatcher, so its own delays still behave as the caller expects.
  */
-internal suspend fun <T : Any> untilAnswered(limitMs: Long, ticks: () -> Long, block: suspend () -> T): T? = coroutineScope {
-    val call = async { block() }
-    var seen = ticks()
-    var result: T? = null
-    var settled = false
-    try {
-        while (!settled) {
-            val timer = async(Dispatchers.Default) { delay(limitMs); null as T? }
-            val done = try {
-                select<T?> {
-                    call.onAwait { it }
-                    timer.onAwait { it }
-                }
-            } finally {
-                timer.cancel()
+internal suspend fun <T : Any> untilAnswered(limitMs: Long, ticks: () -> Long, block: suspend () -> T): T? {
+    val inner = Job(currentCoroutineContext()[Job])
+    val fired = AtomicBoolean(false)
+    val watchdog = CoroutineScope(inner + Dispatchers.Default).async {
+        var seen = ticks()
+        while (isActive) {
+            delay(limitMs)
+            if (ticks() == seen) {
+                fired.set(true)
+                inner.cancel(CancellationException("no bytes received for ${limitMs} ms"))
+                break
             }
-            if (done != null || (call.isCompleted && !call.isCancelled)) {
-                result = call.await()
-                settled = true
-            } else if (ticks() == seen) {
-                call.cancel()
-                settled = true
-            } else {
-                seen = ticks()
-            }
+            seen = ticks()
         }
-    } catch (e: CancellationException) {
-        call.cancel()
-        throw e
     }
-    result
+    try {
+        return withContext(inner) { block() }
+    } catch (e: CancellationException) {
+        if (fired.get()) return null
+        throw e
+    } finally {
+        watchdog.cancel()
+    }
 }
