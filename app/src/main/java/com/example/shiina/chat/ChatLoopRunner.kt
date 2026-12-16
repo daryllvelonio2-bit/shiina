@@ -637,7 +637,7 @@ class ChatLoopRunner(
             val childHost = ChildAgentRunner(
                 create = { childSpec, _ ->
                     val childTools = toolDispatcher(
-                        PhoneScreenPort(com.example.shiina.a11y.AnyAppScreenPort(context), context, muter = runMuter),
+                        PhoneScreenPort(com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context), context, muter = runMuter),
                         // P4: children share the main run's vision service (Shiina parity).
                         visionEnabled = effectiveModel.capabilities.vision,
                         vision = visionService,
@@ -676,7 +676,7 @@ class ChatLoopRunner(
                 // list/launch/open-link/share/systems/wheel/diagnose/event;
                 // PhoneScreenPort adds honest single-display take/present and
                 // other-user app copies. deepLinks=true opens phone_open_link.
-                PhoneScreenPort(com.example.shiina.a11y.AnyAppScreenPort(context), context, muter = runMuter),
+                PhoneScreenPort(com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context), context, muter = runMuter),
                 // P4 vision: enabled follows the main model's capability
                 // (Shiina RunToolStage); the service is the persisted vision
                 // pick + its vision-capable fallback chain, or null when no

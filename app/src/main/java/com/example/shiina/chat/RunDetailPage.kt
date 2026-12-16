@@ -45,6 +45,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.example.shiina.cap.phone.vdisplay.VirtualScreenPanel
 import com.example.shiina.core.agent.TaskState
 import com.example.shiina.core.run.ManualControl
 import com.example.shiina.core.run.record.RunEvent
@@ -103,6 +104,7 @@ fun RunDetailPage(
                 }
             }
         }
+        VirtualScreenPanel()
         if (screenshot != null) {
             GroupLabel("Screenshot")
             val bmp = remember(screenshot) { screenshot?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
