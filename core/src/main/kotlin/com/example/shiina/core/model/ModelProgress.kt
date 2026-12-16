@@ -59,8 +59,10 @@ internal suspend fun <T : Any> untilQuiet(quietMs: Long, block: suspend () -> T)
 internal suspend fun <T : Any> untilAnswered(limitMs: Long, ticks: () -> Long, block: suspend () -> T): T? = coroutineScope {
     val call = async { block() }
     var seen = ticks()
+    var result: T? = null
+    var settled = false
     try {
-        while (true) {
+        while (!settled) {
             val timer = async(Dispatchers.Default) { delay(limitMs); null as T? }
             val done = try {
                 select<T?> {
@@ -70,15 +72,19 @@ internal suspend fun <T : Any> untilAnswered(limitMs: Long, ticks: () -> Long, b
             } finally {
                 timer.cancel()
             }
-            if (done != null || (call.isCompleted && !call.isCancelled)) return@coroutineScope call.await()
-            if (ticks() == seen) {
+            if (done != null || (call.isCompleted && !call.isCancelled)) {
+                result = call.await()
+                settled = true
+            } else if (ticks() == seen) {
                 call.cancel()
-                return@coroutineScope null
+                settled = true
+            } else {
+                seen = ticks()
             }
-            seen = ticks()
         }
     } catch (e: CancellationException) {
         call.cancel()
         throw e
     }
+    result
 }
