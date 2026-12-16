@@ -390,12 +390,9 @@ fun DrawerContent(
     }
 
     fun onRowLongPress(row: SessionRow) {
-        if (!selecting) {
-            selecting = true
-            selectedIds = setOf(row.id)
-        } else {
-            selectedIds = if (row.id in selectedIds) selectedIds - row.id else selectedIds + row.id
-        }
+        // Long-press opens only the conversation menu. The bottom batch bar
+        // (Archive/Delete/Done) that used to spawn alongside it is removed,
+        // and long-press no longer enters selection mode.
         menuForId = row.id
     }
 
@@ -603,8 +600,7 @@ fun DrawerContent(
             }
         }
 
-        // Floating bottom stack: undo bar, then the batch select bar while
-        // selecting, otherwise the search pill + settings gear.
+        // Floating bottom stack: undo bar (when shown), then the search pill + settings gear.
         Box(Modifier.fillMaxWidth()) {
             Column(
                 Modifier.fillMaxWidth()
@@ -619,37 +615,17 @@ fun DrawerContent(
                         onDismiss = { undoBar = null },
                     )
                 }
-                if (selecting) {
-                    SelectBar(
-                        count = selectedIds.size,
-                        archiveLabel = if (archivedView) "Unarchive" else "Archive",
-                        onArchive = {
-                            val ids = selectedIds.toList()
-                            // In the archive view the batch action unarchives.
-                            archiveConversations(ids, archive = !archivedView)
-                            if (archivedView) undoBar = UndoBarState(
-                                if (ids.size == 1) "Unarchived 1 chat" else "Unarchived ${ids.size} chats",
-                            ) { for (id in ids) store.setArchived(id, true) }
-                        },
-                        onDelete = { deleteSelectedConfirm = true },
-                        onDone = {
-                            selecting = false
-                            selectedIds = emptySet()
-                        },
-                    )
-                } else {
-                    DrawerGlass(
-                        query = query,
-                        onQueryChange = { query = it; searching = it.isNotEmpty() || searching },
-                        searching = searching,
-                        onCancelSearch = { query = ""; searching = false },
-                        setupIncomplete = setupIncomplete,
-                        onOpenSettings = onOpenSettings,
-                        pendingUpdate = pendingUpdate,
-                        onSearchFocused = { searching = true },
-                        canSearch = sessions.isNotEmpty(),
-                    )
-                }
+                DrawerGlass(
+                    query = query,
+                    onQueryChange = { query = it; searching = it.isNotEmpty() || searching },
+                    searching = searching,
+                    onCancelSearch = { query = ""; searching = false },
+                    setupIncomplete = setupIncomplete,
+                    onOpenSettings = onOpenSettings,
+                    pendingUpdate = pendingUpdate,
+                    onSearchFocused = { searching = true },
+                    canSearch = sessions.isNotEmpty(),
+                )
             }
         }
     }

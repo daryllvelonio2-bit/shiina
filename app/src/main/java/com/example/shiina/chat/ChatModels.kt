@@ -243,6 +243,9 @@ class ChatState(
 
         /** P24: grace for the service to claim a chat spec before the direct-runner fallback runs. */
         const val SERVICE_CLAIM_GRACE_MS = 3_000L
+
+        /** Deadline for one desk reply (all its rounds + follow-through check). Without it a hung provider call left the page on "Thinking" indefinitely. */
+        const val DESK_TURN_TIMEOUT_MS = 180_000L
     }
 
     val items = mutableStateListOf<ChatItem>()
@@ -314,14 +317,14 @@ class ChatState(
      * Resolves the model for a NEW send with the current chat model + effort
      * applied, so a running task keeps the model/effort it started with (P58/P59).
      */
-    private fun resolveForSend(): ProviderModelFactory.Resolved? =
+    private fun resolveForSend(conversationId: String? = activeId): ProviderModelFactory.Resolved? =
         // P4: bake the per-conversation session headers into the concrete
         // send model too (runner-built group/fallback/vision models already
         // carry them; this path previously sent with empty headers).
         ProviderModelFactory.resolve(
             appContext, chatModel, effectiveEffort(),
             ProviderModelFactory.headersFor(
-                ProviderModelFactory.sessionFor(activeId), sessionHeader = null,
+                ProviderModelFactory.sessionFor(conversationId), sessionHeader = null,
             ),
         )
 
@@ -345,6 +348,10 @@ class ChatState(
         val taskId: String,
         var title: String,
         val words: String,
+        /** Conversation this task was dispatched from; its result turns persist there even if the user switches away mid-run. */
+        val conversationId: String? = null,
+        /** turnGeneration at dispatch; stale once the user switches conversation (stopWork bumps it). */
+        val generation: Long = 0L,
     ) {
         var runner: ChatLoopRunner? = null
         /**
@@ -439,6 +446,14 @@ class ChatState(
     @Volatile private var activeId: String? = null
     var conversationId by mutableStateOf<String?>(null)
         private set
+
+    /**
+     * Bumped every time the open conversation is left (stopWork). Async work
+     * captures the generation (and conversation id) at send time; once it no
+     * longer matches, that work must not paint UI into the open page or
+     * persist into the now-open conversation.
+     */
+    @Volatile private var turnGeneration = 0L
 
     // P194 guest conversations: group threads whose sender may only chat
     // (phone tasks off for them). The channel route marks a thread's
@@ -821,14 +836,19 @@ class ChatState(
         pendingUserMsgId = userMsg.id
         pendingUserText = text
         pendingUserAtMs = userMsg.timeMs
-        persist(Turn(storedText, "", DeskTurn.STATUS, runId = null, atMs = userMsg.timeMs))
+        // Capture the owning conversation + generation now: async completions
+        // persist to this id (never the then-open chat) if the user switches
+        // mid-reply.
+        val convId = activeConversationId()
+        val generation = turnGeneration
+        persist(Turn(storedText, "", DeskTurn.STATUS, runId = null, atMs = userMsg.timeMs), convId)
 
         // A message sent to a waiting task is that task's answer, not a desk
         // turn; queueing it here would also double-store it when the task's
         // own turn lands. The user words are already in the store from send().
         val waiting = waitingTask()
         if (waiting != null && text.isNotBlank()) {
-            deliverToTask(waiting, text, userMsg.id)
+            deliverToTask(waiting, text, userMsg.id, convId, generation, userMsg.timeMs)
             return
         }
         // P194 guest conversations are chat-only: no desk dispatch and no
@@ -869,7 +889,7 @@ class ChatState(
         // Plain talk: the front desk answers; sends queue behind the reply
         // in flight on the turns lock (Shiina DeskChatOps.send), so they are
         // answered in send order and a dispatch is never lost to a race.
-        enqueueDesk(text)
+        enqueueDesk(text, convId, generation, pendingAtMs = userMsg.timeMs)
     }
 
     /** Notes the user's own words in [text] for desk-tool verification (Shiina: DeskChatOps.remember). */
@@ -884,8 +904,15 @@ class ChatState(
         }
     }
 
-    private fun deliverToTask(session: TaskSession, text: String, userMsgId: String) {
-        val r = session.runner ?: run { enqueueDesk(text); return }
+    private fun deliverToTask(
+        session: TaskSession,
+        text: String,
+        userMsgId: String,
+        conversationId: String? = null,
+        generation: Long = turnGeneration,
+        pendingAtMs: Long? = null,
+    ) {
+        val r = session.runner ?: run { enqueueDesk(text, conversationId, generation, pendingAtMs); return }
         scope.launch {
             val st = session.stateFlow.value
             val receipt = if (st is TaskState.WaitingInput) {
@@ -900,7 +927,7 @@ class ChatState(
                 // Loop already closed (finishing) or the question timed out:
                 // the desk answers it instead.
                 InputReceipt.NextTask, InputReceipt.Closed, InputReceipt.NoPendingInteraction ->
-                    enqueueDesk(text)
+                    enqueueDesk(text, conversationId, generation, pendingAtMs)
             }
         }
     }
@@ -923,13 +950,17 @@ class ChatState(
             // P194 defence in depth: a guest conversation never starts a
             // phone task from the desk — the refusal goes back to the
             // brain as a failed dispatch instead of running tools.
-            if (isGuestConversation(activeId)) return DispatchOutcome.Failed("guest_chat_only")
-            val resolved = resolveForSend()
+            if (isGuestConversation(parentConversation)) return DispatchOutcome.Failed("guest_chat_only")
+            val resolved = resolveForSend(parentConversation)
                 ?: return DispatchOutcome.Failed("no_model")
-            val session = TaskSession(UUID.randomUUID().toString(), title = words.take(60), words = words)
+            val session = TaskSession(
+                UUID.randomUUID().toString(), title = words.take(60), words = words,
+                conversationId = parentConversation.takeIf { it.isNotBlank() } ?: activeId,
+                generation = turnGeneration,
+            )
             tasksById[session.taskId] = session
             val goal = if (note.isBlank()) words else "$words\n\n${note.trim()}"
-            startTaskRunner(session, resolved.chatModel, goal, buildPriorTurns())
+            startTaskRunner(session, resolved.chatModel, goal, buildPriorTurns(session.conversationId))
             // P58: the chat's thinking choice applied to this task only.
             consumeNextTaskEffort()
             return DispatchOutcome.Started(session.taskId)
@@ -951,7 +982,7 @@ class ChatState(
             val r = s.runner ?: return false
             scope.launch {
                 val receipt = r.send(RunInput.Steer(UUID.randomUUID().toString(), words))
-                if (receipt != InputReceipt.Accepted) enqueueDesk(words)
+                if (receipt != InputReceipt.Accepted) enqueueDesk(words, s.conversationId, s.generation)
             }
             return true
         }
@@ -977,7 +1008,7 @@ class ChatState(
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         deskScope = s
         val desk = FrontDesk(
-            "shiina-chat", s, deskTaskPort, deskLedger,
+            activeConversationId(), s, deskTaskPort, deskLedger,
             ReportPolicy({ System.currentTimeMillis() }), deskSink,
             { System.currentTimeMillis() },
         )
@@ -1003,6 +1034,7 @@ class ChatState(
             persist(
                 Turn("", text, DeskTurn.REPORT_STATUS, runId = newDeskRunId(),
                     atMs = System.currentTimeMillis(), deskTasks = listOf(report.event.taskId)),
+                conversationId,
             )
         }
     }
@@ -1012,7 +1044,7 @@ class ChatState(
         val report = check === DeskWords.None
         synchronized(this) { (if (report) reportExecutor else userExecutor)?.let { return it } }
         val made = DeskToolExecutor(
-            deskTaskPort, deskLedger, check, { System.currentTimeMillis() }, "shiina-chat",
+            deskTaskPort, deskLedger, check, { System.currentTimeMillis() }, activeConversationId(),
         ) { entry -> ensureFrontDesk().track(entry.taskId, entry.title) }
         return synchronized(this) {
             if (report) reportExecutor ?: made.also { reportExecutor = it }
@@ -1045,21 +1077,25 @@ class ChatState(
     }
 
     /** Shiina DeskChatOps.prepare: re-read the stored turns, note the user's words, seed the fresh brain. */
-    private fun prepare(brain: DeskBrain) {
-        val prior = store.turns(activeId)
+    private fun prepare(brain: DeskBrain, conversationId: String? = activeId) {
+        val prior = store.turns(conversationId)
         for (w in prior.map { UserWords.saidToDesk(it.userText) }.filter { it.isNotBlank() }) {
             if (w !in saidWords) saidWords += w
         }
         brain.seed(prior)
     }
 
-    /** One in-flight spoken bubble (a desk answer or a failure notice). */
-    private class StreamBubble {
+    /** One in-flight spoken bubble (a desk answer or a failure notice), owned by the conversation+generation captured at send. */
+    private class StreamBubble(
+        val conversationId: String? = null,
+        val generation: Long = 0L,
+    ) {
         var id: String? = null
         var chip: String? = null
     }
 
     private fun upsertStreamBubble(bubble: StreamBubble, text: String) {
+        if (!turnCurrent(bubble.conversationId, bubble.generation)) return
         val id = bubble.id
         val idx = if (id != null) items.indexOfFirst { it is ChatItem.Msg && it.msg.id == id } else -1
         if (idx >= 0) {
@@ -1073,6 +1109,7 @@ class ChatState(
     }
 
     private fun finalizeStreamBubble(bubble: StreamBubble, reply: StringBuilder) {
+        if (!turnCurrent(bubble.conversationId, bubble.generation)) return
         deskStreaming = false
         val id = bubble.id ?: return
         val idx = items.indexOfFirst { it is ChatItem.Msg && it.msg.id == id }
@@ -1086,6 +1123,7 @@ class ChatState(
     }
 
     private fun removeStreamBubble(bubble: StreamBubble) {
+        if (!turnCurrent(bubble.conversationId, bubble.generation)) { bubble.id = null; return }
         deskStreaming = false
         val id = bubble.id ?: return
         bubble.id = null
@@ -1112,6 +1150,7 @@ class ChatState(
     ) = object : ReplyContext {
         override suspend fun say(delta: String) {
             reply.append(delta)
+            if (!turnCurrent(bubble.conversationId, bubble.generation)) return
             deskStreaming = true
             upsertStreamBubble(bubble, reply.toString())
             refreshBusy()
@@ -1205,7 +1244,13 @@ class ChatState(
             ?.copy(elapsedSeconds = elapsed)
     }
 
-    private fun enqueueDesk(text: String) {
+    private fun enqueueDesk(
+        text: String,
+        conversationId: String? = null,
+        generation: Long = turnGeneration,
+        pendingAtMs: Long? = null,
+    ) {
+        val convId = conversationId ?: activeConversationId()
         tracked(
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 val replyContext = currentCoroutineContext()
@@ -1217,11 +1262,18 @@ class ChatState(
                         try {
                             withContext(replyContext) {
                                 answering = true
-                                answerDesk(text)
+                                if (generation == turnGeneration) {
+                                    answerDesk(text, convId, generation, pendingAtMs)
+                                } else {
+                                    // Switched away while queued behind the lock: the
+                                    // pending row send() stored is this turn's record;
+                                    // never answer into the now-open conversation.
+                                    Log.w("ShiinaDesk", "desk turn skipped: conversation switched while queued (conv=$convId)")
+                                }
                             }
                         } catch (e: CancellationException) {
-                            if (!answering) {
-                                persist(Turn(text, "", DeskTurn.STATUS, runId = newDeskRunId(), atMs = System.currentTimeMillis()))
+                            if (!answering && pendingAtMs == null) {
+                                persist(Turn(text, "", DeskTurn.STATUS, runId = newDeskRunId(), atMs = System.currentTimeMillis()), convId)
                             }
                             throw e
                         }
@@ -1232,40 +1284,50 @@ class ChatState(
         refreshBusy()
     }
 
-    private suspend fun answerDesk(text: String) {
+    private suspend fun answerDesk(text: String, conversationId: String, generation: Long, pendingAtMs: Long? = null) {
         // P194 defence in depth: a guest conversation never reaches the
         // desk brain (owner-memory recall, dispatch_task). Sends divert
         // in send() already; this covers the steer-fallback enqueueDesk
         // paths, which run the same guest turn instead of the brain.
-        if (isGuestConversation(activeId)) {
-            startGuestTurn(text)
+        if (isGuestConversation(conversationId)) {
+            startGuestTurn(text, conversationId)
             return
         }
         val startedAt = System.currentTimeMillis()
         val runId = newDeskRunId()
-        val resolved = resolveForSend() ?: run {
-            items += ChatItem.Msg(
-                ChatMsg(
-                    role = Role.Assistant,
-                    text = "Add a model provider first, then Shiina can reply.\nSettings \u203a Model \u203a Providers \u203a + Add provider.",
-                    timeMs = startedAt,
-                ),
-            )
+        val resolved = resolveForSend(conversationId) ?: run {
+            if (turnCurrent(conversationId, generation)) {
+                items += ChatItem.Msg(
+                    ChatMsg(
+                        role = Role.Assistant,
+                        text = "Add a model provider first, then Shiina can reply.\nSettings \u203a Model \u203a Providers \u203a + Add provider.",
+                        timeMs = startedAt,
+                    ),
+                )
+            }
             return
         }
         val brain = makeBrain(resolved)
-        prepare(brain)
+        prepare(brain, conversationId)
         val reply = StringBuilder()
         val tasks = mutableListOf<String>()
-        val bubble = StreamBubble()
+        val bubble = StreamBubble(conversationId, generation)
         var failure: String? = null
         currentWord = UserWords.saidToDesk(text).ifBlank { null }
+        Log.w("ShiinaDesk", "desk turn start (conv=$conversationId)")
         try {
-            brain.reply(text, replyContext(bubble, reply, tasks, executor(deskWords)))
+            val finished = withTimeoutOrNull(DESK_TURN_TIMEOUT_MS) {
+                brain.reply(text, replyContext(bubble, reply, tasks, executor(deskWords)))
+                true
+            }
+            if (finished != true) {
+                Log.w("ShiinaDesk", "desk turn timed out after ${DESK_TURN_TIMEOUT_MS}ms (conv=$conversationId)")
+                failure = "No reply from the model in time. Check the provider or connection and try again."
+            }
         } catch (e: CancellationException) {
             currentWord = null
             finalizeStreamBubble(bubble, reply)
-            persist(Turn(text, reply.toString(), DeskTurn.STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList()))
+            persistCompletion(conversationId, pendingAtMs, Turn(text, reply.toString(), DeskTurn.STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList()))
             refreshBusy()
             throw e
         } catch (e: Exception) {
@@ -1274,8 +1336,8 @@ class ChatState(
         }
         currentWord = null
         finalizeStreamBubble(bubble, reply)
-        persist(Turn(text, reply.toString(), DeskTurn.STATUS, note = failure, runId = runId, atMs = startedAt, deskTasks = tasks.toList()))
-        if (failure != null) {
+        persistCompletion(conversationId, pendingAtMs, Turn(text, reply.toString(), DeskTurn.STATUS, note = failure, runId = runId, atMs = startedAt, deskTasks = tasks.toList()))
+        if (failure != null && turnCurrent(conversationId, generation)) {
             items += ChatItem.Msg(
                 ChatMsg(
                     role = Role.Assistant,
@@ -1293,9 +1355,13 @@ class ChatState(
         when (val event = report.event) {
             is DeskEvent.Started, is DeskEvent.Queued, is DeskEvent.Progress,
             is DeskEvent.NeedsAnswer, is DeskEvent.NeedsAction -> return true
-            is DeskEvent.Succeeded -> return turnsLock.withLock { resultReport(event.taskId, event.answer) }
+            is DeskEvent.Succeeded -> {
+                val s = tasksById[event.taskId]
+                return turnsLock.withLock { resultReport(event.taskId, event.answer, s?.conversationId, s?.generation ?: turnGeneration) }
+            }
             is DeskEvent.Cancelled -> return event.note?.let { note ->
-                turnsLock.withLock { resultReport(event.taskId, note) }
+                val s = tasksById[event.taskId]
+                turnsLock.withLock { resultReport(event.taskId, note, s?.conversationId, s?.generation ?: turnGeneration) }
             } ?: true
             is DeskEvent.Failed -> Unit
         }
@@ -1311,9 +1377,11 @@ class ChatState(
     }
 
     /** A succeeded task's answer, verbatim, as its own report row (Shiina DeskChatOps.result). */
-    private fun resultReport(taskId: String, text: String): Boolean {
+    private fun resultReport(taskId: String, text: String, conversationId: String? = null, generation: Long = turnGeneration): Boolean {
         if (text.isBlank()) return false
         val session = tasksById[taskId]
+        val convId = conversationId ?: session?.conversationId ?: activeConversationId()
+        val live = session?.isLiveHere() ?: turnCurrent(convId, generation)
         val bubble = ChatMsg(
             role = Role.Assistant, text = text, timeMs = System.currentTimeMillis(),
             audios = session?.audios.orEmpty(),
@@ -1322,9 +1390,11 @@ class ChatState(
             evidence = session?.let { evidenceSource(it.events.toList()) },
             evidenceTaskId = taskId,
         )
-        items += ChatItem.Msg(bubble)
-        session?.resultMsgId = bubble.id
-        speakReply(text)
+        if (live) {
+            items += ChatItem.Msg(bubble)
+            session?.resultMsgId = bubble.id
+            speakReply(text)
+        }
         persist(
             Turn("", text, DeskTurn.REPORT_STATUS, runId = newDeskRunId(),
                 atMs = System.currentTimeMillis(), deskTasks = listOf(taskId),
@@ -1332,6 +1402,7 @@ class ChatState(
                 audios = session?.audios.orEmpty(),
                 photos = session?.photos.orEmpty(),
                 videos = session?.videos.orEmpty()),
+            convId,
         )
         attachNotes(session)
         refreshBusy()
@@ -1340,22 +1411,29 @@ class ChatState(
 
     /** A failed task is explained by the desk (Shiina DeskChatOps.notice); partial speech on stop is kept. */
     private suspend fun noticeReport(report: DeskReport, kept: () -> Unit): Boolean = turnsLock.withLock {
-        val resolved = resolveForSend() ?: return@withLock false
         val taskId = report.event.taskId
+        val session = tasksById[taskId]
+        val convId = session?.conversationId ?: activeConversationId()
+        val generation = session?.generation ?: turnGeneration
+        val resolved = resolveForSend(convId) ?: return@withLock false
         val startedAt = System.currentTimeMillis()
         val runId = newDeskRunId()
         val brain = makeBrain(resolved)
-        prepare(brain)
+        prepare(brain, convId)
         val reply = StringBuilder()
         val tasks = mutableListOf(taskId)
-        val bubble = StreamBubble()
+        val bubble = StreamBubble(convId, generation)
         try {
-            brain.notice(noticeText(report), replyContext(bubble, reply, tasks, executor(DeskWords.None)))
+            val finished = withTimeoutOrNull(DESK_TURN_TIMEOUT_MS) {
+                brain.notice(noticeText(report), replyContext(bubble, reply, tasks, executor(DeskWords.None)))
+                true
+            }
+            if (finished != true) Log.w("ShiinaDesk", "notice timed out after ${DESK_TURN_TIMEOUT_MS}ms (conv=$convId)")
         } catch (e: CancellationException) {
             val spoken = reply.toString()
             if (spoken.isNotBlank()) {
                 finalizeStreamBubble(bubble, reply)
-                persist(Turn("", spoken, DeskTurn.REPORT_STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList()))
+                persist(Turn("", spoken, DeskTurn.REPORT_STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList()), convId)
                 kept()
             } else {
                 removeStreamBubble(bubble)
@@ -1373,7 +1451,7 @@ class ChatState(
         kept()
         finalizeStreamBubble(bubble, reply)
         tasksById[taskId]?.resultMsgId = bubble.id
-        persist(Turn("", spoken, DeskTurn.REPORT_STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList()))
+        persist(Turn("", spoken, DeskTurn.REPORT_STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList()), convId)
         refreshBusy()
         true
     }
@@ -1390,9 +1468,26 @@ class ChatState(
         return "task_id ${report.event.taskId} \u00b7 ${report.title}: $line"
     }
 
-    private fun persist(turn: Turn) {
-        store.appendTurn(activeConversationId(), turn)
+    private fun persist(turn: Turn, conversationId: String? = null) {
+        store.appendTurn(conversationId ?: activeConversationId(), turn)
     }
+
+    /** Replaces the pending row send() stored for this turn (when still there) with the completed turn, else appends. */
+    private fun persistCompletion(conversationId: String, pendingAtMs: Long?, turn: Turn) {
+        if (pendingAtMs != null &&
+            store.removeTurnAt(conversationId) { it.status == DeskTurn.STATUS && it.outcome.isEmpty() && it.atMs == pendingAtMs }
+        ) {
+            store.appendTurn(conversationId, turn)
+        } else {
+            persist(turn, conversationId)
+        }
+    }
+
+    /** True while [conversationId] is still the open conversation of the generation a turn was captured in. */
+    private fun turnCurrent(conversationId: String?, generation: Long): Boolean =
+        generation == turnGeneration && conversationId != null && conversationId == activeId
+
+    private fun TaskSession.isLiveHere(): Boolean = turnCurrent(conversationId, generation)
 
     /** The conversation a turn belongs to: the open one, or the row a fresh install earns on its first message. */
     private fun activeConversationId(): String {
@@ -1545,10 +1640,13 @@ class ChatState(
             )
             return
         }
-        val session = TaskSession(UUID.randomUUID().toString(), title = title, words = goal)
+        val session = TaskSession(
+            UUID.randomUUID().toString(), title = title, words = goal,
+            conversationId = activeId, generation = turnGeneration,
+        )
         tasksById[session.taskId] = session
         ensureFrontDesk().track(session.taskId, session.title)
-        startTaskRunner(session, resolved.chatModel, goal, buildPriorTurns())
+        startTaskRunner(session, resolved.chatModel, goal, buildPriorTurns(session.conversationId))
         // P58: this task consumed the chat's thinking choice.
         consumeNextTaskEffort()
     }
@@ -1561,8 +1659,8 @@ class ChatState(
      * phone task from it. Untracked, the finish paths speak the result
      * directly (as for attachment tasks).
      */
-    private fun startGuestTurn(text: String) {
-        val resolved = resolveForSend()
+    private fun startGuestTurn(text: String, conversationId: String? = activeId) {
+        val resolved = resolveForSend(conversationId)
         if (resolved == null) {
             items += ChatItem.Msg(
                 ChatMsg(
@@ -1573,9 +1671,12 @@ class ChatState(
             )
             return
         }
-        val session = TaskSession(UUID.randomUUID().toString(), title = text.take(60), words = text)
+        val session = TaskSession(
+            UUID.randomUUID().toString(), title = text.take(60), words = text,
+            conversationId = conversationId, generation = turnGeneration,
+        )
         tasksById[session.taskId] = session
-        startTaskRunner(session, resolved.chatModel, text, buildPriorTurns())
+        startTaskRunner(session, resolved.chatModel, text, buildPriorTurns(session.conversationId))
         // P58: this turn consumed the chat's thinking choice.
         consumeNextTaskEffort()
     }
@@ -1594,12 +1695,12 @@ class ChatState(
      * below runs instead, unchanged.
      */
     private fun startTaskRunner(session: TaskSession, model: ChatModel, goal: String, priorTurns: List<Turn>) {
-        val resolvedNow = resolveForSend()
+        val resolvedNow = resolveForSend(session.conversationId)
         val metered = if (resolvedNow != null) meteredModel(resolvedNow.copy(chatModel = model)) else model
         val host = TaskService.hostPort
-        // Null activeId falls back to "shiina-chat" inside the runner; use
+        // Null captured id falls back to "shiina-chat" inside the runner; use
         // the same effective id for the service intent and the spec key.
-        val conversationId = activeId ?: "shiina-chat"
+        val conversationId = session.conversationId ?: "shiina-chat"
         if (host == null) {
             startDirectRunner(session, metered, goal, priorTurns)
             return
@@ -1612,8 +1713,8 @@ class ChatState(
             sandbox = sandbox,
             // P194: a marked guest conversation's runs are guest runs
             // (fixed at runner construction, like Shiina's execute start).
-            guest = isGuestConversation(activeId),
-            guestMemberId = activeId?.let { guestMemberIds[it] },
+            guest = isGuestConversation(session.conversationId),
+            guestMemberId = session.conversationId?.let { guestMemberIds[it] },
             // P117: generated media lands on this session (stamped at finish).
             onGeneratedAudio = { a -> session.audios = session.audios + a },
             onGeneratedPhoto = { p -> session.photos = session.photos + p },
@@ -1636,15 +1737,15 @@ class ChatState(
     /** The pre-P24 direct path, verbatim: same runner construction, same callbacks. */
     private fun startDirectRunner(session: TaskSession, metered: ChatModel, goal: String, priorTurns: List<Turn>) {
         val r = ChatLoopRunner(
-            scope, appContext, sandbox = sandbox, conversationId = activeId,
+            scope, appContext, sandbox = sandbox, conversationId = session.conversationId,
             // P117: generated media lands on this session (stamped at finish).
             onGeneratedAudio = { a -> session.audios = session.audios + a },
             onGeneratedPhoto = { p -> session.photos = session.photos + p },
             onGeneratedVideo = { v -> session.videos = session.videos + v },
             // P194: a marked guest conversation's runs are guest runs
             // (fixed here, at construction, like Shiina's execute start).
-            guest = isGuestConversation(activeId),
-            guestMemberId = activeId?.let { guestMemberIds[it] },
+            guest = isGuestConversation(session.conversationId),
+            guestMemberId = session.conversationId?.let { guestMemberIds[it] },
         )
         session.runner = r
         refreshBusy()
@@ -1798,11 +1899,22 @@ class ChatState(
      * child conversation opens on the parent desk turns; the core renders
      * desk turns specially). The current goal travels separately.
      */
-    private fun buildPriorTurns(): List<Turn> = store.turns(activeId).takeLast(10)
+    private fun buildPriorTurns(conversationId: String? = activeId): List<Turn> = store.turns(conversationId).takeLast(10)
 
     // --- Shiina ChatReduce semantics, adapted to TaskCard/ChatItem UI state ---
 
     private fun reduceTask(session: TaskSession, s: TaskState) {
+        if (!session.isLiveHere()) {
+            // User switched away: keep terminal persistence to the owning
+            // conversation, but never paint cards/bubbles into the open page.
+            when (s) {
+                is TaskState.Succeeded -> finishTaskSucceeded(session, s.answer)
+                is TaskState.Failed -> finishTaskFailed(session, s.reason)
+                TaskState.Cancelled -> finishTaskCancelled(session)
+                else -> Unit
+            }
+            return
+        }
         when (s) {
             TaskState.Idle -> Unit
             is TaskState.Running -> {
@@ -1914,6 +2026,7 @@ class ChatState(
     }
 
     private fun onTaskActivity(session: TaskSession, a: RunEvent.Activity) {
+        if (!session.isLiveHere()) return
         val label = a.label.ifBlank { a.kind }
         val step = TaskStep(
             label = if (a.target.isNullOrBlank()) label else "$label · ${a.target}",
@@ -1964,7 +2077,7 @@ class ChatState(
         // The answer itself arrives as a FrontDesk report (deliverReport ->
         // resultReport, verbatim under the turns lock). Only a task the desk
         // is not tracking has no report coming; speak it here instead.
-        if (frontDesk?.tracks(session.taskId) != true) resultReport(session.taskId, answer)
+        if (frontDesk?.tracks(session.taskId) != true) resultReport(session.taskId, answer, session.conversationId, session.generation)
         refreshBusy()
     }
 
@@ -1976,11 +2089,14 @@ class ChatState(
         if (frontDesk?.tracks(session.taskId) != true) {
             val text = if (reason.isBlank()) "Not finished" else "Not finished\n$reason"
             val bubble = ChatMsg(role = Role.Assistant, text = text, timeMs = System.currentTimeMillis())
-            items += ChatItem.Msg(bubble)
-            session.resultMsgId = bubble.id
+            if (session.isLiveHere()) {
+                items += ChatItem.Msg(bubble)
+                session.resultMsgId = bubble.id
+            }
             persist(
                 Turn("", text, DeskTurn.REPORT_STATUS, runId = newDeskRunId(),
                     atMs = System.currentTimeMillis(), deskTasks = listOf(session.taskId)),
+                session.conversationId,
             )
         }
         refreshBusy()
@@ -2328,6 +2444,7 @@ class ChatState(
 
     /** Stops the desk's speech and every task of this conversation; the store keeps what was said. */
     private fun stopWork() {
+        turnGeneration++
         stopReplies()
         tasksById.values.forEach { it.stopRequested = true; it.runner?.stop() }
         tasksById.clear()
