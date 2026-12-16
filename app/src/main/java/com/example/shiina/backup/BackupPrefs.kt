@@ -94,7 +94,7 @@ object BackupPrefs {
             Shape.WHOLE -> openOne(raw)?.let { plain -> plain to emptyList<String>() }
                 ?: (null to listOf(key))
             Shape.JSON_MAP -> {
-                val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+                val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null to listOf(key)
                 val kept = JSONObject()
                 val dropped = mutableListOf<String>()
                 obj.keys().forEach { id ->

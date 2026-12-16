@@ -63,7 +63,7 @@ class ToolLabelsTest {
         val custom = ToolLabels(ToolIndex(listOf(renamed, plugin)))
         assertEquals("plugin's own wording", custom.label("plugin_x"))
         assertEquals("Tap", custom.label("phone_tap"))
-        assertEquals("Wait for the web page to change", labels.label("web_wait_for"))
+        assertEquals("Wait for web page change", labels.label("web_wait_for"))
     }
 
     /** Built-in tools without a declared label also resolve UI text by code, so tool names never leak into step lists or run timelines; plugin tools carry their own label and are not covered here. */

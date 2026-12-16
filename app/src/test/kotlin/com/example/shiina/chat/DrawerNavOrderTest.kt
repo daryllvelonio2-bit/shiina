@@ -30,8 +30,12 @@ class DrawerNavOrderTest {
             listOf("connect", "channels", "browser", "saved", "plans", "files", "mini", "calls", "teach", "companion"),
             raised,
         )
-        // From the first drag on, the saved order contains "connect", so the user's own order wins
-        assertEquals(listOf("browser", "saved", "teach", "connect"), orderedDrawerKeys(listOf("browser", "saved", "teach", "connect")))
+        // From the first drag on the saved order contains "connect", so no raised rows are prepended: the user's
+        // relative order stays, and keys the saved order lacks slot back in at their default spots
+        assertEquals(
+            listOf("channels", "browser", "saved", "plans", "files", "mini", "calls", "teach", "connect", "companion"),
+            orderedDrawerKeys(listOf("browser", "saved", "teach", "connect")),
+        )
     }
 
     /** Unknown keys drop out; keys with no saved position slot back at their default spot. */
