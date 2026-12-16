@@ -30,21 +30,21 @@ class NumericKeypadEditingTest {
     private fun pricePad(extra: List<UiElement> = emptyList(), omit: String? = null): ScreenSnapshot {
         val keys = listOf(
             element("@decoration", "", 626, 223, 746, 67, false),
-            element("@tip", "You can set a fan price now! Go give your fans an exclusive offer!", 491, 301, 895, 23, false),
-            element("@price", "Price setting 3.9", 500, 367, 910, 60, false),
-            element("@auction", "Start auction", 864, 368, 183, 23),
-            element("@fanPrice", "Set fan price", 197, 428, 306, 61, false),
-            element("@original", "Original price setting", 500, 491, 910, 60, false),
-            element("@stock", "Stock setting 1", 500, 554, 910, 60, false),
-            element("@fee", "Estimated shop software service fee (1.6%)-¥0.06, Estimated shop software service fee (1.6%)\n-¥0.06", 500, 611, 998, 50, false),
-            element("@proceeds", "Estimated payout (shipping incl.) ¥3.84, Estimated payout (shipping incl.) ¥3.84", 500, 659, 998, 45, false),
+            element("@tip", "\u53EF\u4EE5\u8BBE\u300C\u7C89\u4E1D\u4EF7\u300D\u5566\uFF01\u5FEB\u53BB\u7ED9\u4F60\u7684\u7C89\u4E1D\u4E13\u5C5E\u4F18\u60E0\u5427\uFF01", 491, 301, 895, 23, false),
+            element("@price", "\u4EF7\u683C\u8BBE\u7F6E3.9", 500, 367, 910, 60, false),
+            element("@auction", "\u53D1\u8D77\u7ADE\u62CD", 864, 368, 183, 23),
+            element("@fanPrice", "\u8BBE\u7F6E\u7C89\u4E1D\u4EF7", 197, 428, 306, 61, false),
+            element("@original", "\u539F\u4EF7\u8BBE\u7F6E", 500, 491, 910, 60, false),
+            element("@stock", "\u5E93\u5B58\u8BBE\u7F6E1", 500, 554, 910, 60, false),
+            element("@fee", "\u9884\u4F30\u9C7C\u5C0F\u94FA\u8F6F\u4EF6\u670D\u52A1\u8D39 (1.6%)-\u00A50.06, \u9884\u4F30\u9C7C\u5C0F\u94FA\u8F6F\u4EF6\u670D\u52A1\u8D39 (1.6%)\n-\u00A50.06", 500, 611, 998, 50, false),
+            element("@proceeds", "\u9884\u4F30\u5230\u624B\u4EF7(\u542B\u8FD0\u8D39) \u00A53.84, \u9884\u4F30\u5230\u624B\u4EF7(\u542B\u8FD0\u8D39) \u00A53.84", 500, 659, 998, 45, false),
             element("@1", "1", 125, 734), element("@2", "2", 375, 734), element("@3", "3", 625, 734),
             element("@4", "4", 125, 810), element("@5", "5", 375, 810), element("@6", "6", 625, 810),
             element("@7", "7", 125, 886), element("@8", "8", 375, 886), element("@9", "9", 625, 886),
             element("@dot", ".", 125, 962), element("@0", "0", 375, 962),
-            element("@backspace", "Delete", 875, 772),
-            element("@hide", "Hide keyboard", 625, 962),
-            element("@done", "OK", 875, 924),
+            element("@backspace", "\u5220\u9664", 875, 772),
+            element("@hide", "\u6536\u8D77\u952E\u76D8", 625, 962),
+            element("@done", "\u786E\u5B9A", 875, 924),
         ).filterNot { it.name == omit }
         return ScreenSnapshot("s1", "example.seller", keys + extra, 1080, 2400)
     }

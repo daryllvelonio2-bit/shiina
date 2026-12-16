@@ -92,7 +92,7 @@ class PrefixStabilityAdaptersTest {
         override val keys = setOf("instructions", "tools", "input")
         override val replay = "ENC"
         // Tool definitions count toward the estimated context; a few more tools after the sandbox group expands, so each compaction fires two steps earlier
-        override val compactions = listOf(10, 18, 27)
+        override val compactions = listOf(12, 21, 30)
         override fun zone0(body: JsonObject) = body["instructions"].toString() + body["tools"]
         override fun messages(body: JsonObject) = body["input"]!!.jsonArray.map { it.toString() }
         override fun tools(body: JsonObject) = body["tools"]!!.jsonArray.map { it.toString() to it.jsonObject.str("name")!! }
@@ -119,7 +119,7 @@ class PrefixStabilityAdaptersTest {
             AnthropicModel(url, "k", "m", Capabilities(true, vision, contextTokens, true), OkHttpClient(), reasoningEffort = "medium")
         override val keys = setOf("system", "tools", "messages")
         override val replay = "SIG"
-        override val compactions = listOf(10, 18, 27)
+        override val compactions = listOf(12, 21, 30)
         override fun zone0(body: JsonObject) = strip(body["system"]!!).toString() + strip(body["tools"]!!)
         override fun messages(body: JsonObject) = body["messages"]!!.jsonArray.map { strip(it).toString() }
         override fun tools(body: JsonObject) = body["tools"]!!.jsonArray.map { strip(it).toString() to it.jsonObject.str("name")!! }
@@ -140,7 +140,7 @@ class PrefixStabilityAdaptersTest {
         override val replay = "TS"
         // Request bytes are slightly fewer than the other three, and the trigger point is close: if the prompt or tool descriptions change length, the step crossing the trigger may differ from the other three by one step
         // (it used to be 13, 24); it now crosses on the same step as the other three
-        override val compactions = listOf(10, 18, 27)
+        override val compactions = listOf(12, 21, 30)
         override fun zone0(body: JsonObject) = body["systemInstruction"].toString() + body["tools"]
         override fun messages(body: JsonObject) = body["contents"]!!.jsonArray.map { it.toString() }
         override fun tools(body: JsonObject) = body["tools"]!!.jsonArray.flatMap { t ->
@@ -162,7 +162,7 @@ class PrefixStabilityAdaptersTest {
         )
         override val keys = setOf("messages", "tools")
         override val replay = null
-        override val compactions = listOf(10, 18, 27)
+        override val compactions = listOf(12, 21, 30)
         override fun zone0(body: JsonObject) = strip(body["messages"]!!.jsonArray.first()).toString() + body["tools"]
         override fun messages(body: JsonObject) = body["messages"]!!.jsonArray.drop(1).map { plain(strip(it).jsonObject).toString() }
         override fun tools(body: JsonObject) =

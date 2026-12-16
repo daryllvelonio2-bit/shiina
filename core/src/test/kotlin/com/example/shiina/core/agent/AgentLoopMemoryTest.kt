@@ -86,7 +86,7 @@ class AgentLoopMemoryTest {
         val s = store()
         val said = UserUtterances()
         val save = ModelReply(listOf(Part.ToolCall("c1", "memory_save",
-            """{"kind":"preference","content":"The user prefers short answers","quote":"Keep answers short"}""")), StopReason.ToolUse, null)
+            """{"kind":"preference","content":"The user prefers short answers","quote":"keep answers short"}""")), StopReason.ToolUse, null)
         val model = FakeModel(save, finishReply)
         runBlocking {
             AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = said), "B", memory = s)
@@ -152,7 +152,7 @@ class AgentLoopMemoryTest {
         val target = s.items.value.first { "cilantro" in it.content }
         val search = ModelReply(listOf(Part.ToolCall("c1", "memory_search", """{"query":"takeout"}""")), StopReason.ToolUse, null)
         val edit = ModelReply(listOf(Part.ToolCall("c2", "memory_edit",
-            """{"op":"delete","id":"${target.id}","quote":"Delete the takeout memory"}""")), StopReason.ToolUse, null)
+            """{"op":"delete","id":"${target.id}","quote":"delete the takeout memory"}""")), StopReason.ToolUse, null)
         val model = FakeModel(search, edit, finishReply, finishReply)
         val events = mutableListOf<RunEvent>()
         val end = runBlocking {
@@ -215,7 +215,7 @@ class AgentLoopMemoryTest {
         val s = memStore(inferenceAllowed = { true })
         val calls = (1..10).map { i ->
             ModelReply(listOf(Part.ToolCall("i$i", "memory_save",
-                """{"kind":"fact","content":"The user goes to ${100 + i} Zhangjiang Road $i times a week","quote":"Summarise a few on your own and save them to memory"}""")), StopReason.ToolUse, null)
+                """{"kind":"fact","content":"The user goes to ${100 + i} Zhangjiang Road $i times a week","quote":"summarise a few on your own and save them to memory"}""")), StopReason.ToolUse, null)
         }
         val model = FakeModel(*(calls + finishReply).toTypedArray())
         val end = runBlocking {
@@ -245,7 +245,7 @@ class AgentLoopMemoryTest {
         assertTrue(end.toString(), end is com.example.shiina.core.agent.TaskState.Succeeded)
         val seen = events.filterIsInstance<RunEvent.Observed>().single { "Zhangjiang Road" in it.text }
         assertEquals("fact", seen.kind)
-        assertTrue("not as something the user said" in seen.text)
+        assertTrue("not said by the user" in seen.text)
         // The tool result the model saw carries the marker; the opening injected block is marked too.
         assertTrue(events.filterIsInstance<RunEvent.ToolResult>().single { it.tool == "memory_search" }.resultJson.contains("\"inferred\":true"))
         assertTrue(model.requests.first().joinToString("\n") { it.plainText() }.contains("the user did not say this"))

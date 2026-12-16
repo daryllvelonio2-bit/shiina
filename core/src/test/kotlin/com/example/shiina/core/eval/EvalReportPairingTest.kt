@@ -71,12 +71,12 @@ class EvalReportPairingTest {
             skipped = listOf("skip-1" to "no runner"),
             prices = null,
         )
-        assertTrue(md.contains("# Eval summary run1"))
+        assertTrue(md.contains("# Evaluation summary run1"))
         assertTrue(md.contains("test-model"))
         assertTrue(md.contains("1/2(50.0%)"))
         assertTrue(md.contains("- skip-1:no runner"))
-        assertTrue(md.contains("| bad | failed | No | model_error |"))
-        assertTrue(md.contains("| good | succeeded | Yes |"))
+        assertTrue(md.contains("| bad | failed | no | model_error |"))
+        assertTrue(md.contains("| good | succeeded | yes |"))
     }
 
     @Test
@@ -113,7 +113,7 @@ class EvalReportPairingTest {
             prices = null,
             leftovers = listOf("t0" to "miniapp not deleted"),
         )
-        assertTrue(md.contains("Handed to user: login (not counted as done)"))
+        assertTrue(md.contains("Handed over to user:login (not counted as completed)"))
         assertTrue(md.contains("- t1:com.example.other"))
         assertTrue(md.contains("- t1:mk-9"))
         assertTrue(md.contains("- t0:miniapp not deleted"))
@@ -151,9 +151,9 @@ class EvalReportPairingTest {
         val baseline = listOf(score(id = "a"), score(id = "b"))
         val treated = listOf(score(id = "a"), score(id = "b", passed = false, falseSuccess = false))
         val text = EvalReport.compare(baseline, treated, skillUse = mapOf("low" to 1, "high" to 5))
-        assertTrue(text.contains("Baseline vs with skills"))
-        assertTrue(text.contains("| Done | 2/2 | 1/2 | -1 |"))
-        assertTrue(text.contains("- high:5 times"))
+        assertTrue(text.contains("Baseline vs skilled"))
+        assertTrue(text.contains("| Completed | 2/2 | 1/2 | -1 |"))
+        assertTrue(text.contains("- high:5 uses"))
         assertTrue(text.indexOf("high") < text.indexOf("low"))
         assertTrue(text.contains("Passed:"))
 
@@ -162,7 +162,7 @@ class EvalReportPairingTest {
             listOf(score(id = "a", passed = false, falseSuccess = true)),
             skillUse = emptyMap(),
         )
-        assertTrue(failing.contains("Not passed:"))
+        assertTrue(failing.contains("Failed:"))
         assertTrue(failing.contains("No learned skill was used."))
     }
 

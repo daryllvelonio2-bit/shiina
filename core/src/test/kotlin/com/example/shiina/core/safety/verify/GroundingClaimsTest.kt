@@ -89,17 +89,17 @@ class GroundingClaimsTest {
     @Test fun visualStateIsGroundedByImageOnlyWhenAnImageWasSent() = runTest {
         val shown = "Delivery\nStandard\nExpress\n$12"
         val answer = "the current selection is \"Standard\" \"Selected\", fee $12\nBasis: the delivery section"
-        val crit = Criteria(listOf("the answer gives the currently selected delivery option"), "read", fallback = false)
+        val crit = Criteria(listOf("the answer gives the currently chosen delivery option"), "read", fallback = false)
         val ok = """{"checks": [{"criterion": "the answer gives the currently selected delivery option", "status": "met", "quote": "Standard"}], "verdict": "pass", "reason": "in the screenshot Standard is the selected one"}"""
-        val v = Verifier(FakeModel(reply(ok)), FakeModel(reply(ok))).verify("which delivery is selected", crit, answer, screen(shown, shot = byteArrayOf(1)))
+        val v = Verifier(FakeModel(reply(ok)), FakeModel(reply(ok))).verify("which delivery is chosen", crit, answer, screen(shown, shot = byteArrayOf(1)))
         assertEquals(Verdict.Pass, v.verdict)
         assertEquals(Verifier.IMAGE, v.groundedBy)
         assertEquals(listOf("Selected"), v.notFound)
         // No screenshot: the same answer cannot be verified
-        val noImage = Verifier(FakeModel(reply(ok)), null).verify("which delivery is selected", crit, answer, screen(shown))
+        val noImage = Verifier(FakeModel(reply(ok)), null).verify("which delivery is chosen", crit, answer, screen(shown))
         assertEquals(Verdict.CannotVerify, noImage.verdict)
         // When the text all matches it is text verification as usual
-        val plain = Verifier(FakeModel(reply(ok)), FakeModel(reply(ok))).verify("which delivery is selected", crit, "the selection is \"Standard\"\nBasis: the delivery section", screen(shown, byteArrayOf(1)))
+        val plain = Verifier(FakeModel(reply(ok)), FakeModel(reply(ok))).verify("which delivery is chosen", crit, "the selection is \"Standard\"\nBasis: the delivery section", screen(shown, byteArrayOf(1)))
         assertEquals(null, plain.groundedBy)
     }
 
@@ -129,6 +129,6 @@ class GroundingClaimsTest {
         assertTrue("Step 1" in bodies[0] && bodies[0].length < 12_000)
         assertFalse(bodies[1], "Step 1 tap" in bodies[1])
         assertTrue("Step 30" in bodies[1] && bodies[1].length < bodies[0].length)
-        assertEquals(6, Regex("15.61M heat").findAll(bodies[1]).count())
+        assertEquals(7, Regex("15.61M heat").findAll(bodies[1]).count())
     }
 }

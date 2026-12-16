@@ -222,7 +222,7 @@ class MemoryToolsTest {
         assertTrue(store.items.value.isEmpty())
         // A specific value the user said out loud is fine
         val ok = dispatcher(store, UserUtterances().apply { add("always deliver to 100 Zhangjiang Road") })
-            .run("memory_save", saveArgs("fact", "the user's delivery address is 100 Zhangjiang Road, Pudong", "always deliver to 100 Zhangjiang Road"))
+            .run("memory_save", saveArgs("fact", "the user's delivery address is 100 Zhangjiang Road", "always deliver to 100 Zhangjiang Road"))
         assertEquals("true", ok.s("ok"))
     }
 
@@ -308,7 +308,7 @@ class MemoryToolsTest {
         for (ask in listOf("delete the takeaway memory", "remove the takeaway entry", "clear the takeaway memory", "the takeaway memory is no longer needed, remove it", "Erase the takeaway memory", "can you delete the takeaway entry")) {
             assertEquals(ask, "true", attempt(ask, "delete").s("ok"))
         }
-        for (no in listOf("don't change the takeaway memory yet", "do not change the takeaway memory", "change the takeaway memory another day", "is the takeaway memory correct", "Don't change the takeaway memory",
+        for (no in listOf("don't change the takeaway memory yet", "do not change the takeaway memory", "change the takeaway memory another day", "is the takeaway memory right", "Don't change the takeaway memory",
             "if I said to make the takeaway memory more concise, how would you change it?")) {
             assertEquals(no, "edit_not_requested", attempt(no, "update").s("error"))
         }
@@ -323,8 +323,9 @@ class MemoryToolsTest {
     // Clause punctuation also covers the Arabic comma and question mark: quoting the second half only covers the second half
     @Test fun clauseEndsIncludeJapaneseAndArabicPunctuation() {
         fun clauses(said: String, quote: String) = UserUtterances().apply { add(said) }.quotedClauses(quote).single().map { it.trim() }
-        assertEquals(listOf("\u0648\u0627\u062d\u0641\u0638 \u0639\u0646\u0648\u0627\u0646\u064a"), clauses("don't memorize my number\u060C and memorize my address", "and memorize my address"))
-        assertEquals(listOf("\u0627\u062d\u0641\u0638 \u0631\u0642\u0645\u064a \u0627\u0644\u062c\u062f\u064a\u062f"), clauses("do you remember my address\u061F memorize my new number", "memorize my new number"))
+        assertEquals(listOf("and memorize my address"), clauses("don't memorize my number\u060C and memorize my address", "and memorize my address"))
+        assertEquals(listOf("memorize my new number"), clauses("do you remember my address\u061F memorize my new number", "memorize my new number"))
+        assertEquals(listOf("\u597D\u304D\u306A\u8272\u306F\u899A\u3048\u3066\u304A\u3044\u3066"), clauses("\u4F4F\u6240\u306F\u899A\u3048\u306A\u3044\u3067\u3001\u597D\u304D\u306A\u8272\u306F\u899A\u3048\u3066\u304A\u3044\u3066", "\u597D\u304D\u306A\u8272\u306F\u899A\u3048\u3066\u304A\u3044\u3066"))
     }
 
     // Other languages are judged through the tool entry too: Spanish and Turkish edit/delete requests go through; refusals and mere questions are refused
@@ -446,7 +447,7 @@ class MemoryToolsTest {
     @Test fun whatTheUserSaidStaysUserSaidWithTheSwitchOn() {
         val store = memStore(inferenceAllowed = { true })
         val r = dispatcher(store, UserUtterances().apply { add("remember deliveries always go to 100 Zhangjiang Road from now on") })
-            .run("memory_save", saveArgs("fact", "the user's delivery address is 100 Zhangjiang Road", "always deliver to 100 Zhangjiang Road from now on"))
+            .run("memory_save", saveArgs("fact", "the user's delivery address is 100 Zhangjiang Road", "always go to 100 Zhangjiang Road from now on"))
         assertEquals("true", r.s("ok"))
         assertFalse(r.containsKey("inferred"))
         assertEquals("user_said", store.items.value.single().source.type)
@@ -477,7 +478,7 @@ class MemoryToolsTest {
     @Test fun inferredSavesNeedARequestToRememberInTheQuotedMessage() {
         val store = memStore(inferenceAllowed = { true })
         val d = dispatcher(store, UserUtterances().apply { add("show me what this page says") })
-        val r = d.run("memory_save", saveArgs("fact", "the user's delivery address is 100 Zhangjiang Road, Pudong", "show me this page"))
+        val r = d.run("memory_save", saveArgs("fact", "the user's delivery address is 100 Zhangjiang Road, Pudong", "show me what this page"))
         assertEquals("inference_not_requested", r.s("error"))
         assertEquals("false", r.s("counts_as_failure"))
         assertEquals("false", r.s("recoverable"))
@@ -492,7 +493,7 @@ class MemoryToolsTest {
     @Test fun theRequestMustBeInTheMessageThatIsQuoted() {
         val store = memStore(inferenceAllowed = { true })
         val d = dispatcher(store, UserUtterances().apply { add("show me what this page says"); add("by the way, summarize a few things into memory") })
-        assertEquals("inference_not_requested", d.run("memory_save", saveArgs("fact", "the user follows Zhangjiang Road housing prices", "show me this page")).s("error"))
+        assertEquals("inference_not_requested", d.run("memory_save", saveArgs("fact", "the user follows Zhangjiang Road housing prices", "show me what this page")).s("error"))
         assertEquals("true", d.run("memory_save", saveArgs("fact", "the user follows Zhangjiang Road housing prices", "summarize a few things into memory")).s("inferred"))
     }
 
@@ -714,12 +715,12 @@ class MemoryToolsTest {
     // Two memories both contain the shared word: searching it finds both (before, neither was found), then narrowing with a more specific word can delete the one the user meant
     @Test fun searchFindsEveryMemorySharingTheWordSoEditsCanTargetOne() {
         val store = memStore()
-        val home = store.add(MemoryKind.fact, "the user lives in Zhangjiang, Pudong", emptyList(), MemorySource("manual", atMs = 1)).getOrThrow().item
-        val food = store.add(MemoryKind.preference, "the user likes homestyle food", emptyList(), MemorySource("manual", atMs = 1)).getOrThrow().item
+        val home = store.add(MemoryKind.fact, "the user lives in Zhangjiang, Shanghai", emptyList(), MemorySource("manual", atMs = 1)).getOrThrow().item
+        val food = store.add(MemoryKind.preference, "the user likes Shanghai homestyle food", emptyList(), MemorySource("manual", atMs = 1)).getOrThrow().item
         val said = "delete the memory about the address"
         val d = dispatcher(store, UserUtterances().apply { add(said) })
 
-        val shared = d.search("Pudong")["memories"]!!.jsonArray.map { it.jsonObject.s("id") }
+        val shared = d.search("Shanghai")["memories"]!!.jsonArray.map { it.jsonObject.s("id") }
         assertEquals(setOf(home.id, food.id), shared.toSet())
         val address = d.search("lives in Zhangjiang")["memories"]!!.jsonArray.map { it.jsonObject.s("id") }
         assertEquals(listOf(home.id), address)

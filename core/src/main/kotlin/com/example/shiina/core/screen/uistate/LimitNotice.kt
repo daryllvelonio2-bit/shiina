@@ -8,7 +8,7 @@ package com.example.shiina.core.screen.uistate
 object LimitNotice {
     /** Whitespace is stripped and case ignored when comparing. */
     val WORDS = listOf(
-        "outofuses", "nousesleft", "outofchances", "quotausedup", "limitreached", "limitexceeded",
+        "outofuses", "nousesleft", "outofchances", "quotausedup", "limitreached", "limitexceeded", "usesareexhausted", "usesexhausted",
         "toofrequentoperations", "requeststoofrequent", "toomanyrequests", "doingthattoooften",
         "limitreached", "reachedthelimit", "reachedyourlimit", "reachedthedailylimit", "reachedyourdailylimit", "dailylimit",
         "tryagaintomorrow", "comebacktomorrow", "toomanyrequests", "doingthattoooften",

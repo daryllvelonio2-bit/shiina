@@ -27,7 +27,7 @@ class Pcm16Test {
         val samples = shortArrayOf(11, 22, 33)
         val bytes = Pcm16.toBytes(samples, 2)
         assertEquals(4, bytes.size)
-        assertEquals(1, Pcm16.toSamples(bytes).size)
+        assertEquals(2, Pcm16.toSamples(bytes).size)
         assertEquals(11.toShort(), Pcm16.toSamples(bytes)[0])
     }
 

@@ -32,7 +32,7 @@ class AgentLoopReplayTest {
     private val finish = text("Done; the screen has a new note")
     private val pick = """{"route": 1, "slots": ["The weather is nice today"]}"""
     private val pass = """{"checks": [{"criterion": "t", "status": "met", "quote": "New note"}], "verdict": "pass", "reason": "It is on the screen"}"""
-    private val goal = "Write \u201cThe weather is nice today\u201d in the notes app"
+    private val goal = "Write The weather is nice today in the notepad"
 
     private class Run(val sink: Events, val main: FakeModel, val store: MemRoutes, val screen: ScreenPort)
 

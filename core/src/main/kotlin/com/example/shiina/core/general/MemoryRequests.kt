@@ -51,8 +51,9 @@ internal object MemoryRequests {
      * Used only when accepting "Shiina's own summaries": the user's own words never needed these keywords. This block covers Chinese/English phrasings; every other language has its own block (below).
      */
     private val SAVE_REQUEST = Regex(
-            "\\b(?:remember|memori[sz]e|save|store|note\\s+(?:that|this|it|down)|keep\\s+in\\s+mind|" +
-            "(?:add|write|put|commit)\\b[^,.;!?\\n]{0,40}?\\b(?:to|in|into)\\s+(?:your\\s+|the\\s+|my\\s+)?memor(?:y|ies))\\b",
+            "\\b(?:remember|memori[sz]e|save|store|note\\s+(?:that|this|it|them|these|those|down)|keep\\s+in\\s+mind|" +
+            "(?:don'?t|do\\s+not|never)\\s+forget|" +
+            "(?:add|write|put|commit|summari[sz]e|sum\\s+up)\\b[^,.;!?\\n]{0,40}?\\b(?:to|in|into)\\s+(?:your\\s+|the\\s+|my\\s+)?memor(?:y|ies))\\b",
         RegexOption.IGNORE_CASE,
     )
     /** Asking whether it still remembers, not asking it to remember. */
@@ -65,14 +66,16 @@ internal object MemoryRequests {
     )
     // To edit: the English update words below, meaning change/edit/shorten/merge/replace and the like.
     // Recognizing only a few fixed phrasings would miss requests like "make those entries more concise"
-    private const val UPDATE_WORDS_EN = "update|change|edit|correct|rewrite|reword|rephrase|shorten|simplify|merge|replace|trim|tidy"
-    private const val DELETE_WORDS_EN = "delete|forget|remove|erase|drop"
+    private const val UPDATE_WORDS_EN = "update|change|edit|correct|rewrite|reword|rephrase|shorten|simplify|merge|replace|trim|tidy|make|made|clean|modify"
+    private const val DELETE_WORDS_EN = "delete|forget|remove|erase|drop|clear"
     // "Can you change it" / "should I delete it" are asking, asking it to do something, not forbidding: a "not" right before the same word is not a negation
     private const val NOT_EN = "\\b(?:do\\s+not|don't|dont|never|no\\s+need\\s+to)\\s+"
-    private val UPDATE_REQUEST = Regex("\\b(?:$UPDATE_WORDS_EN)\\b", RegexOption.IGNORE_CASE)
+    private val UPDATE_REQUEST = Regex("\\b(?:$UPDATE_WORDS_EN)(?:s|es|d|ed|ing)?\\b", RegexOption.IGNORE_CASE)
     private val DELETE_REQUEST = Regex("\\b(?:(?:do\\s+not|don'?t|never)\\s+remember|forget\\s+this|\\b(?:$DELETE_WORDS_EN))\\b", RegexOption.IGNORE_CASE)
-    private val UPDATE_NEGATION = Regex("$NOT_EN(?:$UPDATE_WORDS_EN)\\b", RegexOption.IGNORE_CASE)
-    private val DELETE_NEGATION = Regex("$NOT_EN(?:$DELETE_WORDS_EN)\\b", RegexOption.IGNORE_CASE)
+    // "change it another day" / "delete it later": deferred, not a request to act now
+    private const val DEFERRED_EN = "another\\s+day|later|tomorrow|next\\s+time"
+    private val UPDATE_NEGATION = Regex("$NOT_EN(?:$UPDATE_WORDS_EN)\\b|(?:$UPDATE_WORDS_EN)\\b[^.!?\\n]{0,30}?\\b(?:$DEFERRED_EN)\\b", RegexOption.IGNORE_CASE)
+    private val DELETE_NEGATION = Regex("$NOT_EN(?:$DELETE_WORDS_EN)\\b|(?:$DELETE_WORDS_EN)\\b[^.!?\\n]{0,30}?\\b(?:$DEFERRED_EN)\\b", RegexOption.IGNORE_CASE)
 
     /**
      * "If I said to delete that entry, what would you do": asking how it would act, not asking it to do it now. Editing/deleting memory must pass the "discussion or action" check

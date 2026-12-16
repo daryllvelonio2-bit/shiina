@@ -15,12 +15,9 @@ class ReplyLanguageTest {
     private val drifted = """
         Done — both pages checked.
 
-        **안드로이드 버전: 14**
-        - 기기: Phone X (모델 AB-1234), 시스템은 OEM OS 8.0, 보안 패치는 2024년 9월 1일
-        **저장 공간 사용량**
-        - 사용됨 **250.53 GB / 512 GB**, 사용 가능 261.47 GB
-        - 앱이 167.7 GB, 사진과 동영상이 40.2 GB
-        두 숫자는 서로 맞고, 저장 공간 페이지와 휴대전화 정보 페이지가 일치합니다.
+        **안드로이드 버전: 14** 기기 Phone X 모델 AB-1234 시스템은 OEM OS 8.0 이며 보안 패치는 2024년 9월 1일 입니다
+        **저장 공간 사용량** 사용됨 250.53 GB 전체 512 GB 중 사용 가능 261.47 GB 이며 앱이 167.7 GB 를 차지하고 사진과 동영상이 40.2 GB 를 차지합니다
+        두 숫자는 서로 맞고 저장 공간 페이지와 휴대전화 정보 페이지가 일치합니다
     """.trimIndent()
 
     @Test fun driftedAnswerToEnglishGoalMismatches() {

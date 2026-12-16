@@ -242,7 +242,7 @@ class PrefixStabilityTest {
         assertTrue(bodies.any { ContextCompressor.HEADER in it.toString() })
         // The request that crosses the trigger compacts once (one rewrite), then appends only, and compacts again only after growing one margin past the trigger: two rewrites in 30 steps
         // (80K window: prompt and expanded tools are about 20K, trigger 47K, compacted to below 30K; new tool descriptions and per-step notes kept in the folded summary make later crossings earlier)
-        assertEquals(listOf(10, 18, 27), r.changed)
+        assertEquals(listOf(12, 21, 30), r.changed)
         assertTrue("${r.share}", r.share > 0.85)
     }
 

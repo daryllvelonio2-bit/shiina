@@ -170,7 +170,7 @@ object FailureTexts {
             "Your ${code.account} subscription tier cannot use this API (HTTP 403). ${if (code.detail.isEmpty()) "" else "Server note: ${code.detail}. "}Use a ${code.account} API Key instead, or pick another model in Settings > Models."
         is FailureCode.ChainFailed -> {
             // The main message is the main model's first error, followed by every chain model's status code and one-line summary (MK-1 batch 2)
-            val trail = code.trail.joinToString("; ") { "\"${it.name}\" ${it.tag}: ${it.summary}" }
+            val trail = code.trail.joinToString("; ") { "\"${it.name}\"${it.tag}: ${it.summary}" }
             fallback(code.primary) + "This task tried the whole fallback chain; all failed: $trail."
         }
         is FailureCode.GroupUnavailable ->

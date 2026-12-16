@@ -80,7 +80,7 @@ class VerifierTest {
         assertEquals(Verdict.CannotVerify, partial.verdict)
         // Numbers split by zero-width characters are still recognized
         val zw = Verifier(FakeModel(text(PASS)), null).verify(
-            "Check the battery", CRITERIA, "Battery 86%\nEvidence: the battery page shows 86%", evidence(fresh = "Battery\n8\$\u200B6%"),
+            "Check the battery", CRITERIA, "Battery 86%\nEvidence: the battery page shows 86%", evidence(fresh = "Battery\n8\u200B6%"),
         )
         assertEquals(Verdict.Pass, zw.verdict)
     }

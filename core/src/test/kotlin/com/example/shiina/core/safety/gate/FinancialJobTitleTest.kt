@@ -23,7 +23,7 @@ class FinancialJobTitleTest {
         for (title in listOf(
             "Cross-border payment product manager", "Payment product manager", "Payment engineer", "Payment operations", "Payment architect",
             "Payment specialist", "Transfer accountant", "Settle accountant", "Payment development engineer", "Payment operations manager",
-            "Payment product manager Beijing", "Payment product manager (cross-border)", "Payment product manager 20–40K·15 months pay",
+            "Payment product manager Beijing", "Payment product manager (cross-border)", "Payment product manager 20–40K·15 months salary",
         )) {
             assertNull(title, detector.matchName(title))
         }

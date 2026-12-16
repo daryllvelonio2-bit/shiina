@@ -49,10 +49,12 @@ class UserUtterances {
 
     /**
      * The specific values in [content] that appear in neither [quote] nor what the user said this turn: values copied from the screen when the model rephrased.
-     * A specific value is: quoted content, digits (separated digits are first collapsed into one run of ASCII digits), English/identifier tokens of 3+ letters,
-     * and place-like phrases (capitalised words ending in a place suffix such as Street, Road, Park or District, e.g. "Zhangjiang Road" or "Tangchen Garden").
+     * A specific value is: quoted content, digits (separated digits are first collapsed into one run of ASCII digits), identifier-like tokens
+     * (carrying a digit, an underscore/@, a camelCase join or an all-caps code) and capitalised proper names, and place-like phrases (capitalised
+     * words ending in a place suffix such as Street, Road, Park or District, e.g. "Zhangjiang Road" or "Tangchen Garden"). Ordinary lowercase
+     * English words are not specifics: third-person rephrasing ("like" -> "likes") must not read as copied values.
      * Only the place phrase itself is taken, so a model adding one more district name does not cause a false rejection.
-     * (Chinese-specific place-suffix and ordinary-word handling was dropped in the English pass.)
+     * Place names without a recognised suffix are not detected on their own (the documented limitation below).
      * Both sides have "the user('s)" / "my" stripped before comparison, so third-person rephrasing itself does not cause a false rejection.
      *
      * Limitation: unquoted personal names and place names without a recognised suffix are not detected; those rely on the prompt and on the user reviewing the result card.
@@ -77,10 +79,36 @@ class UserUtterances {
     private fun unsupportedSpecifics(content: String, quote: String, sources: List<String>): List<String> {
         val c = comparable(content)
         val said = (sources + quote).map(::comparable)
+        val places = PLACE.findAll(c).toList()
         val specifics = QUOTED.findAll(c).map { it.groupValues[1] } + DIGITS.findAll(c).map { it.value } +
-            LATIN.findAll(c).map { it.value } + PLACE.findAll(c).map { it.value }
+            places.map { it.value } + identifierSpecifics(c, places)
         return specifics.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
             .filter { v -> said.none { it.contains(v, ignoreCase = true) } }.toList()
+    }
+
+    /**
+     * Identifier-like and proper-name tokens in [c]: tokens carrying a digit, an underscore/@, a camelCase
+     * join or an all-caps code, plus capitalised names. Ordinary lowercase English words are never specifics:
+     * third-person rephrasing ("like" -> "likes") and added common words are normal retelling, not copied
+     * values. Tokens inside a [PLACE] phrase are covered by that phrase. A capitalised token opening a
+     * sentence counts as an ordinary word, unless it is the whole string (e.g. a lone keyword).
+     */
+    private fun identifierSpecifics(c: String, places: List<MatchResult>): List<String> {
+        val tokens = TOKEN.findAll(c).toList()
+        return tokens.filterNot { m -> places.any { m.range.first >= it.range.first && m.range.last <= it.range.last } }
+            .filter { m ->
+                val t = m.value
+                val letters = t.filter { it.isLetter() }
+                if (letters.isEmpty()) return@filter false
+                val camel = t.zipWithNext().any { (a, b) -> a.isLowerCase() && b.isUpperCase() }
+                val allCaps = letters.length >= 2 && letters.all { it.isUpperCase() }
+                val identifier = (t.any { it.isDigit() }) || camel || allCaps || '_' in t || '@' in t ||
+                    ('.' in t && t.any { it.isDigit() || it.isUpperCase() })
+                if (identifier) return@filter true
+                if (!t.first().isUpperCase() || t.length < 2) return@filter false
+                val before = c.substring(0, m.range.first).trim()
+                (before.isEmpty() && tokens.size == 1) || (before.isNotEmpty() && before.last() !in ".!?")
+            }.map { it.value }
     }
 
     private fun comparable(s: String) = PERSON.replace(NumberText.collapse(s), "")
@@ -135,11 +163,11 @@ class UserUtterances {
     private companion object {
         const val MIN_QUOTE = 2
         // Clause punctuation (including the Arabic comma and question mark); an English full stop only counts when followed by whitespace or the end (the dot in 3.5 or example.com does not)
-        val CLAUSE_END = Regex("[,.;:!?،؟\n]|\\.(?=\\s|$)")
+        val CLAUSE_END = Regex("[,،\u3001\u3002;\uFF1B!?\uFF01\uFF1F؟\n]|\\.(?=\\s|$)")
         val QUOTED = Regex("[\"\']([^\"\'\n]+)[\"\']")
         val DIGITS = Regex("\\d+")
-        val LATIN = Regex("[A-Za-z][A-Za-z0-9._-]{2,}")
-        val PLACE = Regex("[A-Z][A-Za-z]*(?: [A-Z][A-Za-z]*)* (?:Street|St|Avenue|Ave|Road|Rd|Lane|Alley|Square|Plaza|Park|Garden|Gardens|Building|Tower|Unit|Village|Town|City|County|District|Province|Harbor|Bay)")
+        val TOKEN = Regex("[A-Za-z0-9]+(?:[._@\\-][A-Za-z0-9]+)*")
+        val PLACE = Regex("[A-Z][A-Za-z]*(?: [A-Z][A-Za-z]*)* (?:Street|St|Avenue|Ave|Road|Rd|Lane|Alley|Square|Plaza|Park|Gardens|Garden|Building|Tower|Unit|Village|Town|City|County|District|Province|Harbor|Bay)")
         val PERSON = Regex("the user's|the user|user's|user|my|mine", RegexOption.IGNORE_CASE)
     }
 }

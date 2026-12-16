@@ -54,10 +54,10 @@ class GroundingNumbersTest {
 
     // The same standard unit written differently counts as one: yuan, cny and rmb
     @Test fun computationAcceptsUnitSynonyms() {
-        val a = "The phone costs 933 yuan more than the tablet: 6397 yuan − 5464 rmb = 933 yuan\nEvidence: “6397 yuan” “about 5464 yuan”"
+        val a = "The phone costs 933 yuan more than the tablet: 6397 yuan − 5464 rmb = 933 yuan\nEvidence: “6397 km” “about 5464 km”"
         assertEquals(Grounding.check("", a, rivers).unmatched.toString(), true, Grounding.check("", a, rivers).found)
         // The computation with its sources written in (the way the prompt asks) is accepted too
-        val b = "The phone costs 933 yuan more: 6397 (phone page) − 5464 (tablet page) = 933\nEvidence: “6397 yuan” “about 5464 yuan”"
+        val b = "The phone costs 933 yuan more: 6397 (phone page) − 5464 (tablet page) = 933\nEvidence: “6397 km” “about 5464 km”"
         assertEquals(true, Grounding.check("", b, rivers).found)
     }
 

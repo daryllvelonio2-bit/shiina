@@ -99,7 +99,9 @@ class KnowledgeStore(private val bundled: List<KnowledgeEntry>, notes: Map<Strin
             val after = text.getOrNull(i + term.length)
             val leftOk = !term.first().isAsciiAlnum() || before == null || !before.isAsciiAlnum()
             val rightOk = !term.last().isAsciiAlnum() || after == null || !after.isAsciiAlnum()
-            val namesOther = others.any { text.startsWith(it, i + term.length) }
+            var followerAt = i + term.length
+            while (text.getOrNull(followerAt) == ' ') followerAt++
+            val namesOther = others.any { text.startsWith(it, followerAt) }
             if (leftOk && rightOk && !namesOther) return true
             from = i + 1
         }

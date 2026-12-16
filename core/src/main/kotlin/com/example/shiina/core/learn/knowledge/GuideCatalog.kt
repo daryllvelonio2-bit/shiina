@@ -109,17 +109,19 @@ class GuideCatalog private constructor(
     private fun score(s: GuideInfo, tokens: List<String>): Int {
         val names = (listOf(s.name, s.display) + s.aliases).map { it.lowercase() }
         val terms = s.terms.map { it.lowercase() }
-        val desc = s.description.lowercase()
-        return tokens.map { t ->
+        val descWords = s.description.lowercase().split(Regex("[^a-z0-9]+")).toSet()
+        // Distinct tokens (the task text repeats function words like "on"/"then"); punctuation stuck to a word ("Xianyu,") is trimmed for matching
+        return tokens.map { it.trim { c -> !c.isLetterOrDigit() } }.filter { it.isNotEmpty() }.distinct().map { t ->
             when {
                 names.any { it == t } -> 100
                 // A single ASCII character as a substring matches almost every English name and description, so only exact equality counts
                 t.length == 1 && t[0].code < 128 -> 0
-                // Non-ASCII targets usually have no spaces and the whole sentence is one term: a name appearing in the sentence also counts as a partial match
-                names.any { it.contains(t) || (it.length >= 2 && t.contains(it)) } -> 60
+                // A name appearing inside the token (a whole sentence in spaceless text, or "xianyu," with its comma), or the token as a whole word of a multi-word name
+                names.any { it.split(Regex("[^a-z0-9]+")).contains(t) || (it.length >= 2 && t.contains(it)) } -> 60
                 terms.any { it == t } -> 50
                 terms.any { it.contains(t) } -> 40
-                desc.contains(t) -> 20
+                // Description words count whole-word (a substring like "on" in "content" must not score), and short function words do not count at all
+                t.length >= 3 && t in descWords -> 20
                 else -> 0
             }
         }.sum()

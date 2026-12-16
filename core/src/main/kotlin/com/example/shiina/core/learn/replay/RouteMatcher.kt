@@ -43,7 +43,7 @@ class RouteMatcher(
         val apps = knowledge?.matchTask(words, Int.MAX_VALUE)?.flatMap { it.packages }?.toSet().orEmpty()
         val g = bigrams(words)
         return store.all().filter { !it.disabled }
-            .map { it to jaccard(g, bigrams(SLOT.replace(PageValues.plain(it.template), "\u0000"))) }
+            .map { it to containment(g, bigrams(SLOT.replace(PageValues.plain(it.template), "\u0000"))) }
             .filter { (r, sim) -> sim >= MIN_SIMILARITY || r.packages.any(apps::contains) }
             .sortedByDescending { it.second }
             .take(limit)
@@ -116,7 +116,7 @@ class RouteMatcher(
     }
 
     companion object {
-        const val MIN_SIMILARITY = 0.3
+        const val MIN_SIMILARITY = 0.5
         const val TIMEOUT_MS = 20_000L
         private val SLOT = Regex("\\{\\d+\\}")
         private val SLOT_N = Regex("\\{(\\d+)\\}")
@@ -161,5 +161,9 @@ class RouteMatcher(
 
         internal fun jaccard(a: Set<String>, b: Set<String>): Double =
             if (a.isEmpty() || b.isEmpty()) 0.0 else a.intersect(b).size.toDouble() / a.union(b).size
+
+        /** Share of the template's bigrams found in the goal: slot text can be long, so Jaccard shrinks with it even for a true match (English goals especially). */
+        internal fun containment(goalBigrams: Set<String>, templateBigrams: Set<String>): Double =
+            if (templateBigrams.isEmpty()) 0.0 else goalBigrams.intersect(templateBigrams).size.toDouble() / templateBigrams.size
     }
 }

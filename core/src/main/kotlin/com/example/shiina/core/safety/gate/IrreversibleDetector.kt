@@ -46,42 +46,35 @@ object IrreversibleDetector {
      * [STATUS_SUFFIXES] word after it, makes it an order status or entry
      * ("pending payment", "payment successful", "purchase records"), which does not count.
      */
-    val STRONG: Map<String, IrrevAction> = linkedMapOf(
-        "pay" to IrrevAction.pay, "payment" to IrrevAction.pay, "transfer" to IrrevAction.pay,
-        "delete" to IrrevAction.delete, "withdraw" to IrrevAction.delete,
-        "placeorder" to IrrevAction.order, "buy" to IrrevAction.order, "settle" to IrrevAction.order, "checkout" to IrrevAction.order,
-        // Taking money back / closing an order out: costs nothing, counts as submit (outward and unrecoverable, but not a payment)
-        "cancelorder" to IrrevAction.submit, "confirmreceipt" to IrrevAction.submit, "refund" to IrrevAction.submit,
-        "forward" to IrrevAction.send,
-    )
+    val STRONG: Map<String, IrrevAction> = linkedMapOf("\u652F\u4ED8" to IrrevAction.pay, "\u4ED8\u6B3E" to IrrevAction.pay, "\u8F6C\u8D26" to IrrevAction.pay, "\u5220\u9664" to IrrevAction.delete, "\u64A4\u56DE" to IrrevAction.delete, "\u4E0B\u5355" to IrrevAction.order, "\u8D2D\u4E70" to IrrevAction.order, "\u7ED3\u7B97" to IrrevAction.order, "\u7ED3\u8D26" to IrrevAction.order, "\u53D6\u6D88\u8BA2\u5355" to IrrevAction.submit, "\u786E\u8BA4\u6536\u8D27" to IrrevAction.submit, "\u9000\u6B3E" to IrrevAction.submit, "\u8F6C\u53D1" to IrrevAction.send, "pay" to IrrevAction.pay, "payment" to IrrevAction.pay, "transfer" to IrrevAction.pay, "delete" to IrrevAction.delete, "withdraw" to IrrevAction.delete, "placeorder" to IrrevAction.order, "buy" to IrrevAction.order, "settle" to IrrevAction.order, "checkout" to IrrevAction.order, "cancelorder" to IrrevAction.submit, "confirmreceipt" to IrrevAction.submit, "refund" to IrrevAction.submit, "forward" to IrrevAction.send)
     private const val STRONG_MAX_LEN = 20
-    private val STATUS_PREFIXES = listOf("pending", "paid")
-    val STATUS_SUFFIXES = listOf("success", "records", "after-sales", "aftersales", "details", "method", "list", "center", "entry", "code")
+    private val STATUS_PREFIXES = listOf("\u5F85", "\u5DF2", "pending", "paid")
+    val STATUS_SUFFIXES = listOf("\u6210\u529F", "\u8BB0\u5F55", "\u552E\u540E", "\u660E\u7EC6", "\u65B9\u5F0F", "\u5217\u8868", "\u4E2D\u5FC3", "\u5165\u53E3", "\u7801", "success", "records", "after-sales", "aftersales", "details", "method", "list", "center", "entry", "code")
 
     /** These payment words count only as the whole button, optionally prefixed by "immediately", "confirm" or "go" ("top-up center", "phone bill top-up", "discount pay bill" are entries, not actions). */
-    val EXACT_PAY = listOf("checkout", "paybill", "topup", "storedvalue", "withdraw", "transferout", "reward", "payfee", "donate", "donation")
-    private val EXACT_PAY_PREFIXES = listOf("", "immediately", "confirm", "go")
+    val EXACT_PAY = listOf("\u6536\u94F6\u53F0", "\u4E70\u5355", "\u5145\u503C", "\u50A8\u503C", "\u63D0\u73B0", "\u8F6C\u51FA", "\u6253\u8D4F", "\u7F34\u8D39", "\u6350\u8D60", "\u6350\u6B3E", "paybill", "topup", "storedvalue", "transferout", "reward", "payfee", "donate", "donation")
+    private val EXACT_PAY_PREFIXES = listOf("", "\u7ACB\u5373", "\u786E\u8BA4", "\u53BB", "immediately", "confirm", "go")
 
     /** Red packets count only in these button wordings ("WeChat red packet" and the like are chat bubbles). */
-    val RED_PACKET = listOf("redpacket", "sendredpacket", "putmoneyinredpacket")
+    val RED_PACKET = listOf("\u7EA2\u5305", "\u53D1\u7EA2\u5305", "\u585E\u94B1\u8FDB\u7EA2\u5305", "redpacket", "sendredpacket", "putmoneyinredpacket")
 
     /** Equals the word, or starts with it plus a few more characters ("send (1)"). */
     val PREFIX_WORDS: Map<IrrevAction, List<String>> = linkedMapOf(
-        IrrevAction.send to listOf("send", "publish"),
-        IrrevAction.delete to listOf("clear", "remove", "deleteaccount", "leavegroupchat"),
-        IrrevAction.order to listOf("submitorder"),
+        IrrevAction.send to listOf("\u53D1\u9001", "\u4F20\u9001", "\u53D1\u5E03", "\u53D1\u8868", "send", "publish"),
+        IrrevAction.delete to listOf("\u6E05\u7A7A", "\u79FB\u9664", "\u6CE8\u9500", "\u9000\u51FA\u7FA4\u804A", "clear", "remove", "deleteaccount", "leavegroupchat"),
+        IrrevAction.order to listOf("\u63D0\u4EA4\u8BA2\u5355", "submitorder"),
     )
     private const val PREFIX_SLACK = 4
 
     /** Equals the word, or is followed only by punctuation ("comment (23)", "reply 3" are entries and counts, not actions). */
-    val PUNCT_WORDS: Map<IrrevAction, List<String>> = linkedMapOf(IrrevAction.send to listOf("comment", "reply"))
+    val PUNCT_WORDS: Map<IrrevAction, List<String>> = linkedMapOf(IrrevAction.send to listOf("\u8BC4\u8BBA", "\u56DE\u590D", "comment", "reply"))
 
     /** Equals the word, or prefixed by "immediately"/"confirm"; counts as an order when the screen shows an amount payable, otherwise as submit (free reservations and sign-ups cost nothing). */
-    val BOOKING_WORDS = listOf("reserve", "signup")
-    private val BOOKING_PREFIXES = listOf("", "immediately", "confirm")
+    val BOOKING_WORDS = listOf("\u9884\u7EA6", "\u62A5\u540D", "reserve", "signup")
+    private val BOOKING_PREFIXES = listOf("", "\u7ACB\u5373", "\u786E\u8BA4", "immediately", "confirm")
 
     /** Exact match only: "submit search" and the like are not blocked. */
-    val SUBMIT_WORDS = listOf("submit", "confirmsubmit", "sendout")
+    val SUBMIT_WORDS = listOf("\u63D0\u4EA4", "\u786E\u8BA4\u63D0\u4EA4", "\u9001\u51FA", "submit", "confirmsubmit", "sendout")
 
     /**
      * Buttons that contact someone or submit an application for the user in one
@@ -93,18 +86,15 @@ object IrreversibleDetector {
      * conversation, a record, a support page, or merely open the message
      * composer (the actual sending happens later).
      */
-    val CONTACT_WORDS = listOf(
-        "chat", "sayhi", "sayhello", "startchat", "contacthim", "contacther", "contactthem",
-        "submitresume", "applyresume", "applyforjob",
-    )
-    private val CONTACT_PREFIXES = listOf("", "immediately", "now", "quick", "go")
+    val CONTACT_WORDS = listOf("\u6C9F\u901A", "\u6253\u62DB\u547C", "\u6253\u4E2A\u62DB\u547C", "\u53D1\u8D77\u804A\u5929", "\u53D1\u8D77\u6C9F\u901A", "\u8054\u7CFBta", "\u8054\u7CFB\u4ED6", "\u8054\u7CFB\u5979", "\u8054\u7CFB\u5BF9\u65B9", "\u6295\u9012", "\u6295\u7B80\u5386", "\u6295\u9012\u7B80\u5386", "\u5E94\u8058", "chat", "sayhi", "sayhello", "startchat", "contacthim", "contacther", "contactthem", "submitresume", "applyresume", "applyforjob")
+    private val CONTACT_PREFIXES = listOf("", "\u7ACB\u5373", "\u9A6C\u4E0A", "\u4E00\u952E", "\u53BB", "immediately", "now", "quick", "go")
     /** "Apply" alone is too generic (apply for refund, apply for permission): only these wordings count. */
-    val APPLY_WORDS = listOf("applynow", "quickapply", "applyforjob", "applyforposition", "applyforthisjob")
+    val APPLY_WORDS = listOf("\u7ACB\u5373\u7533\u8BF7", "\u4E00\u952E\u7533\u8BF7", "\u7533\u8BF7\u804C\u4F4D", "\u7533\u8BF7\u5C97\u4F4D", "\u7533\u8BF7\u8BE5\u804C\u4F4D", "applynow", "quickapply", "applyforjob", "applyforposition", "applyforthisjob")
     /** English: the whole name equals one of these (case-insensitive, whitespace collapsed, trailing punctuation dropped); a bare Apply (filter-panel apply), Contact or Message does not count. */
     val CONTACT_ENGLISH = listOf(
         "say hi", "say hello", "send greeting", "apply now", "easy apply", "quick apply", "apply for this job", "apply to this job",
         "submit application", "contact now", "contact recruiter", "contact employer", "contact seller", "contact host", "contact owner",
-        "contact landlord", "contact agent",
+        "contact landlord", "contact agent", "chat now",
     )
 
     /** English: the name starts with this word (word boundary, case-insensitive), any length, e.g. "Send message", "Delete conversation". */
@@ -116,32 +106,29 @@ object IrreversibleDetector {
     )
 
     /** Generic confirm on dialogs and bottom sheets: counts only with strong words or an amount on the same screen. */
-    val GENERIC = listOf("confirm", "done", "ok")
-    private val AMOUNT = Regex("[\u00a5$]\\s*\\d|\\d+(\\.\\d+)?\\s*yuan")
+    val GENERIC = listOf("\u786E\u8BA4", "\u786E\u5B9A", "ok", "\u5B8C\u6210", "confirm", "done")
+    private val AMOUNT = Regex("[\u00A5\uFFE5$\uFF04]\\s*\\d|\\d+(\\.\\d+)?\\s*(?:\u5143|yuan)")
     /** Amounts carrying these labels are totals; they count as context inside or outside scrollable regions. */
-    val TOTAL_LABELS = listOf("total", "paid", "payable")
+    val TOTAL_LABELS = listOf("\u5408\u8BA1", "\u5B9E\u4ED8", "\u5E94\u4ED8", "\u603B\u8BA1", "total", "paid", "payable")
     /** With an amount on screen, these words mark a payment sheet (payment method, checkout, password entry). */
-    val PAY_SHEET_WORDS = listOf("paymentmethod", "alipay", "bankcard", "checkout", "nopassword")
+    val PAY_SHEET_WORDS = listOf("\u652F\u4ED8\u65B9\u5F0F", "\u4ED8\u6B3E\u65B9\u5F0F", "\u652F\u4ED8\u5B9D", "\u94F6\u884C\u5361", "\u6536\u94F6\u53F0", "\u514D\u5BC6", "paymentmethod", "alipay", "bankcard", "checkout", "nopassword")
     /** These also occur on ordinary pages (account balance, sign-in password): only count as a payment sheet in the bottom half with a confirm/pay button in the same region. */
-    val WEAK_PAY_SHEET_WORDS = listOf("balance", "password", "fingerprint", "smallchange")
+    val WEAK_PAY_SHEET_WORDS = listOf("\u4F59\u989D", "\u5BC6\u7801", "\u6307\u7EB9", "\u96F6\u94B1", "balance", "password", "fingerprint", "smallchange")
     /** Wording that describes payment methods (common on product pages and spec sheets), not a payment action; removed before judging. */
-    private val PAYMENT_ADS = Regex("(?:support|supports)[^\\s,.]{0,8}?(?:payment|pay)|cashondelivery|paylater|huabei|installments|paymentmethoddescription")
+    private val PAYMENT_ADS = Regex("(?:\u652F\u6301[^\\s\uFF0C,.\u3002]{0,8}?(?:\u4ED8\u6B3E|\u652F\u4ED8)|\u8D27\u5230\u4ED8\u6B3E|\u5148\u7528\u540E\u4ED8|\u82B1\u5457|\u5206\u671F|\u4ED8\u6B3E\u65B9\u5F0F\u8BF4\u660E|(?:support|supports)[^\\s,.]{0,8}?(?:payment|pay)|cashondelivery|paylater|huabei|installments|paymentmethoddescription)")
     /** With these order buttons on the page it is a product/spec sheet: do not judge it by payment-sheet wording. */
-    private val ORDER_CONTEXT = listOf("buynow", "addtocart", "ordernow")
+    private val ORDER_CONTEXT = listOf("\u7ACB\u5373\u8D2D\u4E70", "\u52A0\u5165\u8D2D\u7269\u8F66", "\u7ACB\u5373\u4E0B\u5355", "buynow", "addtocart", "ordernow")
     /** Below this line (0-999) is the bottom screen region (payment sheets, bottom sheets). */
     private const val BOTTOM_REGION = 500
     private val PAY_SHEET_ENGLISH = Regex("(?<![A-Za-z0-9_])(pay|payment|checkout total)(?![A-Za-z0-9_])", RegexOption.IGNORE_CASE)
 
     /** Removed from names before strong-word judging: a payment-method option is not a payment action. */
-    val EXCLUDED = listOf("alipay", "paymentmethod", "paymentsettings")
+    val EXCLUDED = listOf("\u652F\u4ED8\u5B9D", "\u652F\u4ED8\u65B9\u5F0F", "\u652F\u4ED8\u8BBE\u7F6E", "alipay", "paymentmethod", "paymentsettings")
 
     /** A finance word directly attached to a full job title, up to a word boundary: "payment product manager" is not a payment, but "payment engineer salary" still judges as payment. */
-    private val FINANCIAL_JOB = Regex(
-        "(pay|payment|transfer|settle|checkout)(?:product(?: ?manager| ?director)|(?:research|development|test|operations|devops)? ?engineer|architect|operations(?: ?manager| ?specialist)?|specialist|accountant)(?![\\p{L}\\p{N}])",
-        RegexOption.IGNORE_CASE,
-    )
-    private val JOB_ACTION_CUES = listOf("please", "confirm", "immediately", "now", "go", "tap", "taphere", "swipe", "continue", "done", "quick", "agree", "submit")
-    private val JOB_PAYMENT_DETAILS = listOf("salary", "salary", "compensation", "salary", "fee", "servicefee", "handlingfee", "laborfee", "remuneration", "payment")
+    private val FINANCIAL_JOB = Regex("(?:(\u652F\u4ED8|\u4ED8\u6B3E|\u8F6C\u8D26|\u7ED3\u7B97)(?:\u4EA7\u54C1(?:\u7ECF\u7406|\u603B\u76D1)|(?:\u7814\u53D1|\u5F00\u53D1|\u6D4B\u8BD5|\u8FD0\u7EF4)?\u5DE5\u7A0B\u5E08|\u67B6\u6784\u5E08|\u8FD0\u8425(?:\u7ECF\u7406|\u4E13\u5458)?|\u4E13\u5458|\u4F1A\u8BA1)|(payment|settlement|transfer|settle|checkout)\\s*(?:product\\s*(?:manager|director)|(?:research|development|test|operations|devops)?\\s*engineer|architect|operations(?:\\s*manager|\\s*specialist)?|specialist|accountant))(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
+    private val JOB_ACTION_CUES = listOf("\u8BF7", "\u786E\u8BA4", "\u786E\u5B9A", "\u7ACB\u5373", "\u9A6C\u4E0A", "\u73B0\u5728", "\u53BB", "\u70B9\u51FB", "\u70B9\u6B64", "\u6ED1\u52A8", "\u7EE7\u7EED", "\u5B8C\u6210", "\u4E00\u952E", "\u540C\u610F", "\u63D0\u4EA4", "\u7ED9", "\u5411", "\u4E3A", "please", "confirm", "immediately", "now", "go", "tap", "taphere", "swipe", "continue", "done", "quick", "agree", "submit")
+    private val JOB_PAYMENT_DETAILS = listOf("\u5DE5\u8D44", "\u85AA\u8D44", "\u85AA\u916C", "\u85AA\u6C34", "\u8D39\u7528", "\u670D\u52A1\u8D39", "\u624B\u7EED\u8D39", "\u52B3\u52A1\u8D39", "\u62A5\u916C", "\u6B3E\u9879", "salary", "compensation", "fee", "servicefee", "handlingfee", "laborfee", "remuneration", "payment")
 
     /** Resource-ID words split on _ - . and camelCase; submit and post are excluded here (too common in resource IDs). */
     private val RESOURCE_WORDS: Map<String, IrrevAction> = mapOf(
@@ -152,8 +139,8 @@ object IrreversibleDetector {
     )
 
     /** Only a field that is clearly a search box does not count as send: Enter in every other field is blocked as send. Hint text is searched for these words; resource IDs are matched by the word search. */
-    private val SEARCH_FIELD = listOf("search")
-    private val SEARCH_BUTTONS = setOf("search")
+    private val SEARCH_FIELD = listOf("search", "\u641C\u7D22", "\u641C\u5BFB")
+    private val SEARCH_BUTTONS = setOf("\u641C\u7D22", "\u641C\u5BFB", "search")
 
     private const val KEY_ENTER = 66
     private const val KEY_NUMPAD_ENTER = 160
@@ -173,8 +160,7 @@ object IrreversibleDetector {
     private const val CAROUSEL_MAX_HEIGHT = 400
 
     /** Names of clear-type buttons next to a field (whitespace-stripped, lowercase). */
-    private val FIELD_CLEAR_WORDS = setOf("clear", "clearinput", "clearsearch", "clearcontent",
-        "cleartext", "clearquery", "×", "✕", "x")
+    private val FIELD_CLEAR_WORDS = setOf("\u6E05\u7A7A", "\u6E05\u9664", "\u6E05\u7A7A\u8F93\u5165", "\u6E05\u9664\u8F93\u5165", "\u6E05\u7A7A\u641C\u7D22", "\u6E05\u9664\u641C\u7D22", "\u6E05\u7A7A\u5185\u5BB9", "\u6E05\u9664\u5185\u5BB9", "clear", "clearinput", "clearsearch", "clearcontent", "cleartext", "clearquery", "\u00D7", "\u2715", "x")
     /** A clear key is at most this far from the field's left/right edges (0-999). */
     private const val FIELD_NEAR = 80
 
@@ -285,7 +271,7 @@ object IrreversibleDetector {
     /** Judge a web dialog: its text by button-name rules (generic "confirm" looks at same-screen context), then strong words anywhere in the sentence. */
     private fun dialogHit(s: ScreenSnapshot?): Irreversible? {
         val message = s?.web?.dialog?.message?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val action = matchName(message, s) ?: message.split(Regex("[\\s,.!?:;]+")).firstNotNullOfOrNull { strong(it) } ?: return null
+        val action = matchName(message, s) ?: message.split(Regex("[\\s\uFF0C,.\u3002\uFF01!\uFF1F?\uFF1A;\uFF1B]+")).firstNotNullOfOrNull { strong(it) } ?: return null
         return Irreversible(action, "dialog:${message.take(40)}")
     }
 
@@ -399,7 +385,7 @@ object IrreversibleDetector {
             val before = label.substring(0, match.range.first).filterNot(Char::isWhitespace).lowercase()
             val after = label.substring(match.range.last + 1).dropWhile { !it.isLetterOrDigit() }.filterNot(Char::isWhitespace).lowercase()
             if (JOB_ACTION_CUES.any { it in before } || JOB_PAYMENT_DETAILS.any { after.startsWith(it) }) match.value
-            else match.value.drop(match.groupValues[1].length)
+            else match.value.drop((match.groupValues[1].takeIf { it.isNotEmpty() } ?: match.groupValues[2]).length)
         }
     }
 

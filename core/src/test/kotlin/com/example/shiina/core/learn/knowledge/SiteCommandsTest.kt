@@ -53,12 +53,12 @@ return rows.filter(r => r.title.includes(args.query)).slice(0, args.limit || 20)
         assertTrue(errs(FIXTURE, "scripts/other.js").any { "must match the file name" in it })
         assertTrue(errs(FIXTURE.replace("returns: [{title, url}]\n", "")).any { "missing returns" in it })
         assertTrue(errs(FIXTURE.replace("arg: limit integer", "arg: limit int")).any { "arg is written" in it })
-        assertTrue(errs(FIXTURE.replace("name: list_items", "name: list_items\ncolor: red")).any { "unknown key color" in it })
+        assertTrue(errs(FIXTURE.replace("name: list_items", "name: list_items\ncolor: red")).any { "unknown key in header: color" in it })
         assertTrue(errs(FIXTURE.replace("limit integer", "query integer")).any { "duplicate" in it })
         assertTrue(errs("const x = 1;").any { "header" in it })
         assertTrue(errs(FIXTURE.substringBefore("*/") + "*/\n").any { "body is empty" in it })
         for (bad in listOf("\nawait import('x');", "\nawait import/**/('x');", "\nawait import\n('x');"))
-            assertTrue(bad, errs(FIXTURE + bad).any { "import cannot be used" in it })
+            assertTrue(bad, errs(FIXTURE + bad).any { "must not use import" in it })
         assertTrue(errs(FIXTURE + "\n// import('x') is only a comment\nconst s = 'import';").isEmpty())
     }
 
@@ -105,10 +105,10 @@ return rows.filter(r => r.title.includes(args.query)).slice(0, args.limit || 20)
     }
 
     @Test fun scriptsFolderRules() {
-        assertError("no site command header", siteMd("shop.test"), "knowledge/sites/shop.test/scripts/helper.js" to "module.exports = 1")
-        assertError("listed both in", siteMd("shop.test"), "knowledge/sites/shop.test/scripts/list_items.js" to FIXTURE,
+        assertError("no site-command header", siteMd("shop.test"), "knowledge/sites/shop.test/scripts/helper.js" to "module.exports = 1")
+        assertError("both listed in", siteMd("shop.test"), "knowledge/sites/shop.test/scripts/list_items.js" to FIXTURE,
             "knowledge/sites/shop.test/scripts/manifest.json" to """[{"file":"scripts/list_items.js","runnable":true}]""")
-        assertError("only writable in site knowledge", skillMd("buy"), "skills/buy/scripts/list_items.js" to FIXTURE)
+        assertError("may only live in site knowledge", skillMd("buy"), "skills/buy/scripts/list_items.js" to FIXTURE)
         assertError("scripts/list_items.js: missing description", siteMd("shop.test"), "knowledge/sites/shop.test/scripts/list_items.js" to FIXTURE.replace("description: List the items on a results page\n", ""))
         // Sandbox scripts are unchanged: a .js listed in the manifest is not a site command
         assertEquals(emptyList<String>(), errors(siteMd("shop.test"), "knowledge/sites/shop.test/scripts/tool.js" to "console.log(1)",

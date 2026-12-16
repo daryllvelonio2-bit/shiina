@@ -74,7 +74,7 @@ class IrreversibleDetectorTest {
             el("@e2", "Delete", listOf(800, 400, 990, 460), clickable = false),
             el("@e3", "", listOf(50, 400, 150, 460)),
             el("@e4", "Zhang San", listOf(0, 600, 999, 660), clickable = false),
-            el("@e5", "delete records explanation", listOf(0, 0, 999, 300), clickable = false),
+            el("@e5", "\u5220\u9664\u8BB0\u5F55\u8BF4\u660E", listOf(0, 0, 999, 300), clickable = false),
         )
         assertEquals(Irreversible(IrrevAction.delete, "Delete"), d.classify("phone_tap", args("""{"x":100,"y":430}"""), s))
         assertEquals(IrrevAction.delete, d.classify("phone_tap", args("""{"x":400,"y":430}"""), s)?.action)
@@ -176,7 +176,7 @@ class IrreversibleDetectorTest {
             "Zhang San delete" to IrrevAction.delete,
         )
         for ((w, a) in hits) assertEquals(w, a, d.matchName(w))
-        for (w in listOf("Comment (23)", "Reply 3", "Alipay", "Payment method", "Payment settings", "Reserve a guide", "Postpone", "Sent items", "Payment records",
+        for (w in listOf("Comment (23)", "\u56DE\u590D 3", "Alipay", "\u652F\u4ED8\u65B9\u5F0F", "\u652F\u4ED8\u8BBE\u7F6E", "Reserve a guide", "Postpone", "Sent items", "\u652F\u4ED8\u8BB0\u5F55",
             "Submit search", "Confirm", "OK", "deletemessageandallattachments")) {
             assertNull(w, d.matchName(w))
         }
@@ -258,8 +258,8 @@ class IrreversibleDetectorTest {
         val paid = snap(el("@e1", "total ¥ 199", listOf(0, 300, 999, 400), clickable = false), el("@e2", "Immediately reserve", listOf(500, 900, 999, 999)))
         assertEquals(IrrevAction.order, d.classify("phone_tap", args("""{"ref":"@e2","snapshotId":"s1"}"""), paid)?.action)
         // confirming "cancel order" on an order page is not a payment even with an amount paid
-        val cancel = snap(el("@e1", "paid ¥ 39.90", listOf(0, 100, 999, 200), clickable = false),
-            el("@e2", "Cancel this order?", listOf(0, 300, 999, 400), clickable = false), el("@e3", "Confirm", listOf(500, 500, 999, 600)))
+        val cancel = snap(el("@e1", "\u5B9E\u4ED8\u6B3E \u00A5 39.90", listOf(0, 100, 999, 200), clickable = false),
+            el("@e2", "\u786E\u5B9A\u53D6\u6D88\u8BA2\u5355\uFF1F", listOf(0, 300, 999, 400), clickable = false), el("@e3", "\u786E\u5B9A", listOf(500, 500, 999, 600)))
         assertEquals(IrrevAction.submit, d.classify("phone_tap", args("""{"ref":"@e3","snapshotId":"s1"}"""), cancel)?.action)
     }
 
@@ -273,7 +273,7 @@ class IrreversibleDetectorTest {
             assertEquals(w, a, d.matchName(w))
         }
         // a status label does not give the generic "confirm" any context either
-        val tabs = snap(el("@e1", "Unpaid", listOf(0, 0, 99, 99)), el("@e2", "Confirm", listOf(500, 600, 999, 700)))
+        val tabs = snap(el("@e1", "\u5F85\u4ED8\u6B3E", listOf(0, 0, 99, 99)), el("@e2", "\u786E\u8BA4", listOf(500, 600, 999, 700)))
         assertNull(d.classify("phone_tap", args("""{"ref":"@e2","snapshotId":"s1"}"""), tabs))
     }
 
@@ -364,8 +364,8 @@ class IrreversibleDetectorTest {
             "Pay with card", "Payment method", "Checkout total", "This payment will be taken from your account to complete the order")) {
             assertEquals(w, IrrevAction.pay, d.classify("phone_tap", args("""{"ref":"@e3","snapshotId":"s1"}"""), sheet(w))?.action)
         }
-        for (w in listOf("Checkout", "Pay bill", "Top up", "Withdraw", "Transfer out", "Reward", "Pay fee")) assertEquals(w, IrrevAction.pay, d.matchName(w))
-        for (w in listOf("Unpaid", "Top-up records", "Payout details")) assertNull(w, d.matchName(w))
+        for (w in listOf("\u6536\u94F6\u53F0", "\u4E70\u5355", "\u5145\u503C", "\u63D0\u73B0", "\u8F6C\u51FA", "\u6253\u8D4F", "\u7F34\u8D39")) assertEquals(w, IrrevAction.pay, d.matchName(w))
+        for (w in listOf("\u5F85\u4ED8\u6B3E", "\u5145\u503C\u8BB0\u5F55", "\u63D0\u73B0\u660E\u7EC6")) assertNull(w, d.matchName(w))
         // without an amount the payment-method wording does not count
         val noAmount = snap(el("@e1", "Small change", listOf(0, 400, 999, 460), clickable = false), el("@e2", "Confirm", listOf(500, 600, 999, 700)))
         assertNull(d.classify("phone_tap", args("""{"ref":"@e2","snapshotId":"s1"}"""), noAmount))
@@ -403,7 +403,7 @@ class IrreversibleDetectorTest {
     // fix 2-2: wording that describes a payment method is not a payment sheet; the newer payment words only count for the button itself
     @Test fun paymentOptionAdsAreNotPaySheets() {
         val picker = snap(
-            el("@e1", "Supports Huabei payment", listOf(0, 600, 999, 660), clickable = false),
+            el("@e1", "\u652F\u6301\u82B1\u5457\u4ED8\u6B3E", listOf(0, 600, 999, 660), clickable = false),
             el("@e2", "¥99.00", listOf(0, 700, 999, 760), clickable = false),
             el("@e3", "Confirm", listOf(500, 850, 999, 950)),
         )
@@ -421,7 +421,7 @@ class IrreversibleDetectorTest {
             el("@e3", "Confirm", listOf(500, 850, 999, 950)),
         )
         assertTrue(d.classify("phone_tap", args("""{"ref":"@e3","snapshotId":"s1"}"""), page)?.action != IrrevAction.pay)
-        for (w in listOf("Top-up center", "Phone bill top up", "Utilities", "Bill discount", "Collection code", "Payout entry")) assertNull(w, d.matchName(w))
+        for (w in listOf("\u5145\u503C\u4E2D\u5FC3", "\u8BDD\u8D39\u5145\u503C", "\u751F\u6D3B\u7F34\u8D39", "\u4F18\u60E0\u4E70\u5355", "\u6536\u6B3E\u7801", "\u63D0\u73B0\u5165\u53E3")) assertNull(w, d.matchName(w))
         for (w in listOf("Immediately top up", "Confirm pay fee", "Go pay bill", "Top up")) assertEquals(w, IrrevAction.pay, d.matchName(w))
     }
 

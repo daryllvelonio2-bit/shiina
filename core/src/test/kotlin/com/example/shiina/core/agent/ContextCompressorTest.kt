@@ -328,7 +328,7 @@ class ContextCompressorTest {
                 "Step 2 phone_scroll(down) → no change",
                 "Step 3 phone_launch_app(com.x) → app_not_found",
                 "Step 4 phone_back → applied",
-                "Step 5 phone_type_text(${"글".repeat(10)}…) → applied",
+                "Step 5 phone_type_text(${"글".repeat(20)}…) → applied",
                 "Step 7 phone_observe → applied",
             ),
             s.lines().take(8),

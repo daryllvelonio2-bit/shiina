@@ -58,7 +58,7 @@ class LeakedMarkupModelTest {
 
     @Test fun streamingNeverShowsMarkupAndRecoversCall() = runTest {
         val chunks = listOf(
-            "Let me",
+            "Let me ",
             "check<||DSML|| invoke name=\"phone_observe\">",
             "<||DSML|| parameter name=\"scope\" string=\"true\">screen</||DSML|| parameter>",
             "</||DSML|| invoke>",

@@ -39,7 +39,7 @@ package com.example.shiina.core.safety.verify
  */
 internal object Grounding {
     private val QUOTED = Regex("“([^”]*)”|\"([^\"]*)\"|‘([^’]*)’")
-    private val EVIDENCE = Regex("(?i)evidence\\**\\s*:")
+    private val EVIDENCE = Regex("(?i)(?:evidence|basis|grounding)\\**\\s*:")
     /**
      * A k/M/B suffix after a number is a magnitude (only whitespace may intervene,
      * apps often render "15 k followers"; punctuation in between breaks it).
@@ -85,6 +85,8 @@ internal object Grounding {
         "[(\\[]\\s*@[ev]\\d+(?:\\s*[,]\\s*@[ev]\\d+)*\\s*[)\\]]|(?<![A-Za-z0-9_])@[ev]\\d+(?!\\d)",
     )
     private val FOOTNOTE = Regex("\\[\\^?\\d{1,3}]")
+    /** A ref glued straight after a number+magnitude ("15.61M@e47"): the letter before @ blocks the bare-ref lookbehind. */
+    private val REF_AFTER_NUMBER = Regex("(?<=\\d[kKmMbB])@[ev]\\d+(?!\\d)")
     private val MAGNITUDE = mapOf("k" to 3, "K" to 3, "M" to 6, "B" to 9)
     const val APP_HEADER = "Current App:"
     /** Evidence text fragments shorter than this could coincidentally match any screen ("on screen", "Settings") and do not count. */
@@ -97,7 +99,7 @@ internal object Grounding {
         val scaled: String? = value.toBigDecimalOrNull()?.let { v ->
             (MAGNITUDE[magnitude]?.let { v.movePointRight(it) } ?: v).stripTrailingZeros().toPlainString()
         }
-        fun matches(screen: Num) = (value == screen.value && (magnitude.isEmpty() || magnitude == screen.magnitude)) ||
+        fun matches(screen: Num) = (value == screen.value && magnitude == screen.magnitude) ||
             (scaled != null && scaled == screen.scaled)
     }
 
@@ -165,7 +167,7 @@ internal object Grounding {
     }
 
     /** Removes ref citations and footnotes (not answer content). */
-    fun stripRefs(s: String): String = s.replace(REF_CITATION, " ").replace(FOOTNOTE, " ")
+    fun stripRefs(s: String): String = s.replace(REF_CITATION, " ").replace(REF_AFTER_NUMBER, " ").replace(FOOTNOTE, " ")
 
     /** Removes zero-width characters and markup (**bold**, `code` and the like), leaving what the reader sees. */
     fun plain(s: String): String = s.replace(ZERO_WIDTH, "").replace(MARKUP, "")
@@ -494,11 +496,12 @@ internal object Grounding {
         fun numOnScreen(n: Num) = ls.any { l -> l.nums.any(n::matches) }
         /** [q] in these [where] lines: the whole text on one line, or each punctuation/whitespace-separated piece on some line (numbers inside compared as whole numbers). */
         fun textIn(q: String, where: List<Line>): Boolean {
-            val t = norm(q)
-            if (t.isEmpty() || where.any { t in it.text }) return true
-            val pieces = q.split(PIECE_BREAK).map(::norm).filter(String::isNotEmpty)
+            // Case-insensitive here only: English screen text and quotes differ in sentence case ("Reads 53,000" vs "53,000 reads"); goal-text exclusion elsewhere stays case-sensitive
+            val t = norm(q).lowercase(java.util.Locale.ROOT)
+            if (t.isEmpty() || where.any { t in it.text.lowercase(java.util.Locale.ROOT) }) return true
+            val pieces = q.split(PIECE_BREAK).map { norm(it).lowercase(java.util.Locale.ROOT) }.filter(String::isNotEmpty)
             // Line-start ordinals ("5 Spirited Away") and digits embedded in letters (AQ3A) are not numbers; they are not compared
-            return pieces.size > 1 && pieces.all { p -> where.any { p in it.text } } &&
+            return pieces.size > 1 && pieces.all { p -> where.any { p in it.text.lowercase(java.util.Locale.ROOT) } } &&
                 screenNumbers(ORDINAL.replace(q.trim(), " ")).all { n -> where.any { l -> l.nums.any(n::matches) } }
         }
         /** The quote in one place in the material: the pieces split by ... each match, in the same place. */
@@ -517,7 +520,7 @@ internal object Grounding {
             val dates = DATE.findAll(line).map { it.value }.filter { d -> components(d).any { it !in goalNums } }.toList()
             val (ids, plain) = idTokens(ORDINAL.replace(DATE.replace(line, " "), " "))
             return dates.map { Claim(Kind.Date, it.trim()) } + ids.filter { norm(it) !in goalText }.map { Claim(Kind.Token, it) } +
-                valueNumbers(plain, goalValues).map { Claim(Kind.Number, it.value + it.magnitude) }
+                valueNumbers(plain, goalValues).map { Claim(Kind.Number, it.value + it.magnitude.takeIf { m -> m in MAGNITUDE }.orEmpty()) }
         }
         val plainBody = QUOTED.replace(body, " ")
         val bodyQuotes = quotes(body).filter { norm(it).length >= 2 && norm(it) !in goalText && !template(it, plainBody) }
@@ -552,8 +555,8 @@ internal object Grounding {
         // Evidence text outside quotes only helps locate (one match suffices); no match does not veto
         val basisNorm = norm(basis)
         val fragments = QUOTED.replace(basis, " ").split(FRAGMENT_BREAK).map(::norm).filter { it.length >= MIN_FRAGMENT }
-        val located = (basisQuotes.isNotEmpty() && basisQuotes.all(::quoteFound)) || fragments.any { f -> ls.any { f in it.text } } ||
-            ls.any { it.text.length >= MIN_LINE_IN_BASIS && it.text in basisNorm }
+        val located = (basisQuotes.isNotEmpty() && basisQuotes.all(::quoteFound)) || fragments.any { f -> ls.any { f.lowercase(java.util.Locale.ROOT) in it.text.lowercase(java.util.Locale.ROOT) } } ||
+            ls.any { it.text.length >= MIN_LINE_IN_BASIS && it.text.lowercase(java.util.Locale.ROOT) in basisNorm.lowercase(java.util.Locale.ROOT) }
 
         val quoteMatched = claims.any { it.kind == Kind.Quote && it !in unmatched }
         val found = when {

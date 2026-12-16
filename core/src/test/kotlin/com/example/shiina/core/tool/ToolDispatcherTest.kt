@@ -214,7 +214,7 @@ class ToolDispatcherTest {
         val e = d.evidence()
         assertTrue(e.actions.none { "hand_to_user" in it })
         assertEquals(1, e.takeovers.size)
-        assertTrue(e.takeovers.single(), "hand_to_user(payment) takeover was skipped" in e.takeovers.single())
+        assertTrue(e.takeovers.single(), "hand_to_user(payment) takeover skipped" in e.takeovers.single())
     }
 
     @Test fun argsTrimmed() = runTest {
@@ -480,7 +480,7 @@ class ToolDispatcherTest {
         // A password field does not record the text verbatim
         assertEquals(listOf(
             "step 5 phone_tap(Search) took effect",
-            "step 6 phone_type_text(weather) took effect",
+            "step 6 phone_type_text(\"weather\") took effect",
             "step 7 phone_type_text() no screen change",
             "step 8 phone_back() no screen change",
         ), e.actions)
