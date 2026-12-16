@@ -77,6 +77,13 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
             val appScope = scope
             val appContext = applicationContext
             val sharedSandbox = taskSandbox
+            // P138: start (or join) the first-run sandbox rootfs install in
+            // the background; run() does not install (Mika semantics), so
+            // without this the runtime would only appear once a sandbox
+            // tool first waits in awaitReady. Failures stay in status().
+            appScope.launch {
+                runCatching { sharedSandbox.awaitReady(5 * 60_000L) }
+            }
             TaskService.hostPort = object : TaskHostPort {
                 override fun createRunner(
                     context: Context,

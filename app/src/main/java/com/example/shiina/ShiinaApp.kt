@@ -453,10 +453,22 @@ fun ShiinaRoot() {
                         null -> com.example.shiina.capsule.CapsuleCaptureShot.Failed(-1)
                     }
                 },
+                // P14: staging-time registration reads the active conversation.
+                activeConversationId = { chat.conversationId },
                 // P177/P178: send the held capture with the capsule text.
+                // P14: a registered user screen composes by id (the loop's
+                // UserScreenTurns/view_user_screen resolve it); unregistered
+                // stagings keep the generic file-attach path.
                 onSendImage = { text, image ->
+                    val screenId = image.screenId
                     val path = image.filePath
-                    if (path != null && chat.attachImageFile(path)) {
+                    if (screenId != null) {
+                        chat.fillDraft(
+                            com.example.shiina.core.screen.user.UserScreenMessage.compose(screenId, text),
+                        )
+                        chat.send()
+                        popToChat()
+                    } else if (path != null && chat.attachImageFile(path)) {
                         if (text.isNotBlank()) chat.fillDraft(text)
                         chat.send()
                         popToChat()

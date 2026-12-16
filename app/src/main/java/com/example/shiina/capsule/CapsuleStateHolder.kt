@@ -107,6 +107,14 @@ data class CapsuleActions(
      * only the capsule-side seam, never a fake send.
      */
     val onSendImage: ((text: String, image: CapsulePendingImage) -> Unit)? = null,
+    /**
+     * P14: the conversation the next staged capture belongs to, supplied by
+     * the host (ShiinaApp reads ChatState's active conversation) so the
+     * capsule service can register the staged shot as a user screen in that
+     * conversation's workspace at staging time. Null/unset = registration
+     * skipped, nothing is invented.
+     */
+    val activeConversationId: (() -> String?)? = null,
 )
 
 /**
@@ -124,6 +132,13 @@ data class CapsulePendingImage(
     val width: Int = 0,
     val height: Int = 0,
     val region: Boolean = false,
+    /**
+     * P14: workspace screen id minted when this staged shot was registered
+     * as a user screen (chat/UserScreenCapture.registerStagedCapture);
+     * null when unregistered. The send host composes the turn by this id
+     * instead of attaching the file generically.
+     */
+    val screenId: String? = null,
 )
 
 /**
@@ -291,6 +306,9 @@ object CapsuleStateHolder {
         cb()
         clearNeedsYou()
     }
+
+    /** P14: host-supplied active conversation for staging-time screen registration; null when unwired. */
+    fun activeConversationId(): String? = _actions.value?.activeConversationId?.invoke()?.takeIf { it.isNotBlank() }
 
     /** P191: flagged-hints tap — host opens the one-message hint talk. */
     fun fireOpenHints() {

@@ -44,9 +44,22 @@ android {
         aidl = true
     }
 
+    androidResources {
+        // The bundled sandbox runtime (assets/runtime/rootfs.tar.xz) is
+        // already xz-compressed; storing it uncompressed keeps the exact
+        // bytes RootfsInstaller SHA-256-checks at first-run install.
+        noCompress += "xz"
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // Offline recognition (sherpa-onnx AAR) ships arm64-v8a only; the
+            // AAR's other-ABI sherpa/onnxruntime libs are excluded by prefix
+            // (Mika parity). Other libraries' other ABIs are unaffected.
+            excludes += listOf("armeabi-v7a", "x86", "x86_64").flatMap { abi ->
+                listOf("lib/$abi/libsherpa-onnx*.so", "lib/$abi/libonnxruntime*.so")
+            }
         }
     }
 }
@@ -77,6 +90,12 @@ dependencies {
     // Phone helper transports (P94-P100): Shizuku UserService binder API.
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    // Offline voice recognition (P152): sherpa-onnx 2.0.3 static (onnxruntime
+    // statically linked), not on Maven — pinned in app/libs with SHA-256 in
+    // app/libs/README.md (upstream k2-fsa sherpa-onnx v2.0.3 AAR, unmodified).
+    implementation(files("libs/sherpa-onnx-2.0.3-static.aar"))
+    // Sandbox rootfs unpack (P138): XZInputStream for assets/runtime/rootfs.tar.xz.
+    implementation(libs.xz)
     debugImplementation(libs.compose.ui.tooling.preview)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

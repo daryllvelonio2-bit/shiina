@@ -8,6 +8,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.StructStat
 import com.example.shiina.core.cap.sandbox.CommandResult
+import com.example.shiina.core.cap.sandbox.PhoneCommandHandler
 import com.example.shiina.core.cap.sandbox.SANDBOX_WORKSPACE_MAX_BYTES
 import com.example.shiina.core.cap.sandbox.SandboxPort
 import com.example.shiina.core.cap.sandbox.SandboxProcess
@@ -289,11 +290,12 @@ object SandboxRuntimeProbe {
 // through core's WorkspaceFileGate on the Android FdSys, exactly like
 // core's FakeSandbox but on real app-private storage.
 //
-// Execution side: there is no Linux launcher in this build (see probe), so
-// run/openProcess/openShell refuse honestly. status() is the probe mapped
-// through core's own states: Unsupported when the runtime is not bundled,
-// Broken when it is only partially present, Ready when every input the
-// launcher needs is on disk (run() then names the still-unwired launcher).
+// Execution side: files/sandbox/MikaRunExecutor (the Mika proot/mikarun
+// executor port) runs commands against the bundled runtime. status() is
+// the probe AND the executor's SandboxState: Unsupported when the runtime
+// is not bundled, Broken when only partly present, state-driven
+// (NotInstalled/Installing/Broken) until the first-run install finishes,
+// Ready only when state is Ready and every runtime input is on disk.
 // SandboxTools gates all 13 sandbox tools on Ready and turns Unsupported
 // into core's own "sandbox_unavailable / not supported on this device"
 // failure, so nothing here invents its own error dialect.
@@ -338,16 +340,37 @@ class SandboxPortImpl(
 
     override val tree = com.example.shiina.core.workspace.SandboxTree()
 
+    // P138: the MikaRunExecutor port (files/sandbox) over the same tree and
+    // directories this port already owns, so installs, leases and clears
+    // stay mutually exclusive per instance.
+    private val sandboxDirs = com.example.shiina.files.sandbox.SandboxDirs(appContext, tree)
+
+    private val sandboxState = com.example.shiina.files.sandbox.SandboxState(
+        appContext, tree, defaultNetworkAllowed = allowNetwork,
+    )
+
+    private val executor = com.example.shiina.files.sandbox.MikaRunExecutor(
+        appContext, sandboxDirs, sandboxState,
+        allowNetwork = allowNetwork,
+        workspaceMaxBytes = workspaceMax,
+        onRunFinished = { workspace -> sizes.remove(workspace) },
+    )
+
     override fun status(): SandboxStatus {
         val p = runtimeProbe
+        val s = sandboxState.status.value
         return when {
             !p.abiSupported -> SandboxStatus.Unsupported(
-                "The Linux sandbox needs a $SandboxRuntimeProbe.REQUIRED_ABI device (this device reports ${Build.SUPPORTED_ABIS.joinToString(", ")}).")
-            p.fullyPresent -> SandboxStatus.Ready(network = allowNetwork())
-            p.nothingPresent -> SandboxStatus.Unsupported(
-                "No Linux runtime is bundled with this build (${p.missingDescription()}).")
-            else -> SandboxStatus.Broken(
-                "The Linux runtime is only partly present on this device (${p.missingDescription()}).")
+                "The Linux sandbox needs a ${SandboxRuntimeProbe.REQUIRED_ABI} device (this device reports ${Build.SUPPORTED_ABIS.joinToString(", ")}).")
+            p.missingLibs.isNotEmpty() || !p.rootfsAssetPresent -> when {
+                p.nothingPresent -> SandboxStatus.Unsupported(
+                    "No Linux runtime is bundled with this build (${p.missingDescription()}).")
+                else -> SandboxStatus.Broken(
+                    "The Linux runtime is only partly present on this device (${p.missingDescription()}).")
+            }
+            s is SandboxStatus.Ready && p.fullyPresent -> SandboxStatus.Ready(network = allowNetwork())
+            s is SandboxStatus.Ready -> SandboxStatus.Broken(p.missingDescription())
+            else -> s // Installing / NotInstalled / Broken from SandboxState
         }
     }
 
@@ -355,37 +378,44 @@ class SandboxPortImpl(
 
     override suspend fun run(
         workspace: String, argv: List<String>, cwd: String?, timeoutMs: Long, onProgress: (String) -> Unit,
+    ): CommandResult = runWithPhone(workspace, argv, cwd, timeoutMs, onProgress, null)
+
+    override suspend fun runWithPhone(
+        workspace: String, argv: List<String>, cwd: String?, timeoutMs: Long,
+        onProgress: (String) -> Unit, phone: PhoneCommandHandler?,
     ): CommandResult {
-        val reason = executionRefusal()
-        appendTerminalLog(workspace, "run ${argv.joinToString(" ")} cwd=${cwd ?: "/workspace"} timeoutMs=$timeoutMs -> $reason")
-        throw SandboxError("sandbox_unavailable", reason, recoverable = runtimeProbe.fullyPresent)
+        val line = "run ${argv.joinToString(" ")} cwd=${cwd ?: "/workspace"} timeoutMs=$timeoutMs"
+        return try {
+            executor.runWithPhone(workspace, argv, cwd, timeoutMs, onProgress, phone).also { r ->
+                appendTerminalLog(workspace, "$line -> exit=${r.exitCode} ${r.durationMs}ms${if (r.timedOut) " TIMED OUT" else ""}")
+            }
+        } catch (e: SandboxError) {
+            appendTerminalLog(workspace, "$line -> ${e.code}: ${e.message}")
+            throw e
+        }
     }
 
     override suspend fun openProcess(
         workspace: String, argv: List<String>, cwd: String?, environment: Map<String, String>,
-    ): SandboxProcess {
-        val reason = executionRefusal()
-        appendTerminalLog(workspace, "openProcess ${argv.joinToString(" ")} -> $reason")
-        throw SandboxError("sandbox_unavailable", reason, recoverable = runtimeProbe.fullyPresent)
+    ): SandboxProcess = executor.openProcess(workspace, argv, cwd, environment)
+        .also { appendTerminalLog(workspace, "openProcess ${argv.joinToString(" ")} -> started") }
+
+    override suspend fun openShell(workspace: String, cols: Int, rows: Int): SandboxShell =
+        executor.openShell(workspace, cols, rows)
+            .also { appendTerminalLog(workspace, "openShell cols=$cols rows=$rows -> started") }
+
+    override suspend fun awaitReady(timeoutMs: Long): SandboxStatus {
+        refreshProbe()
+        executor.awaitReady(timeoutMs)
+        refreshProbe()
+        return status()
     }
 
-    override suspend fun openShell(workspace: String, cols: Int, rows: Int): SandboxShell {
-        val reason = executionRefusal()
-        appendTerminalLog(workspace, "openShell cols=$cols rows=$rows -> $reason")
-        throw SandboxError("sandbox_unavailable", reason, recoverable = runtimeProbe.fullyPresent)
-    }
+    /** P138: kick (or join) the first-run rootfs install; see MikaRunExecutor.prepare. */
+    override suspend fun prepare() = executor.prepare()
 
-    /**
-     * Why a command cannot run right now, from the real probe — never a
-     * hardcoded string. When every runtime file is present the remaining gap
-     * is the launcher itself, which no code in this repo implements yet.
-     */
-    fun executionRefusal(): String = when (val s = status()) {
-        is SandboxStatus.Ready -> "The Linux runtime files are present on this device, but this build has no sandbox launcher wired to them yet, so commands cannot run."
-        is SandboxStatus.Unsupported -> s.reason
-        is SandboxStatus.Broken -> s.reason
-        else -> s.toString()
-    }
+    override suspend fun verifyScript(skillPath: String, file: String): Boolean =
+        executor.verifyScript(skillPath, file)
 
     override fun hostPath(workspace: String, sandboxPath: String, forWrite: Boolean): File? {
         val normalized = SandboxPaths.normalize(sandboxPath) ?: return null
@@ -439,26 +469,10 @@ class SandboxPortImpl(
         }
     }
 
-    override fun scriptManifest(skillPath: String): List<ScriptEntry> {
-        val manifest = File(File(skillsDir(), skillPath), "scripts/manifest.json")
-        if (!manifest.isFile) return emptyList()
-        return runCatching {
-            Json.parseToJsonElement(manifest.readText()).jsonArray.map { el ->
-                val obj = el.jsonObject
-                fun str(key: String): String? = (obj[key] as? JsonPrimitive)?.contentOrNull
-                ScriptEntry(
-                    file = str("file") ?: throw IllegalStateException("manifest entry has no file"),
-                    runnable = (obj["runnable"] as? JsonPrimitive)?.booleanOrNull ?: false,
-                    needs = (obj["needs"] as? kotlinx.serialization.json.JsonArray)
-                        ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                        .orEmpty(),
-                    network = (obj["network"] as? JsonPrimitive)?.booleanOrNull ?: false,
-                    reason = str("reason"),
-                    interpreter = str("interpreter"),
-                )
-            }
-        }.getOrDefault(emptyList())
-    }
+    // P138: manifest from the bundled skill files (MikaRunExecutor), the
+    // same source verifyScript checks against — not the host skills dir copy.
+    override fun scriptManifest(skillPath: String): List<ScriptEntry> =
+        executor.scriptManifest(skillPath)
 
     /** 打开技能目录前建好;技能同步(另一波)负责把打包的那份写进来,这里不放任何假脚本。 */
     private fun skillsDir(): File = SandboxWorkspaceDirs.skillsDir(appContext).apply { mkdirs() }

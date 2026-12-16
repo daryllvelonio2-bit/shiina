@@ -196,7 +196,7 @@ class TaskService : Service() {
         }
         followUpGlue = glue
         liveGlue = glue
-        return TaskCenter(
+        val built = TaskCenter(
             limit = { ParallelLimit(TaskCapacity.max(lowRam), null) },
             conversationOf = { it.conversationId },
             keyOf = { it.key },
@@ -211,6 +211,8 @@ class TaskService : Service() {
             },
             create = { conversationId, goal -> newRun(conversationId, goal) },
         )
+        liveCenter = built
+        return built
     }
 
     private fun newRun(conversationId: String, goal: String): TaskRun {
@@ -714,6 +716,18 @@ class TaskService : Service() {
          */
         @Volatile var liveGlue: FollowUpHostGlue? = null
             internal set
+
+        /**
+         * P24: process-level handle to the running service's [TaskCenter]
+         * (set in buildCenter), so UI surfaces can read a
+         * [TaskCenterState] snapshot without a Service instance. Null until
+         * the service first builds its center.
+         */
+        @Volatile var liveCenter: TaskCenter<TaskRun>? = null
+            internal set
+
+        /** Live [TaskCenterState] snapshot, or null when no service center exists yet. */
+        fun liveSnapshot(): TaskCenterState? = liveCenter?.let { TaskCenterState.snapshot(it) }
 
         const val ACTION_START = "com.example.shiina.task.START"
         const val ACTION_START_CHANNEL = "com.example.shiina.task.START_CHANNEL"

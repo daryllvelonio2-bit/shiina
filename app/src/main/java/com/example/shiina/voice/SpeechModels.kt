@@ -30,8 +30,10 @@ import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Speech-to-text models (P153): the live on-device row from
@@ -56,6 +58,20 @@ import kotlinx.coroutines.withContext
  * SpeechRecognizer-only (no PCM-chunk API) and `chat/ **` hosts are outside
  * `voice/`; a host calls [vendorSttSession] and routes the callbacks.
  */
+/**
+ * Transcribe [pcm] (16 kHz mono s16, the recorder's native rate) with the
+ * enabled on-device pack (P152). Native model load is slow, hence IO.
+ * Fails loudly when no pack is enabled or the pack shape is unsupported.
+ */
+private suspend fun transcribeEnabledPack(context: android.content.Context, pcm: ShortArray): String {
+    val enabled = VoicePacksStore.enabledPackName(context)
+        ?: error("No on-device voice pack is enabled — enable one in Voice packs first.")
+    val packDir = File(VoicePacksStore.root(context), enabled)
+    return withContext(Dispatchers.IO) {
+        SherpaOfflineStt(packDir).use { it.transcribe(pcm) }
+    }
+}
+
 @Composable
 fun SpeechModelRoot(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -73,6 +89,19 @@ fun SpeechModelRoot(onBack: () -> Unit) {
     var vendorSession by remember { mutableStateOf<VendorAsrSession?>(null) }
     var vendorListeningId by remember { mutableStateOf<String?>(null) }
     var pendingListen by remember { mutableStateOf<VoicePrefs.VendorSttConfig?>(null) }
+
+    // P152 offline listen: mic PCM (VendorMicRecorder, 16 kHz mono — the
+    // sherpa sample rate, so no resampling) accumulated until stop, then
+    // transcribed by the enabled on-device pack via SherpaOfflineStt.
+    var offlineRecorder by remember { mutableStateOf<VendorMicRecorder?>(null) }
+    var offlineJob by remember { mutableStateOf<Job?>(null) }
+    var offlineListening by remember { mutableStateOf(false) }
+    var pendingOffline by remember { mutableStateOf(false) }
+
+    DisposableEffect(offlineRecorder) {
+        val active = offlineRecorder
+        onDispose { active?.stop() }
+    }
 
     // Cancel a vendor session if this screen goes away mid-listen. Keyed on
     // the session instance: replacing/finishing one cancels the old (already
@@ -105,12 +134,54 @@ fun SpeechModelRoot(onBack: () -> Unit) {
         session.start()
     }
 
+    fun startOfflineListen() {
+        vendorSession?.cancel()
+        vendorListeningId = null
+        vendorSession = null
+        val enabled = VoicePacksStore.enabledPackName(context)
+        if (enabled == null) {
+            testResult = "No on-device voice pack is enabled — turn one on in Voice packs first."
+            return
+        }
+        val recorder = VendorMicRecorder()
+        if (!recorder.start()) {
+            testResult = "Microphone could not start (no mic or permission)."
+            return
+        }
+        offlineRecorder = recorder
+        offlineListening = true
+        testResult = "Listening on-device ($enabled)… tap again to transcribe."
+        val captured = mutableListOf<ShortArray>()
+        offlineJob = scope.launch {
+            for (chunk in recorder.chunks) captured += chunk
+            val pcm = ShortArray(captured.sumOf { it.size }).also { out ->
+                var offset = 0
+                for (c in captured) {
+                    c.copyInto(out, offset)
+                    offset += c.size
+                }
+            }
+            offlineListening = false
+            offlineRecorder = null
+            offlineJob = null
+            testResult = runCatching {
+                "On-device: " + transcribeEnabledPack(context, pcm)
+            }.fold(
+                onSuccess = { it },
+                onFailure = { "On-device transcription failed — ${it.message ?: it.javaClass.simpleName}" },
+            )
+        }
+    }
+
     val listenLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val cfg = pendingListen
+        val wasOffline = pendingOffline
         pendingListen = null
+        pendingOffline = false
         when {
+            granted && wasOffline -> startOfflineListen()
             granted && cfg != null -> startVendorListen(cfg)
-            !granted -> testResult = "Microphone permission denied — vendor listening needs it."
+            !granted -> testResult = "Microphone permission denied — listening needs it."
         }
     }
 
@@ -150,6 +221,24 @@ fun SpeechModelRoot(onBack: () -> Unit) {
                 showIcon = false,
                 value = if (controller.isAvailable()) "Installed" else "Not installed",
                 chevron = false,
+            )
+            ListRow(
+                title = if (offlineListening) "Stop listening (transcribe offline)" else "Listen (offline pack)",
+                subtitle = VoicePacksStore.enabledPackName(context)
+                    ?: "No pack enabled — turn one on in Voice packs",
+                showIcon = false,
+                value = if (offlineListening) "Listening…" else null,
+                chevron = false,
+                onClick = {
+                    when {
+                        offlineListening -> offlineRecorder?.stop()
+                        controller.needsPermission() -> {
+                            pendingOffline = true
+                            listenLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                        else -> startOfflineListen()
+                    }
+                },
             )
         }
 

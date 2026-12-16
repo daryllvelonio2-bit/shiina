@@ -139,9 +139,10 @@ import java.util.concurrent.TimeUnit
  *   launcher exists (see SandboxPortImpl), while file tools operate on the
  *   real workspace dirs.
  * - Phone wiring (P108–P127): `deepLinks=true` so `phone_open_link` is
- *   offered (P108 gate); `visionEnabled` stays false — the configured model
- *   may not see images, so screenshot/describe/find_visually stay gated by
- *   core and answer `vision_unavailable` honestly; the real
+ *   offered (P108 gate); `visionEnabled` follows the main model's
+ *   capability and the vision service is the persisted vision pick (P4),
+ *   so screenshot/describe/find_visually work when a vision model is
+ *   configured and stay gated by core otherwise; the real
  *   `AndroidPhoneDataPort` supplies `phoneData` (P123–P127) and
  *   `AndroidSelfPort` supplies `self`/`selfOperate` (P116). General tools
  *   (P115) come from core's GeneralGroup via the same dispatcher; `wait`,
@@ -591,6 +592,34 @@ class ChatLoopRunner(
             screenControl = com.example.shiina.keepalive.A11yScreenControl.create(
                 context, spec.id.value, runManualControl,
             )
+            // P4 vision: persisted vision pick (RoleChoices Vision role) built
+            // like Mika's snapshot.vision; only models whose capabilities say
+            // they can see images enter the chain (plus fallback-chain models
+            // that can). Mika's RunToolStage shares one service with children;
+            // visionEnabled on the dispatcher follows the main model's
+            // capability, exactly as Mika's child assembly does.
+            val visionService = runCatching {
+                val visionPick = RoleChoices.effectiveRoles(appCtx)[ModelRole.Vision]
+                val visionModel = visionPick?.let { pick ->
+                    ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders)
+                }?.takeIf { it.capabilities.vision }
+                visionModel?.let { vm ->
+                    val visionFallbacks = ProviderStore.fallbackChain(appCtx, excludeModelId = visionPick.model)
+                        .mapNotNull { (provider, modelId) ->
+                            runCatching {
+                                ProviderModelFactory.build(provider, modelId, null, sessionHeaders)
+                                    .takeIf { it.capabilities.vision }
+                            }.getOrNull()
+                        }
+                    com.example.shiina.core.screen.vision.VisionService(
+                        vm, com.example.shiina.media.BitmapImageOps,
+                        fallbacks = visionFallbacks,
+                        onModelSwitch = { from, to, _ ->
+                            onEvent(RunEvent.State(System.currentTimeMillis(), "vision_fallback", "${from.name} -> ${to.name}"))
+                        },
+                    )
+                }
+            }.getOrNull()
             // P28: spawn_agent host. Children get a slim dispatcher (phone /
             // web / sandbox only, no memory/self/media ports, no child host
             // of their own) over the same model and screen/web ports, like
@@ -602,6 +631,10 @@ class ChatLoopRunner(
                 create = { childSpec, _ ->
                     val childTools = toolDispatcher(
                         PhoneScreenPort(com.example.shiina.a11y.AnyAppScreenPort(context), context),
+                        // P4: children share the main run's vision service (Mika parity).
+                        visionEnabled = effectiveModel.capabilities.vision,
+                        vision = visionService,
+                        imageOps = com.example.shiina.media.BitmapImageOps,
                         deepLinks = true,
                         runSpec = childSpec,
                         conversationId = effectiveConversationId,
@@ -618,6 +651,8 @@ class ChatLoopRunner(
                         confirmations = ConfirmationGate(),
                         selfPackage = context.packageName,
                         reviewFinalAnswer = false,
+                        // P13: same ToolLabels table as the main loop.
+                        stopLabel = com.example.shiina.ui.ToolLabels()::label,
                     )
                 },
                 store = sharedChildRunStore(context),
@@ -625,16 +660,28 @@ class ChatLoopRunner(
                     handle?.phase?.value?.let { it != RunPhase.Ended && it != RunPhase.Interrupted } == true
                 },
             )
+            // P14: screens the user sent from their main screen, for
+            // view_user_screen (tools) and UserScreenTurns (loop below).
+            // Guest runs get none (owner screen content stays owner-only).
+            val userScreens = if (guest) null else UserScreenCapture.filesFor(appCtx, effectiveConversationId)
             val tools = toolDispatcher(
                 // P110–P112: wrapped port — inner AnyAppScreenPort implements
                 // list/launch/open-link/share/systems/wheel/diagnose/event;
                 // PhoneScreenPort adds honest single-display take/present and
                 // other-user app copies. deepLinks=true opens phone_open_link.
                 PhoneScreenPort(com.example.shiina.a11y.AnyAppScreenPort(context), context),
+                // P4 vision: enabled follows the main model's capability
+                // (Mika RunToolStage); the service is the persisted vision
+                // pick + its vision-capable fallback chain, or null when no
+                // configured model can see images (tools then gate honestly).
+                visionEnabled = effectiveModel.capabilities.vision,
+                vision = visionService,
+                imageOps = com.example.shiina.media.BitmapImageOps,
                 // P108: deepLinks opens phone_open_link; the phone group itself
                 // already opens via capabilities=null + the ScreenPort above.
                 deepLinks = true,
                 runSpec = spec,
+                userScreens = userScreens,
                 memory = memory,
                 // P194: no owner profile/task-memory for guest runs (Mika keys
                 // both off the memory switch); the assembler drops their
@@ -821,6 +868,8 @@ class ChatLoopRunner(
                 streamReplies = true,
                 reviewFinalAnswer = false,
                 memory = memory,
+                // P14: user-sent screens for UserScreenTurns expansion.
+                userScreens = userScreens,
                 profileSnapshot = profileSnapshot,
                 // P121: plugin prompt hooks rewrite the assembled system
                 // prompt (stdin→stdout per enabled plugin; failures keep
@@ -873,8 +922,10 @@ class ChatLoopRunner(
                 // Opening-fact seams (see the setup block above): installed
                 // apps for candidate matching, the persona label, and the
                 // post-run judge/stop writer over the one-shot chains.
-                // stopLabel stays core's identity default: Mika's ToolLabels
-                // UI-string table has no Shiina app equivalent yet.
+                // P13: stop summaries label tools via Mika's ToolLabels table
+                // (app/ui/ToolLabels.kt), as core's default identity would
+                // otherwise leak raw tool names into the wrap-up text.
+                stopLabel = com.example.shiina.ui.ToolLabels()::label,
                 installedApps = { installedAppsList },
                 outcomeJudge = OutcomeJudge(oneShotLight ?: oneShotMain, oneShotMain),
                 stopSummaryWriter = StopSummary(

@@ -446,7 +446,17 @@ class CapsuleService : Service() {
                         view?.visibility = View.VISIBLE
                         val staged = stageFullScreen(applicationContext, bmp)
                         if (staged != null) {
-                            CapsuleStateHolder.publishPendingImage(staged)
+                            // P14: register as a user screen in the active
+                            // conversation (best-effort; the staged image
+                            // still sends generically when this is null).
+                            val savedScreen = CapsuleStateHolder.activeConversationId()?.let { conv ->
+                                runCatching {
+                                    com.example.shiina.chat.UserScreenCapture.registerStagedCapture(
+                                        applicationContext, conv, staged,
+                                    )
+                                }.getOrNull()
+                            }
+                            CapsuleStateHolder.publishPendingImage(staged.copy(screenId = savedScreen?.id))
                             CapsuleStateHolder.publishNote("Screen attached — it sends only when you tap Send.")
                         } else {
                             CapsuleStateHolder.publishNote("The capture could not be saved — nothing new attached.")
@@ -458,6 +468,18 @@ class CapsuleService : Service() {
                         regionBitmap = bmp
                         regionInsetTopPx = shot.insetTopPx
                         regionInsetBottomPx = shot.insetBottomPx
+                        // P177: read the a11y tree NOW, while our overlay is
+                        // still hidden, so the region crop can keep only the
+                        // lines inside the user's selection (RegionText).
+                        // No OCR reader exists in Shiina (no ML Kit dep), so
+                        // spans are tree-only and fromOcr stays false.
+                        val regionSpans = com.example.shiina.chat.UserScreenCapture
+                            .readForeground(applicationContext, bmp.width, bmp.height)
+                            ?.let { fg ->
+                                com.example.shiina.capsule.region.spansOf(
+                                    fg.elements, bmp.width, bmp.height, null, bmp.width, bmp.height,
+                                )
+                            }.orEmpty()
                         cycleResize(SurfaceBranch.FullScreen)
                         view?.visibility = View.VISIBLE
                         val edit = editRegion()
@@ -465,7 +487,23 @@ class CapsuleService : Service() {
                         if (edit != null && regionDelivery(edit) == RegionDelivery.Pending) {
                             val staged = stageRegionEdit(applicationContext, bmp, edit)
                             if (staged != null) {
-                                CapsuleStateHolder.publishPendingImage(staged)
+                                // P177+P14: crop-local lines from the spans
+                                // read at capture time (mosaic/smear-covered
+                                // lines dropped, authored labels kept).
+                                val (regionLines, regionFromOcr) =
+                                    com.example.shiina.capsule.region.RegionText.apply(
+                                        regionSpans, edit.marks, edit.crop,
+                                    )
+                                val savedScreen = CapsuleStateHolder.activeConversationId()?.let { conv ->
+                                    runCatching {
+                                        com.example.shiina.chat.UserScreenCapture.registerStagedCapture(
+                                            applicationContext, conv, staged,
+                                            regionLines = regionLines,
+                                            regionFromOcr = regionFromOcr,
+                                        )
+                                    }.getOrNull()
+                                }
+                                CapsuleStateHolder.publishPendingImage(staged.copy(screenId = savedScreen?.id))
                                 CapsuleStateHolder.publishNote("Region attached — it sends only when you tap Send.")
                             } else {
                                 CapsuleStateHolder.publishNote("The region could not be saved — nothing new attached.")

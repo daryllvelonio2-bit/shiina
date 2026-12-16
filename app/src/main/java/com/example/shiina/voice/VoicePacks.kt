@@ -35,17 +35,52 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.util.zip.ZipInputStream
 
-data class PackCatalogEntry(val id: String, val title: String, val detail: String, val url: String, val fileName: String)
+/** One downloadable file of a [PackCatalogEntry] (P152 multi-file packs). */
+data class PackFile(val url: String, val fileName: String)
 
-/** Downloadable sherpa-onnx packs (P152). URLs are the upstream model hosts. */
+data class PackCatalogEntry(val id: String, val title: String, val detail: String, val files: List<PackFile>)
+
+/**
+ * Downloadable sherpa-onnx packs (P152). Entries mirror Mika's bundled
+ * voice-models catalog (`assets/voice-models/catalog.json`): complete
+ * SenseVoice / Whisper packs (model + tokens, encoder + decoder + tokens)
+ * from the upstream sherpa-onnx model hosts, so a downloaded pack passes
+ * [SherpaOfflineStt.detectShape] as-is.
+ */
 object VoicePackCatalog {
     val ENTRIES: List<PackCatalogEntry> = listOf(
-        PackCatalogEntry("sherpa-zipformer-en", "English streaming Zipformer", "sherpa-onnx-streaming-zipformer-en-20M.onnx",
-            "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M/resolve/main/model.onnx", "model.onnx"),
-        PackCatalogEntry("sherpa-paraformer-zh", "Chinese Paraformer", "sherpa-onnx-paraformer-zh (model + tokens)",
-            "https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh/resolve/main/model.onnx", "model.onnx"),
-        PackCatalogEntry("sherpa-whisper-tiny-en", "Whisper tiny English", "sherpa-onnx-whisper-tiny.en",
-            "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny.en/resolve/main/tiny.en-encoder.onnx", "tiny.en-encoder.onnx"),
+        PackCatalogEntry(
+            "sensevoice-small-int8", "SenseVoice small (int8)",
+            "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17 (model.int8.onnx + tokens.txt)",
+            listOf(
+                PackFile(
+                    "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/model.int8.onnx",
+                    "model.int8.onnx",
+                ),
+                PackFile(
+                    "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/tokens.txt",
+                    "tokens.txt",
+                ),
+            ),
+        ),
+        PackCatalogEntry(
+            "whisper-base-int8", "Whisper base (int8)",
+            "sherpa-onnx-whisper-base (encoder + decoder + tokens)",
+            listOf(
+                PackFile(
+                    "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/bb53ee204431c90d314c1cc08d28d23e5b7927cc/base-encoder.int8.onnx",
+                    "base-encoder.int8.onnx",
+                ),
+                PackFile(
+                    "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/bb53ee204431c90d314c1cc08d28d23e5b7927cc/base-decoder.int8.onnx",
+                    "base-decoder.int8.onnx",
+                ),
+                PackFile(
+                    "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/bb53ee204431c90d314c1cc08d28d23e5b7927cc/base-tokens.txt",
+                    "base-tokens.txt",
+                ),
+            ),
+        ),
     )
 }
 
@@ -57,13 +92,12 @@ object VoicePackCatalog {
  * model files in the pack directory; otherwise the row says exactly what is
  * missing. Nothing here claims an imported pack works offline.
  *
- * BLOCKED (offline recognition): sherpa AAR `app/libs/sherpa-onnx-2.0.3-static.aar`
- * (Mika: `implementation(files("libs/sherpa-onnx-2.0.3-static.aar"))`) and the
- * `com.k2fsa.sherpa.onnx.*` API (`OfflineRecognizer`, `OfflineRecognizerConfig`,
- * `OfflineModelConfig`, `OfflineWhisperModelConfig`, `OfflineSenseVoiceModelConfig`,
- * `OfflineDolphinModelConfig`, `FeatureConfig`) do not exist in Shiina — no sherpa
- * entry in `gradle/libs.versions.toml`, no AAR in `app/libs/`. Download/import/
- * delete below are real file operations; "use offline" is blocked on that AAR.
+ * Offline recognition (P152): the sherpa-onnx 2.0.3 static AAR is bundled
+ * (`app/libs/sherpa-onnx-2.0.3-static.aar`, arm64-v8a only — other ABIs
+ * honestly report "not available"), and [SherpaOfflineStt] loads an enabled
+ * pack (SenseVoice or Whisper shape) through `com.k2fsa.sherpa.onnx.*`.
+ * Enabling additionally requires the pack to match a loadable shape
+ * ([SherpaOfflineStt.detectShape]).
  *
  * Download/import never write into the live pack directory: they stage under
  * `.staging/` and commit by rename only once the whole file/zip landed, so a
@@ -106,12 +140,25 @@ object VoicePacksStore {
         runCatching { Class.forName("com.k2fsa.sherpa.onnx.OfflineRecognizer"); true }.getOrDefault(false)
 
     /** Honest availability probe: sherpa native lib + API class in this build + real model files. */
-    fun availability(context: Context, pack: File): PackAvailability =
-        availabilityFor(
+    fun availability(context: Context, pack: File): PackAvailability {
+        val base = availabilityFor(
             libPresent = sherpaNativeLibPresent(context),
             apiPresent = sherpaApiPresent(),
             modelCount = modelFiles(pack).size,
         )
+        // P152: files present is not enough — the pack must also match a
+        // shape SherpaOfflineStt can load (SenseVoice or Whisper pair).
+        val shape = SherpaOfflineStt.detectShape(pack)
+        return if (shape is SherpaOfflineStt.Shape.Unsupported) {
+            PackAvailability(
+                available = false,
+                missing = base.missing + shape.reason,
+                modelCount = base.modelCount,
+            )
+        } else {
+            base
+        }
+    }
 
     /**
      * Pure fail-closed gate behind [availability] (separated so the matrix is
@@ -261,28 +308,33 @@ object VoicePacksStore {
      */
     fun downloadPack(context: Context, entry: PackCatalogEntry): File {
         val staging = stagingDir(context, "download-${entry.id}")
-        var conn: HttpURLConnection? = null
         try {
-            val http = (URL(entry.url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15000; readTimeout = 60000; instanceFollowRedirects = true
+            // Whole pack or nothing: every file lands in staging first, and
+            // any failure abandons the staging tree untouched (the previous
+            // pack of the same id stays exactly as it was).
+            for (file in entry.files) {
+                val http = (URL(file.url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15000; readTimeout = 60000; instanceFollowRedirects = true
+                }
+                try {
+                    val code = http.responseCode
+                    if (code !in 200..299) error("Download failed (HTTP $code) for ${file.fileName}.")
+                    val length = http.contentLengthLong
+                    if (length > 0L) {
+                        val free = runCatching { StatFs(root(context).path).availableBytes }.getOrDefault(-1L)
+                        if (free >= 0L && length > free) error("Not enough free space for this pack ($length bytes needed for ${file.fileName}).")
+                    }
+                    val target = File(staging, safeChildName(file.fileName, "model.bin"))
+                    http.inputStream.use { input -> target.outputStream().use { out -> input.copyTo(out) } }
+                    if (!target.isFile || target.length() == 0L) error("Downloaded file ${file.fileName} is empty.")
+                } finally {
+                    http.disconnect()
+                }
             }
-            conn = http
-            val code = http.responseCode
-            if (code !in 200..299) error("Download failed (HTTP $code).")
-            val length = http.contentLengthLong
-            if (length > 0L) {
-                val free = runCatching { StatFs(root(context).path).availableBytes }.getOrDefault(-1L)
-                if (free >= 0L && length > free) error("Not enough free space for this pack ($length bytes needed).")
-            }
-            val target = File(staging, safeChildName(entry.fileName, "model.bin"))
-            http.inputStream.use { input -> target.outputStream().use { out -> input.copyTo(out) } }
-            if (!target.isFile || target.length() == 0L) error("Downloaded file is empty.")
             return commitStaging(context, staging, entry.id)
         } catch (e: Exception) {
             abandonStaging(context, staging)
             throw e
-        } finally {
-            conn?.disconnect()
         }
     }
 
@@ -458,7 +510,7 @@ fun VoicePacksRoot(onBack: () -> Unit) {
                         scope.launch {
                             notice = runCatching {
                                 val pack = withContext(Dispatchers.IO) { VoicePacksStore.downloadPack(context, entry) }
-                                "Downloaded \u201c${pack.name}\u201d. Blocked for offline use: sherpa AAR `app/libs/sherpa-onnx-2.0.3-static.aar` + `com.k2fsa.sherpa.onnx.*` not in this build."
+                                "Downloaded \u201c${pack.name}\u201d. Turn it on in On-device packs above to use it offline."
                             }.exceptionOrNull()?.let { "Download failed: ${it.message ?: it.javaClass.simpleName}" }
                             tick++
                         }
