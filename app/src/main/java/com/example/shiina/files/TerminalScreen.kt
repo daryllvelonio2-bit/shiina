@@ -35,6 +35,7 @@ import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -58,7 +59,17 @@ fun TerminalRoot(
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     val effectivePort = port ?: remember(context) { SandboxPortImpl(context.applicationContext) }
-    val status = remember(workspace, effectivePort) { effectivePort.status() }
+    // Poll while the first-run rootfs install is still in flight (started in
+    // the background at app start) so this screen flips to Ready on its own
+    // instead of freezing on the snapshot taken when it was opened.
+    val status by produceState(initialValue = effectivePort.status(), workspace, effectivePort) {
+        while (value is com.example.shiina.core.cap.sandbox.SandboxStatus.NotInstalled ||
+            value is com.example.shiina.core.cap.sandbox.SandboxStatus.Installing
+        ) {
+            delay(1_000)
+            value = effectivePort.status()
+        }
+    }
     val supported = status is com.example.shiina.core.cap.sandbox.SandboxStatus.Ready
     val logText by produceState("", workspace + System.identityHashCode(effectivePort)) {
         value = withContext(Dispatchers.IO) { effectivePort.terminalLog(workspace) }
@@ -148,13 +159,23 @@ fun TerminalRoot(
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(c.hair))
         if (!supported) {
             Column(modifier = Modifier.padding(20.dp)) {
-                Text("Not supported on this device.", style = ShiinaType.Body, color = c.ink)
+                Text(
+                    when (val s = status) {
+                        is com.example.shiina.core.cap.sandbox.SandboxStatus.Unsupported -> "Not supported on this device."
+                        is com.example.shiina.core.cap.sandbox.SandboxStatus.Installing -> "Setting up the Linux environment…"
+                        is com.example.shiina.core.cap.sandbox.SandboxStatus.Broken -> "Linux environment needs attention."
+                        else -> "Linux environment is not ready yet."
+                    },
+                    style = ShiinaType.Body, color = c.ink,
+                )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     when (val s = status) {
                         is com.example.shiina.core.cap.sandbox.SandboxStatus.Unsupported -> s.reason
                         is com.example.shiina.core.cap.sandbox.SandboxStatus.Broken -> s.reason
-                        else -> status.toString()
+                        is com.example.shiina.core.cap.sandbox.SandboxStatus.Installing ->
+                            "${s.step} (${s.percent}%) — this screen updates on its own when it is ready."
+                        else -> "It installs in the background on first use; this screen updates when it is ready."
                     },
                     style = ShiinaType.Caption, color = c.ink2,
                 )

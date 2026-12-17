@@ -36,6 +36,7 @@ object ShiinaIcons {
     )
     val Waveform = stroke("waveform", "M4 10v4 M8 7v10 M12 4v16 M16 7v10 M20 10v4")
     val MoreDots = stroke("more-dots", "M5 12h.01 M12 12h.01 M19 12h.01", width = 2.6f)
+    val Terminal = stroke("terminal", "M4.5 6.5L10 12l-5.5 5.5 M12.5 18H19.5")
     val ChevronRight = stroke("chevron-right", "M9 5l7 7-7 7", width = 2f)
     val ChevronLeft = stroke("chevron-left", "M15 5l-7 7 7 7", width = 2f)
     val Plus = stroke("plus", "M12 5v14 M5 12h14", width = 1.9f)

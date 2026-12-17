@@ -246,6 +246,7 @@ fun DrawerContent(
     onOpenUpdate: () -> Unit,
     onResendLast: (SessionRow, String) -> Unit,
     onConversationDeleted: (String) -> Unit,
+    onOpenTerminal: (String) -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
@@ -378,6 +379,7 @@ fun DrawerContent(
             ConversationAction.Unarchive -> archiveConversations(listOf(row.id), archive = false)
             ConversationAction.Delete -> deleteTarget = row
             ConversationAction.Branch -> branchConversation(row)
+            ConversationAction.Terminal -> onOpenTerminal(row.id)
             ConversationAction.ResendLast -> {
                 val last = store.turns(row.id).lastOrNull { it.userText.isNotBlank() }?.userText
                 if (last.isNullOrBlank()) {

@@ -104,6 +104,8 @@ fun ChatScreen(
     onOpenVoiceSettings: (() -> Unit)? = null,
     /** Agent-1 wiring: export this conversation; null does a minimal markdown share intent here. */
     onExportConversation: (() -> Unit)? = null,
+    /** Terminal for this conversation (header ⋯ menu); null falls back via onMenuAction("Terminal"). */
+    onOpenTerminal: (() -> Unit)? = null,
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
@@ -335,6 +337,7 @@ fun ChatScreen(
             onVoiceHistory = { (onOpenVoiceHistory ?: { onMenuAction("Voice chat history") })() },
             onVoiceSettings = { (onOpenVoiceSettings ?: { onMenuAction("Voice chat settings") })() },
             onTasksInChat = { showDeskTasks = true },
+            onTerminal = { (onOpenTerminal ?: { onMenuAction("Terminal") })() },
             onExport = {
                 (onExportConversation ?: { exportConversationMarkdown(context, state.exportMarkdown()) })()
             },
@@ -488,6 +491,7 @@ private fun ChatHeader(
     onVoiceHistory: () -> Unit = { onMenuAction("Voice chat history") },
     onVoiceSettings: () -> Unit = { onMenuAction("Voice chat settings") },
     onTasksInChat: () -> Unit = { onMenuAction("Tasks in this chat") },
+    onTerminal: () -> Unit = { onMenuAction("Terminal") },
     onExport: () -> Unit = { onMenuAction("Export conversation") },
     modifier: Modifier = Modifier,
 ) {
@@ -523,6 +527,7 @@ private fun ChatHeader(
                 onNewChat = onNewChat,
                 onVoiceHistory = onVoiceHistory,
                 onTasksInChat = onTasksInChat,
+                onTerminal = onTerminal,
                 onVoiceSettings = onVoiceSettings,
                 onExport = onExport,
             )
@@ -706,7 +711,7 @@ private val MANUAL_THINKING_LEVELS = listOf("none", "minimal", "low", "medium", 
 
 /**
  * P53 ChatMoreMenu: the header ⋯ menu — new chat, voice records, tasks in
- * this chat, voice settings, export (only with history). Every row calls
+ * this chat, terminal, voice settings, export (only with history). Every row calls
  * the host; nothing here is decorative.
  */
 @Composable
@@ -715,6 +720,7 @@ fun ChatMoreMenu(
     onNewChat: () -> Unit,
     onVoiceHistory: () -> Unit,
     onTasksInChat: () -> Unit,
+    onTerminal: () -> Unit,
     onVoiceSettings: () -> Unit,
     onExport: () -> Unit,
 ) {
@@ -729,6 +735,7 @@ fun ChatMoreMenu(
             ChatMoreMenuItem("New chat", ShiinaIcons.Pencil) { menuOpen = false; onNewChat() }
             ChatMoreMenuItem("Voice chat history", ShiinaIcons.Waveform) { menuOpen = false; onVoiceHistory() }
             ChatMoreMenuItem("Tasks in this chat", ShiinaIcons.List) { menuOpen = false; onTasksInChat() }
+            ChatMoreMenuItem("Terminal", ShiinaIcons.Terminal) { menuOpen = false; onTerminal() }
             ChatMoreMenuItem("Voice chat settings", ShiinaIcons.Gear) { menuOpen = false; onVoiceSettings() }
             if (hasHistory) {
                 ChatMoreMenuItem("Export conversation", ShiinaIcons.Share) { menuOpen = false; onExport() }

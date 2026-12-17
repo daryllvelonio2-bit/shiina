@@ -799,6 +799,7 @@ fun ShiinaRoot() {
                                 onOpenVoiceHistory = { push(Route.Calls, entry.param) },
                                 onOpenVoiceSettings = { push(Route.Feature, Feature.VOICE_HUB) },
                                 onExportConversation = { push(Route.Feature, Feature.BACKUP) },
+                                onOpenTerminal = { push(Route.Terminal, chat.conversationId ?: "shiina-chat") },
                                 state = chat,
                                 // A switch no longer stops the chat being left:
                                 // any other conversation with live work lights the dot.
@@ -812,6 +813,7 @@ fun ShiinaRoot() {
                                         "Voice chat history" -> push(Route.Calls, entry.param)
                                         "Voice chat settings" -> push(Route.Feature, Feature.VOICE_HUB)
                                         "Export conversation" -> push(Route.Feature, Feature.BACKUP)
+                                        "Terminal" -> push(Route.Terminal, chat.conversationId ?: "shiina-chat")
                                         // A5: unknown menu actions land on Settings instead of a placeholder page.
                                         else -> push(Route.Settings)
                                     }
@@ -894,6 +896,7 @@ fun ShiinaRoot() {
                                     chat.send()
                                     drawerOpen = false
                                 },
+                                onOpenTerminal = { id -> pushFromDrawer(Route.Terminal, id) },
                                 onConversationDeleted = { id ->
                                     // The open chat was deleted: leave the page on a
                                     // fresh chat instead of writing its next turn to a
@@ -1206,7 +1209,10 @@ fun ShiinaRoot() {
                     Route.VoiceCall -> VoiceCallRoot(onBack = { pop() }, host = ChatVoiceCallHost(chat))
                     Route.Teach -> TeachRoot(onBack = { pop() }, onSaved = { pop() })
                     Route.Terminal -> TerminalRoot(
-                        workspace = chat.conversationId ?: "shiina-chat",
+                        // Per-conversation entry (drawer long-press) passes its id as
+                        // the route param; header/Files entries pass none and land
+                        // on the open chat, as before.
+                        workspace = entry.param.ifBlank { chat.conversationId ?: "shiina-chat" },
                         onBack = { pop() },
                         port = sandboxPort,
                     )

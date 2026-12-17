@@ -143,12 +143,12 @@ val RAISED_DRAWER_NAV_KEYS: List<String> = listOf("connect", "channels", "browse
 // ------------------------------------------------------- conversation menu
 
 /** What can be done to one conversation row (long-press menu / batch bar). */
-enum class ConversationAction { Pin, Unpin, Rename, Archive, Unarchive, Delete, Branch, ResendLast }
+enum class ConversationAction { Pin, Unpin, Rename, Archive, Unarchive, Delete, Branch, ResendLast, Terminal }
 
 /**
  * The long-press menu for one conversation: pin/unpin, rename, archive/
  * unarchive, delete, branch (copy its turns into a new conversation),
- * resend its last message, and project membership. Every item is wired
+ * resend its last message, open its Linux terminal, and project membership. Every item is wired
  * by the caller to the real store; nothing here is decorative.
  */
 @Composable
@@ -179,6 +179,7 @@ fun ConversationMenu(
         }
         MenuItem(Icons.Filled.ContentCopy, "Branch") { onDismiss(); onAction(ConversationAction.Branch) }
         MenuItem(Icons.Filled.Refresh, "Resend last message") { onDismiss(); onAction(ConversationAction.ResendLast) }
+        MenuItem(ShiinaIcons.Terminal, "Terminal") { onDismiss(); onAction(ConversationAction.Terminal) }
         MenuItem(Icons.Filled.Delete, "Delete") { onDismiss(); onAction(ConversationAction.Delete) }
         if (projects.isNotEmpty()) {
             DrawerMenuDivider()
