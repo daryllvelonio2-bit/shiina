@@ -56,7 +56,7 @@ object WebViewParking {
         if (containerActivity === activity && container != null) return
         val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
         val holder = ParkingContainer(activity)
-        content.addView(holder, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        content.addView(holder, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         container = holder
         containerActivity = activity
         // Move every page parked before a window existed into this one.
@@ -83,7 +83,7 @@ object WebViewParking {
         if (wv.parent === holder) return
         (wv.parent as? ViewGroup)?.removeView(wv)
         wv.visibility = View.VISIBLE
-        holder.addView(wv, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        holder.addView(wv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         // Counters any earlier pause; harmless when already running. Nothing
         // in Shiina calls onPause, so a parked page is never suspended here.
         runCatching { wv.onResume() }
