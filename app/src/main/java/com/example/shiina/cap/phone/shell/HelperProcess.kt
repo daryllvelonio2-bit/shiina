@@ -2,13 +2,11 @@ package com.example.shiina.cap.phone.shell
 
 import android.annotation.SuppressLint
 import android.app.ActivityManager
-import android.content.AttributionSource
 import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.ProviderInfo
 import android.os.Binder
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -159,7 +157,6 @@ object HelperProcess {
                     Log.e(TAG, "provider $authority does not belong to $packageName/$appUid")
                     return Outcome.Rejected
                 }
-                val provider = holder.javaClass.getField("provider").get(holder)!!
                 val extras = Bundle().apply {
                     putString(HelperHandoff.KEY_NONCE, n)
                     putBinder(HelperHandoff.KEY_BINDER, service)
@@ -172,23 +169,13 @@ object HelperProcess {
                         putLong(HelperHandoff.KEY_GAVE_UP_AT, r.gaveUpAtMs)
                     }
                 }
-                // Provider calls with an AttributionSource exist only from Android 12. Earlier
-                // systems hand over through the transport's four-argument
-                // call(authority, method, arg, extras) instead: the same door, and the
-                // provider still sees this process as its shell caller. Without it the
-                // 'start from a computer' script could never connect on Android 10/11.
-                val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val call = provider.javaClass.methods.first {
-                        it.name == "call" && it.parameterTypes.size == 5 && it.parameterTypes[0] == AttributionSource::class.java
-                    }
-                    val caller = AttributionSource.Builder(Process.myUid()).setPackageName(ShellContext.SHELL_PACKAGE).build()
-                    call.invoke(provider, caller, authority, HelperHandoff.METHOD_ATTACH, null, extras) as Bundle?
-                } else {
-                    val call = provider.javaClass.methods.first {
-                        it.name == "call" && it.parameterTypes.size == 4 && it.parameterTypes[3] == Bundle::class.java
-                    }
-                    call.invoke(provider, authority, HelperHandoff.METHOD_ATTACH, null, extras) as Bundle?
-                }
+                // Hand over through the resolver, not the raw provider object: the
+                // transport's call signature differs per API level (a calling-package
+                // argument on older systems, an AttributionSource from Android 12),
+                // and getting it wrong makes the provider reject the authority.
+                // The shell context reports this process as com.android.shell either
+                // way, so the provider still sees its shell caller.
+                val result = context.contentResolver.call(authority, HelperHandoff.METHOD_ATTACH, null, extras)
                 if (result?.getBoolean(HelperHandoff.KEY_ACCEPTED) != true) {
                     Log.w(TAG, "handoff rejected: ${result?.getString(HelperHandoff.KEY_REASON)}")
                     return Outcome.Rejected

@@ -169,9 +169,13 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
 
     @Synchronized
     fun start() {
-        if (started || Build.VERSION.SDK_INT < MIN_SDK) return
+        if (started) return
         started = true
+        // The 'start from a computer' script needs no wireless pairing, so it is
+        // written on older systems too: below Android 12 it is the only way the
+        // helper (and with it Shiina's virtual screen) can come up.
         usbScript.start()
+        if (Build.VERSION.SDK_INT < MIN_SDK) return
         root.refresh()
         refreshShizukuAsync()
         val e = engine
