@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,6 +34,7 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
+import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.launch
 
 /**
@@ -49,6 +51,7 @@ fun VirtualScreenPanel() {
     val host = remember(context) { VirtualDisplayHost.of(context) }
     val displayId by host.displayId.collectAsState()
     val frame by host.frames.collectAsState()
+    val error by host.error.collectAsState()
     val scope = rememberCoroutineScope()
     val c = LocalShiinaColors.current
     val running = displayId > 0
@@ -106,6 +109,17 @@ fun VirtualScreenPanel() {
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     onClick = { scope.launch { host.ensureDisplay() } },
                 )
+                if (error != null) {
+                    Text(
+                        if (error == VirtualDisplayHost.NO_HELPER) {
+                            "The phone helper is not connected, so Shiina's screen cannot be created. Connect it in Settings > Phone control (or run the USB start script), then try again."
+                        } else {
+                            "The helper is connected but could not create Shiina's screen. Try again in a moment."
+                        },
+                        style = ShiinaType.Caption, color = c.ink3,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
     }
