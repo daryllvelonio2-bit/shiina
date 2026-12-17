@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.ProviderInfo
+import android.content.AttributionSource
 import android.os.Binder
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -129,6 +131,36 @@ object HelperProcess {
 
         private enum class Outcome { Accepted, Rejected, Failed }
 
+        /**
+         * The attach call on the [holder]'s provider binder, naming the shell package as
+         * the caller (see the call site). The holder fields differ per API level
+         * (`provider` before Android 12, `mProvider` after), as does the call signature.
+         */
+        private fun callHandoff(holder: Any, authority: String, extras: Bundle): Bundle? {
+            val provider = runCatching {
+                val field = runCatching { holder.javaClass.getField("provider") }
+                    .getOrElse { holder.javaClass.getField("mProvider") }
+                field.get(holder)
+            }.getOrNull() ?: return null
+            val iface = Class.forName("android.content.IContentProvider")
+            val firstParam = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                "android.content.AttributionSource"
+            } else {
+                "java.lang.String"
+            }
+            val method = iface.methods.firstOrNull {
+                it.name == "call" && it.parameterTypes.size == 5 && it.parameterTypes[0].name == firstParam
+            } ?: return null
+            val args: Array<Any?> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val attribution = AttributionSource.Builder(Process.myUid())
+                    .setPackageName(ShellContext.SHELL_PACKAGE).build()
+                arrayOf(attribution, authority, HelperHandoff.METHOD_ATTACH, null, extras)
+            } else {
+                arrayOf(ShellContext.SHELL_PACKAGE, authority, HelperHandoff.METHOD_ATTACH, null, extras)
+            }
+            return method.invoke(provider, *args) as? Bundle
+        }
+
         /** Get Shiina's provider through ActivityManager (as `content call` does) and hand over the Binder with the self-reported uid/pid. */
         @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
         private fun deliver(n: String?): Outcome {
@@ -169,13 +201,20 @@ object HelperProcess {
                         putLong(HelperHandoff.KEY_GAVE_UP_AT, r.gaveUpAtMs)
                     }
                 }
-                // Hand over through the resolver, not the raw provider object: the
-                // transport's call signature differs per API level (a calling-package
-                // argument on older systems, an AttributionSource from Android 12),
-                // and getting it wrong makes the provider reject the authority.
-                // The shell context reports this process as com.android.shell either
-                // way, so the provider still sees its shell caller.
-                val result = context.contentResolver.call(authority, HelperHandoff.METHOD_ATTACH, null, extras)
+                // Hand over on the provider binder fetched above, naming this process as
+                // com.android.shell explicitly. Going through the ContentResolver instead
+                // makes ActivityManager re-check the calling package, which on ROMs whose
+                // app_process thread stays bound as "android" rejects the shell caller
+                // outright ("calling package android does not match caller's uid 2000")
+                // before the provider ever sees the call. The transport's call signature
+                // differs per API level (a calling-package argument on older systems, an
+                // AttributionSource from Android 12); the resolver call remains the fallback.
+                val result = try {
+                    callHandoff(holder, authority, extras)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "direct handoff call failed, using the resolver", t)
+                    context.contentResolver.call(authority, HelperHandoff.METHOD_ATTACH, null, extras)
+                }
                 if (result?.getBoolean(HelperHandoff.KEY_ACCEPTED) != true) {
                     Log.w(TAG, "handoff rejected: ${result?.getString(HelperHandoff.KEY_REASON)}")
                     return Outcome.Rejected
