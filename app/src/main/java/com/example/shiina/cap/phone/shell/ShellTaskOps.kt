@@ -32,31 +32,36 @@ internal fun ShellService.inUseOnMainScreen(packageName: String, userId: Int? = 
 
 /**
  * IActivityTaskManager.getTasks: sorted by recency; shell holds REAL_GET_TASKS and can see every app's tasks.
- * API 33+ has an overload taking displayId, preferred; older versions take everything and filter by TaskInfo.displayId.
+ * The overload shape differs per API level: (maxNum) alone on API 29, (maxNum,
+ * ignoreChildren, needActive) added later, and a 4-parameter form taking displayId last
+ * from API 31. Prefer the display form when present (INVALID_DISPLAY = no filtering);
+ * otherwise fill whatever shape exists - first int is the cap, booleans false - and let
+ * the caller filter by TaskInfo.displayId, which exists on every supported level.
  */
-internal fun ShellService.tasksOn(displayId: Int): List<Any> {
+private fun ShellService.invokeGetTasks(displayId: Int?): List<*> {
     val methods = taskManager.javaClass.methods.filter { it.name == "getTasks" }
-    val withDisplay = methods.firstOrNull { it.parameterTypes.size == 4 }
-    val tasks = if (withDisplay != null) {
-        withDisplay.invoke(taskManager, MAX_TASKS, false, false, displayId)
-    } else {
-        methods.first { it.parameterTypes.size == 3 }.invoke(taskManager, MAX_TASKS, false, false)
-    } as List<*>
+    val method = methods.firstOrNull { it.parameterTypes.size == 4 }
+        ?: methods.maxByOrNull { it.parameterTypes.size }
+        ?: throw IllegalStateException("no getTasks on IActivityTaskManager")
+    var ints = 0
+    val args = method.parameterTypes.map { t ->
+        when {
+            t == Int::class.javaPrimitiveType -> if (ints++ == 0) MAX_TASKS else (displayId ?: Display.INVALID_DISPLAY)
+            t == Boolean::class.javaPrimitiveType -> false
+            else -> null
+        }
+    }.toTypedArray()
+    return method.invoke(taskManager, *args) as List<*>
+}
+
+internal fun ShellService.tasksOn(displayId: Int): List<Any> {
     val displayField = TASK_INFO.getField("displayId")
-    return tasks.filterNotNull().filter { displayField.getInt(it) == displayId }
+    return invokeGetTasks(displayId).filterNotNull().filter { displayField.getInt(it) == displayId }
 }
 
 /** Tasks on every display: passing INVALID_DISPLAY to the displayId overload means no display filtering. */
-internal fun ShellService.allTasks(): List<Any> {
-    val methods = taskManager.javaClass.methods.filter { it.name == "getTasks" }
-    val withDisplay = methods.firstOrNull { it.parameterTypes.size == 4 }
-    val tasks = if (withDisplay != null) {
-        withDisplay.invoke(taskManager, MAX_TASKS, false, false, Display.INVALID_DISPLAY)
-    } else {
-        methods.first { it.parameterTypes.size == 3 }.invoke(taskManager, MAX_TASKS, false, false)
-    } as List<*>
-    return tasks.filterNotNull()
-}
+internal fun ShellService.allTasks(): List<Any> =
+    invokeGetTasks(null).filterNotNull()
 
 internal fun ShellService.task(taskId: Int): Any? {
     val idField = TASK_INFO.getField("taskId")

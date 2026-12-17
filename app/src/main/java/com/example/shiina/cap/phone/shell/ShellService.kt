@@ -88,9 +88,17 @@ class ShellService(
         Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)!!
     }
 
-    /** The 12-parameter IActivityTaskManager.startActivityAsUser; looked up once and kept (Binder classes have hundreds of methods). When absent it throws on every use and callers fall back to other paths. */
+    /**
+     * IActivityTaskManager.startActivityAsUser as this system spells it: 12 parameters on
+     * API 31+ (with a callingFeatureId after the package name), 11 on API 29-30 without it.
+     * Looked up once and kept (Binder classes have hundreds of methods). When absent it
+     * throws on every use and callers fall back to other paths.
+     */
     internal val startActivityAsUser: Method by lazy {
-        taskManager.javaClass.methods.first { it.name == "startActivityAsUser" && it.parameterTypes.size == 12 }
+        val methods = taskManager.javaClass.methods.filter { it.name == "startActivityAsUser" }
+        methods.firstOrNull { it.parameterTypes.size == 12 }
+            ?: methods.firstOrNull { it.parameterTypes.size == 11 }
+            ?: methods.first()
     }
 
     override fun createDisplay(surface: Surface, width: Int, height: Int, dpi: Int): Int = try {

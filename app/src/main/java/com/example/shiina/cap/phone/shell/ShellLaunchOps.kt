@@ -46,12 +46,16 @@ internal fun ShellService.launchOptions(displayId: Int): ActivityOptions {
 }
 
 internal fun ShellService.startAsShell(intent: Intent, resolvedType: String?, options: Bundle, userId: Int, what: String): Boolean {
-    // (caller, callingPackage, callingFeatureId, intent, resolvedType, resultTo, resultWho,
-    //  requestCode, flags, profilerInfo, options, userId)
-    val result = startActivityAsUser.invoke(
-        taskManager, null, ShellContext.SHELL_PACKAGE, null, intent, resolvedType, null, null,
-        0, 0, null, options, userId,
-    ) as Int
+    // (caller, callingPackage, intent, resolvedType, resultTo, resultWho, requestCode,
+    //  flags, profilerInfo, options, userId) on API 29-30; API 31+ inserts a
+    //  callingFeatureId (null here) right after the calling package name.
+    val method = startActivityAsUser
+    val args: Array<Any?> = if (method.parameterTypes.size == 12) {
+        arrayOf(null, ShellContext.SHELL_PACKAGE, null, intent, resolvedType, null, null, 0, 0, null, options, userId)
+    } else {
+        arrayOf(null, ShellContext.SHELL_PACKAGE, intent, resolvedType, null, null, 0, 0, null, options, userId)
+    }
+    val result = method.invoke(taskManager, *args) as Int
     if (result < 0) Log.w(TAG, "startActivityAsUser($what) -> $result")
     return result >= 0
 }
