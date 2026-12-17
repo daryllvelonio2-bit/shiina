@@ -350,7 +350,7 @@ class ChatState(
         val words: String,
         /** Conversation this task was dispatched from; its result turns persist there even if the user switches away mid-run. */
         val conversationId: String? = null,
-        /** turnGeneration at dispatch; stale once the user switches conversation (stopWork bumps it). */
+        /** turnGeneration at dispatch (desk-turn staleness only; task liveness is conversation-based, see isLiveHere). */
         val generation: Long = 0L,
     ) {
         var runner: ChatLoopRunner? = null
@@ -448,10 +448,12 @@ class ChatState(
         private set
 
     /**
-     * Bumped every time the open conversation is left (stopWork). Async work
-     * captures the generation (and conversation id) at send time; once it no
-     * longer matches, that work must not paint UI into the open page or
-     * persist into the now-open conversation.
+     * Bumped every time the open conversation is left (detachConversationWork).
+     * Desk turns capture the generation (and conversation id) at send time;
+     * once it no longer matches, that desk work must not paint UI into the
+     * open page or persist into the now-open conversation. Tasks are NOT
+     * stopped by a switch: they keep running for their own conversation
+     * (see isLiveHere) and their live card is rebuilt on return.
      */
     @Volatile private var turnGeneration = 0L
 
@@ -529,8 +531,12 @@ class ChatState(
         flushQueuedSteers()
     }
 
+    /** This session belongs to the open conversation (a null conversation id counts as the open one). */
+    private fun TaskSession.inActiveConversation(): Boolean =
+        conversationId == null || conversationId == activeId
+
     private fun runningTask(): TaskSession? =
-        tasksById.values.lastOrNull { !it.finished && it.stateFlow.value !is TaskState.Idle }
+        tasksById.values.lastOrNull { !it.finished && it.inActiveConversation() && it.stateFlow.value !is TaskState.Idle }
 
     private fun flushQueuedSteers() {
         if (queuedSteers.isEmpty()) return
@@ -899,7 +905,7 @@ class ChatState(
     }
 
     private fun waitingTask(): TaskSession? = tasksById.values.lastOrNull { s ->
-        !s.finished && s.stateFlow.value.let {
+        !s.finished && s.inActiveConversation() && s.stateFlow.value.let {
             it is TaskState.WaitingInput || it is TaskState.WaitingConfirmation || it is TaskState.WaitingTakeover
         }
     }
@@ -1483,11 +1489,17 @@ class ChatState(
         }
     }
 
-    /** True while [conversationId] is still the open conversation of the generation a turn was captured in. */
+    /**
+     * True while [conversationId] is still the open conversation of the generation a turn was captured in.
+     * Desk turns use this; tasks deliberately do not: a task keeps running
+     * while its conversation is in the background, and is live again the
+     * moment the user returns to that conversation.
+     */
     private fun turnCurrent(conversationId: String?, generation: Long): Boolean =
         generation == turnGeneration && conversationId != null && conversationId == activeId
 
-    private fun TaskSession.isLiveHere(): Boolean = turnCurrent(conversationId, generation)
+    private fun TaskSession.isLiveHere(): Boolean =
+        conversationId != null && conversationId == activeId
 
     /** The conversation a turn belongs to: the open one, or the row a fresh install earns on its first message. */
     private fun activeConversationId(): String {
@@ -2026,13 +2038,16 @@ class ChatState(
     }
 
     private fun onTaskActivity(session: TaskSession, a: RunEvent.Activity) {
-        if (!session.isLiveHere()) return
         val label = a.label.ifBlank { a.kind }
         val step = TaskStep(
             label = if (a.target.isNullOrBlank()) label else "$label · ${a.target}",
             state = if (a.failed) StepState.Failed else StepState.Done,
         )
+        // Record the step even while this conversation is in the background,
+        // so the card rebuilt on return shows the whole run; only the UI
+        // painting below is for the open page.
         if (session.steps.lastOrNull() != step) session.steps += step
+        if (!session.isLiveHere()) return
         if (session.cardId != null && !needsAnswerFor(session)) {
             updateTaskCard(session) { it.copy(phase = TaskPhase.Running, steps = liveSteps(session, TaskPhase.Running)) }
         } else if (session.cardId == null) {
@@ -2114,7 +2129,9 @@ class ChatState(
 
     private fun refreshBusy() {
         val deskActive = replies.any { it.isActive }
-        val anyTask = tasksById.values.any { !it.finished }
+        // Busy/thinking describe the OPEN conversation: a task still running
+        // in a background conversation must not light this page's composer.
+        val anyTask = tasksById.values.any { !it.finished && it.inActiveConversation() }
         val nowWorking = deskActive || anyTask
         working = nowWorking
         if (nowWorking && tickerJob?.isActive != true) {
@@ -2123,7 +2140,7 @@ class ChatState(
                 while (working) { delay(1000); elapsed++ }
             }
         }
-        thinking = (deskActive && !deskStreaming) || tasksById.values.any { it.thinkingNow }
+        thinking = (deskActive && !deskStreaming) || tasksById.values.any { it.thinkingNow && it.inActiveConversation() }
         needsAnswer = waitingTask() != null
         if (!nowWorking) {
             tickerJob?.cancel()
@@ -2323,10 +2340,10 @@ class ChatState(
         }
     }
 
-    /** Shiina ChatDesk.stopAll: stop the desk's speech and every task it dispatched. */
+    /** Shiina ChatDesk.stopAll, scoped to the open conversation: stop its desk speech and its tasks (background conversations keep running). */
     fun stop() {
         stopReplies()
-        tasksById.values.filter { !it.finished }.forEach { it.stopRequested = true; it.runner?.stop() }
+        tasksById.values.filter { !it.finished && it.inActiveConversation() }.forEach { it.stopRequested = true; it.runner?.stop() }
         refreshBusy()
     }
 
@@ -2404,9 +2421,9 @@ class ChatState(
         }
     }
 
-    /** "New chat": the only action that starts a conversation with no turns (Shiina: a new conversation row). */
+    /** "New chat": the only action that starts a conversation with no turns (Shiina: a new conversation row). A task running in the conversation being left keeps running for that conversation (see [detachConversationWork]). */
     fun newChat() {
-        stopWork()
+        detachConversationWork()
         val created = store.create()
         setActive(created.id)
         store.rememberOpened(created.id)
@@ -2420,13 +2437,15 @@ class ChatState(
     /**
      * Opens a stored conversation (a drawer row): its real turns replace the page
      * and the next turn is written back to it, so reopening after a restart shows
-     * the same chat. The conversation being left is stopped first — one
-     * conversation is live at a time.
+     * the same chat. The conversation being left is detached, not stopped:
+     * its running tasks keep going in the background and finish into their
+     * own conversation; returning here rebuilds their live cards, so the run
+     * is still active and answering when the user comes back.
      */
     fun openConversation(id: String) {
         if (id == activeId && items.isNotEmpty()) return
         if (store.find(id) == null) return
-        stopWork()
+        detachConversationWork()
         setActive(id)
         store.rememberOpened(id)
         items.clear(); draft = ""; attachments.clear(); chatModel = null; pendingReplaceDraft = null
@@ -2438,16 +2457,40 @@ class ChatState(
             val prior = withContext(Dispatchers.IO) { store.turns(id) }
             if (activeId != id) return@launch
             renderTurns(prior)
+            reattachLiveTasks(id)
             refreshBusy()
         }
     }
 
-    /** Stops the desk's speech and every task of this conversation; the store keeps what was said. */
-    private fun stopWork() {
+    /**
+     * Rebuilds the live task cards of a conversation the user just returned
+     * to: tasks that kept running in the background get their card (and live
+     * Work row) back, with every step recorded while away. Terminal states
+     * are skipped - those already finished into the stored turns above.
+     */
+    private fun reattachLiveTasks(conversationId: String) {
+        for (s in tasksById.values) {
+            if (s.finished || s.conversationId != conversationId) continue
+            val st = s.stateFlow.value
+            if (st is TaskState.Idle) continue
+            if (st is TaskState.Running && taskCardIndex(s) < 0) {
+                ensureTaskCard(s, TaskPhase.Running)
+            }
+            reduceTask(s, st)
+        }
+    }
+
+    /**
+     * Leaves the open conversation without stopping its work: in-flight desk
+     * replies for it are cancelled and the desk/front-desk is dropped (it is
+     * rebuilt for the next conversation), but running tasks are untouched -
+     * their runners live in the app/service scope, their steps keep being
+     * recorded, and their result still persists to this conversation. The
+     * store keeps what was said either way.
+     */
+    private fun detachConversationWork() {
         turnGeneration++
         stopReplies()
-        tasksById.values.forEach { it.stopRequested = true; it.runner?.stop() }
-        tasksById.clear()
         tickerJob?.cancel()
         tickerJob = null
         deskScope?.cancel()
