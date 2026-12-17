@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -24,8 +26,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -112,45 +112,27 @@ fun BrowserSurface(
         }
     }
     Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(ShiinaIcons.ChevronLeft, contentDescription = "Back", tint = colors.ink)
-            }
-            Text(
-                "Browser", style = ShiinaType.Title, color = colors.ink,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = { sheet = BrowserSheet.Downloads }) {
-                Icon(ShiinaIcons.Download, contentDescription = "Downloads", tint = colors.ink)
-            }
-            IconButton(onClick = { sheet = BrowserSheet.More }) {
-                Icon(ShiinaIcons.MoreDots, contentDescription = "More", tint = colors.ink)
-            }
-        }
+        // One header row only: exit, (on a page) back/forward, address, reload,
+        // tabs and more. The start page keeps its own search field as the
+        // address entry, so the row stays slim there - no repeated bars.
+        BrowserHeader(
+            store = store,
+            tab = tab,
+            onStartPage = onStartPage,
+            tabCount = tabs.size,
+            onBack = onBack,
+            onOpenTabs = { sheet = BrowserSheet.Tabs },
+            onOpenMore = { sheet = BrowserSheet.More },
+        )
 
-        if (!onStartPage) {
-            BrowserTabStrip(
-                store = store,
-                onOpenTabsSheet = { sheet = BrowserSheet.Tabs },
-            )
+        if (!onStartPage && tabs.size > 1) {
+            BrowserTabStrip(store = store)
         }
 
         if (tab != null) {
             val url by tab.url.collectAsState()
             val progress by tab.progress.collectAsState()
             val loading by tab.loading.collectAsState()
-            if (!onStartPage) {
-                BrowserToolbar(
-                    tab = tab,
-                    store = store,
-                    onOpenMore = { sheet = BrowserSheet.More },
-                    onOpenFind = { findVisible = true },
-                )
-            }
             if (loading && progress in 1..99) {
                 LinearProgressIndicator(
                     progress = { progress / 100f },
@@ -278,7 +260,7 @@ fun BrowserSurface(
 private enum class BrowserSheet { More, Bookmarks, Tabs, History, Downloads, SiteSettings }
 
 @Composable
-private fun BrowserTabStrip(store: BrowserStore, onOpenTabsSheet: () -> Unit) {
+private fun BrowserTabStrip(store: BrowserStore) {
     val colors = LocalShiinaColors.current
     val tabs by store.tabs.collectAsState()
     val currentId by store.currentTabId.collectAsState()
@@ -318,26 +300,28 @@ private fun BrowserTabStrip(store: BrowserStore, onOpenTabsSheet: () -> Unit) {
                 }
             }
         }
-        TextButton(onClick = onOpenTabsSheet) {
-            Text("Tabs", style = ShiinaType.Caption, color = colors.accent)
-        }
     }
 }
 
 @Composable
-private fun BrowserToolbar(
-    tab: BrowserTab,
+private fun BrowserHeader(
+    tab: BrowserTab?,
     store: BrowserStore,
+    onStartPage: Boolean,
+    tabCount: Int,
+    onBack: () -> Unit,
+    onOpenTabs: () -> Unit,
     onOpenMore: () -> Unit,
-    onOpenFind: () -> Unit,
 ) {
     val colors = LocalShiinaColors.current
     val context = LocalContext.current
-    val url by tab.url.collectAsState()
-    val canBack by tab.canGoBack.collectAsState()
-    val canForward by tab.canGoForward.collectAsState()
-    var editing by remember(tab.id) { mutableStateOf(false) }
-    var draft by remember(tab.id, url) { mutableStateOf(url) }
+    val fallbackUrl = remember { kotlinx.coroutines.flow.MutableStateFlow("") }
+    val fallbackFlag = remember { kotlinx.coroutines.flow.MutableStateFlow(false) }
+    val url by (tab?.url ?: fallbackUrl).collectAsState()
+    val canBack by (tab?.canGoBack ?: fallbackFlag).collectAsState()
+    val canForward by (tab?.canGoForward ?: fallbackFlag).collectAsState()
+    var editing by remember(tab?.id) { mutableStateOf(false) }
+    var draft by remember(tab?.id, url) { mutableStateOf(url) }
     val focusManager = LocalFocusManager.current
 
     LaunchedEffect(url) {
@@ -345,77 +329,97 @@ private fun BrowserToolbar(
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().statusBarsPadding().height(52.dp).padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(
-            onClick = { tab.webView?.goBack() },
-            enabled = canBack,
-        ) {
+        // One header row for the whole browser. The start page carries its own
+        // search field, so this row stays slim there; on a page it also owns
+        // back/forward, the address field and reload.
+        IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
             Icon(
-                Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back",
-                tint = if (canBack) colors.ink else colors.ink3.copy(alpha = 0.4f),
+                ShiinaIcons.ChevronLeft, contentDescription = "Leave the browser",
+                tint = colors.ink, modifier = Modifier.size(21.dp),
             )
         }
-        IconButton(
-            onClick = { tab.webView?.goForward() },
-            enabled = canForward,
-        ) {
-            Icon(
-                Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward",
-                tint = if (canForward) colors.ink else colors.ink3.copy(alpha = 0.4f),
-            )
-        }
-        IconButton(onClick = { tab.webView?.reload() }) {
-            Icon(Icons.Filled.Refresh, contentDescription = "Reload", tint = colors.ink)
-        }
-        IconButton(onClick = {
-            val home = store.currentTab
-            home?.webView?.loadUrl("about:blank")
-                ?: ensureWebView(context, store, tab).loadUrl("about:blank")
-        }) {
-            Icon(Icons.Filled.Home, contentDescription = "Home", tint = colors.ink)
-        }
+        if (!onStartPage) {
+            IconButton(
+                onClick = { tab?.webView?.goBack() },
+                enabled = canBack,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back",
+                    tint = if (canBack) colors.ink else colors.ink3.copy(alpha = 0.4f),
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            IconButton(
+                onClick = { tab?.webView?.goForward() },
+                enabled = canForward,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward",
+                    tint = if (canForward) colors.ink else colors.ink3.copy(alpha = 0.4f),
+                    modifier = Modifier.size(21.dp),
+                )
+            }
 
-        Box(
-            modifier = Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
-                .background(colors.fill).padding(horizontal = 12.dp, vertical = 8.dp),
-        ) {
-            BasicTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                singleLine = true,
-                textStyle = TextStyle(color = colors.ink, fontSize = ShiinaType.Body.fontSize),
-                cursorBrush = SolidColor(colors.accent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(
-                    onGo = {
-                        val target = store.urlOrSearch(draft)
-                        if (target.isNotBlank()) {
-                            tab.webView?.loadUrl(target)
-                                ?: ensureWebView(context, store, tab).loadUrl(target)
+            Box(
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
+                    .background(colors.fill).padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = colors.ink, fontSize = ShiinaType.Body.fontSize),
+                    cursorBrush = SolidColor(colors.accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(
+                        onGo = {
+                            val target = store.urlOrSearch(draft)
+                            if (target.isNotBlank()) {
+                                tab?.webView?.loadUrl(target)
+                                    ?: ensureWebView(context, store, tab).loadUrl(target)
+                            }
+                            editing = false
+                            focusManager.clearFocus()
+                        },
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                    decorationBox = { inner ->
+                        if (draft.isEmpty() && !editing) {
+                            Text(
+                                "Search or enter address", style = ShiinaType.Body, color = colors.ink3,
+                            )
                         }
-                        editing = false
-                        focusManager.clearFocus()
+                        inner()
                     },
-                ),
-                modifier = Modifier.fillMaxWidth(),
-                decorationBox = { inner ->
-                    if (draft.isEmpty() && !editing) {
-                        Text(
-                            "Search or enter address", style = ShiinaType.Body, color = colors.ink3,
-                        )
-                    }
-                    inner()
-                },
+                )
+            }
+            IconButton(onClick = { tab?.webView?.reload() }, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    Icons.Filled.Refresh, contentDescription = "Reload",
+                    tint = colors.ink, modifier = Modifier.size(20.dp),
+                )
+            }
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+        IconButton(onClick = onOpenTabs, modifier = Modifier.size(36.dp)) {
+            Box(
+                modifier = Modifier.size(26.dp).clip(CircleShape).background(colors.fill),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("$tabCount", style = ShiinaType.Caption, color = colors.ink)
+            }
+        }
+        IconButton(onClick = onOpenMore, modifier = Modifier.size(36.dp)) {
+            Icon(
+                ShiinaIcons.MoreDots, contentDescription = "More",
+                tint = colors.ink, modifier = Modifier.size(21.dp),
             )
-        }
-        Spacer(Modifier.width(4.dp))
-        IconButton(onClick = onOpenMore) {
-            Icon(Icons.Filled.MoreVert, contentDescription = "More", tint = colors.ink)
-        }
-        TextButton(onClick = onOpenFind) {
-            Text("Find", style = ShiinaType.Caption, color = colors.accent)
         }
     }
 }

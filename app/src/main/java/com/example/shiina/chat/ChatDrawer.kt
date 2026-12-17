@@ -600,10 +600,11 @@ fun DrawerContent(
 
         // Floating bottom stack: undo bar (when shown), then the search pill + settings gear.
         Box(Modifier.fillMaxWidth()) {
+            // No bar background: the search pill and the settings gear float
+            // straight on the drawer, so a custom background image shows
+            // through instead of a solid strip along the bottom.
             Column(
-                Modifier.fillMaxWidth()
-                    .background(if (c.hasCustomBg) c.customScrim.copy(alpha = 0.75f) else c.bg.copy(alpha = 0.75f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 undoBar?.let { bar ->
