@@ -43,6 +43,7 @@ object RuntimePreparer {
         val app = context.applicationContext
         val st = state ?: SandboxState.get(app)
         val useDirs = dirs ?: st.dirs
+        st.refresh()
         if (!needsWork(
                 st.status.value, st.installedVersion, BundledRuntime.VERSION,
                 skipBroken = failed && !retryFailed, pendingPackages = st.pendingPackageRestore.isFile,

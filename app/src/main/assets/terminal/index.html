@@ -1,0 +1,80 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="stylesheet" href="xterm.css">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: transparent; }
+  #terminal { height: 100%; padding: 6px; box-sizing: border-box; }
+  .xterm { height: 100%; }
+</style>
+</head>
+<body>
+<div id="terminal"></div>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script>
+(function () {
+  var term = new Terminal({
+    cursorBlink: true,
+    fontSize: 14,
+    fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+    scrollback: 5000,
+    allowTransparency: true
+  });
+  var fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(document.getElementById("terminal"));
+  try { fit.fit(); } catch (e) {}
+
+  function b64ToBytes(b64) {
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  function bytesToB64(bytes) {
+    var bin = "";
+    var chunk = 8192;
+    for (var i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  window.__writeB64 = function (b64) {
+    try { term.write(b64ToBytes(b64)); } catch (e) {}
+  };
+  window.__setTheme = function (theme) {
+    try { term.options.theme = theme; } catch (e) {}
+  };
+
+  term.onData(function (data) {
+    if (window.AndroidTerminal && window.AndroidTerminal.onInput) {
+      var bytes = new TextEncoder().encode(data);
+      window.AndroidTerminal.onInput(bytesToB64(bytes));
+    }
+  });
+  term.onResize(function (size) {
+    if (window.AndroidTerminal && window.AndroidTerminal.onResize) {
+      window.AndroidTerminal.onResize(size.cols, size.rows);
+    }
+  });
+
+  function refit() {
+    try { fit.fit(); } catch (e) {}
+  }
+  window.addEventListener("resize", refit);
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", refit);
+  refit();
+  if (window.AndroidTerminal && window.AndroidTerminal.onReady) {
+    window.AndroidTerminal.onReady();
+  }
+  // Tap anywhere refocuses the terminal textarea (brings up the soft keyboard).
+  document.getElementById("terminal").addEventListener("click", function () { term.focus(); });
+  term.focus();
+})();
+</script>
+</body>
+</html>

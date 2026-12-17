@@ -418,7 +418,7 @@ fun PhoneSetupWizard(
                 }
             }
             Spacer(Modifier.height(20.dp))
-            ProgressDots(current = 2)
+            ProgressDots(current = 2, total = 4)
             Spacer(Modifier.height(12.dp))
             ShiinaButton("Start using Shiina", onDone)
             Spacer(Modifier.height(24.dp))
@@ -545,7 +545,7 @@ fun PhoneSetupWizard(
             }
         }
         Spacer(Modifier.height(16.dp))
-        ProgressDots(current = 2)
+        ProgressDots(current = 2, total = 4)
         Spacer(Modifier.height(12.dp))
         Text(
             "Not now", style = ShiinaType.Body, color = c.ink2,

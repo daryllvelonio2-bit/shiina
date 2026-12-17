@@ -1,0 +1,271 @@
+package com.example.shiina.setup
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.example.shiina.permissions2.GrantState
+import com.example.shiina.permissions2.PermissionExplainerData
+import com.example.shiina.permissions2.PermissionIntents
+import com.example.shiina.settings.DeviceAccess
+import com.example.shiina.ui.components.GroupCard
+import com.example.shiina.ui.components.GroupLabel
+import com.example.shiina.ui.components.ListRow
+import com.example.shiina.ui.components.ProgressDots
+import com.example.shiina.ui.components.ShiinaButton
+import com.example.shiina.ui.components.ValueTone
+import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.delay
+
+// ---------------------------------------------------------------------------
+// Live reads. Permission states come from PermissionExplainerData.snapshots
+// (the installed APK's real declared set + live checks); the two switch-only
+// rows come from DeviceAccess. No state is ever faked from taps.
+// ---------------------------------------------------------------------------
+
+fun readAccessPermissionStates(context: Context): Map<String, AccessState> {
+    val states = PermissionExplainerData.snapshots(context).associate { snap ->
+        snap.spec.permission to when (snap.state) {
+            GrantState.GRANTED -> AccessState.On
+            GrantState.DENIED -> AccessState.Off
+            GrantState.NOT_APPLICABLE -> AccessState.NotApplicable
+            GrantState.NOT_DECLARED -> AccessState.NotDeclared
+        }
+    }.toMutableMap()
+    // BLUETOOTH_CONNECT only exists as a runtime permission from API 31;
+    // below it checkSelfPermission can never grant, so the row would read
+    // Off forever. Treat it as not applicable there (the rest of the
+    // phone-state group still applies).
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        states["android.permission.BLUETOOTH_CONNECT"] = AccessState.NotApplicable
+    }
+    return states
+}
+
+fun readAccessDeviceStates(context: Context): Map<DeviceAccessKind, Boolean> = mapOf(
+    DeviceAccessKind.Accessibility to DeviceAccess.accessibilityEnabled(context),
+    DeviceAccessKind.NotificationListener to DeviceAccess.notificationAccessEnabled(context),
+)
+
+/** Rows visible on this device right now, read from live device state. */
+fun readAccessRows(context: Context): List<AccessRowState> =
+    evaluateAccessRows(readAccessPermissionStates(context), readAccessDeviceStates(context))
+
+/**
+ * Polls [readAccessRows] every [intervalMs] while the page is visible, plus
+ * once on every resume — returning from a system settings page therefore
+ * ticks its row immediately. Mirrors `rememberPhoneChecks` in PhoneSetupFlow.
+ */
+@Composable
+fun rememberAccessRows(intervalMs: Long = 2_000L): List<AccessRowState> {
+    val context = LocalContext.current
+    var rows by remember(context) { mutableStateOf(readAccessRows(context)) }
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) rows = readAccessRows(context)
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(context, intervalMs) {
+        while (true) {
+            delay(intervalMs)
+            rows = readAccessRows(context)
+        }
+    }
+    return rows
+}
+
+// ---------------------------------------------------------------------------
+// Runtime-request bookkeeping: Android reports "no rationale" both before the
+// first ask and after a permanent denial, so remember which permissions this
+// page has already asked about; only then fall back to App settings.
+// ---------------------------------------------------------------------------
+
+private object AccessRequestHistory {
+    private const val PREFS = "shiina_access_setup"
+
+    fun requested(context: Context): Set<String> =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getStringSet("requested", emptySet()).orEmpty()
+
+    fun record(context: Context, permissions: Collection<String>) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putStringSet("requested", requested(context) + permissions).apply()
+    }
+}
+
+private fun Context.unwrapActivity(): Activity? {
+    var ctx: Context = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext ?: return null
+    }
+    return ctx as? Activity
+}
+
+private fun settingsIntentFor(context: Context, action: AccessSettingsAction): Intent = when (action) {
+    AccessSettingsAction.Overlay -> PermissionIntents.overlaySettings(context)
+    AccessSettingsAction.Battery -> PermissionIntents.batteryOptSettings(context)
+    AccessSettingsAction.ExactAlarm -> PermissionIntents.exactAlarmSettings(context)
+    AccessSettingsAction.UsageAccess -> PermissionIntents.usageAccessSettings(context)
+    AccessSettingsAction.InstallPackages -> PermissionIntents.installPackagesSettings(context)
+    AccessSettingsAction.Notifications -> DeviceAccess.notificationsSettingsIntent(context)
+    AccessSettingsAction.NotificationListener -> DeviceAccess.notificationAccessSettingsIntent()
+    AccessSettingsAction.Accessibility -> DeviceAccess.accessibilitySettingsIntent()
+    AccessSettingsAction.AppDetails -> PermissionIntents.appDetails(context)
+}
+
+private fun openSettingsPage(context: Context, intent: Intent) {
+    runCatching { context.startActivity(intent) }
+        .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } }
+}
+
+/** Runtime permissions to ask for a row, adapted to this API level. */
+private fun runtimeFor(requirement: AccessRequirement, sdk: Int): List<String> =
+    if (requirement.id == "media" && sdk < Build.VERSION_CODES.TIRAMISU) {
+        listOf("android.permission.READ_EXTERNAL_STORAGE")
+    } else if (sdk < Build.VERSION_CODES.S) {
+        requirement.runtimePermissions.filter { it != "android.permission.BLUETOOTH_CONNECT" }
+    } else {
+        requirement.runtimePermissions
+    }
+
+/**
+ * The onboarding "App access" step: every requirement Shiina needs, live.
+ * Tapping a row either fires the in-app runtime prompt (dangerous
+ * permissions) or opens the exact system settings page for that access
+ * (special-access switches); the row re-reads on return and ticks itself.
+ * Start is always available and Not now/Skip finishes setup, matching the
+ * earlier steps' chat-only escape.
+ */
+@Composable
+fun PermissionsSetupPage(
+    onBack: () -> Unit,
+    onDone: () -> Unit,
+    onSkip: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    val context = LocalContext.current
+    val rows = rememberAccessRows()
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        // Nothing is taken from the result map itself: row states are always
+        // re-read from the device by rememberAccessRows()' poll/resume pass.
+    }
+
+    fun openRow(row: AccessRowState) {
+        val req = row.requirement
+        val runtime = runtimeFor(req, Build.VERSION.SDK_INT)
+        val activity = context.unwrapActivity()
+        val askedBefore = AccessRequestHistory.requested(context)
+        val permanentlyDenied = activity != null && runtime.isNotEmpty() &&
+            runtime.all { it in askedBefore } &&
+            runtime.none { ActivityCompat.shouldShowRequestPermissionRationale(activity, it) }
+        when {
+            row.state == AccessState.On -> openSettingsPage(context, settingsIntentFor(context, req.settingsAction))
+            permanentlyDenied -> openSettingsPage(context, PermissionIntents.appDetails(context))
+            runtime.isNotEmpty() -> {
+                AccessRequestHistory.record(context, runtime)
+                launcher.launch(runtime.toTypedArray())
+            }
+            else -> openSettingsPage(context, settingsIntentFor(context, req.settingsAction))
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding().navigationBarsPadding()
+            .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+    ) {
+        Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("App access", style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
+            Text("Skip setup", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onSkip() }.padding(8.dp))
+            Text("Back", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onBack() }.padding(8.dp))
+        }
+        Text(
+            "Everything Shiina needs to work. Tap an item and Android opens the page for it — when you come back, it ticks itself. You can change any of this later in Settings › Permissions.",
+            style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(bottom = 4.dp),
+        )
+        Text(
+            "${grantedCount(rows)} of ${rows.size} ready" +
+                if (allEssentialGranted(rows)) " · essentials done" else
+                    " · ${essentialTotal(rows) - essentialGrantedCount(rows)} essential ${if (essentialTotal(rows) - essentialGrantedCount(rows) == 1) "item" else "items"} still off",
+            style = ShiinaType.BodyStrong, color = c.ink, modifier = Modifier.padding(vertical = 8.dp),
+        )
+
+        GroupLabel("Essential")
+        GroupCard {
+            rows.filter { it.requirement.group == AccessGroup.Essential }.forEachIndexed { idx, row ->
+                AccessRowUi(row, first = idx == 0) { openRow(row) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        GroupLabel("Phone & personal data")
+        Text(
+            "Optional — also asked when a feature first needs it. Granting now means it works first time.",
+            style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(bottom = 8.dp),
+        )
+        GroupCard {
+            rows.filter { it.requirement.group == AccessGroup.PhoneData }.forEachIndexed { idx, row ->
+                AccessRowUi(row, first = idx == 0) { openRow(row) }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        ProgressDots(current = 3, total = 4)
+        Spacer(Modifier.height(12.dp))
+        ShiinaButton("Start using Shiina", onDone)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Not now", style = ShiinaType.Body, color = c.ink2,
+            modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onSkip() }.padding(10.dp),
+        )
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun AccessRowUi(row: AccessRowState, first: Boolean, onClick: () -> Unit) {
+    val on = row.state == AccessState.On
+    ListRow(
+        title = row.requirement.title,
+        subtitle = row.requirement.subtitle,
+        value = if (on) "On" else "Off",
+        valueTone = if (on) ValueTone.Ok else ValueTone.Warn,
+        first = first,
+    ) { onClick() }
+}

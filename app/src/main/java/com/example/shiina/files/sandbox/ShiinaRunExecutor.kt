@@ -118,7 +118,9 @@ class ShiinaRunExecutor internal constructor(
         workspaceMaxBytes: () -> Long = { SANDBOX_WORKSPACE_MAX_BYTES },
         onRunFinished: (workspace: String) -> Unit = {},
     ) : this(
-        dirs, { state.status.value }, { dns(context) },
+        // Refresh before reading: another instance may have finished the
+        // install; its state flow is the only one it updates.
+        dirs, { state.refresh(); state.status.value }, { dns(context) },
         sync = { SkillsSync.sync(dirs) { state.status.value is SandboxStatus.Ready } },
         skillFiles = { SkillsSync.bundled },
         startPreparing = { RuntimePreparer.ensure(context, retryFailed = true, dirs = dirs, state = state) },

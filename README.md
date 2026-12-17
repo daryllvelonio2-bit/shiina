@@ -30,7 +30,7 @@ Package `com.example.shiina`, label **Shiina**, folder `~/Documents/GitHub/shiin
 | `:app` single-activity Compose, no Scaffold/bottom bar, custom token theme | same: `ShiinaRoot` nav stack rooted at Chat, `ShiinaColors` (accent is a token, not Material primary) |
 | Chat: glass header (Menu/New · wordmark · Wave/More), 16dp bubbles, morphing composer (+/mic/send-stop), empty state, task cards, drawer | in `chat/` — empty state, user/assistant bubbles, Thinking → running task → Needs-you → Done/Failed/Cancelled flow, + sheet, in-chat model sheet, hold-to-talk Listening card, drawer with search + settings |
 | Plain-list pages: grey `#F2F2F4` bg, white 22dp group cards, 56dp TopBar | Settings home (searchable), Advanced, Models hub, role picker, providers + add-provider form, Permissions, Phone control, Appearance (`ThemeMode` app-side → `AppearanceMode` in `:core` `theme`, accent), About, Licenses |
-| Onboarding Welcome → Model → Phone control, 3 progress dots | in `setup/`; model step gates Next until a main model is picked; phone step is a 6-step checklist with Not now |
+| Onboarding Welcome → Model → Phone control → App access, 4 progress dots | in `setup/`; model step gates Next until a main model is picked; phone step is a 6-step checklist with Not now; App access (`PermissionsSetupPage`) lists every requirement live (essential + phone/personal-data groups from `PermissionExplainerData.snapshots` + `DeviceAccess`), each row opening its runtime prompt or exact system settings page and ticking itself on return |
 
 Drawer destinations open real screens: Saved tasks, Scheduled tasks, Files,
 Browser, Mini apps, AI calls, Teach Shiina, and CLI companion. Navigation

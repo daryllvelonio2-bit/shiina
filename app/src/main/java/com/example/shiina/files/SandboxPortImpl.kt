@@ -358,6 +358,10 @@ class SandboxPortImpl(
 
     override fun status(): SandboxStatus {
         val p = runtimeProbe
+        // Re-read the install record: another SandboxPortImpl instance may
+        // have finished the install (its own state flow is the only one it
+        // updates), and this cached flow would stay NotInstalled forever.
+        sandboxState.refresh()
         val s = sandboxState.status.value
         return when {
             !p.abiSupported -> SandboxStatus.Unsupported(

@@ -120,6 +120,7 @@ import com.example.shiina.settings.VendorDirectoryPage
 import com.example.shiina.settings.VendorFormPage
 import com.example.shiina.setup.ModelSetupPage
 import com.example.shiina.setup.phoneReadyNow
+import com.example.shiina.setup.PermissionsSetupPage
 import com.example.shiina.setup.PhoneSetupPage
 import com.example.shiina.setup.WelcomePage
 import com.example.shiina.device.DeviceProfiles
@@ -140,7 +141,7 @@ import com.example.shiina.ui.theme.rememberCustomBackground
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, About, Licenses, Welcome, ModelSetup, PhoneSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog }
+enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog }
 
 /** Intents MainActivity hands to the root (share-in, self-screen): set in onCreate/onNewIntent, consumed once. */
 object PendingIntents {
@@ -153,7 +154,7 @@ private val PLAIN_ROUTES = setOf(
     Route.Settings, Route.Advanced, Route.Models, Route.Providers, Route.AddProvider, Route.VendorDetail, Route.VendorForm,
     Route.RolePicker, Route.Permissions, Route.PhoneControl, Route.PhoneOps, Route.AppAccess, Route.AppPace,
     Route.SelfCheck, Route.Appearance, Route.About, Route.Licenses,
-    Route.PhoneSetup, Route.Feature,
+    Route.PhoneSetup, Route.PermissionsSetup, Route.Feature,
     Route.SavedTasks, Route.Plans, Route.Files, Route.Browser, Route.MiniApps, Route.Calls, Route.Teach,
     Route.Terminal, Route.RunDetail, Route.HowItWent,
     Route.MiniAppRun, Route.FileViewer, Route.CallHistory, Route.CallSettings, Route.CallPersona,
@@ -764,9 +765,23 @@ fun ShiinaRoot() {
                             state = settings,
                             onBack = { pop() },
                             onNotNow = {
-                                if (fromOnboarding) { onboardingDone = true; resetChat() } else pop()
+                                // Onboarding continues to the App access step; skipping
+                                // phone control does not skip the access checklist.
+                                if (fromOnboarding) push(Route.PermissionsSetup, "onboarding") else pop()
                             },
                             onDone = {
+                                if (fromOnboarding) push(Route.PermissionsSetup, "onboarding") else pop()
+                            },
+                        )
+                    }
+                    Route.PermissionsSetup -> {
+                        val fromOnboarding = entry.param == "onboarding"
+                        PermissionsSetupPage(
+                            onBack = { pop() },
+                            onDone = {
+                                if (fromOnboarding) { onboardingDone = true; resetChat() } else pop()
+                            },
+                            onSkip = {
                                 if (fromOnboarding) { onboardingDone = true; resetChat() } else pop()
                             },
                         )
