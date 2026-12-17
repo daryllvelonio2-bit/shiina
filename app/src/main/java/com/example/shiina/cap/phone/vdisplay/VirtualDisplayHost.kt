@@ -106,10 +106,16 @@ class VirtualDisplayHost private constructor(context: Context) {
             return@withLock null
         }
         val r = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, MAX_IMAGES)
+        // Attach the listener before the display exists: a frame produced before
+        // the listener is set is never notified, and a static screen then leaves
+        // the buffer queue full and starves every later frame.
+        startPump(r)
         val id = withContext(Dispatchers.IO) {
             runCatching { shell.createDisplay(r.surface, width, height, DPI) }.getOrDefault(-1)
         }
         if (id <= 0) {
+            pump?.quitSafely()
+            pump = null
             runCatching { r.close() }
             missedAt = SystemClock.uptimeMillis()
             _error.value = CREATE_FAILED
@@ -117,7 +123,6 @@ class VirtualDisplayHost private constructor(context: Context) {
             return@withLock null
         }
         reader = r
-        startPump(r)
         _displayId.value = id
         _error.value = null
         missedAt = 0L
@@ -310,6 +315,9 @@ class VirtualDisplayHost private constructor(context: Context) {
     suspend fun tap(x: Int, y: Int): Boolean = call { shell, id -> shell.injectTap(id, x, y) }
 
     suspend fun key(keyCode: Int): Boolean = call { shell, id -> shell.injectKey(id, keyCode) }
+
+    /** Leave the app in front on Shiina's screen: the display has no launcher, so home closes what is open on it. */
+    suspend fun home(): Boolean = call { shell, id -> shell.homeDisplay(id) }
 
     /** Ctrl+[keyCode] on Shiina's screen; only Ctrl+A and Ctrl+V pass at the helper. */
     suspend fun chord(keyCode: Int): Boolean = call { shell, id -> shell.injectCtrlKey(id, keyCode) > 0 }

@@ -237,6 +237,8 @@ class ShizukuShellUserService : IShiinaShell.Stub {
 
     override fun keyInjectState(): Int = delegate.keyInjectState()
 
+    override fun homeDisplay(displayId: Int): Boolean = delegate.homeDisplay(displayId)
+
     override fun destroy() {
         runCatching { delegate.releaseAll() }
         exitProcess(0)

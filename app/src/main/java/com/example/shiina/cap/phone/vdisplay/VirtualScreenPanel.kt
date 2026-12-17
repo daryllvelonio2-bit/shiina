@@ -92,7 +92,7 @@ fun VirtualScreenPanel() {
                         IconButton(onClick = { scope.launch { host.key(KeyEvent.KEYCODE_BACK) } }) {
                             Icon(ShiinaIcons.ChevronLeft, contentDescription = "Back", tint = c.ink, modifier = Modifier.size(22.dp))
                         }
-                        IconButton(onClick = { scope.launch { host.key(KeyEvent.KEYCODE_HOME) } }) {
+                        IconButton(onClick = { scope.launch { host.home() } }) {
                             Icon(ShiinaIcons.Home, contentDescription = "Home", tint = c.ink, modifier = Modifier.size(22.dp))
                         }
                         IconButton(onClick = { scope.launch { host.stop() } }) {

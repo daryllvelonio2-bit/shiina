@@ -92,5 +92,7 @@ interface IShiinaShell {
     int keyInjectState() = 68;
     @nullable String[] audibleApps(int displayId, in String[] keys) = 69;
     boolean silencePlayers(String packageName, int userId) = 70;
+    // Close the tasks open on one of Shiina's displays ("home": the display has no launcher).
+    boolean homeDisplay(int displayId) = 71;
     void destroy() = 16777114;
 }

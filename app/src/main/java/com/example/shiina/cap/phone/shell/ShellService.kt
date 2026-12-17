@@ -439,6 +439,9 @@ class ShellService(
     // Key, text, and touch injection are in ShellInputOps.kt.
     override fun injectKey(displayId: Int, keyCode: Int): Boolean = sendKey(displayId, keyCode)
 
+    /** Home on Shiina's screen: close what is open on that display (it has no launcher to return to). */
+    override fun homeDisplay(displayId: Int): Boolean = homeDisplayOnScreen(displayId)
+
     /** Ctrl+A / Ctrl+V on our own virtual display, sending modifier down and up together; a failed modifier release does not mark already-sent body keys as unsent. */
     override fun injectCtrlKey(displayId: Int, keyCode: Int): Int = sendCtrlKey(displayId, keyCode)
 

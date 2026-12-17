@@ -123,9 +123,24 @@ internal fun ShellService.setFullscreenWindowingMode(displayId: Int) {
     }
 }
 
+/** Leave what Shiina's screen shows: the virtual display has no launcher, so home closes the tasks open on it. */
+internal fun ShellService.homeDisplayOnScreen(displayId: Int): Boolean {
+    if (!ownDisplay(displayId)) return false
+    return try {
+        val idField = TASK_INFO.getField("taskId")
+        for (task in tasksOn(displayId)) removeTask(idField.getInt(task))
+        tasksOn(displayId).isEmpty()
+    } catch (t: Throwable) {
+        Log.w(TAG, "homeDisplay failed", t)
+        false
+    }
+}
+
 /** IWindowManager.setDisplayImePolicy: the IME never pops onto the user's main screen. See IME_POLICY for the chosen strategy. */
 @SuppressLint("PrivateApi")
 internal fun ShellService.setImePolicy(displayId: Int) {
+    // Per-display IME policy exists from Android 11; below it the call would only log a missing-method warning.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
     runCatching {
         val wm = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null)!!
         wm.javaClass.getMethod("setDisplayImePolicy", Int::class.java, Int::class.java).invoke(wm, displayId, IME_POLICY)
