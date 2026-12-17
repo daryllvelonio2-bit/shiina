@@ -2489,9 +2489,25 @@ class ChatState(
         return true
     }
 
-    /** Live screenshot PNG bytes via the real a11y port (A17/P60); null when unavailable/protected. */
-    suspend fun liveScreenshotPng(): ByteArray? =
-        runCatching { com.example.shiina.a11y.AnyAppScreenPort(appContext).screenshotPng() }.getOrNull()
+    /**
+     * Live agent-screen frame for the PiP/takeover preview, best source first:
+     * Shiina's own virtual display while it is up ([VirtualDisplayHost] frames),
+     * then the built-in browser's current page (drawn from its WebView, so web
+     * tasks show on Android 10 too), then the a11y main-screen capture
+     * (Android 11+ only). Null when none of them has a frame.
+     */
+    suspend fun liveScreenshotPng(): ByteArray? {
+        runCatching {
+            val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(appContext)
+            if (host.displayId.value > 0) host.frames.value?.let { return it }
+        }
+        runCatching {
+            val store = com.example.shiina.browser.BrowserStore.of(appContext)
+            val tab = store.currentTab
+            if (tab != null && tab.url.value.isNotBlank()) store.webPort.screenshotPng()?.let { return it }
+        }
+        return runCatching { com.example.shiina.a11y.AnyAppScreenPort(appContext).screenshotPng() }.getOrNull()
+    }
 
     /** P60/P61: the live task waiting on the user, if any (for the PiP/takeover chrome). */
     fun awaitingTaskCard(): TaskCard? {

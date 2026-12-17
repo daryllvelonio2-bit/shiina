@@ -279,7 +279,7 @@ fun ChatScreen(
                             )
                             DeskTaskExtras(item.card)
                         }
-                        is ChatItem.Work -> WorkBlock(item.progress, item.steps, item.elapsedSeconds, onSeeProcess = { onOpenRunDetail(item.taskId) }, onSeeHowItWent = { onOpenHowItWent(item.taskId) })
+                        is ChatItem.Work -> WorkBlock(item.progress, item.elapsedSeconds)
                     }
                 }
                 if (state.thinking) {

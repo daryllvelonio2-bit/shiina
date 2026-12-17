@@ -312,52 +312,20 @@ fun CitiesDots() {
     }
 }
 
+/**
+ * Live header for a running task: status dot, current label and elapsed time
+ * only. The step list and the process links live on the task card below
+ * ([DeskTaskCardView]) — showing them here as well duplicated the same run.
+ */
 @Composable
-fun WorkBlock(progress: String, steps: List<TaskStep>, elapsedSeconds: Int, paused: Boolean = false, onSeeProcess: () -> Unit = {}, onSeeHowItWent: () -> Unit = {}) {
+fun WorkBlock(progress: String, elapsedSeconds: Int, paused: Boolean = false) {
     val c = LocalShiinaColors.current
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (paused) Box(Modifier.size(9.dp).clip(CircleShape).background(c.warnSolid))
-            else PulsingDot(c.accent)
-            Spacer(Modifier.size(8.dp))
-            Text(if (paused) "Paused" else progress, style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp)), color = c.ink, modifier = Modifier.weight(1f), maxLines = 1)
-            Text(ChatLogic.formatClock(elapsedSeconds), style = ShiinaType.Hint, color = c.ink3)
-        }
-        if (steps.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            steps.takeLast(5).forEachIndexed { idx, step ->
-                Row {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            Modifier.size(6.dp).clip(CircleShape)
-                                .background(when (step.state) { StepState.Current -> if (paused) c.warnSolid else c.accent; StepState.Failed -> c.bad; else -> c.ink3 }),
-                        )
-                        if (idx < steps.takeLast(5).lastIndex) Box(Modifier.size(width = 1.dp, height = 14.dp).background(c.hair))
-                    }
-                    Spacer(Modifier.size(10.dp))
-                    Column(Modifier.padding(bottom = 6.dp)) {
-                        Text(
-                            step.label,
-                            style = ShiinaType.Caption.copy(fontWeight = if (step.state == StepState.Current) androidx.compose.ui.text.font.FontWeight.Medium else androidx.compose.ui.text.font.FontWeight.Normal),
-                            color = if (step.state == StepState.Current) c.ink else c.ink2,
-                        )
-                        if (step.subtask != null) Text(step.subtask, style = ShiinaType.Hint, color = c.ink3)
-                    }
-                }
-            }
-        }
-        Row(Modifier.padding(start = 16.dp, top = 4.dp)) {
-            Text(
-                "See how it went ›",
-                style = ShiinaType.Caption, color = c.ink3,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onSeeHowItWent() }.padding(4.dp),
-            )
-            Spacer(Modifier.size(8.dp))
-            Text(
-                "See process ›", style = ShiinaType.Caption, color = c.accent,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onSeeProcess() }.padding(4.dp),
-            )
-        }
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (paused) Box(Modifier.size(9.dp).clip(CircleShape).background(c.warnSolid))
+        else PulsingDot(c.accent)
+        Spacer(Modifier.size(8.dp))
+        Text(if (paused) "Paused" else progress, style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp)), color = c.ink, modifier = Modifier.weight(1f), maxLines = 1)
+        Text(ChatLogic.formatClock(elapsedSeconds), style = ShiinaType.Hint, color = c.ink3)
     }
 }
 

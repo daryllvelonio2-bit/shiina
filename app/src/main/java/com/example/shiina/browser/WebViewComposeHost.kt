@@ -78,6 +78,19 @@ fun isMainThread(): Boolean = Looper.myLooper() == Looper.getMainLooper()
 
 /** Draws [view] into a new bitmap (the page's currently laid-out pixels). */
 fun drawToBitmap(view: View): Bitmap? {
+    // A WebView the agent created headlessly (never hosted in the browser UI)
+    // has no size until something lays it out; give it one screen-sized pass
+    // so its page can still be drawn for a screenshot.
+    if (view.width <= 0 || view.height <= 0) {
+        runCatching {
+            val metrics = view.context.resources.displayMetrics
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(metrics.widthPixels, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST),
+            )
+            view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+        }
+    }
     val w = view.width
     val h = view.height
     if (w <= 0 || h <= 0) return null

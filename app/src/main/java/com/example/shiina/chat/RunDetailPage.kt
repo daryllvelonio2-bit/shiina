@@ -315,7 +315,7 @@ fun AgentPip(
             Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
                 val bmp = remember(png) { png?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
                 if (bmp != null) {
-                    Image(bmp.asImageBitmap(), contentDescription = "Live agent screen", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)))
+                    Image(bmp.asImageBitmap(), contentDescription = "Live agent screen", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)))
                 } else {
                     Text("screen unavailable", style = ShiinaType.Hint, color = c.ink3)
                 }
