@@ -303,8 +303,12 @@ object SandboxRuntimeProbe {
 
 class SandboxPortImpl(
     context: Context,
-    /** The user allows sandbox networking (Settings owns this switch; when not granted treat as off, never default on). */
-    private val allowNetwork: () -> Boolean = { false },
+    /**
+     * Fallback for the sandbox-networking switch only when Settings has never
+     * stored one (defaults on, see [com.example.shiina.files.sandbox.SandboxState]);
+     * once stored, the persisted value in sandbox-settings.json wins everywhere.
+     */
+    private val allowNetwork: () -> Boolean = { true },
     /** Per-workspace cap (Settings owns this tier); when null use the core default [SANDBOX_WORKSPACE_MAX_BYTES]. */
     private val workspaceMax: () -> Long = { SANDBOX_WORKSPACE_MAX_BYTES },
 ) : SandboxPort {
@@ -351,7 +355,10 @@ class SandboxPortImpl(
 
     private val executor = com.example.shiina.files.sandbox.ShiinaRunExecutor(
         appContext, sandboxDirs, sandboxState,
-        allowNetwork = allowNetwork,
+        // The persisted switch is authoritative (read fresh from
+        // sandbox-settings.json on every run); allowNetwork only supplies
+        // the absent-setting fallback inside SandboxState.
+        allowNetwork = { sandboxState.networkAllowed },
         workspaceMaxBytes = workspaceMax,
         onRunFinished = { workspace -> sizes.remove(workspace) },
     )
@@ -378,13 +385,18 @@ class SandboxPortImpl(
                 else -> SandboxStatus.Broken(
                     "The Linux runtime is only partly present on this device (${p.missingDescription()}).")
             }
-            s is SandboxStatus.Ready && p.fullyPresent -> SandboxStatus.Ready(network = allowNetwork())
+            s is SandboxStatus.Ready && p.fullyPresent -> SandboxStatus.Ready(network = sandboxState.networkAllowed)
             s is SandboxStatus.Ready -> SandboxStatus.Broken(p.missingDescription())
             else -> s // Installing / NotInstalled / Broken from SandboxState
         }
     }
 
-    override fun networkAllowed(): Boolean = allowNetwork()
+    override fun networkAllowed(): Boolean = sandboxState.networkAllowed
+
+    /** Persist the sandbox-networking switch (Settings > Sandbox); every run re-reads it, so it applies without a restart. */
+    fun setNetworkAllowed(value: Boolean) {
+        sandboxState.networkAllowed = value
+    }
 
     override suspend fun run(
         workspace: String, argv: List<String>, cwd: String?, timeoutMs: Long, onProgress: (String) -> Unit,

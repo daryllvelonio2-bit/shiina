@@ -23,11 +23,12 @@ import java.nio.file.LinkOption
 // Shiina's SandboxState (Apache-2.0) with Shiina adaptations:
 //  - Shiina's tr(R.string...) status texts become the plain English strings from
 //    Shiina's values/strings_sandbox.xml (Shiina has no i18n tr() here).
-//  - networkAllowed: Shiina's local-customisation default was ON. Shiina's rule
-//    (SandboxPortImpl "when not granted treat as off, never default on") is the opposite, so the
-//    absent-setting default is injected ([defaultNetworkAllowed], wired to
-//    SandboxPortImpl's allowNetwork lambda) instead of Shiina's hardcoded true.
-//    The sandbox-settings.json value, when ever written, still wins.
+//  - networkAllowed: default ON (user decision, 2026-12-18: the Linux
+//    sandbox is useless for fetch/download work with the network cut, and
+//    it runs only the user's own scripts on their own device). The absent-
+//    setting fallback is injected ([defaultNetworkAllowed], wired to
+//    SandboxPortImpl's allowNetwork lambda, defaulting to true like here);
+//    the sandbox-settings.json value, when ever written, still wins.
 //  - Shiina read the process singleton from SandboxOwner (the Application).
 //    Shiina has no SandboxOwner, so [get] keeps its own @Volatile singleton;
 //    the first caller's [SandboxTree] (pass SandboxPortImpl.tree) is the one
@@ -47,9 +48,9 @@ class SandboxState internal constructor(
     internal val dirs: SandboxDirs,
     private val settingsFile: File,
     private val abis: () -> List<String>,
-    private val defaultNetworkAllowed: () -> Boolean = { false },
+    private val defaultNetworkAllowed: () -> Boolean = { true },
 ) {
-    constructor(context: Context, tree: SandboxTree = SandboxTree(), defaultNetworkAllowed: () -> Boolean = { false }) : this(
+    constructor(context: Context, tree: SandboxTree = SandboxTree(), defaultNetworkAllowed: () -> Boolean = { true }) : this(
         SandboxDirs(context, tree), File(context.filesDir, "sandbox-settings.json"), { Build.SUPPORTED_ABIS.toList() }, defaultNetworkAllowed,
     )
 
@@ -60,7 +61,7 @@ class SandboxState internal constructor(
     private val _status = MutableStateFlow(read())
     val status: StateFlow<SandboxStatus> = _status.asStateFlow()
 
-    /** "Allow sandbox networking"; when Settings has never stored it, use the wiring-injected default (Shiina defaults off, see the file header), never hard-coded true. */
+    /** "Allow sandbox networking"; when Settings has never stored it, use the wiring-injected default (on, see the file header). */
     var networkAllowed: Boolean
         get() = settings()["networkAllowed"]?.jsonPrimitive?.booleanOrNull ?: defaultNetworkAllowed()
         set(value) { putSetting("networkAllowed", JsonPrimitive(value)); refresh() }
@@ -159,11 +160,11 @@ class SandboxState internal constructor(
          * The copy in this process (call once at wiring time and pass in the shared tree): installer, preparer and runner see the same state.
          * Shiina takes it from SandboxOwner (the Application implementation); Shiina has no such interface, so keep the singleton here (lazy, first caller fixes the tree).
          */
-        fun get(context: Context): SandboxState = get(context, tree = null, defaultNetworkAllowed = { false })
+        fun get(context: Context): SandboxState = get(context, tree = null, defaultNetworkAllowed = { true })
 
         /** The first constructor fixes [dirs]' tree and default networking switch; later arguments only take effect while the singleton does not yet exist. */
         @Synchronized
-        fun get(context: Context, tree: SandboxTree?, defaultNetworkAllowed: () -> Boolean = { false }): SandboxState =
+        fun get(context: Context, tree: SandboxTree?, defaultNetworkAllowed: () -> Boolean = { true }): SandboxState =
             instance ?: SandboxState(context.applicationContext, tree ?: SandboxTree(), defaultNetworkAllowed).also { instance = it }
 
         private fun readJson(f: File): Map<String, JsonElement> =

@@ -6,15 +6,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import com.example.shiina.files.SandboxPortImpl
 import com.example.shiina.settings.AppFacts
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.ShiinaSwitch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -42,6 +46,11 @@ fun SandboxRoot(onBack: () -> Unit) {
     val sandboxPortPresent = remember {
         runCatching { Class.forName("com.example.shiina.files.SandboxPortImpl") }.isSuccess
     }
+    // The networking switch writes the same persisted sandbox-settings.json
+    // value every run re-reads (SandboxPortImpl.setNetworkAllowed).
+    val sandboxPort = remember(context) { SandboxPortImpl(context.applicationContext) }
+    var networkOn by remember(context) { mutableStateOf(sandboxPort.networkAllowed()) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(context) {
         withContext(Dispatchers.IO) {
@@ -69,6 +78,20 @@ fun SandboxRoot(onBack: () -> Unit) {
                 "Workspace (filesDir/workspace)",
                 value = workspaceBytes?.let { AppFacts.formatBytes(it) } ?: "Reading…",
                 chevron = false,
+            )
+            ListRow(
+                title = "Allow sandbox networking",
+                subtitle = "Commands in the Linux sandbox can reach the internet (DNS, downloads, APIs).",
+                chevron = false,
+                trailing = {
+                    ShiinaSwitch(
+                        checked = networkOn,
+                        onCheckedChange = { on ->
+                            networkOn = on
+                            scope.launch(Dispatchers.IO) { sandboxPort.setNetworkAllowed(on) }
+                        },
+                    )
+                },
             )
         }
         GroupLabel("Workspaces (filesDir/workspaces)")
