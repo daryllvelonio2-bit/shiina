@@ -5,6 +5,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# The release step publishes the APK this build produced, so the app's own
+# Update page (update/Updater.kt) has something to download and install.
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -37,9 +42,35 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
       - name: Build and test
+        env:
+          # Monotonic build number: versionName 0.1.<run>, versionCode 1000+run,
+          # so Android accepts the APK as an update and the in-app updater can
+          # tell newer from current.
+          SHIINA_BUILD_NUMBER: ${{ github.run_number }}
         run: ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug --console=plain
       - uses: actions/upload-artifact@v4
         with:
           name: shiina-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      # Rolling release: one release per build, marked latest, carrying the APK.
+      # The Update page reads releases/latest, downloads the asset, verifies the
+      # digest/size, then hands it to Android's installer.
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="0.1.${GITHUB_RUN_NUMBER}"
+          TAG="v${VERSION}"
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          cp "$APK" "shiina-${VERSION}-debug.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release delete "$TAG" --yes --cleanup-tag
+          fi
+          gh release create "$TAG" "shiina-${VERSION}-debug.apk#shiina-debug.apk" \
+            --title "Shiina ${VERSION}" \
+            --notes "Automatic build of ${GITHUB_SHA:0:7} on main." \
+            --latest

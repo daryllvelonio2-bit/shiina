@@ -330,6 +330,17 @@ object PermissionExplainerData {
                     "Scoped storage replaced shared-storage reads at API 33; the manifest caps " +
                         "READ_EXTERNAL_STORAGE at maxSdkVersion 32, so it is not applicable on this device (API $sdk)"
 
+                // The READ_MEDIA_* pair only exists from API 33; below that the
+                // readable grant is READ_EXTERNAL_STORAGE, so a tap here could
+                // never grant anything and the app still could not read media.
+                spec.permission in setOf(
+                    "android.permission.READ_MEDIA_IMAGES",
+                    "android.permission.READ_MEDIA_VIDEO",
+                    "android.permission.READ_MEDIA_AUDIO",
+                ) && sdk < Build.VERSION_CODES.TIRAMISU -> GrantState.NOT_APPLICABLE to
+                    "Partial media access starts at API 33; on this device (API $sdk) " +
+                        "READ_EXTERNAL_STORAGE is the grant that lets Shiina read photos"
+
                 (spec.permission == "android.permission.FOREGROUND_SERVICE_DATA_SYNC" ||
                     spec.permission == "android.permission.FOREGROUND_SERVICE_SPECIAL_USE") &&
                     sdk < Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> GrantState.NOT_APPLICABLE to

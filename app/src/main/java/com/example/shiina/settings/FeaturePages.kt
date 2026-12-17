@@ -62,6 +62,7 @@ import com.example.shiina.runrecords.RunRecordsRoot
 import com.example.shiina.skills.KnowledgeRoot
 import com.example.shiina.skills.SkillsRoot
 import com.example.shiina.update.UpdateMirrorsRoot
+import com.example.shiina.update.UpdateAppPage
 import com.example.shiina.update.UpdateRootSection
 import com.example.shiina.setup.PhoneSetupPorts
 import com.example.shiina.setup.copyToClipboard
@@ -137,6 +138,8 @@ object Feature {
     const val SOURCE = "Source code"
     const val GUIDE = "Guide"
     const val RELEASES = "Release notes"
+    /** One-tap in-app update: check, download, verify, hand to Android's installer. */
+    const val UPDATE = "Update"
     const val DOWNLOAD = "Download sources"
     const val FEEDBACK = "Send feedback"
 
@@ -152,7 +155,7 @@ object Feature {
         MCP, SKILLS, PERSONA, MEMORY, PROXY, PACE, WEB_SEARCH, ENV_VARS,
         ADVANCED_MODEL, FLOATING, CONNECT, NOTIFICATIONS, DEV, SKIP_ADS, TOKEN, VOICE,
         APP_ACCESS, PLUGINS, RUNTIME, FOLDER, DEVICE_DIRECTORIES, BACKUP, COMPUTER, SHIZUKU, ROOT, MESSAGING,
-        SOURCE, GUIDE, RELEASES, DOWNLOAD, FEEDBACK, LANGUAGE, IMAGE_MODEL, VIDEO_MODEL,
+        SOURCE, GUIDE, RELEASES, DOWNLOAD, FEEDBACK, LANGUAGE, IMAGE_MODEL, VIDEO_MODEL, UPDATE,
         // Host-integration mounts (2026-12-15 wave): each key below has a
         // real [FeaturePage] branch mounting its root. Kept in `all` so
         // ShiinaApp's Route.Feature gate accepts them instead of falling
@@ -245,6 +248,7 @@ fun FeaturePage(
         Feature.SOURCE -> LinkPage(Feature.SOURCE, SettingsLinks.sourceCode(), onBack)
         Feature.GUIDE -> KnowledgeRoot(onBack)
         Feature.RELEASES -> ReleasesPage(onBack)
+        Feature.UPDATE -> UpdateAppPage(onBack)
         Feature.DOWNLOAD -> LinkPage(Feature.DOWNLOAD, SettingsLinks.downloadSources(), onBack)
         Feature.FEEDBACK -> LinkPage(Feature.FEEDBACK, SettingsLinks.sendFeedback(), onBack)
         Feature.PLUGINS -> PluginsPage(context, onBack)

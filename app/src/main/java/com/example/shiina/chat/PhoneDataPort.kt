@@ -1623,6 +1623,10 @@ class AndroidMediaImporter(private val context: Context) :
 
     override suspend fun import(id: String, workspace: String): com.example.shiina.core.workspace.DeviceFileImport =
         withContext(Dispatchers.IO) {
+            // Air the real permission first: on this phone the readable grant is
+            // READ_EXTERNAL_STORAGE (API 29), not the READ_MEDIA_* pair, and a
+            // silent denial used to surface as a generic "copy_failed".
+            if (!mediaReadable()) throw SecurityException("permission_missing")
             val uri = parseMediaUri(id) ?: throw IllegalArgumentException("Unknown media id: $id")
             val resolver = appContext.contentResolver
             val root = SandboxWorkspaceDirs.dirFor(appContext, workspace)
@@ -1630,7 +1634,14 @@ class AndroidMediaImporter(private val context: Context) :
             val displayName = workspaceSafeName(queryDisplayName(uri) ?: "media_${System.currentTimeMillis()}")
             val (actual, g) = gate.createNumbered(root, "inbox", displayName)
             try {
-                resolver.openInputStream(uri)?.use { input ->
+                val input = try {
+                    resolver.openInputStream(uri)
+                } catch (e: java.io.FileNotFoundException) {
+                    // MediaStore answers a denied read with "file not found".
+                    if (!mediaReadable()) throw SecurityException("permission_missing")
+                    throw IllegalStateException("Could not open $id: ${e.message ?: "not found"}")
+                } ?: throw IllegalStateException("Could not open media: $id")
+                input.use { input ->
                     g.output().use { out ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
@@ -1639,7 +1650,7 @@ class AndroidMediaImporter(private val context: Context) :
                             out.write(buf, 0, n)
                         }
                     }
-                } ?: throw IllegalStateException("Could not open media: $id")
+                }
                 com.example.shiina.core.workspace.DeviceFileImport(
                     "${com.example.shiina.core.workspace.SandboxPaths.WORKSPACE}/inbox/$actual",
                     g.currentSize(),
@@ -1652,21 +1663,60 @@ class AndroidMediaImporter(private val context: Context) :
             }
         }
 
+    /** True when this build may read the user's media on this Android version. */
+    private fun mediaReadable(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        granted(Manifest.permission.READ_MEDIA_IMAGES) ||
+            granted(Manifest.permission.READ_MEDIA_VIDEO) ||
+            granted(Manifest.permission.READ_MEDIA_AUDIO)
+    } else {
+        granted(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    private fun granted(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(appContext, permission) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Accepts what the read tools hand back: a content uri, a `file://` uri, a
+     * bare MediaStore id, or a plain path from the file listing (which scoped
+     * storage forbids opening directly, so it is resolved through MediaStore).
+     */
     private fun parseMediaUri(id: String): Uri? {
-        if (id.startsWith("content://")) return Uri.parse(id)
-        if (id.startsWith("file://")) return Uri.parse(id)
+        val trimmed = id.trim()
+        if (trimmed.startsWith("content://")) return Uri.parse(trimmed)
+        if (trimmed.startsWith("file://")) {
+            return fromPath(Uri.decode(trimmed.removePrefix("file://"))) ?: Uri.parse(trimmed)
+        }
+        if (trimmed.startsWith("/")) return fromPath(trimmed)
         // Bare numeric id: try images, then video, then audio.
-        val numeric = id.toLongOrNull() ?: return null
+        val numeric = trimmed.toLongOrNull() ?: return null
         listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
             .forEach { base ->
                 val uri = Uri.withAppendedPath(base, numeric.toString())
-                val exists = runCatching {
+                val open = runCatching {
                     appContext.contentResolver.openFileDescriptor(uri, "r")?.close()
                     true
-                }.getOrDefault(false)
-                if (exists) return uri
+                }
+                open.onFailure { e ->
+                    // A denied read is a permission answer, not "this id is gone".
+                    if (e is SecurityException) throw SecurityException("permission_missing")
+                }
+                if (open.getOrDefault(false)) return uri
             }
         return null
+    }
+
+    /** The MediaStore row for an absolute path (DATA is still readable with storage access on API 29). */
+    private fun fromPath(path: String): Uri? {
+        val uri = runCatching {
+            appContext.contentResolver.query(
+                MediaStore.Files.getContentUri("external"),
+                arrayOf(MediaStore.MediaColumns._ID),
+                "${MediaStore.MediaColumns.DATA} = ?",
+                arrayOf(path),
+                null,
+            )?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+        }.getOrNull() ?: return null
+        return Uri.withAppendedPath(MediaStore.Files.getContentUri("external"), uri.toString())
     }
 
     private fun queryDisplayName(uri: Uri): String? {

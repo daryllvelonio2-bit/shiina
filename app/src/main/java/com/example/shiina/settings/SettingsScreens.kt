@@ -1411,7 +1411,6 @@ fun AboutPage(version: String, build: String, onBack: () -> Unit, onLicenses: ()
     val context = LocalContext.current
     // Real values only: version identity from PackageManager, the rest from AppFacts.
     val versionInfo = remember { AppFacts.appVersion(context, AppFacts.fallbackVersion(version, 1L)) }
-    var updateLabel by remember { mutableStateOf<String?>(null) }
     // StatFs and a directory walk are not free, so read them off the main thread once per visit.
     var storage by remember { mutableStateOf<StorageFacts?>(null) }
     var dataUsage by remember { mutableStateOf<AppDataUsage?>(null) }
@@ -1436,8 +1435,8 @@ fun AboutPage(version: String, build: String, onBack: () -> Unit, onLicenses: ()
         GroupCard {
             ListRow(
                 "Check for updates", icon = Icons.Filled.Info, first = true,
-                subtitle = updateLabel ?: "Tap to check", chevron = true,
-            ) { updateLabel = AppFacts.updateCheckLabel(AppFacts.checkForUpdates()) }
+                subtitle = "Checks this project's releases and can install the APK here", chevron = true,
+            ) { onPlaceholder(Feature.UPDATE) }
             ListRow("Device", subtitle = AppFacts.deviceLabel(AppFacts.deviceFacts()), chevron = false)
             ListRow("Android", subtitle = AppFacts.osLabel(AppFacts.osFacts()), chevron = false)
             ListRow("Storage", subtitle = storage?.let { AppFacts.storageLabel(it) } ?: "Reading…", chevron = false)

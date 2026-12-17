@@ -9,6 +9,14 @@ val gitHash: String = runCatching {
     providers.exec { commandLine("git", "rev-parse", "--short=7", "HEAD") }.standardOutput.asText.get().trim()
 }.getOrNull()?.takeIf { it.isNotEmpty() } ?: "dev"
 
+/**
+ * Monotonic per-build number. CI passes the workflow run number so every
+ * published build outranks the last one: Android accepts it as an update and
+ * the in-app updater (update/Updater.kt) can tell "newer" from "current".
+ * Absent locally, the version stays the plain source default.
+ */
+val buildNumber: Int = (System.getenv("SHIINA_BUILD_NUMBER") ?: "").trim().toIntOrNull() ?: 0
+
 android {
     namespace = "com.example.shiina"
     compileSdk = 36
@@ -17,10 +25,26 @@ android {
         applicationId = "com.example.shiina"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 1000 + buildNumber
+        versionName = if (buildNumber > 0) "0.1.$buildNumber" else "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GIT_HASH", "\"$gitHash\"")
+    }
+
+    signingConfigs {
+        // One checked-in debug key, so every build has the same signature and an
+        // installed Shiina can replace itself through Android's installer. A
+        // per-runner generated debug key made that impossible (signature
+        // mismatch). Debug-only: never used to sign a release build.
+        val sharedDebug = rootProject.file("ci/ci-debug.keystore")
+        if (sharedDebug.isFile) {
+            getByName("debug") {
+                storeFile = sharedDebug
+                storePassword = "android"
+                keyAlias = "shiinadebug"
+                keyPassword = "android"
+            }
+        }
     }
 
     buildTypes {

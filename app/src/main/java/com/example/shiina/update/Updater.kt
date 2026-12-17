@@ -18,6 +18,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -201,6 +202,10 @@ object UpdateReadyStore {
         val p = prefs(context)
         val tag = p.getString(KEY_TAG, null)?.takeIf { it.isNotBlank() } ?: return null
         if (p.getString(KEY_DISMISSED, null) == tag) return null
+        // A finished install leaves the old tag on disk: offer it only while it
+        // is still newer than the running build, never as a permanent prompt.
+        val newer = Updater.compareVersionNames(tag, BuildConfig.VERSION_NAME)
+        if (newer != null && newer <= 0) return null
         val path = p.getString(KEY_FILE, null)?.takeIf { it.isNotBlank() } ?: return null
         if (!File(path).isFile) return null
         return ReadyUpdate(tag, path, p.getBoolean(KEY_VERIFIED, false))
@@ -466,6 +471,36 @@ object Updater {
             context.startActivity(intent)
             InstallResult.Opened
         }.getOrElse { InstallResult.Failed(UpdateError.Io(describe(it))) }
+    }
+
+    /**
+     * Checks the downloaded file really is a newer build of this same app signed
+     * by the key that signed the installed one. Android would refuse a mismatch
+     * at install time anyway; failing here says why instead of dying silently.
+     */
+    fun verifyApk(context: Context, file: File): UpdateError? {
+        val pm = context.packageManager
+        val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        val archive = pm.getPackageArchiveInfo(file.absolutePath, flags)
+            ?: return UpdateError.Io("The download is not a readable APK")
+        if (archive.packageName != context.packageName) {
+            return UpdateError.Io("The download is a different app (${archive.packageName})")
+        }
+        val installed = runCatching { pm.getPackageInfo(context.packageName, flags) }.getOrNull()
+        val newSigs = archive.signingInfo?.apkContentsSigners?.map { it.toCharsString() }.orEmpty()
+        val oldSigs = installed?.signingInfo?.apkContentsSigners?.map { it.toCharsString() }.orEmpty()
+        if (oldSigs.isNotEmpty() && newSigs.isNotEmpty() && newSigs.none { it in oldSigs }) {
+            return UpdateError.Io(
+                "The download is signed with a different key, so Android cannot install it over this build. " +
+                    "Uninstall Shiina once, install the new APK, and updates will install in place after that.",
+            )
+        }
+        if (installed != null && archive.longVersionCode <= installed.longVersionCode) {
+            return UpdateError.Io(
+                "The download is not newer than the installed build (${archive.versionName ?: "unknown"}).",
+            )
+        }
+        return null
     }
 
     fun sha256Hex(file: File): String {
@@ -848,6 +883,243 @@ fun UpdateMirrorsRoot(onBack: () -> Unit) {
             dismissButton = {
                 TextButton(onClick = { editing = null }) { Text("Cancel") }
             },
+        )
+    }
+}
+
+// --------------------------------------------------------- one-tap update page
+
+/** Shown when Android's per-app "install unknown apps" switch is still off. */
+private const val INSTALL_NOT_ALLOWED_HELP =
+    "Android has not allowed Shiina to install its own updates yet. Open the switch below, allow it, then tap Update again."
+
+private fun sizeLabel(bytes: Long): String = when {
+    bytes <= 0L -> "unknown size"
+    bytes >= 1024L * 1024L -> "${bytes / (1024L * 1024L)} MB"
+    else -> "${bytes / 1024L} KB"
+}
+
+private fun downloadFailureText(e: UpdateError): String = when (e) {
+    is UpdateError.ChecksumMismatch ->
+        "The download did not match the release checksum, so it was deleted. Nothing was installed."
+    is UpdateError.SizeMismatch ->
+        "The download was incomplete (${sizeLabel(e.actualBytes)} of ${sizeLabel(e.expectedBytes)}), so it was deleted."
+    is UpdateError.InstallNotAllowed -> INSTALL_NOT_ALLOWED_HELP
+    is UpdateError.Http -> "The release download answered HTTP ${e.code}."
+    is UpdateError.FileProviderMissing -> "This build cannot hand the download to Android's installer."
+    is UpdateError.Network -> "Could not reach the release: ${e.message}"
+    is UpdateError.Io -> "Could not write the download: ${e.message}"
+    is UpdateError.Parse, is UpdateError.NoApkAsset -> "The release did not offer a usable APK."
+}
+
+/**
+ * The Update page: opening it checks once, then one button downloads and hands
+ * the APK straight to Android's installer, so updating never needs a computer.
+ * Every state says what actually happened (check failed, checksum mismatch,
+ * install permission missing) instead of pretending success.
+ */
+@Composable
+fun UpdateAppPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val c = LocalShiinaColors.current
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var checked by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var ready by remember { mutableStateOf(UpdateReadyStore.ready(context)) }
+    var installerShown by remember { mutableStateOf(false) }
+
+    fun check() {
+        if (checking || busy) return
+        checking = true
+        error = null
+        installerShown = false
+        scope.launch {
+            result = Updater.checkForUpdateAsync(context)
+            checking = false
+            checked = true
+        }
+    }
+
+    fun install(file: File) {
+        val check = Updater.verifyApk(context, file)
+        if (check != null) {
+            error = downloadFailureText(check)
+            return
+        }
+        when (val r = Updater.install(context, file)) {
+            is InstallResult.Opened -> {
+                installerShown = true
+                error = null
+            }
+            is InstallResult.Failed -> error = when (val e = r.error) {
+                is UpdateError.InstallNotAllowed -> INSTALL_NOT_ALLOWED_HELP
+                is UpdateError.FileProviderMissing ->
+                    "This build cannot hand the download to Android's installer."
+                is UpdateError.Io -> "Could not open the installer: ${e.message}"
+                else -> "Could not open the installer."
+            }
+        }
+    }
+
+    fun downloadAndInstall(release: ReleaseInfo, asset: ReleaseAsset) {
+        if (busy) return
+        busy = true
+        error = null
+        installerShown = false
+        progress = "Starting download…"
+        scope.launch {
+            val d = Updater.downloadAsync(context, release, asset) { done, total ->
+                progress = if (total > 0L) {
+                    "${done * 100L / total}% · ${sizeLabel(done)} of ${sizeLabel(total)}"
+                } else {
+                    sizeLabel(done)
+                }
+            }
+            busy = false
+            progress = ""
+            when (d) {
+                is DownloadResult.Done -> {
+                    ready = UpdateReadyStore.ready(context)
+                    install(d.file)
+                }
+                is DownloadResult.Failed -> error = downloadFailureText(d.error)
+            }
+        }
+    }
+
+    // One check per visit: the page opens already knowing whether there is
+    // something to install, so updating is a single tap.
+    LaunchedEffect(Unit) { if (!checked) check() }
+
+    val available = result as? UpdateCheckResult.Available
+    val asset = available?.let { Updater.preferredApk(it.release) }
+
+    PlainPage(title = "Update", onBack = onBack) {
+        GroupLabel("App update")
+        GroupCard {
+            ListRow("This build", subtitle = BuildConfig.VERSION_NAME, chevron = false, first = true)
+            ListRow(
+                when {
+                    checking -> "Checking for updates…"
+                    available != null -> "Version ${available.release.tagName} is available"
+                    result is UpdateCheckResult.Failed -> "Could not check for updates"
+                    else -> "Up to date"
+                },
+                subtitle = when (val r = result) {
+                    null -> "Checked once when this page opened."
+                    is UpdateCheckResult.UpToDate -> "You are on the newest build (${r.tagName})."
+                    is UpdateCheckResult.Available -> "Tap to check again."
+                    is UpdateCheckResult.Failed -> "This does not mean you are up to date."
+                },
+                chevron = false,
+            ) { check() }
+        }
+
+        if (available != null && asset != null) {
+            GroupLabel("Version ${available.release.tagName}")
+            GroupCard {
+                ListRow(
+                    asset.name,
+                    subtitle = sizeLabel(asset.sizeBytes) +
+                        " · " + Updater.verificationLabel(false, asset.digest != null),
+                    chevron = false, first = true,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            ShiinaButton(
+                when {
+                    busy -> "Downloading…"
+                    else -> "Download and install ${available.release.tagName}"
+                },
+                { downloadAndInstall(available.release, asset) },
+                enabled = !busy && !checking, large = false,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            if (progress.isNotBlank()) {
+                Text(
+                    "Downloading ${progress}",
+                    style = ShiinaType.Caption, color = c.ink3,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+        }
+
+        val readyNow = ready
+        if (readyNow != null && available == null) {
+            GroupLabel("Downloaded and waiting")
+            GroupCard {
+                ListRow(
+                    "Version ${readyNow.tagName}",
+                    subtitle = if (readyNow.verified) {
+                        "Checked against the release SHA-256 digest."
+                    } else {
+                        "Checksum unavailable, so the file was not verified."
+                    },
+                    chevron = false, first = true,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            ShiinaButton(
+                "Install ${readyNow.tagName}",
+                { install(File(readyNow.filePath)) },
+                enabled = !busy, large = false,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+
+        if (installerShown) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Android's installer is open. Confirming there finishes the update and Shiina restarts.",
+                style = ShiinaType.Caption, color = c.ok,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+
+        error?.let { message ->
+            Spacer(Modifier.height(8.dp))
+            Text(
+                message, style = ShiinaType.Caption, color = c.bad,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            if (message == INSTALL_NOT_ALLOWED_HELP) {
+                Spacer(Modifier.height(8.dp))
+                ShiinaButton(
+                    "Open install permission",
+                    {
+                        val intent = Intent(
+                            android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:${context.packageName}"),
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { context.startActivity(intent) }
+                            .onFailure { error = "Could not open that settings page on this phone." }
+                    },
+                    large = false,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+        }
+
+        val failed = result as? UpdateCheckResult.Failed
+        if (failed != null && failed.failures.isNotEmpty()) {
+            GroupLabel("What went wrong")
+            GroupCard {
+                failed.failures.forEachIndexed { idx, f ->
+                    ListRow(f.mirror, subtitle = f.detail, chevron = false, first = idx == 0)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Updates come from this project's GitHub releases. Shiina checks the release " +
+                "page, downloads the APK and verifies its checksum before handing it to Android.",
+            style = ShiinaType.Hint, color = c.ink3,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
     }
 }
