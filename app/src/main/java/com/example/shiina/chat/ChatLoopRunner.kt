@@ -585,7 +585,9 @@ class ChatLoopRunner(
                 if (guest) SystemPrompt.inGroup(
                     SystemPrompt.identity("Shiina"), false, guestMemberId.orEmpty(),
                 ) else SystemPrompt.identity("Shiina"),
-                Locale.getDefault().toLanguageTag(),
+                // Settings language is authoritative (never the device default,
+                // which could force Chinese via Locale.setDefault leftovers).
+                SettingsPrefs.getLanguageTag(appCtx),
             )
             // P29: one ManualControl per run; the dispatcher honours it once
             // the takeover UI calls begin/end on [manualControl].
@@ -932,7 +934,7 @@ class ChatLoopRunner(
                 outcomeJudge = OutcomeJudge(oneShotLight ?: oneShotMain, oneShotMain),
                 stopSummaryWriter = StopSummary(
                     oneShotLight ?: oneShotMain, oneShotMain,
-                    language = Locale.getDefault().toLanguageTag(),
+                    language = SettingsPrefs.getLanguageTag(appCtx),
                 ),
                 // Shiina ConfirmationNotifier.appLabel: display name, else the
                 // package name itself (root commands are worded by core).

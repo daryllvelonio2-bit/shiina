@@ -16,12 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,12 +35,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.example.shiina.ui.theme.LocalShiinaColors
-import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -54,9 +62,10 @@ import kotlinx.coroutines.withContext
  *
  * Opening this screen opens a live shell automatically as soon as the
  * sandbox is Ready (no extra tap): shell output renders as plain text here,
- * the input line at the bottom writes the typed line to the shell, and the
- * extra-keys row writes control bytes straight to it. Leaving the screen
- * closes the shell. While the sandbox is not ready (or if opening fails)
+ * typing goes straight to the shell (Termux-style: tap the terminal surface
+ * and type; there is no input box), and the Termux extra-keys bar writes
+ * control bytes straight to it. Leaving the screen closes the shell. While
+ * the sandbox is not ready (or if opening fails)
  * this screen shows the completed-run log [SandboxPortImpl] records in the
  * workspace instead, with "Open shell" kept as the manual retry.
  */
@@ -89,11 +98,19 @@ fun TerminalRoot(
         value = withContext(Dispatchers.IO) { effectivePort.terminalLog(workspace) }
     }
     var ctrlArmed by remember(workspace) { mutableStateOf(false) }
+    var altArmed by remember(workspace) { mutableStateOf(false) }
     var shellError by remember(workspace) { mutableStateOf<String?>(null) }
     // Live shell output as plain text (ANSI escapes stripped on append).
     // Written by the reader effect's IO thread; snapshot state is thread-safe.
     var termText by remember(workspace) { mutableStateOf("") }
-    var inputText by remember(workspace) { mutableStateOf("") }
+    // Direct typing (Termux-style): a hidden one-char editor holds only a
+    // sentinel glyph. Every change is diffed against it, the delta is sent
+    // straight to the shell (the shell echoes it into termText), and the
+    // field is reset to the sentinel — so backspace always has the sentinel
+    // to delete, which is sent as DEL instead of editing nothing.
+    var hiddenInput by remember(workspace) {
+        mutableStateOf(TextFieldValue(TEXT_SENTINEL, TextRange(TEXT_SENTINEL.length)))
+    }
     val inputFocus = remember(workspace) { FocusRequester() }
     // P139: a host-supplied shell wins; otherwise a shell opens here
     // automatically once the runtime probe says Ready (openShell refuses
@@ -162,49 +179,73 @@ fun TerminalRoot(
         }.start()
     }
 
-    fun submitInput() {
-        if (inputText.isEmpty()) return
-        val bytes = if (ctrlArmed) {
-            ctrlArmed = false
-            byteArrayOf(ctrlByte(inputText[0])) + inputText.substring(1).toByteArray(Charsets.UTF_8)
-        } else {
-            inputText.toByteArray(Charsets.UTF_8)
-        }
-        sendInput(bytes + byteArrayOf('\n'.code.toByte()))
-        inputText = ""
+    fun resetHidden() {
+        hiddenInput = TextFieldValue(TEXT_SENTINEL, TextRange(TEXT_SENTINEL.length))
     }
 
-    // Ctrl is a latch: arm it, and the next submitted line's first character
-    // is sent as its control byte instead.
-    fun sendCtrlCombination() {
-        ctrlArmed = !ctrlArmed
+    // Typed text goes to the shell immediately, character by character.
+    // Ctrl is a latch: the next typed character is sent as its control byte
+    // (Ctrl+C = 0x03). Alt is a latch: the next typed character (or extra
+    // key) is ESC-prefixed. Latches disarm after that one character.
+    fun sendTyped(text: String) {
+        val clean = text.filter { it != TEXT_SENTINEL[0] }
+        if (clean.isEmpty()) return
+        val out = mutableListOf<Byte>()
+        clean.forEachIndexed { idx, ch ->
+            if (idx == 0 && altArmed) out.add(ESC_B[0])
+            when (ch) {
+                '\n', '\r' -> out.add('\n'.code.toByte())
+                else -> if (idx == 0 && ctrlArmed) {
+                    out.add(ctrlByte(ch))
+                } else {
+                    out.addAll(ch.toString().toByteArray(Charsets.UTF_8).toList())
+                }
+            }
+        }
+        if (altArmed) altArmed = false
+        if (ctrlArmed) ctrlArmed = false
+        sendInput(out.toByteArray())
+    }
+
+    // Extra-key bytes: an armed Alt ESC-prefixes that one keypress.
+    fun sendExtraKey(bytes: ByteArray) {
+        if (altArmed) {
+            altArmed = false
+            sendInput(ESC_B + bytes)
+        } else {
+            sendInput(bytes)
+        }
+    }
+
+    // Diff the hidden editor against the sentinel it is always reset to:
+    // pure deletion is DEL, anything else is typed text. Selection-only
+    // changes send nothing. Composition is not preserved (the field resets
+    // on every change), so each committed chunk streams straight through.
+    fun onHiddenChange(new: TextFieldValue) {
+        val oldText = hiddenInput.text
+        if (new.text != oldText) {
+            var prefix = 0
+            while (prefix < minOf(oldText.length, new.text.length) && oldText[prefix] == new.text[prefix]) prefix++
+            var suffix = 0
+            while (suffix < oldText.length - prefix && suffix < new.text.length - prefix &&
+                oldText[oldText.lastIndex - suffix] == new.text[new.text.lastIndex - suffix]
+            ) suffix++
+            val deleted = oldText.length - prefix - suffix
+            val inserted = new.text.substring(prefix, new.text.length - suffix)
+            if (inserted.isEmpty()) {
+                if (deleted > 0) sendInput(ByteArray(deleted) { 127 })
+            } else {
+                sendTyped(inserted)
+            }
+        }
+        resetHidden()
     }
 
     Column(
         modifier = Modifier.fillMaxSize().background(c.bg).navigationBarsPadding().imePadding(),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(modifier = Modifier.size(40.dp).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
-                Icon(ShiinaIcons.ChevronLeft, contentDescription = "Back", tint = c.ink, modifier = Modifier.size(22.dp))
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Terminal", style = ShiinaType.Title, color = c.ink)
-                Text(
-                    when (val s = status) {
-                        is com.example.shiina.core.cap.sandbox.SandboxStatus.Ready ->
-                            if (s.network) "Linux sandbox · network on" else "Linux sandbox · network off"
-                        is com.example.shiina.core.cap.sandbox.SandboxStatus.Unsupported ->
-                            "Not supported on this device"
-                        else -> "Linux sandbox not ready"
-                    },
-                    style = ShiinaType.Caption, color = c.ink3,
-                )
-            }
-        }
-        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(c.hair))
+        // No header (Termux-style): the terminal surface fills the screen
+        // edge to edge; exit with the system back button.
         if (!supported) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Text(
@@ -235,65 +276,133 @@ fun TerminalRoot(
             }
         }
         if (liveShell != null) {
-            Column(
-                modifier = Modifier.weight(1f).fillMaxWidth()
-                    .background(c.surface)
-                    .verticalScroll(termScroll)
-                    .padding(12.dp),
+            // Termux-style surface: tap anywhere here to focus the hidden
+            // editor and type straight into the shell (the shell echoes).
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth().background(c.surface),
             ) {
-                Text(
-                    if (termText.isEmpty()) "Shell output will appear here." else termText,
-                    style = ShiinaType.Body.copy(
-                        fontFamily = FontFamily.Monospace,
-                        color = if (termText.isEmpty()) c.ink3 else c.ink,
-                    ),
-                )
-                shellError?.let { err ->
-                    Spacer(Modifier.height(8.dp))
-                    Text(err, style = ShiinaType.Caption, color = c.bad)
+                Column(
+                    modifier = Modifier.fillMaxSize()
+                        .verticalScroll(termScroll)
+                        .clickable { runCatching { inputFocus.requestFocus() } }
+                        .padding(12.dp),
+                ) {
+                    Text(
+                        if (termText.isEmpty()) "Shell output will appear here." else termText,
+                        style = ShiinaType.Body.copy(
+                            fontFamily = FontFamily.Monospace,
+                            color = if (termText.isEmpty()) c.ink3 else c.ink,
+                        ),
+                    )
+                    shellError?.let { err ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(err, style = ShiinaType.Caption, color = c.bad)
+                    }
                 }
-            }
-            LaunchedEffect(termText) {
-                termScroll.scrollTo(termScroll.maxValue)
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth()
-                    .background(c.surface)
-                    .border(1.dp, c.hair)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
-                    modifier = Modifier.weight(1f).focusRequester(inputFocus),
-                    placeholder = { Text("Type a command", style = ShiinaType.Caption) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { submitInput() }),
+                LaunchedEffect(termText) {
+                    termScroll.scrollTo(termScroll.maxValue)
+                }
+                // Invisible direct-typing editor: transparent text and
+                // cursor, one sentinel glyph, streamed to the shell on
+                // every change (see onHiddenChange). Hardware keys for
+                // editing/navigation are sent as terminal sequences.
+                BasicTextField(
+                    value = hiddenInput,
+                    onValueChange = { onHiddenChange(it) },
+                    modifier = Modifier.align(Alignment.BottomStart).size(8.dp)
+                        .focusRequester(inputFocus)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.Backspace -> {
+                                    sendInput(byteArrayOf(127)); resetHidden(); true
+                                }
+                                Key.Enter, Key.NumPadEnter -> {
+                                    sendInput(byteArrayOf(10)); true
+                                }
+                                Key.Tab -> {
+                                    sendExtraKey(byteArrayOf(9)); true
+                                }
+                                Key.Escape -> {
+                                    sendExtraKey(ESC_B); true
+                                }
+                                Key.DirectionUp -> {
+                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'A'.code.toByte())); true
+                                }
+                                Key.DirectionDown -> {
+                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'B'.code.toByte())); true
+                                }
+                                Key.DirectionLeft -> {
+                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'D'.code.toByte())); true
+                                }
+                                Key.DirectionRight -> {
+                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'C'.code.toByte())); true
+                                }
+                                Key.MoveHome -> {
+                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'H'.code.toByte())); true
+                                }
+                                Key.MoveEnd -> {
+                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'F'.code.toByte())); true
+                                }
+                                Key.PageUp -> {
+                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), '5'.code.toByte(), '~'.code.toByte())); true
+                                }
+                                Key.PageDown -> {
+                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), '6'.code.toByte(), '~'.code.toByte())); true
+                                }
+                                else -> false
+                            }
+                        },
+                    textStyle = ShiinaType.Caption.copy(color = Color.Transparent),
+                    cursorBrush = SolidColor(Color.Transparent),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Send,
+                    ),
+                    keyboardActions = KeyboardActions(onSend = {
+                        sendInput(byteArrayOf(10)); resetHidden()
+                    }),
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "Run",
-                    style = ShiinaType.Label, color = c.accent,
-                    modifier = Modifier.clickable { submitInput() }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth()
-                    .background(c.surface)
-                    .border(1.dp, c.hair)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-            ) {
-                ExtraKey(if (ctrlArmed) "Ctrl ✓" else "Ctrl") { sendCtrlCombination() }
-                ExtraKey("C") { sendInput(byteArrayOf(3)) }
-                ExtraKey("Esc") { sendInput(byteArrayOf(27)) }
-                ExtraKey("Tab") { sendInput(byteArrayOf(9)) }
-                ExtraKey("↑") { sendInput(ESC_B + byteArrayOf('['.code.toByte(), 'A'.code.toByte())) }
-                ExtraKey("↓") { sendInput(ESC_B + byteArrayOf('['.code.toByte(), 'B'.code.toByte())) }
-                ExtraKey("←") { sendInput(ESC_B + byteArrayOf('['.code.toByte(), 'D'.code.toByte())) }
-                ExtraKey("→") { sendInput(ESC_B + byteArrayOf('['.code.toByte(), 'C'.code.toByte())) }
+            // Termux extra-keys bar: two rows of equal-width rectangular
+            // keys. CTRL/ALT are latches (inverted while armed); every
+            // other key sends its terminal sequence immediately.
+            Column(modifier = Modifier.fillMaxWidth().background(c.surface)) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    ExtraKey("ESC", Modifier.weight(1f)) { sendExtraKey(byteArrayOf(27)) }
+                    ExtraKey("/", Modifier.weight(1f)) { sendExtraKey(byteArrayOf('/'.code.toByte())) }
+                    ExtraKey("-", Modifier.weight(1f)) { sendExtraKey(byteArrayOf('-'.code.toByte())) }
+                    ExtraKey("HOME", Modifier.weight(1f)) {
+                        sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'H'.code.toByte()))
+                    }
+                    ExtraKey("↑", Modifier.weight(1f)) {
+                        sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'A'.code.toByte()))
+                    }
+                    ExtraKey("END", Modifier.weight(1f)) {
+                        sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'F'.code.toByte()))
+                    }
+                    ExtraKey("PGUP", Modifier.weight(1f)) {
+                        sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), '5'.code.toByte(), '~'.code.toByte()))
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    ExtraKey("TAB", Modifier.weight(1f)) { sendExtraKey(byteArrayOf(9)) }
+                    ExtraKey("CTRL", Modifier.weight(1f), armed = ctrlArmed) { ctrlArmed = !ctrlArmed }
+                    ExtraKey("ALT", Modifier.weight(1f), armed = altArmed) { altArmed = !altArmed }
+                    ExtraKey("←", Modifier.weight(1f)) {
+                        sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'D'.code.toByte()))
+                    }
+                    ExtraKey("↓", Modifier.weight(1f)) {
+                        sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'B'.code.toByte()))
+                    }
+                    ExtraKey("→", Modifier.weight(1f)) {
+                        sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'C'.code.toByte()))
+                    }
+                    ExtraKey("PGDN", Modifier.weight(1f)) {
+                        sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), '6'.code.toByte(), '~'.code.toByte()))
+                    }
+                }
             }
         } else {
             Column(
@@ -344,6 +453,9 @@ fun TerminalRoot(
     }
 }
 
+/** Sentinel glyph the hidden direct-typing editor always resets to (see onHiddenChange). */
+private val TEXT_SENTINEL = 0xE000.toChar().toString()
+
 private val ESC_B = byteArrayOf(27)
 
 /** CSI / OSC / single-character escape sequences, stripped for plain-text display. */
@@ -356,18 +468,23 @@ private fun cleanTerminalChunk(text: String): String {
         .filter { it == '\n' || it == '\t' || (it >= ' ' && it != '\u007F') }
 }
 
+/** One Termux-style extra key: equal-width rectangle, hairline border, centred label; armed latches render inverted. */
 @Composable
-private fun ExtraKey(label: String, onClick: () -> Unit) {
+private fun ExtraKey(label: String, modifier: Modifier = Modifier, armed: Boolean = false, onClick: () -> Unit) {
     val c = LocalShiinaColors.current
-    Text(
-        label,
-        style = ShiinaType.Label.copy(color = c.ink2),
-        modifier = Modifier
-            .background(c.fill, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-    )
-    Spacer(Modifier.width(6.dp))
+    Box(
+        modifier = modifier.height(40.dp)
+            .background(if (armed) c.ink else c.fill)
+            .border(0.5.dp, c.hair)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = ShiinaType.Label.copy(color = if (armed) c.surface else c.ink2),
+            maxLines = 1,
+        )
+    }
 }
 
 /** Ctrl+letter -> control byte (Ctrl+C = 0x03, Ctrl+[ = Esc, Ctrl+? = DEL). */

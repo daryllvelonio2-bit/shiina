@@ -24,8 +24,11 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner as LifecycleComposeOwner
 import com.example.shiina.capsule.region.RegionCaptureOverlay
@@ -208,9 +211,15 @@ class CapsuleService : Service() {
             // DisposeCompositionOnDetachedFromWindow: leaving the window tears
             // composition down; while detached we also drop the lifecycle.
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-            // Manual owner wiring: the androidx.lifecycle ViewTree*Owner helpers
-            // are not on this module's compile classpath, so provide owners via
-            // CompositionLocals inside setContent instead.
+            // ViewTree owners must be on the view BEFORE addView: on attach,
+            // AbstractComposeView looks up ViewTreeLifecycleOwner to build its
+            // WindowRecomposer and crashes without one (a Service window has
+            // no Activity to inherit it from). Same wiring as a11y OverlayHost.
+            // The CompositionLocalProvider in setContent below stays as a belt
+            // for composables reading LocalLifecycleOwner directly.
+            setViewTreeLifecycleOwner(overlayOwner)
+            setViewTreeSavedStateRegistryOwner(overlayOwner)
+            setViewTreeViewModelStoreOwner(overlayOwner)
             setContent {
                 androidx.compose.runtime.CompositionLocalProvider(
                     LocalLifecycleOwner provides overlayOwner,
@@ -387,8 +396,10 @@ class CapsuleService : Service() {
             y = startY.coerceIn(0, (metrics.heightPixels - height).coerceAtLeast(0))
         }
         params = layoutParams
-        wm.addView(view, layoutParams)
+        // RESUMED before attach (as in OverlayHost): the LifecycleAware
+        // WindowRecomposer created at attach observes this owner.
         overlayOwner.onResume()
+        wm.addView(view, layoutParams)
     }
 
     private fun detachOverlay() {
@@ -664,7 +675,13 @@ class CapsuleService : Service() {
         fun onStart() { registry.handleLifecycleEvent(Lifecycle.Event.ON_START) }
         fun onResume() { registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME) }
         fun onDestroy() {
-            registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+            // As in a11y OverlayOwners.destroy: never-started owners go
+            // INITIALIZED -> CREATED -> DESTROYED; repeat calls are no-ops.
+            if (registry.currentState == Lifecycle.State.DESTROYED) return
+            if (registry.currentState == Lifecycle.State.INITIALIZED) {
+                registry.currentState = Lifecycle.State.CREATED
+            }
+            registry.currentState = Lifecycle.State.DESTROYED
             store.clear()
         }
     }
