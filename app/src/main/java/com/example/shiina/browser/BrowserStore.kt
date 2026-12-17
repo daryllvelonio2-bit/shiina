@@ -303,6 +303,7 @@ class BrowserStore private constructor(context: Context) {
         if (_keptPage.value?.tabId == tabId) _keptPage.value = null
         runCatching {
             tab.webView?.apply {
+                WebViewParking.forget(this)
                 stopLoading()
                 loadUrl("about:blank")
                 clearHistory()
@@ -330,6 +331,7 @@ class BrowserStore private constructor(context: Context) {
         _tabs.value.forEach { t ->
             runCatching {
                 t.webView?.apply {
+                    WebViewParking.forget(this)
                     stopLoading(); loadUrl("about:blank"); clearHistory(); removeAllViews(); destroy()
                     liveWebViews.remove(this)
                 }

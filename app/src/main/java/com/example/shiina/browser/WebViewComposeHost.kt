@@ -22,8 +22,8 @@ import com.example.shiina.ui.theme.LocalShiinaColors
  * Hosts the current tab's WebView in Compose.
  *
  * The WebView belongs to [BrowserTab] (created by [WebViewFactory] on
- * demand, attached here, detached — not destroyed — when the tab changes
- * or the surface leaves composition).
+ * demand, attached here while shown, parked in [WebViewParking] — never
+ * left detached — when the tab changes or the surface leaves composition).
  *
  * [onCreated] lets the host (BrowserRoot) know the WebView exists so it
  * can, for example, restore scroll or kick a pending navigation. It is
@@ -42,10 +42,9 @@ fun WebViewHost(
 
     DisposableEffect(tab) {
         onDispose {
-            val wv = tab.webView
-            if (wv != null) {
-                (wv.parent as? android.view.ViewGroup)?.removeView(wv)
-            }
+            // Park, don't orphan: a detached WebView is a hidden page
+            // (throttled timers, paused media); a parked one keeps running.
+            tab.webView?.let { WebViewParking.park(it) }
         }
     }
 
@@ -55,6 +54,9 @@ fun WebViewHost(
             factory = { ctx ->
                 val wv = tab.webView ?: WebViewFactory.create(ctx, tab, store)
                     .also { tab.webView = it }
+                // A parked page still has the parking holder as its parent;
+                // AndroidView must be free to attach it here instead.
+                WebViewParking.unpark(wv)
                 onCreated?.invoke(wv)
                 wv
             },
@@ -68,10 +70,20 @@ fun WebViewHost(
     }
 }
 
-/** Ensures [tab]'s WebView exists (main thread). Used by the port when no UI is mounted yet. */
-fun ensureWebView(context: Context, store: BrowserStore, tab: BrowserTab): android.webkit.WebView =
-    tab.webView ?: WebViewFactory.create(context.applicationContext, tab, store)
+/** Ensures [tab]'s WebView exists (main thread). Used by the port when no UI is mounted yet.
+ *  A page with no parent is parked immediately (see [WebViewParking]) so agent-driven
+ *  pages stay attached/laid out and keep running while the browser UI is closed. */
+fun ensureWebView(context: Context, store: BrowserStore, tab: BrowserTab): android.webkit.WebView {
+    val existing = tab.webView
+    if (existing != null) {
+        if (existing.parent == null) WebViewParking.park(existing)
+        return existing
+    }
+    val wv = WebViewFactory.create(context.applicationContext, tab, store)
         .also { tab.webView = it }
+    WebViewParking.park(wv)
+    return wv
+}
 
 /** True when the calling thread is the Android main thread. */
 fun isMainThread(): Boolean = Looper.myLooper() == Looper.getMainLooper()

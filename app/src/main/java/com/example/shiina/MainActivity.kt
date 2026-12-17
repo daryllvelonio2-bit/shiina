@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.example.shiina.backup.RestoreGate
+import com.example.shiina.browser.WebViewParking
 import com.example.shiina.diagnostics.CrashGuard
 import com.example.shiina.settings.SettingsPrefs
 import java.util.Locale
@@ -58,6 +59,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             ShiinaRoot()
         }
+        // Browser pages not shown in the UI park in this window (invisible,
+        // attached, running) instead of being left detached/hidden; without
+        // it, agent-opened pages pause and stall. Posted so the content
+        // parent exists even if setContent attaches asynchronously.
+        window.decorView.post { WebViewParking.attach(this) }
+    }
+
+    override fun onDestroy() {
+        WebViewParking.onActivityDestroyed(this)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
