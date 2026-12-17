@@ -379,9 +379,10 @@ private fun BrowserHeader(
                     keyboardActions = KeyboardActions(
                         onGo = {
                             val target = store.urlOrSearch(draft)
-                            if (target.isNotBlank()) {
-                                tab?.webView?.loadUrl(target)
-                                    ?: ensureWebView(context, store, tab).loadUrl(target)
+                            val page = tab
+                            if (page != null && target.isNotBlank()) {
+                                page.webView?.loadUrl(target)
+                                    ?: ensureWebView(context, store, page).loadUrl(target)
                             }
                             editing = false
                             focusManager.clearFocus()

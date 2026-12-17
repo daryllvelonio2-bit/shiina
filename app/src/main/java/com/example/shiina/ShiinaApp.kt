@@ -46,6 +46,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.example.shiina.chat.ChatScreen
 import com.example.shiina.chat.ChatState
 import com.example.shiina.chat.ChatWithDrawerHost
+import com.example.shiina.ui.components.QuitPrompt
 import com.example.shiina.chat.ChatItem
 import com.example.shiina.chat.Role
 import com.example.shiina.chat.TaskPhase
@@ -267,6 +268,9 @@ fun ShiinaRoot() {
     val stack = remember { mutableStateListOf(if (onboardingDone) NavEntry(Route.Chat) else NavEntry(Route.Welcome)) }
     var drawerOpen by remember { mutableStateOf(false) }
     var reopenDrawerOnBack by remember { mutableStateOf(false) }
+    // Leaving the app asks first: back at the root opens QuitPrompt instead of
+    // finishing the activity, so a running task is never ended by a stray tap.
+    var quitPrompt by remember { mutableStateOf(false) }
     var createProjectOpen by remember { mutableStateOf(false) }
 
     // Drawer rows come from the persisted store only: pinned first, then most
@@ -689,6 +693,9 @@ fun ShiinaRoot() {
     }
 
     val current = stack.last()
+    // Registered before the drawer and pop handlers so those still win first;
+    // only a root back press (nothing left to leave) reaches this one.
+    BackHandler(enabled = stack.size == 1) { quitPrompt = true }
     BackHandler(enabled = drawerOpen) { drawerOpen = false }
     BackHandler(enabled = stack.size > 1 && current.route != Route.Welcome) { pop() }
 
@@ -703,6 +710,25 @@ fun ShiinaRoot() {
         val c = LocalShiinaColors.current
         Box(Modifier.fillMaxSize().background(if (hasCustomBg) Color.Transparent else c.bg)) {
             AppBackground(bitmap = if (hasCustomBg) bgBitmap else null, scrim = scrimColor)
+            if (quitPrompt) {
+                QuitPrompt(
+                    stopsWork = chat.working,
+                    onDismiss = { quitPrompt = false },
+                    onMoveToBackground = {
+                        quitPrompt = false
+                        context.hostActivity()?.moveTaskToBack(true)
+                    },
+                    onClose = {
+                        quitPrompt = false
+                        // Totally close: end every conversation's work and stop
+                        // the foreground task service, so no runner and no
+                        // notification outlive the screen.
+                        chat.stopEverything()
+                        com.example.shiina.task.TaskService.stop(context)
+                        context.hostActivity()?.finishAffinity()
+                    },
+                )
+            }
             AnimatedContent(
                 targetState = current,
                 transitionSpec = {
@@ -767,9 +793,9 @@ fun ShiinaRoot() {
                                 onOpenVoiceSettings = { push(Route.Feature, Feature.VOICE_HUB) },
                                 onExportConversation = { push(Route.Feature, Feature.BACKUP) },
                                 state = chat,
-                                // One conversation is live at a time: switching stops the
-                                // previous one, so no other chat can be running.
-                                hasRunningOtherChats = false,
+                                // A switch no longer stops the chat being left:
+                                // any other conversation with live work lights the dot.
+                                hasRunningOtherChats = chat.workingConversationIds.any { it != chat.conversationId },
                                 onOpenDrawer = { drawerOpen = true },
                                 onNewChat = { newChat() },
                                 onMenuAction = { action ->
@@ -793,9 +819,12 @@ fun ShiinaRoot() {
                             val now = System.currentTimeMillis()
                             val openId = chat.conversationId.orEmpty()
                             val working = chat.working
-                            val rows = remember(drawerOpen, sessionsTick, openId, working) {
+                            // Chats still working in the background keep their
+                            // "Working" marker: leaving one no longer stops it.
+                            val workingIds = chat.workingConversationIds
+                            val rows = remember(drawerOpen, sessionsTick, openId, working, workingIds) {
                                 conversations.list().map { record ->
-                                    val running = working && record.id == openId
+                                    val running = record.id in workingIds || (working && record.id == openId)
                                     SessionRow(
                                         id = record.id,
                                         title = record.title.ifBlank { ChatTitles.NEW_TITLE },
@@ -1230,3 +1259,13 @@ fun ShiinaRoot() {
 
 // P75: the drawer host is the shared chat/ChatDrawer.kt ChatWithDrawerHost
 // (identical signature/body to the private copy deleted here); imported above.
+
+/** The Activity behind a (possibly wrapped) Compose [Context]. */
+private fun Context.hostActivity(): Activity? {
+    var ctx: Context? = this
+    while (ctx is android.content.ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}

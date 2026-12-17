@@ -252,6 +252,14 @@ class ChatState(
     var draft by mutableStateOf("")
     var focused by mutableStateOf(false)
     var working by mutableStateOf(false)
+    /**
+     * Conversations with live work right now, the open one included. Switching
+     * conversations no longer stops their tasks, so the drawer rows and the
+     * header dot read this to say which chats are still working in the
+     * background instead of pretending only one exists.
+     */
+    var workingConversationIds by mutableStateOf<Set<String>>(emptySet())
+        private set
     var thinking by mutableStateOf(false)
     var needsAnswer by mutableStateOf(false)
     var elapsed by mutableIntStateOf(0)
@@ -2142,6 +2150,10 @@ class ChatState(
         }
         thinking = (deskActive && !deskStreaming) || tasksById.values.any { it.thinkingNow && it.inActiveConversation() }
         needsAnswer = waitingTask() != null
+        workingConversationIds = tasksById.values
+            .filter { !it.finished }
+            .mapNotNull { it.conversationId }
+            .toSet()
         if (!nowWorking) {
             tickerJob?.cancel()
             tickerJob = null
@@ -2344,6 +2356,17 @@ class ChatState(
     fun stop() {
         stopReplies()
         tasksById.values.filter { !it.finished && it.inActiveConversation() }.forEach { it.stopRequested = true; it.runner?.stop() }
+        refreshBusy()
+    }
+
+    /**
+     * Quit path: the app is closing, so every conversation's work stops, not
+     * just the open one. Sessions stay listed so a cancelled card does not
+     * vanish mid-teardown; their runners are already stopping.
+     */
+    fun stopEverything() {
+        stopReplies()
+        tasksById.values.filter { !it.finished }.forEach { it.stopRequested = true; it.runner?.stop() }
         refreshBusy()
     }
 
