@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.example.shiina.core.chat.ProjectRecord
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
@@ -312,36 +313,78 @@ fun DeleteSelectedDialog(count: Int, onDismiss: () -> Unit, onConfirm: () -> Uni
 fun ProjectNameDialog(
     initial: String = "",
     title: String = "New project",
-    confirmLabel: String = "Create",
+    confirmLabel: String = "Save",
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
     var name by remember { mutableStateOf(initial) }
     val c = LocalShiinaColors.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column {
-                Text("Give this project a name. Chats can be grouped under it.", style = ShiinaType.Body, color = c.ink2)
-                Spacer(Modifier.height(12.dp))
-                BasicTextField(
-                    value = name, onValueChange = { name = it }, singleLine = true,
-                    textStyle = ShiinaType.Body.copy(color = c.ink),
-                    decorationBox = { inner ->
-                        Box {
-                            if (name.isEmpty()) Text("Project name", color = c.ink3, style = ShiinaType.Body)
-                            inner()
-                        }
-                    },
+    val creating = initial.isBlank()
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(28.dp), color = c.surface) {
+            Column(Modifier.padding(24.dp)) {
+                Text(
+                    title,
+                    style = ShiinaType.Title.copy(fontSize = androidx.compose.ui.unit.TextUnit(20f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                    color = c.ink,
                 )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    if (creating) {
+                        "Chats in a project share one set of files: what one chat downloads or creates, " +
+                            "the next can pick up right away. Good for things you finish over several sittings."
+                    } else {
+                        "Give this project a name. Chats can be grouped under it."
+                    },
+                    style = ShiinaType.Body, color = c.ink2,
+                )
+                Spacer(Modifier.height(16.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp)).background(c.fill)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    BasicTextField(
+                        value = name, onValueChange = { name = it }, singleLine = true,
+                        textStyle = ShiinaType.Body.copy(color = c.ink),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { inner ->
+                            if (name.isEmpty()) {
+                                Text(
+                                    if (creating) "Project name, e.g. \"Home budget\"" else "Project name",
+                                    color = c.ink3, style = ShiinaType.Body,
+                                )
+                            }
+                            inner()
+                        },
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                    Box(
+                        modifier = Modifier.weight(1f).height(52.dp)
+                            .clip(RoundedCornerShape(26.dp)).background(c.fill)
+                            .clickable { onDismiss() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Cancel", style = ShiinaType.BodyStrong, color = c.ink)
+                    }
+                    Box(
+                        modifier = Modifier.weight(1f).height(52.dp)
+                            .clip(RoundedCornerShape(26.dp)).background(c.fill)
+                            .clickable(enabled = name.isNotBlank()) { onSave(name) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            confirmLabel, style = ShiinaType.BodyStrong,
+                            color = if (name.isNotBlank()) c.ink else c.ink3,
+                        )
+                    }
+                }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(name) }, enabled = name.isNotBlank()) { Text(confirmLabel) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+        }
+    }
 }
 
 /**

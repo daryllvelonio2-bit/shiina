@@ -4,14 +4,27 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.material3.Text
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.remote.ConnectInstructions
@@ -29,8 +42,10 @@ import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.RowDangerText
 import com.example.shiina.ui.components.RowPill
+import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ValueRow
 import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 
 /**
@@ -50,7 +65,7 @@ import com.example.shiina.ui.theme.ShiinaType
  * copied ([RemoteHostHolder.issueToken]); the next copy gets a fresh one.
  */
 @Composable
-fun ConnectAiRoot(onBack: () -> Unit, holder: RemoteHostHolder? = null) {
+fun ConnectAiRoot(onBack: () -> Unit, holder: RemoteHostHolder? = null, onOpenComputer: (() -> Unit)? = null) {
     if (holder == null) {
         PlainPage(title = "Use from other AIs", onBack = onBack) {
             GroupCard {
@@ -76,7 +91,6 @@ fun ConnectAiRoot(onBack: () -> Unit, holder: RemoteHostHolder? = null) {
 
     val remoteMcp = holder.publicMcp()
     val localMcp = if (holder.running) "http://127.0.0.1:${holder.boundPort}${RemoteHostHolder.protocolPath}" else null
-    val stage = holder.remoteStage()
 
     fun copy(label: String, text: String, source: String? = null) {
         copyToClipboard(context, label, text)
@@ -90,72 +104,89 @@ fun ConnectAiRoot(onBack: () -> Unit, holder: RemoteHostHolder? = null) {
     }
 
     PlainPage(title = "Use from other AIs", onBack = onBack) {
-        GroupCard(
-            note = "The remote path is the built-in Tailscale node: sign in and another AI reaches this phone " +
-                "at a public address, with no server of your own.",
+        Column(
+            Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                .clip(RoundedCornerShape(22.dp)).background(c.surface)
+                .padding(horizontal = 20.dp, vertical = 18.dp),
         ) {
-            ListRow("At a distance", value = RemoteStage.label(stage), first = true, chevron = false)
-            if (holder.tailscale == null) {
-                ListRow(
-                    title = "Self-hosted gateway",
-                    subtitle = "This build has no built-in Tailscale program, so the remote path is the gateway.",
-                    chevron = false,
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(ShiinaIcons.Globe, contentDescription = null, tint = c.ink2, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(12.dp))
+                Text("Connect the AI you already use", style = ShiinaType.BodyStrong, color = c.ink)
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "AIs like Claude Code, claude.ai, Manus and Today can hand tasks to Shiina on this phone, " +
+                    "follow the progress and get the results. First turn on remote connection: with your own free " +
+                    "Tailscale account, they can reach Shiina from anywhere.",
+                style = ShiinaType.Body, color = c.ink2,
+            )
+            Spacer(Modifier.height(16.dp))
+            when {
+                holder.tailscale == null -> Text(
+                    "Self-hosted gateway: this build has no built-in Tailscale program, so the remote path is the gateway.",
+                    style = ShiinaType.Caption, color = c.ink3,
                 )
-            } else if (holder.remoteMode != RemoteHostHolder.TAILSCALE_MODE) {
-                ListRow(
-                    title = "Tailscale",
-                    subtitle = "The gateway is the chosen remote path right now.",
-                    chevron = false,
-                    trailing = { RowPill("Use Tailscale", { holder.setRemoteMode(RemoteHostHolder.TAILSCALE_MODE) }) },
+                holder.remoteMode != RemoteHostHolder.TAILSCALE_MODE -> ShiinaButton(
+                    "Use Tailscale",
+                    { holder.setRemoteMode(RemoteHostHolder.TAILSCALE_MODE) },
                 )
-            } else {
-                when (val ts = tailscaleState) {
-                    TailscaleNode.State.Off -> ListRow(
-                        title = "Tailscale",
-                        subtitle = "Sign in to give this phone a public address, with no server of your own.",
-                        chevron = false,
-                        trailing = { RowPill("Turn on", { message = startMessage(holder.setTailscaleEnabled(true)) }) },
+                else -> when (val ts = tailscaleState) {
+                    TailscaleNode.State.Off -> ShiinaButton(
+                        "Sign in to Tailscale",
+                        { message = startMessage(holder.setTailscaleEnabled(true)) },
                     )
-                    TailscaleNode.State.Starting -> ListRow(
-                        title = "Tailscale",
-                        subtitle = "Starting Tailscale…",
-                        chevron = false,
+                    TailscaleNode.State.Starting -> Text(
+                        "Starting Tailscale…", style = ShiinaType.Body, color = c.ink2,
                     )
-                    is TailscaleNode.State.Login -> ListRow(
-                        title = "Tailscale",
-                        subtitle = "Sign in to give this phone a public address.",
-                        chevron = false,
-                        trailing = { RowPill("Open sign-in", { open(context, ts.url) }) },
+                    is TailscaleNode.State.Login -> ShiinaButton(
+                        "Open sign-in",
+                        { open(context, ts.url) },
                     )
-                    is TailscaleNode.State.Funnel -> ListRow(
-                        title = "Tailscale",
-                        subtitle = "Signed in as ${ts.user}. Turn on Funnel for this machine in the Tailscale admin UI.",
-                        chevron = false,
-                        trailing = { if (ts.url.isNotEmpty()) RowPill("Open Funnel", { open(context, ts.url) }) },
-                    )
-                    is TailscaleNode.State.Ready -> ListRow(
-                        title = "Public address",
-                        value = ts.url,
-                        chevron = false,
-                    )
-                    is TailscaleNode.State.Failed -> ListRow(
-                        title = "Tailscale",
-                        subtitle = ts.message,
-                        chevron = false,
-                        danger = true,
+                    is TailscaleNode.State.Funnel -> {
+                        Text(
+                            "Signed in as ${ts.user}. Turn on Funnel for this machine in the Tailscale admin UI.",
+                            style = ShiinaType.Body, color = c.ink2,
+                        )
+                        if (ts.url.isNotEmpty()) {
+                            Spacer(Modifier.height(12.dp))
+                            ShiinaButton("Open Funnel", { open(context, ts.url) })
+                        }
+                    }
+                    is TailscaleNode.State.Ready -> {
+                        Text("Public address", style = ShiinaType.Caption, color = c.ink3)
+                        Text(ts.url, style = ShiinaType.Body, color = c.ink)
+                    }
+                    is TailscaleNode.State.Failed -> Text(
+                        ts.message, style = ShiinaType.Body, color = c.bad,
                     )
                 }
-                // Shape 3: signing out breaks the connection, so it is red text on the row itself.
-                ListRow(
-                    title = "Sign out of Tailscale",
-                    danger = true,
-                    chevron = false,
-                    onClick = {
-                        holder.logoutTailscale()
-                        message = "Signed out; grants given to that address were revoked."
-                    },
+            }
+            if (holder.tailscale != null &&
+                holder.remoteMode == RemoteHostHolder.TAILSCALE_MODE &&
+                tailscaleState != TailscaleNode.State.Off
+            ) {
+                Text(
+                    "Sign out of Tailscale",
+                    style = ShiinaType.Body, color = c.bad,
+                    modifier = Modifier.padding(top = 12.dp).clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            holder.logoutTailscale()
+                            message = "Signed out; grants given to that address were revoked."
+                        }.padding(horizontal = 8.dp, vertical = 6.dp),
                 )
             }
+        }
+
+        GroupCard {
+            ListRow(
+                title = "Other ways to connect",
+                subtitle = "USB, Wi-Fi, self-hosted gateway",
+                icon = ShiinaIcons.Link,
+                first = true,
+                chevron = true,
+                onClick = onOpenComputer,
+            )
         }
 
         GroupLabel("Add a new AI")

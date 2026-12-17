@@ -926,6 +926,7 @@ fun ShiinaRoot() {
                     Route.ConnectAi -> com.example.shiina.mcpbridge.ConnectAiRoot(
                         onBack = { pop() },
                         holder = remoteHost,
+                        onOpenComputer = { push(Route.Computer) },
                     )
                     Route.McpTaskLog -> com.example.shiina.mcpbridge.McpTaskLogRoot(
                         onBack = { pop() },

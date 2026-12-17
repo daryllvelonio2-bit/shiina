@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -25,7 +27,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.learn.skills.PersonalSkill
 import com.example.shiina.core.learn.skills.PersonalSkills
@@ -48,6 +52,7 @@ import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -133,12 +138,14 @@ fun TeachRoot(
     val effectiveCapture = capture ?: liveCapture
 
     PlainPage(title = "Teach Shiina", onBack = onBack) {
-        Text(
-            "Write down instructions for something you want Shiina to do the same way next time. " +
-                "This is manual authoring — nothing is recorded.",
-            style = ShiinaType.Caption, color = colors.ink3,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+        if (effectiveCapture == null) {
+            Text(
+                "Write down instructions for something you want Shiina to do the same way next time. " +
+                    "This is manual authoring — nothing is recorded.",
+                style = ShiinaType.Caption, color = colors.ink3,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
         if (effectiveCapture != null) {
             val pm = context.packageManager
             val launcherIntent = android.content.Intent(android.content.Intent.ACTION_MAIN)
@@ -150,20 +157,47 @@ fun TeachRoot(
             val browsers = runCatching {
                 pm.queryIntentActivities(browserIntent, 0).mapNotNull { it.activityInfo?.packageName }.toSet()
             }.getOrDefault(emptySet())
-            GroupLabel("From a demo")
-            GroupCard {
-                TeachCaptureSection(
-                    store = store,
-                    capture = effectiveCapture,
-                    ownPackage = context.packageName,
-                    launcherPackages = launchers,
-                    browserPackages = browsers,
-                    appLabel = { pkg ->
-                        runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
-                    },
-                    onSaved = { onSaved() },
+            Column(
+                Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(ShiinaIcons.Hand, contentDescription = null, tint = colors.ink, modifier = Modifier.size(44.dp))
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Teach me once",
+                    style = ShiinaType.Title.copy(fontSize = androidx.compose.ui.unit.TextUnit(20f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                    color = colors.ink,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Do it once and Shiina watches and learns, so next time you can hand it over",
+                    style = ShiinaType.Caption, color = colors.ink3, textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 24.dp),
                 )
             }
+            Spacer(Modifier.height(16.dp))
+            GroupCard {
+                TeachStepRow(1, "Write down what to learn", "One sentence is enough", first = true)
+                TeachStepRow(2, "Do it once as usual", "A \"Learning\" bar stays at the top; pause or end any time")
+                TeachStepRow(3, "Accept it", "Shiina shows the skill it made; it is only used after you accept")
+            }
+            Text(
+                "Worth teaching: your own way of doing things, entries buried deep in an app, " +
+                    "and tasks that take several taps every time",
+                style = ShiinaType.Caption, color = colors.ink3,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            TeachCaptureSection(
+                store = store,
+                capture = effectiveCapture,
+                ownPackage = context.packageName,
+                launcherPackages = launchers,
+                browserPackages = browsers,
+                appLabel = { pkg ->
+                    runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+                },
+                onSaved = { onSaved() },
+            )
             Spacer(Modifier.height(12.dp))
             GroupLabel("Write it down instead")
         }
@@ -356,13 +390,29 @@ fun TeachCaptureSection(
     }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("Capture once", style = ShiinaType.BodyStrong, color = colors.ink)
-        Text(
-            "Demonstrate it on screen yourself; Shiina records the taps (never passwords or typed text) " +
-                "and turns the route into a draft skill for your approval.",
-            style = ShiinaType.Caption, color = colors.ink3, modifier = Modifier.padding(top = 4.dp),
-        )
-        SkillTextField("What should Shiina learn?", goal) { goal = it }
+        Text("What to learn", style = ShiinaType.Caption, color = colors.ink3)
+        Spacer(Modifier.height(8.dp))
+        Box(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(28.dp)).background(colors.surface)
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+        ) {
+            BasicTextField(
+                value = goal, onValueChange = { goal = it }, singleLine = true,
+                textStyle = ShiinaType.Body.copy(color = colors.ink),
+                cursorBrush = SolidColor(colors.accent),
+                modifier = Modifier.fillMaxWidth(),
+                decorationBox = { inner ->
+                    if (goal.isEmpty()) {
+                        Text(
+                            "e.g. clock in on the attendance app every morning",
+                            style = ShiinaType.Body, color = colors.ink3,
+                        )
+                    }
+                    inner()
+                },
+            )
+        }
         val live = session
         Text(
             when {
@@ -373,10 +423,20 @@ fun TeachCaptureSection(
             },
             style = ShiinaType.Caption, color = colors.ink2, modifier = Modifier.padding(vertical = 4.dp),
         )
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(ShiinaIcons.Shield, contentDescription = null, tint = colors.ink3, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "Only what happens on this phone is read. Passwords, verification codes and payment details are not recorded.",
+                style = ShiinaType.Caption, color = colors.ink3,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
         if (recording) {
-            ShiinaButton("Finish and save draft", { finish() }, large = false, enabled = !busy)
+            ShiinaButton("Finish demonstration", { finish() }, enabled = !busy)
         } else {
-            ShiinaButton("Start recording", { start() }, large = false, enabled = !busy)
+            ShiinaButton("Start demonstration", { start() }, enabled = !busy)
         }
         val liveSteps = live?.steps.orEmpty()
         liveSteps.takeLast(8).forEachIndexed { i, step ->
@@ -390,6 +450,35 @@ fun TeachCaptureSection(
             Text(it, style = ShiinaType.Caption, color = colors.ink3, modifier = Modifier.padding(top = 6.dp))
         }
         @Suppress("UNUSED_EXPRESSION") draftId
+    }
+}
+
+@Composable
+private fun TeachStepRow(number: Int, title: String, subtitle: String, first: Boolean = false) {
+    val colors = LocalShiinaColors.current
+    Column {
+        if (!first) {
+            Box(
+                Modifier.fillMaxWidth().padding(start = 58.dp)
+                    .height(0.5.dp).background(colors.hair),
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(28.dp).clip(CircleShape).background(colors.ink),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("$number", style = ShiinaType.BodyStrong, color = colors.surface)
+            }
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text(title, style = ShiinaType.Body, color = colors.ink)
+                Text(subtitle, style = ShiinaType.Caption, color = colors.ink3)
+            }
+        }
     }
 }
 

@@ -215,7 +215,7 @@ val DRAWER_NAV_MORE = listOf(
     DrawerNavItem("files", "Files", ShiinaIcons.Doc),
     DrawerNavItem("mini", "Mini apps", ShiinaIcons.Cube),
     DrawerNavItem("calls", "AI calls", ShiinaIcons.Handset),
-    DrawerNavItem("teach", "Teach Shiina", Icons.Filled.PushPin),
+    DrawerNavItem("teach", "Teach Shiina", ShiinaIcons.Hand),
     DrawerNavItem("companion", "CLI companion", ShiinaIcons.Monitor),
 )
 
@@ -469,20 +469,18 @@ fun DrawerContent(
             modifier = Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ShiinaLogo(size = 28.dp, radius = 8.dp)
+            ShiinaLogo(size = 36.dp, radius = 10.dp)
             Spacer(Modifier.width(10.dp))
             Text(
                 "Shiina",
                 style = ShiinaType.Title.copy(
                     fontSize = androidx.compose.ui.unit.TextUnit(20f, androidx.compose.ui.unit.TextUnitType.Sp),
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                 ),
                 color = c.ink,
             )
             Spacer(Modifier.weight(1f))
             UpdateButton { onOpenUpdate() }
-            Spacer(Modifier.width(10.dp))
-            SettingsButton(setupIncomplete = settingsAttention) { onOpenSettings() }
             Spacer(Modifier.width(10.dp))
             NewChatButton { onNewChat() }
         }
@@ -733,10 +731,10 @@ fun UpdateButton(onClick: () -> Unit) {
     val c = LocalShiinaColors.current
     Surface(
         color = c.ink, shape = CircleShape,
-        modifier = Modifier.height(36.dp).clickable { onClick() },
+        modifier = Modifier.height(40.dp).clickable { onClick() },
     ) {
         Row(
-            modifier = Modifier.padding(start = 11.dp, end = 14.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -796,6 +794,7 @@ fun NewChatButton(onClick: () -> Unit) {
  * each row; the order and the expanded state persist in
  * [DrawerNavPrefs] (SharedPreferences) across restarts.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DrawerNavList(
     expanded: Boolean,
@@ -807,6 +806,7 @@ fun DrawerNavList(
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     var order by remember { mutableStateOf(DrawerNavPrefs.loadOrder(context)) }
+    var reorderKey by remember { mutableStateOf<String?>(null) }
     val allKeys = orderedDrawerKeys(order)
     val mainKeys = allKeys.filter { key -> DRAWER_NAV_MAIN.any { it.key == key } }
     val moreKeys = allKeys.filter { key -> DRAWER_NAV_MORE.any { it.key == key } }
@@ -830,44 +830,52 @@ fun DrawerNavList(
     fun navRowWithReorder(item: DrawerNavItem, sectionKeys: List<String>) {
         val at = sectionKeys.indexOf(item.key)
         Row(
-            modifier = Modifier.fillMaxWidth().height(46.dp).clickable { onNav(item.key) }.padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxWidth().height(52.dp)
+                .combinedClickable(
+                    onClick = { onNav(item.key) },
+                    onLongClick = { reorderKey = item.key },
+                )
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(item.icon, contentDescription = null, tint = c.ink2, modifier = Modifier.size(22.dp))
+            Icon(item.icon, contentDescription = null, tint = c.ink, modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(12.dp))
             Text(item.label, style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
-            ReorderButtons(
-                canUp = at > 0,
-                canDown = at >= 0 && at < sectionKeys.lastIndex,
-                onUp = { move(sectionKeys, item.key, -1) },
-                onDown = { move(sectionKeys, item.key, +1) },
-            )
+            if (reorderKey == item.key) {
+                ReorderButtons(
+                    canUp = at > 0,
+                    canDown = at >= 0 && at < sectionKeys.lastIndex,
+                    onUp = { move(sectionKeys, item.key, -1) },
+                    onDown = { move(sectionKeys, item.key, +1) },
+                )
+            }
         }
     }
 
     Column(Modifier.padding(top = 4.dp)) {
         mainKeys.forEach { key -> DRAWER_NAV_BY_KEY[key]?.let { navRowWithReorder(it, mainKeys) } }
-        Row(
-            modifier = Modifier.fillMaxWidth().clickable { onExpanded(!expanded) }.padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                .clip(RoundedCornerShape(24.dp)).background(c.fill),
         ) {
-            Icon(ShiinaIcons.Grid, contentDescription = null, tint = c.ink2, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(12.dp))
-            Text("More", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
-            Icon(
-                if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight,
-                contentDescription = if (expanded) "Hide more" else "Show more",
-                tint = c.ink3, modifier = Modifier.size(18.dp),
-            )
-        }
-        if (expanded) {
-            Text(
-                "Use the arrows to reorder. Saved on this device.",
-                style = ShiinaType.Hint, color = c.ink3,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-            )
-            moreKeys.forEach { key -> DRAWER_NAV_BY_KEY[key]?.let { navRowWithReorder(it, moreKeys) } }
-            if (!hasProjects) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { onExpanded(!expanded) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(ShiinaIcons.Grid, contentDescription = null, tint = c.ink, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(12.dp))
+                Text("More", style = ShiinaType.Body, color = c.ink)
+                Icon(
+                    if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight,
+                    contentDescription = if (expanded) "Hide more" else "Show more",
+                    tint = c.ink3, modifier = Modifier.padding(start = 4.dp).size(16.dp),
+                )
+                Spacer(Modifier.weight(1f))
+                Text("Long-press to reorder", style = ShiinaType.Caption, color = c.ink3)
+            }
+            if (expanded) {
+                moreKeys.forEach { key -> DRAWER_NAV_BY_KEY[key]?.let { navRowWithReorder(it, moreKeys) } }
                 NavRow(DrawerNavItem("project", "New project", ShiinaIcons.FolderPlus)) { onNewProject() }
             }
         }
@@ -878,10 +886,10 @@ fun DrawerNavList(
 private fun NavRow(item: DrawerNavItem, onClick: () -> Unit) {
     val c = LocalShiinaColors.current
     Row(
-        modifier = Modifier.fillMaxWidth().height(46.dp).clickable { onClick() }.padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxWidth().height(52.dp).clickable { onClick() }.padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(item.icon, contentDescription = null, tint = c.ink2, modifier = Modifier.size(22.dp))
+        Icon(item.icon, contentDescription = null, tint = c.ink, modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(12.dp))
         Text(item.label, style = ShiinaType.Body, color = c.ink)
     }
@@ -1114,9 +1122,6 @@ fun ConversationEntry(
             Spacer(Modifier.width(10.dp))
         } else if (row.running) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(c.accent))
-            Spacer(Modifier.width(10.dp))
-        } else {
-            Icon(ShiinaIcons.Chats, contentDescription = null, tint = c.ink3, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {

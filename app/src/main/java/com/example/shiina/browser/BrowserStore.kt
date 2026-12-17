@@ -377,6 +377,12 @@ class BrowserStore private constructor(context: Context) {
         saveHistory()
     }
 
+    /** Remove one visited page (the Favorites edit affordance). */
+    fun removeHistoryEntry(url: String) {
+        _history.update { cur -> cur.filter { it.url != url } }
+        saveHistory()
+    }
+
     // ---- bookmarks ----------------------------------------------------------
 
     fun addBookmark(title: String, url: String): Bookmark {

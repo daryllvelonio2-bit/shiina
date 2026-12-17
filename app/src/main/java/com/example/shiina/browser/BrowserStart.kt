@@ -1,10 +1,14 @@
 package com.example.shiina.browser
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +21,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -36,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,9 +53,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.shiina.ui.theme.LocalShiinaColors
@@ -57,9 +68,15 @@ import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Locale
 
 /**
  * The new-tab start page (P129): search field (submits through the
@@ -79,23 +96,36 @@ fun BrowserStartPage(
     val engineId by store.searchEngineId.collectAsState()
     var query by remember { mutableStateOf("") }
     var enginePickerVisible by remember { mutableStateOf(false) }
+    var editFavorites by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
+    var addFavoriteOpen by remember { mutableStateOf(false) }
+    var favoriteUrl by remember { mutableStateOf("") }
+    val dayFormat = remember { SimpleDateFormat("MMM d", Locale.US) }
 
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        Spacer(Modifier.height(16.dp))
-        Text("Search the web", style = ShiinaType.LargeTitle, color = colors.ink)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "via ${store.searchEngine.label}",
-            style = ShiinaType.Caption, color = colors.ink3,
-            modifier = Modifier.clickable { enginePickerVisible = true },
-        )
-        Spacer(Modifier.height(14.dp))
+    // Favorites: bookmarked pages first, then the most visited, de-duplicated.
+    val favoriteUrls = (bookmarks.map { it.url } + store.frequentSites(8).map { it.url })
+        .distinct().take(7)
+    val favorites = favoriteUrls.mapNotNull { url ->
+        bookmarks.firstOrNull { it.url == url }?.let {
+            FavoriteTile(favoriteLabel(it.title, it.url), it.url, it.id)
+        } ?: history.firstOrNull { it.url == url }?.let {
+            FavoriteTile(favoriteLabel(it.title, it.url), it.url, null)
+        }
+    }
+    val tiles = favorites + FavoriteTile("Add", "", null)
+
+    Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+    ) {
+        Spacer(Modifier.height(10.dp))
         Row(
-            modifier = Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(22.dp))
-                .background(colors.surface).padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().height(56.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(28.dp))
+                .background(colors.surface).padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(ShiinaIcons.Search, contentDescription = null, tint = colors.ink3)
+            Icon(ShiinaIcons.Search, contentDescription = null, tint = colors.ink3, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(10.dp))
             BasicTextField(
                 value = query,
@@ -108,47 +138,99 @@ fun BrowserStartPage(
                 modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
                     if (query.isEmpty()) {
-                        Text("Search or enter address", style = ShiinaType.Body, color = colors.ink3)
+                        Text("Search or type a URL", style = ShiinaType.Body, color = colors.ink3)
                     }
                     inner()
                 },
             )
         }
-        Spacer(Modifier.height(12.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = { enginePickerVisible = true }) {
-                Text("Search engine: ${store.searchEngine.label}", color = colors.accent, style = ShiinaType.Caption)
-            }
-        }
+        Text(
+            "Search with ${store.searchEngine.label}",
+            style = ShiinaType.Caption, color = colors.ink3, textAlign = TextAlign.Center,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+                .clickable { enginePickerVisible = true }.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+        Spacer(Modifier.height(14.dp))
 
-        val frequent = store.frequentSites(8)
-        if (frequent.isNotEmpty()) {
-            GroupLabel("Frequent sites")
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(frequent.size) { i ->
-                    val e = frequent[i]
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Favorites", style = ShiinaType.Label, color = colors.ink3, modifier = Modifier.weight(1f))
+            Text(
+                if (editFavorites) "Done" else "Edit",
+                style = ShiinaType.Body, color = colors.ink,
+                modifier = Modifier.clickable { editFavorites = !editFavorites }.padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        tiles.chunked(4).forEach { rowTiles ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowTiles.forEach { tile ->
+                    val isAdd = tile.url.isEmpty()
                     Column(
-                        modifier = Modifier.width(76.dp)
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
-                            .background(colors.surface)
-                            .clickable { onOpenUrl(e.url) }
-                            .padding(vertical = 12.dp, horizontal = 8.dp),
+                        modifier = Modifier.weight(1f),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Icon(ShiinaIcons.Globe, contentDescription = null, tint = colors.ink2)
-                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier.size(66.dp)
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
+                                .background(colors.surface)
+                                .clickable {
+                                    when {
+                                        isAdd -> { favoriteUrl = ""; addFavoriteOpen = true }
+                                        editFavorites -> Unit
+                                        else -> onOpenUrl(tile.url)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isAdd) {
+                                Icon(ShiinaIcons.Plus, contentDescription = "Add favorite", tint = colors.ink3, modifier = Modifier.size(26.dp))
+                            } else {
+                                SiteIcon(tile.url, 36.dp)
+                            }
+                            if (editFavorites && !isAdd) {
+                                Box(
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                                        .size(20.dp).clip(CircleShape).background(colors.ink)
+                                        .clickable {
+                                            if (tile.bookmarkId != null) store.deleteBookmark(tile.bookmarkId)
+                                            else store.removeHistoryEntry(tile.url)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Remove favorite", tint = colors.surface, modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        }
                         Text(
-                            e.title.ifBlank { e.url }, style = ShiinaType.Micro, color = colors.ink,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            tile.label, style = ShiinaType.Caption, color = colors.ink2,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 6.dp),
                         )
                     }
                 }
+                repeat(4 - rowTiles.size) { Spacer(Modifier.weight(1f)) }
             }
-            Spacer(Modifier.height(8.dp))
         }
 
-        if (bookmarks.isNotEmpty()) {
-            GroupLabel("Bookmarks")
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Bookmarks", style = ShiinaType.Label, color = colors.ink3)
+        }
+        Spacer(Modifier.height(8.dp))
+        if (bookmarks.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxWidth()
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(28.dp))
+                    .background(colors.surface).padding(horizontal = 18.dp, vertical = 18.dp),
+            ) {
+                Text(
+                    "Open a page, then tap \"Add bookmark\" under \"More\"",
+                    style = ShiinaType.Body, color = colors.ink3,
+                )
+            }
+        } else {
             GroupCard {
                 bookmarks.take(20).forEachIndexed { idx, b ->
                     ListRow(
@@ -158,17 +240,53 @@ fun BrowserStartPage(
                 }
             }
         }
+        Spacer(Modifier.height(20.dp))
 
         val recent = store.recentHistory(20)
         if (recent.isNotEmpty()) {
-            GroupLabel("Recent")
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Recently opened", style = ShiinaType.Label, color = colors.ink3, modifier = Modifier.weight(1f))
+                Text(
+                    "All", style = ShiinaType.Body, color = colors.ink,
+                    modifier = Modifier.clickable { showHistory = true }.padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             GroupCard {
-                recent.forEachIndexed { idx, e ->
-                    ListRow(
-                        title = e.title.ifBlank { e.url }, subtitle = e.url,
-                        first = idx == 0, chevron = false,
-                        onClick = { onOpenUrl(e.url) },
-                    )
+                recent.take(12).forEachIndexed { idx, e ->
+                    Column {
+                        if (idx > 0) {
+                            Box(
+                                Modifier.fillMaxWidth().padding(start = 56.dp)
+                                    .height(0.5.dp).background(colors.hair),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { onOpenUrl(e.url) }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                                SiteIcon(e.url, 26.dp)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    e.title.ifBlank { e.url }, style = ShiinaType.BodyStrong, color = colors.ink,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    browserHostOf(e.url).ifBlank { e.url },
+                                    style = ShiinaType.Caption, color = colors.ink3,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                dayFormat.format(Date(e.visitedAt)),
+                                style = ShiinaType.Caption, color = colors.ink3,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -176,6 +294,7 @@ fun BrowserStartPage(
         if (history.isEmpty() && bookmarks.isEmpty()) {
             FooterNote("Pages you visit, bookmark, and download will show up here.")
         }
+        Spacer(Modifier.height(16.dp))
     }
 
     if (enginePickerVisible) {
@@ -188,6 +307,105 @@ fun BrowserStartPage(
             onDismiss = { enginePickerVisible = false },
         )
     }
+    if (showHistory) {
+        HistorySheet(store = store, onDismiss = { showHistory = false })
+    }
+    if (addFavoriteOpen) {
+        AlertDialog(
+            onDismissRequest = { addFavoriteOpen = false },
+            title = { Text("Add favorite", style = ShiinaType.Title, color = colors.ink) },
+            text = {
+                Box(
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                        .background(colors.fill).padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    BasicTextField(
+                        value = favoriteUrl, onValueChange = { favoriteUrl = it }, singleLine = true,
+                        textStyle = TextStyle(color = colors.ink, fontSize = ShiinaType.Body.fontSize),
+                        cursorBrush = SolidColor(colors.accent),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { inner ->
+                            if (favoriteUrl.isEmpty()) {
+                                Text("Site address, e.g. example.com", style = ShiinaType.Body, color = colors.ink3)
+                            }
+                            inner()
+                        },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val raw = favoriteUrl.trim()
+                        val url = if (raw.contains("://")) raw else "https://$raw"
+                        store.addBookmark(browserHostOf(url).ifBlank { raw }, url)
+                        addFavoriteOpen = false
+                    },
+                    enabled = favoriteUrl.isNotBlank(),
+                ) { Text("Save", color = colors.accent) }
+            },
+            dismissButton = { TextButton(onClick = { addFavoriteOpen = false }) { Text("Cancel", color = colors.ink2) } },
+            containerColor = colors.surface,
+        )
+    }
+}
+
+private data class FavoriteTile(val label: String, val url: String, val bookmarkId: String?)
+
+private fun favoriteLabel(title: String, url: String): String {
+    val host = browserHostOf(url).removePrefix("www.")
+    val text = title.ifBlank { host }
+    return if (text.length > 26) host.ifBlank { text } else text
+}
+
+private val faviconCache = mutableMapOf<String, Bitmap?>()
+
+/** The site's own icon (its /favicon.ico), cached per host; a globe while it loads or when the site has none. */
+@Composable
+private fun SiteIcon(url: String, size: androidx.compose.ui.unit.Dp) {
+    val colors = LocalShiinaColors.current
+    val bmp = rememberSiteFavicon(url)
+    if (bmp != null) {
+        Image(
+            bitmap = bmp.asImageBitmap(), contentDescription = null,
+            modifier = Modifier.size(size), contentScale = ContentScale.Fit,
+        )
+    } else {
+        Icon(ShiinaIcons.Globe, contentDescription = null, tint = colors.ink2, modifier = Modifier.size(size * 0.8f))
+    }
+}
+
+@Composable
+private fun rememberSiteFavicon(url: String): Bitmap? {
+    val host = remember(url) { browserHostOf(url) }
+    var icon by remember(url) {
+        mutableStateOf(synchronized(faviconCache) { faviconCache[host] })
+    }
+    LaunchedEffect(host) {
+        if (icon == null && host.isNotBlank()) {
+            val bmp = withContext(Dispatchers.IO) { fetchSiteFavicon(host) }
+            synchronized(faviconCache) { faviconCache[host] = bmp }
+            icon = bmp
+        }
+    }
+    return icon
+}
+
+private fun fetchSiteFavicon(host: String): Bitmap? = runCatching {
+    val conn = (URL("https://$host/favicon.ico").openConnection() as HttpURLConnection).apply {
+        connectTimeout = 4_000
+        readTimeout = 4_000
+        instanceFollowRedirects = true
+        setRequestProperty("User-Agent", "Mozilla/5.0")
+    }
+    try {
+        conn.inputStream.use { BitmapFactory.decodeStream(it) }
+    } finally {
+        conn.disconnect()
+    }
+}.getOrNull()?.let { bmp ->
+    if (bmp.width > 96 || bmp.height > 96) Bitmap.createScaledBitmap(bmp, 96, 96, true) else bmp
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -275,7 +493,7 @@ fun MoreMenuSheet(
                     onDismiss()
                 }
             }
-            SheetRow("Bookmark this page", ShiinaIcons.Star) {
+            SheetRow("Add bookmark", ShiinaIcons.Star) {
                 if (url.isNotBlank()) store.addBookmark(title, url)
                 onDismiss()
             }
@@ -286,7 +504,7 @@ fun MoreMenuSheet(
                 onShowFind()
                 onDismiss()
             }
-            SheetRow("Downloads", Icons.Filled.Share) { onShowDownloads() }
+            SheetRow("Downloads", ShiinaIcons.Download) { onShowDownloads() }
             if (onAskPage != null) {
                 SheetRow("Ask about this page", ShiinaIcons.Link) { onAskPage() }
             }
@@ -486,6 +704,18 @@ fun TabsSheet(store: BrowserStore, onDismiss: () -> Unit) {
                 TextButton(onClick = { confirmCloseAll = true }, enabled = tabs.size > 0) {
                     Text("Close all", color = colors.bad)
                 }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable {
+                    val t = store.newTab()
+                    store.switchTab(t.id)
+                    onDismiss()
+                }.padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(ShiinaIcons.Plus, contentDescription = null, tint = colors.ink2, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(14.dp))
+                Text("New tab", style = ShiinaType.Body, color = colors.ink)
             }
             tabs.forEach { tab ->
                 val title by tab.title.collectAsState()

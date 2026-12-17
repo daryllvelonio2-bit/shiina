@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -18,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -42,6 +45,7 @@ import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 
 /**
@@ -356,6 +360,7 @@ fun SavedTasksRoot(
     var creating by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<SavedTask?>(null) }
     var filling by remember { mutableStateOf<SavedTask?>(null) }
+    var editMode by remember { mutableStateOf(false) }
 
     fun refresh() { tick++ }
 
@@ -363,9 +368,10 @@ fun SavedTasksRoot(
         title = "Saved tasks",
         onBack = onBack,
         right = {
-            Icon(
-                Icons.Filled.Add, contentDescription = "New saved task", tint = c.ink,
-                modifier = Modifier.padding(end = 8.dp).clickable { creating = true },
+            Text(
+                if (editMode) "Done" else "Edit",
+                style = ShiinaType.Body, color = c.ink,
+                modifier = Modifier.clickable { editMode = !editMode }.padding(horizontal = 12.dp, vertical = 8.dp),
             )
         },
     ) {
@@ -379,15 +385,21 @@ fun SavedTasksRoot(
                 }
             }
         } else {
-            GroupLabel("Tasks")
             GroupCard {
                 tasks.forEachIndexed { index, task ->
                     val fields = BlanksEngine.fields(task.instructions)
                     Column {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            androidx.compose.foundation.layout.Box(
+                                Modifier.size(30.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(ShiinaIcons.Bubble, contentDescription = null, tint = c.ink2, modifier = Modifier.size(24.dp))
+                            }
+                            Spacer(Modifier.width(12.dp))
                             Column(
                                 Modifier.weight(1f).clickable {
                                     when {
@@ -399,68 +411,86 @@ fun SavedTasksRoot(
                                 Text(
                                     task.title.ifBlank { "Untitled task" },
                                     style = ShiinaType.Body.copy(color = if (task.enabled) c.ink else c.ink3),
+                                    maxLines = 1,
                                 )
                                 Text(
                                     BlanksEngine.plain(task.instructions).take(120),
-                                    style = ShiinaType.Caption, color = c.ink3, maxLines = 2,
+                                    style = ShiinaType.Caption, color = c.ink3, maxLines = 1,
                                 )
-                                if (fields.isNotEmpty()) {
+                                if (editMode && fields.isNotEmpty()) {
                                     Text(
                                         fields.joinToString(" · ") { BlanksEngine.plain("{{$it}}") },
                                         style = ShiinaType.Caption, color = c.ink3,
                                     )
                                 }
                             }
-                            ShiinaSwitch(
-                                checked = task.enabled,
-                                onCheckedChange = { on ->
-                                    SavedTaskStore.setEnabled(context, task.id, on)
-                                    refresh()
-                                },
-                            )
+                            if (!editMode) {
+                                Icon(
+                                    Icons.Filled.KeyboardArrowRight, contentDescription = null,
+                                    tint = c.ink3.copy(alpha = 0.6f), modifier = Modifier.size(18.dp),
+                                )
+                            } else {
+                                ShiinaSwitch(
+                                    checked = task.enabled,
+                                    onCheckedChange = { on ->
+                                        SavedTaskStore.setEnabled(context, task.id, on)
+                                        refresh()
+                                    },
+                                )
+                            }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TextButton(onClick = { editing = task }) { Text("Edit", color = c.ink2) }
-                            TextButton(
-                                enabled = index > 0,
-                                onClick = { SavedTaskStore.move(context, task.id, up = true); refresh() },
+                        if (editMode) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move up", tint = if (index > 0) c.ink2 else c.ink3)
-                                Text("Up", color = if (index > 0) c.ink2 else c.ink3)
-                            }
-                            TextButton(
-                                enabled = index < tasks.lastIndex,
-                                onClick = { SavedTaskStore.move(context, task.id, up = false); refresh() },
-                            ) {
-                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move down", tint = if (index < tasks.lastIndex) c.ink2 else c.ink3)
-                                Text("Down", color = if (index < tasks.lastIndex) c.ink2 else c.ink3)
-                            }
-                            if (onRunTask != null) {
-                                TextButton(onClick = {
-                                    // A blanked template must be filled first;
-                                    // never hand the host a raw {{name}} string as a run.
-                                    if (fields.isNotEmpty()) filling = task
-                                    else onRunTask(task)
-                                }) {
-                                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, tint = c.accent)
-                                    Text("Run", color = c.accent)
+                                TextButton(onClick = { editing = task }) { Text("Edit", color = c.ink2) }
+                                TextButton(
+                                    enabled = index > 0,
+                                    onClick = { SavedTaskStore.move(context, task.id, up = true); refresh() },
+                                ) {
+                                    Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move up", tint = if (index > 0) c.ink2 else c.ink3)
+                                    Text("Up", color = if (index > 0) c.ink2 else c.ink3)
                                 }
+                                TextButton(
+                                    enabled = index < tasks.lastIndex,
+                                    onClick = { SavedTaskStore.move(context, task.id, up = false); refresh() },
+                                ) {
+                                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move down", tint = if (index < tasks.lastIndex) c.ink2 else c.ink3)
+                                    Text("Down", color = if (index < tasks.lastIndex) c.ink2 else c.ink3)
+                                }
+                                if (onRunTask != null) {
+                                    TextButton(onClick = {
+                                        if (fields.isNotEmpty()) filling = task
+                                        else onRunTask(task)
+                                    }) {
+                                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, tint = c.accent)
+                                        Text("Run", color = c.accent)
+                                    }
+                                }
+                                Spacer(Modifier.weight(1f))
+                                TextButton(onClick = { deleting = task }) { Text("Delete", color = c.bad) }
                             }
-                            Spacer(Modifier.weight(1f))
-                            TextButton(onClick = { deleting = task }) { Text("Delete", color = c.bad) }
                         }
-                        if (index < tasks.lastIndex) {
-                            BoxDivider()
-                        }
+                        BoxDivider()
                     }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { creating = true }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    androidx.compose.foundation.layout.Box(
+                        Modifier.size(30.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, tint = c.ink2, modifier = Modifier.size(24.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text("Add task", style = ShiinaType.Body, color = c.ink)
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
-        ShiinaButton(text = "New saved task", onClick = { creating = true })
         FooterNoteTasks()
     }
 
@@ -518,7 +548,7 @@ private fun BoxDivider() {
 @Composable
 private fun FooterNoteTasks() {
     Text(
-        "Tapping a task puts its text in the composer for editing. Tasks with {{blanks}} ask for values first; cancelling leaves your draft untouched.",
+        "Tap a task to start a new chat with it in the input; you send it when ready. To change, delete or reorder, tap Edit.",
         style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
     )

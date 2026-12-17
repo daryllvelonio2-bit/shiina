@@ -95,6 +95,10 @@ fun BrowserSurface(
     val tabs by store.tabs.collectAsState()
     val currentTabId by store.currentTabId.collectAsState()
     val tab = tabs.firstOrNull { it.id == currentTabId } ?: tabs.firstOrNull()
+    val fallbackUrlFlow = remember { kotlinx.coroutines.flow.MutableStateFlow("") }
+    val currentUrlFlow = remember(tab?.id) { tab?.url }
+    val currentUrl by (currentUrlFlow ?: fallbackUrlFlow).collectAsState()
+    val onStartPage = tab == null || currentUrl.isBlank()
     var sheet by remember { mutableStateOf<BrowserSheet?>(null) }
     var findVisible by remember { mutableStateOf(false) }
 
@@ -109,7 +113,7 @@ fun BrowserSurface(
     }
     Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+            modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
@@ -117,34 +121,36 @@ fun BrowserSurface(
             }
             Text(
                 "Browser", style = ShiinaType.Title, color = colors.ink,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = {
-                val t = store.newTab()
-                store.switchTab(t.id)
-            }) {
-                Icon(
-                    Icons.Filled.Add,
-                    contentDescription = "New tab", tint = colors.ink,
-                )
+            IconButton(onClick = { sheet = BrowserSheet.Downloads }) {
+                Icon(ShiinaIcons.Download, contentDescription = "Downloads", tint = colors.ink)
+            }
+            IconButton(onClick = { sheet = BrowserSheet.More }) {
+                Icon(ShiinaIcons.MoreDots, contentDescription = "More", tint = colors.ink)
             }
         }
 
-        BrowserTabStrip(
-            store = store,
-            onOpenTabsSheet = { sheet = BrowserSheet.Tabs },
-        )
+        if (!onStartPage) {
+            BrowserTabStrip(
+                store = store,
+                onOpenTabsSheet = { sheet = BrowserSheet.Tabs },
+            )
+        }
 
         if (tab != null) {
             val url by tab.url.collectAsState()
             val progress by tab.progress.collectAsState()
             val loading by tab.loading.collectAsState()
-            BrowserToolbar(
-                tab = tab,
-                store = store,
-                onOpenMore = { sheet = BrowserSheet.More },
-                onOpenFind = { findVisible = true },
-            )
+            if (!onStartPage) {
+                BrowserToolbar(
+                    tab = tab,
+                    store = store,
+                    onOpenMore = { sheet = BrowserSheet.More },
+                    onOpenFind = { findVisible = true },
+                )
+            }
             if (loading && progress in 1..99) {
                 LinearProgressIndicator(
                     progress = { progress / 100f },
