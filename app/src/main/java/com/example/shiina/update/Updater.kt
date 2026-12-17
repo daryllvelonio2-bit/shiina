@@ -223,6 +223,9 @@ object UpdateReadyStore {
 // ------------------------------------------------------------------ updater
 
 object Updater {
+    /** One APK download at a time: two taps racing on the same target file truncate each other mid-write. */
+    private val downloadLock = Any()
+
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 30_000
     private const val MAX_RELEASE_BYTES = 2L * 1024 * 1024
@@ -372,10 +375,29 @@ object Updater {
         release: ReleaseInfo,
         asset: ReleaseAsset,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): DownloadResult = synchronized(downloadLock) {
+        downloadLocked(context, release, asset, onProgress)
+    }
+
+    private fun downloadLocked(
+        context: Context,
+        release: ReleaseInfo,
+        asset: ReleaseAsset,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): DownloadResult {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val safeTag = release.tagName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val target = File(dir, "shiina-$safeTag.apk")
+        // Write to a per-call temp file and publish by rename only after the stream ends:
+        // a reader (or a second tap) never sees a half-written APK at the target path.
+        val tmp = File(dir, "shiina-$safeTag.${System.nanoTime()}.tmp")
+        fun publish() {
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        }
         val conn = try {
             (URL(asset.browserDownloadUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = CONNECT_TIMEOUT_MS
@@ -394,7 +416,7 @@ object Updater {
             val total = conn.contentLengthLong.takeIf { it > 0 } ?: asset.sizeBytes
             var downloaded = 0L
             conn.inputStream.use { input ->
-                target.outputStream().use { out ->
+                tmp.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
                     while (true) {
                         val n = input.read(buf)
@@ -405,13 +427,14 @@ object Updater {
                     }
                 }
             }
-            if (!target.isFile || target.length() == 0L) {
+            if (!tmp.isFile || tmp.length() == 0L) {
+                tmp.delete()
                 return DownloadResult.Failed(UpdateError.Io("Downloaded file is empty"))
             }
             // Integrity vs the release API's declared size (when it gave one):
             // a short/long file is truncated or wrong even before digest checks.
             if (asset.sizeBytes > 0L && downloaded != asset.sizeBytes) {
-                target.delete()
+                tmp.delete()
                 return DownloadResult.Failed(UpdateError.SizeMismatch(asset.sizeBytes, downloaded))
             }
             val expected = asset.digest
@@ -419,16 +442,19 @@ object Updater {
                 ?.trim()?.lowercase()
                 ?.takeIf { it.isNotEmpty() }
             if (expected == null) {
+                publish()
                 return DownloadResult.Done(target, verified = false, expectedDigest = null)
             }
-            val actual = sha256Hex(target)
+            val actual = sha256Hex(tmp)
             if (!actual.equals(expected, ignoreCase = true)) {
-                target.delete()
+                tmp.delete()
                 return DownloadResult.Failed(UpdateError.ChecksumMismatch(expected, actual))
             }
+            publish()
             UpdateReadyStore.markReady(context, release.tagName, target, verified = true)
             return DownloadResult.Done(target, verified = true, expectedDigest = expected)
         } catch (e: Exception) {
+            runCatching { tmp.delete() }
             return DownloadResult.Failed(
                 if (e is IOException) UpdateError.Io(describe(e)) else UpdateError.Network(describe(e)),
             )
