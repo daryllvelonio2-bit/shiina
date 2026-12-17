@@ -755,14 +755,17 @@ fun UpdateRootSection(onOpenMirrors: (() -> Unit)? = null, modifier: Modifier = 
                                 downloading = true
                                 downloadResult = null
                                 scope.launch {
-                                    val d = Updater.downloadAsync(context, release, chosen) { done, total ->
-                                        progress = if (total > 0) done.toFloat() / total else 0f
-                                        progressText = if (total > 0) {
-                                            "Downloading… $done / $total bytes"
-                                        } else {
-                                            "Downloading… $done bytes"
-                                        }
-                                    }
+                                    val d = Updater.downloadAsync(
+                                        context, release, chosen,
+                                        onProgress = { done, total ->
+                                            progress = if (total > 0) done.toFloat() / total else 0f
+                                            progressText = if (total > 0) {
+                                                "Downloading… $done / $total bytes"
+                                            } else {
+                                                "Downloading… $done bytes"
+                                            }
+                                        },
+                                    )
                                     downloading = false
                                     downloadResult = d
                                     // Even an unverified download is recorded as ready so the
