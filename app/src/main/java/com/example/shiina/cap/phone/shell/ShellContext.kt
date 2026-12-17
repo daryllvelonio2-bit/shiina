@@ -48,6 +48,17 @@ internal class ShellContext private constructor(base: Context) : ContextWrapper(
             val at = Class.forName("android.app.ActivityThread")
             // A UserService process usually already has an ActivityThread; without one, build one the app_process way
             val thread = at.getMethod("currentActivityThread").invoke(null) ?: newActivityThread(at)
+            // ContentResolver goes through ActivityThread.currentPackageName(), which reads the
+            // bound ApplicationInfo - and an app_process thread that already exists (some ROMs
+            // pre-bind one) carries "android" there, so the system rejects the shell caller's
+            // provider access as another uid's package. Stamp the shell package onto it too.
+            runCatching {
+                val bound = at.getDeclaredField("mBoundApplication").apply { isAccessible = true }.get(thread)
+                    ?: return@runCatching
+                val appInfo = bound.javaClass.getDeclaredField("appInfo").apply { isAccessible = true }.get(bound)
+                    as? ApplicationInfo ?: return@runCatching
+                appInfo.packageName = SHELL_PACKAGE
+            }
             val system = at.getDeclaredMethod("getSystemContext").invoke(thread) as Context
             val ctx = ShellContext(system)
             if (at.getDeclaredField("mInitialApplication").apply { isAccessible = true }.get(thread) == null) {
