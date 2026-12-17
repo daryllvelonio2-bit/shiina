@@ -76,13 +76,16 @@ class VirtualScreenPort(
      * expired ref, pointing at the by-sight route instead of guessing a point.
      */
     override suspend fun tapRef(ref: String, snapshotId: String): ActionResult =
-        ActionResult.Failed("ref_expired", SEE_AND_TAP)
+        if (screen() == null) fallback.tapRef(ref, snapshotId)
+        else ActionResult.Failed("ref_expired", SEE_AND_TAP)
 
     override suspend fun doubleTapRef(ref: String, snapshotId: String): ActionResult =
-        ActionResult.Failed("ref_expired", SEE_AND_TAP)
+        if (screen() == null) fallback.doubleTapRef(ref, snapshotId)
+        else ActionResult.Failed("ref_expired", SEE_AND_TAP)
 
     override suspend fun longPressRef(ref: String, snapshotId: String, holdMs: Long): ActionResult =
-        ActionResult.Failed("ref_expired", SEE_AND_TAP)
+        if (screen() == null) fallback.longPressRef(ref, snapshotId, holdMs)
+        else ActionResult.Failed("ref_expired", SEE_AND_TAP)
 
     // ---------------------------------------------------------------- actions
 
@@ -159,8 +162,8 @@ class VirtualScreenPort(
 
     override suspend fun openApp(packageName: String, cold: Boolean): ActionResult {
         if (screen() == null) return fallback.openApp(packageName, cold)
-        return when (host.launch(packageName)) {
-            VirtualDisplayHost.START_OK -> ActionResult.Ok()
+        return when (host.launch(packageName, cold)) {
+            VirtualDisplayHost.START_OK, VirtualDisplayHost.START_OK_COLD_IGNORED -> ActionResult.Ok()
             VirtualDisplayHost.START_NOT_FOUND -> ActionResult.Failed("app_not_found", "$packageName is not installed on this phone.")
             VirtualDisplayHost.START_IN_USE -> ActionResult.Failed("app_in_use_by_user", APP_OPENED_BY_USER)
             START_IN_USE_BY_OTHER -> ActionResult.Failed(APP_IN_USE_BY_OTHER_TASK, OTHER_TASK_HAS_IT)

@@ -212,12 +212,13 @@ class VirtualDisplayHost private constructor(context: Context) {
 
     // ---------------------------------------------------------------- control
 
-    /** Launch [packageName] on Shiina's screen; the helper's own codes, see [START_*]. */
-    suspend fun launch(packageName: String): Int {
+    /** Launch [packageName] on Shiina's screen (restart it when [cold]); the helper's own codes, see [START_*]. */
+    suspend fun launch(packageName: String, cold: Boolean = false): Int {
         val id = ensureDisplay() ?: return START_ERROR
         val shell = shellFor(0) ?: return START_ERROR
         return withContext(Dispatchers.IO) {
-            runCatching { shell.startApp(id, packageName) }.getOrDefault(START_ERROR)
+            runCatching { if (cold) shell.restartApp(id, packageName) else shell.startApp(id, packageName) }
+                .getOrDefault(START_ERROR)
         }
     }
 
@@ -323,6 +324,7 @@ class VirtualDisplayHost private constructor(context: Context) {
         const val START_IN_USE = 1
         const val START_NOT_FOUND = 2
         const val START_ERROR = 3
+        const val START_OK_COLD_IGNORED = 4
 
         /** Helper typing codes, same as IShiinaShell.injectAsciiText. */
         const val TEXT_UNDELIVERED = 0
