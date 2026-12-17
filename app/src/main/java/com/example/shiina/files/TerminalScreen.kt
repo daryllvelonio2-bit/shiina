@@ -10,33 +10,37 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import android.annotation.SuppressLint
-import android.util.Base64
-import android.webkit.JavascriptInterface
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import kotlin.math.roundToInt
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
@@ -48,14 +52,14 @@ import kotlinx.coroutines.withContext
 /**
  * P139 terminal for [workspace] (a conversation id, or "p:<project>").
  *
- * A live shell renders in a WebView running the vendored xterm.js
- * (`assets/terminal/`): output bytes are fed in as base64, keyboard input
- * comes back base64 through the `AndroidTerminal` JavascriptInterface along
- * with resize events for the PTY size, and the extra-keys row writes control
- * bytes straight to the shell. With no live shell this screen shows the
- * completed-run log [SandboxPortImpl] records in the workspace instead.
+ * Opening this screen opens a live shell automatically as soon as the
+ * sandbox is Ready (no extra tap): shell output renders as plain text here,
+ * the input line at the bottom writes the typed line to the shell, and the
+ * extra-keys row writes control bytes straight to it. Leaving the screen
+ * closes the shell. While the sandbox is not ready (or if opening fails)
+ * this screen shows the completed-run log [SandboxPortImpl] records in the
+ * workspace instead, with "Open shell" kept as the manual retry.
  */
-@SuppressLint("JavascriptInterface")
 @Composable
 fun TerminalRoot(
     workspace: String,
@@ -86,30 +90,20 @@ fun TerminalRoot(
     }
     var ctrlArmed by remember(workspace) { mutableStateOf(false) }
     var shellError by remember(workspace) { mutableStateOf<String?>(null) }
-    var webView by remember(workspace) { mutableStateOf<WebView?>(null) }
-    var pageReady by remember(workspace) { mutableStateOf(false) }
-    // Shell output (base64 chunks) waiting for the xterm page to be ready;
-    // written by the reader effect's IO thread, drained on the UI thread.
-    val outQueue = remember(workspace) { java.util.Collections.synchronizedList(mutableListOf<String>()) }
-
-    fun flushTermOutput() {
-        val wv = webView ?: return
-        val chunks = synchronized(outQueue) { val c = outQueue.toList(); outQueue.clear(); c }
-        if (chunks.isEmpty()) return
-        wv.post { chunks.forEach { b64 -> wv.evaluateJavascript("window.__writeB64('$b64')", null) } }
-    }
-
-    fun queueTermOutput(bytes: ByteArray) {
-        outQueue.add(Base64.encodeToString(bytes, Base64.NO_WRAP))
-        if (pageReady) flushTermOutput()
-    }
-    // P139: a host-supplied shell wins; otherwise the user can attach one
-    // here when the runtime probe says Ready (openShell refuses honestly
-    // until the launcher itself is wired — that refusal is shown, not hidden).
+    // Live shell output as plain text (ANSI escapes stripped on append).
+    // Written by the reader effect's IO thread; snapshot state is thread-safe.
+    var termText by remember(workspace) { mutableStateOf("") }
+    var inputText by remember(workspace) { mutableStateOf("") }
+    val inputFocus = remember(workspace) { FocusRequester() }
+    // P139: a host-supplied shell wins; otherwise a shell opens here
+    // automatically once the runtime probe says Ready (openShell refuses
+    // honestly until the launcher itself is wired — that refusal is shown,
+    // not hidden, and "Open shell" stays as the retry).
     var liveShell by remember(workspace) { mutableStateOf(shell) }
     var openingShell by remember(workspace) { mutableStateOf(false) }
-    val termScope = androidx.compose.runtime.rememberCoroutineScope()
+    val termScope = rememberCoroutineScope()
     val scroll = rememberScrollState()
+    val termScroll = rememberScrollState()
 
     fun openLiveShell() {
         if (liveShell != null || openingShell || !supported) return
@@ -125,6 +119,14 @@ fun TerminalRoot(
             }
         }
     }
+
+    // Opening the terminal opens a shell: as soon as the sandbox is Ready
+    // (including the flip from Installing/Broken while this screen is open),
+    // attach one without waiting for a tap.
+    LaunchedEffect(supported, workspace) {
+        if (supported) openLiveShell()
+    }
+
     LaunchedEffect(liveShell) {
         val s = liveShell ?: return@LaunchedEffect
         withContext(Dispatchers.IO) {
@@ -133,10 +135,21 @@ fun TerminalRoot(
                 while (true) {
                     val n = s.output.read(buf)
                     if (n < 0) break
-                    queueTermOutput(buf.copyOf(n))
+                    termText = (termText + cleanTerminalChunk(buf.copyOf(n).decodeToString())).takeLast(200_000)
                 }
             }.onFailure { shellError = it.message ?: it::class.simpleName }
         }
+    }
+
+    // The shell belongs to this screen: closing the screen closes it, instead
+    // of leaving an orphaned proot process behind.
+    val currentShell by rememberUpdatedState(liveShell)
+    DisposableEffect(workspace) {
+        onDispose { runCatching { currentShell?.close() } }
+    }
+
+    LaunchedEffect(liveShell) {
+        if (liveShell != null) runCatching { inputFocus.requestFocus() }
     }
 
     fun sendInput(bytes: ByteArray) {
@@ -149,13 +162,27 @@ fun TerminalRoot(
         }.start()
     }
 
-    // Ctrl is a latch now: arm it, and the next character from the xterm
-    // keyboard is sent as its control byte (see the JavascriptInterface).
+    fun submitInput() {
+        if (inputText.isEmpty()) return
+        val bytes = if (ctrlArmed) {
+            ctrlArmed = false
+            byteArrayOf(ctrlByte(inputText[0])) + inputText.substring(1).toByteArray(Charsets.UTF_8)
+        } else {
+            inputText.toByteArray(Charsets.UTF_8)
+        }
+        sendInput(bytes + byteArrayOf('\n'.code.toByte()))
+        inputText = ""
+    }
+
+    // Ctrl is a latch: arm it, and the next submitted line's first character
+    // is sent as its control byte instead.
     fun sendCtrlCombination() {
         ctrlArmed = !ctrlArmed
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
+    Column(
+        modifier = Modifier.fillMaxSize().background(c.bg).navigationBarsPadding().imePadding(),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -208,57 +235,49 @@ fun TerminalRoot(
             }
         }
         if (liveShell != null) {
-            AndroidView(
-                modifier = Modifier.weight(1f).fillMaxWidth().background(c.surface),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        webViewClient = object : WebViewClient() {
-                            override fun onPageFinished(view: WebView, url: String?) {
-                                pageReady = true
-                                view.evaluateJavascript(
-                                    "window.__setTheme({background:'${hexColor(c.surface)}',foreground:'${hexColor(c.ink)}',cursor:'${hexColor(c.accent)}'})",
-                                    null,
-                                )
-                                flushTermOutput()
-                                view.requestFocus()
-                            }
-                        }
-                        settings.javaScriptEnabled = true
-                        setBackgroundColor(android.graphics.Color.parseColor(hexColor(c.surface)))
-                        addJavascriptInterface(object {
-                            @JavascriptInterface
-                            fun onInput(b64: String) {
-                                val bytes = try {
-                                    Base64.decode(b64, Base64.NO_WRAP)
-                                } catch (e: Exception) {
-                                    return
-                                }
-                                if (ctrlArmed && bytes.isNotEmpty()) {
-                                    ctrlArmed = false
-                                    sendInput(byteArrayOf(ctrlByte(bytes[0].toInt().toChar())) + bytes.copyOfRange(1, bytes.size))
-                                } else {
-                                    sendInput(bytes)
-                                }
-                            }
-
-                            @JavascriptInterface
-                            fun onResize(cols: Int, rows: Int) {
-                                liveShell?.resize(cols, rows)
-                            }
-
-                            @JavascriptInterface
-                            fun onReady() = Unit
-                        }, "AndroidTerminal")
-                        webView = this
-                        loadUrl("file:///android_asset/terminal/index.html")
-                    }
-                },
-                onRelease = { it.destroy() },
-            )
-            shellError?.let { err ->
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth()
+                    .background(c.surface)
+                    .verticalScroll(termScroll)
+                    .padding(12.dp),
+            ) {
                 Text(
-                    err, style = ShiinaType.Caption, color = c.bad,
-                    modifier = Modifier.fillMaxWidth().background(c.surface).padding(horizontal = 12.dp, vertical = 4.dp),
+                    if (termText.isEmpty()) "Shell output will appear here." else termText,
+                    style = ShiinaType.Body.copy(
+                        fontFamily = FontFamily.Monospace,
+                        color = if (termText.isEmpty()) c.ink3 else c.ink,
+                    ),
+                )
+                shellError?.let { err ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(err, style = ShiinaType.Caption, color = c.bad)
+                }
+            }
+            LaunchedEffect(termText) {
+                termScroll.scrollTo(termScroll.maxValue)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .background(c.surface)
+                    .border(1.dp, c.hair)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = { inputText = it },
+                    modifier = Modifier.weight(1f).focusRequester(inputFocus),
+                    placeholder = { Text("Type a command", style = ShiinaType.Caption) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { submitInput() }),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Run",
+                    style = ShiinaType.Label, color = c.accent,
+                    modifier = Modifier.clickable { submitInput() }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                 )
             }
             Row(
@@ -327,6 +346,16 @@ fun TerminalRoot(
 
 private val ESC_B = byteArrayOf(27)
 
+/** CSI / OSC / single-character escape sequences, stripped for plain-text display. */
+private val ANSI_REGEX = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]|\u001B\\][^\u0007]*\u0007|\u001B.")
+
+/** Shell output chunk -> display text: ANSI escapes out, CR normalised, other control bytes dropped. */
+private fun cleanTerminalChunk(text: String): String {
+    val noAnsi = ANSI_REGEX.replace(text, "")
+    return noAnsi.replace("\r\n", "\n").replace('\r', '\n')
+        .filter { it == '\n' || it == '\t' || (it >= ' ' && it != '\u007F') }
+}
+
 @Composable
 private fun ExtraKey(label: String, onClick: () -> Unit) {
     val c = LocalShiinaColors.current
@@ -340,9 +369,6 @@ private fun ExtraKey(label: String, onClick: () -> Unit) {
     )
     Spacer(Modifier.width(6.dp))
 }
-
-private fun hexColor(color: androidx.compose.ui.graphics.Color): String =
-    "#%02X%02X%02X".format((color.red * 255).roundToInt(), (color.green * 255).roundToInt(), (color.blue * 255).roundToInt())
 
 /** Ctrl+letter -> control byte (Ctrl+C = 0x03, Ctrl+[ = Esc, Ctrl+? = DEL). */
 private fun ctrlByte(first: Char): Byte {
