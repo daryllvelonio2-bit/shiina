@@ -332,6 +332,14 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- In-app update download: a foreground service so leaving the
+             Update page (or locking the phone) cannot cancel a download
+             that is already running; see update/UpdateDownloadService.kt. -->
+        <service
+            android:name=".update.UpdateDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Phone helper handoff (P94-P100): shell (uid 2000) hands its Binder
              here; INTERACT_ACROSS_USERS_FULL (shell holds it, ordinary apps
              do not) gates entry, HelperHub.offer re-checks uid/nonce/APK. -->

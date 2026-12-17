@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -375,8 +376,9 @@ object Updater {
         release: ReleaseInfo,
         asset: ReleaseAsset,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
     ): DownloadResult = synchronized(downloadLock) {
-        downloadLocked(context, release, asset, onProgress)
+        downloadLocked(context, release, asset, onProgress, isCancelled)
     }
 
     private fun downloadLocked(
@@ -384,6 +386,7 @@ object Updater {
         release: ReleaseInfo,
         asset: ReleaseAsset,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
     ): DownloadResult {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val safeTag = release.tagName.replace(Regex("[^A-Za-z0-9._-]"), "_")
@@ -415,6 +418,7 @@ object Updater {
             }
             val total = conn.contentLengthLong.takeIf { it > 0 } ?: asset.sizeBytes
             var downloaded = 0L
+            var cancelled = false
             conn.inputStream.use { input ->
                 tmp.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
@@ -424,8 +428,19 @@ object Updater {
                         out.write(buf, 0, n)
                         downloaded += n
                         onProgress(downloaded, total)
+                        // Cooperative cancel, checked between chunks: a blocking
+                        // socket read cannot be interrupted, but the next chunk
+                        // boundary stops the copy at once.
+                        if (isCancelled()) {
+                            cancelled = true
+                            break
+                        }
                     }
                 }
+            }
+            if (cancelled) {
+                tmp.delete()
+                return DownloadResult.Failed(UpdateError.Io("Cancelled"))
             }
             if (!tmp.isFile || tmp.length() == 0L) {
                 tmp.delete()
@@ -443,6 +458,10 @@ object Updater {
                 ?.takeIf { it.isNotEmpty() }
             if (expected == null) {
                 publish()
+                // Still record it as ready: with no digest the file is the best
+                // evidence there is, and the ready capsule/install row is how a
+                // download that finished after the user left the page is offered.
+                UpdateReadyStore.markReady(context, release.tagName, target, verified = false)
                 return DownloadResult.Done(target, verified = false, expectedDigest = null)
             }
             val actual = sha256Hex(tmp)
@@ -468,7 +487,8 @@ object Updater {
         release: ReleaseInfo,
         asset: ReleaseAsset,
         onProgress: (Long, Long) -> Unit = { _, _ -> },
-    ): DownloadResult = withContext(Dispatchers.IO) { download(context, release, asset, onProgress) }
+        isCancelled: () -> Boolean = { false },
+    ): DownloadResult = withContext(Dispatchers.IO) { download(context, release, asset, onProgress, isCancelled) }
 
     /**
      * Opens the system installer for [file] via the manifest FileProvider
@@ -952,8 +972,19 @@ fun UpdateAppPage(onBack: () -> Unit) {
     var checking by remember { mutableStateOf(false) }
     var checked by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<UpdateCheckResult?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf("") }
+    // The download itself lives in UpdateDownloadService, not on this page:
+    // leaving the page (or locking the phone) must not cancel it, so the page
+    // only observes the shared state and starts the service.
+    val download by UpdateDownloadBus.state.collectAsState()
+    val busy = download.phase == UpdateDownloadPhase.Downloading
+    val progress = if (busy) {
+        val done = download.downloadedBytes
+        val total = download.totalBytes
+        if (total > 0L) "${done * 100L / total}% · ${sizeLabel(done)} of ${sizeLabel(total)}" else sizeLabel(done)
+    } else {
+        ""
+    }
+    var prevPhase by remember { mutableStateOf(download.phase) }
     var error by remember { mutableStateOf<String?>(null) }
     var ready by remember { mutableStateOf(UpdateReadyStore.ready(context)) }
     var installerShown by remember { mutableStateOf(false) }
@@ -993,33 +1024,35 @@ fun UpdateAppPage(onBack: () -> Unit) {
 
     fun downloadAndInstall(release: ReleaseInfo, asset: ReleaseAsset) {
         if (busy) return
-        busy = true
         error = null
         installerShown = false
-        progress = "Starting download…"
-        scope.launch {
-            val d = Updater.downloadAsync(context, release, asset) { done, total ->
-                progress = if (total > 0L) {
-                    "${done * 100L / total}% · ${sizeLabel(done)} of ${sizeLabel(total)}"
-                } else {
-                    sizeLabel(done)
-                }
-            }
-            busy = false
-            progress = ""
-            when (d) {
-                is DownloadResult.Done -> {
-                    ready = UpdateReadyStore.ready(context)
-                    install(d.file)
-                }
-                is DownloadResult.Failed -> error = downloadFailureText(d.error)
-            }
+        if (!UpdateDownloadService.start(context, release, asset)) {
+            error = "Could not start the download. Try again."
         }
     }
 
     // One check per visit: the page opens already knowing whether there is
     // something to install, so updating is a single tap.
     LaunchedEffect(Unit) { if (!checked) check() }
+
+    // A download finishing under this page installs straight away, as before;
+    // one finishing while the user is elsewhere has already marked itself
+    // ready (capsule + notification) and is offered by the rows below, so
+    // reopening the page must not pop the installer on its own. prevPhase
+    // starts at whatever phase the page was opened with.
+    LaunchedEffect(download.phase) {
+        when (download.phase) {
+            UpdateDownloadPhase.Done -> if (prevPhase != UpdateDownloadPhase.Done) {
+                ready = UpdateReadyStore.ready(context)
+                download.filePath?.let { install(File(it)) }
+            }
+            UpdateDownloadPhase.Failed -> if (prevPhase != UpdateDownloadPhase.Failed) {
+                download.error?.let { error = downloadFailureText(it) }
+            }
+            else -> Unit
+        }
+        prevPhase = download.phase
+    }
 
     val available = result as? UpdateCheckResult.Available
     val asset = available?.let { Updater.preferredApk(it.release) }
@@ -1068,6 +1101,21 @@ fun UpdateAppPage(onBack: () -> Unit) {
             if (progress.isNotBlank()) {
                 Text(
                     "Downloading ${progress}",
+                    style = ShiinaType.Caption, color = c.ink3,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+            if (busy) {
+                Spacer(Modifier.height(10.dp))
+                ShiinaButton(
+                    "Cancel download",
+                    { UpdateDownloadService.cancel(context) },
+                    large = false,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                Text(
+                    "You can leave this page or lock the phone — the download keeps going " +
+                        "and lets you know when it is ready.",
                     style = ShiinaType.Caption, color = c.ink3,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 )
@@ -1143,7 +1191,8 @@ fun UpdateAppPage(onBack: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Text(
             "Updates come from this project's GitHub releases. Shiina checks the release " +
-                "page, downloads the APK and verifies its checksum before handing it to Android.",
+                "page, downloads the APK and verifies its checksum before handing it to Android. " +
+                "Closing this page does not stop a download that is running.",
             style = ShiinaType.Hint, color = c.ink3,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )

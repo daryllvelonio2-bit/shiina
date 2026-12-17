@@ -687,6 +687,7 @@ fun ShiinaRoot() {
                 "models" -> push(Route.Models)
                 "usage" -> push(Route.Feature, Feature.TOKEN)
                 "about" -> push(Route.About)
+                "update" -> push(Route.Feature, Feature.UPDATE)
                 else -> Unit // not a self-screen intent: ignore
             }
         }
@@ -725,6 +726,12 @@ fun ShiinaRoot() {
                         // notification outlive the screen.
                         chat.stopEverything()
                         com.example.shiina.task.TaskService.stop(context)
+                        // A running update download is foreground work too: totally
+                        // close means it stops as well ("move to background" above
+                        // is the choice that lets downloads keep going).
+                        context.stopService(
+                            Intent(context, com.example.shiina.update.UpdateDownloadService::class.java),
+                        )
                         context.hostActivity()?.finishAffinity()
                     },
                 )
