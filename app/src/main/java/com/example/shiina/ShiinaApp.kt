@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -44,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
@@ -716,6 +715,14 @@ fun ShiinaRoot() {
         customScrim = scrimColor,
     ) {
         val c = LocalShiinaColors.current
+        // The window is fitted (no edge-to-edge), so colour the system bars
+        // with the app background instead of the theme default dark scrub.
+        SideEffect {
+            (context as? Activity)?.window?.let { w ->
+                w.statusBarColor = c.bg.toArgb()
+                w.navigationBarColor = c.bg.toArgb()
+            }
+        }
         Box(Modifier.fillMaxSize().background(if (hasCustomBg) Color.Transparent else c.bg)) {
             AppBackground(bitmap = if (hasCustomBg) bgBitmap else null, scrim = scrimColor)
             if (quitPrompt) {
@@ -743,16 +750,15 @@ fun ShiinaRoot() {
                     },
                 )
             }
-            // App-wide safe area: MainActivity enables edge-to-edge, so every
-            // route would otherwise draw under the status/navigation bars
-            // (bottom rows colliding with the gesture area everywhere).
-            // Pad once here and consume the insets, so pages that already
-            // apply their own statusBars/navigationBars padding do not pad
-            // twice. IME insets are deliberately not consumed: screens that
-            // need them (chat, terminal) apply imePadding themselves.
+            // App-wide safe area: MainActivity does not enable edge-to-edge,
+            // so the window is fitted between the system bars and no route
+            // can draw under them. The insets are consumed here so pages
+            // that also apply statusBars/navigationBars padding do not pad
+            // twice on top of the fitted window. IME insets are deliberately
+            // not consumed: screens that need them (chat, terminal) apply
+            // imePadding themselves.
             AnimatedContent(
                 modifier = Modifier.fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
                     .consumeWindowInsets(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
                 targetState = current,
                 transitionSpec = {

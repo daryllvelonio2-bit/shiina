@@ -7,7 +7,6 @@ import android.os.Bundle
 import android.os.LocaleList
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import com.example.shiina.backup.RestoreGate
 import com.example.shiina.browser.BrowserMediaKeeper
 import com.example.shiina.browser.WebViewParking
@@ -47,7 +46,12 @@ class MainActivity : ComponentActivity() {
         }
     }.getOrDefault(base)
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        // No edge-to-edge: the window itself is fitted between the system
+        // bars, so no screen can draw under the status/navigation bars on
+        // any display (including virtual ones, where this device does not
+        // dispatch navigation-bar insets to apps at all). ShiinaRoot
+        // consumes the system-bar insets so pages that also pad for them
+        // do not pad twice.
         super.onCreate(savedInstanceState)
         // Host integration (P234/P220): record uncaught crashes to DiagLog
         // before anything composes, and note a boot that sees a pending
