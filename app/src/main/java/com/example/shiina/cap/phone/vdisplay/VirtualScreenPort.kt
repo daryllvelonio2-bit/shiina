@@ -2,6 +2,7 @@ package com.example.shiina.cap.phone.vdisplay
 
 import android.content.Context
 import android.view.KeyEvent
+import androidx.core.content.FileProvider
 import com.example.shiina.core.screen.uistate.ActionResult
 import com.example.shiina.core.screen.uistate.APP_IN_USE_BY_OTHER_TASK
 import com.example.shiina.core.screen.uistate.DOUBLE_TAP_GAP_MS
@@ -10,6 +11,7 @@ import com.example.shiina.core.screen.uistate.OpenedElsewhere
 import com.example.shiina.core.screen.uistate.ScreenPort
 import com.example.shiina.core.screen.uistate.ScreenSnapshot
 import kotlinx.coroutines.delay
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -40,6 +42,8 @@ class VirtualScreenPort(
     private val fallback: ScreenPort,
     private val host: VirtualDisplayHost = VirtualDisplayHost.of(context),
 ) : ScreenPort by fallback {
+
+    private val appContext = context.applicationContext
 
     private val seq = AtomicLong(0)
 
@@ -77,16 +81,25 @@ class VirtualScreenPort(
      * expired ref, pointing at the by-sight route instead of guessing a point.
      */
     override suspend fun tapRef(ref: String, snapshotId: String): ActionResult =
-        if (screen() == null) fallback.tapRef(ref, snapshotId)
+        if (screen() == null) onUserScreen(fallback.tapRef(ref, snapshotId), "the action ran on your own screen instead of Shiina's")
         else ActionResult.Failed("ref_expired", SEE_AND_TAP)
 
     override suspend fun doubleTapRef(ref: String, snapshotId: String): ActionResult =
-        if (screen() == null) fallback.doubleTapRef(ref, snapshotId)
+        if (screen() == null) onUserScreen(fallback.doubleTapRef(ref, snapshotId), "the action ran on your own screen instead of Shiina's")
         else ActionResult.Failed("ref_expired", SEE_AND_TAP)
 
     override suspend fun longPressRef(ref: String, snapshotId: String, holdMs: Long): ActionResult =
-        if (screen() == null) fallback.longPressRef(ref, snapshotId, holdMs)
+        if (screen() == null) onUserScreen(fallback.longPressRef(ref, snapshotId, holdMs), "the action ran on your own screen instead of Shiina's")
         else ActionResult.Failed("ref_expired", SEE_AND_TAP)
+
+    /**
+     * Multi-touch has no route onto Shiina's screen yet: with the screen up it
+     * refuses honestly instead of silently gesturing on the user's own screen;
+     * without it, the fallback gestures for real and the result says so.
+     */
+    override suspend fun gesture(paths: List<List<Pair<Int, Int>>>, durationMs: Long): ActionResult =
+        if (screen() == null) onUserScreen(fallback.gesture(paths, durationMs), "the action ran on your own screen instead of Shiina's")
+        else ActionResult.Failed("unsupported", "Multi-touch gestures are not available on Shiina's screen yet.")
 
     // ---------------------------------------------------------------- actions
 
@@ -186,6 +199,105 @@ class VirtualScreenPort(
             START_IN_USE_BY_OTHER -> ActionResult.Failed(APP_IN_USE_BY_OTHER_TASK, OTHER_TASK_HAS_IT)
             else -> refused("The app did not open on Shiina's screen.")
         }
+    }
+
+    /**
+     * Links, shares and other-user copies go through the helper onto Shiina's
+     * screen while it is up ([VirtualDisplayHost.openView] and friends); with
+     * no screen up they use the fallback port and the result says so, instead
+     * of silently opening on the user's own screen.
+     */
+    override suspend fun openLink(action: String?, uri: String?, packageName: String?): ActionResult {
+        if (screen() == null) {
+            return onUserScreen(fallback.openLink(action, uri, packageName), "opened the link on your own screen instead of Shiina's")
+        }
+        return when (val code = host.openView(action, uri, packageName)) {
+            VirtualDisplayHost.START_OK, VirtualDisplayHost.START_OK_COLD_IGNORED -> ActionResult.Ok()
+            VirtualDisplayHost.START_UNRESOLVED -> ActionResult.Failed("link_unresolved", "No app on this phone can open that link.")
+            VirtualDisplayHost.START_INVALID_LINK -> ActionResult.Failed("invalid_link", "That link cannot be opened.")
+            VirtualDisplayHost.START_IN_USE -> ActionResult.Failed("app_in_use_by_user", APP_OPENED_BY_USER)
+            START_IN_USE_BY_OTHER -> ActionResult.Failed(APP_IN_USE_BY_OTHER_TASK, OTHER_TASK_HAS_IT)
+            else -> refused("The link did not open on Shiina's screen (helper code $code).")
+        }
+    }
+
+    override suspend fun shareText(packageName: String, text: String): ActionResult {
+        if (screen() == null) {
+            return onUserScreen(fallback.shareText(packageName, text), "shared on your own screen instead of Shiina's")
+        }
+        return when (val code = host.shareTextTo(packageName, text)) {
+            VirtualDisplayHost.START_OK, VirtualDisplayHost.START_OK_COLD_IGNORED -> ActionResult.Ok()
+            VirtualDisplayHost.START_UNRESOLVED -> ActionResult.Failed("cannot_share", "That app has no page that receives shared text.")
+            VirtualDisplayHost.START_IN_USE -> ActionResult.Failed("app_in_use_by_user", APP_OPENED_BY_USER)
+            START_IN_USE_BY_OTHER -> ActionResult.Failed(APP_IN_USE_BY_OTHER_TASK, OTHER_TASK_HAS_IT)
+            else -> refused("The share did not open on Shiina's screen (helper code $code).")
+        }
+    }
+
+    override suspend fun shareAudio(packageName: String, path: String, text: String?): ActionResult =
+        shareFileOnScreen(packageName, path, text, "audio/*") { fallback.shareAudio(packageName, path, text) }
+
+    override suspend fun shareImage(packageName: String, path: String, text: String?): ActionResult =
+        shareFileOnScreen(packageName, path, text, "image/*") { fallback.shareImage(packageName, path, text) }
+
+    override suspend fun shareVideo(packageName: String, path: String, text: String?): ActionResult =
+        shareFileOnScreen(packageName, path, text, "video/*") { fallback.shareVideo(packageName, path, text) }
+
+    private suspend fun shareFileOnScreen(
+        packageName: String,
+        path: String,
+        text: String?,
+        mime: String,
+        fallbackShare: suspend () -> ActionResult,
+    ): ActionResult {
+        if (screen() == null) {
+            return onUserScreen(fallbackShare(), "shared on your own screen instead of Shiina's")
+        }
+        val file = workspaceFile(path) ?: return ActionResult.Failed("cannot_share", "That file is not available to share.")
+        val uri = runCatching {
+            FileProvider.getUriForFile(appContext, appContext.packageName + ".fileprovider", file)
+        }.getOrNull()?.toString() ?: return ActionResult.Failed("cannot_share", "That file cannot be shared.")
+        return when (val code = host.shareFileTo(packageName, uri, mime, text)) {
+            VirtualDisplayHost.START_OK, VirtualDisplayHost.START_OK_COLD_IGNORED -> ActionResult.Ok()
+            VirtualDisplayHost.START_UNRESOLVED -> ActionResult.Failed("cannot_share", "That app has no page that receives this kind of share.")
+            VirtualDisplayHost.START_IN_USE -> ActionResult.Failed("app_in_use_by_user", APP_OPENED_BY_USER)
+            START_IN_USE_BY_OTHER -> ActionResult.Failed(APP_IN_USE_BY_OTHER_TASK, OTHER_TASK_HAS_IT)
+            else -> refused("The share did not open on Shiina's screen (helper code $code).")
+        }
+    }
+
+    override suspend fun openAppCopy(packageName: String, userId: Int, cold: Boolean): ActionResult {
+        if (screen() == null) {
+            return onUserScreen(fallback.openAppCopy(packageName, userId, cold), "opened $packageName on your own screen instead of Shiina's")
+        }
+        return when (val code = host.launchInUser(packageName, userId, cold)) {
+            VirtualDisplayHost.START_OK, VirtualDisplayHost.START_OK_COLD_IGNORED -> ActionResult.Ok()
+            VirtualDisplayHost.START_NOT_FOUND -> ActionResult.Failed("copy_not_found", "$packageName is not installed in that copy.")
+            VirtualDisplayHost.START_USER_NOT_ALLOWED -> ActionResult.Failed("copy_not_found", "That copy of the app cannot be used here.")
+            VirtualDisplayHost.START_IN_USE -> ActionResult.Failed("app_in_use_by_user", APP_OPENED_BY_USER)
+            START_IN_USE_BY_OTHER -> ActionResult.Failed(APP_IN_USE_BY_OTHER_TASK, OTHER_TASK_HAS_IT)
+            else -> refused("The app did not open on Shiina's screen (helper code $code).")
+        }
+    }
+
+    /** Map a `/workspace/...` sandbox path to a real file under filesDir/workspace (same roots and escape refusal as the fallback port). */
+    private fun workspaceFile(path: String): File? {
+        val rel = path.removePrefix("/workspace/").removePrefix("/workspace")
+        if (rel.isBlank() || rel.split('/').any { it == ".." || it == "." }) return null
+        val roots = listOf(
+            File(appContext.filesDir, "workspace"),
+            File(appContext.filesDir, "sandbox/workspace"),
+            File(appContext.cacheDir, "workspace"),
+        )
+        for (root in roots) {
+            val f = File(root, rel)
+            if (f.exists() && f.isFile && f.canonicalPath.startsWith(root.canonicalPath)) return f
+        }
+        val direct = File(appContext.filesDir, rel)
+        if (direct.exists() && direct.isFile && direct.canonicalPath.startsWith(appContext.filesDir.canonicalPath)) {
+            return direct
+        }
+        return null
     }
 
     override suspend fun waitStable(timeoutMs: Long): Boolean {

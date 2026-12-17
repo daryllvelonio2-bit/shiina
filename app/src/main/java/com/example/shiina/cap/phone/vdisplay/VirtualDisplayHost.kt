@@ -94,7 +94,11 @@ class VirtualDisplayHost private constructor(context: Context) {
     suspend fun ensureDisplay(): Int? = mutex.withLock {
         val up = _displayId.value
         if (up > 0) return@withLock up
-        if (attemptedRecently()) return@withLock null
+        // A miss only backs off while no helper has shown up since: if the
+        // binder connected meanwhile (a cold start finishing just after the
+        // wait gave up), go straight for the display instead of stalling.
+        if (attemptedRecently() && binding?.shell?.value == null) return@withLock null
+        if (binding?.shell?.value != null) missedAt = 0L
         val shell = shellFor()
         if (shell == null) {
             missedAt = SystemClock.uptimeMillis()
@@ -267,6 +271,42 @@ class VirtualDisplayHost private constructor(context: Context) {
         }
     }
 
+    /** Open a link or settings page on Shiina's screen; the helper's own codes, see [START_*]. */
+    suspend fun openView(action: String?, uri: String?, packageName: String?): Int {
+        val id = ensureDisplay() ?: return START_ERROR
+        val shell = shellFor(0) ?: return START_ERROR
+        return withContext(Dispatchers.IO) {
+            runCatching { shell.startView(id, action, uri, packageName) }.getOrDefault(START_ERROR)
+        }
+    }
+
+    /** Share [text] to [packageName] on Shiina's screen; the helper's own codes, see [START_*]. */
+    suspend fun shareTextTo(packageName: String, text: String): Int {
+        val id = ensureDisplay() ?: return START_ERROR
+        val shell = shellFor(0) ?: return START_ERROR
+        return withContext(Dispatchers.IO) {
+            runCatching { shell.startShare(id, packageName, text) }.getOrDefault(START_ERROR)
+        }
+    }
+
+    /** Share the file at [uri] (a content URI) to [packageName] on Shiina's screen; codes as in [launch]. */
+    suspend fun shareFileTo(packageName: String, uri: String, mime: String, text: String?): Int {
+        val id = ensureDisplay() ?: return START_ERROR
+        val shell = shellFor(0) ?: return START_ERROR
+        return withContext(Dispatchers.IO) {
+            runCatching { shell.startShareFile(id, packageName, uri, mime, text.orEmpty()) }.getOrDefault(START_ERROR)
+        }
+    }
+
+    /** Launch a copy of [packageName] installed in another user on Shiina's screen; codes as in [launch]. */
+    suspend fun launchInUser(packageName: String, userId: Int, cold: Boolean): Int {
+        val id = ensureDisplay() ?: return START_ERROR
+        val shell = shellFor(0) ?: return START_ERROR
+        return withContext(Dispatchers.IO) {
+            runCatching { shell.startAppInUser(id, packageName, userId, cold) }.getOrDefault(START_ERROR)
+        }
+    }
+
     suspend fun tap(x: Int, y: Int): Boolean = call { shell, id -> shell.injectTap(id, x, y) }
 
     suspend fun key(keyCode: Int): Boolean = call { shell, id -> shell.injectKey(id, keyCode) }
@@ -355,8 +395,13 @@ class VirtualDisplayHost private constructor(context: Context) {
         /** At most this many frames a second reach the agent screen. */
         private const val FRAME_GAP_MS = 250L
 
-        /** How long a first call waits for the helper's binder. */
-        private const val SHELL_WAIT_MS = 3_000L
+        /**
+         * How long a first call waits for the helper's binder. A cold helper
+         * start (wireless debugging connect, Shizuku attach) takes far longer
+         * than the binder wait used to allow; the engine's own handoff
+         * timeout is 15 s, so wait most of that before calling it missing.
+         */
+        private const val SHELL_WAIT_MS = 12_000L
 
         /** After a miss, do not try to start the screen again for this long. */
         private const val SHELL_RETRY_MS = 20_000L
@@ -385,6 +430,15 @@ class VirtualDisplayHost private constructor(context: Context) {
         const val START_NOT_FOUND = 2
         const val START_ERROR = 3
         const val START_OK_COLD_IGNORED = 4
+
+        /** Nothing on this phone can take the link/share/action. */
+        const val START_UNRESOLVED = 5
+
+        /** The link was refused by the helper's allowlist. */
+        const val START_INVALID_LINK = 6
+
+        /** That user copy may not be used here. */
+        const val START_USER_NOT_ALLOWED = 8
 
         /** Helper typing codes, same as IShiinaShell.injectAsciiText. */
         const val TEXT_UNDELIVERED = 0
