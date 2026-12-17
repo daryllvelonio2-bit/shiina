@@ -16,11 +16,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -737,7 +743,17 @@ fun ShiinaRoot() {
                     },
                 )
             }
+            // App-wide safe area: MainActivity enables edge-to-edge, so every
+            // route would otherwise draw under the status/navigation bars
+            // (bottom rows colliding with the gesture area everywhere).
+            // Pad once here and consume the insets, so pages that already
+            // apply their own statusBars/navigationBars padding do not pad
+            // twice. IME insets are deliberately not consumed: screens that
+            // need them (chat, terminal) apply imePadding themselves.
             AnimatedContent(
+                modifier = Modifier.fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+                    .consumeWindowInsets(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
                 targetState = current,
                 transitionSpec = {
                     (androidx.compose.animation.slideInHorizontally(tween(com.example.shiina.settings.SettingsMotion.millis(220))) { it } + androidx.compose.animation.fadeIn(tween(com.example.shiina.settings.SettingsMotion.millis(140)))) togetherWith
