@@ -26,6 +26,14 @@ import java.util.WeakHashMap
  * so touches fall through to the UI below) and hides its subtree from
  * accessibility, so a parked page cannot pollute main-screen reads.
  *
+ * Parked pages are laid out at a desktop-class size (a 1280x800 CSS
+ * viewport, capped in device pixels), not at the phone window's size:
+ * pages render their desktop layout with full-size tap targets while the
+ * agent drives them, and the frame the agent screen shows is that desktop
+ * page. The same WebView reflows to the browser UI's size when the user
+ * opens the browser; element (ref) taps re-resolve against the live layout
+ * and coordinate taps rescale by fraction, so the resize cannot shift a tap.
+ *
  * [MainActivity] registers its window via [attach]; until then [park]
  * only records the page, and the first attach parks everything waiting.
  */
@@ -83,10 +91,13 @@ object WebViewParking {
         if (wv.parent === holder) return
         (wv.parent as? ViewGroup)?.removeView(wv)
         wv.visibility = View.VISIBLE
-        holder.addView(wv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        holder.addView(wv, FrameLayout.LayoutParams(desktopWidthPx(wv), desktopHeightPx(wv)))
         // Counters any earlier pause; harmless when already running. Nothing
         // in Shiina calls onPause, so a parked page is never suspended here.
         runCatching { wv.onResume() }
+        // Start watching for playing media so background playback can hold
+        // a foreground service before the user leaves Shiina.
+        BrowserMediaKeeper.wake(wv.context)
     }
 
     /** Take [wv] out of the parking holder (the browser UI is showing it now). */
@@ -100,11 +111,30 @@ object WebViewParking {
     }
 
     /** Stop tracking a destroyed page and take it out of the holder. */
-    fun forget(wv: WebView) = unpark(wv)
+    fun forget(wv: WebView) {
+        BrowserMediaKeeper.onWebViewGone(wv.context)
+        unpark(wv)
+    }
 
     fun isParked(wv: WebView): Boolean = wv in parked
 
     private fun detachFromHolder(wv: WebView) {
         if (wv.parent is ParkingContainer) (wv.parent as? ViewGroup)?.removeView(wv)
     }
+
+    /** Device-pixel width of the desktop viewport a parked page is laid out at. */
+    private fun desktopWidthPx(wv: WebView): Int =
+        (DESKTOP_CSS_WIDTH * wv.resources.displayMetrics.density).toInt().coerceIn(1, DESKTOP_MAX_WIDTH_PX)
+
+    /** Device-pixel height of the desktop viewport a parked page is laid out at. */
+    private fun desktopHeightPx(wv: WebView): Int =
+        (DESKTOP_CSS_HEIGHT * wv.resources.displayMetrics.density).toInt().coerceIn(1, DESKTOP_MAX_HEIGHT_PX)
+
+    /** CSS size of the desktop viewport parked pages render at. */
+    private const val DESKTOP_CSS_WIDTH = 1280f
+    private const val DESKTOP_CSS_HEIGHT = 800f
+
+    /** Caps keep screenshot bitmaps bounded on very dense screens (still a wide desktop viewport). */
+    private const val DESKTOP_MAX_WIDTH_PX = 2560
+    private const val DESKTOP_MAX_HEIGHT_PX = 1600
 }

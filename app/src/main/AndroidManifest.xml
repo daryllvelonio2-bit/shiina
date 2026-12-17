@@ -183,6 +183,18 @@
                 android:value="Runs user-requested background tasks (chat/agent runs) so they continue while Shiina is in the background, with a visible notification per task." />
         </service>
 
+        <!-- Browser media foreground service: started only while a built-in
+             browser page is playing audible media, so playback continues
+             after Shiina is backgrounded. See BrowserMediaKeeper. -->
+        <service
+            android:name=".browser.BrowserMediaService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps built-in browser audio/video playing while Shiina is in the background at the user's request, with a visible notification while media plays." />
+        </service>
+
         <!-- Default-dialer in-call service (P161): binds only while Shiina
              holds the default phone app role; otherwise it stays inert. -->
         <service

@@ -366,20 +366,41 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         return el.bounds
     }
 
-    private fun nodeAtBounds(svc: AccessibilityService, bounds: List<Int>): AccessibilityNodeInfo? =
+    /**
+     * The live node for [bounds]: exact-bounds match first; when the layout
+     * shifted since the snapshot (scroll, animation, resize), the smallest
+     * interactive node containing the snapshot centre instead. Tapping the
+     * snapshot centre blind would miss; this follows the target.
+     */
+    private fun nodeAtBounds(svc: AccessibilityService, bounds: List<Int>): AccessibilityNodeInfo? {
         findNode(svc) { n ->
             val b = Rect(); n.getBoundsInScreen(b)
             b.left == bounds[0] && b.top == bounds[1] && b.right == bounds[2] && b.bottom == bounds[3]
+        }?.let { return it }
+        val cx = (bounds[0] + bounds[2]) / 2
+        val cy = (bounds[1] + bounds[3]) / 2
+        return findNode(svc) { n ->
+            if (!n.isVisibleToUser) return@findNode false
+            if (!n.isClickable && !n.isEditable && !n.isFocusable) return@findNode false
+            val b = Rect(); n.getBoundsInScreen(b)
+            b.width() > 0 && b.height() > 0 && cx in b.left until b.right && cy in b.top until b.bottom
         }
+    }
+
+    /** Centre of a live node's current bounds (computed before any action stales it). */
+    private fun liveCentre(node: AccessibilityNodeInfo, fallback: List<Int>): Pair<Int, Int> {
+        val b = Rect(); node.getBoundsInScreen(b)
+        return if (b.width() > 0 && b.height() > 0) ((b.left + b.right) / 2) to ((b.top + b.bottom) / 2)
+        else ((fallback[0] + fallback[2]) / 2) to ((fallback[1] + fallback[3]) / 2)
+    }
 
     override suspend fun tapRef(ref: String, snapshotId: String): ActionResult {
         val svc = service() ?: return noService()
         val bounds = resolveBounds(ref, snapshotId) ?: return ActionResult.Failed("ref_expired")
         return withContext(Dispatchers.Main) {
             val node = nodeAtBounds(svc, bounds) ?: return@withContext ActionResult.Failed("ref_expired")
+            val (x, y) = liveCentre(node, bounds)
             val clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            val x = (bounds[0] + bounds[2]) / 2
-            val y = (bounds[1] + bounds[3]) / 2
             node.recycle()
             if (clicked) ActionResult.Ok(changed = null)
             else if (svc.dispatchGesture(stationaryPath(x, y, 80L), null, null)) ActionResult.Ok(changed = null)
@@ -397,9 +418,11 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
     override suspend fun doubleTapRef(ref: String, snapshotId: String): ActionResult {
         val svc = service() ?: return noService()
         val bounds = resolveBounds(ref, snapshotId) ?: return ActionResult.Failed("ref_expired")
-        val x = (bounds[0] + bounds[2]) / 2
-        val y = (bounds[1] + bounds[3]) / 2
         return withContext(Dispatchers.Main) {
+            // Follow the live layout like tapRef instead of the snapshot centre.
+            val live = nodeAtBounds(svc, bounds)
+            val (x, y) = live?.let { liveCentre(it, bounds).also { _ -> it.recycle() } }
+                ?: ((bounds[0] + bounds[2]) / 2) to ((bounds[1] + bounds[3]) / 2)
             // Two quick stationary strokes; continueOnBeforeLift keeps the gap inside the double-tap window.
             val path = android.graphics.Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val desc = android.accessibilityservice.GestureDescription.Builder()
@@ -425,11 +448,10 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         val bounds = resolveBounds(ref, snapshotId) ?: return ActionResult.Failed("ref_expired")
         return withContext(Dispatchers.Main) {
             val node = nodeAtBounds(svc, bounds)
+            val (x, y) = node?.let { liveCentre(it, bounds) } ?: ((bounds[0] + bounds[2]) / 2) to ((bounds[1] + bounds[3]) / 2)
             val held = node?.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) == true
             node?.recycle()
             if (held) return@withContext ActionResult.Ok()
-            val x = (bounds[0] + bounds[2]) / 2
-            val y = (bounds[1] + bounds[3]) / 2
             if (svc.dispatchGesture(stationaryPath(x, y, holdMs.coerceIn(300L, 5_000L)), null, null)) ActionResult.Ok()
             else ActionResult.Failed("long_press_failed")
         }

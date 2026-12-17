@@ -2499,7 +2499,7 @@ class ChatState(
     suspend fun liveScreenshotPng(): ByteArray? {
         runCatching {
             val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(appContext)
-            if (host.displayId.value > 0) host.frames.value?.let { return it }
+            if (host.displayId.value > 0) host.awaitFrame()?.let { return it }
         }
         runCatching {
             val store = com.example.shiina.browser.BrowserStore.of(appContext)

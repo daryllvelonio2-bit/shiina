@@ -9,7 +9,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.example.shiina.backup.RestoreGate
+import com.example.shiina.browser.BrowserMediaKeeper
 import com.example.shiina.browser.WebViewParking
+import com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost
 import com.example.shiina.diagnostics.CrashGuard
 import com.example.shiina.settings.SettingsPrefs
 import java.util.Locale
@@ -64,6 +66,23 @@ class MainActivity : ComponentActivity() {
         // it, agent-opened pages pause and stall. Posted so the content
         // parent exists even if setContent attaches asynchronously.
         window.decorView.post { WebViewParking.attach(this) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Foreground again: full-rate frames, and re-check browser media so
+        // its foreground service can (re)start while starts are allowed.
+        runCatching { VirtualDisplayHost.of(this).setForeground(true) }
+        BrowserMediaKeeper.refreshNow(this)
+    }
+
+    override fun onStop() {
+        // Background: throttle the virtual-display frame pump (and switch it
+        // to JPEG) so Shiina costs little CPU/RAM, and make sure audible
+        // browser media holds its foreground service before we leave.
+        runCatching { VirtualDisplayHost.of(this).setForeground(false) }
+        BrowserMediaKeeper.refreshNow(this)
+        super.onStop()
     }
 
     override fun onDestroy() {

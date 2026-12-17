@@ -41,6 +41,8 @@ object ShiinaIcons {
     val Plus = stroke("plus", "M12 5v14 M5 12h14", width = 1.9f)
     val UpArrow = stroke("up-arrow", "M12 20V4 M6 10l6-6 6 6", width = 1.9f)
     val Close = stroke("close", "M6 6l12 12 M18 6L6 18")
+    val Home = stroke("home", "M4 11.5L12 4l8 7.5", "M6.5 10v10h11V10", "M10 20v-5h4v5")
+    val Power = stroke("power", "M12 3v8", "M6.3 6.5a8 8 0 1 0 11.4 0")
     val Check = stroke("check", "M4.5 12.5l5 5L19.5 7", width = 2f)
 
     val Sparkles = stroke(

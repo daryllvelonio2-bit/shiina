@@ -60,6 +60,15 @@ class BrowserTab(
     @Volatile var elements: List<BrowserElement> = emptyList()
     @Volatile var snapshotSeq: Int = 0
 
+    /**
+     * View-pixel size of the WebView when the current snapshot was taken.
+     * Coordinate taps arrive in that size's pixels; if the WebView has since
+     * been resized (parked desktop size <-> browser UI size), a tap is
+     * rescaled by fraction into the live size instead of landing shifted.
+     */
+    @Volatile var snapshotViewWidth: Int = 0
+    @Volatile var snapshotViewHeight: Int = 0
+
     fun setUrl(u: String) { _url.value = u }
     fun setTitle(t: String) { _title.value = t }
     fun setProgress(p: Int) { _progress.value = p.coerceIn(0, 100) }

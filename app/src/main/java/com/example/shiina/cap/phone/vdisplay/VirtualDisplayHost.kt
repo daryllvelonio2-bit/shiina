@@ -65,6 +65,24 @@ class VirtualDisplayHost private constructor(context: Context) {
     private var lastFrameAt = 0L
     private var missedAt = 0L
 
+    /**
+     * Whether Shiina's own UI is in the foreground (MainActivity onStart/onStop).
+     * In the background the pump publishes far fewer, JPEG frames and skips
+     * encoding entirely while nobody has read a frame recently — an agent run
+     * in the background still gets a fresh frame on demand via [awaitFrame],
+     * which stamps [lastReadAt]. Defaults true (the usual first-use case).
+     */
+    @Volatile var foreground: Boolean = true
+        private set
+
+    @Volatile private var lastReadAt = 0L
+
+    /** MainActivity lifecycle hook: switch the pump between foreground and background rates. */
+    fun setForeground(value: Boolean) {
+        foreground = value
+        if (value) lastFrameAt = 0L
+    }
+
     // ------------------------------------------------------------------ start
 
     /**
@@ -155,12 +173,20 @@ class VirtualDisplayHost private constructor(context: Context) {
                 null
             } ?: return@setOnImageAvailableListener
             try {
-                if (publishing || SystemClock.uptimeMillis() - lastFrameAt < FRAME_GAP_MS) {
+                val now = SystemClock.uptimeMillis()
+                val gap = if (foreground) FRAME_GAP_MS else BACKGROUND_FRAME_GAP_MS
+                if (publishing || now - lastFrameAt < gap) {
+                    return@setOnImageAvailableListener
+                }
+                // Background + nothing read a frame for a while + one is already
+                // cached: skip the encode entirely (the image is still drained
+                // and closed below, so the display never stalls).
+                if (!foreground && _frames.value != null && now - lastReadAt > BACKGROUND_IDLE_MS) {
                     return@setOnImageAvailableListener
                 }
                 publishing = true
                 try {
-                    val png = encode(image)
+                    val png = encode(image, jpeg = !foreground)
                     if (png != null) {
                         lastFrameAt = SystemClock.uptimeMillis()
                         _frames.value = png
@@ -174,8 +200,13 @@ class VirtualDisplayHost private constructor(context: Context) {
         }, Handler(thread.looper))
     }
 
-    /** One frame as PNG; the bitmap is built here (before the caller closes the image). */
-    private fun encode(image: Image): ByteArray? {
+    /**
+     * One frame as an image; the bitmap is built here (before the caller closes
+     * the image). Foreground frames are PNG (lossless for vision/taps);
+     * background frames are JPEG — a fraction of the encode CPU and bytes,
+     * which is the right trade when nobody is watching live.
+     */
+    private fun encode(image: Image, jpeg: Boolean = false): ByteArray? {
         val plane = image.planes.firstOrNull() ?: return null
         val pixelStride = plane.pixelStride
         val rowStride = plane.rowStride
@@ -193,7 +224,8 @@ class VirtualDisplayHost private constructor(context: Context) {
         }
         return try {
             val out = ByteArrayOutputStream()
-            frame.compress(Bitmap.CompressFormat.PNG, 100, out)
+            if (jpeg) frame.compress(Bitmap.CompressFormat.JPEG, 80, out)
+            else frame.compress(Bitmap.CompressFormat.PNG, 100, out)
             out.toByteArray()
         } catch (t: Throwable) {
             Log.w(TAG, "frame encode failed", t)
@@ -204,10 +236,22 @@ class VirtualDisplayHost private constructor(context: Context) {
         }
     }
 
-    /** The newest frame, waiting up to [timeoutMs] for the first one (a fresh display needs a moment). */
+    /**
+     * A frame captured after this call, so a tap or a vision read never acts on
+     * a picture the screen has already moved past. A static screen produces no
+     * new buffers; after [timeoutMs] the newest cached frame is returned
+     * instead (it is still current), and null only when no frame ever arrived.
+     * The refresh wait is shorter than the first-frame wait: a live screen
+     * publishes within [FRAME_GAP_MS], so anything longer only stalls reads.
+     */
     suspend fun awaitFrame(timeoutMs: Long = FRAME_WAIT_MS): ByteArray? {
-        _frames.value?.let { return it }
-        return withTimeoutOrNull(timeoutMs) { _frames.filterNotNull().first() }
+        lastReadAt = SystemClock.uptimeMillis()
+        val before = _frames.value
+        val waitMs = if (before == null) timeoutMs else minOf(timeoutMs, FRAME_REFRESH_MS)
+        val fresh = withTimeoutOrNull(waitMs) {
+            _frames.filter { it !== before && it != null }.first()
+        }
+        return fresh ?: before
     }
 
     // ---------------------------------------------------------------- control
@@ -295,10 +339,16 @@ class VirtualDisplayHost private constructor(context: Context) {
     companion object {
         private const val TAG = "ShiinaScreen"
 
-        /** 720x1280 at 320 dpi: a normal phone shape, small enough to encode cheaply. */
-        private const val WIDTH = 720
-        private const val HEIGHT = 1280
-        private const val DPI = 320
+        /**
+         * Desktop-class screen: 1200x1920 at 300 dpi is a 640dp-wide tablet
+         * viewport. Apps get tablet layouts with larger, well-separated tap
+         * targets (easier and harder to miss for a by-sight tap than a cramped
+         * 450dp phone viewport), and vision reads a sharper frame. Coordinates
+         * stay fractional everywhere, so the size change needs no mapping code.
+         */
+        private const val WIDTH = 1200
+        private const val HEIGHT = 1920
+        private const val DPI = 300
         private const val MAX_IMAGES = 2
 
         /** At most this many frames a second reach the agent screen. */
@@ -312,6 +362,15 @@ class VirtualDisplayHost private constructor(context: Context) {
 
         /** How long a read may wait for the first frame of a fresh display. */
         private const val FRAME_WAIT_MS = 1_500L
+
+        /** How long a read waits for a frame newer than the cached one before reusing it. */
+        private const val FRAME_REFRESH_MS = 600L
+
+        /** Background pump cadence: a quarter of the foreground rate. */
+        private const val BACKGROUND_FRAME_GAP_MS = 1_000L
+
+        /** In the background, stop encoding after this long with no frame read (buffers still drain). */
+        private const val BACKGROUND_IDLE_MS = 20_000L
 
         /** The helper could not be reached (no shell connected). */
         const val NO_HELPER = "no_helper"

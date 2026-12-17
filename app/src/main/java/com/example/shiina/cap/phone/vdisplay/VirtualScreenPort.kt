@@ -89,26 +89,31 @@ class VirtualScreenPort(
 
     // ---------------------------------------------------------------- actions
 
+    /** Clamp a point into the virtual display so an edge tap lands on-screen instead of being dropped. */
+    private fun clampX(x: Int): Int = x.coerceIn(0, (host.width - 1).coerceAtLeast(0))
+    private fun clampY(y: Int): Int = y.coerceIn(0, (host.height - 1).coerceAtLeast(0))
+
     override suspend fun tapXY(x: Int, y: Int): ActionResult {
         if (screen() == null) return fallback.tapXY(x, y)
-        return if (host.tap(x, y)) ActionResult.Ok() else refused("The tap did not reach Shiina's screen.")
+        return if (host.tap(clampX(x), clampY(y))) ActionResult.Ok() else refused("The tap did not reach Shiina's screen.")
     }
 
     override suspend fun doubleTapXY(x: Int, y: Int): ActionResult {
         if (screen() == null) return fallback.doubleTapXY(x, y)
-        if (!host.tap(x, y)) return refused("The tap did not reach Shiina's screen.")
+        val cx = clampX(x); val cy = clampY(y)
+        if (!host.tap(cx, cy)) return refused("The tap did not reach Shiina's screen.")
         delay(DOUBLE_TAP_GAP_MS)
-        return if (host.tap(x, y)) ActionResult.Ok() else refused("The second tap did not reach Shiina's screen.")
+        return if (host.tap(cx, cy)) ActionResult.Ok() else refused("The second tap did not reach Shiina's screen.")
     }
 
     override suspend fun longPressXY(x: Int, y: Int, holdMs: Long): ActionResult {
         if (screen() == null) return fallback.longPressXY(x, y, holdMs)
-        return if (host.press(x, y, holdMs)) ActionResult.Ok() else refused("The press did not reach Shiina's screen.")
+        return if (host.press(clampX(x), clampY(y), holdMs)) ActionResult.Ok() else refused("The press did not reach Shiina's screen.")
     }
 
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): ActionResult {
         if (screen() == null) return fallback.swipe(x1, y1, x2, y2, durationMs)
-        val path = line(x1, y1, x2, y2)
+        val path = line(clampX(x1), clampY(y1), clampX(x2), clampY(y2))
         return if (host.stroke(path.first, path.second, path.third)) ActionResult.Ok()
         else refused("The swipe did not reach Shiina's screen.")
     }

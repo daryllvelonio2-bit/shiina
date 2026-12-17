@@ -114,7 +114,6 @@ fun ChatScreen(
     // resolved model's provider list (declared, else manual for the
     // manual protocols, none for Anthropic/Gemini without a declaration).
     var showThinking by rememberSaveable { mutableStateOf(false) }
-    var pipVisible by rememberSaveable { mutableStateOf(true) }
     var takeoverVisible by rememberSaveable { mutableStateOf(false) }
     var composerNote by rememberSaveable { mutableStateOf<String?>(null) }
     // P91/P92 replace guard: filling a saved task over a non-empty draft asks first.
@@ -347,29 +346,16 @@ fun ChatScreen(
             )
         }
 
-        // P60 AgentPip: live view of the running task's screen, orange while
-        // it needs the user; tap opens its run detail. Hidden when no task runs.
+        // Agent screen: live view of the running task's screen, orange while
+        // it needs the user; tap opens its run detail. Shown only while a
+        // task runs (no close button; it leaves with the run).
         state.runningTaskCard()?.let { card ->
-            if (pipVisible) {
-                AgentPip(
-                    state = state,
-                    awaitingUser = state.needsAnswer,
-                    onOpenDetail = { onOpenRunDetail(card.id) },
-                    onHide = { pipVisible = false },
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 76.dp, end = 10.dp),
-                )
-            } else {
-                // P60 ClosedPip: the hidden PiP collapses to a chip that reopens it.
-                ClosedPipChip(
-                    awaitingUser = state.needsAnswer,
-                    onReopen = { pipVisible = true },
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 76.dp, end = 10.dp),
-                )
-            }
-        }
-        if (!state.working) {
-            // Re-arm the PiP for the next run (composition-side reset).
-            androidx.compose.runtime.SideEffect { pipVisible = true }
+            AgentPip(
+                state = state,
+                awaitingUser = state.needsAnswer,
+                onOpenDetail = { onOpenRunDetail(card.id) },
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 76.dp, end = 10.dp),
+            )
         }
 
         // P61 InteractiveOperationScreen takeover shell (full-screen), opened

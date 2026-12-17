@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -251,10 +250,12 @@ private fun RunDetailSteerField(state: ChatState) {
 }
 
 /**
- * P60 AgentPip chrome: draggable picture-in-picture style card over the REAL
- * screenshot from AnyAppScreenPort.screenshotPng() (via [ChatState.liveScreenshotPng]).
- * Close collapses to a ClosedPip chip; orange while awaiting the user.
- * When no screenshot is available the body honestly says "screen unavailable".
+ * Agent screen overlay: the live frame fills the whole window (no header,
+ * no close button, no captions). Drag the picture to move the window, drag
+ * its bottom-right corner to resize it, tap it to open the run detail.
+ * Until the user resizes it by hand, the window follows the frame's aspect
+ * ratio, so phone and desktop frames always show in full, uncropped.
+ * Orange border while the run needs the user.
  */
 @Composable
 fun AgentPip(
@@ -262,17 +263,13 @@ fun AgentPip(
     awaitingUser: Boolean,
     onOpenDetail: () -> Unit = {},
     modifier: Modifier = Modifier,
-    /** Host hide (P60 ClosedPip): when given, the Close icon calls it and the host owns visibility. */
-    onHide: (() -> Unit)? = null,
 ) {
     val c = LocalShiinaColors.current
-    var closed by remember { mutableStateOf(false) }
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
-    if (closed) {
-        ClosedPipChip(awaitingUser, onReopen = { closed = false }, modifier = modifier)
-        return
-    }
+    var widthDp by remember { mutableFloatStateOf(260f) }
+    var heightDp by remember { mutableFloatStateOf(340f) }
+    var resized by remember { mutableStateOf(false) }
     val png by androidx.compose.runtime.produceState<ByteArray?>(initialValue = null, awaitingUser) {
         // Live view: re-capture on an interval while the PiP is composed, not
         // a single frame frozen at first composition.
@@ -281,76 +278,71 @@ fun AgentPip(
             kotlinx.coroutines.delay(2_000L)
         }
     }
+    val bmp = remember(png) { png?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
+    androidx.compose.runtime.LaunchedEffect(bmp?.width, bmp?.height, resized) {
+        if (!resized && bmp != null && bmp.width > 0 && bmp.height > 0) {
+            heightDp = (widthDp * bmp.height / bmp.width).coerceIn(130f, 480f)
+        }
+    }
     Box(
         modifier
             .offset { IntOffset(dragX.roundToInt(), dragY.roundToInt()) }
-            .widthIn(max = 150.dp)
+            .size(widthDp.dp, heightDp.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(c.surface)
             .border(1.dp, if (awaitingUser) c.warnSolid else c.edge, RoundedCornerShape(14.dp))
-            .clickable { onOpenDetail() }
-            .then(
-                Modifier.size(150.dp, 220.dp),
-            ),
+            .clickable { onOpenDetail() },
     ) {
-        Column(Modifier.fillMaxSize()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier.size(8.dp).clip(CircleShape)
-                        .background(if (awaitingUser) c.warnSolid else c.accent),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    if (awaitingUser) "Needs you" else "Agent screen",
-                    style = ShiinaType.Micro, color = c.ink2, modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    Icons.Filled.Close, contentDescription = "Close agent screen", tint = c.ink2,
-                    modifier = Modifier.size(16.dp).clickable { if (onHide != null) onHide() else closed = true },
-                )
+        Box(
+            Modifier.fillMaxSize()
+                .pointerInput(Unit) {
+                    detectDragGestures { change, drag ->
+                        change.consume()
+                        dragX += drag.x
+                        dragY += drag.y
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (bmp != null) {
+                Image(bmp.asImageBitmap(), contentDescription = "Live agent screen", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             }
-            Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
-                val bmp = remember(png) { png?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
-                if (bmp != null) {
-                    Image(bmp.asImageBitmap(), contentDescription = "Live agent screen", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)))
-                } else {
-                    Text("screen unavailable", style = ShiinaType.Hint, color = c.ink3)
-                }
-            }
-            // Draggable chrome: drag the handle strip to move the PiP.
+        }
+        if (awaitingUser) {
             Box(
-                Modifier.fillMaxWidth().height(18.dp).background(c.fill)
-                    .pointerInput(Unit) {
-                        detectDragGestures { change, drag ->
-                            change.consume()
-                            dragX += drag.x
-                            dragY += drag.y
-                        }
-                    },
+                Modifier.padding(8.dp).size(9.dp).clip(CircleShape).background(c.warnSolid)
+                    .align(Alignment.TopStart),
             )
         }
+        // Resize handle: drag the bottom-right corner to set the window size.
+        Box(
+            Modifier.align(Alignment.BottomEnd).size(40.dp)
+                .pointerInput(Unit) {
+                    detectDragGestures { change, drag ->
+                        change.consume()
+                        resized = true
+                        widthDp = (widthDp + drag.x.toDp().value).coerceIn(140f, 400f)
+                        heightDp = (heightDp + drag.y.toDp().value).coerceIn(120f, 560f)
+                    }
+                },
+        )
     }
 }
 
-/** ClosedPip chip shown bottom-right after AgentPip is closed (P60). */
+/** ClosedPip dot shown after AgentPip is closed (P60); tap to reopen. */
 @Composable
 fun ClosedPipChip(awaitingUser: Boolean, onReopen: () -> Unit, modifier: Modifier = Modifier) {
     val c = LocalShiinaColors.current
     Surface(
         color = c.surface, shape = CircleShape, shadowElevation = 4.dp,
         border = androidx.compose.foundation.BorderStroke(1.dp, if (awaitingUser) c.warnSolid else c.edge),
-        modifier = modifier.clickable { onReopen() },
+        modifier = modifier.size(28.dp).clickable { onReopen() },
     ) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(contentAlignment = Alignment.Center) {
             Box(
-                Modifier.size(8.dp).clip(CircleShape)
-                    .background(if (awaitingUser) c.warnSolid else c.ink3),
+                Modifier.size(9.dp).clip(CircleShape)
+                    .background(if (awaitingUser) c.warnSolid else c.accent),
             )
-            Spacer(Modifier.width(6.dp))
-            Text(if (awaitingUser) "Needs you" else "Agent screen", style = ShiinaType.Micro, color = c.ink2)
         }
     }
 }
@@ -485,6 +477,34 @@ fun InteractiveOperationScreen(
             val sessionNow by androidx.compose.runtime.rememberUpdatedState(session)
             val isManualNow by androidx.compose.runtime.rememberUpdatedState(isManual)
             val injectingNow by androidx.compose.runtime.rememberUpdatedState(injecting)
+            // The port + pixel size matching the preview's source (the same
+            // priority as ChatState.liveScreenshotPng): Shiina's virtual
+            // display, then the built-in browser page, then the main screen.
+            // Fractions map into that source's pixels, so a touch lands where
+            // the user tapped on the picture actually shown.
+            fun previewPortAndSize(): Triple<com.example.shiina.core.screen.uistate.ScreenPort, Int, Int> {
+                val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(context)
+                if (host.displayId.value > 0) {
+                    return Triple(
+                        com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context),
+                        host.width, host.height,
+                    )
+                }
+                val bmp = touchBmp
+                val tab = runCatching { com.example.shiina.browser.BrowserStore.of(context).currentTab }.getOrNull()
+                if (tab != null && tab.url.value.isNotBlank()) {
+                    val wv = tab.webView
+                    val w = wv?.width?.takeIf { it > 0 } ?: bmp?.width ?: context.resources.displayMetrics.widthPixels
+                    val h = wv?.height?.takeIf { it > 0 } ?: bmp?.height ?: context.resources.displayMetrics.heightPixels
+                    return Triple(com.example.shiina.browser.BrowserStore.of(context).webPort, w, h)
+                }
+                val metrics = context.resources.displayMetrics
+                return Triple(
+                    com.example.shiina.a11y.AnyAppScreenPort(context),
+                    bmp?.width?.takeIf { it > 0 } ?: metrics.widthPixels,
+                    bmp?.height?.takeIf { it > 0 } ?: metrics.heightPixels,
+                )
+            }
             fun injectTouch(fractionX: Float, fractionY: Float, longPress: Boolean) {
                 val m = manualNow
                 val s = sessionNow
@@ -494,14 +514,13 @@ fun InteractiveOperationScreen(
                 }
                 if (injectingNow) return
                 injecting = true
-                val metrics = context.resources.displayMetrics
-                val x = (fractionX.coerceIn(0f, 1f) * metrics.widthPixels).roundToInt()
-                    .coerceIn(0, (metrics.widthPixels - 1).coerceAtLeast(0))
-                val y = (fractionY.coerceIn(0f, 1f) * metrics.heightPixels).roundToInt()
-                    .coerceIn(0, (metrics.heightPixels - 1).coerceAtLeast(0))
+                val (port, wPx, hPx) = previewPortAndSize()
+                val x = (fractionX.coerceIn(0f, 1f) * wPx).roundToInt()
+                    .coerceIn(0, (wPx - 1).coerceAtLeast(0))
+                val y = (fractionY.coerceIn(0f, 1f) * hPx).roundToInt()
+                    .coerceIn(0, (hPx - 1).coerceAtLeast(0))
                 scope.launch {
                     val r = m.userInput(s) {
-                        val port = com.example.shiina.a11y.AnyAppScreenPort(context)
                         if (longPress) port.longPressXY(x, y, 800L) else port.tapXY(x, y)
                     }
                     resultLine = when (r) {
@@ -623,9 +642,8 @@ fun InteractiveOperationScreen(
                         val s = session
                         scope.launch {
                             val r = if (m != null && s != null) m.userInput(s) {
-                                val port = com.example.shiina.a11y.AnyAppScreenPort(context)
-                                val metrics = context.resources.displayMetrics
-                                port.tapXY(metrics.widthPixels / 2, metrics.heightPixels / 2)
+                                val (port, wPx, hPx) = previewPortAndSize()
+                                port.tapXY(wPx / 2, hPx / 2)
                             } else null
                             resultLine = when (r) {
                                 null -> "Not sent: manual control was lost (the agent has the phone again). Nothing was tapped."
@@ -655,8 +673,7 @@ fun InteractiveOperationScreen(
                         val s = session
                         scope.launch {
                             val r = if (m != null && s != null) m.userInput(s) {
-                                val port = com.example.shiina.a11y.AnyAppScreenPort(context)
-                                port.typeText(null, null, toType)
+                                previewPortAndSize().first.typeText(null, null, toType)
                             } else null
                             resultLine = when (r) {
                                 null -> "Not typed: manual control was lost (the agent has the phone again). Nothing was typed."

@@ -773,14 +773,18 @@ class WebPortImpl(private val store: BrowserStore) :
     // ------------------------------------------------------------------
     // DevTools-only interactions (P131): real CDP mouse input when a
     // session attaches; devtools_unavailable otherwise, never faked.
-    // Coordinate spaces (core contracts): WebPoint.Xy is in VIEW pixels,
-    // probe element centres are CSS pixels, CDP Input wants CSS pixels —
+    // Coordinate spaces (core contracts): WebPoint.Xy and stored probe
+    // centres are in VIEW pixels (converted at snapshot time), CDP Input wants CSS pixels —
     // CdpGeometry converts with the browser-reported viewport width
     // (Page.getLayoutMetrics), never page script values.
     // ------------------------------------------------------------------
 
-    /** CSS point for a [WebPoint.Ref] (probe centre, already CSS px); null = ref expired. */
-    private fun refCss(tab: BrowserTab, ref: String, snapshotId: String): Pair<Double, Double>? {
+    /**
+     * View-pixel point for a [WebPoint.Ref] (probe centres are stored in view
+     * px since the snapshot conversion); callers convert to CSS inside the
+     * CDP input block. Null = ref expired.
+     */
+    private fun refView(tab: BrowserTab, ref: String, snapshotId: String): Pair<Double, Double>? {
         val el = resolveElement(tab, ref, snapshotId) ?: return null
         return el.centerX.toDouble() to el.centerY.toDouble()
     }
@@ -791,18 +795,21 @@ class WebPortImpl(private val store: BrowserStore) :
         val tab = currentTabOrNull() ?: return ActionResult.Failed("no_tab_open")
         checkCrashed(tab)
         markActionIfTracked(tab)
+        val wv = onMain { currentWebView(tab) }
         val refPoint = if (at is WebPoint.Ref) {
-            refCss(tab, at.ref, at.snapshotId) ?: return ActionResult.Failed("ref_expired")
+            refView(tab, at.ref, at.snapshotId) ?: return ActionResult.Failed("ref_expired")
         } else null
+        val xyPoint = if (at is WebPoint.Xy) rescaled(tab, wv, at.x, at.y) else null
         val session = attachForInput(tab)
             ?: return ActionResult.Failed(DEVTOOLS_UNAVAILABLE, "Hover needs the page's DevTools mouse input; no DevTools session could be attached to this tab.")
-        val viewWidth = onMain { currentWebView(tab).width }
+        val viewWidth = onMain { wv.width }
         return when (val o = session.input(INPUT_TIMEOUT_MS) {
-            val (x, y) = refPoint ?: run {
-                val scale = CdpGeometry.scale(viewWidth, viewportCssWidth())
-                val xy = at as WebPoint.Xy
-                CdpGeometry.toCss(xy.x, scale) to CdpGeometry.toCss(xy.y, scale)
-            }
+            val scale = CdpGeometry.scale(viewWidth, viewportCssWidth())
+            val (x, y) = refPoint?.let { CdpGeometry.toCss(it.first.toInt(), scale) to CdpGeometry.toCss(it.second.toInt(), scale) }
+                ?: run {
+                    val xy = xyPoint ?: (at as WebPoint.Xy).let { it.x to it.y }
+                    CdpGeometry.toCss(xy.first, scale) to CdpGeometry.toCss(xy.second, scale)
+                }
             mouseMove(x, y)
         }) {
             is InputOutcome.Done -> ActionResult.Ok(changed = false)
@@ -815,21 +822,25 @@ class WebPortImpl(private val store: BrowserStore) :
         val tab = currentTabOrNull() ?: return ActionResult.Failed("no_tab_open")
         checkCrashed(tab)
         markActionIfTracked(tab)
-        val fromCss = if (from is WebPoint.Ref) {
-            refCss(tab, from.ref, from.snapshotId) ?: return ActionResult.Failed("ref_expired")
+        val wv = onMain { currentWebView(tab) }
+        val fromView = if (from is WebPoint.Ref) {
+            refView(tab, from.ref, from.snapshotId) ?: return ActionResult.Failed("ref_expired")
         } else null
-        val toCss = if (to is WebPoint.Ref) {
-            refCss(tab, to.ref, to.snapshotId) ?: return ActionResult.Failed("ref_expired")
+        val toView = if (to is WebPoint.Ref) {
+            refView(tab, to.ref, to.snapshotId) ?: return ActionResult.Failed("ref_expired")
         } else null
+        val fromXY = if (from is WebPoint.Xy) rescaled(tab, wv, from.x, from.y) else null
+        val toXY = if (to is WebPoint.Xy) rescaled(tab, wv, to.x, to.y) else null
         val session = attachForInput(tab)
             ?: return ActionResult.Failed(DEVTOOLS_UNAVAILABLE, "Drag needs the page's DevTools mouse input; no DevTools session could be attached to this tab.")
-        val viewWidth = onMain { currentWebView(tab).width }
+        val viewWidth = onMain { wv.width }
         return when (val o = session.input(INPUT_TIMEOUT_MS) {
             val scale = CdpGeometry.scale(viewWidth, viewportCssWidth())
-            fun xy(p: WebPoint, css: Pair<Double, Double>?): Pair<Double, Double> =
-                css ?: (p as WebPoint.Xy).let { CdpGeometry.toCss(it.x, scale) to CdpGeometry.toCss(it.y, scale) }
-            val (fx, fy) = xy(from, fromCss)
-            val (tx, ty) = xy(to, toCss)
+            fun xy(view: Pair<Double, Double>?, point: Pair<Int, Int>?): Pair<Double, Double> =
+                view?.let { CdpGeometry.toCss(it.first.toInt(), scale) to CdpGeometry.toCss(it.second.toInt(), scale) }
+                    ?: point!!.let { CdpGeometry.toCss(it.first, scale) to CdpGeometry.toCss(it.second, scale) }
+            val (fx, fy) = xy(fromView, fromXY)
+            val (tx, ty) = xy(toView, toXY)
             mouseDrag(fx, fy, tx, ty, steps)
         }) {
             is InputOutcome.Done -> ActionResult.Ok(
@@ -1002,17 +1013,36 @@ class WebPortImpl(private val store: BrowserStore) :
         val wv = onMain { currentWebView(tab) }
         val raw = evalJsBlocking(wv, PROBE_JS, READ_SCRIPT_TIMEOUT_MS)
         val parsed = parseProbe(raw)
+        // The probe reports CSS pixels (getBoundingClientRect); everything else
+        // in this port (snapshot size, screenshots, dispatchTap) is in view
+        // pixels. Convert once, here, with the live scale (view px per CSS px
+        // from the page's own visual viewport) — mixing the two spaces was
+        // landing taps at roughly 1/density of the intended point.
+        val width = onMain { wv.width.takeIf { it > 0 } ?: wv.context.resources.displayMetrics.widthPixels }
+        val height = onMain { wv.height.takeIf { it > 0 } ?: wv.context.resources.displayMetrics.heightPixels }
+        val (scaleX, scaleY) = viewportScales(wv, width, height)
         val seq = seqForTab(tab)
         val id = if (register) "w${tabSeqSuffix(tab)}-$seq" else "w${tabSeqSuffix(tab)}-peek"
         val elements = parsed.mapIndexed { i, p ->
-            p.copy(ref = "@e${i + 1}")
+            val cx = (p.centerX * scaleX).roundToInt()
+            val cy = (p.centerY * scaleY).roundToInt()
+            val b = p.bounds
+            p.copy(
+                ref = "@e${i + 1}",
+                centerX = cx,
+                centerY = cy,
+                bounds = listOf(
+                    (b[0] * scaleX).roundToInt(), (b[1] * scaleY).roundToInt(),
+                    (b[2] * scaleX).roundToInt(), (b[3] * scaleY).roundToInt(),
+                ),
+            )
         }
         if (register) {
             tab.snapshotId = id
             tab.elements = elements
+            tab.snapshotViewWidth = width
+            tab.snapshotViewHeight = height
         }
-        val width = onMain { wv.width.takeIf { it > 0 } ?: wv.context.resources.displayMetrics.widthPixels }
-        val height = onMain { wv.height.takeIf { it > 0 } ?: wv.context.resources.displayMetrics.heightPixels }
         val dialog = tab.pendingDialog?.let {
             com.example.shiina.core.screen.uistate.PageDialog(it.kind, it.message, it.defaultText)
         }
@@ -1064,7 +1094,8 @@ class WebPortImpl(private val store: BrowserStore) :
         val tab = currentTabOrNull() ?: return ActionResult.Failed("no_tab_open")
         checkCrashed(tab)
         val wv = onMain { currentWebView(tab) }
-        onMain { dispatchTap(wv, x.toFloat(), y.toFloat()) }
+        val (lx, ly) = rescaled(tab, wv, x, y)
+        onMain { dispatchTap(wv, lx.toFloat(), ly.toFloat()) }
         return ActionResult.Ok(changed = true)
     }
 
@@ -1073,9 +1104,10 @@ class WebPortImpl(private val store: BrowserStore) :
         checkCrashed(tab)
         val el = resolveElement(tab, ref, snapshotId) ?: return ActionResult.Failed("ref_expired")
         val wv = onMain { currentWebView(tab) }
+        val (cx, cy) = freshViewCentre(wv, el) ?: return ActionResult.Failed("ref_expired")
         onMain {
-            dispatchTap(wv, el.centerX.toFloat(), el.centerY.toFloat())
-            dispatchTap(wv, el.centerX.toFloat(), el.centerY.toFloat(),
+            dispatchTap(wv, cx.toFloat(), cy.toFloat())
+            dispatchTap(wv, cx.toFloat(), cy.toFloat(),
                 System.currentTimeMillis() + com.example.shiina.core.screen.uistate.DOUBLE_TAP_GAP_MS)
         }
         return ActionResult.Ok(changed = true)
@@ -1085,9 +1117,10 @@ class WebPortImpl(private val store: BrowserStore) :
         val tab = currentTabOrNull() ?: return ActionResult.Failed("no_tab_open")
         checkCrashed(tab)
         val wv = onMain { currentWebView(tab) }
+        val (lx, ly) = rescaled(tab, wv, x, y)
         onMain {
-            dispatchTap(wv, x.toFloat(), y.toFloat())
-            dispatchTap(wv, x.toFloat(), y.toFloat(),
+            dispatchTap(wv, lx.toFloat(), ly.toFloat())
+            dispatchTap(wv, lx.toFloat(), ly.toFloat(),
                 System.currentTimeMillis() + com.example.shiina.core.screen.uistate.DOUBLE_TAP_GAP_MS)
         }
         return ActionResult.Ok(changed = true)
@@ -1098,7 +1131,8 @@ class WebPortImpl(private val store: BrowserStore) :
         checkCrashed(tab)
         val el = resolveElement(tab, ref, snapshotId) ?: return ActionResult.Failed("ref_expired")
         val wv = onMain { currentWebView(tab) }
-        onMain { dispatchLongPress(wv, el.centerX.toFloat(), el.centerY.toFloat(), holdMs) }
+        val (cx, cy) = freshViewCentre(wv, el) ?: return ActionResult.Failed("ref_expired")
+        onMain { dispatchLongPress(wv, cx.toFloat(), cy.toFloat(), holdMs) }
         return ActionResult.Ok(changed = true)
     }
 
@@ -1106,7 +1140,8 @@ class WebPortImpl(private val store: BrowserStore) :
         val tab = currentTabOrNull() ?: return ActionResult.Failed("no_tab_open")
         checkCrashed(tab)
         val wv = onMain { currentWebView(tab) }
-        onMain { dispatchLongPress(wv, x.toFloat(), y.toFloat(), holdMs) }
+        val (lx, ly) = rescaled(tab, wv, x, y)
+        onMain { dispatchLongPress(wv, lx.toFloat(), ly.toFloat(), holdMs) }
         return ActionResult.Ok(changed = true)
     }
 
@@ -1170,7 +1205,9 @@ class WebPortImpl(private val store: BrowserStore) :
         val tab = currentTabOrNull() ?: return ActionResult.Failed("no_tab_open")
         checkCrashed(tab)
         val wv = onMain { currentWebView(tab) }
-        onMain { dispatchSwipe(wv, x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), durationMs) }
+        val (lx1, ly1) = rescaled(tab, wv, x1, y1)
+        val (lx2, ly2) = rescaled(tab, wv, x2, y2)
+        onMain { dispatchSwipe(wv, lx1.toFloat(), ly1.toFloat(), lx2.toFloat(), ly2.toFloat(), durationMs) }
         return ActionResult.Ok(changed = true)
     }
 
@@ -1239,14 +1276,71 @@ class WebPortImpl(private val store: BrowserStore) :
     }
 
     private suspend fun clickElement(wv: WebView, tab: BrowserTab, el: BrowserElement): ActionResult {
-        val fresh = resolveCentre(wv, el.probeIndex) ?: return ActionResult.Failed("ref_expired")
+        val fresh = freshViewCentre(wv, el) ?: return ActionResult.Failed("ref_expired")
         onMain { dispatchTap(wv, fresh.first.toFloat(), fresh.second.toFloat()) }
         // Give the page a moment to react before reporting.
         delay(300)
         return ActionResult.Ok(changed = true)
     }
 
-    /** Re-resolves an element's current centre by probe index (may have scrolled).
+    /**
+     * The element's current centre in VIEW pixels, re-resolved from the live
+     * page (it may have scrolled or reflowed since the snapshot) and converted
+     * from CSS space with the live scale. Null when the element is gone or its
+     * centre is outside the current view — the caller reports ref_expired
+     * instead of tapping a stale point and missing.
+     */
+    private suspend fun freshViewCentre(wv: WebView, el: BrowserElement): Pair<Int, Int>? {
+        val css = resolveCentre(wv, el.probeIndex) ?: return null
+        val viewW = onMain { wv.width.takeIf { it > 0 } ?: wv.context.resources.displayMetrics.widthPixels }
+        val viewH = onMain { wv.height.takeIf { it > 0 } ?: wv.context.resources.displayMetrics.heightPixels }
+        val (sx, sy) = viewportScales(wv, viewW, viewH)
+        val x = (css.first * sx).roundToInt()
+        val y = (css.second * sy).roundToInt()
+        if (x < 0 || y < 0 || x >= viewW || y >= viewH) return null
+        return x to y
+    }
+
+    /**
+     * View-px-per-CSS-px scale from the page's visual viewport (the same space
+     * getBoundingClientRect reports in). Falls back to display density when
+     * the page cannot be asked.
+     */
+    private suspend fun viewportScales(wv: WebView, viewW: Int, viewH: Int): Pair<Double, Double> {
+        val raw = evalJsBlocking(wv, VIEWPORT_CSS_JS, 2_000)
+        val size = parseViewportCss(raw)
+        if (size != null && size.first > 0 && size.second > 0 && viewW > 0 && viewH > 0) {
+            return (viewW / size.first) to (viewH / size.second)
+        }
+        val density = wv.context.resources.displayMetrics.density.toDouble().takeIf { it > 0 } ?: 1.0
+        return density to density
+    }
+
+    private fun parseViewportCss(raw: String?): Pair<Double, Double>? {
+        if (raw == null || raw == "null") return null
+        val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+        val w = (obj["w"] as? JsonPrimitive)?.doubleOrNull ?: return null
+        val h = (obj["h"] as? JsonPrimitive)?.doubleOrNull ?: return null
+        return w to h
+    }
+
+    /**
+     * Rescale a point given in snapshot view pixels into the WebView's live
+     * view pixels and clamp it inside. A page parked at desktop size and then
+     * opened in the browser UI (or the reverse) changes size between the
+     * snapshot and the tap; without this the tap lands shifted.
+     */
+    private suspend fun rescaled(tab: BrowserTab, wv: WebView, x: Int, y: Int): Pair<Int, Int> {
+        val liveW = onMain { wv.width.takeIf { it > 0 } ?: tab.snapshotViewWidth }
+        val liveH = onMain { wv.height.takeIf { it > 0 } ?: tab.snapshotViewHeight }
+        val snapW = tab.snapshotViewWidth
+        val snapH = tab.snapshotViewHeight
+        val lx = if (snapW > 0 && liveW > 0) (x.toLong() * liveW / snapW).toInt() else x
+        val ly = if (snapH > 0 && liveH > 0) (y.toLong() * liveH / snapH).toInt() else y
+        return lx.coerceIn(0, (liveW - 1).coerceAtLeast(0)) to ly.coerceIn(0, (liveH - 1).coerceAtLeast(0))
+    }
+
+    /** Re-resolves an element's current centre by probe index, in CSS pixels (may have scrolled).
      *  Main-thread only; the async callback must not block it (see [evalJsBlocking]). */
     private suspend fun resolveCentre(wv: WebView, probeIndex: Int): Pair<Int, Int>? {
         val raw = evalJsBlocking(wv, centreJs(probeIndex), 2000) ?: return null
@@ -1696,6 +1790,16 @@ private const val DIGEST_JS = """
   };
   return JSON.stringify(result);
 })()
+"""
+
+private const val VIEWPORT_CSS_JS = """
+    (() => {
+      const v = window.visualViewport;
+      return JSON.stringify({
+        w: v ? v.width : window.innerWidth,
+        h: v ? v.height : window.innerHeight,
+      });
+    })()
 """
 
 private fun centreJs(probeIndex: Int): String = """
