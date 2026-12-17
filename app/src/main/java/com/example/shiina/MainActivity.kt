@@ -56,8 +56,8 @@ class MainActivity : ComponentActivity() {
         // bottom row ended up under the gesture bar. ShiinaRoot consumes
         // the system-bar insets so pages that also pad for them do not pad
         // twice inside the fitted window.
-        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, true)
         super.onCreate(savedInstanceState)
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, true)
         // Host integration (P234/P220): record uncaught crashes to DiagLog
         // before anything composes, and note a boot that sees a pending
         // restore (record-only — RestoreGate applies nothing and never
@@ -75,6 +75,23 @@ class MainActivity : ComponentActivity() {
         // it, agent-opened pages pause and stall. Posted so the content
         // parent exists even if setContent attaches asynchronously.
         window.decorView.post { WebViewParking.attach(this) }
+        // Window-fit diagnostics: whether the fitted window really excludes
+        // the system bars on this display (full-bleed frames with zero
+        // content insets are what made bottom rows collide with the
+        // gesture bar). One line per launch, for device bug reports.
+        window.decorView.post {
+            val dm = resources.displayMetrics
+            val disp = getSystemService(android.view.WindowManager::class.java)?.defaultDisplay
+            val real = android.graphics.Point().also { disp?.getRealSize(it) }
+            val rect = android.graphics.Rect().also { disp?.getRectSize(it) }
+            android.util.Log.i(
+                "ShiinaWindow",
+                "decor=${window.decorView.width}x${window.decorView.height} " +
+                    "metrics=${dm.widthPixels}x${dm.heightPixels} real=${real.x}x${real.y} " +
+                    "rect=$rect fits=${window.decorView.fitsSystemWindows} " +
+                    "flags=${window.attributes.flags}",
+            )
+        }
     }
 
     override fun onStart() {
