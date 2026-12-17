@@ -48,10 +48,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // No edge-to-edge: the window itself is fitted between the system
         // bars, so no screen can draw under the status/navigation bars on
-        // any display (including virtual ones, where this device does not
-        // dispatch navigation-bar insets to apps at all). ShiinaRoot
-        // consumes the system-bar insets so pages that also pad for them
-        // do not pad twice.
+        // any display. This is forced explicitly, not left to the default:
+        // on this device the activity window still carries
+        // LAYOUT_IN_SCREEN with zero content insets (and Compose receives
+        // zero navigation-bar insets, e.g. on virtual displays), which
+        // defeats both the fitted default and insets padding — every
+        // bottom row ended up under the gesture bar. ShiinaRoot consumes
+        // the system-bar insets so pages that also pad for them do not pad
+        // twice inside the fitted window.
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, true)
         super.onCreate(savedInstanceState)
         // Host integration (P234/P220): record uncaught crashes to DiagLog
         // before anything composes, and note a boot that sees a pending
