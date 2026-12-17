@@ -243,7 +243,7 @@ class RootfsInstaller(
         if (free < need) throw IOException("Not enough space: needs ${need shr 20} MB (${free / (1 shl 20)} MB free)")
         val (code, out) = selfTest()
         val lines = out.lines().map { it.trim() }
-        if (code != 0 || lines.firstOrNull() != "shiinarun ok") {
+        if (code != 0 || lines.firstOrNull() !in setOf("shiinarun ok", "mikarun ok")) {
             throw IOException("The Linux environment will not start: ${lines.lastOrNull { it.isNotEmpty() } ?: "exit code $code"}")
         }
         // An unavailable offline filter does not block installation: with networking off commands are rejected; here just record the reason for the settings page
