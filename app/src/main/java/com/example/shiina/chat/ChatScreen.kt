@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -236,7 +237,23 @@ fun ChatScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(c.bg)) {
+    // Keyboard up: the root imePadding below shrinks this whole screen (list,
+    // above-composer stacks, composer) above the IME, but the shrink alone
+    // strands a conversation that was sitting at its end — its tail ends up
+    // below the fold and the list's own bottom content padding cannot clear
+    // an IME outside the list's bounds. When the keyboard opens on a list
+    // that was at its end, restore that end position.
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    var atEndBeforeIme by remember { mutableStateOf(false) }
+    LaunchedEffect(imeBottom) {
+        if (imeBottom == 0) {
+            atEndBeforeIme = !listState.canScrollForward
+        } else if (atEndBeforeIme && state.items.isNotEmpty()) {
+            runCatching { listState.scrollToItem(state.items.lastIndex + if (state.thinking) 1 else 0) }
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(c.bg).imePadding()) {
         if (state.items.isEmpty() && !state.thinking) {
             EmptyChat(state)
         } else {
