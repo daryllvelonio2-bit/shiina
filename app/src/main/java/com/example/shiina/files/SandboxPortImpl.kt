@@ -357,12 +357,18 @@ class SandboxPortImpl(
     )
 
     override fun status(): SandboxStatus {
-        val p = runtimeProbe
         // Re-read the install record: another SandboxPortImpl instance may
         // have finished the install (its own state flow is the only one it
         // updates), and this cached flow would stay NotInstalled forever.
         sandboxState.refresh()
         val s = sandboxState.status.value
+        // The cached probe dates from this instance's construction: the
+        // app-start awaitReady refreshes the Application's own instance,
+        // not this one, so a rootfs extracted after we were created would
+        // read as missing forever. Once the state says Ready, re-probe
+        // before reporting the probe's missing-rootfs Broken below.
+        if (s is SandboxStatus.Ready && !runtimeProbe.fullyPresent) refreshProbe()
+        val p = runtimeProbe
         return when {
             !p.abiSupported -> SandboxStatus.Unsupported(
                 "The Linux sandbox needs a ${SandboxRuntimeProbe.REQUIRED_ABI} device (this device reports ${Build.SUPPORTED_ABIS.joinToString(", ")}).")

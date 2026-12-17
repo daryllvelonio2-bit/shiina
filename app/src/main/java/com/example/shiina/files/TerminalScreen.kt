@@ -68,10 +68,13 @@ fun TerminalRoot(
     val effectivePort = port ?: remember(context) { SandboxPortImpl(context.applicationContext) }
     // Poll while the first-run rootfs install is still in flight (started in
     // the background at app start) so this screen flips to Ready on its own
-    // instead of freezing on the snapshot taken when it was opened.
+    // instead of freezing on the snapshot taken when it was opened. Broken
+    // polls too: opened before that install started, this screen would
+    // otherwise keep the stale Broken snapshot after the install succeeds.
     val status by produceState(initialValue = effectivePort.status(), workspace, effectivePort) {
         while (value is com.example.shiina.core.cap.sandbox.SandboxStatus.NotInstalled ||
-            value is com.example.shiina.core.cap.sandbox.SandboxStatus.Installing
+            value is com.example.shiina.core.cap.sandbox.SandboxStatus.Installing ||
+            value is com.example.shiina.core.cap.sandbox.SandboxStatus.Broken
         ) {
             delay(1_000)
             value = effectivePort.status()
