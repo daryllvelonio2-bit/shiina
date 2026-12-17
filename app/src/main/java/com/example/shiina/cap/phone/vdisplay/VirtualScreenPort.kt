@@ -6,6 +6,7 @@ import com.example.shiina.core.screen.uistate.ActionResult
 import com.example.shiina.core.screen.uistate.APP_IN_USE_BY_OTHER_TASK
 import com.example.shiina.core.screen.uistate.DOUBLE_TAP_GAP_MS
 import com.example.shiina.core.screen.uistate.DEFAULT_SWIPE_MS
+import com.example.shiina.core.screen.uistate.OpenedElsewhere
 import com.example.shiina.core.screen.uistate.ScreenPort
 import com.example.shiina.core.screen.uistate.ScreenSnapshot
 import kotlinx.coroutines.delay
@@ -94,12 +95,12 @@ class VirtualScreenPort(
     private fun clampY(y: Int): Int = y.coerceIn(0, (host.height - 1).coerceAtLeast(0))
 
     override suspend fun tapXY(x: Int, y: Int): ActionResult {
-        if (screen() == null) return fallback.tapXY(x, y)
+        if (screen() == null) return onUserScreen(fallback.tapXY(x, y), "the action ran on your own screen instead of Shiina's")
         return if (host.tap(clampX(x), clampY(y))) ActionResult.Ok() else refused("The tap did not reach Shiina's screen.")
     }
 
     override suspend fun doubleTapXY(x: Int, y: Int): ActionResult {
-        if (screen() == null) return fallback.doubleTapXY(x, y)
+        if (screen() == null) return onUserScreen(fallback.doubleTapXY(x, y), "the action ran on your own screen instead of Shiina's")
         val cx = clampX(x); val cy = clampY(y)
         if (!host.tap(cx, cy)) return refused("The tap did not reach Shiina's screen.")
         delay(DOUBLE_TAP_GAP_MS)
@@ -107,19 +108,19 @@ class VirtualScreenPort(
     }
 
     override suspend fun longPressXY(x: Int, y: Int, holdMs: Long): ActionResult {
-        if (screen() == null) return fallback.longPressXY(x, y, holdMs)
+        if (screen() == null) return onUserScreen(fallback.longPressXY(x, y, holdMs), "the action ran on your own screen instead of Shiina's")
         return if (host.press(clampX(x), clampY(y), holdMs)) ActionResult.Ok() else refused("The press did not reach Shiina's screen.")
     }
 
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): ActionResult {
-        if (screen() == null) return fallback.swipe(x1, y1, x2, y2, durationMs)
+        if (screen() == null) return onUserScreen(fallback.swipe(x1, y1, x2, y2, durationMs), "the action ran on your own screen instead of Shiina's")
         val path = line(clampX(x1), clampY(y1), clampX(x2), clampY(y2))
         return if (host.stroke(path.first, path.second, path.third)) ActionResult.Ok()
         else refused("The swipe did not reach Shiina's screen.")
     }
 
     override suspend fun scroll(ref: String?, snapshotId: String?, down: Boolean): ActionResult {
-        if (screen() == null) return fallback.scroll(ref, snapshotId, down)
+        if (screen() == null) return onUserScreen(fallback.scroll(ref, snapshotId, down), "the action ran on your own screen instead of Shiina's")
         val h = host.height
         val w = host.width
         val from = if (down) (h * 0.72).toInt() else (h * 0.28).toInt()
@@ -130,12 +131,12 @@ class VirtualScreenPort(
     }
 
     override suspend fun back(): ActionResult {
-        if (screen() == null) return fallback.back()
+        if (screen() == null) return onUserScreen(fallback.back(), "the action ran on your own screen instead of Shiina's")
         return if (host.key(KeyEvent.KEYCODE_BACK)) ActionResult.Ok() else refused("The back key did not reach Shiina's screen.")
     }
 
     override suspend fun pressKey(keyCode: Int): ActionResult {
-        if (screen() == null) return fallback.pressKey(keyCode)
+        if (screen() == null) return onUserScreen(fallback.pressKey(keyCode), "the action ran on your own screen instead of Shiina's")
         return if (host.key(keyCode)) ActionResult.Ok() else refused("The key did not reach Shiina's screen.")
     }
 
@@ -145,7 +146,7 @@ class VirtualScreenPort(
      * the clipboard, which the helper sets and restores for the user.
      */
     override suspend fun typeText(ref: String?, snapshotId: String?, text: String): ActionResult {
-        if (screen() == null) return fallback.typeText(ref, snapshotId, text)
+        if (screen() == null) return onUserScreen(fallback.typeText(ref, snapshotId, text), "the action ran on your own screen instead of Shiina's")
         val task = host.topTask()
         val pkg = host.topPackage().orEmpty()
         if (task <= 0 || pkg.isEmpty()) return ActionResult.Failed("no_app_open", "Nothing is open on Shiina's screen to type into.")
@@ -160,13 +161,24 @@ class VirtualScreenPort(
     }
 
     override suspend fun clearText(ref: String?, snapshotId: String?): ActionResult {
-        if (screen() == null) return fallback.clearText(ref, snapshotId)
+        if (screen() == null) return onUserScreen(fallback.clearText(ref, snapshotId), "the action ran on your own screen instead of Shiina's")
         if (!host.chord(KeyEvent.KEYCODE_A)) return refused("Select-all did not reach Shiina's screen.")
         return if (host.key(KeyEvent.KEYCODE_DEL)) ActionResult.Ok() else refused("Deleting the text did not reach Shiina's screen.")
     }
 
     override suspend fun openApp(packageName: String, cold: Boolean): ActionResult {
-        if (screen() == null) return fallback.openApp(packageName, cold)
+        if (screen() == null) {
+            val r = fallback.openApp(packageName, cold)
+            // Mark it: the app really did open on the user's own screen, so the
+            // run's record and the model both see that nothing was virtual.
+            return if (r is ActionResult.Ok) {
+                (onUserScreen(r, "opened $packageName") as ActionResult.Ok).copy(
+                    opened = OpenedElsewhere(packageName, null, pulledBack = false),
+                )
+            } else {
+                r
+            }
+        }
         return when (host.launch(packageName, cold)) {
             VirtualDisplayHost.START_OK, VirtualDisplayHost.START_OK_COLD_IGNORED -> ActionResult.Ok()
             VirtualDisplayHost.START_NOT_FOUND -> ActionResult.Failed("app_not_found", "$packageName is not installed on this phone.")
@@ -205,6 +217,19 @@ class VirtualScreenPort(
     }
 
     private fun refused(why: String): ActionResult = ActionResult.Failed("operation_failed", why)
+
+    /**
+     * The verb reached the user's own screen instead of Shiina's: the phone
+     * helper is what makes Shiina's screen exist, and without it the fallback
+     * port acts for real on the user's phone. Saying so keeps the run honest —
+     * a tool result that claims success while the user watches their own screen
+     * move is the worst answer of all.
+     */
+    private fun onUserScreen(r: ActionResult, what: String): ActionResult {
+        if (r !is ActionResult.Ok) return r
+        val note = "No Shiina screen is up (the phone helper is not connected): $what."
+        return r.copy(hint = r.hint?.let { "$note $it" } ?: note)
+    }
 
     private companion object {
         /** Points along a swipe are this far apart in time. */
