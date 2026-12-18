@@ -225,8 +225,9 @@ class AgentLoopTest {
     }
 
     @Test fun batchSubStepsNoticeRepeatedInputWithoutUiProgress() = runTest {
-        val typing = call("do_steps", """{"steps":[{"tool":"phone_type_text","args":{"text":"coffee"}},{"tool":"phone_back","args":{}}]}""")
-        val again = call("do_steps", """{"steps":[{"tool":"phone_type_text","args":{"text":"coffee"}},{"tool":"phone_back","args":{}}]}""")
+        // The first sub-step's result carries the screen (always sent now); sighting it counts as a new state and clears the no-progress count, so the batch leads with back: the stuck verdict then lands on the second batch's type sub-step, where the repeated text is counted
+        val typing = call("do_steps", """{"steps":[{"tool":"phone_back","args":{}},{"tool":"phone_type_text","args":{"text":"coffee"}}]}""")
+        val again = call("do_steps", """{"steps":[{"tool":"phone_back","args":{}},{"tool":"phone_type_text","args":{"text":"coffee"}}]}""")
         val m = FakeModel(reply(typing), reply(again), finish())
         AgentLoop(m, toolDispatcher(FakeScreen()), "BASE", flags = SpeedFlags(batchSteps = true)).run("t")
         assertTrue(m.requests[1].withoutRuntime().lastResults().single().json()["advice"] == null)
@@ -584,14 +585,17 @@ class AgentLoopTest {
     }
 
     @Test fun typingTheSameQueryAgainSuggestsReportFailure() = runTest {
+        // The first type's result carries the screen (always sent now); sighting it counts as a new state and clears the no-progress count, so the stuck verdict lands on the fourth type instead of the third
         val m = FakeModel(
             tools(call("phone_type_text", """{"text":"backtrack"}""")), tools(call("phone_type_text", """{"text":"time"}""")),
-            tools(call("phone_type_text", """{"text":" backtrack ","ref":"@e2","snapshotId":"s9"}""")), finish(),
+            tools(call("phone_type_text", """{"text":" backtrack ","ref":"@e2","snapshotId":"s9"}""")),
+            tools(call("phone_type_text", """{"text":"backtrack"}""")), finish(),
         )
         loop(m).run("t")
         assertNull(m.requests[1].withoutRuntime().lastResults().single().json()["advice"])
         assertNull(m.requests[2].withoutRuntime().lastResults().single().json()["advice"])
-        val again = m.requests[3].withoutRuntime().lastResults().single().json()
+        assertNull(m.requests[3].withoutRuntime().lastResults().single().json()["advice"])
+        val again = m.requests[4].withoutRuntime().lastResults().single().json()
         assertTrue(again.s("advice"), "backtrack" in again.s("advice") && "end_not_done" in again.s("advice"))
     }
 
@@ -672,7 +676,8 @@ class AgentLoopTest {
         val r = AgentLoop(m, toolDispatcher(s), "BASE", retry = FIXED_RETRY).run("t")
         assertTrue("$r", r is TaskState.Failed && r.kind == FailKind.Guard)
         assertTrue("$r", r is TaskState.Failed && "not respond" in r.reason)
-        assertEquals(3, m.requests.size)
+        // The first tap's result carries the screen (always sent now); sighting it counts as a new state and clears the no-progress count, so the stop lands on the fourth tap instead of the third
+        assertEquals(4, m.requests.size)
     }
 
     @Test fun screenshotsFollowToolResults() = runTest {

@@ -240,9 +240,9 @@ class PrefixStabilityTest {
         val bodies = run(Setup(contextTokens = 80_000)).single()
         val r = check(bodies, "compaction", appendOnly = false)
         assertTrue(bodies.any { ContextCompressor.HEADER in it.toString() })
-        // The request that crosses the trigger compacts once (one rewrite), then appends only, and compacts again only after growing one margin past the trigger: two rewrites in 30 steps
-        // (80K window: prompt and expanded tools are about 20K, trigger 47K, compacted to below 30K; new tool descriptions and per-step notes kept in the folded summary make later crossings earlier)
-        assertEquals(listOf(12, 21, 30), r.changed)
+        // The request that crosses the trigger compacts once (one rewrite), then appends only, and compacts again only after growing one margin past the trigger
+        // (80K window: prompt and expanded tools are about 20K, trigger 47K, compacted to below 30K; new tool descriptions and per-step notes kept in the folded summary make later crossings earlier, and every step's screen image now rides in the history, so crossings land earlier than the old 12/21/30)
+        assertEquals(listOf(9, 16, 24), r.changed)
         assertTrue("${r.share}", r.share > 0.85)
     }
 

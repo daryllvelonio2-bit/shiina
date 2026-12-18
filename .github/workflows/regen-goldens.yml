@@ -25,6 +25,7 @@ jobs:
             --tests '*PromptSurfaceTest' \
             --tests '*ReplayNoticeSurfaceTest' \
             --tests '*LoopScenarioTest' \
+            --tests '*PromptLayoutTest' \
             --tests '*SystemPromptAssemblyTest' \
             -PupdateSnapshots --continue --console=plain
       - name: Commit regenerated goldens

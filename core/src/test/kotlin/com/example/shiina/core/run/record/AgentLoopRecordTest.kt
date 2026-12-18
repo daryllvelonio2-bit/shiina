@@ -54,19 +54,20 @@ class AgentLoopRecordTest {
             // No element at the coordinates: irreversible judgement has nothing to judge, pass and record one gate_unresolved
             // The last reply without a call is the answer: literal-check it first, then record the sources the code found
             // The first screen read expands the phone tools with no checklist: next round first records a build-the-checklist reminder, and assembly records the tool expansion.
-            listOf("TaskStarted", "PromptVersion", "ModelReply", "ToolResult", "Observed", "Activity", "State", "State", "ModelReply", "ToolResult", "Observed", "Activity", "State", "ModelReply", "AnswerCheck", "Sources", "TaskEnded"),
+            // Every read and every action result carries the screen image now, recorded as a Media event after the activity it belongs to
+            listOf("TaskStarted", "PromptVersion", "ModelReply", "ToolResult", "Observed", "Activity", "Media", "State", "State", "ModelReply", "ToolResult", "Observed", "Activity", "State", "Media", "ModelReply", "AnswerCheck", "Sources", "TaskEnded"),
             ev.map { it::class.simpleName },
         )
         assertEquals("check", (ev[0] as RunEvent.TaskStarted).goal)
         val r1 = ev[2] as RunEvent.ModelReply
         assertEquals(1, r1.step); assertEquals("Let me look", r1.text); assertEquals("phone_observe", r1.tool)
-        assertEquals(RunEvent.State((ev[6] as RunEvent.State).atMs, "task_progress_plan_reminder", "2"), ev[6])
-        assertEquals(RunEvent.State((ev[7] as RunEvent.State).atMs, "tools_opened", "phone"), ev[7])
-        val t2 = ev[9] as RunEvent.ToolResult
+        assertEquals(RunEvent.State((ev[7] as RunEvent.State).atMs, "task_progress_plan_reminder", "2"), ev[7])
+        assertEquals(RunEvent.State((ev[8] as RunEvent.State).atMs, "tools_opened", "phone"), ev[8])
+        val t2 = ev[10] as RunEvent.ToolResult
         assertEquals(2, t2.step); assertEquals("phone_tap", t2.tool)
-        assertEquals(RunEvent.State((ev[12] as RunEvent.State).atMs, "gate_unresolved", "phone_tap x=500,y=500 freshRead=true"), ev[12])
+        assertEquals(RunEvent.State((ev[13] as RunEvent.State).atMs, "gate_unresolved", "phone_tap x=500,y=500 freshRead=true"), ev[13])
         assertEquals("observe", (ev[5] as RunEvent.Activity).kind)
-        assertEquals("act", (ev[11] as RunEvent.Activity).kind)
+        assertEquals("act", (ev[12] as RunEvent.Activity).kind)
         val end = ev.last() as RunEvent.TaskEnded
         assertEquals("succeeded", end.outcome); assertEquals("Done", end.answerOrReason)
         // Observations keep their gather time, but are recorded after the tool result they belong to by causality.

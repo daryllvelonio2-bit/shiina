@@ -30,11 +30,13 @@ internal object StuckAdvice {
     fun next(s: StuckState, input: StuckInput): Pair<StuckState, String?> {
         val warnings = (if (input.progressed) 0 else s.warnings) + input.verdicts.count { it.severity == Severity.Warn && it.code in STUCK_CODES }
         var typed = if (input.progressed) emptyMap() else s.typed
-        // Count by "current place + text": searching the same word in another app is not a repeat
+        // Count by "current place + text": searching the same word in another app is not a repeat.
+        // Text typed before any place was known sits under the "null" place; the place becoming known is not a place change, so that count folds into the now-known place instead of restarting
         val again = input.typed?.let { t ->
             val key = "${input.place}\u0000$t"
-            val n = (typed[key] ?: 0) + 1
-            typed = typed + (key to n)
+            val unknownKey = "null\u0000$t"
+            val n = (typed[key] ?: 0) + (if (key != unknownKey) typed[unknownKey] ?: 0 else 0) + 1
+            typed = typed - unknownKey + (key to n)
             if (n >= 2 && input.verdicts.any { it.code in STUCK_CODES })
                 Feedback.format("repeated_input_advice", "text" to t, "times" to n, "answer_or_failure" to ANSWER_OR_FAILURE) else null
         }

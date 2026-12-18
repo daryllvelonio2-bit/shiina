@@ -73,7 +73,8 @@ class ToolDispatcherStableRefTest {
         assertEquals("p2", r.record.s("portSnapshotId"))
         d.execute(call("phone_type_text", """{"ref":"@e1","snapshotId":"p2","text":"x"}"""))
         d.execute(call("phone_clear_text", """{"ref":"@e1","snapshotId":"p2"}"""))
-        assertEquals(listOf("tapRef @e3 p2", "type @e2 p2", "clear @e2 p2"), s.calls)
+        // Each successful action re-reads the post-action screen into its result, advancing the snapshot id the stabilizer translates against (p3 after the tap, p4 after typing)
+        assertEquals(listOf("tapRef @e3 p2", "type @e2 p3", "clear @e2 p4"), s.calls)
     }
 
     @Test fun olderSnapshotStillCurrentIsRelocated() = runTest {
