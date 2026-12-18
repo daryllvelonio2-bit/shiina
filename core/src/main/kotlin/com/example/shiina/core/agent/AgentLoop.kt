@@ -136,6 +136,14 @@ class AgentLoop(
     internal val confirmations: ConfirmationGate? = ConfirmationGate(),
     /** Ask / Autonomous (if switched to autonomous mid-task, applies from the next step); ask by default. */
     internal val approvals: ApprovalSettings = ApprovalSettings.ASK,
+    /**
+     * Auto mode (Models › Decision model › Auto): answers confirmations with
+     * the decision model instead of waiting for the user. Returning null
+     * (no model, low confidence, failure) falls back to Ask for that step.
+     * Never consulted for payments — they are refused by the gate before
+     * this runs and still go to takeover. Null = Ask only (default).
+     */
+    internal val autoConfirm: (suspend (com.example.shiina.core.safety.gate.ConfirmationRequest) -> com.example.shiina.core.action.ConfirmChoice?)? = null,
     /** Deadline for waiting for the user's confirmation answer; on expiry treated as disagreement; null waits forever (tests). */
     confirmTimeoutMs: Long? = null,
     /** Shiina's own package name: write operations targeting it are not performed. */
@@ -251,7 +259,7 @@ class AgentLoop(
     /** What the user said this time (for memory_save/skill_save quote validation); collected when given, in memory only, cleared at each task start. */
     internal val utterances get() = tools.utterances
 
-    internal val user = UserExchange(tools, confirmations, confirmTimeoutMs, inputTimeoutMs, { utterances }, { _state.value = it }, ::emit, ::now)
+    internal val user = UserExchange(tools, confirmations, confirmTimeoutMs, inputTimeoutMs, { utterances }, { _state.value = it }, ::emit, ::now, autoConfirm)
     /** Per-call consent for self-tools: reuses the wait-for-user-answer path, waiting within the same tool call instead of splitting into two steps. */
     internal val askPort = object : AskPort {
         override suspend fun awaitAnswer(prompt: String, options: List<String>?) = user.awaitAnswer(prompt, options)

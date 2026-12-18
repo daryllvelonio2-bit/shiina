@@ -14,9 +14,11 @@ private const val DEFAULT_LANGUAGE = "English"
 private const val DEFAULT_PERSONA_NAME = "Default"
 private const val DEFAULT_VISION_CHOICE = "Use main model"
 private const val DEFAULT_PACE = "Standard"
+private const val DEFAULT_APPROVAL_MODE = "Ask"
 
 private val WEB_SEARCH_VALUES = setOf("Off", "Built-in", "Provider")
 private val PACE_VALUES = setOf("Standard", "Careful", "Slow")
+private val APPROVAL_MODE_VALUES = setOf("Ask", "Auto")
 
 /** Display labels older snapshots stored in `language` → BCP-47 tag, for [SettingsPrefs.getLanguageTag]. */
 private val LANGUAGE_TAG_BY_LABEL = mapOf(
@@ -103,6 +105,15 @@ data class SettingsSnapshot(
     val visionChoice: String = DEFAULT_VISION_CHOICE,
     /** Picked light/fast model id for cheap background triage (P191); null = fall back to the main pick. */
     val lightModel: String? = null,
+    /**
+     * Provider-backed decision-model pick (the Models › Decision model row,
+     * same provider picker as main/vision): a saved model id judged through
+     * a chat-backed decision adapter. Null = no provider pick; the
+     * specialized Google/SystemOne setting ([DecisionModelStore]) applies.
+     */
+    val decisionModel: String? = null,
+    /** Confirmation mode: "Ask" (default, the user answers every confirmation) or "Auto" (the decision model answers; unsure/no model falls back to Ask). */
+    val approvalMode: String = DEFAULT_APPROVAL_MODE,
     val imageModel: String? = null,
     val videoModel: String? = null,
     /** Picked speech (TTS) model id (P45); null = no dedicated TTS pick. */
@@ -272,6 +283,16 @@ object SettingsPrefs {
     fun setTtsModel(context: Context, value: String?) =
         update(context) { it.copy(ttsModel = value?.takeIf { v -> v.isNotBlank() }) }
 
+    /** Provider-backed decision-model pick (Models › Decision model); null = none picked there. */
+    fun getDecisionModel(context: Context): String? = load(context).decisionModel?.takeIf { it.isNotBlank() }
+    fun setDecisionModel(context: Context, value: String?) =
+        update(context) { it.copy(decisionModel = value?.takeIf { v -> v.isNotBlank() }) }
+
+    /** Confirmation mode: "Ask" or "Auto" (decision model decides; see Models › Decision model). */
+    fun getApprovalMode(context: Context): String = load(context).approvalMode
+    fun setApprovalMode(context: Context, value: String) =
+        update(context) { it.copy(approvalMode = normalizeApprovalMode(value)) }
+
     fun getOperatingPace(context: Context): String = load(context).operatingPace
     fun setOperatingPace(context: Context, value: String) =
         update(context) { it.copy(operatingPace = normalizePace(value)) }
@@ -357,6 +378,8 @@ fun toJson(s: SettingsSnapshot, cipher: KeyCipher?): String {
     }
     o.put("visionChoice", s.visionChoice)
     s.lightModel?.let { o.put("lightModel", it) }
+    s.decisionModel?.let { o.put("decisionModel", it) }
+    o.put("approvalMode", s.approvalMode)
     s.imageModel?.let { o.put("imageModel", it) }
     s.videoModel?.let { o.put("videoModel", it) }
     s.ttsModel?.let { o.put("ttsModel", it) }
@@ -465,6 +488,8 @@ fun fromJson(raw: String?, cipher: KeyCipher?): SettingsSnapshot {
             personaText = sealedOrLegacy("personaTextSealed", "personaText") ?: "",
             visionChoice = str("visionChoice", DEFAULT_VISION_CHOICE),
             lightModel = nullableStr("lightModel"),
+            decisionModel = nullableStr("decisionModel"),
+            approvalMode = normalizeApprovalMode(str("approvalMode", DEFAULT_APPROVAL_MODE)),
             imageModel = nullableStr("imageModel"),
             videoModel = nullableStr("videoModel"),
             ttsModel = nullableStr("ttsModel"),
@@ -487,6 +512,12 @@ fun fromJson(raw: String?, cipher: KeyCipher?): SettingsSnapshot {
 fun normalizeWebSearch(v: String): String {
     val trimmed = v.trim()
     return WEB_SEARCH_VALUES.firstOrNull { it.equals(trimmed, ignoreCase = true) } ?: DEFAULT_WEB_SEARCH
+}
+
+/** Allowed approval modes, case-insensitive; anything else becomes "Ask" (the user is asked). */
+fun normalizeApprovalMode(v: String): String {
+    val trimmed = v.trim()
+    return APPROVAL_MODE_VALUES.firstOrNull { it.equals(trimmed, ignoreCase = true) } ?: DEFAULT_APPROVAL_MODE
 }
 
 /** Allowed operating-pace values, case-insensitive; anything else becomes "Standard". */

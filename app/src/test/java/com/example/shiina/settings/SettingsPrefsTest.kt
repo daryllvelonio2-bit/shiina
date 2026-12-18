@@ -22,6 +22,8 @@ class SettingsPrefsTest {
             personaText = "Be concise and warm",
             visionChoice = "None",
             lightModel = "gpt-5-mini",
+            decisionModel = "gpt-5-mini",
+            approvalMode = "Auto",
             imageModel = "gpt-image-1",
             videoModel = "runway-gen3",
             ttsModel = "gpt-4o-mini-tts",
@@ -90,6 +92,8 @@ class SettingsPrefsTest {
         assertEquals("", s.personaText)
         assertEquals("Use main model", s.visionChoice)
         assertEquals(null, s.lightModel)
+        assertEquals(null, s.decisionModel)
+        assertEquals("Ask", s.approvalMode)
         assertEquals(null, s.imageModel)
         assertEquals(null, s.videoModel)
         assertEquals(null, s.ttsModel)
@@ -116,6 +120,15 @@ class SettingsPrefsTest {
         assertEquals("Slow", normalizePace(" slow "))
         assertEquals("Standard", normalizePace(""))
         assertEquals("Standard", normalizePace("bogus"))
+    }
+
+    @Test
+    fun normalizeApprovalModeAcceptsAllowedValuesAndFallsBackToAsk() {
+        assertEquals("Ask", normalizeApprovalMode("Ask"))
+        assertEquals("Auto", normalizeApprovalMode("Auto"))
+        assertEquals("Auto", normalizeApprovalMode(" auto "))
+        assertEquals("Ask", normalizeApprovalMode(""))
+        assertEquals("Ask", normalizeApprovalMode("bogus"))
     }
 
     @Test

@@ -185,6 +185,12 @@ class SettingsState {
     var visionChoice: String
         get() = _snapshot.visionChoice
         set(value) = update { it.copy(visionChoice = value) }
+    var decisionModel: String?
+        get() = _snapshot.decisionModel
+        set(value) = update { it.copy(decisionModel = value?.takeIf { it.isNotBlank() }) }
+    var approvalMode: String
+        get() = _snapshot.approvalMode
+        set(value) = update { it.copy(approvalMode = normalizeApprovalMode(value)) }
     var imageModel: String?
         get() = _snapshot.imageModel
         set(value) = update { it.copy(imageModel = value) }
@@ -460,6 +466,19 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
             } else {
                 ListRow("Vision model", subtitle = state.visionChoice, icon = Icons.Filled.Visibility) { onOpenRole("Vision model") }
             }
+            // Decision model, directly below main/vision: the same provider
+            // picker chooses it. A provider pick wins; with none picked, a
+            // specialized Google/SystemOne setting (All model settings ›
+            // Decision) still shows. The Ask/Auto mode rides in the subtitle.
+            val specializedDecision = remember(appContext) { DecisionModelStore.load(appContext) }
+            val decisionPick = state.decisionModel
+                ?: specializedDecision.takeIf { it.enabled }?.model
+            ListRow(
+                "Decision model",
+                icon = Icons.Filled.Shield,
+                subtitle = decisionPick?.let { "$it · ${state.approvalMode}" },
+                value = if (decisionPick == null) "Off" else null,
+            ) { onOpenRole("Decision model") }
         }
         GroupLabel("Generate")
         GroupCard {
@@ -486,7 +505,7 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
         GroupCard {
             ListRow("Advanced settings", subtitle = "Light model, thinking effort, backup models and more", icon = Icons.Filled.Tune, first = true) { onPlaceholder(Feature.ADVANCED_MODEL) }
         }
-        FooterNote("Only the main model is required; the vision model can wait.")
+        FooterNote("Only the main model is required; the vision and decision models can wait.")
     }
 }
 
@@ -498,20 +517,27 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
     val intro = when (role) {
         "Main model" -> "Pick a model with tool calling so tasks go reliably."
         "Vision model" -> "Optional: without it Shiina reads the screen as text."
+        "Decision model" -> "In Auto mode this model answers confirmation asks instead of you; unsure falls back to asking you."
         else -> "Cheap and fast is best."
     }
     val isVision = role == "Vision model"
     val isLight = role == "Light model"
+    val isDecision = role == "Decision model"
+    val context = LocalContext.current
     // Light role (P191): the persisted light pick (SettingsPrefs.lightModel),
     // read fresh on entry; "Use main model" = no light pick stored.
-    val lightPick = SettingsPrefs.getLightModel(LocalContext.current)
+    val lightPick = SettingsPrefs.getLightModel(context)
     val current = when (role) {
         "Main model" -> state.mainModel
         "Vision model" -> state.visionChoice
         "Light model" -> lightPick ?: "Use main model"
+        // Decision: the provider pick when set, else the specialized
+        // Google/SystemOne setting's model, else "Off".
+        "Decision model" -> state.decisionModel
+            ?: DecisionModelStore.load(context).takeIf { it.enabled }?.model
+            ?: "Off"
         else -> "Use main model"
     }
-    val context = LocalContext.current
     fun pick(modelId: String) {
         when (role) {
             "Main model" -> {
@@ -520,11 +546,33 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
             }
             "Vision model" -> state.visionChoice = modelId
             "Light model" -> SettingsPrefs.setLightModel(context, modelId)
+            "Decision model" -> state.decisionModel = modelId
         }
         onBack()
     }
     PlainPage(title = role, onBack = onBack) {
         Text(intro, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        if (isDecision) {
+            // Ask/Auto mode first: Ask keeps every confirmation with the
+            // user; Auto lets the picked decision model answer instead
+            // (payments still go to you — they never reach the decider).
+            // Mode radios stay on this page so a model can be picked next;
+            // Off clears the provider pick and returns to Ask.
+            GroupCard {
+                RadioRow("Ask", "Shiina asks you before gated actions", selected = state.approvalMode == "Ask") {
+                    state.approvalMode = "Ask"
+                }
+                RadioRow("Auto", "Decision model decides; unsure asks you", selected = state.approvalMode == "Auto") {
+                    state.approvalMode = "Auto"
+                }
+                RadioRow("Off", "No decision pick here; the specialized setting below still applies", selected = current == "Off") {
+                    state.decisionModel = null
+                    state.approvalMode = "Ask"
+                    onBack()
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
         if (isVision || isLight) {
             GroupCard {
                 RadioRow("Use main model", if (isVision) "Choose this if the main model can see images" else null, selected = current == "Use main model") {

@@ -43,6 +43,8 @@ internal class UserExchange(
     private val setState: (TaskState) -> Unit,
     private val emit: (RunEvent) -> Unit,
     private val now: () -> Long,
+    /** Auto-mode decider (see AgentLoop.autoConfirm); null = always ask the user. */
+    private val autoConfirm: (suspend (com.example.shiina.core.safety.gate.ConfirmationRequest) -> ConfirmChoice?)? = null,
 ) {
     private var threadId = "local"
     private var provenance = RunProvenance()
@@ -210,6 +212,27 @@ internal class UserExchange(
             g.decide(ConfirmChoice.Deny, step)
             emit(event("declined_remote"))
             return error("confirmation_declined", CONFIRMATION_DECLINED, recoverable = false)
+        }
+        // Auto mode: the decision model answers instead of the user — never
+        // for payments (refused by the gate above / the check above), and
+        // only on the owner's own tasks (the same precondition the Ask path
+        // below requires to be reachable at all). A null verdict (no model,
+        // low confidence, failure) falls back to Ask for this step, so the
+        // task pauses on the confirmation card as before.
+        if (!o.payment && provenance.ownerTask && autoConfirm != null) {
+            val decided = try {
+                autoConfirm.invoke(r)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (decided != null) {
+                g.decide(decided, step)
+                emit(event(if (decided.approved) "auto_approved" else "auto_declined"))
+                return if (decided.approved) ToolExecution(buildJsonObject { put("ok", true); put("approved", true); put("message", CONFIRMATION_APPROVED) })
+                else error("confirmation_declined", CONFIRMATION_DECLINED, recoverable = false)
+            }
         }
         // What a tool declares must be asked about (dialing, reset/clearing): ask on the phone; a task in the owner's private chat is asked in that private chat; scheduled tasks ask the owner's bound channel.
         // When nobody can be reached (scheduled task with no bound channel, group chat, computer, sub-task), do not do it, and tell the model this step awaits the owner's approval

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Description
@@ -162,8 +163,13 @@ fun ModelSetupPage(
                     ListRow("Main model", icon = Icons.Filled.AutoAwesome, value = "Not set", first = true) { onOpenRole("Main model") }
                 }
                 ListRow("Vision model", icon = Icons.Filled.Visibility, value = state.visionChoice) { onOpenRole("Vision model") }
+                ListRow(
+                    "Decision model", icon = Icons.Filled.Shield,
+                    subtitle = state.decisionModel?.let { "$it · ${state.approvalMode}" },
+                    value = if (state.decisionModel == null) "Off" else null,
+                ) { onOpenRole("Decision model") }
             }
-            Text("Only the main model is required; the vision model can wait.", style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            Text("Only the main model is required; the vision and decision models can wait.", style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         } else {
             Text(
                 "No provider yet. Add one whenever you like — chat will say a model is still missing until then.",

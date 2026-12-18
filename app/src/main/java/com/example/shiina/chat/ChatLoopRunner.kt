@@ -103,7 +103,10 @@ import com.example.shiina.core.run.RunSpec
 import com.example.shiina.core.run.TaskChip
 import com.example.shiina.core.run.seatWaitCopy
 import com.example.shiina.core.run.start
+import com.example.shiina.core.action.ConfirmChoice
+import com.example.shiina.core.model.decision.ChatDecisionModel
 import com.example.shiina.core.safety.gate.ConfirmationGate
+import com.example.shiina.core.safety.gate.ConfirmationRequest
 import com.example.shiina.core.screen.uistate.ActionResult
 import com.example.shiina.core.screen.uistate.ScreenPort
 import com.example.shiina.core.screen.uistate.ScreenSnapshot
@@ -337,15 +340,11 @@ class ChatLoopRunner(
                     learned,
                 )
             }.getOrNull()
-            // P17/P38: route store + decision model for replay matching
-            // (Shiina RunAgentStage essence). The store is the process-wide
-            // file store; the decision client is null when its settings say
-            // off/incomplete (RouteMatcher then keeps the light/main model
-            // extraction path, exactly as core documents).
+            // P17/P38: route store for replay matching (Shiina
+            // RunAgentStage essence); the process-wide file store. The
+            // decision model resolves below, after sessionHeaders are built
+            // (provider-backed pick first, specialized setting second).
             val routeStore = runCatching { FileRouteStore.shared(context) }.getOrNull()
-            val decisionBuilt = runCatching {
-                DecisionModelStore.build(context.applicationContext, ProviderModelFactory.httpClient())
-            }.getOrNull()
             // P115–P119 setup (all on IO; every failure degrades to
             // "capability absent", never to a broken run):
             // - media ports: built only for a configured model (Shiina parity:
@@ -438,6 +437,41 @@ class ChatLoopRunner(
             val sessionHeaders = ProviderModelFactory.headersFor(
                 ProviderModelFactory.sessionFor(effectiveConversationId), sessionHeader = null,
             )
+            // Decision model (Models › Decision model): the provider-backed
+            // pick (SettingsPrefs.decisionModel, same provider picker as
+            // main/vision/light) wins through the chat adapter; with none
+            // picked, the specialized Google/SystemOne setting (All model
+            // settings › Decision) applies. Null when neither is usable —
+            // RouteMatcher then keeps the light/main extraction path and
+            // Auto mode stays Ask, exactly as core documents.
+            val decisionBuilt = runCatching {
+                val app = context.applicationContext
+                val providerPick = SettingsPrefs.getDecisionModel(app)
+                val provider = providerPick?.let { id ->
+                    ProviderStore.load(app).firstOrNull { id in it.models }
+                }
+                if (provider != null && providerPick != null) {
+                    ChatDecisionModel(
+                        ProviderModelFactory.build(provider, providerPick, null, sessionHeaders),
+                    )
+                } else {
+                    null
+                }
+            }.getOrNull() ?: runCatching {
+                DecisionModelStore.build(context.applicationContext, ProviderModelFactory.httpClient())
+            }.getOrNull()
+            // Auto mode (Models › Decision model › Auto): the decision
+            // model answers confirmations instead of the user; a null
+            // verdict falls back to Ask for that step (see AutoConfirm).
+            // Approvals stay ASK underneath — Auto is decision-decided,
+            // never blanket autonomous, and payments never reach the
+            // decider (core refuses them before the Auto seam).
+            val autoConfirm: (suspend (ConfirmationRequest) -> ConfirmChoice?)? =
+                if (SettingsPrefs.getApprovalMode(context.applicationContext) == "Auto" && decisionBuilt != null) {
+                    { req -> decideConfirmation(decisionBuilt, goal, req) }
+                } else {
+                    null
+                }
             // P4 light role: the persisted light pick (SettingsPrefs.lightModel,
             // RolePicker) resolved through the same provider store the main
             // model came from. Null = no separate light pick saved.
@@ -658,6 +692,9 @@ class ChatLoopRunner(
                         effectiveModel, childTools, basePrompt,
                         maxSteps = childSpec.stepBudget ?: AgentLoop.UNLIMITED_STEPS,
                         confirmations = ConfirmationGate(),
+                        // Auto mode: children of an owner's task share the
+                        // run's decider (core only consults it on owner tasks).
+                        autoConfirm = autoConfirm,
                         selfPackage = context.packageName,
                         reviewFinalAnswer = false,
                         // P13: same ToolLabels table as the main loop.
@@ -871,6 +908,8 @@ class ChatLoopRunner(
                 screenMaps = null,
                 verifier = null,
                 confirmations = ConfirmationGate(),
+                // Auto mode (Models › Decision model › Auto); null = Ask.
+                autoConfirm = autoConfirm,
                 confirmTimeoutMs = INPUT_TIMEOUT_MS,
                 inputTimeoutMs = INPUT_TIMEOUT_MS,
                 selfPackage = context.packageName,

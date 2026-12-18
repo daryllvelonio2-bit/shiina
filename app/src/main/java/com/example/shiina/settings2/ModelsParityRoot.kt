@@ -307,6 +307,7 @@ fun ModelsParityRoot(
                         val rolesHeld = listOfNotNull(
                             if (isMain) "Main" else null,
                             if (vision != null && vision in provider.models) "Vision" else null,
+                            if (SettingsPrefs.getDecisionModel(context)?.let { it in provider.models } == true) "Decision" else null,
                             if (light != null && light in provider.models) "Light" else null,
                         ).joinToString(" · ").ifBlank { "—" }
                         ListRow("Roles", value = rolesHeld, chevron = false)
@@ -393,6 +394,18 @@ fun ModelsParityRoot(
                 first = providers.isNotEmpty(), chevron = false,
             )
             ListRow("Vision model", value = vision, chevron = false)
+            // Decision directly below main/vision, mirroring Models › Model:
+            // a provider pick (Settings › Model › Decision model) wins, else
+            // the specialized setting below; the Ask/Auto mode rides along.
+            ListRow(
+                "Decision model",
+                value = (
+                    SettingsPrefs.getDecisionModel(context)
+                        ?: storedDecision.takeIf { it.enabled }?.model
+                        ?: "Off"
+                    ) + " · " + SettingsPrefs.getApprovalMode(context),
+                chevron = false,
+            )
             ListRow("Light model", value = light ?: "Use main model", chevron = false)
             ListRow("Image model", value = imageModel ?: "—", chevron = false)
             ListRow("Video model", value = videoModel ?: "—", chevron = false)
@@ -419,11 +432,6 @@ fun ModelsParityRoot(
                     SettingsPrefs.setTtsModel(context, model)
                 }
             }
-            ListRow(
-                "Decision model",
-                value = if (storedDecision.enabled) storedDecision.model else "Off",
-                chevron = false,
-            )
         }
         ParitySection("Fallbacks", "Fallbacks" in expanded, { toggle("Fallbacks") }) {
             if (fallbackChain.isEmpty()) {

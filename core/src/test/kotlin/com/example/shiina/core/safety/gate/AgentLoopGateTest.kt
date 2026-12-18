@@ -129,6 +129,16 @@ class AgentLoopGateTest {
     private fun loop(m: FakeModel, s: ChatScreen, sink: RunSink = RunSink.NONE, gate: ConfirmationGate? = ConfirmationGate(), maxSteps: Int = 60) =
         AgentLoop(m, toolDispatcher(s), "BASE", maxSteps = maxSteps, sink = sink, confirmations = gate)
 
+    private fun autoLoop(
+        m: FakeModel,
+        s: ChatScreen,
+        sink: RunSink = RunSink.NONE,
+        decider: suspend (ConfirmationRequest) -> com.example.shiina.core.action.ConfirmChoice?,
+    ) = AgentLoop(
+        m, toolDispatcher(s), "BASE", maxSteps = 60, sink = sink,
+        confirmations = ConfirmationGate(), autoConfirm = decider,
+    )
+
     @Test fun blockedWithoutConfirmation() = runTest {
         val s = ChatScreen(); val sink = ListSink()
         val m = FakeModel(OBSERVE, TYPE, tapSend(), tools(call("phone_type_text", """{"text":"See you tomorrow","pressEnter":true}""")), failure("not sent"))
@@ -170,6 +180,61 @@ class AgentLoopGateTest {
         assertEquals(listOf("@e3"), s.taps)
         assertEquals("confirmation_required", m.result(5).s("error"))
         assertEquals(listOf(null, "approved", "required"), sink.events.filterIsInstance<RunEvent.Confirmation>().map { it.decision })
+    }
+
+    // Auto mode: a confident allow from the decider runs the gated step without ever pausing on the user.
+    @Test fun autoAllowRunsWithoutWaiting() = runTest {
+        val s = ChatScreen(); val sink = ListSink()
+        val m = FakeModel(OBSERVE, TYPE, ask(), tapSend(), FINISH)
+        val seen = mutableListOf<ConfirmationRequest>()
+        val l = autoLoop(m, s, sink) {
+            seen += it
+            com.example.shiina.core.action.ConfirmChoice.Once
+        }
+        com.example.shiina.core.testing.assertAnswered(DONE, l.run("send See you tomorrow to Alice"))
+        assertEquals("true", m.result(3).s("approved"))
+        assertEquals(listOf("@e3"), s.taps)
+        assertEquals(1, seen.size)
+        assertEquals(IrrevAction.order, seen.single().action)
+        assertEquals(listOf("auto_approved"), sink.events.filterIsInstance<RunEvent.Confirmation>().map { it.decision })
+    }
+
+    // Auto mode: a confident deny blocks the step like a user refusal.
+    @Test fun autoDenyBlocksStep() = runTest {
+        val s = ChatScreen(); val sink = ListSink()
+        val m = FakeModel(OBSERVE, TYPE, ask(), failure("The user did not approve, nothing was sent"))
+        val l = autoLoop(m, s, sink) { com.example.shiina.core.action.ConfirmChoice.Deny }
+        assertEquals(TaskState.Failed("The user did not approve, nothing was sent", FailKind.GaveUp), l.run("send See you tomorrow to Alice"))
+        assertEquals("confirmation_declined", m.result(3).s("error"))
+        assertTrue(s.taps.isEmpty())
+        assertEquals(listOf("auto_declined"), sink.events.filterIsInstance<RunEvent.Confirmation>().map { it.decision })
+    }
+
+    // Auto mode: a null verdict (unsure/no model) falls back to Ask — the task pauses for the user.
+    @Test fun autoNullFallsBackToAsk() = runTest {
+        val s = ChatScreen()
+        val m = FakeModel(OBSERVE, TYPE, ask(), tapSend(), FINISH)
+        val l = autoLoop(m, s) { null }
+        val run = async { l.run("send See you tomorrow to Alice") }
+        advanceUntilIdle()
+        assertTrue(l.state.value is TaskState.WaitingConfirmation)
+        l.answerConfirmation(true)
+        com.example.shiina.core.testing.assertAnswered(DONE, run.await())
+        assertEquals(listOf("@e3"), s.taps)
+    }
+
+    // Auto mode: payments never reach the decider — the gate refuses them into takeover as before.
+    @Test fun autoNeverDecidesPayment() = runTest {
+        val s = ChatScreen()
+        val m = FakeModel(OBSERVE, ask(action = "pay"), FINISH)
+        var consulted = false
+        val l = autoLoop(m, s) {
+            consulted = true
+            com.example.shiina.core.action.ConfirmChoice.Once
+        }
+        com.example.shiina.core.testing.assertAnswered(DONE, l.run("t"))
+        assertEquals("payment_requires_takeover", m.result(2).s("error"))
+        assertFalse(consulted)
     }
 
     // C3: the approval is bound to the declared content; tapping something else in between voids it
