@@ -282,6 +282,14 @@ class ChatState(
     var editingMsgId by mutableStateOf<String?>(null)
     /** P61: DeskPill "Take over" sets this; ChatScreen shows the takeover shell. */
     var takeoverRequested by mutableStateOf(false)
+    /** P60 PiP gate (Mika screenSeen): latches true once the tracked task's screen has actually opened. */
+    var pipScreenSeen by mutableStateOf(false)
+        private set
+    /** P60 PiP close latch (Mika pipClosed): the user's collapse, held until the next tracked task. */
+    var pipClosed by mutableStateOf(false)
+    private var pipTaskId: String? = null
+    private var pipFrameAtStart: ByteArray? = null
+    private var pipPageAtStart: String? = null
     private var pendingQuotePrefix: String? = null
     /** P56: the quote attached to the pending bubble, restored to QuoteChip on edit. */
     private var pendingQuote: String? = null
@@ -2151,7 +2159,7 @@ class ChatState(
         if (nowWorking && tickerJob?.isActive != true) {
             elapsed = 0
             tickerJob = scope.launch {
-                while (working) { delay(1000); elapsed++ }
+                while (working) { delay(1000); elapsed++; syncPipGate() }
             }
         }
         thinking = (deskActive && !deskStreaming) || tasksById.values.any { it.thinkingNow && it.inActiveConversation() }
@@ -2164,6 +2172,42 @@ class ChatState(
             tickerJob?.cancel()
             tickerJob = null
             elapsed = 0
+        }
+        syncPipGate()
+    }
+
+    /**
+     * Mika PipUi gate (ChatSession.gated): the PiP appears only once the
+     * tracked task's screen has actually opened — a live virtual-screen
+     * frame, or a newly opened web page, arriving after the task started —
+     * so chat and sandbox command tasks never launch it. [pipClosed] is the
+     * user's collapse latch: it holds for this task (a needs-you transition
+     * never reopens it) and resets when the next task is tracked. While no
+     * task is tracked the latches are kept, so a flicker between steps of
+     * one run cannot pop a collapsed PiP back open.
+     */
+    private fun syncPipGate() {
+        val id = runningTask()?.taskId ?: return
+        val host = runCatching {
+            com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(appContext)
+        }.getOrNull()
+        val page = runCatching {
+            com.example.shiina.browser.BrowserStore.of(appContext).currentTab?.url?.value
+        }.getOrNull()
+        if (id != pipTaskId) {
+            pipTaskId = id
+            pipScreenSeen = false
+            pipClosed = false
+            pipFrameAtStart = host?.frames?.value
+            pipPageAtStart = page
+            return
+        }
+        if (pipScreenSeen) return
+        val frame = host?.frames?.value
+        if ((frame != null && frame !== pipFrameAtStart) ||
+            (!page.isNullOrBlank() && page != pipPageAtStart)
+        ) {
+            pipScreenSeen = true
         }
     }
 

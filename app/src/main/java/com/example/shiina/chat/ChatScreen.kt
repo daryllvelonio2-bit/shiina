@@ -388,25 +388,29 @@ fun ChatScreen(
         }
 
         // Agent screen: live view of the running task's screen, orange while
-        // it needs the user; tap opens its run detail. Shown only while a
-        // task runs (no close button; it leaves with the run).
+        // it needs the user; tap opens its run detail. Mika-style gate: it
+        // appears only once this task's screen has actually opened
+        // (ChatState.pipScreenSeen), and the user's collapse latches in
+        // ChatState.pipClosed until the next task — so a command/chat task
+        // never launches it and a collapsed PiP never pops back mid-run.
         state.runningTaskCard()?.let { card ->
-            var agentPipCollapsed by remember(card.id) { mutableStateOf(false) }
-            AgentPip(
-                state = state,
-                awaitingUser = state.needsAnswer,
-                collapsed = agentPipCollapsed,
-                onCollapsedChange = { agentPipCollapsed = it },
-                onOpenDetail = { onOpenRunDetail(card.id) },
-                // Collapsed: a small circle centred below the header's
-                // three-dots button (header bottom is status bar + 52dp;
-                // the button centre is 34dp from the right edge).
-                modifier = if (agentPipCollapsed) {
-                    Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 56.dp, end = 20.dp)
-                } else {
-                    Modifier.align(Alignment.TopEnd).padding(top = 76.dp, end = 10.dp)
-                },
-            )
+            if (state.pipScreenSeen) {
+                AgentPip(
+                    state = state,
+                    awaitingUser = state.needsAnswer,
+                    collapsed = state.pipClosed,
+                    onCollapsedChange = { state.pipClosed = it },
+                    onOpenDetail = { onOpenRunDetail(card.id) },
+                    // Collapsed: a small circle centred below the header's
+                    // three-dots button (header bottom is status bar + 52dp;
+                    // the button centre is 34dp from the right edge).
+                    modifier = if (state.pipClosed) {
+                        Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 56.dp, end = 20.dp)
+                    } else {
+                        Modifier.align(Alignment.TopEnd).padding(top = 76.dp, end = 10.dp)
+                    },
+                )
+            }
         }
 
         // P61 InteractiveOperationScreen takeover shell (full-screen), opened
