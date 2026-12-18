@@ -214,12 +214,15 @@ internal class UserExchange(
             return error("confirmation_declined", CONFIRMATION_DECLINED, recoverable = false)
         }
         // Auto mode: the decision model answers instead of the user — never
-        // for payments (refused by the gate above / the check above), and
-        // only on the owner's own tasks (the same precondition the Ask path
-        // below requires to be reachable at all). A null verdict (no model,
-        // low confidence, failure) falls back to Ask for this step, so the
+        // for pay actions (already refused by declare() above into
+        // takeover; the guard here is belt-and-braces), and only on the
+        // owner's own tasks (the same precondition the Ask path below
+        // requires to be reachable at all). Note o.payment is NOT the
+        // guard: the request_confirmation tool sets it for every ask,
+        // money-spending or not. A null verdict (no model, low
+        // confidence, failure) falls back to Ask for this step, so the
         // task pauses on the confirmation card as before.
-        if (!o.payment && provenance.ownerTask && autoConfirm != null) {
+        if (r.action != com.example.shiina.core.safety.gate.IrrevAction.pay && provenance.ownerTask && autoConfirm != null) {
             val decided = try {
                 autoConfirm.invoke(r)
             } catch (e: kotlinx.coroutines.CancellationException) {
