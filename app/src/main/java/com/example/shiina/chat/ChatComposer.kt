@@ -83,6 +83,7 @@ import com.example.shiina.tasks.BlanksEngine
 import com.example.shiina.tasks.SavedTask
 import com.example.shiina.tasks.SavedTaskStore
 import com.example.shiina.tasks.TaskFillDialog
+import com.example.shiina.files.TreeBrowser
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
@@ -577,13 +578,16 @@ private fun ThinkingChip(state: ChatState, onShowThinking: () -> Unit) {
  * - Camera / Photos / Files hand a real URI back into the chat
  *   (the launchers themselves live in [ChatScreen], which stays composed while
  *   the system picker is up, so a pick is never lost to this sheet closing);
+ * - "Grant folder" opens the system folder picker for a whole folder tree
+ *   (the launcher also lives in [ChatScreen]); Shiina can then read files
+ *   inside that folder, and the row shows how many folders are granted;
  * - Clipboard pastes the clipboard's own text into the message field;
  * - "Change model" opens the model sheet for this chat;
  * - "Skills" shows the real count in the local skills registry and opens the
  *   real skills page.
  *
- * Rows Shiina cannot back with real state (thinking effort, teach, saved tasks,
- * device files) are gone rather than pointing at a placeholder.
+ * Rows Shiina cannot back with real state are gone rather than pointing at a
+ * placeholder.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -595,6 +599,8 @@ fun PlusSheet(
     onCamera: () -> Unit,
     onPhotos: () -> Unit,
     onFiles: () -> Unit,
+    /** P119: grant a whole folder tree via the system picker (launcher in ChatScreen). */
+    onGrantFolder: () -> Unit = {},
     onClipboard: () -> Unit,
     /** Fill [text] into the composer for editing (P92 baseline); ChatScreen
      *  wraps this with the replace-draft confirm and the blanks dialog. */
@@ -618,6 +624,15 @@ fun PlusSheet(
         0 -> "No skills"
         1 -> "1 skill"
         else -> "$skillCount skills"
+    }
+    // Real persisted tree grants Android holds for Shiina right now (reader
+    // count only; the picker that adds/removes them lives in ChatScreen and
+    // in Settings › Device directories).
+    val grantedFolderCount = remember(context) { TreeBrowser.grantedTrees(context).size }
+    val grantedFolderLabel = when (grantedFolderCount) {
+        0 -> "None yet"
+        1 -> "1 folder"
+        else -> "$grantedFolderCount folders"
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = c.surface) {
         if (showSavedTasks) {
@@ -648,6 +663,7 @@ fun PlusSheet(
                         ) { onDismiss(); onShowThinking() }
                     }
                     PlusRowImage(Icons.Filled.Photo, "Skills", skillLabel) { onDismiss(); onOpenSkills() }
+                    PlusRowImage(ShiinaIcons.FolderPlus, "Grant folder", grantedFolderLabel) { onDismiss(); onGrantFolder() }
                     PlusRowImage(ShiinaIcons.Star, "Saved tasks", if (savedTasks.isEmpty()) "None yet" else "${savedTasks.size}") { showSavedTasks = true }
                 }
             }

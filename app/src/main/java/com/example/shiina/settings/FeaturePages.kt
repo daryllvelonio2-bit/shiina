@@ -253,7 +253,9 @@ fun FeaturePage(
         Feature.FEEDBACK -> LinkPage(Feature.FEEDBACK, SettingsLinks.sendFeedback(), onBack)
         Feature.PLUGINS -> PluginsPage(context, onBack)
         Feature.RUNTIME -> RuntimePage(context, onBack)
-        Feature.FOLDER -> FolderAccessPage(context, onBack)
+        // One folder-grant owner: "Folder access" and "Device directories"
+        // both open the same page (grant a whole folder, remove access).
+        Feature.FOLDER -> com.example.shiina.settings2.DeviceDirectoriesRoot(onBack = onBack, title = Feature.FOLDER)
         Feature.DEVICE_DIRECTORIES -> com.example.shiina.settings2.DeviceDirectoriesRoot(onBack = onBack)
         Feature.BACKUP -> BackupPage(context, onBack)
         Feature.COMPUTER -> ConnectComputerPage(context, state, onBack)
@@ -469,40 +471,6 @@ private fun RuntimePage(context: Context, onBack: () -> Unit) {
             ListRow("Sandbox settings", subtitle = "Runtime probe, workspace quota and clear", chevron = true) { showSandbox = true }
         }
         FooterNote("Read from this build's wiring, not from a fixture.")
-    }
-}
-
-@Composable
-private fun FolderAccessPage(context: Context, onBack: () -> Unit) {
-    // A37: real granted folders are the SAF persisted URI permissions Android
-    // holds for this app (contentResolver.persistedUriPermissions). Nothing in
-    // the app requests document trees yet, so the list is what the system says.
-    val granted = remember(context) {
-        runCatching { context.contentResolver.persistedUriPermissions }
-            .getOrDefault(emptyList())
-            .map { uriPermission ->
-                Triple(uriPermission.uri.toString(), uriPermission.isReadPermission, uriPermission.isWritePermission)
-            }
-    }
-    PlainPage(title = Feature.FOLDER, onBack = onBack) {
-        GroupLabel("Granted folders")
-        GroupCard {
-            if (granted.isEmpty()) {
-                ListRow(
-                    "No folders granted",
-                    subtitle = "Shiina reads only its own filesDir/workspace. Folder grants arrive with a document-tree picker.",
-                    chevron = false, first = true,
-                )
-            } else {
-                granted.forEachIndexed { idx, (uri, read, write) ->
-                    ListRow(
-                        uri, subtitle = listOfNotNull(if (read) "Read" else null, if (write) "Write" else null).joinToString(" · "),
-                        chevron = false, first = idx == 0,
-                    )
-                }
-            }
-        }
-        FooterNote("From Android's persisted URI permissions for Shiina on this phone.")
     }
 }
 

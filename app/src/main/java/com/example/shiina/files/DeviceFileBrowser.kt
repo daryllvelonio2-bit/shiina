@@ -193,6 +193,14 @@ object RecentFolders {
             .apply()
     }
 
+    /** Drops [uri] from the recents (its grant was revoked); other recents stay. */
+    fun forget(context: Context, uri: Uri) {
+        val kept = load(context).filter { it != uri }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY, kept.joinToString("\n") { it.toString() })
+            .apply()
+    }
+
     private const val MAX_RECENT = 8
 }
 
@@ -265,6 +273,26 @@ object TreeBrowser {
                 uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         }.recoverCatching {
             context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    /** Tree URIs Android still holds a persisted read grant for, in grant order. */
+    fun grantedTrees(context: Context): List<Uri> = runCatching {
+        context.contentResolver.persistedUriPermissions
+            .filter { DocumentsContract.isTreeUri(it.uri) && it.isReadPermission }
+            .map { it.uri }
+    }.getOrDefault(emptyList())
+
+    /** Releases the persisted read/write grant for [uri]; a missing grant is a no-op. */
+    fun revokePermission(context: Context, uri: Uri) {
+        runCatching {
+            val permission = context.contentResolver.persistedUriPermissions
+                .firstOrNull { it.uri == uri } ?: return
+            val flags = (if (permission.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
+                (if (permission.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
+            if (flags != 0) {
+                context.contentResolver.releasePersistableUriPermission(uri, flags)
+            }
         }
     }
 }

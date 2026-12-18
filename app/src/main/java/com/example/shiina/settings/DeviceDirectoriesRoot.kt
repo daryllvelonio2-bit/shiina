@@ -10,10 +10,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.example.shiina.files.RecentFolders
+import com.example.shiina.files.TreeBrowser
+import com.example.shiina.files.rememberOpenDocumentTreeLauncher
 import com.example.shiina.settings.AppFacts
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
@@ -21,16 +27,19 @@ import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ValueTone
+import com.example.shiina.ui.theme.ShiinaIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
  * P227 DeviceDirectories destination — settings2 root, WIRED (P225): the host
- * mounts it as `Route.DeviceDirectories` in ShiinaApp and as
- * `Feature.DEVICE_DIRECTORIES` ("Device directories") in
- * `settings/FeaturePages.kt`; both pass only `onBack`, so rows stay
- * display-only (no path-param Files destination exists to open into).
+ * mounts it as `Route.DeviceDirectories` in ShiinaApp (with an
+ * `onOpenDirectory` that opens the row in Files) and as
+ * `Feature.DEVICE_DIRECTORIES` ("Device directories") / `Feature.FOLDER`
+ * ("Folder access") in `settings/FeaturePages.kt` (only `onBack`, so its
+ * folder rows are display-only). Granting and removing a folder work on
+ * both routes: this page owns the SAF tree picker entry below.
  *
  * Shiina mapping (`files/ui/DeviceDirectoriesScreen.kt` +
  * `files/ui/DeviceDirectoryRows.kt`):
@@ -39,8 +48,7 @@ import java.io.File
  *   components `settings2/SandboxRoot.kt` and `ProactiveRoots.kt` use).
  * - `FolderGrantInfo(uri, name, location, available, writable)` -> the SAF
  *   section below: the grant URI and read/write flags come from the same
- *   `contentResolver.persistedUriPermissions` read `FolderAccessPage`
- *   (`settings/FeaturePages.kt`, read-only reference) uses, and the display
+ *   `contentResolver.persistedUriPermissions` read uses, and the display
  *   name is probed from the tree document (`COLUMN_DISPLAY_NAME`, the same
  *   metadata Shiina's `GrantedFolderFiles.grants()` reads), falling back to the
  *   full URI string when the provider reports none. Shiina's readable/writable
@@ -49,11 +57,13 @@ import java.io.File
  *   permission is by definition the access Android still holds for Shiina.
  *
  * Deliberately NOT Shiina's screen:
- * - The folder picker (`FolderGrantPicker` / OpenDocumentTree), the Repick
- *   button, the manual-path dialog and the remove/revoke dialog. In Shiina
- *   folders are picked and browsed in Files (`files/DeviceFileBrowser.kt`
- *   exists and carries its own OpenDocumentTree grant entry), so this page
- *   never grants or revokes anything.
+ * - The manual-path dialog. Granting is the system folder picker
+ *   (`OpenDocumentTree`, via `files/DeviceFileBrowser.kt`'s
+ *   `rememberOpenDocumentTreeLauncher`, the same entry Files and the chat
+ *   composer's "Grant folder" row use): picking a whole folder persists a
+ *   read grant for its entire tree, which the agent reaches through
+ *   `list_folder_files` / `list_device_files` / `copy_device_file`.
+ *   "Remove access" rows below revoke that grant (with a confirm dialog).
  * - `directoryRows`' join of saved paths with grants and its `helperReads`
  *   probe (`hub.listFiles` per saved folder). Shiina's saved directory hints
  *   are already persisted by `AndroidDeviceFiles` (`chat/PhoneToolsHost.kt`,
@@ -71,7 +81,7 @@ import java.io.File
  * `validPath` policy for what the phone helper may read). Shiina already
  * persists its directory hints in `AndroidDeviceFiles` and holds SAF grants
  * in the system, so a second store would duplicate that state with no
- * consumer in this display-only page. The read logic that this page does need
+ * consumer in this page. The read logic that this page does need
  * (grants read, display-name probe, app-directory enumeration and the capped
  * size walk) is kept private in this file, per the task's fallback.
  *
@@ -84,8 +94,10 @@ import java.io.File
  *
  * Tap behaviour: [onOpenDirectory] receives the granted-folder URI string for
  * SAF rows and the absolute path for app-directory rows. When it is null (the
- * host has not wired one) every row is display-only and its subtitle says so;
- * this root never navigates by itself. Loading runs off the main thread
+ * host has not wired one) folder rows are display-only and their subtitle
+ * says so; this root never navigates by itself. The "Grant a folder" row and
+ * the per-folder "Remove access" rows always work here: they call the SAF
+ * picker / revoke and refresh the list. Loading runs off the main thread
  * (`produceState` + `Dispatchers.IO`, refreshed on `ON_RESUME` like Shiina's
  * `LifecycleEventEffect` refresh and Shiina's `PluginRegistryRoot` pattern).
  */
@@ -93,6 +105,8 @@ import java.io.File
 fun DeviceDirectoriesRoot(
     onBack: () -> Unit,
     onOpenDirectory: ((String) -> Unit)? = null,
+    /** Page title; the "Folder access" route passes its own label. */
+    title: String = "Device directories",
 ) {
     val context = LocalContext.current
     var resumeTick by remember { mutableStateOf(0) }
@@ -109,28 +123,49 @@ fun DeviceDirectoriesRoot(
             loadDeviceDirectories(context.applicationContext)
         }
     }
+    // Whole-folder SAF grant: picking a folder persists read access to its
+    // whole tree (the same launcher Files and the chat "+" sheet use). The
+    // tick bump reloads the grant list the picker just changed.
+    val launchGrantFolder = rememberOpenDocumentTreeLauncher { resumeTick++ }
+    var pendingRevoke by remember { mutableStateOf<GrantedFolderRow?>(null) }
 
-    PlainPage(title = "Device directories", onBack = onBack) {
+    PlainPage(title = title, onBack = onBack) {
         GroupLabel("Granted folders")
         GroupCard {
             val loaded = state
+            ListRow(
+                title = "Grant a folder",
+                subtitle = "Pick a whole folder. Shiina can read files inside it; " +
+                    "remove access below at any time.",
+                icon = ShiinaIcons.FolderPlus,
+                value = loaded?.granted?.size?.let { if (it == 1) "1 granted" else "$it granted" },
+                first = true,
+                onClick = { launchGrantFolder() },
+            )
             when {
-                loaded == null -> ListRow("Reading…", first = true, chevron = false)
+                loaded == null -> ListRow("Reading…", chevron = false)
                 loaded.granted.isEmpty() -> ListRow(
                     "No granted folders",
-                    subtitle = "No folder has been granted to Shiina yet. " +
-                        "Folders are picked and browsed in Files.",
-                    first = true, chevron = false,
+                    subtitle = "No folder has been granted to Shiina yet.",
+                    chevron = false,
                 )
-                else -> loaded.granted.forEachIndexed { idx, row ->
+                else -> loaded.granted.forEach { row ->
                     ListRow(
                         title = row.name,
                         subtitle = grantedSubtitle(row, onOpenDirectory == null),
                         value = grantedAccessLabel(row),
                         valueTone = if (row.read) ValueTone.Ok else ValueTone.Bad,
-                        first = idx == 0,
                         chevron = onOpenDirectory != null,
                         onClick = onOpenDirectory?.let { handler -> { handler(row.uri) } },
+                    )
+                    ListRow(
+                        title = "Remove access",
+                        subtitle = row.name,
+                        value = "Remove",
+                        valueTone = ValueTone.Bad,
+                        chevron = false,
+                        danger = true,
+                        onClick = { pendingRevoke = row },
                     )
                 }
             }
@@ -158,20 +193,50 @@ fun DeviceDirectoriesRoot(
             }
         }
         FooterNote(
-            "Granted folders are Android's persisted URI permissions for Shiina; " +
-                "folders are picked and browsed in Files. App directory sizes are read " +
+            "Granted folders are Android's persisted URI permissions for Shiina. " +
+                "Grant a folder above, in Files, or from the chat “+” sheet — Shiina " +
+                "can then read files inside it. App directory sizes are read " +
                 "from disk with a capped walk (depth $MAX_WALK_DEPTH, " +
                 "$MAX_WALK_ENTRIES entries per directory; “≥” means the cap was hit)." +
                 if (onOpenDirectory == null) {
-                    " Rows are display-only here until the host wires opening a directory."
+                    " Folder rows are display-only on this route until the host wires opening a directory."
                 } else {
                     ""
                 },
         )
     }
+
+    pendingRevoke?.let { row ->
+        AlertDialog(
+            onDismissRequest = { pendingRevoke = null },
+            title = { Text("Remove access to ${row.name}?") },
+            text = {
+                Text(
+                    "Shiina will no longer be able to read files in this folder. " +
+                        "You can grant it again at any time.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val uri = runCatching { Uri.parse(row.uri) }.getOrNull()
+                        if (uri != null) {
+                            TreeBrowser.revokePermission(context, uri)
+                            RecentFolders.forget(context, uri)
+                        }
+                        pendingRevoke = null
+                        resumeTick++
+                    },
+                ) { Text("Remove access") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRevoke = null }) { Text("Cancel") }
+            },
+        )
+    }
 }
 
-/** One live SAF grant, as [FolderAccessPage] reads it plus a probed display name. */
+/** One live SAF grant, plus a probed display name. */
 private data class GrantedFolderRow(
     val uri: String,
     val name: String,
@@ -219,9 +284,8 @@ private fun appDirectorySubtitle(row: AppDirectoryRow, displayOnly: Boolean): St
     ).joinToString(" · ")
 
 private fun loadDeviceDirectories(appContext: Context): DeviceDirectoriesState {
-    // Same read FolderAccessPage uses (settings/FeaturePages.kt): the SAF
-    // persisted URI permissions Android holds for this app, nothing filtered
-    // out and nothing invented. Runs on IO from the caller.
+    // The SAF read: the persisted URI permissions Android holds for this app,
+    // nothing filtered out and nothing invented. Runs on IO from the caller.
     val granted = runCatching { appContext.contentResolver.persistedUriPermissions }
         .getOrDefault(emptyList())
         .map { permission ->

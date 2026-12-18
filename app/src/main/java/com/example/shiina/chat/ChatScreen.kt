@@ -73,6 +73,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.ChatLogic
 import com.example.shiina.core.chat.AttachmentNames
+import com.example.shiina.files.TreeBrowser
+import com.example.shiina.files.rememberOpenDocumentTreeLauncher
 import com.example.shiina.settings.Feature
 import com.example.shiina.settings.FeaturePage
 import com.example.shiina.settings.ProviderStore
@@ -197,6 +199,15 @@ fun ChatScreen(
     }
     val filesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) composerNote = "No files picked." else attachPicked(uris)
+    }
+    // P119: grant a whole folder tree (not a single file). The launcher
+    // persists the SAF grant; the agent then reaches files inside it through
+    // list_folder_files / list_device_files / copy_device_file. Declared here
+    // for the same reason as the pickers above: this composable stays put
+    // while the system picker is up.
+    val grantFolderLauncher = rememberOpenDocumentTreeLauncher { uri ->
+        composerNote = "Folder granted: ${TreeBrowser.rootName(context, uri)}. " +
+            "Shiina can read files inside it — ask for one by name."
     }
 
     fun takePhoto() {
@@ -441,6 +452,7 @@ fun ChatScreen(
             onCamera = { takePhoto() },
             onPhotos = { pickPhotos() },
             onFiles = { pickFiles() },
+            onGrantFolder = { grantFolderLauncher() },
             onClipboard = { pasteClipboard() },
             onFillDraft = { text -> fillDraftGuarded(text) },
             onShowThinking = { showThinking = true },
