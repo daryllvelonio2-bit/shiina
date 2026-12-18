@@ -447,7 +447,7 @@ fun TerminalRoot(
                         .padding(12.dp),
                 ) {
                     Text(
-                        if (termSnapshot.isEmpty) AnnotatedString("Shell output will appear here.") else termAnnotated,
+                        termAnnotated,
                         // No soft wrap: a wrapped line breaks the cell grid a
                         // cursor-addressed frame was drawn on (right-aligned
                         // text drops to a phantom next line). The grid is
@@ -456,7 +456,7 @@ fun TerminalRoot(
                         softWrap = false,
                         style = ShiinaType.Body.copy(
                             fontFamily = FontFamily.Monospace,
-                            color = if (termSnapshot.isEmpty) c.ink3 else c.ink,
+                            color = c.ink,
                         ),
                     )
                     shellError?.let { err ->
