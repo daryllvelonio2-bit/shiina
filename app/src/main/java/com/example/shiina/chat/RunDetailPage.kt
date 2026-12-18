@@ -39,7 +39,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -55,6 +57,7 @@ import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -253,14 +256,17 @@ private fun RunDetailSteerField(state: ChatState) {
 
 /**
  * Agent screen overlay: the live frame fills the whole window (no header,
- * no close button, no captions). Drag the picture to move the window, drag
- * its bottom-right corner to resize it, tap it to open the run detail.
- * Triple-tap collapses it to the small [ClosedPipChip] circle (the caller
- * positions that circle below the chat header's three-dots button); tapping
- * the circle reopens the window at its default place. A single tap opens
- * the run detail once the triple-tap window (350ms) has passed.
+ * no close button, no captions). Drag the picture to move the window, use
+ * the magnifying-glass buttons at the bottom-right to step the window
+ * smaller/bigger (clamped to the phone screen), drag its corner to resize
+ * it by hand, or tap maximize to fill the chat area. Tap it to open the run
+ * detail. Triple-tap collapses it to the small [ClosedPipChip] circle (the
+ * caller positions that circle below the chat header's three-dots button);
+ * tapping the circle reopens the window at its default place. A single tap
+ * opens the run detail once the triple-tap window (350ms) has passed.
  * Until the user resizes it by hand, the window follows the frame's aspect
- * ratio, so phone and desktop frames always show in full, uncropped.
+ * ratio — wide for desktop/landscape frames, tall for phone frames — and
+ * the picture is fitted whole (ContentScale.Fit), never cropped.
  * Orange border while the run needs the user.
  */
 @Composable
@@ -278,6 +284,18 @@ fun AgentPip(
     var widthDp by remember { mutableFloatStateOf(260f) }
     var heightDp by remember { mutableFloatStateOf(340f) }
     var resized by remember { mutableStateOf(false) }
+    // Bottom-right magnifier steppers: stepped scale over the base size,
+    // clamped so the window never grows past the phone screen.
+    var pipScale by remember { mutableFloatStateOf(1f) }
+    var maximized by remember { mutableStateOf(false) }
+    val config = LocalConfiguration.current
+    val maxWindowWidthDp = (config.screenWidthDp - 20).coerceAtLeast(140).toFloat()
+    val maxWindowHeightDp = (config.screenHeightDp - 150).coerceAtLeast(120).toFloat()
+    fun stepPipScale(factor: Float) {
+        val maxScale = minOf(maxWindowWidthDp / widthDp, maxWindowHeightDp / heightDp, 2.5f)
+            .coerceAtLeast(0.5f)
+        pipScale = (pipScale * factor).coerceIn(0.5f, maxScale)
+    }
     val pipScope = rememberCoroutineScope()
     val tapCount = remember { mutableIntStateOf(0) }
     val tapJob = remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -295,9 +313,18 @@ fun AgentPip(
     val bmp = remember(png) { png?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
     androidx.compose.runtime.LaunchedEffect(bmp?.width, bmp?.height, resized) {
         if (!resized && bmp != null && bmp.width > 0 && bmp.height > 0) {
+            // Desktop view: landscape frames (desktop/web) start wide,
+            // phone frames tall; height always follows the frame aspect.
+            widthDp = if (bmp.width > bmp.height) 320f else 260f
             heightDp = (widthDp * bmp.height / bmp.width).coerceIn(130f, 480f)
         }
     }
+    // Reopening from the collapsed chip always starts windowed.
+    androidx.compose.runtime.LaunchedEffect(collapsed) {
+        if (collapsed) maximized = false
+    }
+    val shownWidthDp = (widthDp * pipScale).coerceIn(120f, maxWindowWidthDp)
+    val shownHeightDp = (heightDp * pipScale).coerceIn(100f, maxWindowHeightDp)
     if (collapsed) {
         ClosedPipChip(
             awaitingUser = awaitingUser,
@@ -307,9 +334,15 @@ fun AgentPip(
         return
     }
     Box(
-        modifier
-            .offset { IntOffset(dragX.roundToInt(), dragY.roundToInt()) }
-            .size(widthDp.dp, heightDp.dp)
+        (if (maximized) {
+            // Maximize: fill the chat area (the caller's alignment/padding
+            // still insets it below the header); frame fitted whole inside.
+            modifier.fillMaxSize()
+        } else {
+            modifier
+                .offset { IntOffset(dragX.roundToInt(), dragY.roundToInt()) }
+                .size(shownWidthDp.dp, shownHeightDp.dp)
+        })
             .clip(RoundedCornerShape(14.dp))
             .background(c.surface)
             .border(1.dp, if (awaitingUser) c.warnSolid else c.edge, RoundedCornerShape(14.dp))
@@ -340,13 +373,15 @@ fun AgentPip(
     ) {
         Box(
             Modifier.fillMaxSize()
-                .pointerInput(Unit) {
-                    detectDragGestures { change, drag ->
-                        change.consume()
-                        dragX += drag.x
-                        dragY += drag.y
-                    }
-                },
+                .then(
+                    if (maximized) Modifier else Modifier.pointerInput(Unit) {
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            dragX += drag.x
+                            dragY += drag.y
+                        }
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             if (bmp != null) {
@@ -359,18 +394,66 @@ fun AgentPip(
                     .align(Alignment.TopStart),
             )
         }
-        // Resize handle: drag the bottom-right corner to set the window size.
-        Box(
-            Modifier.align(Alignment.BottomEnd).size(40.dp)
-                .pointerInput(Unit) {
-                    detectDragGestures { change, drag ->
-                        change.consume()
-                        resized = true
-                        widthDp = (widthDp + drag.x.toDp().value).coerceIn(140f, 400f)
-                        heightDp = (heightDp + drag.y.toDp().value).coerceIn(120f, 560f)
-                    }
-                },
-        )
+        // Corner-drag resize (by hand), under the visible controls.
+        if (!maximized) {
+            Box(
+                Modifier.align(Alignment.BottomEnd).size(40.dp)
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            resized = true
+                            widthDp = (widthDp + drag.x.toDp().value).coerceIn(140f, 400f)
+                            heightDp = (heightDp + drag.y.toDp().value).coerceIn(120f, 560f)
+                        }
+                    },
+            )
+        }
+        // Bottom-right controls: magnifier − shrinks, magnifier + enlarges,
+        // corners maximize/restore. In maximized view only restore shows.
+        Row(
+            Modifier.align(Alignment.BottomEnd).padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (!maximized) {
+                PipControlButton(
+                    icon = ShiinaIcons.SearchMinus,
+                    description = "Make agent screen smaller",
+                ) { stepPipScale(1f / 1.2f) }
+                PipControlButton(
+                    icon = ShiinaIcons.SearchPlus,
+                    description = "Make agent screen bigger",
+                ) { stepPipScale(1.2f) }
+                PipControlButton(
+                    icon = ShiinaIcons.Maximize,
+                    description = "Maximize agent screen",
+                ) { maximized = true }
+            } else {
+                PipControlButton(
+                    icon = ShiinaIcons.Minimize,
+                    description = "Restore agent screen size",
+                ) { maximized = false }
+            }
+        }
+    }
+}
+
+/** One bottom-right PiP control: glassy square, hairline border, icon only. */
+@Composable
+private fun PipControlButton(
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    Surface(
+        color = c.surface.copy(alpha = 0.92f), shape = RoundedCornerShape(10.dp),
+        shadowElevation = 2.dp,
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge),
+        modifier = Modifier.size(34.dp).clickable(onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = description, tint = c.ink, modifier = Modifier.size(18.dp))
+        }
     }
 }
 

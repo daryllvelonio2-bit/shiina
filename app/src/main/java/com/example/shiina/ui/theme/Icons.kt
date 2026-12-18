@@ -125,6 +125,26 @@ object ShiinaIcons {
         "M12 2.8v2.7 M12 18.5v2.7 M2.8 12h2.7 M18.5 12h2.7 M5.2 5.2l1.9 1.9 M16.9 16.9l1.9 1.9 M18.8 5.2l-1.9 1.9 M7.1 16.9l-1.9 1.9",
     )
     val Search = stroke("search", "M5 11a6 6 0 1 0 12 0 6 6 0 0 0-12 0", "M15.5 15.5L20 20")
+    val SearchMinus = stroke(
+        "search-minus",
+        "M5 11a6 6 0 1 0 12 0 6 6 0 0 0-12 0",
+        "M15.5 15.5L20 20",
+        "M8.5 11h5",
+    )
+    val SearchPlus = stroke(
+        "search-plus",
+        "M5 11a6 6 0 1 0 12 0 6 6 0 0 0-12 0",
+        "M15.5 15.5L20 20",
+        "M11 8.5v5 M8.5 11h5",
+    )
+    val Maximize = stroke(
+        "maximize",
+        "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5",
+    )
+    val Minimize = stroke(
+        "minimize",
+        "M4 4h5v5 M20 4h-5v5 M20 20h-5v-5 M4 20h5v-5",
+    )
     val Info = stroke(
         "info",
         "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0",
