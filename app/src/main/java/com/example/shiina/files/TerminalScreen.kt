@@ -7,13 +7,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
@@ -37,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -56,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,9 +65,9 @@ import kotlinx.coroutines.withContext
  *
  * Opening this screen opens a live shell automatically as soon as the
  * sandbox is Ready (no extra tap): shell output renders as plain text here,
- * typing goes straight to the shell (Termux-style: tap the terminal surface
- * and type; there is no input box), and the Termux extra-keys bar writes
- * control bytes straight to it. Leaving the screen closes the shell. While
+ * typing goes straight to the shell while the input bar shows the current
+ * line, and the Termux extra-keys bar writes control bytes straight to it.
+ * Leaving the screen closes the shell. While
  * the sandbox is not ready (or if opening fails)
  * this screen shows the completed-run log [SandboxPortImpl] records in the
  * workspace instead, with "Open shell" kept as the manual retry.
@@ -106,14 +106,11 @@ fun TerminalRoot(
     // Live shell output as plain text (ANSI escapes stripped on append).
     // Written by the reader effect's IO thread; snapshot state is thread-safe.
     var termText by remember(workspace) { mutableStateOf("") }
-    // Direct typing (Termux-style): a hidden one-char editor holds only a
-    // sentinel glyph. Every change is diffed against it, the delta is sent
-    // straight to the shell (the shell echoes it into termText), and the
-    // field is reset to the sentinel — so backspace always has the sentinel
-    // to delete, which is sent as DEL instead of editing nothing.
-    var hiddenInput by remember(workspace) {
-        mutableStateOf(TextFieldValue(TEXT_SENTINEL, TextRange(TEXT_SENTINEL.length)))
-    }
+    // Current typed line, shown in the visible input bar. Keystrokes are
+    // streamed to the shell as they are typed (so the shell echoes them and
+    // readline keys work), but this field is never reset per keystroke:
+    // keeping the editor state coherent lets fast IME input through.
+    var inputLine by remember(workspace) { mutableStateOf(TextFieldValue("")) }
     val inputFocus = remember(workspace) { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     // P139: a host-supplied shell wins; otherwise a shell opens here
@@ -125,6 +122,9 @@ fun TerminalRoot(
     val termScope = rememberCoroutineScope()
     val scroll = rememberScrollState()
     val termScroll = rememberScrollState()
+    // Ordered writer queue: one writer coroutine instead of a new Thread
+    // per keystroke, so fast typing cannot reorder or interleave bytes.
+    val inputQueue = remember(workspace) { Channel<ByteArray>(Channel.UNLIMITED) }
 
     fun openLiveShell() {
         if (liveShell != null || openingShell || !supported) return
@@ -162,6 +162,21 @@ fun TerminalRoot(
         }
     }
 
+    LaunchedEffect(liveShell) {
+        val s = liveShell ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            for (bytes in inputQueue) {
+                try {
+                    s.input.write(bytes)
+                    s.input.flush()
+                } catch (e: Exception) {
+                    shellError = e.message ?: e::class.simpleName
+                    break
+                }
+            }
+        }
+    }
+
     // The shell belongs to this screen: closing the screen closes it, instead
     // of leaving an orphaned proot process behind.
     val currentShell by rememberUpdatedState(liveShell)
@@ -171,7 +186,7 @@ fun TerminalRoot(
 
     LaunchedEffect(liveShell) {
         if (liveShell != null) {
-            // Wait for the hidden editor to be attached, then focus it and
+            // Wait for the input editor to be attached, then focus it and
             // explicitly raise the IME: requestFocus alone does not show the
             // soft keyboard on Android.
             withFrameNanos { }
@@ -181,41 +196,8 @@ fun TerminalRoot(
     }
 
     fun sendInput(bytes: ByteArray) {
-        val s = liveShell ?: return
-        Thread {
-            runCatching {
-                s.input.write(bytes)
-                s.input.flush()
-            }.onFailure { shellError = it.message ?: it::class.simpleName }
-        }.start()
-    }
-
-    fun resetHidden() {
-        hiddenInput = TextFieldValue(TEXT_SENTINEL, TextRange(TEXT_SENTINEL.length))
-    }
-
-    // Typed text goes to the shell immediately, character by character.
-    // Ctrl is a latch: the next typed character is sent as its control byte
-    // (Ctrl+C = 0x03). Alt is a latch: the next typed character (or extra
-    // key) is ESC-prefixed. Latches disarm after that one character.
-    fun sendTyped(text: String) {
-        val clean = text.filter { it != TEXT_SENTINEL[0] }
-        if (clean.isEmpty()) return
-        val out = mutableListOf<Byte>()
-        clean.forEachIndexed { idx, ch ->
-            if (idx == 0 && altArmed) out.add(ESC_B[0])
-            when (ch) {
-                '\n', '\r' -> out.add('\n'.code.toByte())
-                else -> if (idx == 0 && ctrlArmed) {
-                    out.add(ctrlByte(ch))
-                } else {
-                    out.addAll(ch.toString().toByteArray(Charsets.UTF_8).toList())
-                }
-            }
-        }
-        if (altArmed) altArmed = false
-        if (ctrlArmed) ctrlArmed = false
-        sendInput(out.toByteArray())
+        if (liveShell == null || bytes.isEmpty()) return
+        inputQueue.trySend(bytes)
     }
 
     // Extra-key bytes: an armed Alt ESC-prefixes that one keypress.
@@ -228,28 +210,60 @@ fun TerminalRoot(
         }
     }
 
-    // Diff the hidden editor against the sentinel it is always reset to:
-    // pure deletion is DEL, anything else is typed text. Selection-only
-    // changes send nothing. Composition is not preserved (the field resets
-    // on every change), so each committed chunk streams straight through.
-    fun onHiddenChange(new: TextFieldValue) {
-        val oldText = hiddenInput.text
-        if (new.text != oldText) {
-            var prefix = 0
-            while (prefix < minOf(oldText.length, new.text.length) && oldText[prefix] == new.text[prefix]) prefix++
-            var suffix = 0
-            while (suffix < oldText.length - prefix && suffix < new.text.length - prefix &&
-                oldText[oldText.lastIndex - suffix] == new.text[new.text.lastIndex - suffix]
-            ) suffix++
-            val deleted = oldText.length - prefix - suffix
-            val inserted = new.text.substring(prefix, new.text.length - suffix)
-            if (inserted.isEmpty()) {
-                if (deleted > 0) sendInput(ByteArray(deleted) { 127 })
-            } else {
-                sendTyped(inserted)
-            }
+    fun submitLine() {
+        if (liveShell == null) return
+        sendInput(byteArrayOf(10))
+        ctrlArmed = false
+        altArmed = false
+        inputLine = TextFieldValue("")
+    }
+
+    // Ctrl is a latch: the next typed character is sent as its control byte
+    // (Ctrl+C = 0x03). Alt is a latch: the next typed character (or extra
+    // key) is ESC-prefixed. Latches disarm after that one character.
+    fun sendLatched(ch: Char) {
+        val hadCtrl = ctrlArmed
+        val out = mutableListOf<Byte>()
+        if (altArmed) out.add(ESC_B[0])
+        if (hadCtrl) out.add(ctrlByte(ch)) else out.addAll(ch.toString().toByteArray(Charsets.UTF_8).toList())
+        altArmed = false
+        ctrlArmed = false
+        sendInput(out.toByteArray())
+    }
+
+    // Diff each edit against the visible line: inserted text goes to the
+    // shell as typed, deletions send DEL, and the editor keeps the full line
+    // (it is only cleared on Enter, never reset per keystroke).
+    fun onInputChange(new: TextFieldValue) {
+        val oldText = inputLine.text
+        if (new.text.contains('\n') || new.text.contains('\r')) {
+            submitLine()
+            return
         }
-        resetHidden()
+        if (new.text == oldText) {
+            inputLine = new
+            return
+        }
+        var prefix = 0
+        while (prefix < minOf(oldText.length, new.text.length) && oldText[prefix] == new.text[prefix]) prefix++
+        var suffix = 0
+        while (suffix < oldText.length - prefix && suffix < new.text.length - prefix &&
+            oldText[oldText.lastIndex - suffix] == new.text[new.text.lastIndex - suffix]
+        ) suffix++
+        val deleted = oldText.length - prefix - suffix
+        val inserted = new.text.substring(prefix, new.text.length - suffix)
+        if (inserted.isNotEmpty() && (ctrlArmed || altArmed)) {
+            val hadCtrl = ctrlArmed
+            sendLatched(inserted.first())
+            val rest = inserted.drop(1)
+            if (rest.isNotEmpty()) sendInput(rest.toByteArray(Charsets.UTF_8))
+            val left = if (hadCtrl) "" else oldText + rest
+            inputLine = TextFieldValue(left, TextRange(left.length))
+            return
+        }
+        if (deleted > 0) sendInput(ByteArray(deleted) { 127 })
+        if (inserted.isNotEmpty()) sendInput(inserted.toByteArray(Charsets.UTF_8))
+        inputLine = new
     }
 
     Column(
@@ -287,8 +301,9 @@ fun TerminalRoot(
             }
         }
         if (liveShell != null) {
-            // Termux-style surface: tap anywhere here to focus the hidden
+            // Termux-style surface: tap anywhere here to focus the input
             // editor and type straight into the shell (the shell echoes).
+            Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
             Box(
                 modifier = Modifier.weight(1f).fillMaxWidth().background(c.surface),
             ) {
@@ -316,24 +331,39 @@ fun TerminalRoot(
                 LaunchedEffect(termText) {
                     termScroll.scrollTo(termScroll.maxValue)
                 }
-                // Invisible direct-typing editor: transparent text and
-                // cursor, one sentinel glyph, streamed to the shell on
-                // every change (see onHiddenChange). Hardware keys for
-                // editing/navigation are sent as terminal sequences.
+            }
+            // Visible input bar: shows the current line and cursor while every
+            // edit streams straight to the shell. SEND (or Enter) submits.
+            Row(
+                modifier = Modifier.fillMaxWidth().height(48.dp).background(c.fill)
+                    .border(0.5.dp, c.hair)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    ">",
+                    style = ShiinaType.Body.copy(fontFamily = FontFamily.Monospace),
+                    color = c.accent,
+                )
+                Spacer(Modifier.width(8.dp))
                 BasicTextField(
-                    value = hiddenInput,
-                    onValueChange = { onHiddenChange(it) },
-                    modifier = Modifier.align(Alignment.BottomStart).size(8.dp)
+                    value = inputLine,
+                    onValueChange = { onInputChange(it) },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                         .focusRequester(inputFocus)
                         .onFocusChanged { if (it.isFocused) keyboard?.show() }
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when (event.key) {
                                 Key.Backspace -> {
-                                    sendInput(byteArrayOf(127)); resetHidden(); true
+                                    if (inputLine.text.isEmpty()) {
+                                        sendInput(byteArrayOf(127)); true
+                                    } else {
+                                        false
+                                    }
                                 }
                                 Key.Enter, Key.NumPadEnter -> {
-                                    sendInput(byteArrayOf(10)); true
+                                    submitLine(); true
                                 }
                                 Key.Tab -> {
                                     sendExtraKey(byteArrayOf(9)); true
@@ -368,16 +398,39 @@ fun TerminalRoot(
                                 else -> false
                             }
                         },
-                    textStyle = ShiinaType.Caption.copy(color = Color.Transparent),
-                    cursorBrush = SolidColor(Color.Transparent),
+                    textStyle = ShiinaType.Body.copy(
+                        fontFamily = FontFamily.Monospace,
+                        color = c.ink,
+                    ),
+                    cursorBrush = SolidColor(c.accent),
+                    singleLine = true,
+                    decorationBox = { inner ->
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                            if (inputLine.text.isEmpty()) {
+                                Text(
+                                    "Type a command...",
+                                    style = ShiinaType.Body.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        color = c.ink3,
+                                    ),
+                                )
+                            }
+                            inner()
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.None,
                         keyboardType = KeyboardType.Text,
                         imeAction = ImeAction.Send,
                     ),
-                    keyboardActions = KeyboardActions(onSend = {
-                        sendInput(byteArrayOf(10)); resetHidden()
-                    }),
+                    keyboardActions = KeyboardActions(onSend = { submitLine() }),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "SEND",
+                    style = ShiinaType.Label, color = c.accent,
+                    modifier = Modifier.clickable { submitLine() }
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
                 )
             }
             // Termux extra-keys bar: two rows of equal-width rectangular
@@ -418,6 +471,7 @@ fun TerminalRoot(
                         sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), '6'.code.toByte(), '~'.code.toByte()))
                     }
                 }
+            }
             }
         } else {
             Column(
@@ -467,9 +521,6 @@ fun TerminalRoot(
         }
     }
 }
-
-/** Sentinel glyph the hidden direct-typing editor always resets to (see onHiddenChange). */
-private val TEXT_SENTINEL = 0xE000.toChar().toString()
 
 private val ESC_B = byteArrayOf(27)
 
