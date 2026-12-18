@@ -2,6 +2,7 @@ package com.example.shiina.core.run.record
 
 import com.example.shiina.core.learn.replay.Anchors
 import com.example.shiina.core.learn.replay.Selector
+import com.example.shiina.core.model.Part
 import com.example.shiina.core.model.takeWhole
 import com.example.shiina.core.model.usage.TaskCost
 import kotlinx.serialization.SerialName
@@ -83,6 +84,10 @@ sealed interface RunEvent {
          * Reassigned light-model replies and old records do not have it.
          */
         val repliedAtMs: Long? = null,
+        // CHAT-DEBUG: readable thinking ([Part.Thinking] text, redacted/clipped via [thinkingText]);
+        // null for old records, providers with no readable thinking, and opaque/redacted blocks
+        // (signatures are deliberately never stored). Remove with the debug/ cleanup.
+        val thinking: String? = null,
     ) : RunEvent {
         /** This reply really drove this step (a reassigned light-model reply does not count). */
         val acted: Boolean get() = role != "light_rejected"
@@ -287,6 +292,9 @@ sealed interface RunEvent {
         /** Cap on tool results: far larger than one screen's element list, only to stop abnormally large output from blowing up the record file and memory. */
         const val MAX_RESULT = 100_000
 
+        // CHAT-DEBUG: cap on recorded thinking text (see ModelReply.thinking).
+        const val MAX_THINKING = 20_000
+
         val json = Json { classDiscriminator = "type"; ignoreUnknownKeys = true }
 
         fun encode(e: RunEvent): String = json.encodeToString(serializer(), e)
@@ -301,6 +309,20 @@ sealed interface RunEvent {
 
         fun clipResult(s: String): String =
             if (s.length <= MAX_RESULT) s else s.takeWhole(MAX_RESULT) + "...(truncated, original length ${s.length} chars)"
+
+        // CHAT-DEBUG: clip recorded thinking like [clipResult], at [MAX_THINKING].
+        fun clipThinking(s: String?): String? = when {
+            s == null -> null
+            s.length <= MAX_THINKING -> s
+            else -> s.takeWhole(MAX_THINKING) + "...(truncated, original length ${s.length} chars)"
+        }
+
+        // CHAT-DEBUG: readable thinking of a reply, redacted like visible text; null when the
+        // reply carried no readable thinking text (opaque/redacted blocks have empty text).
+        fun thinkingText(parts: List<Part>): String? {
+            val joined = parts.filterIsInstance<Part.Thinking>().joinToString("") { it.text }
+            return if (joined.isBlank()) null else clipThinking(Redactor.text(joined))
+        }
     }
 }
 

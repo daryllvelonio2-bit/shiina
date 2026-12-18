@@ -28,6 +28,7 @@ class DevOptionsStoreTest {
         val defaults = DevOptions()
         assertFalse(defaults.verboseLoopLog)
         assertTrue(defaults.recordRunHistory)
+        assertFalse(defaults.recordChatDebug) // CHAT-DEBUG: off by default
         assertFalse(defaults.mockLocationEnabled)
         assertFalse(defaults.captureScreenshotsForRuns)
     }
@@ -37,6 +38,7 @@ class DevOptionsStoreTest {
         val options = DevOptions(
             verboseLoopLog = true,
             recordRunHistory = false,
+            recordChatDebug = true,
             mockLocationEnabled = true,
             captureScreenshotsForRuns = true,
         )

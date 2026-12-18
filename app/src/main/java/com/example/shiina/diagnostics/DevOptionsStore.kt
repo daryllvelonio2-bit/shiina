@@ -36,6 +36,10 @@ data class DevOptions(
     val verboseLoopLog: Boolean = false,
     /** Read by ChatLoopRunner: gates RunRecordStore.recordRun on both terminal paths. */
     val recordRunHistory: Boolean = true,
+    // CHAT-DEBUG: gates debug/ChatDebugRecorder (per-conversation chat transcript incl.
+    // thinking). Off by default; remove with the debug/ cleanup.
+    /** Read by ChatLoopRunner + ChatModels via debug/ChatDebugRecorder when true. */
+    val recordChatDebug: Boolean = false,
     /** No reader anywhere yet. No location code consults this. */
     val mockLocationEnabled: Boolean = false,
     /** No reader yet: run records store no screenshots. */
@@ -98,6 +102,7 @@ object DevOptionsStore {
         JSONObject()
             .put("verboseLoopLog", options.verboseLoopLog)
             .put("recordRunHistory", options.recordRunHistory)
+            .put("recordChatDebug", options.recordChatDebug)
             .put("mockLocationEnabled", options.mockLocationEnabled)
             .put("captureScreenshotsForRuns", options.captureScreenshotsForRuns)
             .put("tracesEndpoint", options.tracesEndpoint)
@@ -116,6 +121,7 @@ object DevOptionsStore {
         return DevOptions(
             verboseLoopLog = o.optBoolean("verboseLoopLog", defaults.verboseLoopLog),
             recordRunHistory = o.optBoolean("recordRunHistory", defaults.recordRunHistory),
+            recordChatDebug = o.optBoolean("recordChatDebug", defaults.recordChatDebug),
             mockLocationEnabled = o.optBoolean("mockLocationEnabled", defaults.mockLocationEnabled),
             captureScreenshotsForRuns = o.optBoolean("captureScreenshotsForRuns", defaults.captureScreenshotsForRuns),
             tracesEndpoint = o.optString("tracesEndpoint", defaults.tracesEndpoint),

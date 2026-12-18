@@ -641,6 +641,7 @@ class AgentLoop(
                 if (caller.recordRoles) used.name else null, if (caller.recordRoles) caller.roleOf(used) else null, retryWaitMs = retryWaitMs,
                 group = caller.groupOf(used),
                 repliedAtMs = repliedAtMs,
+                thinking = RunEvent.thinkingText(reply.parts), // CHAT-DEBUG
             ))
 
             val first = calls.action

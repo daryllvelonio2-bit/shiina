@@ -55,6 +55,7 @@ import com.example.shiina.core.agent.GeneratedVideo
 import com.example.shiina.core.chat.ChatTitles
 import com.example.shiina.core.chat.AttachmentNames
 import com.example.shiina.core.model.ChatModel as CoreChatModel
+import com.example.shiina.core.model.Part // CHAT-DEBUG
 import com.example.shiina.core.model.TokenEstimate
 import com.example.shiina.core.model.Usage
 import com.example.shiina.core.model.takeWhole
@@ -67,6 +68,7 @@ import com.example.shiina.voice.ReadAloudController
 import com.example.shiina.core.frontdesk.ReplyContext
 import com.example.shiina.core.model.ChatModel
 import com.example.shiina.core.model.ModelError
+import com.example.shiina.debug.ChatDebugRecorder // CHAT-DEBUG
 import com.example.shiina.core.prompt.PersonaPrompt
 import com.example.shiina.core.run.InputReceipt
 import com.example.shiina.core.run.ManualControl
@@ -576,6 +578,7 @@ class ChatState(
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         queuedSteers += QueuedSteer(text = trimmed, taskId = runningTask()?.taskId)
+        ChatDebugRecorder.recordSteer(appContext, activeId ?: "shiina-chat", trimmed) // CHAT-DEBUG
         flushQueuedSteers()
     }
 
@@ -932,6 +935,7 @@ class ChatState(
         // mid-reply.
         val convId = activeConversationId()
         val generation = turnGeneration
+        ChatDebugRecorder.recordUser(appContext, convId, text, userMsg.timeMs) // CHAT-DEBUG
         if (!isAttachmentSend) {
             persist(Turn(quotedText, "", DeskTurn.STATUS, runId = null, atMs = userMsg.timeMs), convId)
             routeSentTurn(text, atts, userMsg.id, userMsg.timeMs, convId, generation, null)
@@ -1434,6 +1438,17 @@ class ChatState(
                 }
             }
             return result
+        }
+
+        // CHAT-DEBUG: one transcript line per desk round (raw parts incl. thinking).
+        override fun onReplyRound(parts: List<Part>, phase: String, round: Int) {
+            ChatDebugRecorder.recordDeskRound(
+                appContext,
+                bubble.conversationId ?: activeId ?: "shiina-chat",
+                round,
+                phase,
+                parts,
+            )
         }
     }
 

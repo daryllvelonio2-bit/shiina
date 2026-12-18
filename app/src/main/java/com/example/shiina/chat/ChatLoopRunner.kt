@@ -6,6 +6,7 @@ import android.os.Build
 import com.example.shiina.capsule.CapsuleLine
 import com.example.shiina.capsule.CapsuleStateHolder
 import com.example.shiina.capsule.CapsuleVisualState
+import com.example.shiina.debug.ChatDebugRecorder // CHAT-DEBUG
 import com.example.shiina.diagnostics.DevOptionsStore
 import com.example.shiina.diagnostics.DiagLog
 import com.example.shiina.runrecords.RunRecordStatus
@@ -672,7 +673,9 @@ class ChatLoopRunner(
                         vm, com.example.shiina.media.BitmapImageOps,
                         fallbacks = visionFallbacks,
                         onModelSwitch = { from, to, _ ->
-                            onEvent(RunEvent.State(System.currentTimeMillis(), "vision_fallback", "${from.name} -> ${to.name}"))
+                            val switchEvent = RunEvent.State(System.currentTimeMillis(), "vision_fallback", "${from.name} -> ${to.name}")
+                            onEvent(switchEvent)
+                            if (devOptions.recordChatDebug) ChatDebugRecorder.appendRunEvent(context, effectiveConversationId, switchEvent) // CHAT-DEBUG
                         },
                     )
                 }
@@ -942,7 +945,9 @@ class ChatLoopRunner(
             val agentModel = if (useVisionForAttachments) visionPrimary!! else effectiveModel
             val agentFallbacks: List<com.example.shiina.core.model.ChatModel> =
                 if (useVisionForAttachments) {
-                    onEvent(RunEvent.State(System.currentTimeMillis(), "attachment_vision_first", visionPrimary!!.name))
+                    val visionEvent = RunEvent.State(System.currentTimeMillis(), "attachment_vision_first", visionPrimary!!.name)
+                    onEvent(visionEvent)
+                    if (devOptions.recordChatDebug) ChatDebugRecorder.appendRunEvent(context, effectiveConversationId, visionEvent) // CHAT-DEBUG
                     (listOf(effectiveModel) + visionService!!.chain.drop(1) + fallbackModels)
                         .distinctBy { it.name }
                         .filter { it !== visionPrimary }
@@ -1065,6 +1070,10 @@ class ChatLoopRunner(
                 override fun event(e: RunEvent) {
                     accumulatedEvents += e
                     onEvent(e)
+                    // CHAT-DEBUG: ordered per-conversation transcript (run-start switch snapshot).
+                    if (devOptions.recordChatDebug) {
+                        ChatDebugRecorder.appendRunEvent(context, effectiveConversationId, e)
+                    }
                     // P234 verbose loop log: mirror every event (type + tool)
                     // into DiagLog only when the dev switch is on.
                     if (devOptions.verboseLoopLog) {

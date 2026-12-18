@@ -159,6 +159,7 @@ internal suspend fun AgentLoop.finalTurn(
             reply.usage?.inputTokens, reply.usage?.outputTokens, reply.usage?.cachedInputTokens, latencyMs, retryWaitMs = retryWaitMs,
             model = used.name, role = if (caller.recordRoles) caller.roleOf(used) else null,
             group = caller.groupOf(used), repliedAtMs = repliedAtMs,
+            thinking = RunEvent.thinkingText(reply.parts), // CHAT-DEBUG
         ))
         // The closing model may also receive a steer while generating. Re-answer at most twice; the rest goes to the next task.
         if (attempt < 2 && inbox?.hasSteers() == true) {

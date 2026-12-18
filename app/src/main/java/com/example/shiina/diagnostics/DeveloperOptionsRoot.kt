@@ -27,6 +27,7 @@ import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.runrecords.OtlpSender
+import com.example.shiina.debug.ChatDebugViewerRoot // CHAT-DEBUG
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
@@ -59,6 +60,13 @@ fun DeveloperOptionsRoot(onBack: () -> Unit) {
         DevOptionsStore.save(context, next)
     }
 
+    // CHAT-DEBUG: in-app live transcript viewer (debug/ folder); remove with cleanup.
+    var showChatDebug by remember { mutableStateOf(false) }
+    if (showChatDebug) {
+        ChatDebugViewerRoot(onBack = { showChatDebug = false })
+        return
+    }
+
     PlainPage(title = "Developer options", onBack = onBack) {
         GroupLabel("Logging & runs")
         GroupCard(note = "Live: ChatLoopRunner reads diag/dev-options.json once per run. Verbose log mirrors every run event into DiagLog; record-history gates the run-record write.") {
@@ -83,6 +91,24 @@ fun DeveloperOptionsRoot(onBack: () -> Unit) {
                         onCheckedChange = { on -> update(options.copy(recordRunHistory = on)) },
                     )
                 },
+            )
+            // CHAT-DEBUG: debug/ChatDebugRecorder switch; remove with the debug/ cleanup.
+            ListRow(
+                title = "Record chat debug transcript",
+                subtitle = "Writes diag/chat-debug/<chat>.jsonl: your messages, desk + working-agent replies incl. thinking, tools and results (off by default).",
+                chevron = false,
+                trailing = {
+                    ShiinaSwitch(
+                        checked = options.recordChatDebug,
+                        onCheckedChange = { on -> update(options.copy(recordChatDebug = on)) },
+                    )
+                },
+            )
+            // CHAT-DEBUG: opens debug/ChatDebugViewerRoot in-app; remove with cleanup.
+            ListRow(
+                title = "View live chat debug",
+                subtitle = "Open the transcript in-app — your messages, desk + worker thinking/tools/results, updating live while the chat loop runs.",
+                onClick = { showChatDebug = true },
             )
         }
 
@@ -151,7 +177,7 @@ fun DeveloperOptionsRoot(onBack: () -> Unit) {
 
         Column(Modifier.padding(horizontal = 4.dp)) {
             Text(
-                "Stored in diag/dev-options.json (filesDir). Defaults: verbose loop log off, run-history recording on, mock location off, screenshots off, traces endpoint/header blank (not configured).",
+                "Stored in diag/dev-options.json (filesDir). Defaults: verbose loop log off, run-history recording on, chat debug transcript off, mock location off, screenshots off, traces endpoint/header blank (not configured).",
                 style = ShiinaType.Caption, color = c.ink3,
             )
         }

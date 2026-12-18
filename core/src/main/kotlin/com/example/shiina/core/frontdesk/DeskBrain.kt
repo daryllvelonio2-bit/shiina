@@ -38,6 +38,12 @@ interface ReplyContext {
 
     /** Emits a tool call to the session's owner and waits for its result; null when it never arrives. */
     suspend fun callTool(name: String, arguments: JsonObject): JsonObject?
+
+    // CHAT-DEBUG: fired once per model round ([phase] = "reply", parts are the raw reply
+    // parts incl. thinking) and once after its tool calls ran ([phase] = "tool_results",
+    // parts are the [Part.ToolResult]s). Default no-op; history still strips thinking.
+    // Remove with the debug/ cleanup.
+    fun onReplyRound(parts: List<Part>, phase: String, round: Int) {}
 }
 
 /** The conversational brain: the "think" step of a standard call, and the front desk that talks while tasks run behind it. */
@@ -193,6 +199,7 @@ class LlmBrain(
         var sentBack = false
         repeat(maxToolRounds) { round ->
             val reply = complete(ctx, step = round + 1)
+            runCatching { ctx.onReplyRound(reply, "reply", round + 1) } // CHAT-DEBUG
             val calls = reply.filterIsInstance<Part.ToolCall>()
             add(Message(Role.Assistant, reply.filterNot { it is Part.Thinking }.ifEmpty { listOf(Part.Text("")) }, Author.Shiina))
             if (calls.isEmpty()) {
@@ -219,6 +226,7 @@ class LlmBrain(
                         results += Part.ToolResult(it.id, """{"status":"interrupted"}""", isError = true)
                     }
                     add(Message(Role.Tool, results, Author.Shiina))
+                    runCatching { ctx.onReplyRound(results.toList(), "tool_results", round + 1) } // CHAT-DEBUG
                 }
             }
         }
