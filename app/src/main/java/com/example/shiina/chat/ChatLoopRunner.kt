@@ -716,7 +716,9 @@ class ChatLoopRunner(
                 // list/launch/open-link/share/systems/wheel/diagnose/event;
                 // PhoneScreenPort adds honest single-display take/present and
                 // other-user app copies. deepLinks=true opens phone_open_link.
-                PhoneScreenPort(com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context), context, muter = runMuter), or null when no vision model is configured.
+                PhoneScreenPort(com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context), context, muter = runMuter),
+                // P4 vision: the service is the persisted vision pick + its
+                // fallback chain, or null when no vision model is configured.
                 vision = visionService,
                 imageOps = com.example.shiina.media.BitmapImageOps,
                 // P108: deepLinks opens phone_open_link; the phone group itself
