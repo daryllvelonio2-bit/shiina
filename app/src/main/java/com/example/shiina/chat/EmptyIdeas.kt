@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.shiina.core.chat.EmptyIdeas
+import com.example.shiina.settings.SettingsLinks
 import com.example.shiina.ui.theme.ShiinaIcons
 import kotlin.random.Random
 
@@ -16,6 +17,8 @@ import kotlin.random.Random
  * [prompt] into the composer (which asks first when something is already typed).
  * [scene] keeps two examples of the same kind apart, so the three shown are not
  * all food or all social; [key] names the source the example came from.
+ * [url], when set, opens that page instead of filling the composer (the
+ * GitHub star chip: starring needs the browser/GitHub app, not a chat prompt).
  */
 data class Idea(
     val key: String,
@@ -23,6 +26,7 @@ data class Idea(
     val prompt: String,
     val icon: ImageVector,
     val scene: String? = null,
+    val url: String? = null,
 )
 
 /** How many examples the empty chat shows at most (core's [EmptyIdeas.LIMIT]). */
@@ -79,10 +83,17 @@ private val seeds = listOf(
 fun pickIdeas(library: List<Idea>, random: Random, filler: () -> List<Idea>): List<Idea> =
     EmptyIdeas.pick(library, random, EMPTY_IDEAS, scene = { it.scene }, filler = filler)
 
+/** The permanent extra choice: open Shiina's GitHub repo so it can be starred. */
+val githubStarIdea = Idea(
+    "star-github", "Star Shiina on GitHub", "Star Shiina on GitHub",
+    ShiinaIcons.Star, scene = "github", url = SettingsLinks.SOURCE_URL,
+)
+
 /**
  * Builds this phone's examples: the curated cases whose apps are installed, else the
- * generic ones whose system action finds an app. Reads PackageManager, so call it off
- * the main thread. A phone with nothing to offer gets an empty list, not invented art.
+ * generic ones whose system action finds an app, plus [githubStarIdea] last whenever
+ * something can open its URL. Reads PackageManager, so call it off the main thread.
+ * A phone with nothing to offer gets an empty list, not invented art.
  */
 fun loadEmptyIdeas(context: Context, random: Random): List<Idea> {
     val pm = context.packageManager
@@ -96,11 +107,17 @@ fun loadEmptyIdeas(context: Context, random: Random): List<Idea> {
         if (entry.packages.none(::installed)) return@mapIndexedNotNull null
         Idea("case-$i", entry.text, entry.text, sceneIcon(entry.scene), entry.scene)
     }
-    return pickIdeas(library, random) {
+    val picked = pickIdeas(library, random) {
         seeds.mapNotNull { seed ->
             handler(seed.intent()) ?: return@mapNotNull null
             Idea("seed-${seed.id}", seed.text, seed.text, seed.icon)
         }
+    }
+    val starUrl = githubStarIdea.url ?: return picked
+    return if (handler(Intent(Intent.ACTION_VIEW, Uri.parse(starUrl))) != null) {
+        picked + githubStarIdea
+    } else {
+        picked
     }
 }
 

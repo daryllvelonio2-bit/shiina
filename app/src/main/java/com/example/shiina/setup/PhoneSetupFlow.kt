@@ -858,7 +858,7 @@ fun diagnosticsText(context: Context, state: SettingsState, checks: PhoneChecks,
 // P103: PhoneControlSection — embeddable live phone-control rows for the
 // Settings Phone control page (SettingsScreens.kt is another agent's file;
 // embed this section there). All values come from DeviceAccess, live.
-// P104: ScreenOffSetupRows + AppPace/AppAccess entry rows (navigation only).
+// Permission switches are consolidated on the Permissions page.
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -890,16 +890,10 @@ fun PhoneControlSection(
             }
         }
     }
+    // Permission switches (accessibility, overlay, battery, notification
+    // access) live only on the Permissions page now; this section keeps
+    // just the connection status and the wireless-debugging transport.
     GroupCard {
-        ListRow(
-            "Accessibility service",
-            value = if (checks.accessibility) "On" else "Off",
-            valueTone = if (checks.accessibility) ValueTone.Ok else ValueTone.Warn,
-            first = true,
-        ) {
-            if (onOpenAccessibility != null) onOpenAccessibility()
-            else openSettings(context, DeviceAccess.accessibilitySettingsIntent())
-        }
         ListRow(
             "Wireless debugging",
             value = when (checks.wirelessDebugging) {
@@ -908,22 +902,8 @@ fun PhoneControlSection(
             valueTone = when (checks.wirelessDebugging) {
                 true -> ValueTone.Ok; false -> ValueTone.Warn; null -> ValueTone.Plain
             },
+            first = true,
         ) { if (wirelessDebuggingSupported(checks)) onOpenWireless() }
-        ListRow(
-            "Display over other apps",
-            value = if (checks.overlay) "On" else "Off",
-            valueTone = if (checks.overlay) ValueTone.Ok else ValueTone.Warn,
-        ) { openSettings(context, DeviceAccess.overlaySettingsIntent(context)) }
-        ListRow(
-            "Unrestricted battery",
-            value = if (checks.batteryUnrestricted) "On" else "Off",
-            valueTone = if (checks.batteryUnrestricted) ValueTone.Ok else ValueTone.Warn,
-        ) { openSettings(context, DeviceAccess.batteryOptimizationSettingsIntent(context)) }
-        ListRow(
-            "Notification access",
-            value = if (checks.notificationAccess) "On" else "Off",
-            valueTone = if (checks.notificationAccess) ValueTone.Ok else ValueTone.Warn,
-        ) { openSettings(context, DeviceAccess.notificationAccessSettingsIntent()) }
     }
     GroupCard {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -936,44 +916,5 @@ fun PhoneControlSection(
     }
 }
 
-/**
- * P104 readiness rows: screen-off / locked readiness from the live checks and
- * the persisted SettingsState, plus AppPace/AppAccess ENTRY rows only —
- * those pages belong to Settings; the host navigates via the callbacks.
- */
-@Composable
-fun ScreenOffSetupRows(
-    state: SettingsState,
-    onOpenAppPace: () -> Unit,
-    onOpenAppAccess: () -> Unit,
-) {
-    val context = LocalContext.current
-    val checks = rememberPhoneChecks()
-    val lockedHint = if (state.phoneReady) "Ready" else "Finish phone setup first"
-    GroupLabel("Screen off and locked")
-    GroupCard {
-        ListRow(
-            "While the screen is off",
-            subtitle = "Battery-unrestricted keeps Shiina's helper alive with the screen off.",
-            value = if (checks.batteryUnrestricted) "Ready" else "Set battery",
-            valueTone = if (checks.batteryUnrestricted) ValueTone.Ok else ValueTone.Warn,
-            first = true,
-        ) { openSettings(context, DeviceAccess.batteryOptimizationSettingsIntent(context)) }
-        ListRow(
-            "On the lock screen",
-            subtitle = "Accessibility lets Shiina work while the phone is locked.",
-            value = if (checks.accessibility) "Ready" else "Turn on",
-            valueTone = if (checks.accessibility) ValueTone.Ok else ValueTone.Warn,
-        ) { openSettings(context, DeviceAccess.accessibilitySettingsIntent()) }
-        ListRow(
-            "Operating pace",
-            subtitle = "How fast Shiina taps and types. Screen-off work uses Careful by default.",
-            value = state.operatingPace,
-        ) { onOpenAppPace() }
-        ListRow(
-            "App access",
-            subtitle = lockedHint,
-            value = null,
-        ) { onOpenAppAccess() }
-    }
-}
+// Screen-off readiness rows were removed: PhoneOpsScreen owns that group,
+// and the battery/accessibility switches themselves live on Permissions.

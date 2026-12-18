@@ -99,6 +99,17 @@ import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaAccent
 import com.example.shiina.ui.theme.ShiinaType
 import com.example.shiina.ui.theme.ThemeMode
+import androidx.core.app.ActivityCompat
+import com.example.shiina.permissions2.PermissionIntents
+import com.example.shiina.setup.AccessGroup
+import com.example.shiina.setup.AccessRequestHistory
+import com.example.shiina.setup.AccessRowState
+import com.example.shiina.setup.AccessState
+import com.example.shiina.setup.openSettingsPage
+import com.example.shiina.setup.rememberAccessRows
+import com.example.shiina.setup.runtimeFor
+import com.example.shiina.setup.settingsIntentFor
+import com.example.shiina.setup.unwrapActivity
 import com.example.shiina.core.model.ListFailure
 import com.example.shiina.core.model.ModelListResult
 import com.example.shiina.memory.MemoryRuntime
@@ -329,11 +340,10 @@ fun SettingsHome(
                 pill = if (state.phoneReady) "Ready" else "Not supported",
                 pillTone = if (state.phoneReady) ValueTone.Ok else ValueTone.Plain,
             ) { onOpen(SettingsRoute.PhoneControl) },
-            SettingsHomeRow("App access", DeviceExtras.appAccessLabel(DeviceExtras.installedAppCount(appContext)), icon = ShiinaIcons.Grid) { onPlaceholder(Feature.APP_ACCESS) },
             SettingsHomeRow("Phone operations", icon = ShiinaIcons.Shield) { onPlaceholder("PhoneOps") },
+            SettingsHomeRow("Permissions", icon = ShiinaIcons.Grid) { onOpen(SettingsRoute.Permissions) },
             SettingsHomeRow("Self-check", icon = ShiinaIcons.Check) { onPlaceholder("SelfCheck") },
             SettingsHomeRow("Search all settings", "Every settings page, searchable", icon = ShiinaIcons.Search) { onPlaceholder("SettingsShell") },
-            SettingsHomeRow("Read notifications", if (state.readNotifications) "On" else "Off", icon = ShiinaIcons.Ripple) { onOpen(SettingsRoute.Proactive) },
             SettingsHomeRow("MCP servers", McpServers.countLabel(mcpCount), icon = ShiinaIcons.Link) { onPlaceholder(Feature.MCP) },
             SettingsHomeRow(
                 "Skills", SkillsRegistry.reviewLabel(skillPending),
@@ -1168,38 +1178,91 @@ fun VendorFormPage(
 }
 
 @Composable
-fun PermissionsPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (String) -> Unit, onOpenExplainer: () -> Unit = {}) {
+fun PermissionsPage(
+    state: SettingsState,
+    onBack: () -> Unit,
+    onPlaceholder: (String) -> Unit,
+    onOpenExplainer: () -> Unit = {},
+    onOpenPhoneControl: () -> Unit = {},
+    onOpenAppAccess: () -> Unit = {},
+) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
-    // The real system state, re-read while the page is open: granting these happens in
-    // Android settings or an in-app dialog, so the rows must pick the change up on return.
+    // The one consolidated permissions page: every Android permission and
+    // device access Shiina can ask for, using the same live rows and tap
+    // behaviour as the onboarding App access step (rememberAccessRows /
+    // runtimeFor / settingsIntentFor), plus the Default assistant role,
+    // which only DeviceAccess tracks. Other pages used to show these
+    // switches piecemeal; they now live only here.
     var tick by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) { delay(500); tick++ }
     }
-    val rows = remember(tick) { DeviceAccess.rows(context) }
+    val rows = rememberAccessRows()
     val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
-    val needed = rows.filter { it.access in NEEDED_ACCESS }
-    val featureRows = rows.filterNot { it.access in NEEDED_ACCESS }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    val defaultAssistant = remember(tick) {
+        DeviceAccess.rows(context).firstOrNull { it.access == PhoneAccess.DefaultAssistant }
+    }
+    fun openRow(row: AccessRowState) {
+        val req = row.requirement
+        val runtime = runtimeFor(req, Build.VERSION.SDK_INT)
+        val activity = context.unwrapActivity()
+        val askedBefore = AccessRequestHistory.requested(context)
+        val permanentlyDenied = activity != null && runtime.isNotEmpty() &&
+            runtime.all { it in askedBefore } &&
+            runtime.none { ActivityCompat.shouldShowRequestPermissionRationale(activity, it) }
+        when {
+            row.state == AccessState.On -> openSettingsPage(context, settingsIntentFor(context, req.settingsAction))
+            permanentlyDenied -> openSettingsPage(context, PermissionIntents.appDetails(context))
+            runtime.isNotEmpty() -> {
+                AccessRequestHistory.record(context, runtime)
+                launcher.launch(runtime.toTypedArray())
+            }
+            else -> openSettingsPage(context, settingsIntentFor(context, req.settingsAction))
+        }
+    }
+    val essential = rows.filter { it.requirement.group == AccessGroup.Essential }
+    val phoneData = rows.filter { it.requirement.group == AccessGroup.PhoneData }
     PlainPage(title = "Permissions", onBack = onBack) {
         Text(
             "These are this phone’s real switches. Tap a row to change it where Android keeps it.",
             style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
+        Text(
+            "${rows.count { it.state == AccessState.On }} of ${rows.size} ready",
+            style = ShiinaType.BodyStrong, color = c.ink, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
         GroupLabel("Shiina needs these to work")
         GroupCard {
-            needed.forEachIndexed { i, row ->
-                AccessListRow(row, first = i == 0) { openAccess(context, row) { askPermission.launch(it) } }
+            essential.forEachIndexed { i, row ->
+                AccessRequirementRow(row, first = i == 0) { openRow(row) }
             }
         }
-        GroupLabel("Used by features")
-        GroupCard(note = "“Off” means the feature that needs it is off; it doesn’t count as missing.") {
-            featureRows.forEachIndexed { i, row ->
-                AccessListRow(row, first = i == 0) { openAccess(context, row) { askPermission.launch(it) } }
+        GroupLabel("Phone & personal data")
+        GroupCard(note = "“Off” just means the feature that needs it is off; it doesn’t count as missing.") {
+            phoneData.forEachIndexed { i, row ->
+                AccessRequirementRow(row, first = i == 0) { openRow(row) }
             }
         }
-        if (needed.isEmpty() && featureRows.isEmpty()) {
-            GroupCard { ListRow("Nothing to grant", subtitle = "This phone reports no configurable access", first = true, chevron = false) }
+        GroupLabel("Access & device control")
+        GroupCard {
+            var idx = 0
+            defaultAssistant?.let { row ->
+                AccessListRow(row, first = idx == 0) { openAccess(context, row) { askPermission.launch(it) } }
+                idx++
+            }
+            ListRow("Phone control", subtitle = "Connection and helper setup", first = idx == 0) { onOpenPhoneControl() }
+            idx++
+            ListRow("App access", subtitle = "Apps Shiina must not open or read") { onOpenAppAccess() }
+            ListRow("Folder access", subtitle = "Folders Shiina may read outside its own storage") { onPlaceholder(Feature.FOLDER) }
+            ListRow("Shizuku", subtitle = "Grant Shizuku permission to Shiina") { onPlaceholder(Feature.SHIZUKU) }
+            ListRow("Root", subtitle = "su helper and root commands") { onPlaceholder(Feature.ROOT) }
+            ListRow(
+                "Read notifications",
+                subtitle = "Proactive notification reading",
+                value = if (state.readNotifications) "On" else "Off",
+            ) { onPlaceholder(Feature.NOTIFICATIONS) }
         }
         GroupLabel("Why Shiina asks")
         GroupCard {
@@ -1210,13 +1273,17 @@ fun PermissionsPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (St
     }
 }
 
-/** The real permission rows: state and wording come from [DeviceAccess], never from a mock list. */
-private val NEEDED_ACCESS = setOf(
-    PhoneAccess.Notifications,
-    PhoneAccess.AccessibilityService,
-    PhoneAccess.Overlay,
-    PhoneAccess.UnrestrictedBattery,
-)
+@Composable
+private fun AccessRequirementRow(row: AccessRowState, first: Boolean, onClick: () -> Unit) {
+    val on = row.state == AccessState.On
+    ListRow(
+        title = row.requirement.title,
+        subtitle = row.requirement.subtitle,
+        value = if (on) "On" else "Off",
+        valueTone = if (on) ValueTone.Ok else ValueTone.Warn,
+        first = first,
+    ) { onClick() }
+}
 
 @Composable
 private fun AccessListRow(row: AccessRow, first: Boolean, onOpen: () -> Unit) {
@@ -1273,13 +1340,10 @@ fun PhoneControlPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
         GroupCard {
             ListRow("Wireless debugging", icon = Icons.Filled.Link, value = DeviceExtras.wirelessLabel(DeviceExtras.wirelessDebuggingOn(appContext)), first = true) { onOpenSetup() }
             ListRow("Start from a computer (USB)", icon = Icons.Filled.DesktopWindows, value = null) { onPlaceholder(Feature.COMPUTER) }
-            ListRow("Shizuku", icon = Icons.Filled.Shield, value = DeviceExtras.shizukuLabel(DeviceExtras.shizukuInstalled(appContext))) { onPlaceholder(Feature.SHIZUKU) }
         }
         GroupLabel("While working")
         GroupCard {
-            ListRow("App access", icon = Icons.Filled.PhoneAndroid, value = DeviceExtras.appAccessLabel(DeviceExtras.installedAppCount(appContext)), first = true) { onPlaceholder(Feature.APP_ACCESS) }
-            ListRow("Folder access", icon = Icons.Filled.Storage, value = null) { onPlaceholder(Feature.FOLDER) }
-            ListRow("Operating pace", icon = Icons.Filled.Tune, value = state.operatingPace) { onPlaceholder(Feature.PACE) }
+            ListRow("Operating pace", icon = Icons.Filled.Tune, value = state.operatingPace, first = true) { onPlaceholder(Feature.PACE) }
         }
         GroupCard {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {

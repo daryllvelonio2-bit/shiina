@@ -117,7 +117,7 @@ fun rememberAccessRows(intervalMs: Long = 2_000L): List<AccessRowState> {
 // page has already asked about; only then fall back to App settings.
 // ---------------------------------------------------------------------------
 
-private object AccessRequestHistory {
+internal object AccessRequestHistory {
     private const val PREFS = "shiina_access_setup"
 
     fun requested(context: Context): Set<String> =
@@ -130,7 +130,7 @@ private object AccessRequestHistory {
     }
 }
 
-private fun Context.unwrapActivity(): Activity? {
+internal fun Context.unwrapActivity(): Activity? {
     var ctx: Context = this
     while (ctx is ContextWrapper) {
         if (ctx is Activity) return ctx
@@ -139,7 +139,7 @@ private fun Context.unwrapActivity(): Activity? {
     return ctx as? Activity
 }
 
-private fun settingsIntentFor(context: Context, action: AccessSettingsAction): Intent = when (action) {
+internal fun settingsIntentFor(context: Context, action: AccessSettingsAction): Intent = when (action) {
     AccessSettingsAction.Overlay -> PermissionIntents.overlaySettings(context)
     AccessSettingsAction.Battery -> PermissionIntents.batteryOptSettings(context)
     AccessSettingsAction.ExactAlarm -> PermissionIntents.exactAlarmSettings(context)
@@ -151,13 +151,13 @@ private fun settingsIntentFor(context: Context, action: AccessSettingsAction): I
     AccessSettingsAction.AppDetails -> PermissionIntents.appDetails(context)
 }
 
-private fun openSettingsPage(context: Context, intent: Intent) {
+internal fun openSettingsPage(context: Context, intent: Intent) {
     runCatching { context.startActivity(intent) }
         .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } }
 }
 
 /** Runtime permissions to ask for a row, adapted to this API level. */
-private fun runtimeFor(requirement: AccessRequirement, sdk: Int): List<String> =
+internal fun runtimeFor(requirement: AccessRequirement, sdk: Int): List<String> =
     if (requirement.id == "media" && sdk < Build.VERSION_CODES.TIRAMISU) {
         listOf("android.permission.READ_EXTERNAL_STORAGE")
     } else if (sdk < Build.VERSION_CODES.S) {

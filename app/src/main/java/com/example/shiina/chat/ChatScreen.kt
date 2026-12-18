@@ -1,5 +1,6 @@
 package com.example.shiina.chat
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -640,7 +641,19 @@ private fun EmptyChat(state: ChatState) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 ideas.forEach { idea ->
-                    EmptyIdeaChip(idea) { state.requestFillDraft(idea.prompt) }
+                    EmptyIdeaChip(idea) {
+                        val url = idea.url
+                        if (url != null) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }.onFailure { state.requestFillDraft(idea.prompt) }
+                        } else {
+                            state.requestFillDraft(idea.prompt)
+                        }
+                    }
                 }
             }
         }

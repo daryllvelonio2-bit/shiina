@@ -3,6 +3,7 @@ package com.example.shiina.files
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.draw.clipToBounds
@@ -46,6 +48,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -298,6 +301,27 @@ fun TerminalRoot(
         inputQueue.trySend(bytes)
     }
 
+    // Tap on the surface: always focus the IME editor (typing goes to the
+    // shell), and when the running app asked for mouse reporting
+    // (?1000/?1002/?1003) forward the tap to it as a click at that cell —
+    // TUIs like opencode/vim take their buttons and menus from mouse
+    // events, and a plain shell never enables reporting, so its taps
+    // send nothing. Long-press forwards as a right click.
+    fun onTerminalTap(offset: Offset, button: Int) {
+        runCatching { inputFocus.requestFocus() }
+        keyboard?.show()
+        val snap = termSnapshot
+        if (snap.mouseReport == 0 || liveShell == null) return
+        val scrolledPx = if (snap.altScreen) 0f else termScroll.value.toFloat()
+        val cell = terminalCellForTap(
+            offset.x, offset.y + scrolledPx, padPx, cellWidthPx, cellHeightPx,
+            measuredCols, measuredRows,
+        ) ?: return
+        val press = terminalMouseSequence(button, cell.first, cell.second, true, snap.sgrMouse, snap.urxvtMouse)
+        val release = terminalMouseSequence(button, cell.first, cell.second, false, snap.sgrMouse, snap.urxvtMouse)
+        sendInput(press + release)
+    }
+
     // Extra-key bytes: an armed Alt ESC-prefixes that one keypress.
     fun sendExtraKey(bytes: ByteArray) {
         if (altArmed) {
@@ -440,9 +464,15 @@ fun TerminalRoot(
                             if (termSnapshot.altScreen) Modifier
                             else Modifier.verticalScroll(termScroll),
                         )
-                        .clickable {
-                            runCatching { inputFocus.requestFocus() }
-                            keyboard?.show()
+                        .pointerInput(
+                            termSnapshot.mouseReport, termSnapshot.sgrMouse,
+                            termSnapshot.urxvtMouse, measuredCols, measuredRows,
+                            cellWidthPx, cellHeightPx, padPx,
+                        ) {
+                            detectTapGestures(
+                                onTap = { offset -> onTerminalTap(offset, 0) },
+                                onLongPress = { offset -> onTerminalTap(offset, 2) },
+                            )
                         }
                         .padding(12.dp),
                 ) {
@@ -589,6 +619,8 @@ fun TerminalRoot(
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .background(c.surface)
                     .verticalScroll(scroll)
+                    // Tap the log surface to open the shell, same as "Open shell".
+                    .clickable(enabled = supported && !openingShell) { openLiveShell() }
                     .padding(12.dp),
             ) {
                 if (logText.isEmpty()) {
@@ -641,6 +673,12 @@ internal data class TermSnapshot(
     val cursorRow: Int,
     val cursorCol: Int,
     val altScreen: Boolean = false,
+    /** Mouse reporting the app requested: 0 off, 1 (?1000), 2 (?1002), 3 (?1003). */
+    val mouseReport: Int = 0,
+    /** SGR mouse encoding (?1006) instead of the legacy byte encoding. */
+    val sgrMouse: Boolean = false,
+    /** URXVT mouse encoding (?1015); only used when SGR is off. */
+    val urxvtMouse: Boolean = false,
 ) {
     val isEmpty: Boolean get() = lines.all { it.isBlank() }
 }
@@ -681,6 +719,13 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
     private var mainCursorRow = 0
     private var mainCursorCol = 0
     private var altScreen = false
+    // Requested mouse reporting (?1000/?1002/?1003 + ?1006/?1015 encodings).
+    // Only tracked so surface taps can be forwarded as mouse events to apps
+    // that asked for them; the sequences themselves are built by
+    // terminalMouseSequence, never parsed here.
+    private var mouseReport = 0
+    private var sgrMouse = false
+    private var urxvtMouse = false
     private var cursorRow = 0
     private var cursorCol = 0
     private var savedRow = 0
@@ -734,6 +779,9 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
             cursorRow,
             cursorCol.coerceIn(0, cols - 1),
             altScreen,
+            mouseReport,
+            sgrMouse,
+            urxvtMouse,
         )
     }
 
@@ -880,6 +928,19 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
     private fun modes(parts: List<Int>, isPrivate: Boolean, enable: Boolean) {
         if (!isPrivate) return
         if (parts.any { it == 1049 || it == 47 || it == 1047 }) setAltScreen(enable)
+        // Mouse reporting: 1000 click, 1002 button-event, 1003 any-event;
+        // 1006 SGR and 1015 URXVT select the encoding. Each mode is its own
+        // bit (apps enable encoding and tracking in either order), and
+        // taps are only forwarded while a tracking level is on.
+        for (mode in parts) {
+            when (mode) {
+                1000 -> mouseReport = if (enable) 1 else if (mouseReport == 1) 0 else mouseReport
+                1002 -> mouseReport = if (enable) 2 else if (mouseReport == 2) 0 else mouseReport
+                1003 -> mouseReport = if (enable) 3 else if (mouseReport == 3) 0 else mouseReport
+                1006 -> sgrMouse = enable
+                1015 -> urxvtMouse = enable
+            }
+        }
     }
 
     private fun putChar(ch: Char) {
@@ -1074,6 +1135,9 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
         savedCol = 0
         decGraphics = false
         pendingWrap = false
+        mouseReport = 0
+        sgrMouse = false
+        urxvtMouse = false
     }
 
     private fun decGraphicsChar(ch: Char): Char = when (ch) {
@@ -1108,6 +1172,55 @@ private fun ExtraKey(label: String, modifier: Modifier = Modifier, armed: Boolea
             label,
             style = ShiinaType.Label.copy(color = if (armed) c.surface else c.ink2),
             maxLines = 1,
+        )
+    }
+}
+
+/**
+ * 1-based terminal cell under a surface tap at ([offsetX], [offsetY]) px
+ * (already including any scroll offset the caller added), given the
+ * surface padding and measured cell size. Clamped into the grid; null
+ * until the surface/cells have been measured.
+ */
+internal fun terminalCellForTap(
+    offsetX: Float,
+    offsetY: Float,
+    padPx: Float,
+    cellWidthPx: Float,
+    cellHeightPx: Float,
+    cols: Int,
+    rows: Int,
+): Pair<Int, Int>? {
+    if (cellWidthPx <= 0f || cellHeightPx <= 0f || cols <= 0 || rows <= 0) return null
+    val col = (((offsetX - padPx) / cellWidthPx).toInt()).coerceIn(0, cols - 1) + 1
+    val row = (((offsetY - padPx) / cellHeightPx).toInt()).coerceIn(0, rows - 1) + 1
+    return col to row
+}
+
+/**
+ * Mouse-event bytes for a tap at 1-based ([col], [row]): [button] 0 left,
+ * 1 middle, 2 right. SGR (?1006) ends the press with M and the release
+ * with m; URXVT (?1015) uses button 3 for releases; legacy encoding
+ * carries button/coords as bytes offset by 32 (clamped to its 223 range).
+ */
+internal fun terminalMouseSequence(
+    button: Int,
+    col: Int,
+    row: Int,
+    pressed: Boolean,
+    sgr: Boolean,
+    urxvt: Boolean,
+): ByteArray {
+    val c = col.coerceAtLeast(1)
+    val r = row.coerceAtLeast(1)
+    return when {
+        sgr -> "\u001B[<$button;$c;$r${if (pressed) "M" else "m"}".toByteArray(Charsets.UTF_8)
+        urxvt -> "\u001B[${if (pressed) button else 3};$c;${r}M".toByteArray(Charsets.UTF_8)
+        else -> byteArrayOf(
+            27, '['.code.toByte(), 'M'.code.toByte(),
+            ((if (pressed) button else 3) + 32).coerceIn(32, 255).toByte(),
+            (c + 32).coerceIn(32, 255).toByte(),
+            (r + 32).coerceIn(32, 255).toByte(),
         )
     }
 }

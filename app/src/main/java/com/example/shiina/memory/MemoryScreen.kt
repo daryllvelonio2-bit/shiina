@@ -1,14 +1,18 @@
 package com.example.shiina.memory
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -27,11 +31,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.learn.memory.MemoryItem
 import com.example.shiina.core.learn.memory.MemoryKind
@@ -43,6 +48,7 @@ import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.SearchField
+import com.example.shiina.ui.components.SelectChip
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
@@ -380,41 +386,53 @@ private fun sourceLabel(item: MemoryItem): String = when (item.source.type) {
 }
 
 @Composable
-private fun MemoryTextField(text: String, onValueChange: (String) -> Unit) {
+private fun MemoryInputBox(
+    placeholder: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    singleLine: Boolean = true,
+    minHeight: Dp = 42.dp,
+) {
     val colors = LocalShiinaColors.current
     BasicTextField(
-        value = text, onValueChange = onValueChange, singleLine = false,
-        textStyle = TextStyle(color = colors.ink, fontSize = ShiinaType.Body.fontSize),
+        value = value, onValueChange = onValueChange, singleLine = singleLine,
+        textStyle = ShiinaType.Body.copy(color = colors.ink),
         cursorBrush = SolidColor(colors.accent),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = minHeight)
+            .clip(RoundedCornerShape(12.dp)).background(colors.fill)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         decorationBox = { inner ->
-            if (text.isEmpty()) Text("Memory", style = ShiinaType.Body, color = colors.ink3)
-            inner()
+            Box {
+                if (value.isEmpty()) Text(placeholder, style = ShiinaType.Body, color = colors.ink3)
+                inner()
+            }
         },
     )
 }
 
+/** All categories as the dialog header: one wrapping row of chips at the top. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MemoryCategoryPicker(selected: MemoryCategory, onSelect: (MemoryCategory) -> Unit) {
-    val colors = LocalShiinaColors.current
-    MemoryCategory.entries.forEach { category ->
-        Row(
-            modifier = Modifier.fillMaxWidth()
-                .clickable { onSelect(category) }
-                .padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                category.label,
-                style = ShiinaType.Body,
-                color = if (category == selected) colors.ink else colors.ink3,
-                modifier = Modifier.weight(1f),
-            )
-            if (category == selected) {
-                Text("✓", style = ShiinaType.Body, color = colors.accent)
-            }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        MemoryCategory.entries.forEach { category ->
+            SelectChip(category.label, selected = category == selected) { onSelect(category) }
         }
     }
+}
+
+/** Title + description compose the single stored memory text (first line = title). */
+private fun memoryContentOf(title: String, description: String): String =
+    listOf(title.trim(), description.trim()).filter { it.isNotEmpty() }.joinToString("\n")
+
+private fun splitMemoryContent(content: String): Pair<String, String> {
+    val trimmed = content.trim()
+    val at = trimmed.indexOf('\n')
+    return if (at < 0) trimmed to "" else trimmed.substring(0, at).trim() to trimmed.substring(at + 1).trim()
 }
 
 @Composable
@@ -423,29 +441,28 @@ private fun AddMemoryDialog(
     onSave: (content: String, category: MemoryCategory) -> Unit,
 ) {
     val colors = LocalShiinaColors.current
-    var text by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(MemoryCategory.AboutYou) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Write one yourself", style = ShiinaType.Title, color = colors.ink) },
         text = {
             Column {
-                MemoryTextField(text = text, onValueChange = { text = it })
-                Spacer(Modifier.height(10.dp))
-                Text("Add to", style = ShiinaType.Label, color = colors.ink2)
-                Spacer(Modifier.height(4.dp))
                 MemoryCategoryPicker(selected = category, onSelect = { category = it })
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Saved through the encrypted memory store.",
-                    style = ShiinaType.Hint, color = colors.ink3,
+                Spacer(Modifier.height(16.dp))
+                MemoryInputBox("Title", title, { title = it })
+                Spacer(Modifier.height(10.dp))
+                MemoryInputBox(
+                    "Description", description, { description = it },
+                    singleLine = false, minHeight = 84.dp,
                 )
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onSave(text.trim(), category) },
-                enabled = text.trim().isNotEmpty(),
+                onClick = { onSave(memoryContentOf(title, description), category) },
+                enabled = memoryContentOf(title, description).isNotEmpty(),
             ) { Text("Save", color = colors.accent) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.ink2) } },
@@ -460,29 +477,29 @@ private fun EditMemoryDialog(
     onSave: (content: String, category: MemoryCategory) -> Unit,
 ) {
     val colors = LocalShiinaColors.current
-    var text by remember(item.id) { mutableStateOf(item.content) }
+    val initial = remember(item.id) { splitMemoryContent(item.content) }
+    var title by remember(item.id) { mutableStateOf(initial.first) }
+    var description by remember(item.id) { mutableStateOf(initial.second) }
     var category by remember(item.id) { mutableStateOf(categoryOf(item)) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Edit memory", style = ShiinaType.Title, color = colors.ink) },
         text = {
             Column {
-                MemoryTextField(text = text, onValueChange = { text = it })
-                Spacer(Modifier.height(10.dp))
-                Text("Kind", style = ShiinaType.Label, color = colors.ink2)
-                Spacer(Modifier.height(4.dp))
                 MemoryCategoryPicker(selected = category, onSelect = { category = it })
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Saved through the encrypted memory store. Changing the kind keeps your wording.",
-                    style = ShiinaType.Hint, color = colors.ink3,
+                Spacer(Modifier.height(16.dp))
+                MemoryInputBox("Title", title, { title = it })
+                Spacer(Modifier.height(10.dp))
+                MemoryInputBox(
+                    "Description", description, { description = it },
+                    singleLine = false, minHeight = 84.dp,
                 )
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onSave(text.trim(), category) },
-                enabled = text.trim().isNotEmpty(),
+                onClick = { onSave(memoryContentOf(title, description), category) },
+                enabled = memoryContentOf(title, description).isNotEmpty(),
             ) { Text("Save", color = colors.accent) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.ink2) } },

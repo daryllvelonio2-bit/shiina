@@ -226,9 +226,8 @@ fun CapsuleSettingsRoot(onBack: () -> Unit) {
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
 
-        // --- overlay permission explainer (live check) ---
-        GroupLabel("Permission")
-        CapsulePermissionRoot()
+        // The overlay permission switch itself lives on the Permissions
+        // page; the row at the top of this page is the contextual shortcut.
 
         // --- fixed bottom note ---
         Spacer(Modifier.height(16.dp))

@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import com.example.shiina.BuildConfig
-import com.example.shiina.settings.DeviceExtras
 import com.example.shiina.settings.McpServers
 import com.example.shiina.settings.ProviderStore
 import com.example.shiina.settings.SettingsPrefs
@@ -20,9 +19,9 @@ import com.example.shiina.ui.theme.ShiinaIcons
  *
  * Values are live from public getters verified in this tree: ProviderStore
  * (main model, provider count), SettingsPrefs (web search, read
- * notifications, channels via [channelsSummary], persona name, language,
- * connect-computer, floating capsule, TTS engine), DeviceExtras (installed
- * apps), McpServers/SkillsRegistry counts. Memory has no count getter here
+ * notifications), channels via [channelsSummary], persona name, language,
+ * connect-computer, floating capsule), McpServers/SkillsRegistry counts.
+ * Memory has no count getter here
  * (MemoryRuntime lives in `memory/`, host-owned) -> honest "—".
  *
  * Taps call [onOpen] with the P227 page name; host maps it (see
@@ -51,14 +50,11 @@ fun SettingsHomeRoot(
     val providers = remember(context) { ProviderStore.load(context) }
     val providerLabel = if (providers.size == 1) "1 provider" else "${providers.size} providers"
     val webSearch = remember(context) { SettingsPrefs.getWebSearch(context) }
-    val readNotifications = remember(context) { SettingsPrefs.getReadNotifications(context) }
     val channels = remember(context) { SettingsPrefs.channels(context) }
     val personaName = remember(context) { SettingsPrefs.getPersonaName(context) }
     val language = remember(context) { SettingsPrefs.getLanguage(context) }
     val connectComputer = remember(context) { SettingsPrefs.getConnectComputer(context) }
     val floatingCapsule = remember(context) { SettingsPrefs.getFloatingCapsule(context) }
-    val ttsEngine = remember(context) { SettingsPrefs.getTtsEngine(context) }
-    val installedApps = remember(context) { DeviceExtras.installedAppCount(context) }
     val mcpLabel = remember(context) { McpServers.countLabel(McpServers.count(context)) }
     val skillsLabel = remember(context) { SkillsRegistry.reviewLabel(SkillsRegistry.pendingCount(context)) }
 
@@ -78,19 +74,13 @@ fun SettingsHomeRoot(
             ) { onOpen(SettingsPage.WebSearch) }
         }
         GroupCard {
+            // All permission/access entries (app access, granted folders,
+            // read notifications, …) live only on the Permissions page.
             ListRow(
-                title = "Capabilities", icon = ShiinaIcons.Grid,
-                subtitle = DeviceExtras.appAccessLabel(installedApps),
-                value = ttsEngine ?: "—", first = true,
-            ) { onOpen(SettingsPage.AppAccess) }
-            ListRow(
-                title = "Device directories", icon = ShiinaIcons.FolderPlus,
-                subtitle = "Granted folders and app directories",
-            ) { onOpen(SettingsPage.DeviceDirectories) }
-            ListRow(
-                title = "Read notifications", icon = ShiinaIcons.Ripple,
-                value = if (readNotifications) "On" else "Off",
-            ) { onOpen(SettingsPage.Proactive) }
+                title = "Permissions", icon = ShiinaIcons.Grid,
+                subtitle = "Android permissions, device access and grants",
+                first = true,
+            ) { onOpen(SettingsPage.Permissions) }
             ListRow(
                 title = "MCP servers", icon = ShiinaIcons.Link, value = mcpLabel,
             ) { onOpen(SettingsPage.McpServers) }

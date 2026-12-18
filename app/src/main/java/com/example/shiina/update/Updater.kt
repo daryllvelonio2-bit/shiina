@@ -970,7 +970,6 @@ private fun downloadFailureText(e: UpdateError): String = when (e) {
 @Composable
 fun UpdateAppPage(onBack: () -> Unit) {
     val context = LocalContext.current
-    val c = LocalShiinaColors.current
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
     var checked by remember { mutableStateOf(false) }
@@ -980,13 +979,6 @@ fun UpdateAppPage(onBack: () -> Unit) {
     // only observes the shared state and starts the service.
     val download by UpdateDownloadBus.state.collectAsState()
     val busy = download.phase == UpdateDownloadPhase.Downloading
-    val progress = if (busy) {
-        val done = download.downloadedBytes
-        val total = download.totalBytes
-        if (total > 0L) "${done * 100L / total}% · ${sizeLabel(done)} of ${sizeLabel(total)}" else sizeLabel(done)
-    } else {
-        ""
-    }
     var prevPhase by remember { mutableStateOf(download.phase) }
     var error by remember { mutableStateOf<String?>(null) }
     var ready by remember { mutableStateOf(UpdateReadyStore.ready(context)) }
@@ -1061,143 +1053,56 @@ fun UpdateAppPage(onBack: () -> Unit) {
     val asset = available?.let { Updater.preferredApk(it.release) }
 
     PlainPage(title = "Update", onBack = onBack) {
-        GroupLabel("App update")
         GroupCard {
             ListRow("This build", subtitle = BuildConfig.VERSION_NAME, chevron = false, first = true)
-            ListRow(
-                when {
-                    checking -> "Checking for updates…"
-                    available != null -> "Version ${available.release.tagName} is available"
-                    result is UpdateCheckResult.Failed -> "Could not check for updates"
-                    else -> "Up to date"
-                },
-                subtitle = when (val r = result) {
-                    null -> "Checked once when this page opened."
-                    is UpdateCheckResult.UpToDate -> "You are on the newest build (${r.tagName})."
-                    is UpdateCheckResult.Available -> "Tap to check again."
-                    is UpdateCheckResult.Failed -> "This does not mean you are up to date."
-                },
-                chevron = false,
-            ) { check() }
         }
+        Spacer(Modifier.height(16.dp))
 
-        if (available != null && asset != null) {
-            GroupLabel("Version ${available.release.tagName}")
-            GroupCard {
-                ListRow(
-                    asset.name,
-                    subtitle = sizeLabel(asset.sizeBytes) +
-                        " · " + Updater.verificationLabel(false, asset.digest != null),
-                    chevron = false, first = true,
-                )
-            }
-            Spacer(Modifier.height(10.dp))
+        // No download button while a download runs: progress and Cancel live
+        // in its notification, and the Update button returns when it ends.
+        if (available != null && asset != null && !busy) {
             ShiinaButton(
-                when {
-                    busy -> "Downloading…"
-                    else -> "Download and install ${available.release.tagName}"
-                },
+                "Update to ${available.release.tagName}",
                 { downloadAndInstall(available.release, asset) },
-                enabled = !busy && !checking, large = false,
+                enabled = !checking, large = false,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
-            if (progress.isNotBlank()) {
-                Text(
-                    "Downloading ${progress}",
-                    style = ShiinaType.Caption, color = c.ink3,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-            }
-            if (busy) {
-                Spacer(Modifier.height(10.dp))
-                ShiinaButton(
-                    "Cancel download",
-                    { UpdateDownloadService.cancel(context) },
-                    large = false,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                Text(
-                    "You can leave this page or lock the phone — the download keeps going " +
-                        "and lets you know when it is ready.",
-                    style = ShiinaType.Caption, color = c.ink3,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-            }
+            Spacer(Modifier.height(10.dp))
         }
 
         val readyNow = ready
-        if (readyNow != null && available == null) {
-            GroupLabel("Downloaded and waiting")
-            GroupCard {
-                ListRow(
-                    "Version ${readyNow.tagName}",
-                    subtitle = if (readyNow.verified) {
-                        "Checked against the release SHA-256 digest."
-                    } else {
-                        "Checksum unavailable, so the file was not verified."
-                    },
-                    chevron = false, first = true,
-                )
-            }
-            Spacer(Modifier.height(10.dp))
+        if (readyNow != null && available == null && !busy) {
             ShiinaButton(
                 "Install ${readyNow.tagName}",
                 { install(File(readyNow.filePath)) },
                 enabled = !busy, large = false,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
+            Spacer(Modifier.height(10.dp))
         }
 
-        if (installerShown) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Android's installer is open. Confirming there finishes the update and Shiina restarts.",
-                style = ShiinaType.Caption, color = c.ok,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-        }
-
-        error?.let { message ->
-            Spacer(Modifier.height(8.dp))
-            Text(
-                message, style = ShiinaType.Caption, color = c.bad,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            if (message == INSTALL_NOT_ALLOWED_HELP) {
-                Spacer(Modifier.height(8.dp))
-                ShiinaButton(
-                    "Open install permission",
-                    {
-                        val intent = Intent(
-                            android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            Uri.parse("package:${context.packageName}"),
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        runCatching { context.startActivity(intent) }
-                            .onFailure { error = "Could not open that settings page on this phone." }
-                    },
-                    large = false,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-            }
-        }
-
-        val failed = result as? UpdateCheckResult.Failed
-        if (failed != null && failed.failures.isNotEmpty()) {
-            GroupLabel("What went wrong")
-            GroupCard {
-                failed.failures.forEachIndexed { idx, f ->
-                    ListRow(f.mirror, subtitle = f.detail, chevron = false, first = idx == 0)
-                }
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Updates come from this project's GitHub releases. Shiina checks the release " +
-                "page, downloads the APK and verifies its checksum before handing it to Android. " +
-                "Closing this page does not stop a download that is running.",
-            style = ShiinaType.Hint, color = c.ink3,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        ShiinaButton(
+            if (checking) "Checking…" else "Check updates",
+            { check() },
+            enabled = !checking && !busy, large = false,
+            modifier = Modifier.padding(horizontal = 16.dp),
         )
+
+        if (error == INSTALL_NOT_ALLOWED_HELP) {
+            Spacer(Modifier.height(10.dp))
+            ShiinaButton(
+                "Open install permission",
+                {
+                    val intent = Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${context.packageName}"),
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { context.startActivity(intent) }
+                        .onFailure { error = "Could not open that settings page on this phone." }
+                },
+                large = false,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
     }
 }

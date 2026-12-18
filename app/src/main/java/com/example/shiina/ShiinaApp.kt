@@ -1072,15 +1072,13 @@ fun ShiinaRoot() {
                         state = settings, role = entry.param.ifBlank { "Main model" },
                         onBack = { pop() }, onAddProvider = { push(Route.AddProvider) },
                     )
-                    Route.Permissions -> PermissionsPage(settings, onBack = { pop() }, onPlaceholder = { push(Route.Feature, it) }, onOpenExplainer = { push(Route.PermissionExplainer) })
+                    Route.Permissions -> PermissionsPage(settings, onBack = { pop() }, onPlaceholder = { push(Route.Feature, it) }, onOpenExplainer = { push(Route.PermissionExplainer) }, onOpenPhoneControl = { push(Route.PhoneControl) }, onOpenAppAccess = { push(Route.AppAccess) })
                     Route.PermissionExplainer -> com.example.shiina.permissions2.PermissionExplainerRoot(onBack = { pop() })
                     Route.PhoneControl -> PhoneControlPage(settings, onBack = { pop() }, onPlaceholder = { push(Route.Feature, it) }, onOpenSetup = { push(Route.PhoneSetup, "settings") })
                     Route.PhoneOps -> PhoneOpsScreen(
                         state = settings,
                         onBack = { pop() },
                         onOpenSetup = { push(Route.PhoneSetup, "settings") },
-                        onOpenFeature = { push(Route.Feature, it) },
-                        onOpenAppAccess = { push(Route.AppAccess) },
                         onOpenAppPace = { push(Route.AppPace) },
                     )
                     Route.AppAccess -> AppAccessScreen(onBack = { pop() })

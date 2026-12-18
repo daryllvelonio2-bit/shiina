@@ -26,7 +26,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.shiina.device.UnlockSwitch
 import com.example.shiina.setup.PhoneControlSection
-import com.example.shiina.setup.ScreenOffSetupRows
 import com.example.shiina.setup.rememberPhoneChecks
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
@@ -41,11 +40,11 @@ import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 
 /**
- * P103 — `PhoneOpsScreen`: all phone-control config on one page (pace, skip
+ * P103 — `PhoneOpsScreen`: phone-operation config on one page (pace, skip
  * splash ads, auto-unlock credential, screen-off group, recovery), with the
- * P104 `AppAccess` (block/allow list) and `AppPace` (global pace + per-app
- * overrides) pages and the `ScreenOffSetup` readiness rows embedded or one
- * tap away. Every row reads real device/persisted state:
+ * `AppPace` (global pace + per-app overrides) page one tap away. Permission
+ * switches (app/folder access, battery, accessibility, …) live only on the
+ * Permissions page. Every row reads real device/persisted state:
  *
  * - connection/access rows come from the setup flow's live checks
  *   ([PhoneControlSection]);
@@ -58,16 +57,14 @@ import com.example.shiina.ui.theme.ShiinaType
  * - screen-off readiness reads live Keyguard/PowerManager state
  *   ([ScreenOffChecker.read]) plus battery/accessibility from the checks.
  *
- * [onOpenSetup] / [onOpenFeature] are the host's navigation hooks (setup
- * wizard / generic feature pages); this file owns no navigation of its own.
+ * [onOpenSetup] / [onOpenAppPace] are the host's navigation hooks (setup
+ * wizard / pace page); this file owns no navigation of its own.
  */
 @Composable
 fun PhoneOpsScreen(
     state: SettingsState,
     onBack: () -> Unit,
     onOpenSetup: () -> Unit,
-    onOpenFeature: (String) -> Unit,
-    onOpenAppAccess: () -> Unit,
     onOpenAppPace: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -199,24 +196,6 @@ fun PhoneOpsScreen(
                 PhoneOpsPrefs.setRecoveryMode(context, recovery)
             }
         }
-
-        GroupLabel("While working")
-        GroupCard {
-            ListRow(
-                "App access",
-                subtitle = "Apps Shiina must not open or read; changes apply at once.",
-                value = "${PhoneOpsPrefs.getBlockedPackages(context).size} blocked",
-                first = true,
-            ) { onOpenAppAccess() }
-            ListRow(
-                "Folder access",
-                subtitle = "Folders Shiina may read outside its own storage.",
-                value = null,
-            ) { onOpenFeature(Feature.FOLDER) }
-        }
-
-        // The setup flow's own screen-off entry rows (pace/access shortcuts).
-        ScreenOffSetupRows(state = state, onOpenAppPace = onOpenAppPace, onOpenAppAccess = onOpenAppAccess)
 
         FooterNote("Pace, wake, unlock, recovery and app lists are saved on this device. The unlock credential is sealed with the device keystore and is never shown.")
     }
