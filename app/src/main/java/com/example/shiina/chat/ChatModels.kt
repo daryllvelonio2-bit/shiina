@@ -2064,8 +2064,14 @@ class ChatState(
         if (!needsAnswerFor(session)) emitWork(session, step.label)
     }
 
-    /** A16/P71: one live Work item per running task, updated in place; removed on finish. */
+    /**
+     * A16/P71: one live Work item per running task, updated in place; removed
+     * on finish. Shown only before the task card exists: once the card is in
+     * the list it is the single progress visualization, and emitting a Work
+     * row under it duplicated the same label/elapsed.
+     */
     private fun emitWork(session: TaskSession, label: String) {
+        if (taskCardIndex(session) >= 0) { removeWork(session); return }
         val work = ChatItem.Work(label, session.steps.toList(), elapsed, session.taskId)
         val idx = items.indexOfLast { it is ChatItem.Work && it.taskId == session.taskId }
         if (idx >= 0) items[idx] = work else { items += work; session.workPresent = true }
@@ -2231,7 +2237,8 @@ class ChatState(
         needOptions: List<String> = emptyList(),
         needPrimary: String? = null,
     ) {
-        if (phase == TaskPhase.NeedsYou) removeWork(session)
+        // The card supersedes the slim Work row in every phase.
+        removeWork(session)
         val idx = taskCardIndex(session)
         if (idx >= 0) {
             val card = (items[idx] as ChatItem.Task).card
@@ -2487,8 +2494,8 @@ class ChatState(
 
     /**
      * Rebuilds the live task cards of a conversation the user just returned
-     * to: tasks that kept running in the background get their card (and live
-     * Work row) back, with every step recorded while away. Terminal states
+     * to: tasks that kept running in the background get their card back,
+     * with every step recorded while away. Terminal states
      * are skipped - those already finished into the stored turns above.
      */
     private fun reattachLiveTasks(conversationId: String) {

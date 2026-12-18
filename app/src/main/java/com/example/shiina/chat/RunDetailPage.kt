@@ -29,8 +29,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -253,6 +255,10 @@ private fun RunDetailSteerField(state: ChatState) {
  * Agent screen overlay: the live frame fills the whole window (no header,
  * no close button, no captions). Drag the picture to move the window, drag
  * its bottom-right corner to resize it, tap it to open the run detail.
+ * Triple-tap collapses it to the small [ClosedPipChip] circle (the caller
+ * positions that circle below the chat header's three-dots button); tapping
+ * the circle reopens the window at its default place. A single tap opens
+ * the run detail once the triple-tap window (350ms) has passed.
  * Until the user resizes it by hand, the window follows the frame's aspect
  * ratio, so phone and desktop frames always show in full, uncropped.
  * Orange border while the run needs the user.
@@ -263,6 +269,8 @@ fun AgentPip(
     awaitingUser: Boolean,
     onOpenDetail: () -> Unit = {},
     modifier: Modifier = Modifier,
+    collapsed: Boolean = false,
+    onCollapsedChange: (Boolean) -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     var dragX by remember { mutableFloatStateOf(0f) }
@@ -270,11 +278,17 @@ fun AgentPip(
     var widthDp by remember { mutableFloatStateOf(260f) }
     var heightDp by remember { mutableFloatStateOf(340f) }
     var resized by remember { mutableStateOf(false) }
+    val pipScope = rememberCoroutineScope()
+    val tapCount = remember { mutableIntStateOf(0) }
+    val tapJob = remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val onOpenDetailNow by androidx.compose.runtime.rememberUpdatedState(onOpenDetail)
+    val onCollapsedChangeNow by androidx.compose.runtime.rememberUpdatedState(onCollapsedChange)
+    val collapsedNow by androidx.compose.runtime.rememberUpdatedState(collapsed)
     val png by androidx.compose.runtime.produceState<ByteArray?>(initialValue = null, awaitingUser) {
         // Live view: re-capture on an interval while the PiP is composed, not
         // a single frame frozen at first composition.
         while (true) {
-            value = state.liveScreenshotPng()
+            if (!collapsedNow) value = state.liveScreenshotPng()
             kotlinx.coroutines.delay(2_000L)
         }
     }
@@ -284,6 +298,14 @@ fun AgentPip(
             heightDp = (widthDp * bmp.height / bmp.width).coerceIn(130f, 480f)
         }
     }
+    if (collapsed) {
+        ClosedPipChip(
+            awaitingUser = awaitingUser,
+            onReopen = { onCollapsedChangeNow(false) },
+            modifier = modifier,
+        )
+        return
+    }
     Box(
         modifier
             .offset { IntOffset(dragX.roundToInt(), dragY.roundToInt()) }
@@ -291,7 +313,30 @@ fun AgentPip(
             .clip(RoundedCornerShape(14.dp))
             .background(c.surface)
             .border(1.dp, if (awaitingUser) c.warnSolid else c.edge, RoundedCornerShape(14.dp))
-            .clickable { onOpenDetail() },
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = {
+                        // Triple-tap collapses; fewer taps open the detail
+                        // once the window passes with no further tap.
+                        val n = tapCount.intValue + 1
+                        if (n >= 3) {
+                            tapJob.value?.cancel()
+                            tapJob.value = null
+                            tapCount.intValue = 0
+                            onCollapsedChangeNow(true)
+                        } else {
+                            tapCount.intValue = n
+                            tapJob.value?.cancel()
+                            tapJob.value = pipScope.launch {
+                                kotlinx.coroutines.delay(350L)
+                                tapCount.intValue = 0
+                                tapJob.value = null
+                                onOpenDetailNow()
+                            }
+                        }
+                    },
+                )
+            },
     ) {
         Box(
             Modifier.fillMaxSize()

@@ -345,11 +345,20 @@ fun ChatScreen(
         )
 
         // P55/P65 above-composer stacks + P71 DeskPill for the running task.
+        // The pill is the persistent copy of the in-list task card, so it is
+        // shown only while that card is scrolled out of view — with the card
+        // visible the two boxes duplicated the same run.
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp)) {
             state.runningTaskCard()?.let { card ->
-                DeskPill(card, onStop = { state.stop() }, onSeeProcess = { onOpenRunDetail(card.id) },
-                    onTakeOver = { state.takeoverRequested = true },
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
+                val cardIndex = state.items.indexOfFirst { it is ChatItem.Task && it.card.id == card.id }
+                val cardVisible by remember(cardIndex) {
+                    derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.index == cardIndex } }
+                }
+                if (!cardVisible) {
+                    DeskPill(card, onStop = { state.stop() }, onSeeProcess = { onOpenRunDetail(card.id) },
+                        onTakeOver = { state.takeoverRequested = true },
+                        modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
+                }
             }
             QuoteChip(state)
             EditMessageBanner(state)
@@ -371,11 +380,21 @@ fun ChatScreen(
         // it needs the user; tap opens its run detail. Shown only while a
         // task runs (no close button; it leaves with the run).
         state.runningTaskCard()?.let { card ->
+            var agentPipCollapsed by remember(card.id) { mutableStateOf(false) }
             AgentPip(
                 state = state,
                 awaitingUser = state.needsAnswer,
+                collapsed = agentPipCollapsed,
+                onCollapsedChange = { agentPipCollapsed = it },
                 onOpenDetail = { onOpenRunDetail(card.id) },
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 76.dp, end = 10.dp),
+                // Collapsed: a small circle centred below the header's
+                // three-dots button (header bottom is status bar + 52dp;
+                // the button centre is 34dp from the right edge).
+                modifier = if (agentPipCollapsed) {
+                    Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 56.dp, end = 20.dp)
+                } else {
+                    Modifier.align(Alignment.TopEnd).padding(top = 76.dp, end = 10.dp)
+                },
             )
         }
 

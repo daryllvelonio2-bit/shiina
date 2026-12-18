@@ -313,9 +313,9 @@ fun CitiesDots() {
 }
 
 /**
- * Live header for a running task: status dot, current label and elapsed time
- * only. The step list and the process links live on the task card below
- * ([DeskTaskCardView]) — showing them here as well duplicated the same run.
+ * Live header for a running task before its card exists: status dot, current
+ * label and elapsed time only. Once the task card ([DeskTaskCardView]) is in
+ * the list it supersedes this row — showing both duplicated the same run.
  */
 @Composable
 fun WorkBlock(progress: String, elapsedSeconds: Int, paused: Boolean = false) {
