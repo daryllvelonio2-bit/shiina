@@ -3,6 +3,7 @@ package com.example.shiina.files
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,6 +40,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -46,11 +48,13 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
@@ -65,6 +69,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
+import java.nio.CharBuffer
 
 /**
  * P139 terminal for [workspace] (a conversation id, or "p:<project>").
@@ -119,7 +125,9 @@ fun TerminalRoot(
     var shellError by remember(workspace) { mutableStateOf<String?>(null) }
     // Live shell output through the VT screen model. Written by the reader
     // effect's IO thread; snapshot state is thread-safe.
-    val emulator = remember(workspace, shellCols, shellRows) { TerminalEmulator(shellCols, shellRows) }
+    // One emulator per workspace: a size change resizes it in place (below)
+    // instead of recreating it blank while the shell keeps the old PTY size.
+    val emulator = remember(workspace) { TerminalEmulator(shellCols, shellRows) }
     var termSnapshot by remember(workspace) { mutableStateOf(TermSnapshot(emptyList(), 0, 0)) }
     // Current typed line, held only by the invisible IME editor. Keystrokes
     // are streamed to the shell as they are typed (so the shell echoes them
@@ -138,9 +146,44 @@ fun TerminalRoot(
     val termScope = rememberCoroutineScope()
     val scroll = rememberScrollState()
     val termScroll = rememberScrollState()
+    val termHScroll = rememberScrollState()
     // Ordered writer queue: one writer coroutine instead of a new Thread
     // per keystroke, so fast typing cannot reorder or interleave bytes.
     val inputQueue = remember(workspace) { Channel<ByteArray>(Channel.UNLIMITED) }
+
+    // Measured cell size of the terminal surface: cols/rows are derived from
+    // the space the surface actually gets (outer padding, fontScale and the
+    // keyboard all shrink it), not from the estimates above. The emulator
+    // and the PTY are both resized to the measured grid, so a TUI's frame
+    // (sized by its own winsize query) lands cell-for-cell on this grid
+    // instead of wrapping or clipping.
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    var surfaceWidthPx by remember(workspace) { mutableStateOf(0) }
+    var surfaceHeightPx by remember(workspace) { mutableStateOf(0) }
+    val termTextStyle = ShiinaType.Body.copy(fontFamily = FontFamily.Monospace)
+    val cellWidthPx = remember(textMeasurer, termTextStyle) {
+        val ten = textMeasurer.measure(AnnotatedString("M".repeat(10)), termTextStyle)
+        if (ten.size.width > 0) ten.size.width / 10f else 0f
+    }
+    val cellHeightPx = remember(textMeasurer, termTextStyle) {
+        textMeasurer.measure(AnnotatedString("M"), termTextStyle).size.height.toFloat()
+    }
+    val padPx = with(density) { 12.dp.toPx() }
+    val measuredCols = if (surfaceWidthPx > 0 && cellWidthPx > 0f) {
+        (((surfaceWidthPx - padPx * 2) / cellWidthPx).toInt()).coerceIn(32, 200)
+    } else {
+        shellCols
+    }
+    val measuredRows = if (surfaceHeightPx > 0 && cellHeightPx > 0f) {
+        (((surfaceHeightPx - padPx * 2) / cellHeightPx).toInt()).coerceIn(8, 200)
+    } else {
+        shellRows
+    }
+    LaunchedEffect(measuredCols, measuredRows, liveShell) {
+        emulator.resize(measuredCols, measuredRows)
+        liveShell?.resize(measuredCols, measuredRows)
+    }
 
     fun openLiveShell() {
         if (liveShell != null || openingShell || !supported) return
@@ -168,11 +211,36 @@ fun TerminalRoot(
         val s = liveShell ?: return@LaunchedEffect
         withContext(Dispatchers.IO) {
             runCatching {
+                // Incremental decode: a read() chunk can split a multi-byte
+                // UTF-8 char exactly in half (box/block glyphs fill TUI
+                // frames), and decoding each chunk on its own turns both
+                // halves into replacement chars, corrupting the frame.
+                // The decoder carries an incomplete sequence over to the
+                // next chunk instead.
+                val decoder = Charsets.UTF_8.newDecoder()
                 val buf = ByteArray(4096)
+                val bytes = ByteBuffer.allocate(8192)
+                val chars = CharBuffer.allocate(8192)
+                fun pump(endOfInput: Boolean) {
+                    bytes.flip()
+                    while (true) {
+                        val result = decoder.decode(bytes, chars, endOfInput)
+                        chars.flip()
+                        val text = chars.toString()
+                        chars.clear()
+                        if (text.isNotEmpty()) termSnapshot = emulator.feed(text)
+                        if (!result.isOverflow) break
+                    }
+                    bytes.compact()
+                }
                 while (true) {
                     val n = s.output.read(buf)
-                    if (n < 0) break
-                    termSnapshot = emulator.feed(buf.copyOf(n).decodeToString())
+                    if (n < 0) {
+                        pump(endOfInput = true)
+                        break
+                    }
+                    bytes.put(buf, 0, n)
+                    pump(endOfInput = false)
                 }
             }.onFailure { shellError = it.message ?: it::class.simpleName }
         }
@@ -228,7 +296,11 @@ fun TerminalRoot(
 
     fun submitLine() {
         if (liveShell == null) return
-        sendInput(byteArrayOf(10))
+        // CR (13), not LF (10): a raw-mode TUI (opencode) reads LF as
+        // Ctrl-J and puts a newline in its prompt instead of submitting,
+        // while a cooked shell accepts CR too (the PTY's ICRNL maps it
+        // back to NL), so CR reaches both.
+        sendInput(byteArrayOf(13))
         ctrlArmed = false
         altArmed = false
         inputLine = TextFieldValue("")
@@ -323,11 +395,15 @@ fun TerminalRoot(
             // editor and type straight into the shell (the shell echoes).
             Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
             Box(
-                modifier = Modifier.weight(1f).fillMaxWidth().background(c.surface),
+                // Opaque: the glass-theme surface is translucent (0.88) and
+                // lets the wallpaper wash through the cell grid.
+                modifier = Modifier.weight(1f).fillMaxWidth().background(c.surface.copy(alpha = 1f))
+                    .onSizeChanged { surfaceWidthPx = it.width; surfaceHeightPx = it.height },
             ) {
                 Column(
                     modifier = Modifier.fillMaxSize()
                         .verticalScroll(termScroll)
+                        .horizontalScroll(termHScroll)
                         .clickable {
                             runCatching { inputFocus.requestFocus() }
                             keyboard?.show()
@@ -336,6 +412,11 @@ fun TerminalRoot(
                 ) {
                     Text(
                         if (termSnapshot.isEmpty) AnnotatedString("Shell output will appear here.") else termAnnotated,
+                        // No soft wrap: a wrapped line breaks the cell grid a
+                        // cursor-addressed frame was drawn on (right-aligned
+                        // text drops to a phantom next line). Overflow pans
+                        // horizontally instead of corrupting the layout.
+                        softWrap = false,
                         style = ShiinaType.Body.copy(
                             fontFamily = FontFamily.Monospace,
                             color = if (termSnapshot.isEmpty) c.ink3 else c.ink,
@@ -347,7 +428,10 @@ fun TerminalRoot(
                     }
                 }
                 LaunchedEffect(termSnapshot) {
-                    termScroll.scrollTo(termScroll.maxValue)
+                    // A full-screen frame is pinned to the viewport; scrolling
+                    // to the bottom on every repaint would hide its top.
+                    // Scrollback (main screen) still follows new output.
+                    if (!termSnapshot.altScreen) termScroll.scrollTo(termScroll.maxValue)
                 }
                 // Invisible IME editor: typing goes straight to the terminal
                 // surface (the shell echoes there); this field only drives the
@@ -443,6 +527,7 @@ fun TerminalRoot(
                     ExtraKey("TAB", Modifier.weight(1f)) { sendExtraKey(byteArrayOf(9)) }
                     ExtraKey("CTRL", Modifier.weight(1f), armed = ctrlArmed) { ctrlArmed = !ctrlArmed }
                     ExtraKey("ALT", Modifier.weight(1f), armed = altArmed) { altArmed = !altArmed }
+                    ExtraKey("ENTER", Modifier.weight(1f)) { submitLine() }
                     ExtraKey("←", Modifier.weight(1f)) {
                         sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'D'.code.toByte()))
                     }
@@ -510,7 +595,12 @@ fun TerminalRoot(
 private val ESC_B = byteArrayOf(27)
 
 /** Immutable display snapshot: trimmed lines plus the cursor cell to highlight. */
-private data class TermSnapshot(val lines: List<String>, val cursorRow: Int, val cursorCol: Int) {
+internal data class TermSnapshot(
+    val lines: List<String>,
+    val cursorRow: Int,
+    val cursorCol: Int,
+    val altScreen: Boolean = false,
+) {
     val isEmpty: Boolean get() = lines.all { it.isBlank() }
 }
 
@@ -544,7 +634,7 @@ private fun buildTermAnnotated(snap: TermSnapshot, ink: Color, surface: Color): 
  * the alternate screen (?1049/?47). Parser state persists across chunks,
  * so escape sequences split over reads still parse.
  */
-private class TerminalEmulator(private val cols: Int, private val rows: Int) {
+internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
     private var lines = mutableListOf(StringBuilder())
     private var mainLines: MutableList<StringBuilder>? = null
     private var mainCursorRow = 0
@@ -566,6 +656,23 @@ private class TerminalEmulator(private val cols: Int, private val rows: Int) {
         return snapshot()
     }
 
+    /**
+     * Resize the grid in place. Main-screen scrollback survives; a
+     * full-screen TUI repaints itself in the new size when the PTY resize
+     * delivers SIGWINCH, so its buffer is trimmed/padded to the new height.
+     */
+    fun resize(newCols: Int, newRows: Int) {
+        if (newCols == cols && newRows == rows) return
+        cols = newCols.coerceAtLeast(1)
+        rows = newRows.coerceAtLeast(1)
+        cursorCol = cursorCol.coerceIn(0, cols - 1)
+        if (altScreen) {
+            cursorRow = cursorRow.coerceIn(0, rows - 1)
+            while (lines.size > rows) lines.removeAt(lines.lastIndex)
+            while (lines.size < rows) lines.add(StringBuilder())
+        }
+    }
+
     fun snapshot(): TermSnapshot {
         val out = lines.map { it.toString().trimEnd() }.toMutableList()
         while (out.size <= cursorRow) out.add("")
@@ -575,6 +682,7 @@ private class TerminalEmulator(private val cols: Int, private val rows: Int) {
             out.subList(0, end).toList(),
             cursorRow,
             cursorCol.coerceIn(0, cols - 1),
+            altScreen,
         )
     }
 
@@ -760,7 +868,13 @@ private class TerminalEmulator(private val cols: Int, private val rows: Int) {
                 for (r in 0 until cursorRow) lines[r].clear()
                 eraseLine(1)
             }
-            else -> clearAll()
+            2 -> {
+                // ED 2 clears the display but does not move the cursor
+                // (TUIs home the cursor themselves when they want it home;
+                // moving it here corrupts the next frame).
+                for (line in lines) line.clear()
+            }
+            else -> Unit // ED 3: scrollback only; the visible screen is unchanged
         }
     }
 
