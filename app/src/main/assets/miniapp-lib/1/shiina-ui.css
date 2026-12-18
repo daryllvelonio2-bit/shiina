@@ -72,12 +72,12 @@ shiina-source-badge {
 }
 shiina-source-badge[hidden] { display: none; }
 
-.mk-error {
+.mk-error, .mk-form-error {
   color: var(--mk-danger);
   font-size: 0.875rem;
   padding: 4px 0;
 }
-.mk-error[hidden] { display: none; }
+.mk-error[hidden], .mk-form-error[hidden] { display: none; }
 
 .mk-empty {
   padding: 20px 12px;

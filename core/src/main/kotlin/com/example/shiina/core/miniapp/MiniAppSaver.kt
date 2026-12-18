@@ -14,6 +14,10 @@ fun interface UiProbe {
     suspend fun probe(manifest: MiniAppManifest, files: Map<String, ByteArray>): List<String>
 }
 
+/** Probe errors worth failing a save on: blank entries (e.g. an empty hidden error box in the page) are not errors, and repeats say nothing twice. */
+internal fun meaningfulProbeErrors(raw: List<String>): List<String> =
+    raw.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
 /**
  * One miniapp_save save. [id] null means create: the whole [manifest] is required, [files] are all content;
  * changing an existing one requires [baseVersion] to equal the current version; the manifest is given whole, as [manifestPatch], or not at all (UI-only change).
@@ -129,7 +133,7 @@ class MiniAppSaver(
         placeholderUi: String? = null,
     ): SaveOutcome {
         ManifestCheck.issues(m, files.keys).ifNotEmpty { return SaveOutcome.Invalid(it) }
-        probe.probe(m, files).ifNotEmpty { return SaveOutcome.ProbeFailed(it) }
+        meaningfulProbeErrors(probe.probe(m, files)).ifNotEmpty { return SaveOutcome.ProbeFailed(it) }
         val entry = store.create(m, files, origin, conversationId, note)
         return SaveOutcome.Saved(entry, created = true, steps = emptyList(), placeholderUi = placeholderUi)
     }
@@ -160,7 +164,7 @@ class MiniAppSaver(
             return invalid(e)
         }
         if (plan.destructive.isNotEmpty() && !req.confirmDestructive) return SaveOutcome.NeedsConfirm(plan.destructive)
-        probe.probe(m, files).ifNotEmpty { return SaveOutcome.ProbeFailed(it) }
+        meaningfulProbeErrors(probe.probe(m, files)).ifNotEmpty { return SaveOutcome.ProbeFailed(it) }
         // During the trial run the user may have rolled back in the version list: migration was computed for the old version and is unusable once the version changed
         val now = store.entry(id)?.version ?: return invalid("id: no mini app \"$id\"")
         if (now != current) return SaveOutcome.Conflict(now)

@@ -118,6 +118,8 @@ class OperationGuards(private val stepBudget: Int? = null) {
 
     private var consecutiveFailures = 0
     private var unrecoverableFailures = 0
+    /** Failures per tool since that tool last succeeded: a success of an unrelated tool (e.g. re-reading a skill between two failed saves) must not reset the failing tool's count, or an alternating fail/read loop never trips the breaker. */
+    private val failuresByTool = HashMap<String, Int>()
     private val recentFailures = ArrayDeque<JsonObject>()
 
     var stop: GuardVerdict? = null
@@ -280,24 +282,39 @@ class OperationGuards(private val stepBudget: Int? = null) {
     fun result(tool: String, content: JsonObject, neutral: Boolean = false): List<GuardVerdict> {
         val ok = (content["ok"] as? JsonPrimitive)?.booleanOrNull
         val countsAsFailure = (content["counts_as_failure"] as? JsonPrimitive)?.booleanOrNull
-        if (neutral || countsAsFailure == false || ok != false) {
+        if (neutral || countsAsFailure == false) {
+            // Bookkeeping results that explicitly do not count as failures reset all failure accounting (legacy semantics).
             consecutiveFailures = 0
             unrecoverableFailures = 0
+            failuresByTool.clear()
+            return emptyList()
+        }
+        if (ok != false) {
+            // A success ends the consecutive run and clears only its own tool's count; other tools' failure counts survive.
+            consecutiveFailures = 0
+            unrecoverableFailures = 0
+            failuresByTool.remove(tool)
             return emptyList()
         }
         val recoverable = (content["recoverable"] as? JsonPrimitive)?.booleanOrNull != false
         consecutiveFailures += 1
+        val toolFailures = (failuresByTool[tool] ?: 0) + 1
+        failuresByTool[tool] = toolFailures
         if (!recoverable) unrecoverableFailures += 1
         recentFailures.pushCapped(buildJsonObject {
             put("tool", tool); put("recoverable", recoverable)
             (content["error"] as? JsonPrimitive)?.takeIf { it.isString }?.let { put("error", it.content) }
         })
-        val severity = GuardRules.failures(consecutiveFailures, unrecoverableFailures) ?: return emptyList()
+        // The ladder climbs on whichever is worse: failures in a row overall, or this tool's failures since its last success.
+        val effective = maxOf(consecutiveFailures, toolFailures)
+        val severity = GuardRules.failures(effective, unrecoverableFailures) ?: return emptyList()
         return verdict(GuardCode.TooManyFailures, severity, buildJsonObject {
-            put("consecutive", consecutiveFailures)
+            put("consecutive", effective)
+            put("tool", tool)
+            put("toolFailures", toolFailures)
             put("unrecoverable", unrecoverableFailures)
             put("recent", JsonArray(recentFailures.toList().takeLast(5)))
-        }, consecutiveFailures, waysOut = consecutiveFailures >= GuardRules.FAILURE_WAYS_OUT || unrecoverableFailures > 0)
+        }, effective, waysOut = effective >= GuardRules.FAILURE_WAYS_OUT || unrecoverableFailures > 0)
     }
 
     private companion object {

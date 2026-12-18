@@ -35,6 +35,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import java.io.File
 import java.time.ZoneId
@@ -148,8 +149,9 @@ private fun String.escapeHtml(): String = replace("&", "&amp;").replace("<", "&l
 
 /**
  * `UiProbe` for `MiniAppSaver`: loads the candidate page in a detached
- * WebView with the fake `window.shiina` bridge (no real DB writes), collects
- * console errors, failed own-host requests and probe errors for ~1.5s.
+ * WebView with the fake `window.shiina` bridge (no real DB writes), polls until
+ * the page renders (up to ~1.5s), then collects console errors, failed own-host
+ * requests and probe errors.
  * Mirrors Shiina's WebUiProbe contract without its WebRTC/preconnect guard.
  */
 class WebUiProbe(context: Context) : UiProbe {
@@ -213,37 +215,50 @@ class WebUiProbe(context: Context) : UiProbe {
                 }
             }
             web.loadUrl(MiniAppWebSetup.entryUrl(manifest))
-            delay(WAIT_MS)
-            errors += collected(web) ?: listOf("the page did not respond (a script may be stuck)")
-            // Component errors rendered into the DOM (shiina-ui puts .mk-error boxes there).
-            errors += collectedDom(web)
+            awaitSettled(web)
+            val all = collectedAll(web)
+            if (all == null) {
+                errors += "the page did not respond (a script may be stuck)"
+            } else {
+                errors += all.first
+                // Component errors rendered into the DOM (shiina-ui puts .mk-error boxes there).
+                errors += all.second
+            }
         } finally {
             web.stopLoading()
             web.destroy()
         }
-        return errors.distinct()
+        // Blank entries (an empty/hidden error box) are not errors; repeats say nothing twice.
+        return errors.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
-    private suspend fun collected(web: WebView): List<String>? {
+    /** Polls until the page has rendered (or [WAIT_MS] elapses): a fixed sleep wastes ~1s on every healthy save, and saves retry often. */
+    private suspend fun awaitSettled(web: WebView) {
+        val deadlineNanos = System.nanoTime() + WAIT_MS * 1_000_000L
+        while (System.nanoTime() < deadlineNanos) {
+            if (isSettled(web)) return
+            delay(POLL_MS)
+        }
+    }
+
+    private suspend fun isSettled(web: WebView): Boolean {
         val reply = CompletableDeferred<String?>()
-        web.evaluateJavascript(COLLECT) { reply.complete(it) }
+        web.evaluateJavascript(SETTLED) { reply.complete(it) }
+        val raw = withTimeoutOrNull(COLLECT_WAIT_MS) { reply.await() } ?: return false
+        return raw == "true"
+    }
+
+    /** One round trip for both error sources: fake-bridge probe errors + visible, non-empty DOM component errors. */
+    private suspend fun collectedAll(web: WebView): Pair<List<String>, List<String>>? {
+        val reply = CompletableDeferred<String?>()
+        web.evaluateJavascript(COLLECT_ALL) { reply.complete(it) }
         val raw = withTimeoutOrNull(COLLECT_WAIT_MS) { reply.await() } ?: return null
         return runCatching {
-            val inner = (Json.parseToJsonElement(raw) as JsonPrimitive).content
-            (Json.parseToJsonElement(inner) as JsonArray).map { (it as JsonPrimitive).content }
-        }.getOrElse { emptyList() }
-    }
-
-    private suspend fun collectedDom(web: WebView): List<String> {
-        val reply = CompletableDeferred<String?>()
-        web.evaluateJavascript(
-            "JSON.stringify(Array.from(document.querySelectorAll('.mk-error')).map(function(e){return e.textContent;}))",
-        ) { reply.complete(it) }
-        val raw = withTimeoutOrNull(COLLECT_WAIT_MS) { reply.await() } ?: return emptyList()
-        return runCatching {
-            val inner = (Json.parseToJsonElement(raw) as JsonPrimitive).content
-            (Json.parseToJsonElement(inner) as JsonArray).map { (it as JsonPrimitive).content }
-        }.getOrElse { emptyList() }
+            val inner = Json.parseToJsonElement((Json.parseToJsonElement(raw) as JsonPrimitive).content).jsonObject
+            fun list(key: String) = (inner[key] as? JsonArray).orEmpty()
+                .mapNotNull { (it as? JsonPrimitive)?.content }.map { it.trim() }.filter { it.isNotEmpty() }
+            list("probe") to list("dom")
+        }.getOrElse { emptyList<String>() to emptyList() }
     }
 
     private companion object {
@@ -252,8 +267,11 @@ class WebUiProbe(context: Context) : UiProbe {
         const val WIDTH_DP = 360
         const val HEIGHT_DP = 640
         const val WAIT_MS = 1500L
+        const val POLL_MS = 75L
         const val COLLECT_WAIT_MS = 2000L
-        const val COLLECT = """JSON.stringify(window.__shiinaProbeErrors || [])"""
+        /** Settled = document parsed, and a component already failed visibly, or every data component rendered children. The source badge renders nothing for user rows, so it is excluded. */
+        const val SETTLED = """(function(){if(document.readyState!=='complete'&&document.readyState!=='interactive')return false;if((window.__shiinaProbeErrors||[]).length)return true;var bad=Array.from(document.querySelectorAll('.mk-error')).some(function(e){return !e.hidden&&e.textContent.trim()!==''&&getComputedStyle(e).display!=='none';});if(bad)return true;var els=Array.from(document.querySelectorAll('shiina-list,shiina-form,shiina-stat,shiina-chart,shiina-checklist,shiina-calendar,shiina-ask,shiina-run,shiina-empty'));return els.every(function(e){return e.childElementCount>0;});})()"""
+        const val COLLECT_ALL = """JSON.stringify({probe:window.__shiinaProbeErrors||[],dom:Array.from(document.querySelectorAll('.mk-error')).filter(function(e){return !e.hidden&&e.textContent.trim()!==''&&getComputedStyle(e).display!=='none';}).map(function(e){return e.textContent;})})"""
     }
 }
 

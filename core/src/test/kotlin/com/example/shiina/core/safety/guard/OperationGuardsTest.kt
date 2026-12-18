@@ -263,6 +263,32 @@ class OperationGuardsTest {
         g2.result("end_not_done", obj("""{"ok":false,"counts_as_failure":false}"""))
         assertTrue(g2.result("phone_tap", fail).isEmpty())
     }
+
+    @Test fun interleavedSuccessOfAnotherToolDoesNotResetSameToolFailures() {
+        // The save loop from the field: miniapp_save fails, skill_read succeeds, repeat. The consecutive run resets each time, so only the per-tool count can trip the breaker.
+        val fail = obj("""{"ok":false,"error":"miniapp_probe_failed","recoverable":true}""")
+        val ok = obj("""{"ok":true}""")
+        val g = OperationGuards()
+        val verdicts = mutableListOf<List<GuardVerdict>>()
+        repeat(8) {
+            verdicts += g.result("miniapp_save", fail)
+            g.result("skill_read", ok)
+        }
+        // Warns from the 2nd failure of the same tool on, stops on the 8th, despite the interleaved successes.
+        assertTrue(verdicts[0].isEmpty())
+        assertEquals(Severity.Warn, verdicts[1].single().severity)
+        assertEquals(2, verdicts[1].single().evidence["toolFailures"]!!.jsonPrimitive.int)
+        assertEquals("miniapp_save", verdicts[1].single().evidence["tool"]!!.jsonPrimitive.content)
+        assertEquals(Severity.Warn, verdicts[6].single().severity)
+        assertEquals(Severity.Stop, verdicts[7].single().severity)
+        assertEquals(8, verdicts[7].single().evidence["toolFailures"]!!.jsonPrimitive.int)
+
+        // A success of the failing tool itself does clear its count.
+        val g2 = OperationGuards()
+        g2.result("miniapp_save", fail)
+        g2.result("miniapp_save", ok)
+        assertTrue(g2.result("miniapp_save", fail).isEmpty())
+    }
     @Test fun unrecoverableFailureWarnsOnceStopsAtThree() {
         val denied = obj("""{"ok":false,"error":"denied","recoverable":false}""")
         val g = OperationGuards()

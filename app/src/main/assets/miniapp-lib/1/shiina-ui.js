@@ -537,7 +537,8 @@
         form.appendChild(field.node);
         readers.push(field);
       });
-      var error = el('div', 'mk-error');
+      // Not .mk-error: a hidden, empty error box must not read as a component load failure (the probe collects .mk-error nodes).
+      var error = el('div', 'mk-form-error');
       error.hidden = true;
       var submit = el('button', 'mk-primary', (action && action.title) || S('submit'));
       submit.type = 'submit';
