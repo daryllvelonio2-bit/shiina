@@ -935,7 +935,7 @@ class ChatState(
         // mid-reply.
         val convId = activeConversationId()
         val generation = turnGeneration
-        ChatDebugRecorder.recordUser(appContext, convId, text, userMsg.timeMs) // CHAT-DEBUG
+        ChatDebugRecorder.recordUser(appContext, convId, text, userMsg.timeMs ?: System.currentTimeMillis()) // CHAT-DEBUG
         if (!isAttachmentSend) {
             persist(Turn(quotedText, "", DeskTurn.STATUS, runId = null, atMs = userMsg.timeMs), convId)
             routeSentTurn(text, atts, userMsg.id, userMsg.timeMs, convId, generation, null)
