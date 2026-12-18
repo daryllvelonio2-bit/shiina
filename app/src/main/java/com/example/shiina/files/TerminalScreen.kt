@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,7 +61,10 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -151,6 +155,10 @@ fun TerminalRoot(
     // not hidden, and "Open shell" stays as the retry).
     var liveShell by remember(workspace) { mutableStateOf(shell) }
     var openingShell by remember(workspace) { mutableStateOf(false) }
+    var shellExitCode by remember(workspace) { mutableStateOf<Int?>(null) }
+    // Auto-scroll follows new output only while the user is at (or near)
+    // the bottom of the scrollback; scrolling up to read pauses it.
+    var followOutput by remember(workspace) { mutableStateOf(true) }
     val termScope = rememberCoroutineScope()
     val scroll = rememberScrollState()
     val termScroll = rememberScrollState()
@@ -208,7 +216,13 @@ fun TerminalRoot(
         shellError = null
         termScope.launch {
             try {
-                liveShell = effectivePort.openShell(workspace, measuredCols, measuredRows)
+                shellExitCode = null
+                val opened = effectivePort.openShell(workspace, measuredCols, measuredRows)
+                emulator.clear()
+                termSnapshot = emulator.snapshot()
+                inputLine = TextFieldValue("")
+                followOutput = true
+                liveShell = opened
             } catch (e: Exception) {
                 shellError = e.message ?: e::class.simpleName
             } finally {
@@ -245,7 +259,15 @@ fun TerminalRoot(
                         chars.flip()
                         val text = chars.toString()
                         chars.clear()
-                        if (text.isNotEmpty()) termSnapshot = emulator.feed(text)
+                        if (text.isNotEmpty()) {
+                            termSnapshot = emulator.feed(text)
+                            // Terminal queries (DA, cursor position, window
+                            // size) are answered on the shell's input so
+                            // TUIs that wait for them do not stall.
+                            for (response in emulator.drainResponses()) {
+                                inputQueue.trySend(response.toByteArray(Charsets.UTF_8))
+                            }
+                        }
                         if (!result.isOverflow) break
                     }
                     bytes.compact()
@@ -275,6 +297,24 @@ fun TerminalRoot(
                     break
                 }
             }
+        }
+    }
+
+    // A shell that exits (`exit`, or its foreground app ends the PTY) is
+    // detached here: without this, liveShell stayed non-null forever,
+    // keystrokes queued into a dead writer, and the only recovery was
+    // leaving and re-entering the screen. Detaching falls through to the
+    // "Open shell" affordance below.
+    LaunchedEffect(liveShell) {
+        val s = liveShell ?: return@LaunchedEffect
+        val code = runCatching { s.exited.await() }.getOrNull() ?: return@LaunchedEffect
+        if (liveShell === s) {
+            shellExitCode = code
+            shellError = "Shell exited (code $code)."
+            liveShell = null
+            inputLine = TextFieldValue("")
+            ctrlArmed = false
+            altArmed = false
         }
     }
 
@@ -332,6 +372,27 @@ fun TerminalRoot(
         }
     }
 
+    // Cursor keys go straight to the shell, bypassing the invisible editor;
+    // mirror the same motion in the editor's selection so its positional
+    // diff (insert here, DEL there) stays in step with the shell cursor
+    // instead of scrambling the prompt after an arrow/Home/End key.
+    fun moveEditorCursorTo(pos: Int) {
+        val t = inputLine.text
+        inputLine = TextFieldValue(t, TextRange(pos.coerceIn(0, t.length)))
+    }
+
+    fun sendCursorKey(kind: Char) {
+        sendExtraKey(terminalCursorKey(kind, termSnapshot.appCursorKeys))
+        when (kind) {
+            'D' -> moveEditorCursorTo(inputLine.selection.min - 1)
+            'C' -> moveEditorCursorTo(inputLine.selection.max + 1)
+            'H' -> moveEditorCursorTo(0)
+            // Up/Down recall history and Home/End land at a line end; the
+            // shell-side cursor position is what the editor must assume.
+            else -> moveEditorCursorTo(inputLine.text.length)
+        }
+    }
+
     fun submitLine() {
         if (liveShell == null) return
         // CR (13), not LF (10): a raw-mode TUI (opencode) reads LF as
@@ -363,17 +424,41 @@ fun TerminalRoot(
     fun onInputChange(new: TextFieldValue) {
         val oldText = inputLine.text
         if (new.text.contains('\n') || new.text.contains('\r')) {
-            // An IME Send can arrive as one batch ("text\n") instead of
-            // per-keystroke edits: stream the part before the break first
-            // (the diff sends nothing for text already sent), then submit.
-            // Submitting outright dropped that batch, so the prompt on the
-            // far side received the text out of order or not at all.
-            val before = new.text.substringBefore('\n').substringBefore('\r')
-            if (before != oldText) {
-                val bytes = inputDiffBytes(oldText, before)
-                if (bytes.isNotEmpty()) sendInput(bytes)
+            // An IME Send/paste can arrive as one batch ("text\n", or a
+            // whole multi-line paste) instead of per-keystroke edits.
+            // Stream every line in order with a CR at each break: taking
+            // only the part before the first break truncated every later
+            // line. When the app enabled bracketed paste (?2004), wrap
+            // the batch in paste markers so a raw-mode editor receives
+            // it as one paste (newlines literal) instead of submitting
+            // per line; a trailing break still submits after the paste.
+            val normalized = new.text.replace("\r\n", "\n").replace('\r', '\n')
+            val inserted = termInsertedText(oldText, normalized)
+            if (termSnapshot.bracketedPaste && inserted.contains('\n')) {
+                val endsWithBreak = inserted.endsWith("\n")
+                sendInput(terminalPasteSequence(inserted.removeSuffix("\n"), enabled = true))
+                if (endsWithBreak) sendInput(byteArrayOf(13))
+                inputLine = TextFieldValue("")
+                ctrlArmed = false
+                altArmed = false
+                return
             }
-            submitLine()
+            val endsWithBreak = inserted.endsWith("\n")
+            val parts = inserted.removeSuffix("\n").split('\n')
+            parts.forEachIndexed { idx, part ->
+                if (part.isNotEmpty()) sendInput(part.toByteArray(Charsets.UTF_8))
+                if (idx < parts.lastIndex || endsWithBreak) sendInput(byteArrayOf(13))
+            }
+            inputLine = if (endsWithBreak || parts.isEmpty()) {
+                TextFieldValue("")
+            } else {
+                val rest = parts.last()
+                TextFieldValue(rest, TextRange(rest.length))
+            }
+            if (endsWithBreak) {
+                ctrlArmed = false
+                altArmed = false
+            }
             return
         }
         if (new.text == oldText) {
@@ -497,8 +582,26 @@ fun TerminalRoot(
                 LaunchedEffect(termSnapshot) {
                     // A full-screen frame is pinned to the viewport; scrolling
                     // to the bottom on every repaint would hide its top.
-                    // Scrollback (main screen) still follows new output.
-                    if (!termSnapshot.altScreen) termScroll.scrollTo(termScroll.maxValue)
+                    // Scrollback (main screen) follows new output only while
+                    // the user is at the bottom (see followOutput below):
+                    // jumping on every chunk fought a user scrolling up to
+                    // read earlier output.
+                    if (!termSnapshot.altScreen && followOutput) {
+                        termScroll.scrollTo(termScroll.maxValue)
+                    }
+                }
+                LaunchedEffect(termScroll.maxValue) {
+                    if (!termSnapshot.altScreen && followOutput) {
+                        termScroll.scrollTo(termScroll.maxValue)
+                    }
+                }
+                LaunchedEffect(termScroll) {
+                    snapshotFlow { termScroll.value }
+                        .collect { value ->
+                            if (termScroll.isScrollInProgress) {
+                                followOutput = value >= termScroll.maxValue - 2
+                            }
+                        }
                 }
                 // Invisible IME editor: typing goes straight to the terminal
                 // surface (the shell echoes there); this field only drives the
@@ -511,6 +614,23 @@ fun TerminalRoot(
                         .onFocusChanged { if (it.isFocused) keyboard?.show() }
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            // Physical Ctrl+letter (hardware keyboards):
+                            // send the control byte instead of letting the
+                            // letter reach the editor as plain text.
+                            val androidKeyCode = event.nativeKeyEvent.keyCode
+                            if (event.nativeKeyEvent.isCtrlPressed &&
+                                androidKeyCode in android.view.KeyEvent.KEYCODE_A..android.view.KeyEvent.KEYCODE_Z
+                            ) {
+                                val letter = ('A'.code + androidKeyCode - android.view.KeyEvent.KEYCODE_A).toChar()
+                                val bytes = mutableListOf<Byte>()
+                                if (altArmed) bytes.add(27)
+                                bytes.add(ctrlByte(letter))
+                                altArmed = false
+                                ctrlArmed = false
+                                sendInput(bytes.toByteArray())
+                                if (letter == 'C' || letter == 'U') inputLine = TextFieldValue("")
+                                return@onPreviewKeyEvent true
+                            }
                             when (event.key) {
                                 Key.Backspace -> {
                                     if (inputLine.text.isEmpty()) {
@@ -519,39 +639,54 @@ fun TerminalRoot(
                                         false
                                     }
                                 }
+                                Key.Delete -> {
+                                    sendExtraKey(byteArrayOf(27, '['.code.toByte(), '3'.code.toByte(), '~'.code.toByte()))
+                                    val sel = inputLine.selection
+                                    if (sel.collapsed && sel.start < inputLine.text.length) {
+                                        val t = inputLine.text.removeRange(sel.start, sel.start + 1)
+                                        inputLine = TextFieldValue(t, TextRange(sel.start))
+                                    }
+                                    true
+                                }
                                 Key.Enter, Key.NumPadEnter -> {
                                     submitLine(); true
                                 }
                                 Key.Tab -> {
-                                    sendExtraKey(byteArrayOf(9)); true
+                                    sendExtraKey(byteArrayOf(9))
+                                    moveEditorCursorTo(inputLine.text.length)
+                                    true
                                 }
                                 Key.Escape -> {
                                     sendExtraKey(ESC_B); true
                                 }
-                                Key.DirectionUp -> {
-                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'A'.code.toByte())); true
-                                }
-                                Key.DirectionDown -> {
-                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'B'.code.toByte())); true
-                                }
-                                Key.DirectionLeft -> {
-                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'D'.code.toByte())); true
-                                }
-                                Key.DirectionRight -> {
-                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'C'.code.toByte())); true
-                                }
-                                Key.MoveHome -> {
-                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'H'.code.toByte())); true
-                                }
-                                Key.MoveEnd -> {
-                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'F'.code.toByte())); true
-                                }
+                                Key.DirectionUp -> { sendCursorKey('A'); true }
+                                Key.DirectionDown -> { sendCursorKey('B'); true }
+                                Key.DirectionLeft -> { sendCursorKey('D'); true }
+                                Key.DirectionRight -> { sendCursorKey('C'); true }
+                                Key.MoveHome -> { sendCursorKey('H'); true }
+                                Key.MoveEnd -> { sendCursorKey('F'); true }
                                 Key.PageUp -> {
-                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), '5'.code.toByte(), '~'.code.toByte())); true
+                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), '5'.code.toByte(), '~'.code.toByte()))
+                                    moveEditorCursorTo(inputLine.text.length)
+                                    true
                                 }
                                 Key.PageDown -> {
-                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), '6'.code.toByte(), '~'.code.toByte())); true
+                                    sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), '6'.code.toByte(), '~'.code.toByte()))
+                                    moveEditorCursorTo(inputLine.text.length)
+                                    true
                                 }
+                                Key.F1 -> { sendExtraKey(terminalFunctionKeySequence(1)); true }
+                                Key.F2 -> { sendExtraKey(terminalFunctionKeySequence(2)); true }
+                                Key.F3 -> { sendExtraKey(terminalFunctionKeySequence(3)); true }
+                                Key.F4 -> { sendExtraKey(terminalFunctionKeySequence(4)); true }
+                                Key.F5 -> { sendExtraKey(terminalFunctionKeySequence(5)); true }
+                                Key.F6 -> { sendExtraKey(terminalFunctionKeySequence(6)); true }
+                                Key.F7 -> { sendExtraKey(terminalFunctionKeySequence(7)); true }
+                                Key.F8 -> { sendExtraKey(terminalFunctionKeySequence(8)); true }
+                                Key.F9 -> { sendExtraKey(terminalFunctionKeySequence(9)); true }
+                                Key.F10 -> { sendExtraKey(terminalFunctionKeySequence(10)); true }
+                                Key.F11 -> { sendExtraKey(terminalFunctionKeySequence(11)); true }
+                                Key.F12 -> { sendExtraKey(terminalFunctionKeySequence(12)); true }
                                 else -> false
                             }
                         },
@@ -564,6 +699,9 @@ fun TerminalRoot(
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.None,
                         keyboardType = KeyboardType.Text,
+                        // Shell commands and paths must reach the shell
+                        // verbatim; autocorrect rewrites them in transit.
+                        autoCorrectEnabled = false,
                         imeAction = ImeAction.Send,
                     ),
                     keyboardActions = KeyboardActions(onSend = { submitLine() }),
@@ -581,17 +719,12 @@ fun TerminalRoot(
                     ExtraKey("ESC", Modifier.weight(1f)) { sendExtraKey(byteArrayOf(27)) }
                     ExtraKey("/", Modifier.weight(1f)) { sendExtraKey(byteArrayOf('/'.code.toByte())) }
                     ExtraKey("-", Modifier.weight(1f)) { sendExtraKey(byteArrayOf('-'.code.toByte())) }
-                    ExtraKey("HOME", Modifier.weight(1f)) {
-                        sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'H'.code.toByte()))
-                    }
-                    ExtraKey("↑", Modifier.weight(1f)) {
-                        sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'A'.code.toByte()))
-                    }
-                    ExtraKey("END", Modifier.weight(1f)) {
-                        sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'F'.code.toByte()))
-                    }
+                    ExtraKey("HOME", Modifier.weight(1f)) { sendCursorKey('H') }
+                    ExtraKey("↑", Modifier.weight(1f)) { sendCursorKey('A') }
+                    ExtraKey("END", Modifier.weight(1f)) { sendCursorKey('F') }
                     ExtraKey("PGUP", Modifier.weight(1f)) {
                         sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), '5'.code.toByte(), '~'.code.toByte()))
+                        moveEditorCursorTo(inputLine.text.length)
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth()) {
@@ -599,17 +732,12 @@ fun TerminalRoot(
                     ExtraKey("CTRL", Modifier.weight(1f), armed = ctrlArmed) { ctrlArmed = !ctrlArmed }
                     ExtraKey("ALT", Modifier.weight(1f), armed = altArmed) { altArmed = !altArmed }
                     ExtraKey("ENTER", Modifier.weight(1f)) { submitLine() }
-                    ExtraKey("←", Modifier.weight(1f)) {
-                        sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'D'.code.toByte()))
-                    }
-                    ExtraKey("↓", Modifier.weight(1f)) {
-                        sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'B'.code.toByte()))
-                    }
-                    ExtraKey("→", Modifier.weight(1f)) {
-                        sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), 'C'.code.toByte()))
-                    }
+                    ExtraKey("←", Modifier.weight(1f)) { sendCursorKey('D') }
+                    ExtraKey("↓", Modifier.weight(1f)) { sendCursorKey('B') }
+                    ExtraKey("→", Modifier.weight(1f)) { sendCursorKey('C') }
                     ExtraKey("PGDN", Modifier.weight(1f)) {
                         sendExtraKey(ESC_B + byteArrayOf('['.code.toByte(), '6'.code.toByte(), '~'.code.toByte()))
+                        moveEditorCursorTo(inputLine.text.length)
                     }
                 }
             }
@@ -648,7 +776,11 @@ fun TerminalRoot(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        if (openingShell) "Opening shell…" else "No live shell is attached. Run a command from chat and its finished output appears above, or open one here.",
+                        when {
+                            openingShell -> "Opening shell…"
+                            shellExitCode != null -> "Shell exited (code $shellExitCode). Open a new shell here; finished runs from chat still appear above."
+                            else -> "No live shell is attached. Run a command from chat and its finished output appears above, or open one here."
+                        },
                         style = ShiinaType.Caption, color = c.ink2,
                         modifier = Modifier.weight(1f),
                     )
@@ -667,7 +799,143 @@ fun TerminalRoot(
 
 private val ESC_B = byteArrayOf(27)
 
-/** Immutable display snapshot: trimmed lines plus the cursor cell to highlight. */
+/** Per-cell rendition from SGR: ARGB colours (null = theme default) plus text attributes. */
+internal data class TermCellStyle(
+    val fg: Int? = null,
+    val bg: Int? = null,
+    val bold: Boolean = false,
+    val dim: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val blink: Boolean = false,
+    val reverse: Boolean = false,
+    val strike: Boolean = false,
+    val invisible: Boolean = false,
+)
+
+/**
+ * One terminal cell. [ch] is the text to draw ("" for the second half of a
+ * wide char, which occupies a column but draws nothing itself; combining
+ * marks are folded into the base cell's [ch]). [width] is 2 for a wide
+ * char's first cell, 0 for its continuation, else 1.
+ */
+internal data class TermCell(
+    val ch: String,
+    val style: TermCellStyle = TermCellStyle(),
+    val width: Int = 1,
+)
+
+private val ANSI_NORMAL = intArrayOf(
+    0xFF000000.toInt(), 0xFFAA0000.toInt(), 0xFF00AA00.toInt(), 0xFFAA5500.toInt(),
+    0xFF0000AA.toInt(), 0xFFAA00AA.toInt(), 0xFF00AAAA.toInt(), 0xFFAAAAAA.toInt(),
+)
+private val ANSI_BRIGHT = intArrayOf(
+    0xFF555555.toInt(), 0xFFFF5555.toInt(), 0xFF55FF55.toInt(), 0xFFFFFF55.toInt(),
+    0xFF5555FF.toInt(), 0xFFFF55FF.toInt(), 0xFF55FFFF.toInt(), 0xFFFFFFFF.toInt(),
+)
+
+private fun argb(r: Int, g: Int, b: Int): Int =
+    0xFF000000.toInt() or ((r.coerceIn(0, 255)) shl 16) or ((g.coerceIn(0, 255)) shl 8) or b.coerceIn(0, 255)
+
+/** xterm 16-colour palette entry (normal or bright) as ARGB. */
+internal fun ansi16Color(index: Int, bright: Boolean): Int {
+    val i = index.coerceIn(0, 7)
+    return if (bright) ANSI_BRIGHT[i] else ANSI_NORMAL[i]
+}
+
+/** xterm 256-colour palette entry (16 base + 6x6x6 cube + 24 greys) as ARGB. */
+internal fun ansi256Color(index: Int): Int {
+    val i = index.coerceIn(0, 255)
+    return when {
+        i < 8 -> ANSI_NORMAL[i]
+        i < 16 -> ANSI_BRIGHT[i - 8]
+        i < 232 -> {
+            val levels = intArrayOf(0, 95, 135, 175, 215, 255)
+            val n = i - 16
+            argb(levels[n / 36], levels[(n / 6) % 6], levels[n % 6])
+        }
+        else -> {
+            val v = 8 + 10 * (i - 232)
+            argb(v, v, v)
+        }
+    }
+}
+
+/** Display width of a code point: 0 combining/zero-width, 2 wide (CJK, emoji), else 1. */
+internal fun terminalCharWidth(cp: Int): Int {
+    if (cp == 0 || cp < 32 || cp in 0x7F..0x9F) return 0
+    val combining = cp in 0x0300..0x036F || cp in 0x0483..0x0489 || cp in 0x0591..0x05BD ||
+        cp in 0x0610..0x061A || cp in 0x064B..0x065F || cp == 0x0670 || cp in 0x06D6..0x06ED ||
+        cp == 0x0711 || cp in 0x0730..0x074A || cp in 0x07A6..0x07B0 || cp in 0x07EB..0x07F3 ||
+        cp in 0x0816..0x082D || cp in 0x0859..0x085B || cp in 0x08D4..0x0902 ||
+        cp in 0x093A..0x0957 || cp in 0x0962..0x0963 || cp in 0x1AB0..0x1AFF ||
+        cp in 0x1DC0..0x1DFF || cp in 0x20D0..0x20FF || cp in 0xFE00..0xFE0F ||
+        cp in 0xFE20..0xFE2F || cp in 0x200B..0x200F || cp in 0x202A..0x202E ||
+        cp in 0x2060..0x2064
+    if (combining) return 0
+    val wide = cp in 0x1100..0x115F || cp in 0x2329..0x232A || cp in 0x2E80..0x303E ||
+        cp in 0x3041..0x33FF || cp in 0x3400..0x4DBF || cp in 0x4E00..0x9FFF ||
+        cp in 0xA000..0xA4CF || cp in 0xAC00..0xD7A3 || cp in 0xF900..0xFAFF ||
+        cp in 0xFE10..0xFE19 || cp in 0xFE30..0xFE6F || cp in 0xFF00..0xFF60 ||
+        cp in 0xFFE0..0xFFE6 || cp in 0x1F300..0x1F64F || cp in 0x1F680..0x1F6FF ||
+        cp in 0x1F900..0x1F9FF || cp in 0x1FA70..0x1FAFF || cp in 0x20000..0x2FFFD ||
+        cp in 0x30000..0x3FFFD
+    return if (wide) 2 else 1
+}
+
+/** Bytes for a cursor key ([kind] in A/B/C/D/H/F), honouring application-cursor mode (?1). */
+internal fun terminalCursorKey(kind: Char, appCursorKeys: Boolean): ByteArray {
+    val seq = when {
+        appCursorKeys -> when (kind) {
+            'A' -> "\u001BOA"
+            'B' -> "\u001BOB"
+            'C' -> "\u001BOC"
+            'D' -> "\u001BOD"
+            'H' -> "\u001BOH"
+            'F' -> "\u001BOF"
+            else -> "\u001B[A"
+        }
+        else -> "\u001B[" + kind
+    }
+    return seq.toByteArray(Charsets.UTF_8)
+}
+
+/** Bytes for function key [n] (1..12) in xterm encoding. */
+internal fun terminalFunctionKeySequence(n: Int): ByteArray = when (n) {
+    1 -> "\u001BOP"
+    2 -> "\u001BOQ"
+    3 -> "\u001BOR"
+    4 -> "\u001BOS"
+    5 -> "\u001B[15~"
+    6 -> "\u001B[17~"
+    7 -> "\u001B[18~"
+    8 -> "\u001B[19~"
+    9 -> "\u001B[20~"
+    10 -> "\u001B[21~"
+    11 -> "\u001B[23~"
+    12 -> "\u001B[24~"
+    else -> ""
+}.toByteArray(Charsets.UTF_8)
+
+/** [text] wrapped in bracketed-paste markers when [enabled], else verbatim. */
+internal fun terminalPasteSequence(text: String, enabled: Boolean): ByteArray {
+    if (!enabled) return text.toByteArray(Charsets.UTF_8)
+    val safe = text.replace("\u001B[201~", "")
+    return ("\u001B[200~$safe\u001B[201~").toByteArray(Charsets.UTF_8)
+}
+
+/** Text inserted going from editor content [oldText] to [newText] (prefix/suffix diff). */
+internal fun termInsertedText(oldText: String, newText: String): String {
+    var prefix = 0
+    while (prefix < minOf(oldText.length, newText.length) && oldText[prefix] == newText[prefix]) prefix++
+    var suffix = 0
+    while (suffix < oldText.length - prefix && suffix < newText.length - prefix &&
+        oldText[oldText.lastIndex - suffix] == newText[newText.lastIndex - suffix]
+    ) suffix++
+    return if (prefix + suffix >= newText.length) "" else newText.substring(prefix, newText.length - suffix)
+}
+
+/** Immutable display snapshot: trimmed lines, per-cell styles, plus the cursor cell to highlight. */
 internal data class TermSnapshot(
     val lines: List<String>,
     val cursorRow: Int,
@@ -679,43 +947,116 @@ internal data class TermSnapshot(
     val sgrMouse: Boolean = false,
     /** URXVT mouse encoding (?1015); only used when SGR is off. */
     val urxvtMouse: Boolean = false,
+    /** Per-cell text/styles aligned with [lines]; empty for a hand-built snapshot. */
+    val cells: List<List<TermCell>> = emptyList(),
+    /** Cursor visibility (?25); hidden cursors (vim, TUIs) draw no block. */
+    val cursorVisible: Boolean = true,
+    /** Application cursor keys (?1): arrows/Home/End encode as ESC O x. */
+    val appCursorKeys: Boolean = false,
+    /** Bracketed paste (?2004): pasted batches are wrapped in paste markers. */
+    val bracketedPaste: Boolean = false,
 ) {
     val isEmpty: Boolean get() = lines.all { it.isBlank() }
 }
 
-/** Snapshot -> annotated text with the terminal cursor drawn as an inverted cell. */
+/** Snapshot -> annotated text with SGR colours/attributes and the terminal cursor drawn inverted. */
 private fun buildTermAnnotated(snap: TermSnapshot, ink: Color, surface: Color): AnnotatedString =
     buildAnnotatedString {
-        snap.lines.forEachIndexed { row, line ->
-            if (row > 0) append('\n')
-            if (row == snap.cursorRow) {
-                val col = snap.cursorCol.coerceIn(0, line.length)
-                append(line.substring(0, col))
-                withStyle(SpanStyle(background = ink, color = surface)) {
-                    append(if (col < line.length) line[col].toString() else " ")
+        fun styleFor(cell: TermCell, isCursor: Boolean): SpanStyle {
+            val fgBase = cell.style.fg?.let { Color(it) } ?: ink
+            val bgBase = cell.style.bg?.let { Color(it) } ?: surface
+            var fg = if (cell.style.reverse) bgBase else fgBase
+            var bg = if (cell.style.reverse) fgBase else bgBase
+            if (cell.style.invisible) fg = bg
+            if (cell.style.dim) fg = fg.copy(alpha = fg.alpha * 0.55f)
+            var hasBg = cell.style.bg != null || cell.style.reverse
+            if (isCursor) {
+                val tmp = fg
+                fg = bg
+                bg = tmp
+                hasBg = true
+            }
+            var decoration = TextDecoration.None
+            if (cell.style.underline) decoration += TextDecoration.Underline
+            if (cell.style.strike) decoration += TextDecoration.LineThrough
+            return SpanStyle(
+                color = fg,
+                background = if (hasBg) bg else Color.Unspecified,
+                fontWeight = if (cell.style.bold) FontWeight.Bold else FontWeight.Normal,
+                fontStyle = if (cell.style.italic) FontStyle.Italic else FontStyle.Normal,
+                textDecoration = decoration,
+            )
+        }
+        if (snap.cells.isEmpty()) {
+            // Hand-built snapshot (no cells): plain text plus the cursor cell.
+            snap.lines.forEachIndexed { row, line ->
+                if (row > 0) append('\n')
+                if (snap.cursorVisible && row == snap.cursorRow) {
+                    val col = snap.cursorCol.coerceIn(0, line.length)
+                    append(line.substring(0, col))
+                    withStyle(SpanStyle(background = ink, color = surface)) {
+                        append(if (col < line.length) line[col].toString() else " ")
+                    }
+                    if (col < line.length) append(line.substring(col + 1))
+                } else {
+                    append(line)
                 }
-                if (col < line.length) append(line.substring(col + 1))
-            } else {
-                append(line)
+            }
+            return@buildAnnotatedString
+        }
+        snap.lines.forEachIndexed { row, _ ->
+            if (row > 0) append('\n')
+            val rowCells = snap.cells.getOrElse(row) { emptyList() }
+            var cursorIndex = if (snap.cursorVisible && row == snap.cursorRow) snap.cursorCol else -1
+            if (cursorIndex > 0 && cursorIndex < rowCells.size && rowCells[cursorIndex].width == 0) {
+                cursorIndex--
+            }
+            var runText = StringBuilder()
+            var runStyle: SpanStyle? = null
+            fun flushRun() {
+                val s = runStyle
+                if (s != null && runText.isNotEmpty()) {
+                    withStyle(s) { append(runText.toString()) }
+                    runText = StringBuilder()
+                }
+            }
+            rowCells.forEachIndexed { idx, cell ->
+                val style = styleFor(cell, idx == cursorIndex)
+                if (runStyle != null && style != runStyle) flushRun()
+                runStyle = style
+                runText.append(cell.ch)
+            }
+            flushRun()
+            if (snap.cursorVisible && row == snap.cursorRow && snap.cursorCol >= rowCells.size) {
+                val gap = (snap.cursorCol - rowCells.size).coerceAtLeast(0)
+                if (gap > 0) append(" ".repeat(gap))
+                withStyle(SpanStyle(background = ink, color = surface)) { append(" ") }
             }
         }
     }
 
 /**
- * Minimal VT100/xterm screen model for the live shell.
+ * VT100/xterm screen model for the live shell.
  *
  * Plain-text rendering (strip escapes, CR -> newline) mangles every
  * full-screen CLI: CR overwrites, cursor-addressed frames and
  * alternate-screen TUIs (opencode, vim, progress bars) collapse into
- * concatenated garbage. This model keeps a line buffer with a cursor,
- * handles the common CSI moves/erase/insert/delete ops, SGR (dropped:
- * single-colour display), OSC/DCS strings, the DEC graphics charset and
- * the alternate screen (?1049/?47). Parser state persists across chunks,
- * so escape sequences split over reads still parse.
+ * concatenated garbage. This model keeps a per-cell grid with a cursor,
+ * handles the common CSI moves/erase/insert/delete ops, SGR colours and
+ * attributes (16/256/RGB, bold/dim/italic/underline/blink/reverse/strike/
+ * invisible, colon and semicolon extended forms), scroll regions
+ * (DECSTBM), insert mode, autowrap (?7), cursor visibility (?25),
+ * application cursor keys (?1), bracketed paste (?2004), wide and
+ * combining characters, OSC/DCS strings, the DEC graphics charset and
+ * the alternate screen (?1049/?47). Terminal queries (primary/secondary
+ * DA, cursor position, window size in cells) are queued in
+ * [pendingResponses] for the reader to write back to the shell. Parser
+ * state persists across chunks, so escape sequences split over reads
+ * still parse.
  */
 internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
-    private var lines = mutableListOf(StringBuilder())
-    private var mainLines: MutableList<StringBuilder>? = null
+    private var lines = mutableListOf(mutableListOf<TermCell>())
+    private var mainLines: MutableList<MutableList<TermCell>>? = null
     private var mainCursorRow = 0
     private var mainCursorCol = 0
     private var altScreen = false
@@ -730,7 +1071,22 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
     private var cursorCol = 0
     private var savedRow = 0
     private var savedCol = 0
+    private var savedStyle = TermCellStyle()
+    private var savedDecGraphics = false
+    private var savedPendingWrap = false
     private var decGraphics = false
+    private var currentStyle = TermCellStyle()
+    private var cursorVisible = true
+    private var autoWrap = true
+    private var insertMode = false
+    private var appCursorKeys = false
+    private var bracketedPaste = false
+    private var scrollTop = 0
+    private var scrollBottom = (rows - 1).coerceAtLeast(0)
+    private var regionSet = false
+    private var lastPrintedCodePoint = -1
+    private var lastPrintedText = ""
+    private val pendingResponses = mutableListOf<String>()
     // DECAWM deferred wrap: set after writing the last column; the cursor
     // stays in that cell until the next printable char actually wraps.
     private var pendingWrap = false
@@ -740,13 +1096,34 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
     private var parse = Parse.Normal
     private val csiParams = StringBuilder()
 
-    // feed() runs on the reader's IO thread while resize() runs on the main
-    // thread (surface measuring); locking the grid keeps a resize from
-    // landing mid-frame and splicing two frames together.
     @Synchronized
     fun feed(text: String): TermSnapshot {
-        for (ch in text) step(ch)
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            if (ch.isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate()) {
+                stepCodePoint(text.codePointAt(i))
+                i += 2
+            } else {
+                step(ch)
+                i++
+            }
+        }
         return snapshot()
+    }
+
+    /** Responses to terminal queries seen since the last drain, in order. */
+    @Synchronized
+    fun drainResponses(): List<String> {
+        val out = pendingResponses.toList()
+        pendingResponses.clear()
+        return out
+    }
+
+    /** Blank the screen and rendition (a fresh shell attaches to a clean grid). */
+    @Synchronized
+    fun clear() {
+        reset()
     }
 
     /**
@@ -761,29 +1138,64 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
         cols = newCols.coerceAtLeast(1)
         rows = newRows.coerceAtLeast(1)
         cursorCol = cursorCol.coerceIn(0, cols - 1)
+        if (!regionSet) {
+            scrollTop = 0
+            scrollBottom = rows - 1
+        } else {
+            scrollTop = scrollTop.coerceIn(0, rows - 1)
+            scrollBottom = scrollBottom.coerceIn(scrollTop, rows - 1)
+        }
         if (altScreen) {
             cursorRow = cursorRow.coerceIn(0, rows - 1)
             while (lines.size > rows) lines.removeAt(lines.lastIndex)
-            while (lines.size < rows) lines.add(StringBuilder())
+            while (lines.size < rows) lines.add(newRow())
         }
     }
 
     @Synchronized
     fun snapshot(): TermSnapshot {
-        val out = lines.map { it.toString().trimEnd() }.toMutableList()
-        while (out.size <= cursorRow) out.add("")
-        var end = out.size
-        while (end > cursorRow + 1 && out[end - 1].isEmpty()) end--
+        if (lines.isEmpty()) lines.add(newRow())
+        val renderedCells = lines.map { row ->
+            // Trailing default blanks are trimmed (a prompt line's tail is
+            // not part of the text), but a blank carrying a background or
+            // any attribute is content (status lines, progress bars).
+            val end = row.indexOfLast { cell ->
+                cell.ch.isNotEmpty() && !(cell.width == 1 && cell.ch == " " && cell.style == TermCellStyle())
+            } + 1
+            row.subList(0, end.coerceIn(0, row.size)).toList()
+        }.toMutableList()
+        val renderedLines = renderedCells.map { row -> row.joinToString("") { it.ch } }.toMutableList()
+        while (renderedLines.size <= cursorRow) {
+            renderedLines.add("")
+            renderedCells.add(emptyList())
+        }
+        var end = renderedLines.size
+        fun defaultBlankRow(r: Int): Boolean =
+            renderedCells[r].all { it.width == 1 && it.ch == " " && it.style == TermCellStyle() }
+        while (end > cursorRow + 1 && defaultBlankRow(end - 1)) end--
         return TermSnapshot(
-            out.subList(0, end).toList(),
+            renderedLines.subList(0, end).toList(),
             cursorRow,
             cursorCol.coerceIn(0, cols - 1),
             altScreen,
             mouseReport,
             sgrMouse,
             urxvtMouse,
+            renderedCells.subList(0, end).toList(),
+            cursorVisible,
+            appCursorKeys,
+            bracketedPaste,
         )
     }
+
+    private fun newRow(): MutableList<TermCell> = mutableListOf()
+
+    private fun erasedStyle(): TermCellStyle {
+        val bg = if (currentStyle.reverse) currentStyle.fg ?: currentStyle.bg else currentStyle.bg
+        return if (bg != null) TermCellStyle(bg = bg) else TermCellStyle()
+    }
+
+    private fun blankCell(): TermCell = TermCell(" ", erasedStyle(), 1)
 
     private fun step(ch: Char) {
         when (parse) {
@@ -808,6 +1220,15 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
                 decGraphics = ch == '0'
                 parse = Parse.Normal
             }
+        }
+    }
+
+    private fun stepCodePoint(cp: Int) {
+        if (parse != Parse.Normal) return
+        if (cp < 128) {
+            normal(cp.toChar())
+        } else {
+            putCodePoint(cp, String(Character.toChars(cp)))
         }
     }
 
@@ -876,7 +1297,8 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
     private fun csi(final: Char) {
         val raw = csiParams.toString()
         val isPrivate = raw.firstOrNull() == '?'
-        val parts = raw.trimStart('?', '>', '=', '!').split(';').map { part ->
+        val publicRaw = raw.trimStart('?', '>', '=', '!')
+        val parts = publicRaw.split(';').map { part ->
             part.filter { it.isDigit() }.toIntOrNull() ?: 0
         }
         fun p(index: Int, def: Int): Int {
@@ -886,11 +1308,11 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
         // Cursor-addressing sequences cancel a deferred wrap (they place the
         // cursor explicitly); SGR/erase leave it armed so the next printable
         // char still wraps from the last column.
-        if (final in "ABCDEFfGHdsu`") pendingWrap = false
+        if (final in "ABCDEFfGHdearsu`Z") pendingWrap = false
         when (final) {
             'A' -> cursorRow = maxOf(0, cursorRow - p(0, 1))
-            'B' -> cursorRow += p(0, 1)
-            'C' -> cursorCol = minOf(cols, cursorCol + p(0, 1))
+            'B', 'e' -> cursorRow += p(0, 1)
+            'C', 'a' -> cursorCol = minOf(cols, cursorCol + p(0, 1))
             'D' -> cursorCol = maxOf(0, cursorCol - p(0, 1))
             'E' -> {
                 cursorRow += p(0, 1)
@@ -914,19 +1336,40 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
             'L' -> insertLines(p(0, 1))
             'M' -> deleteLines(p(0, 1))
             'S' -> scrollUp(p(0, 1))
-            'T' -> scrollDown(p(0, 1))
+            'T' -> if (parts.size <= 1) scrollDown(p(0, 1))
+            'b' -> repeatLast(p(0, 1))
+            'r' -> if (!isPrivate) setScrollRegion(parts, publicRaw.isNotBlank())
             's' -> saveCursor()
             'u' -> restoreCursor()
             'h' -> modes(parts, isPrivate, enable = true)
             'l' -> modes(parts, isPrivate, enable = false)
-            else -> Unit // SGR 'm' and everything else: single-colour display
+            'm' -> if (!isPrivate) applySgr(raw)
+            'c' -> pendingResponses.add(
+                if (raw.startsWith(">")) "\u001B[>0;277;0c" else "\u001B[?62;22c"
+            )
+            'n' -> when (p(0, 0)) {
+                5 -> pendingResponses.add("\u001B[0n")
+                6 -> pendingResponses.add("\u001B[${cursorRow + 1};${cursorCol + 1}R")
+                else -> Unit
+            }
+            't' -> if (parts.firstOrNull() == 14 || parts.firstOrNull() == 18) {
+                pendingResponses.add("\u001B[8;$rows;${cols}t")
+            }
+            'Z' -> repeat(p(0, 1)) {
+                cursorCol = if (cursorCol <= 0) 0 else (((cursorCol - 1) / 8) * 8)
+            }
+            else -> Unit
         }
         if (altScreen) cursorRow = cursorRow.coerceIn(0, rows - 1)
         ensureRow(cursorRow)
     }
 
     private fun modes(parts: List<Int>, isPrivate: Boolean, enable: Boolean) {
-        if (!isPrivate) return
+        if (!isPrivate) {
+            // Insert mode (IRM, CSI 4h/l) is the one non-private mode tracked.
+            if (parts.contains(4)) insertMode = enable
+            return
+        }
         if (parts.any { it == 1049 || it == 47 || it == 1047 }) setAltScreen(enable)
         // Mouse reporting: 1000 click, 1002 button-event, 1003 any-event;
         // 1006 SGR and 1015 URXVT select the encoding. Each mode is its own
@@ -934,43 +1377,324 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
         // taps are only forwarded while a tracking level is on.
         for (mode in parts) {
             when (mode) {
+                1048 -> if (enable) saveCursor() else restoreCursor()
                 1000 -> mouseReport = if (enable) 1 else if (mouseReport == 1) 0 else mouseReport
                 1002 -> mouseReport = if (enable) 2 else if (mouseReport == 2) 0 else mouseReport
                 1003 -> mouseReport = if (enable) 3 else if (mouseReport == 3) 0 else mouseReport
                 1006 -> sgrMouse = enable
                 1015 -> urxvtMouse = enable
+                25 -> cursorVisible = enable
+                7 -> {
+                    autoWrap = enable
+                    if (!enable) pendingWrap = false
+                }
+                1 -> appCursorKeys = enable
+                2004 -> bracketedPaste = enable
             }
         }
     }
 
+    private fun applySgrCode(code: Int) {
+        val st = currentStyle
+        currentStyle = when (code) {
+            0 -> TermCellStyle()
+            1 -> st.copy(bold = true)
+            2 -> st.copy(dim = true)
+            3 -> st.copy(italic = true)
+            4 -> st.copy(underline = true)
+            5, 6 -> st.copy(blink = true)
+            7 -> st.copy(reverse = true)
+            8 -> st.copy(invisible = true)
+            9 -> st.copy(strike = true)
+            21 -> st.copy(bold = false)
+            22 -> st.copy(bold = false, dim = false)
+            23 -> st.copy(italic = false)
+            24 -> st.copy(underline = false)
+            25 -> st.copy(blink = false)
+            27 -> st.copy(reverse = false)
+            28 -> st.copy(invisible = false)
+            29 -> st.copy(strike = false)
+            in 30..37 -> st.copy(fg = ansi16Color(code - 30, bright = false))
+            39 -> st.copy(fg = null)
+            in 40..47 -> st.copy(bg = ansi16Color(code - 40, bright = false))
+            49 -> st.copy(bg = null)
+            in 90..97 -> st.copy(fg = ansi16Color(code - 90, bright = true))
+            in 100..107 -> st.copy(bg = ansi16Color(code - 100, bright = true))
+            else -> st
+        }
+    }
+
+    private fun extendedSgrColor(mode: Int, values: List<Int>): Int? = when (mode) {
+        5 -> values.firstOrNull()?.let { ansi256Color(it) }
+        2 -> if (values.size >= 3) argb(values[0], values[1], values[2]) else null
+        else -> null
+    }
+
+    private fun applyExtended(fg: Boolean?, color: Int?) {
+        if (color == null) return
+        currentStyle = when (fg) {
+            true -> currentStyle.copy(fg = color)
+            false -> currentStyle.copy(bg = color)
+            null -> currentStyle // underline colour (58): accepted, not rendered
+        }
+    }
+
+    private fun applySgr(raw: String) {
+        if (raw.isEmpty()) {
+            currentStyle = TermCellStyle()
+            return
+        }
+        val tokens = raw.split(';')
+        var i = 0
+        while (i < tokens.size) {
+            val token = tokens[i].trim()
+            if (token.contains(':')) {
+                val sub = token.split(':').map { it.toIntOrNull() ?: 0 }
+                when (sub.firstOrNull() ?: 0) {
+                    38, 48, 58 -> {
+                        val mode = sub.getOrNull(1) ?: 0
+                        val values = when {
+                            mode == 2 && sub.size >= 6 -> sub.drop(3)
+                            mode == 2 -> sub.drop(2)
+                            else -> sub.drop(2)
+                        }
+                        applyExtended(
+                            fg = when (sub[0]) {
+                                38 -> true
+                                48 -> false
+                                else -> null
+                            },
+                            color = extendedSgrColor(mode, values),
+                        )
+                    }
+                    4 -> currentStyle = currentStyle.copy(underline = true)
+                    else -> applySgrCode(sub.firstOrNull() ?: 0)
+                }
+                i++
+                continue
+            }
+            val code = token.toIntOrNull() ?: 0
+            when (code) {
+                38, 48, 58 -> {
+                    val mode = tokens.getOrNull(i + 1)?.trim()?.filter { it.isDigit() }?.toIntOrNull()
+                    val nums = tokens.drop(i + 2).take(3).map { it.trim().filter { c -> c.isDigit() }.toIntOrNull() ?: 0 }
+                    applyExtended(
+                        fg = when (code) {
+                            38 -> true
+                            48 -> false
+                            else -> null
+                        },
+                        color = if (mode != null) extendedSgrColor(mode, nums) else null,
+                    )
+                    i += when (mode) {
+                        5 -> 3
+                        2 -> 5
+                        else -> 1
+                    }
+                    continue
+                }
+                else -> applySgrCode(code)
+            }
+            i++
+        }
+    }
+
     private fun putChar(ch: Char) {
+        putCodePoint(ch.code, ch.toString())
+    }
+
+    private fun putCodePoint(cp: Int, text: String) {
+        val width = terminalCharWidth(cp)
+        if (width == 0) {
+            appendCombining(text)
+            return
+        }
         // Deferred wrap: a full-width TUI line ends exactly at the last
         // column; wrapping eagerly here made the following CR/LF or cursor
         // move start one line too low, shifting the rest of the frame and
         // splicing prompt text into neighbouring lines. Wrap only when the
-        // next printable char actually arrives.
+        // next printable char actually arrives. With autowrap off there is
+        // no wrap: the next char overwrites the last cell.
         if (pendingWrap) {
             pendingWrap = false
-            cursorCol = 0
-            lineFeed()
+            if (autoWrap) {
+                cursorCol = 0
+                lineFeed()
+            } else {
+                cursorCol = cols - 1
+            }
         }
         if (cursorCol >= cols) {
             cursorCol = 0
             lineFeed()
         }
+        // A wide char that cannot straddle the right edge wraps whole
+        // (autowrap) or is dropped to a blank (no autowrap).
+        if (width == 2 && cursorCol >= cols - 1) {
+            if (autoWrap) {
+                setCellAt(cursorCol, blankCell())
+                cursorCol = 0
+                lineFeed()
+            } else {
+                setCellAt(cursorCol, blankCell())
+                cursorCol = cols - 1
+                return
+            }
+        }
+        ensureRow(cursorRow)
+        if (insertMode) insertShift(width)
+        setCellAt(cursorCol, TermCell(text, currentStyle, width))
+        if (width == 2) setCellAt(cursorCol + 1, TermCell("", currentStyle, 0))
+        lastPrintedCodePoint = cp
+        lastPrintedText = text
+        val next = cursorCol + width
+        if (next >= cols) {
+            if (autoWrap) pendingWrap = true
+            cursorCol = cols - 1
+        } else {
+            cursorCol = next
+        }
+    }
+
+    private fun appendCombining(text: String) {
         ensureRow(cursorRow)
         val line = lines[cursorRow]
-        while (line.length < cursorCol) line.append(' ')
-        if (line.length == cursorCol) line.append(ch) else line[cursorCol] = ch
-        if (cursorCol >= cols - 1) pendingWrap = true else cursorCol++
+        var idx = if (pendingWrap) cursorCol else cursorCol - 1
+        if (idx >= line.size) idx = line.lastIndex
+        while (idx >= 0 && line[idx].width == 0) idx--
+        if (idx >= 0 && idx < line.size) {
+            val base = line[idx]
+            if (base.ch.isNotBlank()) line[idx] = base.copy(ch = base.ch + text)
+        }
+    }
+
+    private fun repeatLast(count: Int) {
+        if (lastPrintedCodePoint < 0) return
+        repeat(count.coerceIn(0, 1000)) { putCodePoint(lastPrintedCodePoint, lastPrintedText) }
+    }
+
+    private fun setCellAt(col: Int, cell: TermCell) {
+        ensureRow(cursorRow)
+        val line = lines[cursorRow]
+        while (line.size <= col) line.add(blankCell())
+        // Overwriting either half of a wide char blanks the other half, so
+        // no orphan continuation or stale wide glyph survives.
+        val existing = line[col]
+        if (existing.width == 2 && col + 1 < line.size && line[col + 1].width == 0) {
+            line[col + 1] = blankCell()
+        }
+        if (existing.width == 0 && col > 0 && line[col - 1].width == 2) {
+            line[col - 1] = blankCell()
+        }
+        line[col] = cell
+    }
+
+    private fun insertShift(width: Int) {
+        ensureRow(cursorRow)
+        val line = lines[cursorRow]
+        while (line.size < cursorCol) line.add(blankCell())
+        repeat(width) { line.add(cursorCol, blankCell()) }
+        fixWidePairs(line)
+        while (line.size > cols) line.removeAt(line.lastIndex)
+        if (line.isNotEmpty() && line.lastIndex == cols - 1 && line[line.lastIndex].width == 2) {
+            line[line.lastIndex] = blankCell()
+        }
+    }
+
+    private fun fixWidePairs(line: MutableList<TermCell>) {
+        val fixed = mutableListOf<TermCell>()
+        var i = 0
+        while (i < line.size) {
+            val cell = line[i]
+            when {
+                cell.width == 0 -> {
+                    fixed.add(blankCell())
+                    i++
+                }
+                cell.width == 2 -> {
+                    fixed.add(cell)
+                    if (i + 1 < line.size && line[i + 1].width == 0 && line[i + 1].ch.isEmpty()) {
+                        fixed.add(line[i + 1])
+                        i += 2
+                    } else {
+                        fixed.add(TermCell("", cell.style, 0))
+                        i++
+                    }
+                }
+                else -> {
+                    fixed.add(cell)
+                    i++
+                }
+            }
+        }
+        line.clear()
+        line.addAll(fixed)
+    }
+
+    private fun blankRange(line: MutableList<TermCell>, from: Int, toInclusive: Int) {
+        var f = from.coerceAtLeast(0)
+        var t = toInclusive.coerceAtMost(line.lastIndex)
+        if (line.isEmpty() || f > t) return
+        if (f > 0 && line[f].width == 0) f--
+        if (t < line.lastIndex && line[t].width == 2) t++
+        for (idx in f..t) line[idx] = blankCell()
+    }
+
+    private fun setScrollRegion(parts: List<Int>, hasParams: Boolean) {
+        if (!hasParams) {
+            resetScrollRegion()
+            return
+        }
+        fun part(index: Int, def: Int): Int {
+            val v = parts.getOrNull(index) ?: 0
+            return if (v <= 0) def else v
+        }
+        val top = part(0, 1)
+        val bottom = part(1, rows)
+        if (top < bottom && top in 1..rows && bottom in 1..rows) {
+            scrollTop = top - 1
+            scrollBottom = bottom - 1
+            regionSet = true
+            cursorRow = scrollTop
+            cursorCol = 0
+        } else {
+            resetScrollRegion()
+        }
+        ensureRow(cursorRow)
+    }
+
+    private fun resetScrollRegion() {
+        scrollTop = 0
+        scrollBottom = (rows - 1).coerceAtLeast(0)
+        regionSet = false
+    }
+
+    private fun scrollUpRegion(count: Int) {
+        if (scrollBottom < scrollTop) return
+        ensureRow(scrollBottom)
+        repeat(count.coerceAtLeast(0)) {
+            if (lines.size > scrollTop) lines.removeAt(scrollTop)
+            lines.add(scrollBottom.coerceAtMost(lines.size), newRow())
+        }
+    }
+
+    private fun scrollDownRegion(count: Int) {
+        if (scrollBottom < scrollTop) return
+        ensureRow(scrollBottom)
+        repeat(count.coerceAtLeast(0)) {
+            if (lines.size > scrollBottom) lines.removeAt(scrollBottom)
+            lines.add(scrollTop.coerceAtMost(lines.size), newRow())
+        }
     }
 
     private fun lineFeed() {
         pendingWrap = false
         if (cursorCol >= cols) cursorCol = cols - 1
-        if (altScreen && cursorRow >= rows - 1) {
+        if (regionSet && cursorRow == scrollBottom) {
+            scrollUpRegion(1)
+        } else if (altScreen && cursorRow >= rows - 1) {
             lines.removeAt(0)
-            lines.add(StringBuilder())
+            lines.add(newRow())
         } else {
             cursorRow++
             ensureRow(cursorRow)
@@ -978,8 +1702,10 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
     }
 
     private fun reverseIndex() {
-        if (altScreen && cursorRow == 0) {
-            lines.add(0, StringBuilder())
+        if (regionSet && cursorRow == scrollTop) {
+            scrollDownRegion(1)
+        } else if (altScreen && cursorRow == 0) {
+            lines.add(0, newRow())
             lines.removeAt(lines.lastIndex)
         } else {
             cursorRow = maxOf(0, cursorRow - 1)
@@ -987,13 +1713,17 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
     }
 
     private fun ensureRow(row: Int) {
-        while (lines.size <= row) lines.add(StringBuilder())
+        while (lines.size <= row) lines.add(newRow())
         if (altScreen) {
-            while (lines.size < rows) lines.add(StringBuilder())
+            while (lines.size < rows) lines.add(newRow())
         } else if (lines.size > 1000) {
             val excess = lines.size - 1000
             repeat(excess) { lines.removeAt(0) }
             cursorRow = maxOf(0, cursorRow - excess)
+            if (regionSet) {
+                scrollTop = maxOf(0, scrollTop - excess)
+                scrollBottom = maxOf(scrollTop, scrollBottom - excess)
+            }
         }
     }
 
@@ -1001,25 +1731,32 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
         when (mode) {
             0 -> {
                 eraseLine(0)
-                for (r in cursorRow + 1 until lines.size) lines[r].clear()
+                for (r in cursorRow + 1 until lines.size) {
+                    val row = lines[r]
+                    for (i in row.indices) row[i] = blankCell()
+                }
             }
             1 -> {
-                for (r in 0 until cursorRow) lines[r].clear()
+                for (r in 0 until cursorRow) {
+                    val row = lines[r]
+                    for (i in row.indices) row[i] = blankCell()
+                }
                 eraseLine(1)
             }
             2 -> {
                 // ED 2 clears the display but does not move the cursor
                 // (TUIs home the cursor themselves when they want it home;
-                // moving it here corrupts the next frame).
-                for (line in lines) line.clear()
+                // moving it here corrupts the next frame). Erased cells
+                // keep the current background (bce) instead of vanishing.
+                for (row in lines) for (i in row.indices) row[i] = blankCell()
             }
             else -> Unit // ED 3: scrollback only; the visible screen is unchanged
         }
     }
 
     private fun clearAll() {
-        lines = mutableListOf(StringBuilder())
-        if (altScreen) while (lines.size < rows) lines.add(StringBuilder())
+        lines = mutableListOf(newRow())
+        if (altScreen) while (lines.size < rows) lines.add(newRow())
         cursorRow = 0
         cursorCol = 0
     }
@@ -1028,77 +1765,108 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
         ensureRow(cursorRow)
         val line = lines[cursorRow]
         when (mode) {
-            0 -> if (cursorCol < line.length) line.deleteRange(cursorCol, line.length)
-            1 -> {
-                val upto = minOf(cursorCol, line.length - 1)
-                for (i in 0..upto) line[i] = ' '
-            }
-            else -> line.clear()
+            0 -> blankRange(line, cursorCol, line.lastIndex)
+            1 -> blankRange(line, 0, minOf(cursorCol, line.lastIndex))
+            else -> blankRange(line, 0, line.lastIndex)
         }
     }
 
     private fun eraseChars(count: Int) {
         ensureRow(cursorRow)
         val line = lines[cursorRow]
-        while (line.length < cursorCol + count) line.append(' ')
-        for (i in cursorCol until cursorCol + count) line[i] = ' '
+        while (line.size < cursorCol + count) line.add(blankCell())
+        blankRange(line, cursorCol, cursorCol + count - 1)
     }
 
     private fun deleteChars(count: Int) {
         ensureRow(cursorRow)
         val line = lines[cursorRow]
-        if (cursorCol < line.length) {
-            line.deleteRange(cursorCol, minOf(line.length, cursorCol + count))
+        var remaining = count.coerceAtLeast(0)
+        while (remaining > 0 && cursorCol < line.size) {
+            line.removeAt(cursorCol)
+            remaining--
         }
+        fixWidePairs(line)
     }
 
     private fun insertBlanks(count: Int) {
         ensureRow(cursorRow)
         val line = lines[cursorRow]
-        while (line.length < cursorCol) line.append(' ')
-        repeat(count) { line.insert(cursorCol, ' ') }
+        while (line.size < cursorCol) line.add(blankCell())
+        repeat(count.coerceAtLeast(0)) { line.add(cursorCol, blankCell()) }
+        fixWidePairs(line)
     }
 
     private fun insertLines(count: Int) {
         ensureRow(cursorRow)
-        repeat(count) { lines.add(cursorRow, StringBuilder()) }
-        if (altScreen) while (lines.size > rows) lines.removeAt(lines.lastIndex)
+        if ((altScreen || regionSet) && cursorRow in scrollTop..scrollBottom) {
+            repeat(count.coerceAtLeast(0)) {
+                lines.add(cursorRow, newRow())
+                // The former bottom row shifted one past scrollBottom.
+                lines.removeAt((scrollBottom + 1).coerceAtMost(lines.lastIndex))
+            }
+        } else {
+            repeat(count.coerceAtLeast(0)) { lines.add(cursorRow, newRow()) }
+            if (altScreen) while (lines.size > rows) lines.removeAt(lines.lastIndex)
+        }
     }
 
     private fun deleteLines(count: Int) {
         ensureRow(cursorRow)
-        repeat(count) {
-            if (cursorRow < lines.size) lines.removeAt(cursorRow)
-            if (altScreen) lines.add(StringBuilder())
+        if ((altScreen || regionSet) && cursorRow in scrollTop..scrollBottom) {
+            repeat(count.coerceAtLeast(0)) {
+                if (cursorRow < lines.size) lines.removeAt(cursorRow)
+                lines.add(scrollBottom.coerceAtMost(lines.size), newRow())
+            }
+        } else {
+            repeat(count.coerceAtLeast(0)) {
+                if (cursorRow < lines.size) lines.removeAt(cursorRow)
+                if (altScreen) lines.add(newRow())
+            }
         }
     }
 
     private fun scrollUp(count: Int) {
-        repeat(count) {
-            if (lines.isNotEmpty()) lines.removeAt(0)
-            lines.add(StringBuilder())
+        if (altScreen || regionSet) {
+            scrollUpRegion(count)
+        } else {
+            repeat(count.coerceAtLeast(0)) {
+                if (lines.isNotEmpty()) lines.removeAt(0)
+                lines.add(newRow())
+            }
         }
         ensureRow(cursorRow)
     }
 
     private fun scrollDown(count: Int) {
-        repeat(count) {
-            lines.add(0, StringBuilder())
-            if (altScreen) lines.removeAt(lines.lastIndex)
+        if (altScreen || regionSet) {
+            scrollDownRegion(count)
+        } else {
+            repeat(count.coerceAtLeast(0)) {
+                lines.add(0, newRow())
+                if (altScreen) lines.removeAt(lines.lastIndex)
+            }
         }
-        cursorRow += count
-        if (altScreen) cursorRow = cursorRow.coerceIn(0, rows - 1)
+        cursorRow += count.coerceAtLeast(0)
+        if (regionSet) cursorRow = cursorRow.coerceIn(0, scrollBottom)
+        else if (altScreen) cursorRow = cursorRow.coerceIn(0, rows - 1)
         ensureRow(cursorRow)
     }
 
     private fun saveCursor() {
         savedRow = cursorRow
         savedCol = cursorCol
+        savedStyle = currentStyle
+        savedDecGraphics = decGraphics
+        savedPendingWrap = pendingWrap
     }
 
     private fun restoreCursor() {
         cursorRow = savedRow
         cursorCol = savedCol
+        currentStyle = savedStyle
+        decGraphics = savedDecGraphics
+        pendingWrap = savedPendingWrap
         ensureRow(cursorRow)
     }
 
@@ -1110,7 +1878,7 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
             mainCursorRow = cursorRow
             mainCursorCol = cursorCol
             altScreen = true
-            lines = MutableList(rows) { StringBuilder() }
+            lines = MutableList(rows) { newRow() }
             cursorRow = 0
             cursorCol = 0
         } else {
@@ -1126,18 +1894,31 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
     }
 
     private fun reset() {
-        lines = mutableListOf(StringBuilder())
+        lines = mutableListOf(newRow())
         mainLines = null
         altScreen = false
         cursorRow = 0
         cursorCol = 0
         savedRow = 0
         savedCol = 0
+        savedStyle = TermCellStyle()
+        savedDecGraphics = false
+        savedPendingWrap = false
         decGraphics = false
         pendingWrap = false
         mouseReport = 0
         sgrMouse = false
         urxvtMouse = false
+        currentStyle = TermCellStyle()
+        cursorVisible = true
+        autoWrap = true
+        insertMode = false
+        appCursorKeys = false
+        bracketedPaste = false
+        resetScrollRegion()
+        lastPrintedCodePoint = -1
+        lastPrintedText = ""
+        pendingResponses.clear()
     }
 
     private fun decGraphicsChar(ch: Char): Char = when (ch) {
@@ -1156,6 +1937,7 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
         else -> ch
     }
 }
+
 
 /** One Termux-style extra key: equal-width rectangle, hairline border, centred label; armed latches render inverted. */
 @Composable

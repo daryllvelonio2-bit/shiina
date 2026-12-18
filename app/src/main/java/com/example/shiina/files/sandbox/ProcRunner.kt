@@ -31,7 +31,7 @@ object ProcRunner {
     /** Keys Shiina itself fills into the base allowlist; parsed environment must not override them. */
     private val RESERVED_ENV = setOf(
         "PROOT_LOADER", "PROOT_TMP_DIR", "HOME", "PATH", "LANG", "TMPDIR", "TZ",
-        "SHIINA_BRIDGE", "SHIINA_TOKEN", "SHIINA_CONVERSATION", "TERM", "HISTFILE",
+        "SHIINA_BRIDGE", "SHIINA_TOKEN", "SHIINA_CONVERSATION", "TERM", "COLORTERM", "HISTFILE",
         "http_proxy", "https_proxy", "all_proxy", "no_proxy",
         "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
     )
@@ -99,6 +99,9 @@ object ProcRunner {
         put("SHIINA_CONVERSATION", conversationId)
         if (pty) {
             put("TERM", "xterm-256color")
+            // The terminal renders 24-bit colour (SGR 38;2/48;2), so say
+            // so: truecolour apps otherwise downgrade or stay monochrome.
+            put("COLORTERM", "truecolor")
             // The App manages shell history in memory; do not write entered commands (which may contain secrets) into the rootfs.
             put("HISTFILE", "/dev/null")
         }
