@@ -274,8 +274,11 @@ fun ShiinaRoot() {
 
     val stack = remember { mutableStateListOf(if (onboardingDone) NavEntry(Route.Chat) else NavEntry(Route.Welcome)) }
     // Per-destination saveable state (scroll positions included): AnimatedContent
-    // disposes the covered page, so keying a holder by NavEntry (below) is what
-    // lets Back return a page to where it was scrolled instead of the top.
+    // disposes the covered page, so keying a holder by route+param (below) is
+    // what lets Back return a page to where it was scrolled instead of the top.
+    // The key must be Bundle-storable (a String here): NavEntry itself is not,
+    // and SaveableStateProvider rejects it at composition with an
+    // IllegalArgumentException, crashing the app on launch.
     val saveableStateHolder = rememberSaveableStateHolder()
     var drawerOpen by remember { mutableStateOf(false) }
     var reopenDrawerOnBack by remember { mutableStateOf(false) }
@@ -772,7 +775,7 @@ fun ShiinaRoot() {
                 },
                 label = "nav",
             ) { entry ->
-                saveableStateHolder.SaveableStateProvider(entry) {
+                saveableStateHolder.SaveableStateProvider("${entry.route.name}:${entry.param}") {
                 when (entry.route) {
                     Route.Welcome -> WelcomePage(
                         onGetStarted = { push(Route.ModelSetup) },
