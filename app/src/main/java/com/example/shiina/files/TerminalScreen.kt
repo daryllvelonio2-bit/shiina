@@ -7,13 +7,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
@@ -37,15 +37,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -64,9 +70,11 @@ import kotlinx.coroutines.withContext
  * P139 terminal for [workspace] (a conversation id, or "p:<project>").
  *
  * Opening this screen opens a live shell automatically as soon as the
- * sandbox is Ready (no extra tap): shell output renders as plain text here,
- * typing goes straight to the shell while the input bar shows the current
- * line, and the Termux extra-keys bar writes control bytes straight to it.
+ * sandbox is Ready (no extra tap): output renders through a small VT100
+ * screen model (cursor moves, CR overwrites, alternate screen), typing goes
+ * straight to the shell from the terminal surface itself (an invisible
+ * editor only drives the IME), and the Termux extra-keys bar writes control
+ * bytes straight to it.
  * Leaving the screen closes the shell. While
  * the sandbox is not ready (or if opening fails)
  * this screen shows the completed-run log [SandboxPortImpl] records in the
@@ -81,6 +89,12 @@ fun TerminalRoot(
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
+    // Size the shell to the visible surface: Body is 15.5sp monospace
+    // (~0.62em advance), so a fixed 80-col shell soft-wrapped on a narrow
+    // phone and broke every full-screen CLI's borders.
+    val config = LocalConfiguration.current
+    val shellCols = (((config.screenWidthDp - 24) / (15.5f * config.fontScale * 0.65f)).toInt()).coerceIn(32, 120)
+    val shellRows = ((config.screenHeightDp * 0.45f / (22f * config.fontScale)).toInt()).coerceIn(12, 60)
     val effectivePort = port ?: remember(context) { SandboxPortImpl(context.applicationContext) }
     // Poll while the first-run rootfs install is still in flight (started in
     // the background at app start) so this screen flips to Ready on its own
@@ -103,13 +117,15 @@ fun TerminalRoot(
     var ctrlArmed by remember(workspace) { mutableStateOf(false) }
     var altArmed by remember(workspace) { mutableStateOf(false) }
     var shellError by remember(workspace) { mutableStateOf<String?>(null) }
-    // Live shell output as plain text (ANSI escapes stripped on append).
-    // Written by the reader effect's IO thread; snapshot state is thread-safe.
-    var termText by remember(workspace) { mutableStateOf("") }
-    // Current typed line, shown in the visible input bar. Keystrokes are
-    // streamed to the shell as they are typed (so the shell echoes them and
-    // readline keys work), but this field is never reset per keystroke:
-    // keeping the editor state coherent lets fast IME input through.
+    // Live shell output through the VT screen model. Written by the reader
+    // effect's IO thread; snapshot state is thread-safe.
+    val emulator = remember(workspace, shellCols, shellRows) { TerminalEmulator(shellCols, shellRows) }
+    var termSnapshot by remember(workspace) { mutableStateOf(TermSnapshot(emptyList(), 0, 0)) }
+    // Current typed line, held only by the invisible IME editor. Keystrokes
+    // are streamed to the shell as they are typed (so the shell echoes them
+    // in the terminal itself and readline keys work), but this field is
+    // never reset per keystroke: keeping the editor state coherent lets
+    // fast IME input through.
     var inputLine by remember(workspace) { mutableStateOf(TextFieldValue("")) }
     val inputFocus = remember(workspace) { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -132,7 +148,7 @@ fun TerminalRoot(
         shellError = null
         termScope.launch {
             try {
-                liveShell = effectivePort.openShell(workspace, 80, 24)
+                liveShell = effectivePort.openShell(workspace, shellCols, shellRows)
             } catch (e: Exception) {
                 shellError = e.message ?: e::class.simpleName
             } finally {
@@ -156,7 +172,7 @@ fun TerminalRoot(
                 while (true) {
                     val n = s.output.read(buf)
                     if (n < 0) break
-                    termText = (termText + cleanTerminalChunk(buf.copyOf(n).decodeToString())).takeLast(200_000)
+                    termSnapshot = emulator.feed(buf.copyOf(n).decodeToString())
                 }
             }.onFailure { shellError = it.message ?: it::class.simpleName }
         }
@@ -231,7 +247,7 @@ fun TerminalRoot(
         sendInput(out.toByteArray())
     }
 
-    // Diff each edit against the visible line: inserted text goes to the
+    // Diff each edit against the invisible editor's line: inserted text goes to the
     // shell as typed, deletions send DEL, and the editor keeps the full line
     // (it is only cleared on Enter, never reset per keystroke).
     fun onInputChange(new: TextFieldValue) {
@@ -265,6 +281,8 @@ fun TerminalRoot(
         if (inserted.isNotEmpty()) sendInput(inserted.toByteArray(Charsets.UTF_8))
         inputLine = new
     }
+
+    val termAnnotated = buildTermAnnotated(termSnapshot, ink = c.ink, surface = c.surface)
 
     Column(
         modifier = Modifier.fillMaxSize().background(c.bg).navigationBarsPadding().imePadding(),
@@ -317,10 +335,10 @@ fun TerminalRoot(
                         .padding(12.dp),
                 ) {
                     Text(
-                        if (termText.isEmpty()) "Shell output will appear here." else termText,
+                        if (termSnapshot.isEmpty) "Shell output will appear here." else termAnnotated,
                         style = ShiinaType.Body.copy(
                             fontFamily = FontFamily.Monospace,
-                            color = if (termText.isEmpty()) c.ink3 else c.ink,
+                            color = if (termSnapshot.isEmpty) c.ink3 else c.ink,
                         ),
                     )
                     shellError?.let { err ->
@@ -328,28 +346,16 @@ fun TerminalRoot(
                         Text(err, style = ShiinaType.Caption, color = c.bad)
                     }
                 }
-                LaunchedEffect(termText) {
+                LaunchedEffect(termSnapshot) {
                     termScroll.scrollTo(termScroll.maxValue)
                 }
-            }
-            // Visible input bar: shows the current line and cursor while every
-            // edit streams straight to the shell. SEND (or Enter) submits.
-            Row(
-                modifier = Modifier.fillMaxWidth().height(48.dp).background(c.fill)
-                    .border(0.5.dp, c.hair)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    ">",
-                    style = ShiinaType.Body.copy(fontFamily = FontFamily.Monospace),
-                    color = c.accent,
-                )
-                Spacer(Modifier.width(8.dp))
+                // Invisible IME editor: typing goes straight to the terminal
+                // surface (the shell echoes there); this field only drives the
+                // soft keyboard and hardware keys, it draws nothing.
                 BasicTextField(
                     value = inputLine,
                     onValueChange = { onInputChange(it) },
-                    modifier = Modifier.weight(1f).fillMaxHeight()
+                    modifier = Modifier.align(Alignment.TopStart).size(32.dp)
                         .focusRequester(inputFocus)
                         .onFocusChanged { if (it.isFocused) keyboard?.show() }
                         .onPreviewKeyEvent { event ->
@@ -400,37 +406,16 @@ fun TerminalRoot(
                         },
                     textStyle = ShiinaType.Body.copy(
                         fontFamily = FontFamily.Monospace,
-                        color = c.ink,
+                        color = Color.Transparent,
                     ),
-                    cursorBrush = SolidColor(c.accent),
+                    cursorBrush = SolidColor(Color.Transparent),
                     singleLine = true,
-                    decorationBox = { inner ->
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                            if (inputLine.text.isEmpty()) {
-                                Text(
-                                    "Type a command...",
-                                    style = ShiinaType.Body.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        color = c.ink3,
-                                    ),
-                                )
-                            }
-                            inner()
-                        }
-                    },
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.None,
                         keyboardType = KeyboardType.Text,
                         imeAction = ImeAction.Send,
                     ),
                     keyboardActions = KeyboardActions(onSend = { submitLine() }),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "SEND",
-                    style = ShiinaType.Label, color = c.accent,
-                    modifier = Modifier.clickable { submitLine() }
-                        .padding(horizontal = 6.dp, vertical = 8.dp),
                 )
             }
             // Termux extra-keys bar: two rows of equal-width rectangular
@@ -524,14 +509,394 @@ fun TerminalRoot(
 
 private val ESC_B = byteArrayOf(27)
 
-/** CSI / OSC / single-character escape sequences, stripped for plain-text display. */
-private val ANSI_REGEX = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]|\u001B\\][^\u0007]*\u0007|\u001B.")
+/** Immutable display snapshot: trimmed lines plus the cursor cell to highlight. */
+private data class TermSnapshot(val lines: List<String>, val cursorRow: Int, val cursorCol: Int) {
+    val isEmpty: Boolean get() = lines.all { it.isBlank() }
+}
 
-/** Shell output chunk -> display text: ANSI escapes out, CR normalised, other control bytes dropped. */
-private fun cleanTerminalChunk(text: String): String {
-    val noAnsi = ANSI_REGEX.replace(text, "")
-    return noAnsi.replace("\r\n", "\n").replace('\r', '\n')
-        .filter { it == '\n' || it == '\t' || (it >= ' ' && it != '\u007F') }
+/** Snapshot -> annotated text with the terminal cursor drawn as an inverted cell. */
+private fun buildTermAnnotated(snap: TermSnapshot, ink: Color, surface: Color): AnnotatedString =
+    buildAnnotatedString {
+        snap.lines.forEachIndexed { row, line ->
+            if (row > 0) append('\n')
+            if (row == snap.cursorRow) {
+                val col = snap.cursorCol.coerceIn(0, line.length)
+                append(line.substring(0, col))
+                withStyle(SpanStyle(background = ink, color = surface)) {
+                    append(if (col < line.length) line[col].toString() else " ")
+                }
+                if (col < line.length) append(line.substring(col + 1))
+            } else {
+                append(line)
+            }
+        }
+    }
+
+/**
+ * Minimal VT100/xterm screen model for the live shell.
+ *
+ * Plain-text rendering (strip escapes, CR -> newline) mangles every
+ * full-screen CLI: CR overwrites, cursor-addressed frames and
+ * alternate-screen TUIs (opencode, vim, progress bars) collapse into
+ * concatenated garbage. This model keeps a line buffer with a cursor,
+ * handles the common CSI moves/erase/insert/delete ops, SGR (dropped:
+ * single-colour display), OSC/DCS strings, the DEC graphics charset and
+ * the alternate screen (?1049/?47). Parser state persists across chunks,
+ * so escape sequences split over reads still parse.
+ */
+private class TerminalEmulator(private val cols: Int, private val rows: Int) {
+    private var lines = mutableListOf(StringBuilder())
+    private var mainLines: MutableList<StringBuilder>? = null
+    private var mainCursorRow = 0
+    private var mainCursorCol = 0
+    private var altScreen = false
+    private var cursorRow = 0
+    private var cursorCol = 0
+    private var savedRow = 0
+    private var savedCol = 0
+    private var decGraphics = false
+
+    private enum class Parse { Normal, Esc, Csi, Osc, OscEsc, Str, StrEsc, Charset }
+
+    private var parse = Parse.Normal
+    private val csiParams = StringBuilder()
+
+    fun feed(text: String): TermSnapshot {
+        for (ch in text) step(ch)
+        return snapshot()
+    }
+
+    fun snapshot(): TermSnapshot {
+        val out = lines.map { it.toString().trimEnd() }.toMutableList()
+        while (out.size <= cursorRow) out.add("")
+        var end = out.size
+        while (end > cursorRow + 1 && out[end - 1].isEmpty()) end--
+        return TermSnapshot(
+            out.subList(0, end).toList(),
+            cursorRow,
+            cursorCol.coerceIn(0, cols - 1),
+        )
+    }
+
+    private fun step(ch: Char) {
+        when (parse) {
+            Parse.Normal -> normal(ch)
+            Parse.Esc -> esc(ch)
+            Parse.Csi -> {
+                if (ch in '@'..'~') {
+                    csi(ch)
+                    parse = Parse.Normal
+                } else {
+                    csiParams.append(ch)
+                }
+            }
+            Parse.Osc -> when (ch) {
+                '\u0007' -> parse = Parse.Normal
+                '\u001B' -> parse = Parse.OscEsc
+                else -> Unit
+            }
+            Parse.OscEsc, Parse.StrEsc -> parse = Parse.Normal
+            Parse.Str -> if (ch == '\u001B') parse = Parse.StrEsc
+            Parse.Charset -> {
+                decGraphics = ch == '0'
+                parse = Parse.Normal
+            }
+        }
+    }
+
+    private fun normal(ch: Char) {
+        when {
+            ch == '\u001B' -> parse = Parse.Esc
+            ch == '\r' -> cursorCol = 0
+            ch == '\n' || ch == '\u000B' || ch == '\u000C' -> lineFeed()
+            ch == '\u0008' -> cursorCol = maxOf(0, cursorCol - 1)
+            ch == '\t' -> cursorCol = minOf(cols - 1, ((cursorCol / 8) + 1) * 8)
+            ch < ' ' || ch == '\u007F' -> Unit
+            else -> putChar(if (decGraphics) decGraphicsChar(ch) else ch)
+        }
+    }
+
+    private fun esc(ch: Char) {
+        when (ch) {
+            '[' -> {
+                csiParams.clear()
+                parse = Parse.Csi
+            }
+            ']' -> parse = Parse.Osc
+            '(', ')', '*', '+' -> parse = Parse.Charset
+            'P', 'X', '^', '_' -> parse = Parse.Str
+            'c' -> {
+                reset()
+                parse = Parse.Normal
+            }
+            'M' -> {
+                reverseIndex()
+                parse = Parse.Normal
+            }
+            'D' -> {
+                lineFeed()
+                parse = Parse.Normal
+            }
+            'E' -> {
+                cursorCol = 0
+                lineFeed()
+                parse = Parse.Normal
+            }
+            '7' -> {
+                saveCursor()
+                parse = Parse.Normal
+            }
+            '8' -> {
+                restoreCursor()
+                parse = Parse.Normal
+            }
+            else -> parse = Parse.Normal
+        }
+    }
+
+    private fun csi(final: Char) {
+        val raw = csiParams.toString()
+        val isPrivate = raw.firstOrNull() == '?'
+        val parts = raw.trimStart('?', '>', '=', '!').split(';').map { part ->
+            part.filter { it.isDigit() }.toIntOrNull() ?: 0
+        }
+        fun p(index: Int, def: Int): Int {
+            val v = parts.getOrNull(index) ?: 0
+            return if (v <= 0) def else v
+        }
+        when (final) {
+            'A' -> cursorRow = maxOf(0, cursorRow - p(0, 1))
+            'B' -> cursorRow += p(0, 1)
+            'C' -> cursorCol = minOf(cols, cursorCol + p(0, 1))
+            'D' -> cursorCol = maxOf(0, cursorCol - p(0, 1))
+            'E' -> {
+                cursorRow += p(0, 1)
+                cursorCol = 0
+            }
+            'F' -> {
+                cursorRow = maxOf(0, cursorRow - p(0, 1))
+                cursorCol = 0
+            }
+            'G', '`' -> cursorCol = (p(0, 1) - 1).coerceIn(0, cols - 1)
+            'H', 'f' -> {
+                cursorRow = (p(0, 1) - 1).coerceAtLeast(0)
+                cursorCol = (p(1, 1) - 1).coerceIn(0, cols - 1)
+            }
+            'd' -> cursorRow = (p(0, 1) - 1).coerceAtLeast(0)
+            'J' -> eraseDisplay(p(0, 0))
+            'K' -> eraseLine(p(0, 0))
+            'X' -> eraseChars(p(0, 1))
+            'P' -> deleteChars(p(0, 1))
+            '@' -> insertBlanks(p(0, 1))
+            'L' -> insertLines(p(0, 1))
+            'M' -> deleteLines(p(0, 1))
+            'S' -> scrollUp(p(0, 1))
+            'T' -> scrollDown(p(0, 1))
+            's' -> saveCursor()
+            'u' -> restoreCursor()
+            'h' -> modes(parts, isPrivate, enable = true)
+            'l' -> modes(parts, isPrivate, enable = false)
+            else -> Unit // SGR 'm' and everything else: single-colour display
+        }
+        if (altScreen) cursorRow = cursorRow.coerceIn(0, rows - 1)
+        ensureRow(cursorRow)
+    }
+
+    private fun modes(parts: List<Int>, isPrivate: Boolean, enable: Boolean) {
+        if (!isPrivate) return
+        if (parts.any { it == 1049 || it == 47 || it == 1047 }) setAltScreen(enable)
+    }
+
+    private fun putChar(ch: Char) {
+        if (cursorCol >= cols) {
+            cursorCol = 0
+            lineFeed()
+        }
+        ensureRow(cursorRow)
+        val line = lines[cursorRow]
+        while (line.length < cursorCol) line.append(' ')
+        if (line.length == cursorCol) line.append(ch) else line[cursorCol] = ch
+        cursorCol++
+    }
+
+    private fun lineFeed() {
+        if (cursorCol >= cols) cursorCol = cols - 1
+        if (altScreen && cursorRow >= rows - 1) {
+            lines.removeAt(0)
+            lines.add(StringBuilder())
+        } else {
+            cursorRow++
+            ensureRow(cursorRow)
+        }
+    }
+
+    private fun reverseIndex() {
+        if (altScreen && cursorRow == 0) {
+            lines.add(0, StringBuilder())
+            lines.removeAt(lines.lastIndex)
+        } else {
+            cursorRow = maxOf(0, cursorRow - 1)
+        }
+    }
+
+    private fun ensureRow(row: Int) {
+        while (lines.size <= row) lines.add(StringBuilder())
+        if (altScreen) {
+            while (lines.size < rows) lines.add(StringBuilder())
+        } else if (lines.size > 1000) {
+            val excess = lines.size - 1000
+            repeat(excess) { lines.removeAt(0) }
+            cursorRow = maxOf(0, cursorRow - excess)
+        }
+    }
+
+    private fun eraseDisplay(mode: Int) {
+        when (mode) {
+            0 -> {
+                eraseLine(0)
+                for (r in cursorRow + 1 until lines.size) lines[r].clear()
+            }
+            1 -> {
+                for (r in 0 until cursorRow) lines[r].clear()
+                eraseLine(1)
+            }
+            else -> clearAll()
+        }
+    }
+
+    private fun clearAll() {
+        lines = mutableListOf(StringBuilder())
+        if (altScreen) while (lines.size < rows) lines.add(StringBuilder())
+        cursorRow = 0
+        cursorCol = 0
+    }
+
+    private fun eraseLine(mode: Int) {
+        ensureRow(cursorRow)
+        val line = lines[cursorRow]
+        when (mode) {
+            0 -> if (cursorCol < line.length) line.deleteRange(cursorCol, line.length)
+            1 -> {
+                val upto = minOf(cursorCol, line.length - 1)
+                for (i in 0..upto) line[i] = ' '
+            }
+            else -> line.clear()
+        }
+    }
+
+    private fun eraseChars(count: Int) {
+        ensureRow(cursorRow)
+        val line = lines[cursorRow]
+        while (line.length < cursorCol + count) line.append(' ')
+        for (i in cursorCol until cursorCol + count) line[i] = ' '
+    }
+
+    private fun deleteChars(count: Int) {
+        ensureRow(cursorRow)
+        val line = lines[cursorRow]
+        if (cursorCol < line.length) {
+            line.deleteRange(cursorCol, minOf(line.length, cursorCol + count))
+        }
+    }
+
+    private fun insertBlanks(count: Int) {
+        ensureRow(cursorRow)
+        val line = lines[cursorRow]
+        while (line.length < cursorCol) line.append(' ')
+        repeat(count) { line.insert(cursorCol, ' ') }
+    }
+
+    private fun insertLines(count: Int) {
+        ensureRow(cursorRow)
+        repeat(count) { lines.add(cursorRow, StringBuilder()) }
+        if (altScreen) while (lines.size > rows) lines.removeAt(lines.lastIndex)
+    }
+
+    private fun deleteLines(count: Int) {
+        ensureRow(cursorRow)
+        repeat(count) {
+            if (cursorRow < lines.size) lines.removeAt(cursorRow)
+            if (altScreen) lines.add(StringBuilder())
+        }
+    }
+
+    private fun scrollUp(count: Int) {
+        repeat(count) {
+            if (lines.isNotEmpty()) lines.removeAt(0)
+            lines.add(StringBuilder())
+        }
+        ensureRow(cursorRow)
+    }
+
+    private fun scrollDown(count: Int) {
+        repeat(count) {
+            lines.add(0, StringBuilder())
+            if (altScreen) lines.removeAt(lines.lastIndex)
+        }
+        cursorRow += count
+        if (altScreen) cursorRow = cursorRow.coerceIn(0, rows - 1)
+        ensureRow(cursorRow)
+    }
+
+    private fun saveCursor() {
+        savedRow = cursorRow
+        savedCol = cursorCol
+    }
+
+    private fun restoreCursor() {
+        cursorRow = savedRow
+        cursorCol = savedCol
+        ensureRow(cursorRow)
+    }
+
+    private fun setAltScreen(on: Boolean) {
+        if (on == altScreen) return
+        if (on) {
+            mainLines = lines
+            mainCursorRow = cursorRow
+            mainCursorCol = cursorCol
+            altScreen = true
+            lines = MutableList(rows) { StringBuilder() }
+            cursorRow = 0
+            cursorCol = 0
+        } else {
+            altScreen = false
+            val saved = mainLines
+            if (saved != null) {
+                lines = saved
+                cursorRow = mainCursorRow
+                cursorCol = mainCursorCol
+                mainLines = null
+            }
+        }
+    }
+
+    private fun reset() {
+        lines = mutableListOf(StringBuilder())
+        mainLines = null
+        altScreen = false
+        cursorRow = 0
+        cursorCol = 0
+        savedRow = 0
+        savedCol = 0
+        decGraphics = false
+    }
+
+    private fun decGraphicsChar(ch: Char): Char = when (ch) {
+        'j' -> '┘'
+        'k' -> '┐'
+        'l' -> '┌'
+        'm' -> '└'
+        'n' -> '┼'
+        'q' -> '─'
+        't' -> '├'
+        'u' -> '┤'
+        'v' -> '┴'
+        'w' -> '┬'
+        'x' -> '│'
+        'a' -> '▒'
+        else -> ch
+    }
 }
 
 /** One Termux-style extra key: equal-width rectangle, hairline border, centred label; armed latches render inverted. */
