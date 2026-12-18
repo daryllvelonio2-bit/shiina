@@ -2,6 +2,7 @@ package com.example.shiina.miniapps
 
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -254,8 +255,11 @@ class PageTouch(private val now: () -> Long = SystemClock::uptimeMillis) : PageC
  * P211 WebView setup without `androidx.webkit` (Shiina has no webkit dep):
  * serves the version dir on `https://app.shiina.local/` by hand, blocks file
  * URLs and external loads unless the manifest declares `uses: net` (then
- * https only), same CSP idea as Shiina. `lib.shiina.local` has no bundled
- * component library in Shiina (no assets), so it returns 404 honestly.
+ * https only), same CSP idea as Shiina. `lib.shiina.local` serves the bundled
+ * component library (`assets/miniapp-lib/<version>/shiina-ui.js|css`, the files
+ * the miniapp-authoring skill tells pages to reference); anything else there
+ * is 404. Probe mode uses this same setup, so a page referencing the library
+ * loads it in the probe exactly as on screen.
  * Probe mode (`bridge == null`) installs fake `window.shiina` at page start.
  */
 object MiniAppWebSetup {
@@ -299,7 +303,7 @@ object MiniAppWebSetup {
                 val url = request.url
                 return when (url.host) {
                     APP_HOST -> if (url.scheme == "https") withCsp(serveFile(uiDir, url.path.orEmpty()), csp) else forbidden()
-                    LIB_HOST -> if (url.scheme == "https") notFound() else forbidden()
+                    LIB_HOST -> if (url.scheme == "https") serveLibAsset(view.context, url.path.orEmpty()) else forbidden()
                     else -> if (net && url.scheme == "https") null else forbidden()
                 }
             }
@@ -350,6 +354,24 @@ object MiniAppWebSetup {
         if (!file.isFile) return notFound()
         val mime = mimeFor(file.name)
         return WebResourceResponse(mime, "utf-8", 200, "OK", emptyMap(), file.inputStream())
+    }
+
+    /**
+     * Serves one bundled component-library file (`assets/miniapp-lib/<version>/shiina-ui.js|css`)
+     * for `https://lib.shiina.local/<version>/...`; any other path is 404. The library is small
+     * (tens of KB), so it is read whole into the response stream.
+     */
+    private fun serveLibAsset(context: Context, rawPath: String): WebResourceResponse {
+        val rel = runCatching { Uri.decode(rawPath) }.getOrDefault(rawPath).trimStart('/')
+        val name = rel.substringAfterLast('/')
+        val served = setOf(
+            "${com.example.shiina.core.miniapp.ComponentLib.VERSION}/shiina-ui.js",
+            "${com.example.shiina.core.miniapp.ComponentLib.VERSION}/shiina-ui.css",
+        )
+        if (rel !in served) return notFound()
+        val bytes = runCatching { context.assets.open("$LIB_ASSETS/$rel").use { it.readBytes() } }.getOrNull()
+            ?: return notFound()
+        return WebResourceResponse(mimeFor(name), "utf-8", 200, "OK", emptyMap(), ByteArrayInputStream(bytes))
     }
 
     private fun mimeFor(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
@@ -435,6 +457,7 @@ object MiniAppWebSetup {
     private fun notFound() = WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
     private const val TAG = "MiniAppWeb"
+    private const val LIB_ASSETS = "miniapp-lib"
     private const val CSP_HEADER = "Content-Security-Policy"
     private const val DNS_PREFETCH_HEADER = "X-DNS-Prefetch-Control"
 }

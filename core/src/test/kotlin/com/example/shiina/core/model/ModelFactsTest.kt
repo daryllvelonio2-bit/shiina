@@ -34,4 +34,17 @@ class ModelFactsTest {
         org.junit.Assert.assertTrue(!ark.isNullOrEmpty())
         org.junit.Assert.assertNull(ModelFacts.listed("https://relay.example.com/v1"))
     }
+
+    /** Evidence for fallback gating: address-keyed facts first, else by-id consensus across providers; unknown is null. */
+    @Test fun visionAndToolsEvidence() {
+        val custom = "https://example.com/v1"
+        assertEquals(true, ModelFacts.visionOf(custom, "z-ai/glm-5.3-flash"))
+        assertEquals(true, ModelFacts.toolsOf(custom, "z-ai/glm-5.3-flash"))
+        assertEquals(true, ModelFacts.visionOf(custom, "google/gemma-3-4b-it"))
+        assertEquals(false, ModelFacts.toolsOf(custom, "google/gemma-3-4b-it"))
+        assertEquals(null, ModelFacts.visionOf(custom, "fastino/gliner2-pii"))
+        assertEquals(null, ModelFacts.toolsOf(custom, "bigcode/starcoder2-15b"))
+        assertEquals(true, ModelFacts.visionOf("https://api.deepseek.com", "deepseek-flash"))
+        assertEquals(true, ModelFacts.toolsOf("https://api.deepseek.com", "deepseek-flash"))
+    }
 }

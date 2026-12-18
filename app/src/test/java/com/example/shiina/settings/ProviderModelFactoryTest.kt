@@ -102,6 +102,60 @@ class ProviderModelFactoryTest {
     }
 
     @Test
+    fun nimGlmMatchesOnlyGlmOnNvidiaEndpoints() {
+        // NVIDIA NIM serves GLM through SGLang, whose streamed tool-call arguments lose whole
+        // fields; those builds must go non-streamed. The same GLM id on other routes streams fine.
+        assertTrue(
+            ProviderModelFactory.nimGlm(
+                ProviderModelFactory.KIND_NVIDIA_NIM,
+                "https://integrate.api.nvidia.com/v1",
+                "z-ai/glm-5.3-flash",
+            ),
+        )
+        assertTrue(
+            ProviderModelFactory.nimGlm(
+                ProviderModelFactory.KIND_OPENAI_COMPAT,
+                "https://integrate.api.nvidia.com/v1",
+                "z-ai/glm-5.3-flash",
+            ),
+        )
+        assertEquals(
+            false,
+            ProviderModelFactory.nimGlm(
+                ProviderModelFactory.KIND_OPENAI_COMPAT,
+                "https://openrouter.ai/api/v1",
+                "z-ai/glm-5.3-flash",
+            ),
+        )
+        assertEquals(
+            false,
+            ProviderModelFactory.nimGlm(
+                ProviderModelFactory.KIND_NVIDIA_NIM,
+                "https://integrate.api.nvidia.com/v1",
+                "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            ),
+        )
+    }
+
+    @Test
+    fun fallbackProofRequiresCatalogEvidence() {
+        val nim = StoredProvider(
+            name = "luna",
+            baseUrl = "https://integrate.api.nvidia.com/v1",
+            apiKey = "sk-x",
+            models = listOf("z-ai/glm-5.3-flash", "bigcode/starcoder2-15b", "fastino/gliner2-pii"),
+        )
+        // GLM-5.3-Flash is catalogued tools+vision; code/NER ids have no facts and must never
+        // be treated as proven fallback material.
+        assertTrue(ProviderModelFactory.toolsProven(nim, "z-ai/glm-5.3-flash"))
+        assertTrue(ProviderModelFactory.visionProven(nim, "z-ai/glm-5.3-flash"))
+        assertEquals(false, ProviderModelFactory.toolsProven(nim, "bigcode/starcoder2-15b"))
+        assertEquals(false, ProviderModelFactory.visionProven(nim, "bigcode/starcoder2-15b"))
+        assertEquals(false, ProviderModelFactory.toolsProven(nim, "fastino/gliner2-pii"))
+        assertEquals(false, ProviderModelFactory.visionProven(nim, "fastino/gliner2-pii"))
+    }
+
+    @Test
     fun usableChatModelsDropsNonChatAndUnusableAndDedupes() {
         val fetched = listOf(
             ListedModel(id = "meta/llama-3.3-70b-instruct", chat = true),

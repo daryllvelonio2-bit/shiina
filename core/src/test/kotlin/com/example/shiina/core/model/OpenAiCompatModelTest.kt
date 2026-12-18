@@ -124,6 +124,60 @@ class OpenAiCompatModelTest {
         assertEquals(3, server.requestCount)
     }
 
+    /**
+     * Endpoints whose streamed tool-call conversion drops arguments (NVIDIA NIM's SGLang GLM
+     * parser) are built with `streamToolCalls = false`: even a streaming caller must get its
+     * tool calls from the non-streamed whole-reply parse, complete with every field.
+     */
+    @Test fun streamToolCallsDisabledSendsToolCallsNonStreamed() = runTest {
+        val m = OpenAiCompatModel(
+            server.url("/v1").toString().trimEnd('/'), "sk-x", "m", caps(), OkHttpClient(),
+            streamToolCalls = false,
+        )
+        val args = """{"id":"music-1","baseVersion":1,"files":[{"path":"ui/index.html"}]}"""
+        server.enqueue(ok("""{"choices":[{"finish_reason":"tool_calls","message":{"content":"saving","tool_calls":[{"id":"c1","type":"function","function":{"name":"miniapp_save","arguments":"{\"id\":\"music-1\",\"baseVersion\":1,\"files\":[{\"path\":\"ui/index.html\"}]}"}}]}}]}"""))
+        val seen = mutableListOf<String>()
+        val r = m.completeStreaming("sys", user, listOf(ToolSpec("miniapp_save", "d", """{"type":"object"}"""))) { seen += it }
+        assertTrue(r.parts.contains(Part.ToolCall("c1", "miniapp_save", args)))
+        assertEquals(StopReason.ToolUse, r.stopReason)
+        assertEquals(listOf("saving"), seen)
+        assertEquals("false", body()["stream"]!!.jsonPrimitive.content)
+        assertEquals(1, server.requestCount)
+    }
+
+    /**
+     * Relays that omit `index` on continuation chunks, split the function name across chunks,
+     * and resend the full arguments cumulatively in the final chunk must still reassemble into
+     * one exact call -- never a doubled or truncated argument string.
+     */
+    @Test fun streamedToolCallWithoutIndexAndCumulativeArgumentsMerges() = runTest {
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+            listOf(
+                """{"choices":[{"delta":{"tool_calls":[{"id":"call_1","type":"function","function":{"name":"miniapp_","arguments":"{\"id\":\"x\","}}]}}]}""",
+                """{"choices":[{"delta":{"tool_calls":[{"function":{"name":"save","arguments":"\"files\":[]}"}}]}}]}""",
+                """{"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"{\"id\":\"x\",\"files\":[]}"}}]}}]}""",
+                """{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""",
+                "[DONE]",
+            ).joinToString("") { "data: $it\n\n" },
+        ))
+        val r = model().completeStreaming("sys", user, listOf(ToolSpec("miniapp_save", "d", """{"type":"object"}"""))) {}
+        assertTrue(r.parts.contains(Part.ToolCall("call_1", "miniapp_save", """{"id":"x","files":[]}""")))
+        assertEquals(StopReason.ToolUse, r.stopReason)
+    }
+
+    /** A relay may send `arguments` as the object itself instead of its JSON string; accept it. */
+    @Test fun streamedToolCallArgumentsAsObjectAreAccepted() = runTest {
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+            listOf(
+                """{"choices":[{"delta":{"tool_calls":[{"id":"call_1","type":"function","index":0,"function":{"name":"miniapp_open","arguments":{"id":"x"}}}]}}]}""",
+                """{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""",
+                "[DONE]",
+            ).joinToString("") { "data: $it\n\n" },
+        ))
+        val r = model().completeStreaming("sys", user, listOf(ToolSpec("miniapp_open", "d", """{"type":"object"}"""))) {}
+        assertTrue(r.parts.contains(Part.ToolCall("call_1", "miniapp_open", """{"id":"x"}""")))
+    }
+
     /** A camelCase non-streaming reply: the body is in `stringContent`, usage uses fields like `promptTokens`; read them as usual. */
     @Test fun camelCaseReplyFieldsAreRead() = runTest {
         server.enqueue(ok("""{"choices":[{"message":{"role":"assistant","content":"","stringContent":"hello"},"finishReason":"stop"}],"usage":{"promptTokens":12,"completionTokens":2,"totalTokens":14}}"""))

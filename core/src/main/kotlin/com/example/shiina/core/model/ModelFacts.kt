@@ -43,6 +43,34 @@ object ModelFacts {
     fun outputTokens(baseUrl: String, id: String): Int? = lookup(baseUrl, id)?.output
 
     /**
+     * Vision support of [id] at [baseUrl]: the address-keyed fact when present, else the
+     * by-id consensus across providers ([visionOfId]). Null when unknown or disputed —
+     * callers gating fallback chains on this must treat null as "not proven".
+     */
+    fun visionOf(baseUrl: String, id: String): Boolean? =
+        lookup(baseUrl, id)?.vision ?: visionOfId(id)
+
+    /** Tool-calling support of [id] at [baseUrl]; unknown/disputed is null (see [visionOf]). */
+    fun toolsOf(baseUrl: String, id: String): Boolean? =
+        lookup(baseUrl, id)?.tools ?: toolsOfId(id)
+
+    /** Vision support by model id alone, across every catalogued provider; null when unlisted or disputed. */
+    fun visionOfId(id: String): Boolean? = consensus(id) { it.vision }
+
+    /** Tool-calling support by model id alone (see [visionOfId]). */
+    fun toolsOfId(id: String): Boolean? = consensus(id) { it.tools }
+
+    /** The one agreed [field] value over all providers listing [id] (exact id, else prefix-stripped); null when none agree. */
+    private fun consensus(id: String, field: (Fact) -> Boolean?): Boolean? {
+        fun matching(want: String) =
+            byProvider.values.flatMap { models -> models.entries.filter { it.key.lowercase() == want }.map { it.value } }
+        val key = id.lowercase()
+        var matches = matching(key)
+        if (matches.isEmpty()) matches = matching(key.substringAfterLast('/'))
+        return matches.mapNotNull(field).distinct().singleOrNull()
+    }
+
+    /**
      * All of [baseUrl]'s models in the built-in facts, used as that provider's model list (when it offers no listing endpoint, or lists nothing);
      * null when the facts have no such address.
      */

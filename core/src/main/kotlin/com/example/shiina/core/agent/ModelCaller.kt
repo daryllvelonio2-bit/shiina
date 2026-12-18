@@ -418,6 +418,12 @@ internal class ModelCaller(
                 if (!again) throw e
             } catch (e: ModelError) {
                 onText?.invoke("")
+                // A network timeout on an image-carrying request is the payload talking, not a blip:
+                // with another model waiting, fail over at once instead of repeating the same
+                // (up to a full read timeout) send on this model. No next model -> retries below.
+                if (e is ModelError.Network && hasNext &&
+                    sent.messages.any { m -> m.parts.any { it is Part.Image } }
+                ) throw e
                 // Rate limits go into global cooldown, the rest back off, sharing [ModelRetry] with the foreground
                 val wait = retrier.waitAfter(e, using.name, taskRetryWaitMs) ?: throw e
                 taskRetryWaitMs += wait

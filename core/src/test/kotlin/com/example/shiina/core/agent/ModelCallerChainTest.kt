@@ -222,6 +222,20 @@ class ModelCallerChainTest {
         assertSame(backup, caller.lastMainUsed)
     }
 
+    @Test fun networkTimeoutOnImageRequestSwitchesWithoutSameModelRetry() = runTest {
+        // An image-carrying request that times out at the network layer fails over at once when a
+        // backup waits: retrying the same payload on the same model repeats the full stall.
+        val main = Scripted("main-image-network", ModelError.Network())
+        val backup = Scripted("backup-image-network", null)
+        val caller = ModelCaller(main, toolDispatcher(FakeScreen()), null, SpeedFlags.OFF,
+            RetryPolicy(maxRetries = 3, jitter = { 0.0 }), {}, { 0 }, fallbacks = listOf(backup)).also { it.reset("") }
+        val withImage = listOf(Message(Role.User, listOf(Part.Text("look"), Part.Image("QUJD")), Author.User))
+        caller.ask(withImage, emptyList(), step = 1)
+        assertEquals(1, main.calls)
+        assertEquals(1, backup.calls)
+        assertSame(backup, caller.lastMainUsed)
+    }
+
     @Test fun nonSwitchableErrorPropagates() = runTest {
         val main = Scripted("main", ModelError.ContentRefused())
         val backup = Scripted("backup", null)

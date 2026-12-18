@@ -587,10 +587,15 @@ class ChatLoopRunner(
             // AgentLoop failover walks the effective model + these; provider
             // ids stay parallel (primary first) for budget grouping. The
             // running model's own id is excluded so a chain never retries
-            // itself first.
+            // itself first. Only facts-proven tool-capable models are fallback
+            // material: a merely saved model id (code/NER/text-only) must not
+            // inherit the payload just by being listed on the provider.
+            // Explicit picks (main/vision/light) are unaffected — they are
+            // chosen, this chain is not.
             fun directChain(excludeName: String): List<Pair<ChatModel, String>> = runCatching {
                 ProviderStore.fallbackChain(appCtx, excludeModelId = excludeName)
                     .filter { it.second != excludeName }
+                    .filter { (provider, modelId) -> ProviderModelFactory.toolsProven(provider, modelId) }
                     .mapNotNull { (provider, modelId) ->
                         runCatching { ProviderModelFactory.build(provider, modelId, null, sessionHeaders) to provider.name }.getOrNull()
                     }
@@ -663,7 +668,12 @@ class ChatLoopRunner(
                     ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders)
                 }
                 visionModel?.let { vm ->
+                    // Only facts-proven vision models back up the Vision pick, at most two:
+                    // every saved model is not a vision backup, and each extra member can
+                    // burn a full read timeout before failing over.
                     val visionFallbacks = ProviderStore.fallbackChain(appCtx, excludeModelId = visionPick.model)
+                        .filter { (provider, modelId) -> ProviderModelFactory.visionProven(provider, modelId) }
+                        .take(2)
                         .mapNotNull { (provider, modelId) ->
                             runCatching {
                                 ProviderModelFactory.build(provider, modelId, null, sessionHeaders)
@@ -948,7 +958,8 @@ class ChatLoopRunner(
                     val visionEvent = RunEvent.State(System.currentTimeMillis(), "attachment_vision_first", visionPrimary!!.name)
                     onEvent(visionEvent)
                     if (devOptions.recordChatDebug) ChatDebugRecorder.appendRunEvent(context, effectiveConversationId, visionEvent) // CHAT-DEBUG
-                    (listOf(effectiveModel) + visionService!!.chain.drop(1) + fallbackModels)
+                    (listOf(effectiveModel) + visionService!!.chain.drop(1) +
+                        fallbackModels.filter { ProviderModelFactory.visionProven(it) })
                         .distinctBy { it.name }
                         .filter { it !== visionPrimary }
                 } else {

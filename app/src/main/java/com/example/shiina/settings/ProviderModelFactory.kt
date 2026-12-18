@@ -325,6 +325,10 @@ object ProviderModelFactory {
                 reasoningEffort = reasoningEffort,
                 keySupplier = poolSupplier(provider.name, poolKeys),
                 keyLedger = poolLedger(provider.name, poolKeys),
+                // NIM serves GLM through SGLang, whose streamed tool-call conversion drops
+                // whole arguments (object/array values pass through a lossy state machine);
+                // the same endpoint's non-streamed parse is complete.
+                streamToolCalls = !(nimGlm(kind, baseUrl, model)),
             )
         }
     }
@@ -640,6 +644,15 @@ object ProviderModelFactory {
         }
     }
 
+    /**
+     * A GLM model on an NVIDIA NIM endpoint: NIM serves it through SGLang, whose streamed
+     * tool-call arguments lose whole fields, so its tool calls must go non-streamed.
+     * Matched by kind or by the NIM host, never by model id alone (other GLM routes stream fine).
+     */
+    internal fun nimGlm(kind: String, baseUrl: String, model: String): Boolean =
+        "glm" in model.lowercase() &&
+            (kind == KIND_NVIDIA_NIM || "integrate.api.nvidia.com" in baseUrl.lowercase())
+
     /** Shiina ProviderPresets.caps() defaults per kind (context), plus ModelFacts output limit. */
     private fun capabilitiesFor(kind: String, baseUrl: String, model: String): Capabilities {
         val context = when (kind) {
@@ -649,10 +662,25 @@ object ProviderModelFactory {
             else -> 128_000
         }
         return Capabilities(
-            toolCalls = true,
+            // Known facts win; unknown stays permissive for explicitly picked models
+            // (fallback chains gate on proof separately, see toolsProven/visionProven).
+            toolCalls = ModelFacts.toolsOf(baseUrl, model) ?: true,
             contextTokens = context,
             reasoning = false,
+            maxImages = if (ModelFacts.visionOf(baseUrl, model) == false) 0 else Int.MAX_VALUE,
             maxOutputTokens = ModelFacts.outputTokens(baseUrl, model),
         )
     }
+
+    /** True only when the bundled facts prove [model] on [provider] can call tools; unknown models are not fallback material. */
+    internal fun toolsProven(provider: StoredProvider, model: String): Boolean =
+        ModelFacts.toolsOf(baseUrlFor(kindOf(provider), provider.baseUrl), model) == true
+
+    /** True only when the bundled facts prove [model] on [provider] can see images; see [toolsProven]. */
+    internal fun visionProven(provider: StoredProvider, model: String): Boolean =
+        ModelFacts.visionOf(baseUrlFor(kindOf(provider), provider.baseUrl), model) == true
+
+    /** True only when the bundled facts prove this built model's id can see images, by id alone. */
+    internal fun visionProven(model: ChatModel): Boolean =
+        ModelFacts.visionOfId(model.name) == true
 }

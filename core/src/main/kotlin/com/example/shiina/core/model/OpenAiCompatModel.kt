@@ -49,6 +49,13 @@ class OpenAiCompatModel(
     private val keySupplier: (() -> String?)? = null,
     /** Each key's result is reported to the key pool for accounting: rejections (429/401/403) carry the HTTP status code, a success is reported too (see [KeyLedger]). */
     private val keyLedger: KeyLedger? = null,
+    /**
+     * False when this endpoint's streamed tool-call conversion drops arguments (NVIDIA NIM's
+     * SGLang GLM parser streams object/array arguments through a lossy XML-to-JSON state machine):
+     * tool calls then go non-streamed, whose whole-reply parse is complete. Text-only calls still
+     * stream normally (see [completeStreaming]).
+     */
+    private val streamToolCalls: Boolean = true,
 ) : StreamingChatModel {
     override val name: String get() = model
     private val endpoint = baseUrl.trimEnd('/') + "/chat/completions"
@@ -79,11 +86,12 @@ class OpenAiCompatModel(
     override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
         // This endpoint accepts "tool call intended" but gives no tool_calls (see [streamForToolCalls]): the streamed channel is complete,
         // so resend streamed once and switch all later requests to streaming, wasting no more non-streamed requests.
-        if (streamForToolCalls.get()) return completeStreaming(system, messages, tools) {}
+        // Skipped when [streamToolCalls] is false: there the streamed channel is the broken one.
+        if (streamToolCalls && streamForToolCalls.get()) return completeStreamingRequested(system, messages, tools) {}
         val reply = completeOnce(system, messages, tools)
         if (reply.stopReason == StopReason.ToolUse && reply.parts.none { it is Part.ToolCall }) {
             streamForToolCalls.set(true)
-            return completeStreaming(system, messages, tools) {}
+            return completeStreamingRequested(system, messages, tools) {}
         }
         return reply
     }
@@ -104,6 +112,23 @@ class OpenAiCompatModel(
     }
 
     override suspend fun completeStreaming(
+        system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
+    ): ModelReply {
+        // Tool calls go non-streamed where the streamed conversion loses arguments ([streamToolCalls]):
+        // the whole reply arrives at once and is previewed in one piece. Only when the non-streamed
+        // reply claims a tool call it cannot produce do we fall back to the streamed channel, once.
+        if (!streamToolCalls && tools.isNotEmpty()) {
+            val reply = completeOnce(system, messages, tools)
+            reply.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }
+                .takeIf(String::isNotEmpty)?.let(onText)
+            if (!(reply.stopReason == StopReason.ToolUse && reply.parts.none { it is Part.ToolCall })) return reply
+            streamForToolCalls.set(true)
+        }
+        return completeStreamingRequested(system, messages, tools, onText)
+    }
+
+    /** One streamed request as asked for; the 400 fallback below may still switch a stream-capable endpoint to [complete]. */
+    private suspend fun completeStreamingRequested(
         system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
     ): ModelReply {
         var stream = OpenAiStream(onText, ::parseUsage, ::thinking)
@@ -444,16 +469,37 @@ private class OpenAiStream(
             is JsonPrimitive -> content.contentOrNull?.let(::appendVisible)
             else -> {}
         }
-        (delta["tool_calls"] as? JsonArray)?.forEach { item ->
-            val obj = item as? JsonObject ?: return@forEach
-            val index = (obj["index"] as? JsonPrimitive)?.intOrNull ?: return@forEach
+        (delta["tool_calls"] as? JsonArray)?.forEachIndexed { position, item ->
+            val obj = item as? JsonObject ?: return@forEachIndexed
+            // Some relays omit `index` on continuation chunks; the array position is the call's slot
+            val index = (obj["index"] as? JsonPrimitive)?.intOrNull ?: position
             val call = calls.getOrPut(index, ::Call)
-            (obj["id"] as? JsonPrimitive)?.contentOrNull?.let { call.id.append(it) }
+            (obj["id"] as? JsonPrimitive)?.contentOrNull?.let { appendFragment(call.id, it) }
             val fn = obj["function"] as? JsonObject
-            (fn?.get("name") as? JsonPrimitive)?.contentOrNull?.let { call.name.append(it) }
-            (fn?.get("arguments") as? JsonPrimitive)?.contentOrNull?.let { call.args.append(it) }
+            (fn?.get("name") as? JsonPrimitive)?.contentOrNull?.let { appendFragment(call.name, it) }
+            when (val arguments = fn?.get("arguments")) {
+                is JsonPrimitive -> arguments.contentOrNull?.let { appendFragment(call.args, it) }
+                // Some relays send the arguments object itself instead of its JSON string
+                else -> arguments?.let { appendFragment(call.args, it.toString()) }
+            }
         }
         return done
+    }
+
+    /**
+     * Append one streamed fragment of a call's id, name or arguments. Sequential fragments append
+     * as usual, but a fragment that repeats what is already accumulated -- or sends all of it again
+     * plus more, as some gateways do in the final chunk -- replaces it instead of doubling it.
+     */
+    private fun appendFragment(accumulated: StringBuilder, fragment: String) {
+        if (fragment.isEmpty()) return
+        val current = accumulated.toString()
+        when {
+            current.isEmpty() -> accumulated.append(fragment)
+            fragment == current -> Unit
+            fragment.startsWith(current) -> { accumulated.clear(); accumulated.append(fragment) }
+            else -> accumulated.append(fragment)
+        }
     }
 
     /** Within one reply, thinking is recorded only at the first position it arrives in (one provider never moves it; when both fields are given, only one copy is kept). */
