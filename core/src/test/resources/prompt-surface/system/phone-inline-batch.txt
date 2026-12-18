@@ -451,7 +451,7 @@ phone on the main screen at the same time.
 - If back does not change the page, use the page's own back control instead
   of pressing back again.
 
-==== tools (41) ====
+==== tools (42) ====
 wait #620c85931f1c
 ask_user #feb0f77bcb19
 request_confirmation #e2c48cc2af7c
@@ -462,6 +462,7 @@ handle_obstacle #2d6526fffcc7
 do_steps #1c706a471692
 phone_observe #7f08ffaddb70
 phone_list_elements #882ee52750e8
+phone_screenshot #0c4d626da2f6
 phone_tap #9f8a25255402
 phone_scroll #59339f0c719a
 phone_swipe #1414183e8db3

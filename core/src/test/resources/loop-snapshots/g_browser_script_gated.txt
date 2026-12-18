@@ -9,12 +9,12 @@ user:
 
 ## main #2
 system: len=35914 #affdbf06 | You are Shiina, the user's personal assistant on their phone. Your job is to get ⏎…
-tools: #8f6cebce [wait, ask_user, request_confirmation, end_not_done, view_past_screens, hand_to_user, handle_obstacle, phone_system_command, phone_list_apps, phone_launch_app, phone_take_user_app, phone_set_alarm, phone_set_timer, phone_add_calendar_event, phone_calendar_bulk_insert, web_observe, web_list_elements, web_tap, web_scroll, web_swipe, web_type_text, web_clear_text, web_back, web_press_key, web_diagnose, web_navigate, web_read_page, web_evaluate_js, web_tabs, web_downloads, web_upload, web_site_mode, web_script, web_interact, web_capture, web_wait_for, web_keep_open]
+tools: #2b8fdbcd [wait, ask_user, request_confirmation, end_not_done, view_past_screens, hand_to_user, handle_obstacle, phone_system_command, phone_list_apps, phone_launch_app, phone_take_user_app, phone_set_alarm, phone_set_timer, phone_add_calendar_event, phone_calendar_bulk_insert, web_observe, web_list_elements, web_screenshot, web_tap, web_scroll, web_swipe, web_type_text, web_clear_text, web_back, web_press_key, web_diagnose, web_navigate, web_read_page, web_evaluate_js, web_tabs, web_downloads, web_upload, web_site_mode, web_script, web_interact, web_capture, web_wait_for, web_keep_open]
 … 1 messages unchanged
 assistant:
   call main_1 web_navigate {"url":"https://shop.example.com/"}
 tool:
-  result main_1 #9d0a3984 | {"ok":true,"tabId":"t1","url":"https://shop.example.com/","title":"Shopping cart","httpStatus":200,"loaded":true,"newTab":false,"moreTools":"From your next call on you also have the full web tools (we…
+  result main_1 #38cceaf4 | {"ok":true,"tabId":"t1","url":"https://shop.example.com/","title":"Shopping cart","httpStatus":200,"loaded":true,"newTab":false,"moreTools":"From your next call on you also have the full web tools (we…
   ctx:runtime_state source="runtime" #b5f55152 | Current place: website shop.example.com (desktop version) ⏎…
 
 ## main #3

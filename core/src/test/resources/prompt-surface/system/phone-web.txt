@@ -500,7 +500,7 @@ Shiina has its own built-in browser, in which you can get things done on website
 - Downloaded files are saved under /workspace/downloads/ in the workspace. Say a file is downloaded only when web_downloads shows status=done. When a download fails, error gives the reason (with the kind of failure): use it to decide whether to retry, try another link or tell the user plainly.
 - web_upload takes the ref of a file picker control: an element with role file in the screen read, or the page's own button for choosing files when the file input is hidden. It can only upload files under /workspace/. When the user wants to upload a file from their phone, ask them to send it as an attachment in the chat first (it goes into /workspace/inbox/).
 
-==== tools (62) ====
+==== tools (64) ====
 wait #620c85931f1c
 ask_user #feb0f77bcb19
 request_confirmation #1ac766a99076
@@ -510,6 +510,7 @@ hand_to_user #add359796c10
 handle_obstacle #78f619e277eb
 phone_observe #7f08ffaddb70
 phone_list_elements #882ee52750e8
+phone_screenshot #0c4d626da2f6
 phone_tap #9f8a25255402
 phone_scroll #59339f0c719a
 phone_swipe #1414183e8db3
@@ -543,6 +544,7 @@ phone_add_calendar_event #b888e527321e
 phone_calendar_bulk_insert #ae1734f60217
 web_observe #f143964e72d8
 web_list_elements #1dbb87dad0e8
+web_screenshot #74284da40819
 web_tap #35bb0a3c01e2
 web_scroll #76e32ddd38c2
 web_swipe #5208b3e54b7d

@@ -1,4 +1,4 @@
-outcome: Succeeded(answer=Found it: the home page has a "Search" button, verified=true, note=null, sources=[AnswerSource(obsId=1, kind=read, place=com.x, title=null, step=2, mediaIds=[], source=phone)], unconfirmed=[], reviewed=true)
+outcome: Succeeded(answer=Found it: the home page has a "Search" button, verified=true, note=null, sources=[AnswerSource(obsId=1, kind=read, place=com.x, title=null, step=2, mediaIds=[1], source=phone)], unconfirmed=[], reviewed=true)
 
 ## main #1
 system: len=19554 #c7335d12 | You are Shiina, the user's personal assistant on their phone. Your job is to get ⏎…
@@ -17,10 +17,13 @@ user:
 
 ## main #3
 system: len=31718 #c25f1da2 | You are Shiina, the user's personal assistant on their phone. Your job is to get ⏎…
-tools: #f8adc907 [wait, ask_user, request_confirmation, end_not_done, view_past_screens, hand_to_user, handle_obstacle, phone_observe, phone_list_elements, phone_tap, phone_scroll, phone_swipe, phone_type_text, phone_clear_text, phone_back, phone_press_key, phone_diagnose, phone_query, phone_find, phone_extract, phone_collect, phone_wait, phone_event, phone_dialog, phone_gesture, phone_set_wheel, phone_run, do_each, phone_system_command, phone_list_apps, phone_launch_app, phone_take_user_app, phone_present_to_user, phone_app_after_task, phone_share_text, phone_set_alarm, phone_set_timer, phone_show_alarms, phone_add_calendar_event, phone_calendar_bulk_insert]
+tools: #6a2ac1b9 [wait, ask_user, request_confirmation, end_not_done, view_past_screens, hand_to_user, handle_obstacle, phone_observe, phone_list_elements, phone_screenshot, phone_tap, phone_scroll, phone_swipe, phone_type_text, phone_clear_text, phone_back, phone_press_key, phone_diagnose, phone_query, phone_find, phone_extract, phone_collect, phone_wait, phone_event, phone_dialog, phone_gesture, phone_set_wheel, phone_run, do_each, phone_system_command, phone_list_apps, phone_launch_app, phone_take_user_app, phone_present_to_user, phone_app_after_task, phone_share_text, phone_set_alarm, phone_set_timer, phone_show_alarms, phone_add_calendar_event, phone_calendar_bulk_insert]
 … 3 messages unchanged
 assistant:
   call main_1 phone_observe {}
 tool:
-  result main_1 #4ef31f20 | {"ok":true,"currentApp":"com.x","snapshotId":"snap1","screenshotId":1,"screenChangedDuringRead":false,"viewport":{"width":1080,"height":2400},"elements":[{"ref":"@e1","role":"button","name":"Search","…
+  result main_1 #c9a85bc2 | {"ok":true,"currentApp":"com.x","snapshotId":"snap1","screenshotId":1,"screenChangedDuringRead":false,"viewport":{"width":1080,"height":2400},"elements":[{"ref":"@e1","role":"button","name":"Search","…
+user:
+  text #a6b6ebf0 | Current screenshot for the observation above.
+  image image/png 0x0 shot=1 #b70035bb
   ctx:runtime_state source="runtime" #ff916147 | Current place: app com.x ⏎…
