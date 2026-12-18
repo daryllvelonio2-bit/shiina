@@ -46,6 +46,21 @@ class ConversationIndexTest {
     }
 
     @Test
+    fun attachmentLinesNeverBecomeTheTitle() {
+        val index = ConversationIndex()
+        // Words first: the title comes from the words, not the stored Attachment: line.
+        val withWords = sentTo(
+            index, "c1",
+            "What is in this photo?\nAttachment:/workspace/inbox/cat.jpg(3 KB)",
+            atMs = 5_000L,
+        )
+        assertEquals("What is in this photo?", withWords.title)
+        // Image only: the lines name nothing, so the conversation stays "New chat".
+        val imageOnly = sentTo(index, "c2", "Attachment:/workspace/inbox/cat.jpg(3 KB)", atMs = 6_000L)
+        assertEquals(ChatTitles.NEW_TITLE, imageOnly.title)
+    }
+
+    @Test
     fun laterTurnsKeepTheFirstNameAndOnlyMoveTheStamp() {
         val index = ConversationIndex()
         sentTo(index, "c1", "Plan a trip to Manila", atMs = 1_000L)

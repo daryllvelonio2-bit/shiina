@@ -112,7 +112,14 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 enum class Role { User, Assistant }
 
-data class Attachment(val name: String, val kind: String)
+/**
+ * One picked file in the composer tray or on a sent bubble. [kind] is its real
+ * mime type; [path] is the host path of its workspace-inbox copy after send
+ * (null while still pending in the tray, where [AttachmentMeta] holds the
+ * picked URI). The sent bubble draws an image attachment from [path] as the
+ * picture itself; without one it falls back to the file-name card.
+ */
+data class Attachment(val name: String, val kind: String, val path: String? = null)
 
 /** One post-run memory line under a result bubble (Shiina: RunNotes on the exchange). */
 data class NoteLine(val text: String, val undoToken: String? = null, val memoryId: String? = null)
@@ -628,33 +635,43 @@ class ChatState(
      * its failure line, never silently dropped. Copying is best-effort IO
      * on the caller thread (send runs on main; the copy is small files).
      */
-    /** One send's attachment lines plus the inbox copies of its images, which ride the run as real images (not only their names). */
-    private class AttachmentSend(val lines: List<String>, val imageFiles: List<java.io.File>)
+    /**
+     * One send's attachment lines plus the inbox copies of its images, which ride the run as real images (not only their names).
+     * [sent] is the attachments as the sent bubble carries them: each copied file
+     * named by its inbox name with [Attachment.path] at the copy, so the bubble
+     * can draw the picture itself; a file that could not be copied keeps its
+     * picked name and no path (the file-name card stands in).
+     */
+    private class AttachmentSend(val lines: List<String>, val imageFiles: List<java.io.File>, val sent: List<Attachment>)
 
     private fun attachmentLinesForSend(atts: List<Attachment>): AttachmentSend {
         val context = appContext
         val convId = activeId ?: "shiina-chat"
         val out = mutableListOf<String>()
         val images = mutableListOf<java.io.File>()
+        val sent = mutableListOf<Attachment>()
         for (att in atts) {
             val picked = AttachmentMeta.of(att)
             if (picked == null) {
                 out += "Attachment:${att.name}(selected file not found)"
+                sent += att
                 continue
             }
             val dest = copyPickedToInbox(context, convId, picked)
             if (dest == null) {
                 out += "Attachment:${att.name}(could not copy to workspace)"
+                sent += att
                 continue
             }
             out += com.example.shiina.core.agent.AttachmentLines.line(
                 "/workspace/inbox/${dest.name}",
                 com.example.shiina.core.agent.AttachmentLines.sizeLabel(dest.length()),
             )
+            sent += att.copy(name = dest.name, kind = picked.mime, path = dest.absolutePath)
             if (picked.mime.startsWith("image/")) images += dest
             AttachmentMeta.forget(att)
         }
-        return AttachmentSend(out, images)
+        return AttachmentSend(out, images, sent)
     }
 
     /** A free inbox file named [name] (collision-suffixed with _1, _2, …). */
@@ -737,7 +754,12 @@ class ChatState(
     private fun storedTurnIndexOf(msg: ChatMsg): Int {
         val id = activeId ?: return -1
         val turns = store.turns(id)
-        return turns.indexOfLast { it.userText == msg.text && (msg.timeMs == null || it.atMs == msg.timeMs) }
+        // A restored attachment turn's stored words carry the Attachment: lines
+        // the bubble was stripped of, so its words match where the exact text cannot.
+        return turns.indexOfLast {
+            (it.userText == msg.text || com.example.shiina.core.agent.AttachmentLines.words(it.userText) == msg.text) &&
+                (msg.timeMs == null || it.atMs == msg.timeMs)
+        }
             .takeIf { it >= 0 } ?: turns.indexOfLast { it.outcome == msg.text && msg.role == Role.Assistant }
     }
 
@@ -840,7 +862,10 @@ class ChatState(
         // P68: copy picked files into the workspace inbox before the tray clears.
         val attachmentSend = if (atts.isNotEmpty()) attachmentLinesForSend(atts) else null
         val attachmentLines = attachmentSend?.lines.orEmpty()
-        val userMsg = ChatMsg(role = Role.User, text = text, attachments = atts, timeMs = System.currentTimeMillis())
+        // The bubble carries the inbox copies, so an image attachment draws as
+        // the picture itself instead of its file name.
+        val sentAtts = attachmentSend?.sent ?: atts
+        val userMsg = ChatMsg(role = Role.User, text = text, attachments = sentAtts, timeMs = System.currentTimeMillis())
         items += ChatItem.Msg(userMsg)
         draft = ""
         attachments.clear()
@@ -858,8 +883,14 @@ class ChatState(
         // never arrived. The pending row's identity is kept so Edit/withdraw
         // can remove exactly this persisted turn while it is still queued —
         // only while its outcome is still empty (see withdrawPending).
-        val storedText = pendingQuotePrefix?.let { q -> "> " + q.lineSequence().joinToString("\n> ") + "\n\n" + text }
+        val quotedText = pendingQuotePrefix?.let { q -> "> " + q.lineSequence().joinToString("\n> ") + "\n\n" + text }
             ?: text
+        // Attachment lines are stored with the turn (AttachmentLines: "stored in
+        // the conversation"), so a restored page can rebuild the attachments —
+        // and draw their pictures — instead of losing them at restart. The live
+        // bubble keeps the clean words; renderTurns strips the lines back off.
+        val storedText = if (attachmentLines.isEmpty()) quotedText
+            else (listOf(quotedText).filter { it.isNotEmpty() } + attachmentLines).joinToString("\n")
         pendingQuotePrefix = null
         pendingUserMsgId = userMsg.id
         pendingUserText = text
@@ -1572,9 +1603,23 @@ class ChatState(
                 // P67: screen lines keep their ids; words stay visible as stored.
                 // A turn a computer dispatched (Turn.remoteTaskId) is attributed to it,
                 // so the restored page names who handed the words over.
+                // Attachment: lines rebuild the sent attachments (their inbox
+                // copies are the pictures); the bubble shows the words without them.
+                val parsed = com.example.shiina.core.agent.AttachmentLines.parse(t.userText)
+                val restoredAtts = parsed.files.map { (path, _) ->
+                    val name = path.substringAfterLast('/')
+                    Attachment(
+                        name = name,
+                        kind = AttachmentNames.mimeFromName(name) ?: AttachmentNames.UNKNOWN_MIME,
+                        path = workspaceFile(path)?.absolutePath,
+                    )
+                }
                 items += ChatItem.Msg(
                     ChatMsg(
-                        role = Role.User, text = t.userText, timeMs = t.atMs,
+                        role = Role.User,
+                        text = if (restoredAtts.isEmpty()) t.userText else parsed.words,
+                        timeMs = t.atMs,
+                        attachments = restoredAtts,
                         screens = parseScreenLines(t.userText),
                         source = t.remoteTaskId?.let { DeskAttribution.recordedName(RunOrigin.Mcp) },
                     ),

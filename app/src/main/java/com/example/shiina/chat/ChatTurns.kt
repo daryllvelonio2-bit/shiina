@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.ChatLogic
+import com.example.shiina.core.chat.AttachmentNames
 import com.example.shiina.core.frontdesk.DeskAttribution
 import com.example.shiina.core.frontdesk.DeskInitiator
 import com.example.shiina.ui.theme.LocalShiinaColors
@@ -164,16 +165,61 @@ fun sourceLabel(origin: String?): String? = when (DeskAttribution.initiator(orig
     null -> null
 }
 
-/** P69 FileCards for file/attachment turns. */
+/**
+ * P69 FileCards for file/attachment turns. An image attachment whose inbox
+ * copy is on disk draws as the picture itself; every other attachment —
+ * non-images, a copy that cannot be read, a still-pending pick — keeps the
+ * file-name card, so nothing is ever drawn that is not really there.
+ */
 @Composable
 fun FileCards(attachments: List<Attachment>) {
     val c = LocalShiinaColors.current
     if (attachments.isEmpty()) return
-    Row(modifier = Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier = Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         attachments.forEach { att ->
-            Surface(color = c.fill, shape = RoundedCornerShape(12.dp)) {
-                Text(att.name, style = ShiinaType.Hint, color = c.ink2, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+            val file = att.path?.let { java.io.File(it) }?.takeIf { it.isFile }
+            if (file != null && AttachmentNames.isImage(att.kind)) {
+                AttachmentImageTile(file, att.name)
+            } else {
+                Surface(color = c.fill, shape = RoundedCornerShape(12.dp)) {
+                    Text(att.name, style = ShiinaType.Hint, color = c.ink2, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                }
             }
+        }
+    }
+}
+
+/**
+ * The picture of one image attachment, downsampled off the main thread like
+ * [ScreenThumb]; the file-name card stands in until the decode lands or when
+ * the file cannot be decoded, so the tile is never blank or invented.
+ */
+@Composable
+private fun AttachmentImageTile(file: java.io.File, name: String) {
+    val c = LocalShiinaColors.current
+    val img by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, file.absolutePath) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= 720 && bounds.outHeight / (sample * 2) >= 720) sample *= 2
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                android.graphics.BitmapFactory.decodeFile(file.path, opts)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    val bitmap = img
+    if (bitmap != null) {
+        androidx.compose.foundation.Image(
+            bitmap = bitmap, contentDescription = name,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = Modifier.width(220.dp).height(180.dp).clip(RoundedCornerShape(12.dp)),
+        )
+    } else {
+        Surface(color = c.fill, shape = RoundedCornerShape(12.dp)) {
+            Text(name, style = ShiinaType.Hint, color = c.ink2, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
         }
     }
 }

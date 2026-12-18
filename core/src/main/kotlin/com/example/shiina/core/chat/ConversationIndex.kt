@@ -1,5 +1,6 @@
 package com.example.shiina.core.chat
 
+import com.example.shiina.core.agent.AttachmentLines
 import com.example.shiina.core.agent.Turn
 
 /**
@@ -72,7 +73,7 @@ class ConversationIndex(initial: List<ConversationRecord> = emptyList()) {
     /** Names the conversation from its first user message; false when it is already named. */
     fun updateTitle(id: String): Boolean {
         val current = records[id] ?: return false
-        val auto = ChatTitles.autoTitle(current.turns.firstOrNull { it.userText.isNotBlank() }?.userText.orEmpty())
+        val auto = ChatTitles.autoTitle(AttachmentLines.words(current.turns.firstOrNull { it.userText.isNotBlank() }?.userText.orEmpty()))
         if (auto.isEmpty() || auto == current.title) return false
         records[id] = current.copy(title = auto)
         return true
@@ -95,7 +96,9 @@ class ConversationIndex(initial: List<ConversationRecord> = emptyList()) {
 
     private fun namedFor(title: String, turn: Turn): String {
         if (title.isNotBlank() && title != ChatTitles.NEW_TITLE) return title
-        return ChatTitles.autoTitle(turn.userText).ifBlank { title }
+        // Attachment: lines are storage, not words: an image-only first message
+        // names nothing (the "New chat" title stands) instead of its file path.
+        return ChatTitles.autoTitle(AttachmentLines.words(turn.userText)).ifBlank { title }
     }
 
     companion object {
