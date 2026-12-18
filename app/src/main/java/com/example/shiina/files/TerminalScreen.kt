@@ -335,7 +335,7 @@ fun TerminalRoot(
                         .padding(12.dp),
                 ) {
                     Text(
-                        if (termSnapshot.isEmpty) "Shell output will appear here." else termAnnotated,
+                        if (termSnapshot.isEmpty) AnnotatedString("Shell output will appear here.") else termAnnotated,
                         style = ShiinaType.Body.copy(
                             fontFamily = FontFamily.Monospace,
                             color = if (termSnapshot.isEmpty) c.ink3 else c.ink,
