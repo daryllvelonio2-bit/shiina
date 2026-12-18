@@ -47,8 +47,8 @@ class ToolDispatcherAccuracyTest {
         assertEquals(true, r.changed); assertTrue(r.content.b("changed"))
         assertEquals("small_change", r.content.effect().s("kind"))
         assertTrue(r.content.s("hint"), "Check" in r.content.s("hint"))
-        // No screen came back after the action: the screen in the model's hands is stale
-        assertTrue(r.content.b("interfaceStale"))
+        // The post-action screen came back with the result, so the model's copy is not stale
+        assertTrue("screen" in r.content); assertNull(r.content["interfaceStale"])
     }
 
     @Test fun portWithoutVerificationGetsChangedFromTheEffect() = runTest {

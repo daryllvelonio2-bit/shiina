@@ -40,14 +40,14 @@ class ToolDispatcherVisionTest {
     private suspend fun ToolDispatcher.tapRef(ref: Pair<String, String>) =
         execute(call("phone_tap", """{"ref":"${ref.first}","snapshotId":"${ref.second}"}""")).content
 
-    @Test fun toolsHiddenWithoutVision() = runTest {
+    @Test fun visionToolsHiddenWithoutVisionService() = runTest {
         val plain = toolDispatcher(LocScreen()).definitions().map { it.name }
         assertFalse("phone_find_visually" in plain); assertFalse("phone_describe" in plain)
         assertEquals("unknown_tool", toolDispatcher(LocScreen()).execute(call("phone_find_visually", """{"target":"x"}""")).content.s("error"))
         val withVision = dispatcher(LocScreen()).definitions().map { it.name }
         assertTrue("phone_find_visually" in withVision); assertTrue("phone_describe" in withVision)
-        // Whether the vision model and the main model can see images are separate matters: screenshot still follows only the main model
-        assertFalse("phone_screenshot" in withVision)
+        // The main model always receives images, so screenshot is offered with or without a vision service
+        assertTrue("phone_screenshot" in plain); assertTrue("phone_screenshot" in withVision)
     }
 
     @Test fun locateResultShape() = runTest {

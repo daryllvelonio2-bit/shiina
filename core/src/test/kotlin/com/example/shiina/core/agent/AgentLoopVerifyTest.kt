@@ -88,12 +88,12 @@ class AgentLoopVerifyTest {
         assertEquals(4, main.requests.size)
     }
 
-    // Answering after changing state without reading it again: nobody has seen the result the answer claims, so the verifier model is asked; after a read it is not
-    @Test fun changeWithoutReadGoesToTheVerifier() = runTest {
+    // A tap result now carries the post-action screen, so answering from it needs no verifier; an explicit read after it is equally fine
+    @Test fun changeWithScreenInResultNeedsNoVerifier() = runTest {
         val checker = FakeModel(text(PASS))
         val r = loop(FakeModel(tools(call("phone_tap", """{"x":1,"y":1}""")), text("Tapped it")), checker).run("Tap it")
-        assertEquals(1, checker.requests.size)
-        assertTrue("$r", r is TaskState.Succeeded && r.verified)
+        assertEquals(0, checker.requests.size)
+        assertTrue("$r", r is TaskState.Succeeded)
         val idle = FakeModel()
         val read = loop(FakeModel(tools(call("phone_tap", """{"x":1,"y":1}""")), observe(), text("Tapped it")), idle).run("Tap it")
         assertTrue(idle.requests.isEmpty())
@@ -109,8 +109,8 @@ class AgentLoopVerifyTest {
         assertEquals("Tapped it", result.answer)
         assertFalse(result.reviewed)
         assertTrue(checker.requests.isEmpty())
-        assertEquals(4, main.requests.size)
-        assertTrue(main.lastNotice(2).contains("Look at the current screen"))
+        // The tap result already carries the post-action screen, so the answer is accepted without another read
+        assertEquals(2, main.requests.size)
         assertTrue(sink.events.any { it is RunEvent.Sources })
         assertFalse(sink.events.any { it is RunEvent.AnswerCheck || it is RunEvent.Verifier })
     }

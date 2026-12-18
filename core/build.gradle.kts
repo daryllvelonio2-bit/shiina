@@ -81,6 +81,11 @@ sourceSets.main { resources.srcDir(knowledgeIndex) }
 // to write mode (shiina.updateSnapshots system property) and SystemPromptAssemblyTest
 // to write mode (UPDATE_GOLDEN=1 env). Without this wiring the documented flag did nothing.
 tasks.withType<Test> {
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showStackTraces = false
+    }
     if (project.hasProperty("updateSnapshots")) {
         systemProperty("shiina.updateSnapshots", "true")
         environment("UPDATE_GOLDEN", "1")

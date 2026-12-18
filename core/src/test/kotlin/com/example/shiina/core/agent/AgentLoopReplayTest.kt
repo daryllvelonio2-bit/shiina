@@ -85,7 +85,8 @@ class AgentLoopReplayTest {
         val callAt = h.indexOfFirst { m -> m.role == Role.Assistant && m.parts.any { it is Part.ToolCall && it.id == "replay_handback" && it.name == "phone_list_elements" } }
         assertTrue(callAt > 0)
         assertEquals("replay_handback", (h[callAt + 1].parts.single() as Part.ToolResult).callId)
-        assertEquals(callAt + 2, h.size)
+        assertEquals(callAt + 3, h.size)
+        assertTrue(h.last().parts.any { it is Part.Image })
         assertEquals(listOf(true, false), r.sink.all.filterIsInstance<RunEvent.Replay>().map { it.matched })
         assertEquals(1, r.store.m["r1"]!!.consecutiveMisses)
         assertFalse(r.store.m["r1"]!!.disabled)

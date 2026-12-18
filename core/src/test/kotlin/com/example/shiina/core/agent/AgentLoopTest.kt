@@ -78,6 +78,8 @@ private const val DONE = "done"
 private fun finish(answer: String = DONE) = com.example.shiina.core.testing.answerReply(answer)
 
 private fun Message.results() = parts.filterIsInstance<Part.ToolResult>()
+/** Tool results of the last tool message: a screen image message may follow it. */
+private fun List<Message>.lastResults() = last { it.results().isNotEmpty() }.results()
 private fun Part.ToolResult.json() = Json.parseToJsonElement(content).jsonObject
 private fun JsonObject.s(k: String) = this[k]!!.jsonPrimitive.content
 /** Retry without jitter: the wait is exactly the backoff cap, so virtual time is assertable. */
@@ -149,7 +151,7 @@ class AgentLoopTest {
         assertEquals(2, screen.calls.size)
         assertEquals(0, screenshots)
         assertEquals(2, events.filterIsInstance<RunEvent.ToolResult>().count { it.source == "script" && it.tool == "phone_tap" })
-        assertEquals("true", model.requests[1].withoutRuntime().last().results().single().json().s("ok"))
+        assertEquals("true", model.requests[1].withoutRuntime().lastResults().single().json().s("ok"))
     }
 
     @Test fun lightStepsOffAlwaysMain() = runTest {
@@ -213,7 +215,7 @@ class AgentLoopTest {
         // Multi-step follows the group that has a screen: not offered while the phone group is collapsed; offered after a phone action in the batch expands it.
         assertTrue("do_steps" !in m.offeredTools.first())
         assertTrue("do_steps" in m.offeredTools[1])
-        val result = m.requests[1].withoutRuntime().last().results().single().json()
+        val result = m.requests[1].withoutRuntime().lastResults().single().json()
         assertEquals("true", result.s("ok"))
         // The same action accumulated across batches can still be executed.
         val m2 = FakeModel(reply(backs(5)), reply(backs(5)), reply(backs(5)), finish())
@@ -227,8 +229,8 @@ class AgentLoopTest {
         val again = call("do_steps", """{"steps":[{"tool":"phone_type_text","args":{"text":"coffee"}},{"tool":"phone_back","args":{}}]}""")
         val m = FakeModel(reply(typing), reply(again), finish())
         AgentLoop(m, toolDispatcher(FakeScreen()), "BASE", flags = SpeedFlags(batchSteps = true)).run("t")
-        assertTrue(m.requests[1].withoutRuntime().last().results().single().json()["advice"] == null)
-        assertTrue(m.requests[2].withoutRuntime().last().results().single().json()["advice"] != null)
+        assertTrue(m.requests[1].withoutRuntime().lastResults().single().json()["advice"] == null)
+        assertTrue(m.requests[2].withoutRuntime().lastResults().single().json()["advice"] != null)
     }
 
     @Test fun doStepsAbsentWhenFlagOff() = runTest {
@@ -237,7 +239,7 @@ class AgentLoopTest {
         AgentLoop(m, toolDispatcher(s), SystemPrompt.identity()).run("t")
         assertTrue("do_steps" !in m.offeredTools.first())
         assertTrue("do_steps" !in m.system!!)
-        assertEquals("unknown_tool", m.requests[1].withoutRuntime().last().results().single().json().s("error"))
+        assertEquals("unknown_tool", m.requests[1].withoutRuntime().lastResults().single().json().s("error"))
         assertTrue(s.calls.isEmpty())
         val on = FakeModel(reply(call("phone_observe")), finish())
         AgentLoop(on, toolDispatcher(FakeScreen()), SystemPrompt.identity(), flags = SpeedFlags(batchSteps = true)).run("t")
@@ -343,7 +345,7 @@ class AgentLoopTest {
         val m = FakeModel(tools(call("phone_tap", """{"x":500,"y":500}"""), call("phone_back")), finish())
         loop(m, s).run("t")
         assertEquals(listOf("tapXY 540 1201"), s.calls)
-        val results = m.requests[1].withoutRuntime().last().results()
+        val results = m.requests[1].withoutRuntime().lastResults()
         assertEquals(2, results.size)
         assertEquals("parallel_tool_call_skipped", results[1].json().s("error"))
         assertTrue(results[1].isError)
@@ -353,7 +355,7 @@ class AgentLoopTest {
     @Test fun unknownToolReturnsErrorToModel() = runTest {
         val m = FakeModel(tools(call("fly")), finish())
         com.example.shiina.core.testing.assertAnswered(DONE, loop(m).run("t"))
-        val r = m.requests[1].withoutRuntime().last().results().single()
+        val r = m.requests[1].withoutRuntime().lastResults().single()
         assertTrue(r.isError)
         assertEquals("unknown_tool", r.json().s("error"))
     }
@@ -587,9 +589,9 @@ class AgentLoopTest {
             tools(call("phone_type_text", """{"text":" backtrack ","ref":"@e2","snapshotId":"s9"}""")), finish(),
         )
         loop(m).run("t")
-        assertNull(m.requests[1].withoutRuntime().last().results().single().json()["advice"])
-        assertNull(m.requests[2].withoutRuntime().last().results().single().json()["advice"])
-        val again = m.requests[3].withoutRuntime().last().results().single().json()
+        assertNull(m.requests[1].withoutRuntime().lastResults().single().json()["advice"])
+        assertNull(m.requests[2].withoutRuntime().lastResults().single().json()["advice"])
+        val again = m.requests[3].withoutRuntime().lastResults().single().json()
         assertTrue(again.s("advice"), "backtrack" in again.s("advice") && "end_not_done" in again.s("advice"))
     }
 
@@ -603,14 +605,14 @@ class AgentLoopTest {
             tools(call("phone_observe")), tools(call("phone_type_text", """{"text":"weather"}""")), finish(),
         )
         AgentLoop(m, toolDispatcher(s), "BASE").run("t")
-        assertNull(m.requests[4].withoutRuntime().last().results().single().json()["advice"])
+        assertNull(m.requests[4].withoutRuntime().lastResults().single().json()["advice"])
     }
 
     @Test fun repeatedPasswordIsNeverEchoedInAdvice() = runTest {
         val s = FakeScreen().apply { result = ActionResult.Ok(secret = true) }
         val m = FakeModel(tools(call("phone_type_text", """{"text":"pw123456"}""")), tools(call("phone_type_text", """{"text":"pw123456"}""")), finish())
         loop(m, s).run("t")
-        assertNull(m.requests[2].withoutRuntime().last().results().single().json()["advice"])
+        assertNull(m.requests[2].withoutRuntime().lastResults().single().json()["advice"])
     }
 
     @Test fun progressCheckSuggestsGivingUpHonestlyHalfwayThrough() = runTest {
@@ -635,11 +637,11 @@ class AgentLoopTest {
         taps += finish()
         val m = FakeModel(*taps.toTypedArray())
         loop(m, FakeScreen().apply { result = ActionResult.Ok(changed = true) }).run("t")
-        assertNull(m.requests[6].withoutRuntime().last().results().single().json()["advice"])
+        assertNull(m.requests[6].withoutRuntime().lastResults().single().json()["advice"])
 
         val typed = FakeModel(tools(call("phone_type_text", """{"text":"Zhang San"}""")), tools(call("phone_type_text", """{"text":"Zhang San"}""")), finish())
         loop(typed).run("t")
-        assertNull(typed.requests[2].withoutRuntime().last().results().single().json()["advice"])
+        assertNull(typed.requests[2].withoutRuntime().lastResults().single().json()["advice"])
 
         val w = FakeModel(*(1..11).map { tools(call("wait", """{"seconds":${1 + it / 10.0}}""")) }.toTypedArray(), finish())
         loop(w, maxSteps = 20).run("t")

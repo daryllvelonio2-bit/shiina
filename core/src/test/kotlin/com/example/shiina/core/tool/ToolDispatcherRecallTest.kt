@@ -42,9 +42,9 @@ class ToolDispatcherRecallTest {
         val d = toolDispatcher(CountingScreen())
         val ids = (1..3).map { d.execute(call(if (it == 2) "phone_list_elements" else "phone_observe")).content.s("screenshotId").toInt() }
         assertEquals(listOf(1, 2, 3), ids)
-        // Actions do not take a read number
+        // A successful action reads the post-action screen back into its result, taking the next read number
         d.execute(call("phone_tap", """{"x":1,"y":1}"""))
-        assertEquals("4", d.execute(call("phone_observe")).content.s("screenshotId"))
+        assertEquals("5", d.execute(call("phone_observe")).content.s("screenshotId"))
     }
 
     @Test fun keepsLast20() = runTest {

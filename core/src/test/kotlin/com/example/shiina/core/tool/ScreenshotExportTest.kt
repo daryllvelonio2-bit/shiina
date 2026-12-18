@@ -46,7 +46,7 @@ class ScreenshotExportTest {
         val sb = FakeSandbox(SandboxStatus.NotInstalled)
         try {
             val tools = toolDispatcher(FakeScreen(), sandbox = sb, workspace = { "thread" })
-            assertEquals("save_path_required", tools.execute(call("phone_screenshot")).content.s("error"))
+            assertEquals("true", tools.execute(call("phone_screenshot")).content.s("ok"))
             val args = """{"savePath":"/workspace/screen.png"}"""
             assertEquals("true", tools.execute(call("phone_screenshot", args)).content.s("ok"))
             assertEquals("file_exists", tools.execute(call("phone_screenshot", args)).content.s("error"))

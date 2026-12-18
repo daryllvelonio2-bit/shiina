@@ -295,14 +295,15 @@ class RuntimeStateHistoryTest {
 
     @Test fun stateRidesOnTheStepsOwnMessage() {
         val m = run(SpeedFlags.OFF, tools(Part.ToolCall("o1", "phone_observe", "{}")))
-        // Step 1 rides on the task's own words (there is no other context); step 2 rides on the observe tool result instead of a new message
+        // Step 1 rides on the task's own words (there is no other context); step 2 rides on the step's own screen image message instead of a new message
         val first = m.requests[0]
         assertEquals(1, first.size)
         assertEquals("t", (first[0].parts[0] as Part.Text).text)
         val second = m.requests[1]
-        assertEquals(3, second.size)
-        assertEquals(Role.Tool, second.last().role)
-        assertTrue(second.last().parts.first() is Part.ToolResult)
+        assertEquals(4, second.size)
+        assertEquals(Role.Tool, second[2].role)
+        assertTrue(second[2].parts.first() is Part.ToolResult)
+        assertTrue(second.last().parts.any { it is Part.Image })
         assertTrue(second.runtimeStates().last().startsWith("Current place: app "))
     }
 

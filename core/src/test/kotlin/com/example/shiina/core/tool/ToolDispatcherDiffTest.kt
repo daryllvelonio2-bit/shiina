@@ -116,11 +116,12 @@ class ToolDispatcherDiffTest {
         assertTrue(d.execute(call("phone_back")).content["screen"]!!.jsonObject["full"]!!.jsonPrimitive.boolean)
     }
 
-    @Test fun flagOffHasNoScreen() = runTest {
+    @Test fun flagOffStillShowsScreenAfterAction() = runTest {
         val s = ListScreen(ten)
         val d = toolDispatcher(s)
         d.execute(call("phone_observe"))
-        assertNull(d.execute(call("phone_back")).content["screen"])
+        val r = d.execute(call("phone_back"))
+        assertTrue(r.content["screen"]!!.jsonObject.containsKey("screenshotId")); assertTrue(r.image != null)
         // the port already waited for the interface during the action (and reported whether it changed): do not wait or act again when judging the effect
         assertEquals(listOf("back"), s.calls)
     }

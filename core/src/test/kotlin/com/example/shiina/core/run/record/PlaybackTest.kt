@@ -53,6 +53,7 @@ class PlaybackTest {
     @Test fun secureScreensAreNeverCapturedAndDisabledRecordingIsInert() = runTest {
         var captures = 0
         val screen = object : ScreenPort by FakeScreen() {
+            override suspend fun snapshot() = ScreenSnapshot("s", "com.x", emptyList(), 1080, 2400, protected = true)
             override suspend fun peek() = ScreenSnapshot("s", "com.x", emptyList(), 1080, 2400, protected = true)
             override suspend fun isProtected() = true
             override suspend fun screenshotPng(): ByteArray { captures++; return byteArrayOf(1) }

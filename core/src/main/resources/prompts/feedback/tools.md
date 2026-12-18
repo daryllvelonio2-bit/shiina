@@ -634,15 +634,6 @@ No screen with that id in this conversation. Use the id given with the screen or
 ## user_screen_no_image
 The screenshot itself is gone; only its text is left.
 
-## user_screen_text_only
-No vision model is set up, so only the screen's text is available.
-
-## user_screen_ask
-Only the text is returned. To know something the text does not show, call again with question.
-
-## user_screen_vision_failed
-The vision model could not answer this time; only the text is returned.
-
 ## history.turn_not_found
 Earlier turns in this conversation: {{count}}. turn counts back from the most recent one (1); call without turn to list them.
 

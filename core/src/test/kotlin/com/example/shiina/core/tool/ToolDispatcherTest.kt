@@ -79,7 +79,7 @@ class ToolDispatcherTest {
 
     @Test fun tapNormalizedXYConvertsToPixels() = runTest {
         val s = FakeScreen(); toolDispatcher(s).execute(call("phone_tap", """{"x":500,"y":999}"""))
-        assertEquals(1, s.snapshots) // a snapshot is taken first when there is none
+        assertEquals(2, s.snapshots) // one snapshot to convert the coordinates, one for the post-action screen in the result
         assertEquals(listOf("tapXY 540 2399"), s.calls)
     }
 

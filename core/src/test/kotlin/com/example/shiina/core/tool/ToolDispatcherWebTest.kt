@@ -61,8 +61,8 @@ class ToolDispatcherWebTest {
         assertEquals("unknown_tool", plain.execute(call("web_observe")).content.s("error"))
         val o = plain.execute(call("phone_observe")).content
         assertFalse("surface" in o); assertEquals("com.x", o.s("currentApp"))
-        // All the web tools are there (the vision few require a vision model, site commands require site knowledge that declares commands)
-        val vision = setOf(Verb.Screenshot, Verb.Describe, Verb.FindVisually, Verb.SiteCommand)
+        // All the web tools are there (the vision few require a vision model, site commands require site knowledge that declares commands; screenshot is always offered)
+        val vision = setOf(Verb.Describe, Verb.FindVisually, Verb.SiteCommand)
         assertEquals(WEB_TOOLS.filter { verb(it) !in vision }.toSet(), d().definitions().map { it.name }.filter { it.startsWith("web_") }.toSet())
     }
 
@@ -115,12 +115,12 @@ class ToolDispatcherWebTest {
         assertFalse("surface" in o); assertTrue(o.s("snapshotId").startsWith("w"))
         t.execute(call("web_tap", """{"ref":"@e1","snapshotId":"${o.s("snapshotId")}"}"""))
         t.execute(call("web_back"))
-        assertEquals(listOf("navigate https://shop.example.com/cart false", "snapshot", "tapRef @e1 wt1-1", "historyBack"), web.calls)
+        assertEquals(listOf("navigate https://shop.example.com/cart false", "snapshot", "tapRef @e1 wt1-1", "snapshot", "historyBack", "snapshot"), web.calls)
         // After opening a web page the phone tools still act on the phone
         t.execute(call("phone_observe"))
         assertEquals(PHONE, t.surface)
         assertEquals(2, phone.snapshots); assertTrue(phone.calls.isEmpty())
-        assertEquals(4, web.calls.size)
+        assertEquals(6, web.calls.size)
     }
 
     @Test fun webActionFailuresCarryCodesAndPortHint() = runTest {
@@ -506,10 +506,10 @@ class ToolDispatcherWebTest {
         val web = FakeWebPort(); val t = d(web = web); t.webSid()
         t.execute(call("web_tabs", """{"action":"switch","tabId":"t2"}"""))
         t.execute(call("web_tap", """{"x":500,"y":500,"target":"center"}"""))
-        assertEquals("after a tab switch a coordinate tap re-reads the screen first", 2, web.reads)
+        assertEquals("after a tab switch a coordinate tap re-reads the screen first, then reads the result screen", 3, web.reads)
         t.execute(call("web_tabs", """{"action":"close","tabId":"t1"}"""))
         t.execute(call("web_tap", """{"x":500,"y":500,"target":"center"}"""))
-        assertEquals(3, web.reads)
+        assertEquals(5, web.reads)
     }
 
     @Test fun evidenceOnWebAddsPageTextWithoutScrolling() = runTest {
@@ -800,8 +800,8 @@ class ToolDispatcherWebTest {
         web.result = com.example.shiina.core.screen.uistate.ActionResult.Ok()
         val tap = t.execute(call("web_tap", """{"ref":"@e1","snapshotId":"$sid"}"""))
         assertTrue(web.calls.any { it.startsWith("idle ") })
-        // The pre-action look is re-read after the scroll finishes: the tap changed nothing, so it honestly reports no effect; the positions in the model's snapshot are stale and marked as such
+        // The pre-action look is re-read after the scroll finishes: the tap changed nothing, so it honestly reports no effect; the result carries the fresh screen, so the model's copy is not stale
         assertEquals(tap.content.toString(), "no_effect", tap.content["effect"]!!.jsonObject.s("kind"))
-        assertEquals(JsonPrimitive(true), tap.content["interfaceStale"])
+        assertTrue("screen" in tap.content); assertNull(tap.content["interfaceStale"])
     }
 }

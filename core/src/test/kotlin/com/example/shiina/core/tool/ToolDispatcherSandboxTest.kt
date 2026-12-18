@@ -150,7 +150,7 @@ class ToolDispatcherSandboxTest {
             com.example.shiina.core.learn.knowledge.GuideCatalog.loadBundled(),
             com.example.shiina.core.learn.skills.InMemoryPersonalSkills(com.example.shiina.core.learn.skills.personalSkill("my-trip")),
         )
-        val d = toolDispatcher(FakeScreen(), sandbox = sb, workspace = { "conv1" })
+        val d = toolDispatcher(FakeScreen(), skills = catalog, sandbox = sb, workspace = { "conv1" })
         val r = d.execute(call("skill_read", buildJsonObject { put("name", "my-trip") })).content
         assertEquals("true", r.s("ok"))
         assertNull(r["scripts"])
