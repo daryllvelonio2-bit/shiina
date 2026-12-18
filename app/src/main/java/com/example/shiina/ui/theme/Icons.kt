@@ -102,6 +102,33 @@ object ShiinaIcons {
         "M4 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z",
         "M12 11v6 M9 14h6",
     )
+    val Folder = stroke(
+        "folder",
+        "M3.5 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z",
+    )
+    val Image = stroke(
+        "image",
+        "M3.5 5.5h17v13h-17z",
+        "M3.5 16l4.5-4.5 3 3L15 10.5l5.5 5.5",
+        "M8 9h.01",
+    )
+    val Video = stroke(
+        "video",
+        "M2.5 8.5h11V16h-11z",
+        "M13.5 10.5L21 7v10l-7.5-3.5",
+    )
+    val Audio = stroke(
+        "audio",
+        "M9 18.5V6l10-2v11.5",
+        "M6.5 18.5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0z",
+        "M16.5 15.5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0z",
+    )
+    val Code = stroke(
+        "code",
+        "M7.5 7L3 12l4.5 5",
+        "M16.5 7L21 12l-4.5 5",
+        "M13.8 4.5l-3.6 15",
+    )
     val Globe = stroke(
         "globe",
         "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0",

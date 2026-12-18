@@ -366,14 +366,18 @@ fun DeviceFileBrowserRoot(
             else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(list, key = { it.uri.toString() }) { child ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().clickable {
+                        modifier = Modifier.fillMaxWidth()
+                            .background(c.surface.copy(alpha = 1f))
+                            .clickable {
                             if (child.isDirectory) current = child.uri else onOpenFile(child.uri, child.name)
                         }.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            if (child.isDirectory) ShiinaIcons.FolderPlus else ShiinaIcons.Doc,
-                            contentDescription = null, tint = c.ink2, modifier = Modifier.size(22.dp),
+                        FileKindVisual(
+                            name = child.name,
+                            mime = child.mime,
+                            isDirectory = child.isDirectory,
+                            uri = child.uri,
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {

@@ -96,6 +96,8 @@ class ChatRunSpec(
     val sandbox: SandboxPortImpl?,
     val guest: Boolean = false,
     val guestMemberId: String? = null,
+    /** Inbox copies of this send's image attachments, sent to the model as real images (see ChatLoopRunner). */
+    val goalImageFiles: List<java.io.File> = emptyList(),
     /** P117 media stamping onto the originating chat session, as the direct path wires them. */
     val onGeneratedAudio: (GeneratedAudio) -> Unit = {},
     val onGeneratedPhoto: (GeneratedPhoto) -> Unit = {},

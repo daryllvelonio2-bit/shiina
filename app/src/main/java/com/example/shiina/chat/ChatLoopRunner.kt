@@ -215,6 +215,13 @@ class ChatLoopRunner(
     private val guest: Boolean = false,
     /** P194: the group member this guest turn speaks for (group prompt section); null = unnamed. */
     private val guestMemberId: String? = null,
+    /**
+     * Inbox copies of this send's image attachments: encoded as real model
+     * images in [start] (on IO, through ModelImage like every other picture
+     * the model sees) so the model sees the picture itself, not only its
+     * file name. Empty for plain sends, scheduled and channel runs.
+     */
+    private val goalImageFiles: List<File> = emptyList(),
 ) {
     var loop: AgentLoop? = null
         private set
@@ -897,6 +904,16 @@ class ChatLoopRunner(
             } else {
                 null
             }
+            // Attached images, encoded here on IO (never the caller's thread) through the one
+            // model-image path: JPEG, long edge 1280. Unreadable files become no image part and
+            // keep only their Attachment: line in the goal text.
+            val goalImages = goalImageFiles.filter { it.isFile }.mapNotNull { file ->
+                runCatching {
+                    com.example.shiina.core.screen.vision.ModelImage.part(
+                        file.readBytes(), com.example.shiina.media.BitmapImageOps,
+                    ) as? com.example.shiina.core.model.Part.Image
+                }.getOrNull()
+            }
             val oneShotMain = RetryingChatModel(listOf(effectiveModel) + fallbackModels)
             val oneShotLight = lightModel?.let { RetryingChatModel(listOf(it) + lightFallbacks) }
             val agent = AgentLoop(
@@ -918,6 +935,8 @@ class ChatLoopRunner(
                 memory = memory,
                 // P14: user-sent screens for UserScreenTurns expansion.
                 userScreens = userScreens,
+                // Picked image attachments ride the opening words as real images.
+                goalImages = goalImages,
                 profileSnapshot = profileSnapshot,
                 // P121: plugin prompt hooks rewrite the assembled system
                 // prompt (stdin→stdout per enabled plugin; failures keep

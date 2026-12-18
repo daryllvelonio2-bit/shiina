@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -272,6 +273,10 @@ fun ShiinaRoot() {
     }
 
     val stack = remember { mutableStateListOf(if (onboardingDone) NavEntry(Route.Chat) else NavEntry(Route.Welcome)) }
+    // Per-destination saveable state (scroll positions included): AnimatedContent
+    // disposes the covered page, so keying a holder by NavEntry (below) is what
+    // lets Back return a page to where it was scrolled instead of the top.
+    val saveableStateHolder = rememberSaveableStateHolder()
     var drawerOpen by remember { mutableStateOf(false) }
     var reopenDrawerOnBack by remember { mutableStateOf(false) }
     // Leaving the app asks first: back at the root opens QuitPrompt instead of
@@ -767,6 +772,7 @@ fun ShiinaRoot() {
                 },
                 label = "nav",
             ) { entry ->
+                saveableStateHolder.SaveableStateProvider(entry) {
                 when (entry.route) {
                     Route.Welcome -> WelcomePage(
                         onGetStarted = { push(Route.ModelSetup) },
@@ -1149,6 +1155,13 @@ fun ShiinaRoot() {
                             chat.requestFillDraft(plan.what)
                             popToChat()
                         },
+                        onAskShiina = { text: String ->
+                            // "Ask Shiina" plan: send the instruction so Shiina
+                            // creates the plan itself with schedule_task, in chat.
+                            chat.fillDraft(text)
+                            popToChat()
+                            chat.send()
+                        },
                     )
                     Route.Files -> FileLibraryRoot(
                         onBack = { pop() },
@@ -1264,6 +1277,7 @@ fun ShiinaRoot() {
                         taskId = entry.param,
                         onBack = { pop() },
                     )
+                }
                 }
             }
         }

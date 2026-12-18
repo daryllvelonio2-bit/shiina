@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.learn.memory.MemoryItem
@@ -41,7 +42,10 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.SearchField
+import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,6 +53,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
+
+/** User-facing memory categories offered when writing a memory by hand. */
+private enum class MemoryCategory(val label: String, val kind: MemoryKind, val keyword: String) {
+    AboutYou("About you", MemoryKind.fact, "category:about_you"),
+    Preferences("Preferences", MemoryKind.preference, "category:preferences"),
+    Projects("Projects", MemoryKind.fact, "category:projects"),
+    Automation("Automation", MemoryKind.procedure, "category:automation"),
+    HowTos("How-tos", MemoryKind.procedure, "category:how_tos"),
+}
+
+private fun categoryOf(item: MemoryItem): MemoryCategory =
+    MemoryCategory.entries.firstOrNull { it.keyword in item.keywords }
+        ?: when (item.kind) {
+            MemoryKind.fact -> MemoryCategory.AboutYou
+            MemoryKind.preference -> MemoryCategory.Preferences
+            MemoryKind.procedure -> MemoryCategory.HowTos
+        }
 
 /**
  * The memory page (P143/P144).
@@ -59,10 +80,13 @@ import java.util.Date
  * should show memories. It reads through [MemoryRuntime] only (the
  * encrypted store); nothing here touches the memory files directly.
  *
- * Sections map 1:1 onto core's [MemoryKind] taxonomy:
- * fact → "About you", preference → "Preferences",
- * procedure → "Ways of doing things". Section labels carry the real
- * per-kind counts; pending items are badged and counted up top (P150),
+ * With no memories the page is a single empty state — "Shiina doesn't
+ * have any memories yet" plus a "Write one yourself" button — with a
+ * search icon (only) in the top bar. With memories, they are grouped
+ * under the five user-facing categories in [MemoryCategory], which map
+ * onto core's three [MemoryKind]s (fact/preference/procedure); the
+ * category is kept in the item's keywords so Projects/Automation stay
+ * distinct in the list. Pending items are badged and counted (P150),
  * together with any skill import request queued in
  * [MemoryRuntime.openRequest] for the Skills import preview.
  * Task summaries (P144) are NOT listed here (Shiina parity): they are a
@@ -92,78 +116,134 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit) {
     var deleting by remember { mutableStateOf<MemoryItem?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var showSearch by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var showAdd by remember { mutableStateOf(false) }
 
-    PlainPage(title = "Memory", onBack = onBack) {
-        val byKind = items.groupBy { it.kind }
-
-        MemorySection(
-            label = "About you",
-            items = byKind[MemoryKind.fact].orEmpty(),
-            onEdit = { editing = it },
-            onDelete = { deleting = it },
-        )
-        MemorySection(
-            label = "Preferences",
-            items = byKind[MemoryKind.preference].orEmpty(),
-            onEdit = { editing = it },
-            onDelete = { deleting = it },
-        )
-        MemorySection(
-            label = "Ways of doing things",
-            items = byKind[MemoryKind.procedure].orEmpty(),
-            onEdit = { editing = it },
-            onDelete = { deleting = it },
-        )
-
-        if (pendingImports > 0 || counts.pending > 0) {
-            GroupLabel("Waiting on this device")
-            GroupCard {
-                if (pendingImports > 0) {
-                    ListRow(
-                        "Import requests",
-                        subtitle = "$pendingImports queued — open Skills to preview the shared skill",
-                        chevron = false, first = true,
-                    )
-                }
-                if (counts.pending > 0) {
-                    ListRow(
-                        "Pending approvals",
-                        subtitle = if (counts.pending == 1) {
-                            "1 procedure waiting for your approval below"
-                        } else {
-                            "${counts.pending} procedures waiting for your approval below"
-                        },
-                        chevron = false, first = pendingImports == 0,
-                    )
-                }
+    PlainPage(
+        title = "Memory", onBack = onBack,
+        right = {
+            IconButton(onClick = {
+                showSearch = !showSearch
+                if (!showSearch) query = ""
+            }) {
+                Icon(ShiinaIcons.Search, contentDescription = "Search memories", tint = colors.ink)
             }
+        },
+    ) {
+        if (showSearch) {
+            SearchField(value = query, onValueChange = { query = it }, placeholder = "Search memories")
+            Spacer(Modifier.height(12.dp))
         }
 
         if (items.isEmpty()) {
-            FooterNote("Nothing remembered yet. When you ask Shiina to remember something, it will appear here.")
-        }
-
-        // P144: task summaries are deliberately not listed on this page
-        // (Shiina parity — lookup cache, not user memory); "Clear all memory"
-        // still deletes them via MemoryRuntime.wipeAll().
-        Spacer(Modifier.height(8.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = { confirmClear = true }) {
-                Text(
-                    "Clear all memory", style = ShiinaType.Caption,
-                    color = if (items.isEmpty()) colors.ink3 else colors.bad,
-                )
+            Spacer(Modifier.height(48.dp))
+            Text(
+                "Shiina doesn't have any memories yet",
+                style = ShiinaType.Body, color = colors.ink2, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            )
+            Spacer(Modifier.height(24.dp))
+            ShiinaButton(text = "Write one yourself", onClick = { showAdd = true })
+            notice?.let { FooterNote(it) }
+        } else {
+            val trimmedQuery = query.trim()
+            val filtered = if (trimmedQuery.isEmpty()) items else items.filter { item ->
+                item.content.contains(trimmedQuery, ignoreCase = true) ||
+                    categoryOf(item).label.contains(trimmedQuery, ignoreCase = true) ||
+                    item.keywords.any { it.contains(trimmedQuery, ignoreCase = true) }
             }
+            if (filtered.isEmpty()) {
+                Text(
+                    "No memories match your search.",
+                    style = ShiinaType.Body, color = colors.ink2, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
+                )
+            } else {
+                MemoryCategory.entries.forEach { category ->
+                    val categoryItems = filtered.filter { categoryOf(it) == category }
+                    if (categoryItems.isNotEmpty()) {
+                        MemorySection(
+                            label = category.label,
+                            items = categoryItems,
+                            onEdit = { editing = it },
+                            onDelete = { deleting = it },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            ShiinaButton(text = "Write one yourself", onClick = { showAdd = true }, large = false)
+
+            if (pendingImports > 0 || counts.pending > 0) {
+                GroupLabel("Waiting on this device")
+                GroupCard {
+                    if (pendingImports > 0) {
+                        ListRow(
+                            "Import requests",
+                            subtitle = "$pendingImports queued — open Skills to preview the shared skill",
+                            chevron = false, first = true,
+                        )
+                    }
+                    if (counts.pending > 0) {
+                        ListRow(
+                            "Pending approvals",
+                            subtitle = if (counts.pending == 1) {
+                                "1 procedure waiting for your approval below"
+                            } else {
+                                "${counts.pending} procedures waiting for your approval below"
+                            },
+                            chevron = false, first = pendingImports == 0,
+                        )
+                    }
+                }
+            }
+
+            // P144: task summaries are deliberately not listed on this page
+            // (Shiina parity — lookup cache, not user memory); "Clear all memory"
+            // still deletes them via MemoryRuntime.wipeAll().
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { confirmClear = true }) {
+                    Text(
+                        "Clear all memory", style = ShiinaType.Caption,
+                        color = colors.bad,
+                    )
+                }
+            }
+            notice?.let { FooterNote(it) }
+            FooterNote("Memories are stored only on this device, encrypted.")
         }
-        notice?.let { FooterNote(it) }
-        FooterNote("Memories are stored only on this device, encrypted.")
+    }
+
+    if (showAdd) {
+        AddMemoryDialog(
+            onDismiss = { showAdd = false },
+            onSave = { content, category ->
+                showAdd = false
+                scope.launch(Dispatchers.IO) {
+                    val outcome = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val store = runtime.store()
+                            store.reloadIfNeeded()
+                            store.add(
+                                kind = category.kind, content = content, keywords = listOf(category.keyword),
+                                source = MemorySource(type = "manual", quote = content, atMs = System.currentTimeMillis()),
+                                userAsked = true,
+                            ).exceptionOrNull()?.let { throw it }
+                        }
+                    }
+                    notice = outcome.exceptionOrNull()?.let { "Could not save: ${it.message}" }
+                }
+            },
+        )
     }
 
     editing?.let { item ->
         EditMemoryDialog(
             item = item,
             onDismiss = { editing = null },
-            onSave = { content, kind ->
+            onSave = { content, category ->
                 editing = null
                 scope.launch(Dispatchers.IO) {
                     // update() rewrites content/source but keeps kind; a kind
@@ -172,15 +252,15 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit) {
                         runCatching {
                             val store = runtime.store()
                             store.reloadIfNeeded()
-                            if (kind == item.kind) {
+                            if (category.kind == item.kind) {
                                 store.update(
-                                    id = item.id, content = content, keywords = null,
+                                    id = item.id, content = content, keywords = listOf(category.keyword),
                                     source = MemorySource(type = "manual", quote = content, atMs = System.currentTimeMillis()),
                                     userAsked = true,
                                 ).exceptionOrNull()?.let { throw it }
                             } else {
                                 val added = store.add(
-                                    kind = kind, content = content, keywords = item.keywords,
+                                    kind = category.kind, content = content, keywords = listOf(category.keyword),
                                     source = MemorySource(type = "manual", quote = content, atMs = System.currentTimeMillis()),
                                     userAsked = true,
                                 )
@@ -249,48 +329,44 @@ private fun MemorySection(
     val colors = LocalShiinaColors.current
     GroupLabel("$label · ${items.size}")
     GroupCard {
-        if (items.isEmpty()) {
-            ListRow("Nothing here yet", chevron = false, first = true)
-        } else {
-            items.forEachIndexed { idx, item ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            item.content, style = ShiinaType.Body, color = colors.ink,
-                            maxLines = 4, overflow = TextOverflow.Ellipsis,
-                        )
-                        val meta = buildString {
-                            append(sourceLabel(item))
-                            if (item.status == MemoryStatus.pending) append(" · Waiting for your approval")
-                            if (item.pinned) append(" · Pinned")
-                            if (item.replaces != null) append(" · Updated")
-                            append(" · ")
-                            append(DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(item.updatedAt)))
-                        }
-                        Text(meta, style = ShiinaType.Caption, color = colors.ink3)
-                        if (item.source.quote != null && item.source.quote != item.content) {
-                            Text(
-                                "You said: “${item.source.quote}”",
-                                style = ShiinaType.Caption, color = colors.ink3, maxLines = 2,
-                            )
-                        }
-                    }
-                    IconButton(onClick = { onEdit(item) }) {
-                        Icon(Icons.Filled.Edit, contentDescription = "Edit memory", tint = colors.ink3)
-                    }
-                    IconButton(onClick = { onDelete(item) }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Delete memory", tint = colors.bad)
-                    }
-                }
-                if (idx < items.lastIndex) {
-                    Spacer(
-                        Modifier.fillMaxWidth().height(0.5.dp).background(colors.hair)
-                            .padding(horizontal = 16.dp),
+        items.forEachIndexed { idx, item ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        item.content, style = ShiinaType.Body, color = colors.ink,
+                        maxLines = 4, overflow = TextOverflow.Ellipsis,
                     )
+                    val meta = buildString {
+                        append(sourceLabel(item))
+                        if (item.status == MemoryStatus.pending) append(" · Waiting for your approval")
+                        if (item.pinned) append(" · Pinned")
+                        if (item.replaces != null) append(" · Updated")
+                        append(" · ")
+                        append(DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(item.updatedAt)))
+                    }
+                    Text(meta, style = ShiinaType.Caption, color = colors.ink3)
+                    if (item.source.quote != null && item.source.quote != item.content) {
+                        Text(
+                            "You said: “${item.source.quote}”",
+                            style = ShiinaType.Caption, color = colors.ink3, maxLines = 2,
+                        )
+                    }
                 }
+                IconButton(onClick = { onEdit(item) }) {
+                    Icon(Icons.Filled.Edit, contentDescription = "Edit memory", tint = colors.ink3)
+                }
+                IconButton(onClick = { onDelete(item) }) {
+                    Icon(Icons.Filled.Close, contentDescription = "Delete memory", tint = colors.bad)
+                }
+            }
+            if (idx < items.lastIndex) {
+                Spacer(
+                    Modifier.fillMaxWidth().height(0.5.dp).background(colors.hair)
+                        .padding(horizontal = 16.dp),
+                )
             }
         }
     }
@@ -304,54 +380,98 @@ private fun sourceLabel(item: MemoryItem): String = when (item.source.type) {
 }
 
 @Composable
+private fun MemoryTextField(text: String, onValueChange: (String) -> Unit) {
+    val colors = LocalShiinaColors.current
+    BasicTextField(
+        value = text, onValueChange = onValueChange, singleLine = false,
+        textStyle = TextStyle(color = colors.ink, fontSize = ShiinaType.Body.fontSize),
+        cursorBrush = SolidColor(colors.accent),
+        modifier = Modifier.fillMaxWidth(),
+        decorationBox = { inner ->
+            if (text.isEmpty()) Text("Memory", style = ShiinaType.Body, color = colors.ink3)
+            inner()
+        },
+    )
+}
+
+@Composable
+private fun MemoryCategoryPicker(selected: MemoryCategory, onSelect: (MemoryCategory) -> Unit) {
+    val colors = LocalShiinaColors.current
+    MemoryCategory.entries.forEach { category ->
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .clickable { onSelect(category) }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                category.label,
+                style = ShiinaType.Body,
+                color = if (category == selected) colors.ink else colors.ink3,
+                modifier = Modifier.weight(1f),
+            )
+            if (category == selected) {
+                Text("✓", style = ShiinaType.Body, color = colors.accent)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddMemoryDialog(
+    onDismiss: () -> Unit,
+    onSave: (content: String, category: MemoryCategory) -> Unit,
+) {
+    val colors = LocalShiinaColors.current
+    var text by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(MemoryCategory.AboutYou) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Write one yourself", style = ShiinaType.Title, color = colors.ink) },
+        text = {
+            Column {
+                MemoryTextField(text = text, onValueChange = { text = it })
+                Spacer(Modifier.height(10.dp))
+                Text("Add to", style = ShiinaType.Label, color = colors.ink2)
+                Spacer(Modifier.height(4.dp))
+                MemoryCategoryPicker(selected = category, onSelect = { category = it })
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Saved through the encrypted memory store.",
+                    style = ShiinaType.Hint, color = colors.ink3,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(text.trim(), category) },
+                enabled = text.trim().isNotEmpty(),
+            ) { Text("Save", color = colors.accent) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.ink2) } },
+        containerColor = colors.surface,
+    )
+}
+
+@Composable
 private fun EditMemoryDialog(
     item: MemoryItem,
     onDismiss: () -> Unit,
-    onSave: (content: String, kind: MemoryKind) -> Unit,
+    onSave: (content: String, category: MemoryCategory) -> Unit,
 ) {
     val colors = LocalShiinaColors.current
     var text by remember(item.id) { mutableStateOf(item.content) }
-    var kind by remember(item.id) { mutableStateOf(item.kind) }
+    var category by remember(item.id) { mutableStateOf(categoryOf(item)) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Edit memory", style = ShiinaType.Title, color = colors.ink) },
         text = {
             Column {
-                BasicTextField(
-                    value = text, onValueChange = { text = it }, singleLine = false,
-                    textStyle = TextStyle(color = colors.ink, fontSize = ShiinaType.Body.fontSize),
-                    cursorBrush = SolidColor(colors.accent),
-                    modifier = Modifier.fillMaxWidth(),
-                    decorationBox = { inner ->
-                        if (text.isEmpty()) Text("Memory", style = ShiinaType.Body, color = colors.ink3)
-                        inner()
-                    },
-                )
+                MemoryTextField(text = text, onValueChange = { text = it })
                 Spacer(Modifier.height(10.dp))
                 Text("Kind", style = ShiinaType.Label, color = colors.ink2)
                 Spacer(Modifier.height(4.dp))
-                MemoryKind.entries.forEach { k ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth()
-                            .clickable { kind = k }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            when (k) {
-                                MemoryKind.fact -> "About you"
-                                MemoryKind.preference -> "Preferences"
-                                MemoryKind.procedure -> "Ways of doing things"
-                            },
-                            style = ShiinaType.Body,
-                            color = if (k == kind) colors.ink else colors.ink3,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (k == kind) {
-                            Text("✓", style = ShiinaType.Body, color = colors.accent)
-                        }
-                    }
-                }
+                MemoryCategoryPicker(selected = category, onSelect = { category = it })
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Saved through the encrypted memory store. Changing the kind keeps your wording.",
@@ -361,7 +481,7 @@ private fun EditMemoryDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onSave(text.trim(), kind) },
+                onClick = { onSave(text.trim(), category) },
                 enabled = text.trim().isNotEmpty(),
             ) { Text("Save", color = colors.accent) }
         },

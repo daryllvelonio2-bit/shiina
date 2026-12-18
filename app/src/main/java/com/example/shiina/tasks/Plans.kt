@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -40,7 +39,6 @@ import com.example.shiina.core.trigger.TriggerSource
 import com.example.shiina.core.trigger.editedTrigger
 import com.example.shiina.core.trigger.formatPlanEditorTime
 import com.example.shiina.core.trigger.newPlanDraft
-import com.example.shiina.core.trigger.normalizedClockText
 import com.example.shiina.core.trigger.toCopyPlanDraft
 import com.example.shiina.core.trigger.toPlanDraft
 import com.example.shiina.core.trigger.upcoming
@@ -53,12 +51,28 @@ import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
-import java.time.LocalTime
 import java.time.ZoneId
 import java.util.UUID
 
 /**
+ * Chat instruction for the "Ask Shiina" mode: Shiina follows it by creating
+ * the plan itself with the existing `schedule_task` tool (op=create) in chat,
+ * then confirms what it set up. No plan is written by this dialog in that mode.
+ */
+internal fun askShiinaPlanPrompt(description: String): String =
+    "Set up a scheduled plan for me.\n\n" +
+        "Use the schedule_task tool (op=create) to create it: work out the goal, date/time, " +
+        "repeats and timezone (this device's timezone unless I say otherwise) from my " +
+        "description below, create the plan, then tell me clearly what you created and when " +
+        "it will next run. Ask me first only if what to do or when is missing. If I only want " +
+        "exact words sent to me, create it as a fixed reminder instead of a task.\n\n" +
+        "Plan I want: ${description.trim()}"
+
+/**
  * Plan editor (P182/P183): "what" + "when", plus More options.
+ * New plans first choose "Set it myself" (the form below) or "Ask Shiina"
+ * ([askShiinaPlanPrompt]); editing/copying always uses the form, with any
+ * non-default advanced values already expanded under More options.
  *
  * Built directly on core [PlanDraft] / [editedTrigger] so preview and save
  * share one conversion rule (core PlanEditor contract). Only controls backed
@@ -87,6 +101,7 @@ fun PlanEditorDialog(
     onDismiss: () -> Unit,
     onSaved: (TriggerDefinition) -> Unit = {},
     threadId: String = "local",
+    onAskShiina: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
@@ -115,8 +130,20 @@ fun PlanEditorDialog(
     var windowStart by remember(initial) { mutableStateOf(initial.windowStart) }
     var windowEnd by remember(initial) { mutableStateOf(initial.windowEnd) }
     var preauthorizedCall by remember(initial) { mutableStateOf(initial.preauthorizedCallNumber) }
-    var addClock by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    // New-plan choice only; askText is the plain-language plan for Shiina to create.
+    var askMode by remember { mutableStateOf(false) }
+    var askText by remember { mutableStateOf("") }
+    // Advanced fields stay collapsed for a plain new plan, but open for an
+    // existing/copied plan that already uses any of them.
+    var showMore by remember(initial) {
+        mutableStateOf(
+            initial.condition.isNotBlank() || initial.cooldownMinutes.isNotBlank() ||
+                initial.executionWindow != PlanExecutionWindow.Anytime || initial.whenIdle ||
+                initial.preauthorizedCallNumber.isNotBlank() ||
+                initial.zone != ZoneId.systemDefault().id,
+        )
+    }
 
     fun currentDraft(): PlanDraft = PlanDraft(
         content = content,
@@ -163,203 +190,209 @@ fun PlanEditorDialog(
         },
         text = {
             Column(Modifier.heightIn(max = 640.dp).verticalScroll(rememberScrollState())) {
-                Text("What should happen?", style = ShiinaType.Label, color = c.ink2)
-                Spacer(Modifier.height(6.dp))
-                TaskTextField(content, { content = it }, if (reminder) "Reminder text" else "What to do", minLines = 3, maxLines = 6)
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Fixed reminder", style = ShiinaType.Body, color = c.ink)
-                        Text("Send this exact text; no model run", style = ShiinaType.Caption, color = c.ink3)
-                    }
-                    ShiinaSwitch(checked = reminder, onCheckedChange = { reminder = it })
-                }
-
-                Spacer(Modifier.height(14.dp))
-                Text("When", style = ShiinaType.Label, color = c.ink2)
-                Spacer(Modifier.height(6.dp))
-                Row {
-                    PlanRepeat.entries.forEach { r ->
-                        SelectChip(
-                            text = when (r) {
-                                PlanRepeat.Once -> "Once"
-                                PlanRepeat.Interval -> "Interval"
-                                PlanRepeat.Daily -> "Daily"
-                                PlanRepeat.Weekly -> "Weekly"
-                            },
-                            selected = repeat == r,
-                            onClick = { repeat = r },
-                        )
+                if (onAskShiina != null && existing == null && copying == null) {
+                    Text("How do you want to set this up?", style = ShiinaType.Label, color = c.ink2)
+                    Spacer(Modifier.height(6.dp))
+                    Row {
+                        SelectChip("Set it myself", selected = !askMode, onClick = { askMode = false })
                         Spacer(Modifier.width(6.dp))
+                        SelectChip("Ask Shiina", selected = askMode, onClick = { askMode = true })
                     }
+                    Spacer(Modifier.height(14.dp))
                 }
-                Spacer(Modifier.height(10.dp))
-                when (repeat) {
-                    PlanRepeat.Once -> {
-                        Text("First run (yyyy-MM-dd HH:mm)", style = ShiinaType.Caption, color = c.ink3)
-                        Spacer(Modifier.height(4.dp))
-                        TaskTextField(firstAt, { firstAt = it }, "2026-12-20 09:00")
+                if (askMode && onAskShiina != null) {
+                    Text("What should Shiina set up?", style = ShiinaType.Label, color = c.ink2)
+                    Spacer(Modifier.height(6.dp))
+                    TaskTextField(askText, { askText = it }, "e.g. Every weekday at 9:00, check my tasks and remind me of anything urgent", minLines = 3, maxLines = 6)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Shiina creates the plan in chat and confirms it. You can check or change it here afterwards.", style = ShiinaType.Caption, color = c.ink3)
+                    Spacer(Modifier.height(10.dp))
+                    Text("Examples — tap one to use it", style = ShiinaType.Caption, color = c.ink3)
+                    Spacer(Modifier.height(6.dp))
+                    Row {
+                        SelectChip("Weekdays 9:00", selected = false, onClick = { askText = "Every weekday at 9:00, check today's tasks and remind me of anything urgent." })
+                        Spacer(Modifier.width(6.dp))
+                        SelectChip("Daily reminder", selected = false, onClick = { askText = "Every day at 20:00, send me exactly this reminder: Time to stretch." })
                     }
-                    PlanRepeat.Interval -> {
-                        Text("First run (yyyy-MM-dd HH:mm)", style = ShiinaType.Caption, color = c.ink3)
-                        Spacer(Modifier.height(4.dp))
-                        TaskTextField(firstAt, { firstAt = it }, "2026-12-20 09:00")
-                        Spacer(Modifier.height(8.dp))
-                        Text("Every (minutes)", style = ShiinaType.Caption, color = c.ink3)
-                        Spacer(Modifier.height(4.dp))
-                        TaskTextField(intervalMinutes, { intervalMinutes = it.filter(Char::isDigit) }, "60")
+                    Spacer(Modifier.height(6.dp))
+                    SelectChip("Once, in 2 hours", selected = false, onClick = { askText = "In 2 hours, check whether my server is back online and tell me the result." })
+                } else {
+                    Text("What should happen?", style = ShiinaType.Label, color = c.ink2)
+                    Spacer(Modifier.height(6.dp))
+                    TaskTextField(content, { content = it }, if (reminder) "Reminder text" else "What to do", minLines = 3, maxLines = 6)
+                    Spacer(Modifier.height(10.dp))
+                    Row {
+                        SelectChip("Task for Shiina", selected = !reminder, onClick = { reminder = false })
+                        Spacer(Modifier.width(6.dp))
+                        SelectChip("Exact reminder", selected = reminder, onClick = { reminder = true })
                     }
-                    PlanRepeat.Daily, PlanRepeat.Weekly -> {
-                        if (repeat == PlanRepeat.Weekly) {
-                            Text("Weekdays", style = ShiinaType.Caption, color = c.ink3)
+                    if (reminder) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("Sends this exact text at the time. No model run.", style = ShiinaType.Caption, color = c.ink3)
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    Text("When", style = ShiinaType.Label, color = c.ink2)
+                    Spacer(Modifier.height(6.dp))
+                    Row {
+                        PlanRepeat.entries.forEach { r ->
+                            SelectChip(
+                                text = when (r) {
+                                    PlanRepeat.Once -> "Once"
+                                    PlanRepeat.Interval -> "Interval"
+                                    PlanRepeat.Daily -> "Daily"
+                                    PlanRepeat.Weekly -> "Weekly"
+                                },
+                                selected = repeat == r,
+                                onClick = { repeat = r },
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    when (repeat) {
+                        PlanRepeat.Once -> {
+                            Text("First run (yyyy-MM-dd HH:mm)", style = ShiinaType.Caption, color = c.ink3)
                             Spacer(Modifier.height(4.dp))
+                            TaskTextField(firstAt, { firstAt = it }, "2026-12-20 09:00")
+                        }
+                        PlanRepeat.Interval -> {
+                            Text("First run (yyyy-MM-dd HH:mm)", style = ShiinaType.Caption, color = c.ink3)
+                            Spacer(Modifier.height(4.dp))
+                            TaskTextField(firstAt, { firstAt = it }, "2026-12-20 09:00")
+                            Spacer(Modifier.height(8.dp))
+                            Text("Every (minutes)", style = ShiinaType.Caption, color = c.ink3)
+                            Spacer(Modifier.height(4.dp))
+                            TaskTextField(intervalMinutes, { intervalMinutes = it.filter(Char::isDigit) }, "60")
+                        }
+                        PlanRepeat.Daily, PlanRepeat.Weekly -> {
+                            if (repeat == PlanRepeat.Weekly) {
+                                Text("Weekdays", style = ShiinaType.Caption, color = c.ink3)
+                                Spacer(Modifier.height(4.dp))
+                                Row {
+                                    (1..7).forEach { day ->
+                                        val selected = day in weekdays
+                                        SelectChip(
+                                            text = weekdayShort(day),
+                                            selected = selected,
+                                            onClick = {
+                                                weekdays = if (selected) weekdays - day else weekdays + day
+                                            },
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            Text("Times (HH:mm, comma separated)", style = ShiinaType.Caption, color = c.ink3)
+                            Spacer(Modifier.height(4.dp))
+                            TaskTextField(clockText, { clockText = it }, "08:00, 12:30, 20:00")
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { showMore = !showMore }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("More options", style = ShiinaType.Label, color = c.ink2, modifier = Modifier.weight(1f))
+                        Text(if (showMore) "Hide" else "Show", style = ShiinaType.Caption, color = c.accent)
+                    }
+                    if (showMore) {
+                        Text("Timezone", style = ShiinaType.Caption, color = c.ink3)
+                        Spacer(Modifier.height(4.dp))
+                        TaskTextField(zone, { zone = it }, ZoneId.systemDefault().id)
+
+                        if (!reminder) {
+                            Spacer(Modifier.height(14.dp))
+                            Text("Condition (optional)", style = ShiinaType.Label, color = c.ink2)
+                            Spacer(Modifier.height(6.dp))
+                            TaskTextField(condition, { condition = it }, "Only run when… (checked read-only first)", minLines = 2, maxLines = 4)
+                            if (condition.isNotBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                                RadioRow(
+                                    title = "Run only the first time the condition becomes true",
+                                    selected = notifyWhen == ConditionNotify.BecomesMet,
+                                    onClick = { notifyWhen = ConditionNotify.BecomesMet },
+                                )
+                                RadioRow(
+                                    title = "Run every time the condition is true",
+                                    selected = notifyWhen == ConditionNotify.EachTimeMet,
+                                    onClick = { notifyWhen = ConditionNotify.EachTimeMet },
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text("At most once every (minutes, optional)", style = ShiinaType.Caption, color = c.ink3)
+                                Spacer(Modifier.height(4.dp))
+                                TaskTextField(cooldownMinutes, { cooldownMinutes = it.filter(Char::isDigit) }, "1440 = at most once a day")
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Text("Preauthorized call number (optional)", style = ShiinaType.Caption, color = c.ink3)
+                            Spacer(Modifier.height(4.dp))
+                            TaskTextField(preauthorizedCall, { preauthorizedCall = it }, "+63…, digits only")
+                        }
+
+                        if (!reminder) {
+                            Spacer(Modifier.height(14.dp))
+                            Text("Run only during", style = ShiinaType.Label, color = c.ink2)
+                            Spacer(Modifier.height(6.dp))
                             Row {
-                                (1..7).forEach { day ->
-                                    val selected = day in weekdays
-                                    SelectChip(
-                                        text = weekdayShort(day),
-                                        selected = selected,
-                                        onClick = {
-                                            weekdays = if (selected) weekdays - day else weekdays + day
-                                        },
-                                    )
-                                    Spacer(Modifier.width(4.dp))
+                                SelectChip("Anytime", selected = executionWindow == PlanExecutionWindow.Anytime, onClick = { executionWindow = PlanExecutionWindow.Anytime })
+                                Spacer(Modifier.width(6.dp))
+                                SelectChip("Off-peak", selected = executionWindow == PlanExecutionWindow.DeepSeekOffPeak, onClick = { executionWindow = PlanExecutionWindow.DeepSeekOffPeak })
+                                Spacer(Modifier.width(6.dp))
+                                SelectChip("Custom hours", selected = executionWindow == PlanExecutionWindow.Custom, onClick = { executionWindow = PlanExecutionWindow.Custom })
+                            }
+                            if (executionWindow == PlanExecutionWindow.DeepSeekOffPeak) {
+                                Spacer(Modifier.height(4.dp))
+                                Text("UTC weekdays outside 01:00–04:00 / 06:00–10:00", style = ShiinaType.Caption, color = c.ink3)
+                            }
+                        }
+                        if (executionWindow == PlanExecutionWindow.Custom && !reminder) {
+                            Spacer(Modifier.height(6.dp))
+                            Row {
+                                Column(Modifier.weight(1f)) {
+                                    Text("From HH:mm", style = ShiinaType.Caption, color = c.ink3)
+                                    Spacer(Modifier.height(4.dp))
+                                    TaskTextField(windowStart, { windowStart = it }, "22:00")
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("To HH:mm (24:00 ok)", style = ShiinaType.Caption, color = c.ink3)
+                                    Spacer(Modifier.height(4.dp))
+                                    TaskTextField(windowEnd, { windowEnd = it }, "02:00")
                                 }
                             }
                             Spacer(Modifier.height(8.dp))
+                            Text("Window timezone", style = ShiinaType.Caption, color = c.ink3)
+                            Spacer(Modifier.height(4.dp))
+                            TaskTextField(executionZone, { executionZone = it }, ZoneId.systemDefault().id)
                         }
-                        Text("Times (HH:mm, comma separated)", style = ShiinaType.Caption, color = c.ink3)
-                        Spacer(Modifier.height(4.dp))
-                        TaskTextField(clockText, { clockText = it }, "08:00, 12:30, 20:00")
-                        Spacer(Modifier.height(6.dp))
+
+                        Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            BoxField(Modifier.weight(1f)) {
-                                BasicTextField(
-                                    value = addClock,
-                                    onValueChange = { addClock = it },
-                                    singleLine = true,
-                                    textStyle = ShiinaType.Body.copy(color = c.ink),
-                                    decorationBox = { inner ->
-                                        Column {
-                                            if (addClock.isEmpty()) Text("Add time HH:mm", style = ShiinaType.Body, color = c.ink3)
-                                            inner()
-                                        }
-                                    },
-                                )
+                            Column(Modifier.weight(1f)) {
+                                Text("Wait until idle", style = ShiinaType.Body, color = c.ink)
+                                Text("Only run when no foreground task is running", style = ShiinaType.Caption, color = c.ink3)
                             }
-                            TextButton(
-                                enabled = runCatching { LocalTime.parse(addClock.trim()) }.isSuccess,
-                                onClick = {
-                                    val current = runCatching {
-                                        clockText.split(',', ';', '\n')
-                                            .mapNotNull { runCatching { LocalTime.parse(it.trim()) }.getOrNull() }
-                                    }.getOrDefault(emptyList())
-                                    val t = runCatching { LocalTime.parse(addClock.trim()) }.getOrNull() ?: return@TextButton
-                                    clockText = normalizedClockText(current + t)
-                                    addClock = ""
-                                },
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = null, tint = c.accent)
-                                Text("Add", color = c.accent)
-                            }
+                            ShiinaSwitch(checked = whenIdle, onCheckedChange = { whenIdle = it })
                         }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text("Timezone", style = ShiinaType.Caption, color = c.ink3)
-                Spacer(Modifier.height(4.dp))
-                TaskTextField(zone, { zone = it }, ZoneId.systemDefault().id)
+                    } // showMore
 
-                if (!reminder) {
-                    Spacer(Modifier.height(14.dp))
-                    Text("Condition (optional)", style = ShiinaType.Label, color = c.ink2)
-                    Spacer(Modifier.height(6.dp))
-                    TaskTextField(condition, { condition = it }, "Only run when… (checked read-only first)", minLines = 2, maxLines = 4)
-                    if (condition.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        RadioRow(
-                            title = "Run only the first time the condition becomes true",
-                            selected = notifyWhen == ConditionNotify.BecomesMet,
-                            onClick = { notifyWhen = ConditionNotify.BecomesMet },
-                        )
-                        RadioRow(
-                            title = "Run every time the condition is true",
-                            selected = notifyWhen == ConditionNotify.EachTimeMet,
-                            onClick = { notifyWhen = ConditionNotify.EachTimeMet },
-                        )
+                    Spacer(Modifier.height(12.dp))
+                    Text(previewText, style = ShiinaType.Caption, color = c.ink3)
+                    if (error != null) {
                         Spacer(Modifier.height(6.dp))
-                        Text("At most once every (minutes, optional)", style = ShiinaType.Caption, color = c.ink3)
-                        Spacer(Modifier.height(4.dp))
-                        TaskTextField(cooldownMinutes, { cooldownMinutes = it.filter(Char::isDigit) }, "1440 = at most once a day")
+                        Text(error!!, style = ShiinaType.Caption, color = c.bad)
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Text("Preauthorized call number (optional)", style = ShiinaType.Caption, color = c.ink3)
-                    Spacer(Modifier.height(4.dp))
-                    TaskTextField(preauthorizedCall, { preauthorizedCall = it }, "+63…, digits only")
-                }
-
-                Spacer(Modifier.height(14.dp))
-                Text("Execution window", style = ShiinaType.Label, color = c.ink2)
-                Spacer(Modifier.height(6.dp))
-                RadioRow(
-                    title = "Anytime",
-                    selected = executionWindow == PlanExecutionWindow.Anytime || reminder,
-                    enabled = !reminder,
-                    onClick = { executionWindow = PlanExecutionWindow.Anytime },
-                )
-                RadioRow(
-                    title = "DeepSeek off-peak (core preset)",
-                    subtitle = "UTC weekdays outside 01:00–04:00 / 06:00–10:00",
-                    selected = executionWindow == PlanExecutionWindow.DeepSeekOffPeak && !reminder,
-                    enabled = !reminder,
-                    onClick = { executionWindow = PlanExecutionWindow.DeepSeekOffPeak },
-                )
-                RadioRow(
-                    title = "Custom window",
-                    selected = executionWindow == PlanExecutionWindow.Custom && !reminder,
-                    enabled = !reminder,
-                    onClick = { executionWindow = PlanExecutionWindow.Custom },
-                )
-                if (executionWindow == PlanExecutionWindow.Custom && !reminder) {
-                    Spacer(Modifier.height(6.dp))
-                    Row {
-                        Column(Modifier.weight(1f)) {
-                            Text("From HH:mm", style = ShiinaType.Caption, color = c.ink3)
-                            Spacer(Modifier.height(4.dp))
-                            TaskTextField(windowStart, { windowStart = it }, "22:00")
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("To HH:mm (24:00 ok)", style = ShiinaType.Caption, color = c.ink3)
-                            Spacer(Modifier.height(4.dp))
-                            TaskTextField(windowEnd, { windowEnd = it }, "02:00")
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text("Window timezone", style = ShiinaType.Caption, color = c.ink3)
-                    Spacer(Modifier.height(4.dp))
-                    TaskTextField(executionZone, { executionZone = it }, ZoneId.systemDefault().id)
-                }
-
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Wait until idle", style = ShiinaType.Body, color = c.ink)
-                        Text("Only run when no foreground task is running", style = ShiinaType.Caption, color = c.ink3)
-                    }
-                    ShiinaSwitch(checked = whenIdle, onCheckedChange = { whenIdle = it })
-                }
-
-                Spacer(Modifier.height(12.dp))
-                Text(previewText, style = ShiinaType.Caption, color = c.ink3)
-                if (error != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(error!!, style = ShiinaType.Caption, color = c.bad)
-                }
+                } // manual form
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            if (askMode && onAskShiina != null) {
+                TextButton(enabled = askText.isNotBlank(), onClick = {
+                    onAskShiina(askShiinaPlanPrompt(askText))
+                    onDismiss()
+                }) { Text("Ask Shiina", color = c.accent) }
+            } else TextButton(onClick = {
                 runCatching {
                     val original = copying ?: existing
                     val def = editedTrigger(
@@ -403,6 +436,7 @@ fun PlansRoot(
     onRunNow: ((Plan) -> Unit)? = null,
     onEditFromChat: ((Plan) -> Unit)? = null,
     threadId: String = "local",
+    onAskShiina: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
@@ -514,7 +548,7 @@ fun PlansRoot(
     }
 
     if (creating) {
-        PlanEditorDialog(existing = null, onDismiss = { creating = false }, onSaved = { refresh() }, threadId = threadId)
+        PlanEditorDialog(existing = null, onDismiss = { creating = false }, onSaved = { refresh() }, threadId = threadId, onAskShiina = onAskShiina)
     }
     editing?.let { def ->
         PlanEditorDialog(existing = def, onDismiss = { editing = null }, onSaved = { refresh() }, threadId = threadId)

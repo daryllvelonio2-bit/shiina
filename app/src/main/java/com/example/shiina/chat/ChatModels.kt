@@ -628,10 +628,14 @@ class ChatState(
      * its failure line, never silently dropped. Copying is best-effort IO
      * on the caller thread (send runs on main; the copy is small files).
      */
-    private fun attachmentLinesForSend(atts: List<Attachment>): List<String> {
+    /** One send's attachment lines plus the inbox copies of its images, which ride the run as real images (not only their names). */
+    private class AttachmentSend(val lines: List<String>, val imageFiles: List<java.io.File>)
+
+    private fun attachmentLinesForSend(atts: List<Attachment>): AttachmentSend {
         val context = appContext
         val convId = activeId ?: "shiina-chat"
         val out = mutableListOf<String>()
+        val images = mutableListOf<java.io.File>()
         for (att in atts) {
             val picked = AttachmentMeta.of(att)
             if (picked == null) {
@@ -647,9 +651,10 @@ class ChatState(
                 "/workspace/inbox/${dest.name}",
                 com.example.shiina.core.agent.AttachmentLines.sizeLabel(dest.length()),
             )
+            if (picked.mime.startsWith("image/")) images += dest
             AttachmentMeta.forget(att)
         }
-        return out
+        return AttachmentSend(out, images)
     }
 
     /** A free inbox file named [name] (collision-suffixed with _1, _2, …). */
@@ -833,7 +838,8 @@ class ChatState(
         val atts = attachments.toList()
         if (text.isEmpty() && atts.isEmpty()) return
         // P68: copy picked files into the workspace inbox before the tray clears.
-        val attachmentLines = if (atts.isNotEmpty()) attachmentLinesForSend(atts) else emptyList()
+        val attachmentSend = if (atts.isNotEmpty()) attachmentLinesForSend(atts) else null
+        val attachmentLines = attachmentSend?.lines.orEmpty()
         val userMsg = ChatMsg(role = Role.User, text = text, attachments = atts, timeMs = System.currentTimeMillis())
         items += ChatItem.Msg(userMsg)
         draft = ""
@@ -904,7 +910,11 @@ class ChatState(
                         rest.substringBeforeLast('(') to size
                     }
                 })
-            startDirectTask(goal = goal, title = text.takeIf { it.isNotBlank() } ?: "Attachments")
+            startDirectTask(
+                goal = goal, title = text.takeIf { it.isNotBlank() } ?: "Attachments",
+                // The images themselves ride the run, so the model sees the picture, not just its name.
+                goalImageFiles = attachmentSend?.imageFiles.orEmpty(),
+            )
             return
         }
         rememberWords(text)
@@ -1656,7 +1666,7 @@ class ChatState(
 
     // --- Tasks: attachment sends (Shiina sendFiles) and desk dispatches ---
 
-    private fun startDirectTask(goal: String, title: String) {
+    private fun startDirectTask(goal: String, title: String, goalImageFiles: List<java.io.File> = emptyList()) {
         val resolved = resolveForSend()
         if (resolved == null) {
             items += ChatItem.Msg(
@@ -1674,7 +1684,7 @@ class ChatState(
         )
         tasksById[session.taskId] = session
         ensureFrontDesk().track(session.taskId, session.title)
-        startTaskRunner(session, resolved.chatModel, goal, buildPriorTurns(session.conversationId))
+        startTaskRunner(session, resolved.chatModel, goal, buildPriorTurns(session.conversationId), goalImageFiles)
         // P58: this task consumed the chat's thinking choice.
         consumeNextTaskEffort()
     }
@@ -1722,7 +1732,10 @@ class ChatState(
      * duplicate — detected by [awaitServiceClaim]), the direct runner
      * below runs instead, unchanged.
      */
-    private fun startTaskRunner(session: TaskSession, model: ChatModel, goal: String, priorTurns: List<Turn>) {
+    private fun startTaskRunner(
+        session: TaskSession, model: ChatModel, goal: String, priorTurns: List<Turn>,
+        goalImageFiles: List<java.io.File> = emptyList(),
+    ) {
         val resolvedNow = resolveForSend(session.conversationId)
         val metered = if (resolvedNow != null) meteredModel(resolvedNow.copy(chatModel = model)) else model
         val host = TaskService.hostPort
@@ -1730,7 +1743,7 @@ class ChatState(
         // the same effective id for the service intent and the spec key.
         val conversationId = session.conversationId ?: "shiina-chat"
         if (host == null) {
-            startDirectRunner(session, metered, goal, priorTurns)
+            startDirectRunner(session, metered, goal, priorTurns, goalImageFiles)
             return
         }
         val spec = ChatRunSpec(
@@ -1739,6 +1752,7 @@ class ChatState(
             meteredModel = metered,
             priorTurns = priorTurns,
             sandbox = sandbox,
+            goalImageFiles = goalImageFiles,
             // P194: a marked guest conversation's runs are guest runs
             // (fixed at runner construction, like Shiina's execute start).
             guest = isGuestConversation(session.conversationId),
@@ -1753,7 +1767,7 @@ class ChatState(
         val started = runCatching { TaskService.start(appContext, goal, conversationId) }.getOrDefault(false)
         if (!started) {
             host.withdrawChatRun(spec)
-            startDirectRunner(session, metered, goal, priorTurns)
+            startDirectRunner(session, metered, goal, priorTurns, goalImageFiles)
             return
         }
         refreshBusy()
@@ -1763,9 +1777,13 @@ class ChatState(
     }
 
     /** The pre-P24 direct path, verbatim: same runner construction, same callbacks. */
-    private fun startDirectRunner(session: TaskSession, metered: ChatModel, goal: String, priorTurns: List<Turn>) {
+    private fun startDirectRunner(
+        session: TaskSession, metered: ChatModel, goal: String, priorTurns: List<Turn>,
+        goalImageFiles: List<java.io.File> = emptyList(),
+    ) {
         val r = ChatLoopRunner(
             scope, appContext, sandbox = sandbox, conversationId = session.conversationId,
+            goalImageFiles = goalImageFiles,
             // P117: generated media lands on this session (stamped at finish).
             onGeneratedAudio = { a -> session.audios = session.audios + a },
             onGeneratedPhoto = { p -> session.photos = session.photos + p },
@@ -1837,7 +1855,7 @@ class ChatState(
         host.withdrawChatRun(spec)
         if (spec.claimed.isCompleted) return
         if (session.stopRequested || tasksById[session.taskId] !== session || session.finished) return
-        startDirectRunner(session, metered, goal, priorTurns)
+        startDirectRunner(session, metered, goal, priorTurns, spec.goalImageFiles)
     }
 
     /**

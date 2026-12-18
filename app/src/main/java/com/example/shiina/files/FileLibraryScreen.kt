@@ -231,7 +231,8 @@ fun FileLibraryRoot(
                     val isSel = f.file.canonicalPath in selected.value
                     Row(
                         modifier = Modifier.fillMaxWidth()
-                            .background(if (isSel) c.accentSoft else c.bg)
+                            // Opaque row surface: c.bg can be transparent (custom wallpaper).
+                            .background(if (isSel) c.accentSoft else c.surface.copy(alpha = 1f))
                             .combinedClickable(
                                 onClick = {
                                     if (selecting) toggleSelect(f) else openedFile = f.file
@@ -252,9 +253,7 @@ fun FileLibraryRoot(
                             }
                             Spacer(Modifier.width(12.dp))
                         } else {
-                            Icon(
-                                ShiinaIcons.Doc, contentDescription = null, tint = c.ink2, modifier = Modifier.size(22.dp),
-                            )
+                            FileKindVisual(name = f.name, file = f.file)
                             Spacer(Modifier.width(12.dp))
                         }
                         Column(modifier = Modifier.weight(1f)) {

@@ -126,6 +126,7 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
                             onGeneratedVideo = spec.onGeneratedVideo,
                             guest = spec.guest,
                             guestMemberId = spec.guestMemberId,
+                            goalImageFiles = spec.goalImageFiles,
                         )
                     } else {
                         com.example.shiina.chat.ChatLoopRunner(

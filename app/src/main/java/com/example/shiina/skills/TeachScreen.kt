@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.learn.skills.PersonalSkill
 import com.example.shiina.core.learn.skills.PersonalSkills
@@ -46,7 +47,6 @@ import com.example.shiina.core.learn.teach.TeachTrace
 import com.example.shiina.core.learn.teach.teachGoalAccepted
 import com.example.shiina.a11y.AccessibilityTeachCapture
 import com.example.shiina.settings.SkillsRegistry
-import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.PlainPage
@@ -103,7 +103,7 @@ fun buildTaughtMarkdown(title: String, instructions: String, steps: List<String>
  * - Manual authoring (below): title + instructions + optional example
  *   steps, saved as a full-text personal skill on trial in the real
  *   store (source=user), plus a registry row so it also shows in Device
- *   skills. Nothing is recorded; the page says so.
+ *   skills. Nothing is recorded.
  * - Capture once: a live accessibility observation source while the user
  *   demonstrates on screen — the host's [capture] when supplied, else the
  *   app's own accessibility service via a11y `AccessibilityTeachCapture`
@@ -138,14 +138,6 @@ fun TeachRoot(
     val effectiveCapture = capture ?: liveCapture
 
     PlainPage(title = "Teach Shiina", onBack = onBack) {
-        if (effectiveCapture == null) {
-            Text(
-                "Write down instructions for something you want Shiina to do the same way next time. " +
-                    "This is manual authoring — nothing is recorded.",
-                style = ShiinaType.Caption, color = colors.ink3,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-        }
         if (effectiveCapture != null) {
             val pm = context.packageManager
             val launcherIntent = android.content.Intent(android.content.Intent.ACTION_MAIN)
@@ -202,11 +194,17 @@ fun TeachRoot(
             GroupLabel("Write it down instead")
         }
         GroupCard {
-            SkillTextField("Title", title) { title = it }
-            SkillTextField("Instructions", instructions, singleLine = false) { instructions = it }
+            TeachTextField("Title", title) { title = it }
+            Box(
+                Modifier.fillMaxWidth().padding(start = 16.dp)
+                    .height(0.5.dp).background(colors.hair),
+            )
+            TeachTextField(
+                "Instructions", instructions, singleLine = false, minHeight = 72.dp,
+            ) { instructions = it }
         }
-        Spacer(Modifier.height(12.dp))
-        GroupLabel("Example steps (optional)")
+        Spacer(Modifier.height(16.dp))
+        GroupLabel("Example steps")
         GroupCard {
             steps.forEachIndexed { idx, step ->
                 Row(
@@ -223,9 +221,20 @@ fun TeachRoot(
                             onValueChange = { v -> steps = steps.toMutableList().also { it[idx] = v } },
                             singleLine = false,
                             textStyle = ShiinaType.Body.copy(color = colors.ink),
+                            cursorBrush = SolidColor(colors.accent),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
-                                .clip(RoundedCornerShape(10.dp)).background(colors.fill)
-                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                                .padding(horizontal = 4.dp, vertical = 10.dp),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (step.isEmpty()) {
+                                        Text(
+                                            "Step ${idx + 1}",
+                                            style = ShiinaType.Body, color = colors.ink3,
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
                         )
                     }
                     if (steps.size > 1) {
@@ -257,15 +266,7 @@ fun TeachRoot(
             )
         }
 
-        Spacer(Modifier.height(8.dp))
-        val previewMarkdown = buildTaughtMarkdown(title, instructions, steps.filter { it.isNotBlank() })
-        GroupLabel("Preview")
-        SkillReadingView(
-            previewMarkdown,
-            Modifier.fillMaxWidth().heightIn(max = 260.dp).padding(horizontal = 4.dp),
-        )
-
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(16.dp))
         ShiinaButton("Save as skill", {
             if (title.isBlank()) {
                 error = "Give the skill a title first."
@@ -298,11 +299,35 @@ fun TeachRoot(
                 }
             }
         }, large = false)
-        FooterNote(
-            "Saved with its full text on this device (trial, source: written by you), plus a " +
-                "name/description row under Device skills. It becomes regular after a verified use."
-        )
     }
+}
+
+@Composable
+private fun TeachTextField(
+    placeholder: String,
+    value: String,
+    singleLine: Boolean = true,
+    minHeight: Dp = 48.dp,
+    onChange: (String) -> Unit,
+) {
+    val colors = LocalShiinaColors.current
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = singleLine,
+        textStyle = ShiinaType.Body.copy(color = colors.ink),
+        cursorBrush = SolidColor(colors.accent),
+        modifier = Modifier.fillMaxWidth().heightIn(min = minHeight)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        decorationBox = { inner ->
+            Box {
+                if (value.isEmpty()) {
+                    Text(placeholder, style = ShiinaType.Body, color = colors.ink3)
+                }
+                inner()
+            }
+        },
+    )
 }
 
 // ----------------------------------------------------------------------

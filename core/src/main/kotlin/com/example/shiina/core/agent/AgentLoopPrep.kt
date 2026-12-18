@@ -106,7 +106,11 @@ internal suspend fun AgentLoop.prepareHistory(opening: LoopOpening): LoopHistory
         knowledge = matched, knowledgeNote = toolsNote(tools.scriptsOffered()), withLinks = flags.deepLinks,
         miniapps = miniapps,
         skillsIndex = index,
-        taskImages = opening.screen?.images.orEmpty(), screens = opening.screen?.details.orEmpty(),
+        // Goal attachments ride the opening words as real images (only when the main model can see
+        // them, like user screens); the Attachment: lines stay in the text either way, so a model
+        // without vision can still read the copied file with its tools instead of only its name.
+        taskImages = opening.screen?.images.orEmpty() + if (tools.seesImages) goalImages else emptyList(),
+        screens = opening.screen?.details.orEmpty(),
     )
     val history = start.messages.toMutableList()
     openingMark("context")

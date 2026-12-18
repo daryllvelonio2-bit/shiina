@@ -1,7 +1,9 @@
 package com.example.shiina.files
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.webkit.MimeTypeMap
@@ -39,8 +41,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -76,6 +80,144 @@ fun viewerKindFor(file: File): ViewerKind {
         ext in TEXT_EXTS || mime.startsWith("text/") ||
             mime in setOf("application/json", "application/xml") -> ViewerKind.Text
         else -> ViewerKind.Unsupported
+    }
+}
+
+/**
+ * What a file row should show: the real picture for images, otherwise a
+ * type-specific glyph instead of one universal document icon. Pure
+ * (name/extension + optional mime only, no Android APIs) so it is JVM
+ * testable; viewer routing above stays the authority for opening files.
+ */
+enum class FileDisplayKind { Folder, Image, Video, Audio, Pdf, Markdown, Html, Code, Text, Archive, Data, Generic }
+
+private val DISPLAY_IMAGE_EXTS = IMAGE_EXTS + setOf("avif", "heic", "heif", "ico", "svg", "tif", "tiff")
+private val VIDEO_EXTS = setOf("mp4", "m4v", "mkv", "webm", "mov", "avi", "3gp", "mpg", "mpeg", "wmv", "flv")
+private val AUDIO_EXTS = setOf("mp3", "wav", "ogg", "oga", "m4a", "flac", "aac", "opus", "mid", "midi", "wma", "aif", "aiff")
+private val ARCHIVE_EXTS = setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst", "jar", "war", "ear", "apk", "aab")
+private val ARCHIVE_MIMES = setOf(
+    "application/zip", "application/x-zip-compressed", "application/x-tar", "application/gzip",
+    "application/x-7z-compressed", "application/vnd.android.package-archive",
+)
+private val CODE_EXTS = setOf(
+    "kt", "kts", "java", "py", "js", "mjs", "jsx", "ts", "tsx", "c", "h", "cpp", "hpp", "cc", "cs",
+    "go", "rs", "rb", "php", "pl", "swift", "scala", "sh", "bash", "zsh", "fish", "sql", "css",
+    "scss", "less", "vue", "hs", "lua", "r", "jl", "dart", "ex", "exs", "erl", "clj", "groovy",
+)
+private val DATA_EXTS = setOf(
+    "json", "jsonl", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf", "properties", "csv",
+    "tsv", "xls", "xlsx", "ods",
+)
+private val DATA_MIMES = setOf(
+    "application/json", "application/xml", "application/yaml", "application/x-yaml", "text/csv",
+)
+private val TEXT_DISPLAY_EXTS = setOf("txt", "log", "text", "rtf")
+
+fun fileDisplayKindFor(name: String, mime: String? = null, isDirectory: Boolean = false): FileDisplayKind {
+    if (isDirectory) return FileDisplayKind.Folder
+    val m = mime?.lowercase()?.substringBefore(';')?.trim().orEmpty()
+    val leaf = name.substringAfterLast('/').substringAfterLast('\\')
+    val ext = if (!leaf.contains('.') || (leaf.startsWith(".") && leaf.count { it == '.' } == 1)) {
+        ""
+    } else {
+        leaf.substringAfterLast('.').lowercase()
+    }
+    return when {
+        m.startsWith("image/") || ext in DISPLAY_IMAGE_EXTS -> FileDisplayKind.Image
+        m.startsWith("video/") || ext in VIDEO_EXTS -> FileDisplayKind.Video
+        m.startsWith("audio/") || ext in AUDIO_EXTS -> FileDisplayKind.Audio
+        m == "application/pdf" || ext == "pdf" -> FileDisplayKind.Pdf
+        ext == "md" || ext == "markdown" || m == "text/markdown" -> FileDisplayKind.Markdown
+        ext == "html" || ext == "htm" || m == "text/html" || m == "application/xhtml+xml" -> FileDisplayKind.Html
+        ext in ARCHIVE_EXTS || m in ARCHIVE_MIMES -> FileDisplayKind.Archive
+        ext in CODE_EXTS -> FileDisplayKind.Code
+        ext in DATA_EXTS || m in DATA_MIMES -> FileDisplayKind.Data
+        m.startsWith("text/") || ext in TEXT_DISPLAY_EXTS -> FileDisplayKind.Text
+        else -> FileDisplayKind.Generic
+    }
+}
+
+private fun thumbnailSampleSize(width: Int, height: Int, targetPx: Int): Int {
+    var sample = 1
+    while (width / (sample * 2) >= targetPx && height / (sample * 2) >= targetPx) sample *= 2
+    return sample
+}
+
+/** Downsampled first-frame decode of a local image file; null on any failure. */
+internal fun decodeFileThumbnail(file: File, targetPx: Int = 192): Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+    val sample = thumbnailSampleSize(bounds.outWidth, bounds.outHeight, targetPx)
+    BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+}.getOrNull()
+
+/** Downsampled first-frame decode of a SAF/content image; null on any failure. */
+internal fun decodeUriThumbnail(context: Context, uri: Uri, targetPx: Int = 192): Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+    val sample = thumbnailSampleSize(bounds.outWidth, bounds.outHeight, targetPx)
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+}.getOrNull()
+
+/**
+ * Leading visual for a file row: a real downsampled thumbnail for images
+ * (image glyph while loading or on decode failure), a type-specific glyph
+ * otherwise. [file] is for on-disk files, [uri] for SAF/content files.
+ */
+@Composable
+fun FileKindVisual(
+    name: String,
+    mime: String? = null,
+    isDirectory: Boolean = false,
+    file: File? = null,
+    uri: Uri? = null,
+) {
+    val c = LocalShiinaColors.current
+    val context = LocalContext.current
+    val kind = remember(name, mime, isDirectory) { fileDisplayKindFor(name, mime, isDirectory) }
+    val thumbKey = file?.let { "${it.absolutePath}:${it.lastModified()}:${it.length()}" }
+        ?: uri?.toString()
+    val thumb by produceState<Bitmap?>(null, kind, thumbKey) {
+        value = if (kind != FileDisplayKind.Image) null else withContext(Dispatchers.IO) {
+            when {
+                file != null -> decodeFileThumbnail(file)
+                uri != null -> decodeUriThumbnail(context, uri)
+                else -> null
+            }
+        }
+    }
+    val (icon, tint) = when (kind) {
+        FileDisplayKind.Folder -> ShiinaIcons.Folder to c.accent
+        FileDisplayKind.Image -> ShiinaIcons.Image to c.accent
+        FileDisplayKind.Video -> ShiinaIcons.Video to c.accent
+        FileDisplayKind.Audio -> ShiinaIcons.Audio to c.warn
+        FileDisplayKind.Pdf -> ShiinaIcons.Doc to c.bad
+        FileDisplayKind.Markdown -> ShiinaIcons.Book to c.ink2
+        FileDisplayKind.Html -> ShiinaIcons.Globe to c.ink2
+        FileDisplayKind.Code -> ShiinaIcons.Code to c.ink2
+        FileDisplayKind.Text -> ShiinaIcons.Doc to c.ink2
+        FileDisplayKind.Archive -> ShiinaIcons.Cube to c.ink2
+        FileDisplayKind.Data -> ShiinaIcons.Data to c.accent
+        FileDisplayKind.Generic -> ShiinaIcons.Doc to c.ink2
+    }
+    Box(
+        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(c.fill),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bmp = thumb
+        if (kind == FileDisplayKind.Image && bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+        }
     }
 }
 

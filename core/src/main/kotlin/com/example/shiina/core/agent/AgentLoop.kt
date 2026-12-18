@@ -188,6 +188,8 @@ class AgentLoop(
     internal val streamReplies: Boolean = false,
     /** Screens the user sent in this conversation (see [UserScreenTurns]); when absent, the line carrying a screen is given to the model as-is. */
     internal val userScreens: UserScreenSource? = null,
+    /** Images attached to this task's goal (picked chat attachments), already encoded for the model: joined to the opening words like a user screen's screenshot when the main model can see images (see prepareHistory). Empty for desk, scheduled and channel runs. */
+    internal val goalImages: List<Part.Image> = emptyList(),
     /** Evaluation may keep the old closing review; the interactive product observes results during execution and only organises sources at the end. */
     internal val reviewFinalAnswer: Boolean = true,
     /** Interval between outward actions (send, submit) done back-to-back in the same site/app; no wait by default. */
