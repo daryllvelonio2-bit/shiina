@@ -846,8 +846,11 @@ class ShellService(
         internal fun deniedByPermission(t: Throwable): Boolean = generateSequence(t) { it.cause }.any { it is SecurityException }
 
         // WindowManager.DISPLAY_IME_POLICY_LOCAL = 0, _FALLBACK_DISPLAY = 1, _HIDE = 2.
-        // Measured on a real device (Android 14) for LOCAL: focusing an input field on the virtual display puts the IME window on the virtual display, main-screen focus unchanged, no HIDE needed.
-        internal const val IME_POLICY = 0
+        // HIDE: focusing an input field on the virtual display never raises the IME on
+        // either display, so the main screen stays undisturbed while the user plays.
+        // Text reaches the field without an IME: directed key injection (sendAsciiText)
+        // for the agent, and the takeover screen's own text field forwarded the same way.
+        internal const val IME_POLICY = 2
 
         // SystemUI convention: a clipboard from shell carrying this suppresses the "copied" overlay (otherwise it pops on the user's main screen).
         internal const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE" // ClipDescription.EXTRA_IS_SENSITIVE(API 33)
