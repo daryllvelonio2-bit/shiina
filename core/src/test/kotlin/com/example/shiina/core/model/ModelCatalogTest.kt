@@ -222,7 +222,7 @@ class ModelCatalogTest {
     }
 
     @Test fun eachAdapterCallsTheListedAddressWithoutDoublingTheVersion() = runTest {
-        val caps = Capabilities(toolCalls = true, vision = false, contextTokens = 64_000, reasoning = false)
+        val caps = Capabilities(toolCalls = true, contextTokens = 64_000, reasoning = false)
         val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.User))
         val http = OkHttpClient()
 

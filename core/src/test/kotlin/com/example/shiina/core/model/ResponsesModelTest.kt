@@ -21,7 +21,7 @@ import org.junit.Test
 
 class ResponsesModelTest {
     private lateinit var server: MockWebServer
-    private val caps = Capabilities(toolCalls = true, vision = true, contextTokens = 200_000, reasoning = true)
+    private val caps = Capabilities(toolCalls = true, contextTokens = 200_000, reasoning = true)
     private val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.User))
     private val tool = ToolSpec("phone_tap", "Tap once", """{"type":"object","properties":{"ref":{"type":"string"}}}""")
 
@@ -32,7 +32,7 @@ class ResponsesModelTest {
         .setBody(data.joinToString("") { "data: $it\n\n" })
 
     private fun model(token: BearerToken = BearerToken.fixed("k"), plan: Boolean = false, vision: Boolean = true) =
-        ResponsesModel(server.url("/v1").toString().trimEnd('/'), token, "gpt-x", caps.copy(vision = vision), OkHttpClient(), plan)
+        ResponsesModel(server.url("/v1").toString().trimEnd('/'), token, "gpt-x", caps, OkHttpClient(), plan)
 
     private fun completed(usage: String = """{"input_tokens":12,"output_tokens":4,"input_tokens_details":{"cached_tokens":8}}""") =
         """{"type":"response.completed","response":{"status":"completed","usage":$usage}}"""
@@ -101,11 +101,12 @@ class ResponsesModelTest {
         assertTrue(t["parameters"] is JsonObject)
     }
 
-    @Test fun imagesBecomeAPlaceholderWhenTheModelCannotSee() = runTest {
+    @Test fun imagesAreSentAsInputImage() = runTest {
         server.enqueue(stream(completed()))
         model(vision = false).complete("s", listOf(Message(Role.User, listOf(Part.Image("QUJD")), Author.User)), emptyList())
         val c = sentBody()["input"]!!.jsonArray[0].jsonObject["content"]!!.jsonArray.single().jsonObject
-        assertEquals("input_text", c["type"]!!.jsonPrimitive.content)
+        assertEquals("input_image", c["type"]!!.jsonPrimitive.content)
+        assertEquals("data:image/png;base64,QUJD", c["image_url"]!!.jsonPrimitive.content)
     }
 
     @Test fun streamsTextAndReadsFunctionCallsReasoningAndUsage() = runTest {

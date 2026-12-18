@@ -39,7 +39,7 @@ class AgentLoopUserScreenTest {
     private fun loop(model: FakeModel, goal: String, vision: Boolean = false, prior: List<Turn> = emptyList(),
         events: MutableList<RunEvent> = mutableListOf()): AgentLoop {
         val spec = RunSpec(RunId("r"), goal, "c", prior)
-        val tools = toolDispatcher(FakeScreen(), visionEnabled = vision, runSpec = spec, userScreens = source)
+        val tools = toolDispatcher(FakeScreen(), runSpec = spec, userScreens = source)
         return AgentLoop(model, tools, "B", zone = ZoneOffset.UTC, userScreens = source,
             sink = object : RunSink { override fun event(e: RunEvent) { events += e } })
     }
@@ -61,13 +61,14 @@ class AgentLoopUserScreenTest {
         assertTrue("the screen-guessing rule is added when there is no caption", body.contains("without words"))
     }
 
-    @Test fun screenWithWordsHasNoExtraRuleAndNoImageWhenMainModelIsBlind() = runBlocking {
+    @Test fun screenWithWordsHasNoExtraRuleAndCarriesTheImage() = runBlocking {
         val model = FakeModel(answerReply("OK"))
         val goal = UserScreenMessage.compose("s1", "두 번째 문장은 누가 한 말이야")
         loop(model, goal, vision = false).run(goal)
         val msgs = model.requests.first().withoutRuntime()
         val said = msgs.first { it.author == com.example.shiina.core.model.Author.User }
-        assertEquals("The user just captured the screen they are looking at (Chat, Oct 28 04:02), with these words: 두 번째 문장은 누가 한 말이야", (said.parts.single() as Part.Text).text)
+        assertEquals("The user just captured the screen they are looking at (Chat, Oct 28 04:02), with these words: 두 번째 문장은 누가 한 말이야", (said.parts.first() as Part.Text).text)
+        assertEquals(1, said.parts.count { it is Part.Image })
         val body = ContextBuilder.bodyOf(msgs[msgs.indexOf(said) + 1])!!
         assertFalse(body.contains("without words"))
         assertTrue(model.offeredTools.first().contains("view_user_screen"))

@@ -107,7 +107,7 @@ class HttpSilenceTest {
             }.apply { isDaemon = true; start() }
             val http = OkHttpClient.Builder().readTimeout(1, TimeUnit.SECONDS).build()
             val base = "http://${listener.inetAddress.hostAddress}:${listener.localPort}/v1"
-            val model = OpenAiCompatModel(base, "k", "m", Capabilities(true, false, 32000, false), http)
+            val model = OpenAiCompatModel(base, "k", "m", Capabilities(true, 32000, false), http)
             val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.User))
             val started = System.nanoTime()
             val reply = model.complete("s", user, emptyList())
@@ -125,7 +125,7 @@ class HttpSilenceTest {
             server.start()
             val http = OkHttpClient.Builder().readTimeout(400, TimeUnit.MILLISECONDS).build()
             val model = OpenAiCompatModel(server.url("/v1").toString().trimEnd('/'), "k", "m",
-                Capabilities(true, false, 32000, false), http)
+                Capabilities(true, 32000, false), http)
             val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.User))
             val started = System.nanoTime()
             val error = runCatching { model.complete("s", user, emptyList()) }.exceptionOrNull()

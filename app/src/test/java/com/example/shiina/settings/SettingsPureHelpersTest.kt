@@ -74,7 +74,7 @@ class SettingsPureHelpersTest {
         // Every entry's "Can do" line comes from the factory, not a literal.
         for (entry in VENDOR_CATALOG) {
             assertEquals(
-                "Can do: ${ProviderModelFactory.canDoFor(entry.kind)}",
+                "Can do: ${ProviderModelFactory.canDoFor()}",
                 entry.canDoLine,
             )
             assertEquals(

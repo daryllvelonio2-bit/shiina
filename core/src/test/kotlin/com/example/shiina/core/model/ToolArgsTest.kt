@@ -32,7 +32,7 @@ class ToolArgsTest {
     )
 
     @Test fun stringProtocolsSendEmptyObjectForBrokenArgs() = runTest {
-        val caps = Capabilities(true, false, 128000, false)
+        val caps = Capabilities(true, 128000, false)
         val server = MockWebServer().also { it.start() }
         try {
             server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"choices":[{"message":{"content":"a"}}]}"""))

@@ -33,8 +33,8 @@ internal class Observe(f: ScreenFamily) : ScreenTool(f, "observe") {
     override val def by lazy { ToolDef(name, describe()) }
 
     override suspend fun execute(a: Args, ctx: ToolContext) = ctx.session.observe(
-        withImage = ctx.config.visionEnabled && !ctx.config.adaptiveVision,
-        adaptiveImage = ctx.config.visionEnabled && ctx.config.adaptiveVision,
+        withImage = !ctx.config.adaptiveVision,
+        adaptiveImage = ctx.config.adaptiveVision,
     )
 }
 
@@ -47,7 +47,7 @@ internal class ListElements(f: ScreenFamily) : ScreenTool(f, "list_elements") {
     override suspend fun execute(a: Args, ctx: ToolContext) = ctx.session.observe(withImage = false, recordFrame = false)
 }
 
-/** Seeing models receive the image; any task with a workspace can save it for delivery to the user. */
+/** Models receive the image; any task with a workspace can also save it for delivery to the user. */
 internal class Screenshot(f: ScreenFamily) : ScreenTool(f, "screenshot") {
     override val verb = Verb.Screenshot
     override val label = "Screenshot"
@@ -55,13 +55,10 @@ internal class Screenshot(f: ScreenFamily) : ScreenTool(f, "screenshot") {
     override val def by lazy { ToolDef(name, describe(), mapOf(
         "savePath" to str("Optional new PNG path under /workspace. Save the screenshot there, then use share_file to give it to the user."))) }
 
-    override fun usable(ctx: ToolContext) = ctx.config.visionEnabled || ctx.config.saveScreenshot != null
     override fun readOnly(args: JsonObject) = "savePath" !in args
 
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
         val savePath = a.str("savePath", max = 4096)
-        if (savePath == null && !ctx.config.visionEnabled)
-            return fail("save_path_required", "This model cannot view images. Set savePath to a new .png path under /workspace to capture a screenshot for the user.")
         if (savePath != null && ctx.config.saveScreenshot == null)
             return fail("screenshot_save_unavailable", "Saving screenshots is not available for this task.")
         val screen = ctx.screen
@@ -89,7 +86,7 @@ internal class Screenshot(f: ScreenFamily) : ScreenTool(f, "screenshot") {
         return ToolExecution(okObj {
             s?.let { put("width", it.width); put("height", it.height) }; put("screenshotId", shotId)
             saved?.let { put("path", it); put("size", png.size); put("hint", "Use share_file with this path to deliver the screenshot to the user.") }
-        }, image = png.takeIf { ctx.config.visionEnabled }, imageIds = if (ctx.config.visionEnabled) listOf(shotId) else emptyList(),
+        }, image = png, imageIds = listOf(shotId),
             followUpTools = if (saved == null) emptyList() else listOf(Verb.ShareFile))
     }
 }

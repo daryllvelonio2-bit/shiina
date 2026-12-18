@@ -92,7 +92,7 @@ class AppAccessEnforcementTest {
         var calls = 0
         var toolResult: String? = null
         val model = object : ChatModel {
-            override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 128_000, reasoning = false)
+            override val capabilities = Capabilities(toolCalls = true, contextTokens = 128_000, reasoning = false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
                 calls++
                 if (calls == 1) {

@@ -156,18 +156,6 @@ class AgentLoopLightTest {
         assertTrue(sink.list.filterIsInstance<RunEvent.ToolResult>().none { it.tool == "phone_tap" })
     }
 
-    @Test fun screenshotsNeverGoToTextOnlyLight() = runTest {
-        val main = Named("main", FakeModel(tools(call("phone_observe")), tools(call("phone_observe")), tools(call("phone_observe")), finish()))
-        val light = Named("light", FakeModel())
-        // the main model sees images: observe attaches a screenshot, so the light model that does not see images is not handed the step
-        val seeing = object : ChatModel by main {
-            override val capabilities = main.capabilities.copy(vision = true)
-        }
-        AgentLoop(seeing, toolDispatcher(FakeScreen(), visionEnabled = true), "BASE", flags = on,
-            router = ModelRouter(seeing, light)).run("t")
-        assertEquals(0, light.requests.size)
-    }
-
     @Test fun lightErrorFallsBackToMain() = runTest {
         val main = Named("main", FakeModel(tools(call("phone_observe")), tools(call("phone_observe")), finish()))
         val light = Named("light", FakeModel(com.example.shiina.core.model.ModelError.Network()))

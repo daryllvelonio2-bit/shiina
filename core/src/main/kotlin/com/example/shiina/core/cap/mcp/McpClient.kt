@@ -459,7 +459,7 @@ private suspend fun mcpExecution(
         val path = runCatching { resultStore?.saveBytes(serverId, storeName, a.bytes, a.mimeType) }.getOrNull()
         Triple(i + 1, a, path)
     }
-    val images = if (!context.config.visionEnabled) emptyList() else result.attachments.filter {
+    val images = result.attachments.filter {
         it.kind == "image" && mcpMediaType(it.mimeType) in MODEL_IMAGE_TYPES && it.bytes.size <= MODEL_IMAGE_MAX
     }.map { it.bytes }
     val text = if (files.isEmpty()) result.text else result.text + files.joinToString("") { (n, a, path) ->

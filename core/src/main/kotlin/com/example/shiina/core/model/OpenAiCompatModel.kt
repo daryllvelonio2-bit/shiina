@@ -240,7 +240,7 @@ class OpenAiCompatModel(
         val rest = m.parts.filter { it is Part.Text || it is Part.Image }
         if (rest.isNotEmpty()) {
             val role = if (m.role == Role.System) "system" else "user"
-            val hasImage = rest.any { it is Part.Image } && capabilities.vision
+            val hasImage = rest.any { it is Part.Image }
             out += buildJsonObject {
                 put("role", role)
                 if (!hasImage) {
@@ -266,7 +266,7 @@ class OpenAiCompatModel(
 
     private fun textOf(p: Part): String = when (p) {
         is Part.Text -> p.text
-        is Part.Image -> "[screenshot omitted: the current model cannot see images]"
+        is Part.Image -> ""
         else -> ""
     }
 

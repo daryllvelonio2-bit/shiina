@@ -29,7 +29,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private fun caps(toolCalls: Boolean = true, vision: Boolean = false, contextTokens: Int = 100_000) =
-    Capabilities(toolCalls = toolCalls, vision = vision, contextTokens = contextTokens, reasoning = false)
+    Capabilities(toolCalls = toolCalls, contextTokens = contextTokens, reasoning = false)
 
 private fun reply(text: String) = ModelReply(listOf(Part.Text(text)), StopReason.EndTurn, null)
 
@@ -58,7 +58,7 @@ class ModelGroupTest {
     }
 
     @Test
-    fun filtersByToolsVisionImagesAndContext() {
+    fun filtersByToolsAndContext() {
         val noTools = answering("no-tools", c = caps(toolCalls = false))
         val small = answering("small", c = caps(contextTokens = 1_000))
         val blind = answering("blind")
@@ -68,8 +68,8 @@ class ModelGroupTest {
             listOf(poolMember("a", noTools), poolMember("b", small), poolMember("c", blind), poolMember("d", seeing)),
             ModelHealthRegistry(), StickyTable(), "g/s",
         )
-        assertEquals(listOf("seeing"), pool.ordered(ModelNeed(toolCalls = true, vision = true, estimatedTokens = 50_000)).map { it.model.name })
-        // When the context is insufficient, relax the window limit and leave it to compaction; tool/vision insufficiency cannot be relaxed
+        assertEquals(listOf("blind", "seeing"), pool.ordered(ModelNeed(toolCalls = true, estimatedTokens = 50_000)).map { it.model.name })
+        // When the context is insufficient, relax the window limit and leave it to compaction; tool insufficiency cannot be relaxed
         assertEquals(setOf("no-tools", "blind", "seeing"), pool.ordered(ModelNeed(estimatedTokens = 50_000)).map { it.model.name }.toSet())
     }
 
@@ -85,21 +85,6 @@ class ModelGroupTest {
         )
         // The raw estimate exceeds a's window, but after compaction it may fit: a sticky member must not be silently swapped out
         assertEquals("a", pool.ordered(ModelNeed(estimatedTokens = 100_000)).first().model.name)
-    }
-
-    @Test
-    fun visionCapabilityFollowsThePrimaryMember() {
-        val text = answering("text", c = caps(vision = false))
-        val eye = answering("eye", c = caps(vision = true))
-        val pool = GroupPool(
-            group(GroupMember("a", priority = 0), GroupMember("b", priority = 1)),
-            listOf(poolMember("a", text, 0), poolMember("b", eye, 1)),
-            ModelHealthRegistry(), StickyTable(), null,
-        )
-        // If the primary member cannot see images, do not enable screenshots, avoiding a permanent switch to the backup member after the first image
-        assertFalse(pool.capabilities.vision)
-        // When images are truly needed, still send them only to members that can see images
-        assertEquals(listOf("eye"), pool.ordered(ModelNeed(vision = true, images = 1)).map { it.model.name })
     }
 
     @Test

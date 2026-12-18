@@ -87,7 +87,7 @@ class PrefixStabilityAdaptersTest {
 
     private val responses = object : Api {
         override fun model(url: String, vision: Boolean, contextTokens: Int) = ResponsesModel(
-            "$url/v1", BearerToken.fixed("k"), "m", Capabilities(true, vision, contextTokens, true), OkHttpClient(), reasoningEffort = "medium",
+            "$url/v1", BearerToken.fixed("k"), "m", Capabilities(true, contextTokens, true), OkHttpClient(), reasoningEffort = "medium",
         )
         override val keys = setOf("instructions", "tools", "input")
         override val replay = "ENC"
@@ -116,7 +116,7 @@ class PrefixStabilityAdaptersTest {
 
     private val anthropic = object : Api {
         override fun model(url: String, vision: Boolean, contextTokens: Int) =
-            AnthropicModel(url, "k", "m", Capabilities(true, vision, contextTokens, true), OkHttpClient(), reasoningEffort = "medium")
+            AnthropicModel(url, "k", "m", Capabilities(true, contextTokens, true), OkHttpClient(), reasoningEffort = "medium")
         override val keys = setOf("system", "tools", "messages")
         override val replay = "SIG"
         override val compactions = listOf(12, 21, 30)
@@ -135,7 +135,7 @@ class PrefixStabilityAdaptersTest {
 
     private val gemini = object : Api {
         override fun model(url: String, vision: Boolean, contextTokens: Int) =
-            GeminiModel(url, "k", "m", Capabilities(true, vision, contextTokens, true), OkHttpClient(), reasoningEffort = "medium")
+            GeminiModel(url, "k", "m", Capabilities(true, contextTokens, true), OkHttpClient(), reasoningEffort = "medium")
         override val keys = setOf("systemInstruction", "tools", "contents")
         override val replay = "TS"
         // Request bytes are slightly fewer than the other three, and the trigger point is close: if the prompt or tool descriptions change length, the step crossing the trigger may differ from the other three by one step
@@ -158,7 +158,7 @@ class PrefixStabilityAdaptersTest {
     /** The OpenAI-compatible API variant that wants cache marks (some providers' compatible APIs are like this): the mark moves to the last entry each time. */
     private val explicitCompat = object : Api {
         override fun model(url: String, vision: Boolean, contextTokens: Int) = OpenAiCompatModel(
-            "$url/v1", "k", "m", Capabilities(true, vision, contextTokens, false, promptCaching = PromptCaching.Explicit), OkHttpClient(),
+            "$url/v1", "k", "m", Capabilities(true, contextTokens, false, promptCaching = PromptCaching.Explicit), OkHttpClient(),
         )
         override val keys = setOf("messages", "tools")
         override val replay = null
@@ -221,7 +221,7 @@ class PrefixStabilityAdaptersTest {
         }
         val sb = FakeSandbox().apply { next = { r -> CommandResult(0, false, false, 10, "output ${r.argv}" + "row".repeat(6000), 0, false) } }
         runTest {
-            AgentLoop(model, toolDispatcher(port, sandbox = sb, workspace = { "w" }, visionEnabled = vision),
+            AgentLoop(model, toolDispatcher(port, sandbox = sb, workspace = { "w" }),
                 SystemPrompt.identity(), STEPS + 5, clock = { 0L }, zone = ZoneOffset.UTC,
             ).run("go through every screen.").also { assertTrue("$it", it is TaskState.Succeeded) }
         }

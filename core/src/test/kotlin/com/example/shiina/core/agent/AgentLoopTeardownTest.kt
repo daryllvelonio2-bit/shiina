@@ -114,7 +114,7 @@ class AgentLoopTeardownTest {
     /** Stopped before doing anything: nothing to account for, the text is null. */
     @Test fun cancelBeforeAnythingHasNoSummary() = runTest {
         val hang = object : ChatModel {
-            override val capabilities = Capabilities(true, false, 1000, false)
+            override val capabilities = Capabilities(true, 1000, false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply = awaitCancellation()
         }
         val l = loop(hang, stop = StopSummary(null))

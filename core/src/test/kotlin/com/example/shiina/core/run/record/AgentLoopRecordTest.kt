@@ -37,7 +37,7 @@ class AgentLoopRecordTest {
     private fun run(model: FakeModel, screen: ScreenPort = FakeScreen(), vision: Boolean = false, frames: Boolean = false, goal: String = "check", inline: Boolean = false): ListSink {
         val sink = ListSink()
         kotlinx.coroutines.runBlocking {
-            AgentLoop(model, toolDispatcher(screen, vision, recordFrames = frames, inlineScreen = inline), "BASE", sink = sink).run(goal)
+            AgentLoop(model, toolDispatcher(screen, recordFrames = frames, inlineScreen = inline), "BASE", sink = sink).run(goal)
         }
         return sink
     }
@@ -132,21 +132,18 @@ class AgentLoopRecordTest {
         val spec = com.example.shiina.core.run.RunSpec(com.example.shiina.core.run.RunId("run-9"), "check", "t")
         val m = FakeModel(reply(call("phone_observe")), reply(call("phone_screenshot")), com.example.shiina.core.testing.answerReply("x"))
         kotlinx.coroutines.runBlocking {
-            AgentLoop(m, toolDispatcher(FakeScreen(), visionEnabled = true, runSpec = spec), "BASE", sink = sink)
+            AgentLoop(m, toolDispatcher(FakeScreen(), runSpec = spec), "BASE", sink = sink)
                 .run(spec, com.example.shiina.core.run.RunInbox())
         }
         assertEquals(listOf(1, 2), sink.screens.map { it.first })
         assertEquals(listOf("run-9", "run-9"), sink.screenRunIds)
     }
 
-    @Test fun textOnlyModelStillRecordsFrames() {
+    @Test fun framesAreRecordedAndSentToModel() {
         val m = FakeModel(reply(call("phone_observe")), com.example.shiina.core.testing.answerReply("x"))
         val sink = run(m, frames = true)
         assertEquals(listOf(1), sink.screens.map { it.first })
-        // Frames enter records only, never sent to models that cannot see images
-        assertTrue(m.requests[1].none { msg -> msg.parts.any { it is Part.Image } })
-        val noFrames = run(FakeModel(reply(call("phone_observe")), com.example.shiina.core.testing.answerReply("x")))
-        assertTrue(noFrames.screens.isEmpty())
+        assertTrue(m.requests[1].any { msg -> msg.parts.any { it is Part.Image } })
     }
 
     @Test fun passwordTypedIntoSecretFieldMasked() {
@@ -192,7 +189,7 @@ class AgentLoopRecordTest {
             override fun media(runId: String?, mediaId: Int, png: ByteArray) { throw IllegalStateException() }
         }
         val m = FakeModel(reply(call("phone_observe")), com.example.shiina.core.testing.answerReply("ok"))
-        val end = kotlinx.coroutines.runBlocking { AgentLoop(m, toolDispatcher(FakeScreen(), true), "BASE", sink = sink).run("g") }
+        val end = kotlinx.coroutines.runBlocking { AgentLoop(m, toolDispatcher(FakeScreen()), "BASE", sink = sink).run("g") }
         com.example.shiina.core.testing.assertAnswered("ok", end)
     }
 
@@ -283,7 +280,7 @@ class AgentLoopRecordTest {
             com.example.shiina.core.testing.answerReply("42 lines in total"),
         )
         val sink = ListSink()
-        val tools = toolDispatcher(FakeScreen(), true, inlineScreen = true, sandbox = sb, workspace = { "w" })
+        val tools = toolDispatcher(FakeScreen(), inlineScreen = true, sandbox = sb, workspace = { "w" })
         kotlinx.coroutines.runBlocking { AgentLoop(m, tools, "BASE", sink = sink).run("count the lines") }
         val live = kotlinx.coroutines.runBlocking { tools.evidence(fresh = false) }.ledger.all
         assertTrue(live.size >= 3)

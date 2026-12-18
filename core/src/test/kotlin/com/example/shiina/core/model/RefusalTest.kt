@@ -12,7 +12,7 @@ import org.junit.Test
 /** "Content refused" from all four adapters, streaming and non-streaming, with or without a partial body, becomes ContentRefused and never falls through to an empty reply. */
 class RefusalTest {
     private lateinit var server: MockWebServer
-    private val caps = Capabilities(true, false, 32000, false)
+    private val caps = Capabilities(true, 32000, false)
     private val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.User))
 
     @Before fun setUp() { server = MockWebServer().also { it.start() } }

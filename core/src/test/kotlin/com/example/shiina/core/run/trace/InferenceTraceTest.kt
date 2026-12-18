@@ -17,7 +17,7 @@ import org.junit.rules.TemporaryFolder
 
 class InferenceTraceTest {
     @get:Rule val temp = TemporaryFolder()
-    private val caps = Capabilities(true, true, 100_000, false)
+    private val caps = Capabilities(true, 100_000, false)
     private val http = OkHttpClient()
     private val history = listOf(
         Message(Role.User, listOf(Part.Text("PUBLIC_GOAL")), Author.User),

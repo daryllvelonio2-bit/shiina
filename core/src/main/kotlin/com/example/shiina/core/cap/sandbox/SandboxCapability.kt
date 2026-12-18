@@ -21,7 +21,6 @@ internal class SandboxCapability(
     private val port: SandboxPort?,
     /** This task's workspace (conversation id or `p:<projectId>`). */
     private val workspace: () -> String,
-    visionEnabled: Boolean,
     onCommand: (String) -> Unit,
     onProgress: (String) -> Unit,
     onPreparing: () -> Unit,
@@ -34,7 +33,7 @@ internal class SandboxCapability(
 ) : Capability {
     override val id = SANDBOX
 
-    val runner = port?.let { SandboxTools(it, workspace, visionEnabled, onCommand = onCommand, onProgress = onProgress, onPreparing = onPreparing, onScript = onScript, folderAccess = folderAccess, folderFileImporter = folderFileImporter) }
+    val runner = port?.let { SandboxTools(it, workspace, onCommand = onCommand, onProgress = onProgress, onPreparing = onPreparing, onScript = onScript, folderAccess = folderAccess, folderFileImporter = folderFileImporter) }
 
     /** The device supports the sandbox (tools offered, possibly still preparing). */
     fun available(): Boolean = runner?.available() == true

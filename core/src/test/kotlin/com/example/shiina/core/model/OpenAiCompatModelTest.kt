@@ -25,7 +25,7 @@ class OpenAiCompatModelTest {
     @Before fun setUp() { server = MockWebServer().also { it.start() } }
     @After fun tearDown() { server.shutdown() }
 
-    private fun caps(vision: Boolean = false) = Capabilities(true, vision, 32000, false)
+    private fun caps(vision: Boolean = false) = Capabilities(true, 32000, false)
     private fun model(vision: Boolean = false, key: String? = "sk-x") =
         OpenAiCompatModel(server.url("/v1").toString().trimEnd('/'), key, "m", caps(vision), OkHttpClient())
     private val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.Shiina))
@@ -190,7 +190,7 @@ class OpenAiCompatModelTest {
         model().complete("s", user, emptyList())
         assertFalse(body().containsKey("max_tokens"))
 
-        val m = OpenAiCompatModel(server.url("/v1").toString().trimEnd('/'), "sk", "m", Capabilities(true, false, 128000, false, maxOutputTokens = 8192), OkHttpClient())
+        val m = OpenAiCompatModel(server.url("/v1").toString().trimEnd('/'), "sk", "m", Capabilities(true, 128000, false, maxOutputTokens = 8192), OkHttpClient())
         server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"max_tokens is too large: 8192 > 4096"}}"""))
         server.enqueue(ok("""{"choices":[{"message":{"content":"a"}}]}"""))
         server.enqueue(ok("""{"choices":[{"message":{"content":"b"}}]}"""))
@@ -287,13 +287,7 @@ class OpenAiCompatModelTest {
 
     private val withImage = listOf(Message(Role.User, listOf(Part.Text("look"), Part.Image("QUJD")), Author.Shiina))
 
-    @Test fun sendsImagesOnlyWhenVision() = runTest {
-        server.enqueue(ok("""{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}"""))
-        model(vision = false).complete("s", withImage, emptyList())
-        val off = server.takeRequest().body.readUtf8()
-        assertFalse(off.contains("image_url"))
-        assertTrue(off.contains("[screenshot omitted: the current model cannot see images]"))
-
+    @Test fun sendsImages() = runTest {
         server.enqueue(ok("""{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}"""))
         model(vision = true).complete("s", withImage, emptyList())
         assertTrue(server.takeRequest().body.readUtf8().contains("data:image/png;base64,QUJD"))
@@ -501,7 +495,7 @@ class OpenAiCompatModelTest {
     // Explicit caching: cache_control on the system prompt and on the last markable message; earlier messages verbatim, and the two requests start identically character for character
     @Test fun explicitCachingMarksSystemAndLastMessage() = runTest {
         val m = OpenAiCompatModel(server.url("/v1").toString().trimEnd('/'), "k", "m",
-            Capabilities(true, true, 32000, false, promptCaching = PromptCaching.Explicit), OkHttpClient())
+            Capabilities(true, 32000, false, promptCaching = PromptCaching.Explicit), OkHttpClient())
         val history = listOf(
             Message(Role.User, listOf(Part.Text("task")), Author.Shiina),
             Message(Role.Assistant, listOf(Part.ToolCall("c1", "phone_observe", "{}")), Author.Shiina),
@@ -539,7 +533,7 @@ class OpenAiCompatModelTest {
         )
         val tools = listOf(ToolSpec("a", "d", """{"type":"object"}"""), ToolSpec("b", "d", """{"type":"object"}"""))
         val explicit = OpenAiCompatModel(server.url("/v1").toString().trimEnd('/'), "k", "m",
-            Capabilities(true, true, 32000, false, promptCaching = PromptCaching.Explicit), OkHttpClient())
+            Capabilities(true, 32000, false, promptCaching = PromptCaching.Explicit), OkHttpClient())
         server.enqueue(ok("""{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}"""))
         explicit.complete("SYS", history, tools)
         val rawExplicit = server.takeRequest().body.readUtf8()
@@ -553,7 +547,7 @@ class OpenAiCompatModelTest {
     // A trailing uncached message carries no moving mark: the mark lands on the last markable message before it, and the uncached message is sent verbatim
     @Test fun explicitCachingSkipsTrailingUncachedMessages() = runTest {
         val m = OpenAiCompatModel(server.url("/v1").toString().trimEnd('/'), "k", "m",
-            Capabilities(true, true, 32000, false, promptCaching = PromptCaching.Explicit), OkHttpClient())
+            Capabilities(true, 32000, false, promptCaching = PromptCaching.Explicit), OkHttpClient())
         val history = listOf(
             Message(Role.User, listOf(Part.Text("task")), Author.User),
             Message(Role.Assistant, listOf(Part.ToolCall("c1", "a", "{}")), Author.Shiina),

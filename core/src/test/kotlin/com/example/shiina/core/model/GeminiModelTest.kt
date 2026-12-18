@@ -25,7 +25,7 @@ class GeminiModelTest {
 
     private fun model(vision: Boolean = false, reasoningEffort: String? = null) = GeminiModel(
         server.url("/").toString().trimEnd('/'), "gk", "gemini-x",
-        Capabilities(true, vision, 1000000, false), OkHttpClient(), reasoningEffort = reasoningEffort,
+        Capabilities(true, 1000000, false), OkHttpClient(), reasoningEffort = reasoningEffort,
     )
     private val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.Shiina))
     private fun ok(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
@@ -51,14 +51,14 @@ class GeminiModelTest {
 
     @Test fun baseUrlEndingInV1betaIsNotDoubled() = runTest {
         server.enqueue(ok(cand("""[{"text":"ok"}]""")))
-        GeminiModel(server.url("/google/v1beta/").toString(), "gk", "gemini-x", Capabilities(true, false, 1000000, false), OkHttpClient())
+        GeminiModel(server.url("/google/v1beta/").toString(), "gk", "gemini-x", Capabilities(true, 1000000, false), OkHttpClient())
             .complete("s", user, emptyList())
         assertEquals("/google/v1beta/models/gemini-x:generateContent", server.takeRequest().path)
     }
 
     @Test fun streamingBaseUrlEndingInV1betaIsNotDoubled() = runTest {
         server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody("data: " + cand("""[{"text":"ok"}]""") + "\n\n"))
-        GeminiModel(server.url("/google/v1beta/").toString(), "gk", "gemini-x", Capabilities(true, false, 1000000, false), OkHttpClient())
+        GeminiModel(server.url("/google/v1beta/").toString(), "gk", "gemini-x", Capabilities(true, 1000000, false), OkHttpClient())
             .completeStreaming("s", user, emptyList()) {}
         assertEquals("/google/v1beta/models/gemini-x:streamGenerateContent?alt=sse", server.takeRequest().path)
     }
@@ -71,7 +71,7 @@ class GeminiModelTest {
         val rejected = mutableListOf<Triple<String, Long?, Int>>()
         val m = GeminiModel(
             server.url("/").toString().trimEnd('/'), "gk-static", "gemini-x",
-            Capabilities(true, false, 1000000, false), OkHttpClient(),
+            Capabilities(true, 1000000, false), OkHttpClient(),
             keySupplier = { keys.removeFirstOrNull() },
             keyLedger = { key, retryMs, status -> rejected += Triple(key, retryMs, status) },
         )
@@ -164,16 +164,12 @@ class GeminiModelTest {
         assertEquals("true", fr.obj("response").str("is_error"))
     }
 
-    @Test fun imagesOnlyWhenVision() = runTest {
+    @Test fun sendsImages() = runTest {
         val msgs = listOf(Message(Role.User, listOf(Part.Image("B64")), Author.Shiina))
         server.enqueue(ok(cand("""[]""")))
         model(vision = true).complete("s", msgs, emptyList())
         val inline = sentBody().arr("contents")[0].jsonObject.arr("parts")[0].jsonObject.obj("inlineData")
         assertEquals("image/png", inline.str("mimeType")); assertEquals("B64", inline.str("data"))
-        server.enqueue(ok(cand("""[]""")))
-        model(vision = false).complete("s", msgs, emptyList())
-        val p = sentBody().arr("contents")[0].jsonObject.arr("parts")[0].jsonObject
-        assertEquals("[screenshot omitted: the current model cannot see images]", p.str("text"))
     }
 
     @Test fun sendsJpegMime() = runTest {

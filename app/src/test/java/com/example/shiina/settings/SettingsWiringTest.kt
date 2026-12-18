@@ -20,31 +20,18 @@ class SettingsWiringTest {
     // --- canDo derived from kind ---
 
     @Test
-    fun canDoFollowsTheProviderKind() {
-        assertEquals("Chat · Images", ProviderModelFactory.canDoFor(ProviderModelFactory.KIND_OPENAI_RESPONSES))
-        assertEquals("Chat · Images", ProviderModelFactory.canDoFor(ProviderModelFactory.KIND_ANTHROPIC))
-        assertEquals("Chat · Images", ProviderModelFactory.canDoFor(ProviderModelFactory.KIND_GEMINI))
-        assertEquals("Chat", ProviderModelFactory.canDoFor(ProviderModelFactory.KIND_NVIDIA_NIM))
-        assertEquals("Chat", ProviderModelFactory.canDoFor(ProviderModelFactory.KIND_OPENAI_COMPAT))
+    fun canDoIsChatAndImagesForEveryKind() {
+        assertEquals("Chat · Images", ProviderModelFactory.canDoFor())
     }
 
     @Test
-    fun providerInfoCanDoUsesStoredKindThenInfersFromNameOrUrl() {
+    fun providerInfoCanDoIsChatAndImages() {
         val nim = ProviderInfo("NVIDIA NIM", listOf("meta/llama-3.3-70b-instruct"), kind = ProviderModelFactory.KIND_NVIDIA_NIM)
-        assertEquals("Chat", nim.canDo)
-
-        // kind blank: inferred from the display name
+        assertEquals("Chat · Images", nim.canDo)
         assertEquals("Chat · Images", ProviderInfo("Anthropic", listOf("claude-sonnet-4-5")).canDo)
-        assertEquals("Chat", ProviderInfo("Work NIM", listOf("m"), kind = "").canDo)
-        assertEquals("Chat", ProviderInfo("Custom", listOf("m"), kind = "", baseUrl = "https://integrate.api.nvidia.com/v1").canDo)
+        assertEquals("Chat · Images", ProviderInfo("Work NIM", listOf("m"), kind = "").canDo)
+        assertEquals("Chat · Images", ProviderInfo("Custom", listOf("m"), kind = "", baseUrl = "https://integrate.api.nvidia.com/v1").canDo)
         assertEquals("Chat · Images", ProviderInfo("Custom", listOf("m"), kind = "", baseUrl = "https://api.openai.com/v1").canDo)
-    }
-
-    @Test
-    fun supportsVisionMatchesThePresetDefaults() {
-        assertTrue(ProviderModelFactory.supportsVision(ProviderModelFactory.KIND_OPENAI_RESPONSES))
-        assertTrue(!ProviderModelFactory.supportsVision(ProviderModelFactory.KIND_NVIDIA_NIM))
-        assertTrue(!ProviderModelFactory.supportsVision(ProviderModelFactory.KIND_OPENAI_COMPAT))
     }
 
     // --- SettingsState default ---

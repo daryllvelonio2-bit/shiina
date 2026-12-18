@@ -93,7 +93,7 @@ class RunContractTest {
         var firstCancelled = false
         val requests = mutableListOf<List<Message>>()
         val model = object : ChatModel {
-            override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 128_000, reasoning = false)
+            override val capabilities = Capabilities(toolCalls = true, contextTokens = 128_000, reasoning = false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
                 requests += messages
                 calls++
@@ -129,7 +129,7 @@ class RunContractTest {
     @Test fun handleCarriesCancellationThroughTheRun() = runTest {
         val entered = CompletableDeferred<Unit>()
         val model = object : ChatModel {
-            override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 128_000, reasoning = false)
+            override val capabilities = Capabilities(toolCalls = true, contextTokens = 128_000, reasoning = false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
                 entered.complete(Unit)
                 awaitCancellation()

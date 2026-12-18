@@ -54,7 +54,7 @@ import com.example.shiina.core.assembly.toolDispatcher
 /** Replies from a script; script entries are replies or exceptions to throw. */
 /** When used as the vision model, grounding accuracy counts as verified by default ([groundingVerified]); unverified cases are tested separately. */
 class FakeModel(vararg script: Any, private val repeatLast: Boolean = false, contextTokens: Int = 128_000, groundingVerified: Boolean = true) : ChatModel {
-    override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = contextTokens, reasoning = false, groundingVerified = groundingVerified)
+    override val capabilities = Capabilities(toolCalls = true, contextTokens = contextTokens, reasoning = false, groundingVerified = groundingVerified)
     private val script = script.toMutableList()
     val requests = mutableListOf<List<Message>>()
     val offeredTools = mutableListOf<List<String>>()
@@ -94,7 +94,7 @@ class AgentLoopTest {
     private fun loop(
         model: ChatModel, screen: FakeScreen = FakeScreen(), maxSteps: Int = 60, vision: Boolean = false, sink: RunSink = RunSink.NONE,
         gate: suspend (setWaiting: (TaskState?) -> Unit) -> Unit = {},
-    ) = AgentLoop(model, toolDispatcher(screen, vision), "BASE", maxSteps, gate, sink = sink, retry = FIXED_RETRY)
+    ) = AgentLoop(model, toolDispatcher(screen), "BASE", maxSteps, gate, sink = sink, retry = FIXED_RETRY)
 
     /** Records the opening stage timings once before the first model call; all stage names present, recorded exactly once. */
     @Test fun openingTimingRecordedOnceBeforeFirstCall() = runTest {
@@ -443,7 +443,7 @@ class AgentLoopTest {
         val requests = mutableListOf<List<Message>>()
         fun preview() = (l.state.value as? TaskState.Running)?.preview
         val model = object : StreamingChatModel {
-            override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 128_000, reasoning = false)
+            override val capabilities = Capabilities(toolCalls = true, contextTokens = 128_000, reasoning = false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply = error("streaming should be used")
             override suspend fun completeStreaming(
                 system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
@@ -474,7 +474,7 @@ class AgentLoopTest {
         val block = """<task_progress>{"criteria":["Saved"],"complete":false}</task_progress>"""
         var calls = 0
         val model = object : StreamingChatModel {
-            override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 128_000, reasoning = false)
+            override val capabilities = Capabilities(toolCalls = true, contextTokens = 128_000, reasoning = false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply = error("streaming should be used")
             override suspend fun completeStreaming(
                 system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
@@ -516,7 +516,7 @@ class AgentLoopTest {
 
     @Test fun cancelDuringModelCall() = runTest {
         val hang = object : ChatModel {
-            override val capabilities = Capabilities(true, false, 1000, false)
+            override val capabilities = Capabilities(true, 1000, false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply = awaitCancellation()
         }
         val l = loop(hang)
@@ -673,17 +673,13 @@ class AgentLoopTest {
         assertEquals(3, m.requests.size)
     }
 
-    @Test fun screenshotsFollowToolResultsWhenVisionOn() = runTest {
+    @Test fun screenshotsFollowToolResults() = runTest {
         val m = FakeModel(tools(call("phone_observe")), finish())
         loop(m, vision = true).run("t")
         val msgs = m.requests[1]
         assertEquals(Role.Tool, msgs[2].role)
         assertEquals(Role.User, msgs[3].role)
         assertTrue(msgs[3].parts.any { it is Part.Image })
-
-        val noVision = FakeModel(tools(call("phone_observe")), finish())
-        loop(noVision).run("t")
-        assertEquals(3, noVision.requests[1].withoutRuntime().size)
     }
 
     @Test fun recalledScreenshotsAreSentAsImagesAndCountAsNew() = runTest {
@@ -696,7 +692,7 @@ class AgentLoopTest {
                 return ScreenSnapshot("snap$reads", "com.x", listOf(label("@e1", "screen $reads")), 1080, 2400)
             }
         }
-        AgentLoop(m, toolDispatcher(changing, visionEnabled = true), "BASE", retry = FIXED_RETRY).run("t")
+        AgentLoop(m, toolDispatcher(changing), "BASE", retry = FIXED_RETRY).run("t")
         val msgs = m.requests[5].withoutRuntime()
         val at = msgs.indexOfFirst { it.parts.any { p -> p is Part.ToolResult && p.callId == recall.id } }
         val after = msgs[at + 1]
@@ -709,8 +705,7 @@ class AgentLoopTest {
         val text = FakeModel(tools(call("phone_observe")), tools(call("view_past_screens", """{"ids":[1]}""")), finish())
         loop(text).run("t")
         val last = text.requests[2]
-        assertTrue(last.none { msg -> msg.parts.any { it is Part.Image } })
-        assertTrue("elementsText" in last.withoutRuntime().last().results().single().content)
+        assertTrue(last.any { msg -> msg.parts.any { it is Part.Image } })
         // view_past_screens is a read-only diagnostic tool, not an action.
         assertTrue(verb("view_past_screens") in DIAGNOSTIC_VERBS)
     }

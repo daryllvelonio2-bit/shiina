@@ -11,7 +11,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Attached images ride the opening words as real image parts when the main model can see them; a text-only main model gets none (the Attachment: lines stay for tool reads). */
+/** Attached images ride the opening words as real image parts; the Attachment: lines stay so the inbox file remains reachable by tools. */
 class AgentLoopGoalImagesTest {
     private fun images(msgs: List<Message>) = msgs.flatMap { it.parts }.filterIsInstance<Part.Image>()
     private val goal = "What is in this photo?\nAttachment:/workspace/inbox/cat.jpg(3 KB)"
@@ -19,7 +19,7 @@ class AgentLoopGoalImagesTest {
 
     @Test fun goalImagesJoinTheOpeningWordsForAVisionModel() = runTest {
         val m = FakeModel(answerReply("A cat."))
-        AgentLoop(m, toolDispatcher(FakeScreen(), visionEnabled = true), "BASE", goalImages = listOf(photo)).run(goal)
+        AgentLoop(m, toolDispatcher(FakeScreen()), "BASE", goalImages = listOf(photo)).run(goal)
         val opening = m.requests.first().single { msg ->
             msg.parts.any { it is Part.Text && "What is in this photo?" in it.text }
         }
@@ -29,9 +29,9 @@ class AgentLoopGoalImagesTest {
         assertTrue(opening.parts.filterIsInstance<Part.Text>().any { "/workspace/inbox/cat.jpg" in it.text })
     }
 
-    @Test fun goalImagesAreWithheldFromATextOnlyModel() = runTest {
+    @Test fun goalImagesAreSentWithoutAnyVisionCall() = runTest {
         val m = FakeModel(answerReply("A cat."))
         AgentLoop(m, toolDispatcher(FakeScreen()), "BASE", goalImages = listOf(photo)).run(goal)
-        assertTrue(m.requests.all { images(it).isEmpty() })
+        assertTrue(m.requests.first().flatMap { it.parts }.filterIsInstance<Part.Image>().isNotEmpty())
     }
 }

@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit
 /** Metering must follow the requests the adapter actually sends, not just count how many times the outermost complete was called. */
 class MeteredHttpTest {
     private lateinit var server: MockWebServer
-    private val caps = Capabilities(toolCalls = true, vision = false, contextTokens = 32_000, reasoning = true)
+    private val caps = Capabilities(toolCalls = true, contextTokens = 32_000, reasoning = true)
     private val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.User))
     private val source = UsageSource("p1", "Provider A", "m1", UsagePurpose.Main)
 

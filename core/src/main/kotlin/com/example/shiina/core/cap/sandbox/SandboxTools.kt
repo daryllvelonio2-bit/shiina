@@ -128,7 +128,6 @@ private class Deadlined(private val s: CharSequence, private val deadline: Long)
 internal class SandboxTools(
     private val sandbox: SandboxPort,
     private val workspace: () -> String,
-    private val visionEnabled: Boolean,
     private val search: SearchLimits = SearchLimits(),
     private val onCommand: (String) -> Unit = {},
     private val onProgress: (String) -> Unit = {},
@@ -528,7 +527,6 @@ internal class SandboxTools(
         val size = g.size
         val ext = g.name.substringAfterLast('.', "").lowercase()
         IMAGE_TYPES[ext]?.let { type ->
-            if (!visionEnabled) return notText(path, size, type, "This is an image, and the current model cannot view images.")
             if (size > MAX_IMAGE) return fail("file_too_large", "$path is ${size / MB} MB; images over 5 MB are not returned. Make a smaller copy first.")
             return ToolExecution(okObj { put("path", path); put("size", size); put("type", type) }, image = g.read(0, size.toInt()))
         }

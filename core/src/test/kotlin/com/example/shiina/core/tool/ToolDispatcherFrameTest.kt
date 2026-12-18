@@ -51,7 +51,7 @@ class ToolDispatcherFrameTest {
 
     @Test fun visionMainGetsFrameAfterSuccessfulAction() = runTest {
         val s = FrameScreen()
-        val d = toolDispatcher(s, visionEnabled = true, imageOps = JvmTestImageOps)
+        val d = toolDispatcher(s, imageOps = JvmTestImageOps)
         val r = d.execute(call("phone_tap", """{"x":500,"y":500}"""))
         assertEquals(1, r.images.size)
         val id = r.content.s("screenshotId")
@@ -70,7 +70,7 @@ class ToolDispatcherFrameTest {
     // the frame attached after an action always comes with the actionable element list of the same moment: its ref/snapshotId can be tapped right away
     @Test fun frameComesWithTheActionableElementList() = runTest {
         val s = FrameScreen()
-        val d = toolDispatcher(s, visionEnabled = true)
+        val d = toolDispatcher(s)
         val r = d.execute(call("phone_back"))
         val screen = r.content["screen"] as JsonObject
         assertEquals(r.content.s("screenshotId"), screen.s("screenshotId"))
@@ -80,13 +80,13 @@ class ToolDispatcherFrameTest {
         assertEquals(tap.content.toString(), "true", tap.content.s("ok"))
         // on a payment page both the frame and the element list are usable
         val pay = FrameScreen(listOf("Confirm payment", "¥89.00"))
-        val pr = toolDispatcher(pay, visionEnabled = true).execute(call("phone_back"))
+        val pr = toolDispatcher(pay).execute(call("phone_back"))
         assertEquals(1, pr.images.size); assertTrue(pay.shots > 0)
         assertTrue((pr.content["screen"] as JsonObject)["elements"]!!.jsonArray.isNotEmpty())
     }
 
     @Test fun screenshotIdUsedAsSnapshotIdGetsAPreciseError() = runTest {
-        val d = toolDispatcher(FrameScreen(), visionEnabled = true)
+        val d = toolDispatcher(FrameScreen())
         val shot = d.execute(call("phone_back")).content.s("screenshotId")
         for (sid in listOf("\"$shot\"", shot)) {
             val r = d.execute(call("phone_tap", """{"ref":"@e1","snapshotId":$sid}""")).content
@@ -112,7 +112,7 @@ class ToolDispatcherFrameTest {
 
     @Test fun everyScreenChangingToolAttaches() = runTest {
         val s = FrameScreen()
-        val d = toolDispatcher(s, visionEnabled = true)
+        val d = toolDispatcher(s)
         for ((name, args) in listOf("phone_back" to "{}", "phone_launch_app" to """{"package":"com.x"}""", "phone_swipe" to """{"startX":1,"startY":1,"endX":9,"endY":9}""")) {
             assertEquals(name, 1, d.execute(call(name, args)).images.size)
         }
@@ -120,34 +120,34 @@ class ToolDispatcherFrameTest {
         assertTrue(d.execute(call("phone_list_apps")).images.isEmpty())
     }
 
-    @Test fun textOnlyMainUnchanged() = runTest {
+    @Test fun mainGetsFrameAfterSuccessfulAction() = runTest {
         val s = FrameScreen()
         val r = toolDispatcher(s).execute(call("phone_tap", """{"x":500,"y":500}"""))
-        assertTrue(r.images.isEmpty()); assertNull(r.content["screenshotId"]); assertEquals(0, s.shots)
+        assertEquals(1, r.images.size); assertTrue(r.content["screenshotId"] != null); assertTrue(s.shots > 0)
     }
 
     @Test fun failedActionNoFrame() = runTest {
         val s = FrameScreen().apply { result = ActionResult.Failed("no_app_open") }
-        val r = toolDispatcher(s, visionEnabled = true).execute(call("phone_back"))
+        val r = toolDispatcher(s).execute(call("phone_back"))
         assertTrue(r.images.isEmpty()); assertEquals(0, s.shots)
     }
 
     @Test fun protectedAndEmptyScreensNotAttachedButPaymentScreenIs() = runTest {
         val secure = FrameScreen().apply { this.secure = true }
-        assertTrue(toolDispatcher(secure, visionEnabled = true).execute(call("phone_back")).images.isEmpty())
+        assertTrue(toolDispatcher(secure).execute(call("phone_back")).images.isEmpty())
         assertEquals(0, secure.shots)
         val pay = FrameScreen(listOf("Confirm payment", "¥89.00"))
-        val d = toolDispatcher(pay, visionEnabled = true)
+        val d = toolDispatcher(pay)
         val r = d.execute(call("phone_back"))
         assertEquals(1, r.images.size); assertTrue(pay.shots > 0); assertTrue(d.keepsRecallImages())
         // no app on the screen yet: nothing to capture, and that is not an error
         val empty = FrameScreen().apply { this.empty = true }
-        assertTrue(toolDispatcher(empty, visionEnabled = true).execute(call("phone_back")).images.isEmpty())
+        assertTrue(toolDispatcher(empty).execute(call("phone_back")).images.isEmpty())
     }
 
     @Test fun captureFailureKeepsElementFallbackAndRejectsBlackImages() = runTest {
         val s = FrameScreen(listOf("Search", "Settings")).apply { captureError = ScreenDiagnosis.DISPLAY_CAPTURE_UNAVAILABLE }
-        val d = toolDispatcher(s, visionEnabled = true, imageOps = JvmTestImageOps)
+        val d = toolDispatcher(s, imageOps = JvmTestImageOps)
         val observed = d.execute(call("phone_observe"))
         assertEquals(ScreenDiagnosis.DISPLAY_CAPTURE_UNAVAILABLE, observed.content.s("captureError"))
         assertEquals(2, observed.content["elements"]!!.jsonArray.size)
@@ -169,7 +169,7 @@ class ToolDispatcherFrameTest {
 
     @Test fun inlineScreenAttachesItsOwnShotOnce() = runTest {
         val s = FrameScreen()
-        val d = toolDispatcher(s, visionEnabled = true, inlineScreen = true)
+        val d = toolDispatcher(s, inlineScreen = true)
         d.execute(call("phone_observe"))
         val before = s.shots
         val r = d.execute(call("phone_back"))
@@ -182,7 +182,7 @@ class ToolDispatcherFrameTest {
 
     @Test fun adaptiveVisionUsesElementsForReadableScreenAndKeepsRecordFrame() = runTest {
         val s = FrameScreen()
-        val d = toolDispatcher(s, visionEnabled = true, adaptiveVision = true, recordFrames = true, inlineScreen = true)
+        val d = toolDispatcher(s, adaptiveVision = true, recordFrames = true, inlineScreen = true)
         val observed = d.execute(call("phone_observe"))
         assertTrue(observed.images.isEmpty())
         assertEquals(1, s.shots) // the run record still has a frame, which is not the same as sending it to the model
@@ -197,7 +197,7 @@ class ToolDispatcherFrameTest {
 
     @Test fun adaptiveVisionEscalatesUnreadableControlsButExplicitElementReadStaysTextOnly() = runTest {
         val s = FrameScreen(listOf("", "", "", ""))
-        val d = toolDispatcher(s, visionEnabled = true, adaptiveVision = true, inlineScreen = true)
+        val d = toolDispatcher(s, adaptiveVision = true, inlineScreen = true)
         val elements = d.execute(call("phone_list_elements"))
         assertTrue(elements.images.isEmpty())
         assertEquals(0, s.shots)
@@ -210,7 +210,7 @@ class ToolDispatcherFrameTest {
     }
 
     @Test fun screenshotToolIsRecallable() = runTest {
-        val d = toolDispatcher(FrameScreen(), visionEnabled = true)
+        val d = toolDispatcher(FrameScreen())
         d.execute(call("phone_observe"))
         val r = d.execute(call("phone_screenshot"))
         val id = r.content.s("screenshotId").toInt()

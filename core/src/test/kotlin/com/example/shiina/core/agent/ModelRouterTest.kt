@@ -19,7 +19,7 @@ import com.example.shiina.core.testing.verb
 import com.example.shiina.core.testing.SANDBOX_TOOLS
 
 private class NamedModel(override val name: String, toolCalls: Boolean = true, vision: Boolean = false) : ChatModel {
-    override val capabilities = Capabilities(toolCalls = toolCalls, vision = vision, contextTokens = 64_000, reasoning = false)
+    override val capabilities = Capabilities(toolCalls = toolCalls, contextTokens = 64_000, reasoning = false)
     override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply = error("not called")
 }
 
@@ -61,10 +61,8 @@ class ModelRouterTest {
         val r = ModelRouter(main, light)
         assertSame(main, r.pick(clean(5).copy(lastWasRecovery = true)))
         assertSame(main, r.pick(clean(5).copy(sameAppAsLast = false)))
-        // A lightweight model without vision cannot receive screenshots
-        assertSame(main, r.pick(clean(5).copy(hasImages = true)))
-        val seeing = NamedModel("seeing", vision = true)
-        assertSame(seeing, ModelRouter(main, seeing).pick(clean(5).copy(hasImages = true)))
+        // Images no longer keep a step on the main model
+        assertSame(light, r.pick(clean(5).copy(hasImages = true)))
     }
 
     @Test fun userSteerKeepsThatStepOnMainOnly() {

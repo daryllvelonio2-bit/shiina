@@ -415,7 +415,7 @@ internal class ModelCaller(
         val images = history.sumOf { m -> m.parts.count { it is Part.Image } }
         val overhead = TokenEstimate.of(systemPrompt) + specs.sumOf { TokenEstimate.of(it.name + it.description + it.parametersJsonSchema) }
         return ModelNeed(
-            toolCalls = specs.isNotEmpty(), vision = images > 0, images = images,
+            toolCalls = specs.isNotEmpty(), images = images,
             estimatedTokens = TokenEstimate.of(history) + overhead,
         )
     }

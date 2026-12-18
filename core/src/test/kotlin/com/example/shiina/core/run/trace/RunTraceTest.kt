@@ -33,7 +33,7 @@ class RunTraceTest {
         MockWebServer().use { server ->
             server.start()
             val model = ResponsesModel(server.url("/v1").toString(), BearerToken.fixed("dummy-auth-for-test"),
-                "trace-test", Capabilities(true, false, 4096, false), OkHttpClient())
+                "trace-test", Capabilities(true, 4096, false), OkHttpClient())
             val store = TraceStore(temp.newFolder())
             val goal = "List apps PRIVATE_GOAL"
             suspend fun replay(trace: RunTrace?): Pair<List<String>, List<String>> {
@@ -110,7 +110,7 @@ class RunTraceTest {
 
     @Test fun appendRewriteAndStopWhileARequestIsInFlight() {
         val store = TraceStore(temp.newFolder())
-        val model = ResponsesModel("http://localhost", BearerToken.fixed(null), "model", Capabilities(true,false,1000,false), OkHttpClient())
+        val model = ResponsesModel("http://localhost", BearerToken.fixed(null), "model", Capabilities(true,1000,false), OkHttpClient())
         val trace = store.start("running")!!
         val completed = mutableListOf<String>()
         fun request(step: Int, input: String) = TraceCall(trace, step, model, { null }, null)
@@ -143,7 +143,7 @@ class RunTraceTest {
         val root = temp.newFolder()
         val store = TraceStore(root, byteLimit = 100)
         val trace = store.start("limited")!!
-        val model = ResponsesModel("http://localhost", BearerToken.fixed(null), "model", Capabilities(true,false,1000,false), OkHttpClient())
+        val model = ResponsesModel("http://localhost", BearerToken.fixed(null), "model", Capabilities(true,1000,false), OkHttpClient())
         val call = TraceCall(trace, 1, model, { null }, null)
         val attempt = call.begin(buildJsonObject { put("instructions", "long".repeat(100)) }, emptyList())
         trace.end(attempt, "ok", 80, 20, 2)
@@ -180,7 +180,7 @@ class RunTraceTest {
         val dir = temp.newFolder()
         val store = TraceStore(dir)
         val trace = store.start("case")!!
-        val model = ResponsesModel("http://localhost", BearerToken.fixed(null), "m", Capabilities(true,false,1000,false), OkHttpClient())
+        val model = ResponsesModel("http://localhost", BearerToken.fixed(null), "m", Capabilities(true,1000,false), OkHttpClient())
         val longText = "private-body ".repeat(3_000)
         var deep: JsonElement = JsonPrimitive("leaf")
         repeat(40) { deep = JsonArray(listOf(deep)) }
@@ -249,7 +249,7 @@ class RunTraceTest {
         val dir = temp.newFolder()
         val store = TraceStore(dir, storageLimitBytes = 2_000)
         val trace = store.start("full")!!
-        val model = ResponsesModel("http://localhost", BearerToken.fixed(null), "m", Capabilities(true,false,1000,false), OkHttpClient())
+        val model = ResponsesModel("http://localhost", BearerToken.fixed(null), "m", Capabilities(true,1000,false), OkHttpClient())
         val body = buildJsonObject { put("input", buildJsonArray { add("a".repeat(3_000)) }) }
         assertNull(TraceCall(trace, 4, model, { null }, null).begin(body, emptyList()))
         store.finish(trace)
@@ -273,7 +273,7 @@ class RunTraceTest {
                 server.url("/v1").toString(),
                 BearerToken.fixed("dummy-auth-for-test"),
                 "trace-test",
-                Capabilities(true, false, 4096, false),
+                Capabilities(true, 4096, false),
                 OkHttpClient(),
             )
             val store = TraceStore(temp.newFolder())

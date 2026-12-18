@@ -33,19 +33,19 @@ class PlaybackTest {
         assertNull(PlaybackMark.of(Verb.Swipe, args("""{"startX":1,"startY":1,"endX":1,"endY":1}"""), null, null))
     }
 
-    @Test fun captureWorksWithoutVisionAndDoesNotEnterModelContent() = runTest {
+    @Test fun captureWorksAndPlaybackDoesNotEnterModelContent() = runTest {
         val fake = FakeScreen()
         var frame = 1
         val screen = object : ScreenPort by fake {
             override suspend fun screenshotPng() = byteArrayOf(frame.toByte())
             override suspend fun tapXY(x: Int, y: Int): ActionResult { frame = 2; return fake.tapXY(x, y) }
         }
-        val tools = toolDispatcher(screen, visionEnabled = false, recordFrames = true)
+        val tools = toolDispatcher(screen, recordFrames = true)
         val result = tools.execute(Part.ToolCall("tap", "phone_tap", """{"x":500,"y":200}"""))
         assertArrayEquals(byteArrayOf(1), result.playback!!.before)
         assertArrayEquals(byteArrayOf(2), result.playback!!.after)
         assertEquals(PlaybackMark("tap", 500, 200), result.playback!!.mark)
-        assertTrue(result.images.isEmpty())
+        assertEquals(1, result.images.size)
         assertFalse(result.content.toString().contains("playback"))
         assertSame(result.playback, result.with().playback)
     }

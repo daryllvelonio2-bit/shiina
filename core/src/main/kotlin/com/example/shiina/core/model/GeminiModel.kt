@@ -281,10 +281,9 @@ class GeminiModel(
         val rest = m.parts.mapNotNull { p ->
             when {
                 p is Part.Text -> if (p.text.isEmpty()) null else buildJsonObject { put("text", p.text) }
-                p is Part.Image && capabilities.vision -> buildJsonObject {
+                p is Part.Image -> buildJsonObject {
                     putJsonObject("inlineData") { put("mimeType", p.mime); put("data", p.pngBase64) }
                 }
-                p is Part.Image -> buildJsonObject { put("text", "[screenshot omitted: the current model cannot see images]") }
                 else -> null
             }
         }

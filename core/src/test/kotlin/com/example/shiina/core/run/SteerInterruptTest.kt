@@ -55,7 +55,7 @@ class SteerInterruptTest {
 
     /** Hand the [reply] for the nth request (counted from 1); keep a copy of the messages received. */
     private class Scripted(private val reply: suspend (Int) -> ModelReply) : ChatModel {
-        override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 128_000, reasoning = false)
+        override val capabilities = Capabilities(toolCalls = true, contextTokens = 128_000, reasoning = false)
         val requests = mutableListOf<List<Message>>()
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
             requests += messages.toList()

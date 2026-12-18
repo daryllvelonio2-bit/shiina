@@ -11,7 +11,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReasoningEffortTest {
-    private val caps = Capabilities(toolCalls = true, vision = true, contextTokens = 100_000, reasoning = true)
+    private val caps = Capabilities(toolCalls = true, contextTokens = 100_000, reasoning = true)
     private val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.User))
     private fun done() = MockResponse().setHeader("Content-Type", "text/event-stream")
         .setBody("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n")

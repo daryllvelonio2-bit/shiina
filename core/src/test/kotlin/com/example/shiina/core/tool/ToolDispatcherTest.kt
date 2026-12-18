@@ -140,7 +140,6 @@ class ToolDispatcherTest {
 
     @Test fun unknownToolReturnsUnknownToolError() = runTest {
         assertEquals("unknown_tool", toolDispatcher(FakeScreen()).execute(call("phone_fly")).content.s("error"))
-        assertEquals("unknown_tool", toolDispatcher(FakeScreen()).execute(call("phone_screenshot")).content.s("error")) // vision off
     }
 
     @Test fun staleNodeErrorIsSurfaced() = runTest {
@@ -289,22 +288,19 @@ class ToolDispatcherTest {
         assertFalse(spec.description, "KEYCODE_POWER" in spec.description)
     }
 
-    @Test fun observeAttachesImageOnlyWithVision() = runTest {
-        val off = toolDispatcher(FakeScreen()).execute(call("phone_observe"))
-        assertNull(off.image)
-        assertEquals("com.x", off.content.s("currentApp")); assertEquals("snap1", off.content.s("snapshotId"))
-        assertEquals(1080, off.content["viewport"]!!.jsonObject["width"]!!.jsonPrimitive.int)
-        assertEquals(1, off.content["elements"]!!.jsonArray.size)
-        assertFalse(off.content["truncated"]!!.jsonPrimitive.boolean)
-        val on = toolDispatcher(FakeScreen(), visionEnabled = true).execute(call("phone_observe"))
+    @Test fun observeAttachesImage() = runTest {
+        val on = toolDispatcher(FakeScreen()).execute(call("phone_observe"))
         assertArrayEquals(byteArrayOf(1, 2, 3), on.image)
+        assertEquals("com.x", on.content.s("currentApp")); assertEquals("snap1", on.content.s("snapshotId"))
+        assertEquals(1080, on.content["viewport"]!!.jsonObject["width"]!!.jsonPrimitive.int)
+        assertEquals(1, on.content["elements"]!!.jsonArray.size)
+        assertFalse(on.content["truncated"]!!.jsonPrimitive.boolean)
         assertNull(toolDispatcher(FakeScreen()).execute(call("phone_list_elements")).image)
     }
 
-    @Test fun definitionsFollowVision() {
-        val off = toolDispatcher(FakeScreen()).definitions().map { it.name }
-        assertFalse("phone_screenshot" in off); assertTrue("phone_observe" in off)
-        assertTrue("phone_screenshot" in toolDispatcher(FakeScreen(), true).definitions().map { it.name })
+    @Test fun definitionsIncludeScreenshot() {
+        val names = toolDispatcher(FakeScreen()).definitions().map { it.name }
+        assertTrue("phone_screenshot" in names); assertTrue("phone_observe" in names)
         toolDispatcher(FakeScreen()).definitions().forEach { assertTrue(it.name, it.parametersJsonSchema.startsWith("{")) }
     }
 
@@ -406,7 +402,7 @@ class ToolDispatcherTest {
     }
 
     @Test fun waitClearTextScrollXYAndScreenshot() = runTest {
-        val s = FakeScreen(); val d = toolDispatcher(s, visionEnabled = true)
+        val s = FakeScreen(); val d = toolDispatcher(s)
         assertEquals("0.5", d.execute(call("wait", """{"seconds":0.5}""")).content.s("waitedSeconds"))
         assertEquals("invalid_arguments", d.execute(call("wait", """{"seconds":99}""")).content.s("error"))
         d.execute(call("phone_clear_text", """{"ref":"@e2","snapshotId":"q"}"""))

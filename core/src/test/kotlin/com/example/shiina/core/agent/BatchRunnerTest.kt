@@ -206,7 +206,7 @@ class BatchRunnerTest {
     @Test fun adaptiveBatchRunsKnownStepsWithOneFinalTextScreen() = runTest {
         val form = listOf("Input name" to listOf(0, 100, 900, 180), "Input amount" to listOf(0, 250, 900, 330))
         val s = BatchScreen(form)
-        val d = toolDispatcher(s, visionEnabled = true, adaptiveVision = true, inlineScreen = true)
+        val d = toolDispatcher(s, adaptiveVision = true, inlineScreen = true)
         assertTrue(d.execute(com.example.shiina.core.model.Part.ToolCall("o", "phone_observe", "{}")).images.isEmpty())
         val result = runner(d).run(steps(
             st("phone_tap", """{"ref":"@e1","snapshotId":"p1"}"""),
@@ -223,7 +223,7 @@ class BatchRunnerTest {
     @Test fun adaptiveBatchStopsBeforeNextStepWhenScreenNeedsImage() = runTest {
         val unlabeled = listOf("" to listOf(0, 0, 100, 100), "" to listOf(120, 0, 220, 100))
         val s = BatchScreen(home, unlabeled)
-        val d = toolDispatcher(s, visionEnabled = true, adaptiveVision = true, inlineScreen = true)
+        val d = toolDispatcher(s, adaptiveVision = true, inlineScreen = true)
         d.execute(com.example.shiina.core.model.Part.ToolCall("o", "phone_observe", "{}"))
         val result = runner(d).run(steps(st("phone_back"), st("phone_back")), "c1")
         assertEquals("screen_needs_review", result.content.s("reason"))

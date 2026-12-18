@@ -10,15 +10,12 @@ import java.time.ZoneId
 
 /**
  * Screens the user sent within a task: read out the explanation and screenshot, turn the sentence carrying a screen into the form given to the model (see [UserScreenPrompt]).
- * This sentence's screen (opening words, interjection) is given in full: that sentence, the screenshot (when [seesImages]), details; earlier turns keep only one line.
+ * This sentence's screen (opening words, interjection) is given in full: that sentence, the screenshot, details; earlier turns keep only one line.
  * With no [source] (this entry point has no user screens) that line passes through unchanged.
  */
 internal class UserScreenTurns(
     private val source: UserScreenSource?,
     private val zone: ZoneId,
-    private val seesImages: Boolean,
-    /** When a vision model can be asked (view_user_screen plus a vision model, main model cannot see images), say so in the details. */
-    private val canAskVision: Boolean,
     private val image: (ByteArray) -> Part,
     /** The one screen given in full in this sentence (recorded in the evidence ledger). */
     private val seen: (UserScreen) -> Unit = {},
@@ -39,11 +36,11 @@ internal class UserScreenTurns(
         screens.forEach { (_, s) -> s?.let(seen) }
         val said = screens.mapIndexed { i, (id, s) -> UserScreenPrompt.said(id, s, if (i == screens.lastIndex) p.words else "", zone) }
             .joinToString("\n")
-        val images = if (!seesImages) emptyList() else screens.mapNotNull { (id, s) ->
+        val images = screens.mapNotNull { (id, s) ->
             if (s == null || s.blocked) null else read { source?.image(id) }?.let(image)
         }
         val details = screens.mapNotNull { (_, s) ->
-            s?.let { "user's screen · ${it.app}" to UserScreenPrompt.detail(it, p.words.isEmpty(), canAskVision && !it.blocked, zone) }
+            s?.let { "user's screen · ${it.app}" to UserScreenPrompt.detail(it, p.words.isEmpty(), false, zone) }
         }
         return Rendered(said, images, details, p.words)
     }

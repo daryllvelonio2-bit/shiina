@@ -38,7 +38,7 @@ class HttpSupportStreamStallTest {
         val text: String,
     )
 
-    private val caps = Capabilities(toolCalls = true, vision = false, contextTokens = 32_000, reasoning = false)
+    private val caps = Capabilities(toolCalls = true, contextTokens = 32_000, reasoning = false)
     private val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.User))
 
     private val protocols = listOf(

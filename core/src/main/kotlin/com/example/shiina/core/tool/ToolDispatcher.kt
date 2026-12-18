@@ -126,8 +126,6 @@ class ToolDispatcher internal constructor(
 
     /** The vision model; when null (no vision-capable model in settings) no vision tools are offered. */
     val vision: VisionService? get() = ctx.config.vision
-    /** The main model can see images itself. */
-    val seesImages: Boolean get() = ctx.config.visionEnabled
     /** After a successful write, wait for the surface to settle and read one screen, putting the diff against the previous screen into the result's screen field. */
     val inlineScreen: Boolean get() = ctx.config.inlineScreen
     /** What the user said this run; memory_save / memory_edit quotes are checked against it; AgentLoop appends to it. */

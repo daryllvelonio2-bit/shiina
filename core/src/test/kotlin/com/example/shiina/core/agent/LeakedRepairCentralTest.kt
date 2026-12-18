@@ -21,7 +21,7 @@ import org.junit.Test
  *  not only by OpenAI-compat adapters. */
 class LeakedRepairCentralTest {
     private class Scripted(private val reply: ModelReply) : ChatModel {
-        override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 32_000, reasoning = false)
+        override val capabilities = Capabilities(toolCalls = true, contextTokens = 32_000, reasoning = false)
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply = reply
     }
 

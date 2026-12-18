@@ -18,7 +18,7 @@ import org.junit.Test
 class ChatDecisionModelTest {
 
     private class StubModel(private val text: String) : ChatModel {
-        override val capabilities = Capabilities(toolCalls = false, vision = false, contextTokens = 128_000, reasoning = false)
+        override val capabilities = Capabilities(toolCalls = false, contextTokens = 128_000, reasoning = false)
         var asked: List<Message> = emptyList()
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
             asked = messages

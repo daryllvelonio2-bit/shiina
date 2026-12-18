@@ -23,7 +23,6 @@ class MediaPortsTest {
 
     private fun capabilities(vision: Boolean) = Capabilities(
         toolCalls = true,
-        vision = vision,
         contextTokens = 128_000,
         reasoning = false,
     )
@@ -92,51 +91,40 @@ class MediaPortsTest {
         val decision = routeVision(
             group = VisionGroupAssignment("main", primaryModelId = "vision-1"),
             hasImage = false,
-            availableVisionModels = listOf(AvailableVisionModel("vision-1", true)),
+            availableVisionModels = listOf(AvailableVisionModel("vision-1")),
         )
         assertEquals(null, decision.modelId)
         assertTrue(decision.reason.contains("No image in this request"))
     }
 
     @Test
-    fun routeVisionPicksPrimaryWhenAvailableAndVisionCapable() {
+    fun routeVisionPicksPrimaryWhenAvailable() {
         val decision = routeVision(
             group = VisionGroupAssignment("main", primaryModelId = "vision-1", fallbackModelIds = listOf("vision-2")),
             hasImage = true,
             availableVisionModels = listOf(
-                AvailableVisionModel("vision-1", true),
-                AvailableVisionModel("vision-2", true),
+                AvailableVisionModel("vision-1"),
+                AvailableVisionModel("vision-2"),
             ),
         )
         assertEquals("vision-1", decision.modelId)
     }
 
     @Test
-    fun routeVisionSkipsUnavailableAndKnownNonVisionToFallbacks() {
+    fun routeVisionSkipsUnavailableToFallbacks() {
         val decision = routeVision(
             group = VisionGroupAssignment(
                 "main",
                 primaryModelId = "missing-model",
-                fallbackModelIds = listOf("text-only", "vision-2"),
+                fallbackModelIds = listOf("vision-2"),
             ),
             hasImage = true,
             availableVisionModels = listOf(
-                AvailableVisionModel("text-only", false),
-                AvailableVisionModel("vision-2", true),
+                AvailableVisionModel("text-only"),
+                AvailableVisionModel("vision-2"),
             ),
         )
         assertEquals("vision-2", decision.modelId)
-    }
-
-    @Test
-    fun routeVisionAllowsUnknownVisionButFlagsIt() {
-        val decision = routeVision(
-            group = VisionGroupAssignment("main", primaryModelId = "mystery-1"),
-            hasImage = true,
-            availableVisionModels = listOf(AvailableVisionModel("mystery-1", null)),
-        )
-        assertEquals("mystery-1", decision.modelId)
-        assertTrue(decision.reason.contains("vision capability unknown"))
     }
 
     @Test
@@ -151,22 +139,11 @@ class MediaPortsTest {
     }
 
     @Test
-    fun routeVisionWithNoVisionModelsSaysSo() {
-        val decision = routeVision(
-            group = VisionGroupAssignment("main", primaryModelId = "text-1"),
-            hasImage = true,
-            availableVisionModels = listOf(AvailableVisionModel("text-1", false)),
-        )
-        assertEquals(null, decision.modelId)
-        assertTrue(decision.reason.contains("known to support images"))
-    }
-
-    @Test
     fun routeVisionWithUnassignedGroupNamesTheBlocker() {
         val decision = routeVision(
             group = VisionGroupAssignment("main"),
             hasImage = true,
-            availableVisionModels = listOf(AvailableVisionModel("vision-1", true)),
+            availableVisionModels = listOf(AvailableVisionModel("vision-1")),
         )
         assertEquals(null, decision.modelId)
         assertTrue(decision.reason.contains("no assignment"))
@@ -177,31 +154,9 @@ class MediaPortsTest {
         val decision = routeVision(
             group = VisionGroupAssignment("main", primaryModelId = "", fallbackModelIds = listOf("", "vision-1")),
             hasImage = true,
-            availableVisionModels = listOf(AvailableVisionModel("vision-1", true)),
+            availableVisionModels = listOf(AvailableVisionModel("vision-1")),
         )
         assertEquals("vision-1", decision.modelId)
-    }
-
-    // ------------------------------------------------------- host model mapping
-
-    @Test
-    fun hostVisionModelsProjectCapabilitiesVisionFlag() {
-        val models = hostVisionModels(
-            listOf(
-                HostVisionModel("sees", capabilities(vision = true)),
-                HostVisionModel("blind", capabilities(vision = false)),
-                HostVisionModel("unknown", null),
-            ),
-        )
-        assertEquals(
-            listOf(
-                AvailableVisionModel("sees", true),
-                AvailableVisionModel("blind", false),
-                AvailableVisionModel("unknown", null),
-            ),
-            models,
-        )
-        assertTrue(hostVisionModels(emptyList()).isEmpty())
     }
 
     @Test

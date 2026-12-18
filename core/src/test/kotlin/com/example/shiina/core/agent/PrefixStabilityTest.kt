@@ -70,7 +70,7 @@ class PrefixStabilityTest {
         }
 
         fun model(vision: Boolean, contextTokens: Int) =
-            OpenAiCompatModel(server.url("/v1").toString().trimEnd('/'), "k", "m", Capabilities(true, vision, contextTokens, false), OkHttpClient())
+            OpenAiCompatModel(server.url("/v1").toString().trimEnd('/'), "k", "m", Capabilities(true, contextTokens, false), OkHttpClient())
     }
 
     /** [promptTokens]: reports input usage by this request's size like a real provider (compaction timing is computed from real usage, see [UsageMeter]). */
@@ -133,7 +133,7 @@ class PrefixStabilityTest {
         val mainModel = main.model(s.vision, s.contextTokens)
         val lightModel = light?.model(false, s.contextTokens)
         runTest {
-            AgentLoop(mainModel, toolDispatcher(port, sandbox = sb, workspace = { "w" }, inlineScreen = s.inline, visionEnabled = s.vision),
+            AgentLoop(mainModel, toolDispatcher(port, sandbox = sb, workspace = { "w" }, inlineScreen = s.inline),
                 SystemPrompt.identity(), STEPS + 5, clock = { 0L }, zone = ZoneOffset.UTC,
                 flags = SpeedFlags(inlineScreen = s.inline, lightSteps = s.light), router = lightModel?.let { ModelRouter(mainModel, it) },
             ).run("Read every screen fully!", if (s.prior.isEmpty()) emptyList() else listOf(Turn("previous round", "ok", "succeeded", groups = s.prior))).also { assertTrue("$it", it is TaskState.Succeeded) }

@@ -71,16 +71,16 @@ class ToolDispatcherRecallTest {
         assertEquals("false", none.content.s("ok")); assertTrue(shots(none).isEmpty())
     }
 
-    @Test fun textOnlyModelGetsElementsText() = runTest {
+    @Test fun recallKeepsImagesAndElementsText() = runTest {
         val d = toolDispatcher(CountingScreen(), recordFrames = true)
         d.execute(call("phone_observe"), step = 4); d.execute(call("phone_observe"))
         val r = d.recall(1)
         val s = shots(r).single()
         // step is the loop-round number the loop assigns (consistent with the folded summary's "Step N")
         assertEquals("1", s.s("id")); assertEquals("com.app1", s.s("app")); assertEquals("4", s.s("step"))
-        assertFalse(d.keepsRecallImages())
-        assertTrue(s.s("elementsText"), "screen 1" in s.s("elementsText"))
-        assertTrue(r.images.isEmpty()); assertNull(r.image)
+        assertTrue(d.keepsRecallImages())
+        assertEquals("true", s.s("imageAttached"))
+        assertEquals(1, r.images.size)
         // Truncated at 6000 chars
         val long = CountingScreen().apply { names = { "x".repeat(9000) } }
         val dl = toolDispatcher(long)
@@ -89,7 +89,7 @@ class ToolDispatcherRecallTest {
     }
 
     @Test fun visionModelGetsImagesAttached() = runTest {
-        val d = toolDispatcher(CountingScreen(), visionEnabled = true)
+        val d = toolDispatcher(CountingScreen())
         repeat(3) { d.execute(call("phone_observe")) }
         val r = d.recall(3, 1)
         assertEquals(2, r.images.size)
@@ -103,7 +103,7 @@ class ToolDispatcherRecallTest {
 
     @Test fun protectedScreenIsHiddenButPaymentScreenCanBeRecalled() = runTest {
         val s = CountingScreen().apply { protectedAt = setOf(1); names = { if (it == 2) "Confirm payment ¥12.00" else "screen ${it}" } }
-        val d = toolDispatcher(s, visionEnabled = true, recordFrames = true)
+        val d = toolDispatcher(s, recordFrames = true)
         repeat(3) { d.execute(call("phone_observe")) }
         val r = d.recall(1, 2, 3)
         assertEquals(2, r.images.size); assertArrayEquals(byteArrayOf(3), r.images.last())
@@ -122,13 +122,13 @@ class ToolDispatcherRecallTest {
         assertEquals("true", d.execute(call("view_past_screens", """{"ids":[1],"reason":"Check the price again"}""")).content.s("ok"))
     }
 
-    @Test fun recallImagesKeptOnlyForVisionModel() = runTest {
-        val vision = toolDispatcher(CountingScreen(), visionEnabled = true)
+    @Test fun recallImagesAreKept() = runTest {
+        val vision = toolDispatcher(CountingScreen())
         vision.execute(call("phone_observe"))
         assertTrue(vision.keepsRecallImages())
         val text = toolDispatcher(CountingScreen(), recordFrames = true)
         text.execute(call("phone_observe"))
-        assertFalse(text.keepsRecallImages())
+        assertTrue(text.keepsRecallImages())
     }
 
     @Test fun alwaysOffered() {

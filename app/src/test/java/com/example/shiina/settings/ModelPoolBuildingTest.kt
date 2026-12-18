@@ -32,7 +32,7 @@ class ModelPoolBuildingTest {
         contextTokens: Int = 64_000,
     ) : ChatModel {
         override val capabilities = Capabilities(
-            toolCalls = toolCalls, vision = vision, contextTokens = contextTokens, reasoning = false,
+            toolCalls = toolCalls, contextTokens = contextTokens, reasoning = false,
         )
 
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
@@ -91,10 +91,8 @@ class ModelPoolBuildingTest {
     @Test
     fun poolCapabilitiesFollowCoreAggregation() {
         val pool = ProviderModelFactory.buildGroupPool(group, providers, null, buildModel = fakeBuild)!!
-        // Both members tool-capable; vision follows the top-priority member
-        // (alpha-1, no vision) even though beta-1 sees images.
+        // Both members tool-capable.
         assertTrue(pool.capabilities.toolCalls)
-        assertFalse(pool.capabilities.vision)
         assertEquals(64_000, pool.capabilities.contextTokens)
     }
 

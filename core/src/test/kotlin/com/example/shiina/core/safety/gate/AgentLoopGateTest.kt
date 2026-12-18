@@ -107,7 +107,7 @@ private fun JsonObject.s(k: String) = this[k]!!.jsonPrimitive.content
 
 /** Computes the reply for each step from the conversation so far: the snapshotId of @vN is random and must be taken from the previous tool result. */
 private class StepModel(vararg steps: (List<Message>) -> ModelReply) : ChatModel {
-    override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 128_000, reasoning = false)
+    override val capabilities = Capabilities(toolCalls = true, contextTokens = 128_000, reasoning = false)
     private val steps = steps.toMutableList()
     val results = mutableListOf<JsonObject>()
     override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {

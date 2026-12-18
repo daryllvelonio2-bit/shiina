@@ -22,17 +22,17 @@ class ScreenshotExportTest {
     private fun call(name: String, args: String = "{}") = Part.ToolCall("capture", name, args)
     private fun JsonObject.s(key: String) = getValue(key).jsonPrimitive.content
 
-    @Test fun modelWithoutVisionCanCaptureAndShareTheActualImage() = runTest {
+    @Test fun modelCanCaptureAndShareTheActualImage() = runTest {
         val sb = FakeSandbox()
         try {
             val png = JvmTestImageOps.encode(8, 8) { _, _ -> 128 }
             val screen = FakeScreen().apply { this.png = png }
-            val tools = toolDispatcher(screen, visionEnabled = false, sandbox = sb, workspace = { "wechat-thread" })
+            val tools = toolDispatcher(screen, sandbox = sb, workspace = { "wechat-thread" })
             assertTrue(tools.definitions().any { it.name == "phone_screenshot" })
             assertFalse(tools.offeredNow().any { it.name == "share_file" })
             val result = tools.execute(call("phone_screenshot", """{"savePath":"/workspace/screens/result.png"}"""))
             assertEquals("true", result.content.s("ok"))
-            assertTrue(result.images.isEmpty())
+            assertArrayEquals(png, result.images.single())
             assertArrayEquals(png, sb.workspaceDir("wechat-thread").resolve("screens/result.png").readBytes())
             assertTrue(tools.offeredNow().any { it.name == "share_file" })
             val shared = tools.execute(call("share_file", """{"path":"/workspace/screens/result.png"}"""))
@@ -115,7 +115,7 @@ class ScreenshotExportTest {
     @Test fun aSeeingModelStillReceivesItsImageWhenSavingIt() = runTest {
         val sb = FakeSandbox()
         try {
-            val tools = toolDispatcher(FakeScreen(), visionEnabled = true, sandbox = sb, workspace = { "thread" })
+            val tools = toolDispatcher(FakeScreen(), sandbox = sb, workspace = { "thread" })
             val result = tools.execute(call("phone_screenshot", """{"savePath":"/workspace/screen.png"}"""))
             assertEquals(1, result.images.size)
             assertEquals("/workspace/screen.png", result.content.s("path"))
@@ -125,7 +125,7 @@ class ScreenshotExportTest {
     @Test fun readOnlyRunDoesNotGainWorkspaceWritingThroughScreenshot() = runTest {
         val sb = FakeSandbox()
         try {
-            val tools = toolDispatcher(FakeScreen(), visionEnabled = true, sandbox = sb, workspace = { "thread" },
+            val tools = toolDispatcher(FakeScreen(), sandbox = sb, workspace = { "thread" },
                 runSpec = RunSpec(RunId("read-only"), "look", "thread", readOnly = true))
             val result = tools.execute(call("phone_screenshot", """{"savePath":"/workspace/no.png"}"""))
             assertEquals("screenshot_save_unavailable", result.content.s("error"))
@@ -140,7 +140,7 @@ class ScreenshotExportTest {
             val screen = object : ScreenPort by FakeScreen() {
                 override suspend fun screenshotPng(): ByteArray { captures++; return byteArrayOf(1) }
             }
-            val tools = toolDispatcher(screen, visionEnabled = true, sandbox = sb, workspace = { "thread" })
+            val tools = toolDispatcher(screen, sandbox = sb, workspace = { "thread" })
             val result = tools.executeRead(call("phone_screenshot", """{"savePath":"/workspace/no.png"}"""))
             assertEquals("not_a_read", result.content.s("error"))
             assertEquals(0, captures)

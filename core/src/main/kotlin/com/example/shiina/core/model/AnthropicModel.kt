@@ -238,14 +238,11 @@ class AnthropicModel(
         val rest = m.parts.mapNotNull { p ->
             when {
                 p is Part.Text -> buildJsonObject { put("type", "text"); put("text", p.text) }
-                p is Part.Image && capabilities.vision -> buildJsonObject {
+                p is Part.Image -> buildJsonObject {
                     put("type", "image")
                     putJsonObject("source") {
                         put("type", "base64"); put("media_type", p.mime); put("data", p.pngBase64)
                     }
-                }
-                p is Part.Image -> buildJsonObject {
-                    put("type", "text"); put("text", "[screenshot omitted: the current model cannot see images]")
                 }
                 else -> null
             }

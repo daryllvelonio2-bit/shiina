@@ -266,7 +266,7 @@ class AgentLoopVerifyTest {
 
     @Test fun cancelWhileVerifying() = runTest {
         val stuck = object : ChatModel {
-            override val capabilities = Capabilities(toolCalls = false, vision = false, contextTokens = 8_000, reasoning = false)
+            override val capabilities = Capabilities(toolCalls = false, contextTokens = 8_000, reasoning = false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply = awaitCancellation()
         }
         val l = AgentLoop(FakeModel(observe(), text(UNGROUNDED)), toolDispatcher(FakeScreen()), "BASE", verifier = Verifier(stuck, null))

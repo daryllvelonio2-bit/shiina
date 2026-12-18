@@ -180,10 +180,10 @@ class ResponsesModel(
             putJsonArray("content") {
                 rest.forEach { p ->
                     addJsonObject {
-                        if (p is Part.Image && capabilities.vision) {
+                        if (p is Part.Image) {
                             put("type", "input_image"); put("image_url", "data:${p.mime};base64,${p.pngBase64}")
                         } else {
-                            put("type", "input_text"); put("text", if (p is Part.Text) p.text else IMAGE_OMITTED)
+                            put("type", "input_text"); put("text", (p as Part.Text).text)
                         }
                     }
                 }
@@ -261,7 +261,6 @@ class ResponsesModel(
     private companion object {
         const val ENCRYPTED_REASONING = "reasoning.encrypted_content"
         const val PARALLEL_TOOL_CALLS = "parallel_tool_calls"
-        const val IMAGE_OMITTED = "[screenshot omitted: the current model cannot see images]"
     }
 }
 

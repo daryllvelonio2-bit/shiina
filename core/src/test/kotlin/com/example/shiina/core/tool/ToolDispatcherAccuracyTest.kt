@@ -137,13 +137,13 @@ class ToolDispatcherAccuracyTest {
         val moving = toolDispatcher(FlagScreen(true, false)).execute(call("phone_list_elements"))
         assertTrue(moving.content.b("screenChangedDuringRead")); assertTrue("note" in moving.content)
 
-        val prot = toolDispatcher(FlagScreen(false, true), visionEnabled = true).execute(call("phone_observe"))
+        val prot = toolDispatcher(FlagScreen(false, true)).execute(call("phone_observe"))
         assertTrue(prot.content.b("protected")); assertTrue("hand_to_user" in prot.content.s("hint"))
         assertNull(prot.image) // the black-screen image is not given to the model
     }
 
     @Test fun screenshotOfProtectedPage() = runTest {
-        val r = toolDispatcher(FlagScreen(false, true), visionEnabled = true).execute(call("phone_screenshot"))
+        val r = toolDispatcher(FlagScreen(false, true)).execute(call("phone_screenshot"))
         assertFalse(r.content.b("ok")); assertEquals("protected_content", r.content.s("error"))
         assertTrue(r.content.b("protected")); assertNull(r.image)
     }

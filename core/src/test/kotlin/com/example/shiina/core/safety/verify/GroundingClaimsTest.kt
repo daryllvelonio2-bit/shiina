@@ -113,7 +113,7 @@ class GroundingClaimsTest {
     @Test fun timeoutRetriesOnceWithTrimmedEvidence() = runTest {
         val bodies = mutableListOf<String>()
         val slowOnce = object : ChatModel {
-            override val capabilities = Capabilities(toolCalls = false, vision = false, contextTokens = 8_000, reasoning = false)
+            override val capabilities = Capabilities(toolCalls = false, contextTokens = 8_000, reasoning = false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
                 bodies += (messages.single().parts.first() as Part.Text).text
                 if (bodies.size == 1) delay(Verifier.MAX_TIMEOUT_MS + 1_000)

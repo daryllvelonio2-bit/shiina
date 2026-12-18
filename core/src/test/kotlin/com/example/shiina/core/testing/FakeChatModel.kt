@@ -48,11 +48,10 @@ class FakeChatModel(
 fun fakeModel(
     name: String = "fake",
     contextTokens: Int = 128_000,
-    vision: Boolean = false,
     toolCalls: Boolean = true,
     script: FakeScript.() -> Unit,
 ): FakeChatModel = FakeChatModel(
-    name, Capabilities(toolCalls = toolCalls, vision = vision, contextTokens = contextTokens, reasoning = false),
+    name, Capabilities(toolCalls = toolCalls, contextTokens = contextTokens, reasoning = false),
     FakeScript(name).apply(script).items.toList(),
 )
 

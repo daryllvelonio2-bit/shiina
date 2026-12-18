@@ -37,13 +37,13 @@ class MeteredModelTest {
     }
 
     private class Plain(val reply: () -> ModelReply) : ChatModel {
-        override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 64000, reasoning = false)
+        override val capabilities = Capabilities(toolCalls = true, contextTokens = 64000, reasoning = false)
         override val name = "plain-model"
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>) = reply()
     }
 
     private class Streaming(val reply: ModelReply) : StreamingChatModel {
-        override val capabilities = Capabilities(toolCalls = true, vision = true, contextTokens = 8000, reasoning = true)
+        override val capabilities = Capabilities(toolCalls = true, contextTokens = 8000, reasoning = true)
         var calls = 0
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
             calls++
@@ -176,7 +176,6 @@ class MeteredModelTest {
     @Test fun streamingStaysStreamingAndForwardsText() = runTest {
         val m = Streaming(reply(Usage(5, 6))).metered(source, sink)
         assertTrue(m is StreamingChatModel)
-        assertTrue(m.capabilities.vision)
         val texts = mutableListOf<String>()
         val r = (m as StreamingChatModel).completeStreaming("s", user, emptyList(), texts::add)
         assertEquals(listOf("one", "one two"), texts)

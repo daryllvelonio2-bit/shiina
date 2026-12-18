@@ -20,7 +20,6 @@ import com.example.shiina.core.run.RunSpec
 
 /** This task's configuration (model, skills, memory, switches); each capability's own ports and switches live in the capability. */
 internal class ToolConfig(
-    val visionEnabled: Boolean,
     val skills: GuideCatalog?,
     val recordFrames: Boolean,
     val vision: VisionService?,

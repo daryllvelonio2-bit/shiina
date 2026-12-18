@@ -19,7 +19,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RetryingChatModelTest {
-    private val caps = Capabilities(toolCalls = true, vision = false, contextTokens = 8192, reasoning = false)
+    private val caps = Capabilities(toolCalls = true, contextTokens = 8192, reasoning = false)
 
     private class FakeChatModel(
         override val name: String,
@@ -27,7 +27,7 @@ class RetryingChatModelTest {
         private val onStream: (suspend ((String) -> Unit) -> ModelReply)? = null,
     ) : StreamingChatModel {
         var calls = 0
-        override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 8192, reasoning = false)
+        override val capabilities = Capabilities(toolCalls = true, contextTokens = 8192, reasoning = false)
 
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
             calls++
@@ -132,7 +132,7 @@ class RetryingChatModelTest {
         var backupSaw: List<Message>? = null
         val primary = object : StreamingChatModel {
             override val name = "primary"
-            override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 8192, reasoning = false)
+            override val capabilities = Capabilities(toolCalls = true, contextTokens = 8192, reasoning = false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply = error("unused")
             override suspend fun completeStreaming(system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit): ModelReply {
                 primarySaw = messages
@@ -142,7 +142,7 @@ class RetryingChatModelTest {
         }
         val backup = object : StreamingChatModel {
             override val name = "backup"
-            override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 8192, reasoning = false)
+            override val capabilities = Capabilities(toolCalls = true, contextTokens = 8192, reasoning = false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply = error("unused")
             override suspend fun completeStreaming(system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit): ModelReply {
                 backupSaw = messages

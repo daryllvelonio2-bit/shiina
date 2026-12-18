@@ -28,7 +28,7 @@ class AnthropicModelTest {
         vision: Boolean = false, maxTokens: Int? = null, reasoningEffort: String? = null, thinkingTypes: List<String>? = null,
     ) = AnthropicModel(
         server.url("/").toString().trimEnd('/'), "sk-ant", "claude-x",
-        Capabilities(true, vision, 200000, false), OkHttpClient(), maxTokens,
+        Capabilities(true, 200000, false), OkHttpClient(), maxTokens,
         reasoningEffort = reasoningEffort, thinkingTypes = thinkingTypes,
     )
     private val endpoint get() = server.url("/").toString().trimEnd('/') + "/v1/messages"
@@ -55,7 +55,7 @@ class AnthropicModelTest {
 
     @Test fun baseUrlEndingInV1IsNotDoubled() = runTest {
         server.enqueue(ok("""{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}"""))
-        AnthropicModel(server.url("/anthropic/v1/").toString(), "k", "m", Capabilities(true, false, 200000, false), OkHttpClient())
+        AnthropicModel(server.url("/anthropic/v1/").toString(), "k", "m", Capabilities(true, 200000, false), OkHttpClient())
             .complete("s", user, emptyList())
         assertEquals("/anthropic/v1/messages", server.takeRequest().path)
     }
@@ -97,7 +97,7 @@ class AnthropicModelTest {
     /** The output cap takes the catalog's value (tightened by window); a bad frame in the stream is marked as an in-stream error and goes through retry/model switch. */
     @Test fun maxTokensFollowsCatalogAndBadStreamFrameIsStreamFault() = runTest {
         server.enqueue(ok("""{"content":[],"stop_reason":"end_turn"}"""))
-        AnthropicModel(server.url("/").toString(), "k", "claude-x", Capabilities(true, false, 200000, false, maxOutputTokens = 8192), OkHttpClient())
+        AnthropicModel(server.url("/").toString(), "k", "claude-x", Capabilities(true, 200000, false, maxOutputTokens = 8192), OkHttpClient())
             .complete("s", user, emptyList())
         assertEquals("8192", sentBody().str("max_tokens"))
 
@@ -445,7 +445,7 @@ class AnthropicModelTest {
         assertEquals("then", u[1].jsonObject.str("text"))
     }
 
-    @Test fun imagesOnlyWhenVision() = runTest {
+    @Test fun sendsImages() = runTest {
         val m = listOf(Message(Role.User, listOf(Part.Text("look"), Part.Image("QUJD")), Author.Shiina))
         server.enqueue(ok("""{"content":[],"stop_reason":"end_turn"}"""))
         model(vision = true).complete("s", m, emptyList())
@@ -453,11 +453,6 @@ class AnthropicModelTest {
         assertEquals("image", img.str("type"))
         assertEquals("QUJD", img["source"]!!.jsonObject.str("data"))
         assertEquals("image/png", img["source"]!!.jsonObject.str("media_type"))
-        server.enqueue(ok("""{"content":[],"stop_reason":"end_turn"}"""))
-        model(vision = false).complete("s", m, emptyList())
-        val raw = server.takeRequest().body.readUtf8()
-        assertFalse(raw.contains("\"image\""))
-        assertTrue(raw.contains("screenshot omitted"))
     }
 
     @Test fun sendsJpegMime() = runTest {

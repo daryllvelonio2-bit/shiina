@@ -127,7 +127,7 @@ class ToolDispatcherDiffTest {
 
     @Test fun inlineScreenIsRecallableAndRecorded() = runTest {
         val s = ListScreen(ten)
-        val d = toolDispatcher(s, visionEnabled = true, recordFrames = true, inlineScreen = true)
+        val d = toolDispatcher(s, recordFrames = true, inlineScreen = true)
         d.execute(call("phone_observe"))
         val r = d.execute(call("phone_back"))
         val id = r.content["screen"]!!.jsonObject.s("screenshotId")
@@ -141,22 +141,23 @@ class ToolDispatcherDiffTest {
 
     @Test fun inlineScreenFollowsProtectedAndPaymentRules() = runTest {
         val p = ListScreen(ten).apply { protectedPage = true }
-        val d = toolDispatcher(p, visionEnabled = true, recordFrames = true, inlineScreen = true)
+        val d = toolDispatcher(p, recordFrames = true, inlineScreen = true)
         val r = d.execute(call("phone_back"))
         assertNull(r.frame); assertEquals(0, p.shots)
         assertEquals("true", r.content["screen"]!!.jsonObject.s("protected"))
         // a payment page can be read and replayed for the model
         val pay = ListScreen(listOf("Confirm pay", "¥89.00"))
-        val v = toolDispatcher(pay, visionEnabled = true, recordFrames = true, inlineScreen = true)
+        val v = toolDispatcher(pay, recordFrames = true, inlineScreen = true)
         val b = v.execute(call("phone_back"))
         assertTrue(b.frame != null)
         assertTrue(v.keepsRecallImages())
     }
 
-    @Test fun noFrameWithoutRecordingOrVision() = runTest {
+    @Test fun noRecordFrameWithoutRecording() = runTest {
         val s = ListScreen(ten)
         val r = toolDispatcher(s, inlineScreen = true).execute(call("phone_back"))
-        assertNull(r.frame); assertEquals(0, s.shots)
+        assertNull(r.frame)
+        assertTrue(r.image != null)
         assertTrue(r.content["screen"]!!.jsonObject.containsKey("screenshotId"))
     }
 

@@ -134,7 +134,7 @@ data class ProviderInfo(
      * fixed string.
      */
     val canDo: String
-        get() = ProviderModelFactory.canDoFor(ProviderModelFactory.kindOf(kind, name, baseUrl))
+        get() = ProviderModelFactory.canDoFor()
 }
 
 data class CatalogModel(val id: String, val provider: String, val tags: String)
@@ -1071,7 +1071,7 @@ fun VendorFormPage(
                     value = if (trial != null) "Trial call" else "First in list",
                     chevron = false,
                 )
-                ListRow("${ProviderModelFactory.canDoFor(vendorKind(vendor, preset))} · ${savedModels.size}", chevron = false)
+                ListRow("${ProviderModelFactory.canDoFor()} · ${savedModels.size}", chevron = false)
             }
             trial?.let { FooterNote(it) }
             Spacer(Modifier.height(12.dp))

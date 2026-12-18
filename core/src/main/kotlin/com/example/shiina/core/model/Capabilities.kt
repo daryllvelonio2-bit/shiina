@@ -2,7 +2,6 @@ package com.example.shiina.core.model
 
 data class Capabilities(
     val toolCalls: Boolean,
-    val vision: Boolean,
     val contextTokens: Int,
     val reasoning: Boolean,
     /**

@@ -13,7 +13,7 @@ import org.junit.Test
 
 class StreamingModelsTest {
     private lateinit var server: MockWebServer
-    private val caps = Capabilities(true, false, 32000, false)
+    private val caps = Capabilities(true, 32000, false)
     private val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.User))
 
     @Before fun setUp() { server = MockWebServer().also { it.start() } }

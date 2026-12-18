@@ -242,7 +242,7 @@ private fun result(
             }
         }
     }
-}, images = if (ctx.config.visionEnabled) bytes else emptyList())
+}, images = bytes)
 
 /** Provider/image error -> stable error code in the tool result; the text states the next step clearly. */
 private fun failure(e: Throwable): ToolExecution = when (e) {

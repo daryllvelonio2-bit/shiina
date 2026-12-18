@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyRotationModelsTest {
-    private val caps = Capabilities(true, false, 32000, false)
+    private val caps = Capabilities(true, 32000, false)
 
     @Test fun thirdKeyWorksForBothProtocolsAndStreamingModes() = runTest {
         for (gemini in listOf(false, true)) for (streaming in listOf(false, true))

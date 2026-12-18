@@ -64,7 +64,6 @@ private val helperFileTools = DeviceFilesGroup.withSearchAndCopy(searchAndCopyTo
  */
 fun toolDispatcher(
     screen: ScreenPort,
-    visionEnabled: Boolean = false,
     /** Read-only knowledge and skill catalogs; when empty, knowledge_search / knowledge_read / skill_search / skill_read are not provided. */
     skills: GuideCatalog? = null,
     /** Screenshot another frame for the run record when reading the screen (a frame is kept even for models that cannot view images). */
@@ -210,7 +209,7 @@ fun toolDispatcher(
             !runSpec.readOnly && runSpec.provenance.origin != com.example.shiina.core.run.RunOrigin.Child &&
             (runSpec.capabilities == null || "sandbox" in runSpec.capabilities)
     }?.let { com.example.shiina.core.cap.sandbox.WorkspaceScreenshots(it, workspace) }
-    val config = ToolConfig(visionEnabled, skills, recordFrames, vision, inlineScreen, adaptiveVision, memory, profile, utterances, conversationId,
+    val config = ToolConfig(skills, recordFrames, vision, inlineScreen, adaptiveVision, memory, profile, utterances, conversationId,
         imageOps, scheduleTrigger, scheduleAdmin, runSpec, childHost, userScreens, personalSkills, selfConfig, runRecords, webSearch, self, selfOperate,
         screenshotStore?.let { store -> { path, png -> store.save(path, png) } }, taskMemory = taskMemory, notices = notices, skillFetch = skillFetch, webFetch = webFetch)
     val providers: List<CapabilityProvider> = listOf(
@@ -224,7 +223,7 @@ fun toolDispatcher(
         },
         object : CapabilityProvider {
             override val id = SANDBOX
-            override fun open(spec: RunSpec) = SandboxCapability(sandbox, workspace, visionEnabled,
+            override fun open(spec: RunSpec) = SandboxCapability(sandbox, workspace,
                 onSandboxCommand, onSandboxProgress, onSandboxPreparing, onSandboxScript,
                 folderAccess = ownerTask && !spec.readOnly,
                 folderFileImporter = folderFileImporter,

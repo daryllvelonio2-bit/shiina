@@ -38,7 +38,7 @@ private val SANDBOX_NAMES = setOf("run_command", "run_bundled_script", "read_fil
 
 class ToolDispatcherSandboxTest {
     private val sb = FakeSandbox()
-    private fun dispatcher(vision: Boolean = false) = toolDispatcher(FakeScreen(), vision, sandbox = sb, workspace = { "conv1" })
+    private fun dispatcher(vision: Boolean = false) = toolDispatcher(FakeScreen(), sandbox = sb, workspace = { "conv1" })
     private val ws get() = sb.workspaceDir("conv1")
 
     @Test fun toolsOfferedWhenDeviceSupported() = runTest {
@@ -58,7 +58,7 @@ class ToolDispatcherSandboxTest {
 
     @Test fun toolWaitsForPreparation() = runTest {
         var preparing = 0
-        val d = toolDispatcher(FakeScreen(), false, sandbox = sb, workspace = { "conv1" }, onSandboxPreparing = { preparing++ })
+        val d = toolDispatcher(FakeScreen(), sandbox = sb, workspace = { "conv1" }, onSandboxPreparing = { preparing++ })
         sb.status = SandboxStatus.Installing(10, "unpacking")
         sb.afterWait = SandboxStatus.Ready(network = false)
         val r = d.execute(call("run_command", buildJsonObject { put("command", "ls") })).content
@@ -150,7 +150,7 @@ class ToolDispatcherSandboxTest {
             com.example.shiina.core.learn.knowledge.GuideCatalog.loadBundled(),
             com.example.shiina.core.learn.skills.InMemoryPersonalSkills(com.example.shiina.core.learn.skills.personalSkill("my-trip")),
         )
-        val d = toolDispatcher(FakeScreen(), false, catalog, sandbox = sb, workspace = { "conv1" })
+        val d = toolDispatcher(FakeScreen(), sandbox = sb, workspace = { "conv1" })
         val r = d.execute(call("skill_read", buildJsonObject { put("name", "my-trip") })).content
         assertEquals("true", r.s("ok"))
         assertNull(r["scripts"])
@@ -272,20 +272,17 @@ class ToolDispatcherSandboxTest {
         val bin = read("data.bin").content
         assertEquals("not_text", bin.s("error")); assertEquals("9", bin.s("size")); assertTrue(bin.containsKey("type"))
         assertEquals("not_text", read("latin1.txt").content.s("error"))
-        // A model without vision: images also come back as size and type only
+        // Images come back as real image parts with size and type
         val img = read("chart.png")
-        assertEquals("not_text", img.content.s("error")); assertEquals("image/png", img.content.s("type"))
-        assertNull(img.image)
-        val seen = read("chart.png", dispatcher(vision = true))
-        assertEquals("true", seen.content.s("ok"))
-        assertArrayEquals(png, seen.image)
+        assertEquals("true", img.content.s("ok")); assertEquals("image/png", img.content.s("type"))
+        assertArrayEquals(png, img.image)
         assertEquals("file_not_found", read("none.txt").content.s("error"))
     }
 
     @Test fun viewImageRoutesToTheVisionModel() = runTest {
         File(ws, "note.png").writeBytes(byteArrayOf(-119, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0))
         val vision = VisionService(says("The image says \"It is booked\""), JvmTestImageOps)
-        val d = toolDispatcher(FakeScreen(), false, vision = vision, sandbox = sb, workspace = { "conv1" })
+        val d = toolDispatcher(FakeScreen(), vision = vision, sandbox = sb, workspace = { "conv1" })
         // The tool is offered only when a vision model is configured
         assertTrue(d.definitions().any { it.name == "view_image" })
         assertTrue(dispatcher().definitions().none { it.name == "view_image" })
@@ -347,7 +344,7 @@ class ToolDispatcherSandboxTest {
     @Test fun searchStopsOnSlowRegexAndLimits() = runTest {
         // Nested lazy repetition: backtracking grows polynomially with length (the JDK already optimises (a+)-style patterns, so this kind is used)
         File(ws, "evil.txt").writeText((1..60).joinToString(","))
-        val tools = SandboxTools(sb, { "conv1" }, false, SearchLimits(timeMs = 200))
+        val tools = SandboxTools(sb, { "conv1" }, SearchLimits(timeMs = 200))
         val def = com.example.shiina.core.cap.sandbox.SearchFiles.def
         val started = System.nanoTime()
         val slow = Args(def, buildJsonObject { put("pattern", "(.*?,){15}P") })
@@ -356,7 +353,7 @@ class ToolDispatcherSandboxTest {
         assertEquals("true", r.s("truncated"))
         assertTrue(r.s("hint").contains("seconds"))
         for (i in 1..5) File(ws, "f$i.txt").writeText("hit")
-        val few = SandboxTools(sb, { "conv1" }, false, SearchLimits(maxFiles = 2))
+        val few = SandboxTools(sb, { "conv1" }, SearchLimits(maxFiles = 2))
         val hit = Args(def, buildJsonObject { put("pattern", "hit") })
         val capped = few.run { ws, _ -> searchFiles(hit, ws) }.content
         assertEquals("true", capped.s("truncated"))

@@ -65,15 +65,15 @@ data class ModelGroup(
     val enabledMembers: List<GroupMember> get() = members.filter { it.enabled }
 
     /**
-     * Whether this group can be selected for a purpose. The main model requires every member to support tool calling; vision requires at least one member that can see images;
-     * lightweight imposes nothing (lightSteps will not enable itself without tool support). When [capsOf] cannot get a config, it counts as not satisfying.
+     * Whether this group can be selected for a purpose. The main model requires every member to support tool calling;
+     * vision and lightweight impose nothing. When [capsOf] cannot get a config, it counts as not satisfying.
      */
     fun usableFor(role: ModelRole, capsOf: (String) -> Capabilities?): Boolean {
         val caps = enabledMembers.mapNotNull { capsOf(it.configId) }
         if (caps.isEmpty()) return false
         return when (role) {
             ModelRole.Main -> caps.all { it.toolCalls }
-            ModelRole.Vision -> caps.any { it.vision }
+            ModelRole.Vision -> true
             ModelRole.Light -> true
         }
     }
@@ -87,7 +87,6 @@ data class MemberKey(val providerId: String, val model: String) {
 /** This request's requirements on members; computed by ModelCaller from the actual request. */
 data class ModelNeed(
     val toolCalls: Boolean = false,
-    val vision: Boolean = false,
     val images: Int = 0,
     /** Estimated whole-request tokens (messages + fixed overhead), used to filter out members with too small a window. */
     val estimatedTokens: Int = 0,

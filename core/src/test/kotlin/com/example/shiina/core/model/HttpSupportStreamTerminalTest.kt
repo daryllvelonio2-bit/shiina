@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
 /** A raw TCP server that deliberately keeps the connection open after sending the SSE stream: the protocol terminal state must let the client finish immediately; non-terminal and truncated semantics are unchanged. */
 class HttpSupportStreamTerminalTest {
     private val servers = mutableListOf<HeldSseServer>()
-    private val caps = Capabilities(toolCalls = true, vision = false, contextTokens = 32_000, reasoning = false)
+    private val caps = Capabilities(toolCalls = true, contextTokens = 32_000, reasoning = false)
     private val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.User))
 
     @After fun tearDown() { servers.forEach(Closeable::close) }

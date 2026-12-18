@@ -377,20 +377,10 @@ object ProviderModelFactory {
         models.filter { it.usable && it.chat != false }.map { it.id }.distinct()
 
     /**
-     * True when this kind's preset defaults include vision, the same value
-     * [capabilitiesFor] hands to the built [ChatModel]. Single source for both.
+     * The "Can do: …" line the settings list shows for a connected provider.
+     * Every chat model receives images directly; there is no per-kind gate.
      */
-    fun supportsVision(kind: String): Boolean = when (kind) {
-        KIND_ANTHROPIC, KIND_GEMINI, KIND_OPENAI_RESPONSES -> true
-        else -> false
-    }
-
-    /**
-     * The "Can do: …" line the settings list shows for a connected provider,
-     * derived from [kind] instead of a fixed string. Chat is always available;
-     * vision-capable kinds also advertise images.
-     */
-    fun canDoFor(kind: String): String = if (supportsVision(kind)) "Chat · Images" else "Chat"
+    fun canDoFor(): String = "Chat · Images"
 
     /**
      * Fetches the provider's live model list through the core [ModelCatalog]
@@ -650,7 +640,7 @@ object ProviderModelFactory {
         }
     }
 
-    /** Shiina ProviderPresets.caps() defaults per kind (vision/context), plus ModelFacts output limit. */
+    /** Shiina ProviderPresets.caps() defaults per kind (context), plus ModelFacts output limit. */
     private fun capabilitiesFor(kind: String, baseUrl: String, model: String): Capabilities {
         val context = when (kind) {
             KIND_ANTHROPIC -> 200_000
@@ -660,7 +650,6 @@ object ProviderModelFactory {
         }
         return Capabilities(
             toolCalls = true,
-            vision = supportsVision(kind),
             contextTokens = context,
             reasoning = false,
             maxOutputTokens = ModelFacts.outputTokens(baseUrl, model),

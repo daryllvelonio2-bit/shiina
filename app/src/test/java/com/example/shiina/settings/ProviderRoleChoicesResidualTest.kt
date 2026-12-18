@@ -32,7 +32,7 @@ class ProviderRoleChoicesResidualTest {
         vision: Boolean = false,
     ) : ChatModel {
         override val capabilities = Capabilities(
-            toolCalls = toolCalls, vision = vision, contextTokens = 64_000, reasoning = false,
+            toolCalls = toolCalls, contextTokens = 64_000, reasoning = false,
         )
 
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =

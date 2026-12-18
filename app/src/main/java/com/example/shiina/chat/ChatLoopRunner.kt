@@ -142,8 +142,7 @@ import java.util.concurrent.TimeUnit
  *   launcher exists (see SandboxPortImpl), while file tools operate on the
  *   real workspace dirs.
  * - Phone wiring (P108–P127): `deepLinks=true` so `phone_open_link` is
- *   offered (P108 gate); `visionEnabled` follows the main model's
- *   capability and the vision service is the persisted vision pick (P4),
+ *   offered (P108 gate); the vision service is the persisted vision pick (P4),
  *   so screenshot/describe/find_visually work when a vision model is
  *   configured and stay gated by core otherwise; the real
  *   `AndroidPhoneDataPort` supplies `phoneData` (P123–P127) and
@@ -643,22 +642,18 @@ class ChatLoopRunner(
                 context, spec.id.value, runManualControl,
             )
             // P4 vision: persisted vision pick (RoleChoices Vision role) built
-            // like Shiina's snapshot.vision; only models whose capabilities say
-            // they can see images enter the chain (plus fallback-chain models
-            // that can). Shiina's RunToolStage shares one service with children;
-            // visionEnabled on the dispatcher follows the main model's
-            // capability, exactly as Shiina's child assembly does.
+            // like Shiina's snapshot.vision, plus its fallback chain.
+            // Shiina's RunToolStage shares one service with children.
             val visionService = runCatching {
                 val visionPick = RoleChoices.effectiveRoles(appCtx)[ModelRole.Vision]
                 val visionModel = visionPick?.let { pick ->
                     ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders)
-                }?.takeIf { it.capabilities.vision }
+                }
                 visionModel?.let { vm ->
                     val visionFallbacks = ProviderStore.fallbackChain(appCtx, excludeModelId = visionPick.model)
                         .mapNotNull { (provider, modelId) ->
                             runCatching {
                                 ProviderModelFactory.build(provider, modelId, null, sessionHeaders)
-                                    .takeIf { it.capabilities.vision }
                             }.getOrNull()
                         }
                     com.example.shiina.core.screen.vision.VisionService(
@@ -682,7 +677,6 @@ class ChatLoopRunner(
                     val childTools = toolDispatcher(
                         PhoneScreenPort(com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context), context, muter = runMuter),
                         // P4: children share the main run's vision service (Shiina parity).
-                        visionEnabled = effectiveModel.capabilities.vision,
                         vision = visionService,
                         imageOps = com.example.shiina.media.BitmapImageOps,
                         deepLinks = true,
@@ -722,12 +716,7 @@ class ChatLoopRunner(
                 // list/launch/open-link/share/systems/wheel/diagnose/event;
                 // PhoneScreenPort adds honest single-display take/present and
                 // other-user app copies. deepLinks=true opens phone_open_link.
-                PhoneScreenPort(com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context), context, muter = runMuter),
-                // P4 vision: enabled follows the main model's capability
-                // (Shiina RunToolStage); the service is the persisted vision
-                // pick + its vision-capable fallback chain, or null when no
-                // configured model can see images (tools then gate honestly).
-                visionEnabled = effectiveModel.capabilities.vision,
+                PhoneScreenPort(com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context), context, muter = runMuter), or null when no vision model is configured.
                 vision = visionService,
                 imageOps = com.example.shiina.media.BitmapImageOps,
                 // P108: deepLinks opens phone_open_link; the phone group itself

@@ -38,7 +38,7 @@ class ProactiveRetryBudgetTest {
         }
         val model = ResponsesModel(
             server.url("/v1").toString().trimEnd('/'), BearerToken.fixed("local-test-key"), "test-model",
-            Capabilities(toolCalls = true, vision = false, contextTokens = 32_000, reasoning = false), OkHttpClient(),
+            Capabilities(toolCalls = true, contextTokens = 32_000, reasoning = false), OkHttpClient(),
         ).metered(
             UsageSource("p", "local test", "test-model", UsagePurpose.Proactive), sink,
             beforeCall = { checks++; ProactiveBudget.check(0, limit, calls) },

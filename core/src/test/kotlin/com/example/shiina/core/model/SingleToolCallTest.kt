@@ -25,7 +25,7 @@ class SingleToolCallTest {
     @Before fun setUp() { server = MockWebServer().also { it.start() } }
     @After fun tearDown() { server.shutdown() }
 
-    private val caps = Capabilities(true, false, 128000, false)
+    private val caps = Capabilities(true, 128000, false)
     private val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.User))
     private val tools = listOf(ToolSpec("phone_tap", "d", """{"type":"object"}"""))
     private fun base() = server.url("/v1").toString().trimEnd('/')

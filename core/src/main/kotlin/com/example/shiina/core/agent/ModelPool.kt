@@ -215,8 +215,6 @@ class GroupPool(
 
     override val capabilities: Capabilities = Capabilities(
         toolCalls = members.isNotEmpty() && members.all { it.model.capabilities.toolCalls },
-        // Prompt shape is decided by the first-ranked member: if it cannot see images, screenshots stay off, avoiding a permanent switch to a backup member after the first image
-        vision = (members.minByOrNull { it.priority })?.model?.capabilities?.vision == true,
         contextTokens = members.minOfOrNull { it.model.capabilities.contextTokens } ?: 0,
         reasoning = members.any { it.model.capabilities.reasoning },
         groundingVerified = members.isNotEmpty() && members.all { it.model.capabilities.groundingVerified },
@@ -255,7 +253,6 @@ class GroupPool(
     private fun eligible(need: ModelNeed): List<PoolMember> = members.filter { m ->
         val caps = m.model.capabilities
         (!need.toolCalls || caps.toolCalls) &&
-            (!need.vision || caps.vision) &&
             (need.images == 0 || need.images <= caps.maxImages) &&
             (need.estimatedTokens == 0 || need.estimatedTokens <= caps.contextTokens) &&
             health.available(m.key)
@@ -343,7 +340,7 @@ class GroupPool(
         val images = messages.sumOf { m -> m.parts.count { it is Part.Image } }
         val overhead = TokenEstimate.of(system) + tools.sumOf { TokenEstimate.of(it.name + it.description + it.parametersJsonSchema) }
         return ModelNeed(
-            toolCalls = tools.isNotEmpty(), vision = images > 0, images = images,
+            toolCalls = tools.isNotEmpty(), images = images,
             estimatedTokens = TokenEstimate.of(messages) + overhead,
         )
     }
@@ -351,7 +348,6 @@ class GroupPool(
     private fun unavailableReason(need: ModelNeed): String = when {
         members.isEmpty() -> "group has no members"
         need.toolCalls && members.none { it.model.capabilities.toolCalls } -> "no member supports tool calls"
-        need.vision && members.none { it.model.capabilities.vision } -> "no member can view images"
         members.none { health.available(it.key) } -> "all members are cooling down"
         else -> "member context windows are too small"
     }

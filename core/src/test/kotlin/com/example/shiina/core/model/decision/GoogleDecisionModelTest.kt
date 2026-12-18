@@ -521,7 +521,7 @@ class GoogleDecisionModelTest {
     }
 
     private class StubChatModel(private val responseText: String = "") : ChatModel {
-        override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 128_000, reasoning = false)
+        override val capabilities = Capabilities(toolCalls = true, contextTokens = 128_000, reasoning = false)
         var calls = 0
 
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {

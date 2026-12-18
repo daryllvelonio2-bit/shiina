@@ -27,7 +27,7 @@ class ModelCallerRetryWaitTest {
         private val failFirst: ModelError?,
     ) : ChatModel {
         override val name = "retry-wait-scripted"
-        override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 128_000, reasoning = false)
+        override val capabilities = Capabilities(toolCalls = true, contextTokens = 128_000, reasoning = false)
         val sentAt = mutableListOf<Long>()
         var calls = 0
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {

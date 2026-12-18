@@ -72,7 +72,7 @@ class PromptSurfaceTest {
         "everything" to MemoryStore(Mem(), clock = { 1L }, ids = { "m" }).let { mem ->
             Combo({
                 toolDispatcher(
-                    FakeScreen(), visionEnabled = true, skills = GuideCatalog.loadBundled(), vision = VisionService(says(), JvmTestImageOps),
+                    FakeScreen(), skills = GuideCatalog.loadBundled(), vision = VisionService(says(), JvmTestImageOps),
                     web = FakeWebPort(), inlineScreen = true, deepLinks = true,
                     memory = mem, utterances = UserUtterances(), sandbox = FakeSandbox(SandboxStatus.Ready(network = false)), workspace = { "w" },
                     personalSkills = com.example.shiina.core.learn.skills.InMemoryPersonalSkills(),
@@ -175,7 +175,7 @@ class PromptSurfaceTest {
 
     /** Answers only with a finish: records the system prompt and tools of the request that started the run. */
     private class FakeRequestCapture : com.example.shiina.core.model.ChatModel {
-        override val capabilities = com.example.shiina.core.model.Capabilities(toolCalls = true, vision = false, contextTokens = 128_000, reasoning = false)
+        override val capabilities = com.example.shiina.core.model.Capabilities(toolCalls = true, contextTokens = 128_000, reasoning = false)
         var system: String? = null
         var tools: List<com.example.shiina.core.model.ToolSpec> = emptyList()
         override suspend fun complete(system: String, messages: List<com.example.shiina.core.model.Message>, tools: List<com.example.shiina.core.model.ToolSpec>): ModelReply {

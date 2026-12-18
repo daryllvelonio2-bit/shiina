@@ -42,7 +42,7 @@ class AgentLoopTimingTest {
     }
 
     private fun run(model: ChatModel, screen: ScreenPort = FakeScreen()) = runBlocking {
-        AgentLoop(model, toolDispatcher(screen, false), "BASE", sink = sink, clock = { now }).run("check")
+        AgentLoop(model, toolDispatcher(screen), "BASE", sink = sink, clock = { now }).run("check")
     }
 
     @Test fun modelLatencyRecorded() {
@@ -67,7 +67,7 @@ class AgentLoopTimingTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun durationMsExcludesUserWaits() = runTest {
         val m = FakeModel(reply(call("ask_user", """{"prompt":"Send to whom?"}""")), com.example.shiina.core.testing.answerReply("x"))
-        val l = AgentLoop(m, toolDispatcher(FakeScreen(), false), "BASE", sink = sink, clock = { now })
+        val l = AgentLoop(m, toolDispatcher(FakeScreen()), "BASE", sink = sink, clock = { now })
         val run = async { l.run("check") }
         runCurrent()
         assertTrue(l.state.value is TaskState.WaitingInput)

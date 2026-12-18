@@ -21,7 +21,7 @@ import org.junit.Test
 /** Headers carried on every request: all three protocol adapters (one-shot and streaming) and model listing carry them, without covering the Key's headers; the session id derives from the conversation id. */
 class ClientHeadersTest {
     private lateinit var server: MockWebServer
-    private val caps = Capabilities(toolCalls = true, vision = false, contextTokens = 64_000, reasoning = false)
+    private val caps = Capabilities(toolCalls = true, contextTokens = 64_000, reasoning = false)
     private val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.Shiina))
     private val session = ModelSession.of("conversation-1")
     private val headers = ClientHeaders.of("Shiina/9.9.9", "x-test-session", session)

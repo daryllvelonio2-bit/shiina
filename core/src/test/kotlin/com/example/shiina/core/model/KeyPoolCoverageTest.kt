@@ -17,7 +17,7 @@ import java.util.Base64
  * fetched fresh per request, rejected (429/401/403) keys are ledgered and replaced with the next, each key tried at most once; a whole concatenated key string is never sent as one key.
  */
 class KeyPoolCoverageTest {
-    private val caps = Capabilities(true, false, 32000, false)
+    private val caps = Capabilities(true, 32000, false)
 
     /** A 1x1 PNG; the image adapter recognises the format by file header, a few random bytes will not do. */
     private val png = Base64.getEncoder().encodeToString(

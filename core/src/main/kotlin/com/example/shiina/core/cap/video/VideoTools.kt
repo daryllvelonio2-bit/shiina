@@ -58,14 +58,12 @@ internal object VideoFrames : AgentTool {
             put("width", info.width)
             put("height", info.height)
             put("hasAudio", info.hasAudio)
-            put("vision", ctx.config.visionEnabled)
-            if (!ctx.config.visionEnabled) put("note", "The current model cannot see images; the frames were not attached.")
             putJsonArray("frames") {
                 frames.forEach { f ->
                     addJsonObject { put("atMs", f.atMs); put("bytes", f.jpeg.size) }
                 }
             }
-        }, images = if (ctx.config.visionEnabled) frames.map { it.jpeg } else emptyList())
+        }, images = frames.map { it.jpeg })
     }
 
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext): String? =
@@ -220,7 +218,7 @@ internal object VideoGenerate : AgentTool {
             generated.durationMs?.let { put("durationMs", it) }
             put("width", generated.width)
             put("height", generated.height)
-        }, images = if (ctx.config.visionEnabled) listOfNotNull(generated.poster) else emptyList())
+        }, images = listOfNotNull(generated.poster))
     }
 
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext): String? =

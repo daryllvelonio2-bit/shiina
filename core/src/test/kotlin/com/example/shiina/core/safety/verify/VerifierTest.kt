@@ -261,7 +261,7 @@ class VerifierTest {
 
     @Test fun timeoutCannotVerify() = runTest {
         val slow = object : ChatModel {
-            override val capabilities = Capabilities(toolCalls = false, vision = false, contextTokens = 8_000, reasoning = false)
+            override val capabilities = Capabilities(toolCalls = false, contextTokens = 8_000, reasoning = false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
                 delay(Verifier.TIMEOUT_MS + 1_000)
                 return text(PASS)

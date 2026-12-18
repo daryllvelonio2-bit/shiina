@@ -52,7 +52,7 @@ class ModelProgressTest {
                 .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
             server.start()
             val model = OpenAiCompatModel(server.url("/v1").toString().trimEnd('/'), "k", "m",
-                Capabilities(true, false, 32000, false), OkHttpClient())
+                Capabilities(true, 32000, false), OkHttpClient())
             val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.User))
             val progress = ModelProgress()
             withContext(progress) { model.complete("s", user, emptyList()) }
@@ -77,7 +77,7 @@ class ModelProgressTest {
             server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(body).throttleBody(40, 300, TimeUnit.MILLISECONDS))
             server.start()
             val model = OpenAiCompatModel(server.url("/v1").toString().trimEnd('/'), "k", "m",
-                Capabilities(true, false, 32000, false), OkHttpClient())
+                Capabilities(true, 32000, false), OkHttpClient())
             val user = listOf(Message(Role.User, listOf(Part.Text("hi")), Author.User))
             val started = System.nanoTime()
             val reply = untilQuiet(1_000L) { model.complete("s", user, emptyList()) }

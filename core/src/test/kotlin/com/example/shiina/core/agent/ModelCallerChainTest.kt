@@ -23,7 +23,7 @@ import org.junit.Test
 /** Project 3 chain behavior: primary model failures automatically fail over to the fallback and stay there; non-failover errors fail as-is. */
 class ModelCallerChainTest {
     private class Scripted(override val name: String, var fail: ModelError?) : ChatModel {
-        override val capabilities = Capabilities(toolCalls = true, vision = true, contextTokens = 32_000, reasoning = false)
+        override val capabilities = Capabilities(toolCalls = true, contextTokens = 32_000, reasoning = false)
         var calls = 0
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
             calls++
@@ -246,7 +246,7 @@ class ModelCallerChainTest {
 
     /** A fake model that first returns a reply carrying private fields, then fails per [thenFail]; also records the last history it received. */
     private class Recorder(override val name: String, val first: ModelReply?, val thenFail: ModelError?) : ChatModel {
-        override val capabilities = Capabilities(toolCalls = true, vision = true, contextTokens = 32_000, reasoning = false)
+        override val capabilities = Capabilities(toolCalls = true, contextTokens = 32_000, reasoning = false)
         var calls = 0
         var seen: List<Message> = emptyList()
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {

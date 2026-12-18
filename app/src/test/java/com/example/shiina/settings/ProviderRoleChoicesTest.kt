@@ -179,7 +179,7 @@ class ProviderRoleChoicesTest {
             members = listOf(GroupMember(configId = "a"), GroupMember(configId = "b")),
         )
         val caps = { id: String ->
-            Capabilities(toolCalls = id == "a", vision = id == "b", contextTokens = 1000, reasoning = false)
+            Capabilities(toolCalls = id == "a", contextTokens = 1000, reasoning = false)
         }
         assertFalse(RoleChoices.groupUsable(group, ModelRole.Main, caps))
         assertTrue(RoleChoices.groupUsable(group, ModelRole.Vision, caps))

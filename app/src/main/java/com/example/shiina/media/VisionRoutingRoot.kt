@@ -29,9 +29,6 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.example.shiina.core.model.Capabilities
-import com.example.shiina.core.model.ListedModel
-import com.example.shiina.core.model.ModelFacts
 import com.example.shiina.settings.ProviderStore
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -79,8 +76,6 @@ data class VisionRouteDecision(
 
 data class AvailableVisionModel(
     val id: String,
-    /** true = known vision-capable, false = known not vision, null = unknown (not guessed). */
-    val vision: Boolean?,
 )
 
 object VisionGroupsStore {
@@ -147,9 +142,7 @@ object VisionGroupsStore {
 /**
  * Pure routing decision. Order: primary, then fallbacks in stored order.
  * - No image: vision model is not consulted (`modelId=null`, text path).
- * - Image + models known: first assigned id present in [availableVisionModels]
- *   with `vision != false` wins (vision==null is allowed but flagged unknown
- *   in the reason — callers that need certainty should filter beforehand).
+ * - Image + models known: first assigned id present in [availableVisionModels] wins.
  * - Image + none qualifies: honest none + reason naming the blocker.
  * This function never invents availability: an id absent from
  * [availableVisionModels] is never chosen.
@@ -169,26 +162,17 @@ fun routeVision(
     }
     for (id in candidates) {
         if (id.isBlank()) continue
-        val m = byId[id] ?: continue
-        if (m.vision == false) continue
-        val suffix = if (m.vision == null) " (vision capability unknown for this model)" else ""
-        return VisionRouteDecision(id, "Chosen '$id' for group '${group.groupId}'$suffix.")
+        byId[id] ?: continue
+        return VisionRouteDecision(id, "Chosen '$id' for group '${group.groupId}'.")
     }
-    val anyVision = availableVisionModels.any { it.vision == true }
     return VisionRouteDecision(
         null,
-        if (!anyVision) {
-            "None of the available models is known to support images, so group '${group.groupId}' has no vision model."
-        } else {
-            "No assigned model for group '${group.groupId}' is available and vision-capable (${candidates.filter { it.isNotBlank() }.joinToString(", ").ifBlank { "no assignment" }})."
-        },
+        "No assigned model for group '${group.groupId}' is available (${candidates.filter { it.isNotBlank() }.joinToString(", ").ifBlank { "no assignment" }}).",
     )
 }
 
 /**
- * Reads the model list from ProviderStore's public load (ids only) and fills
- * the vision flag from core ModelFacts where the catalog knows it. Models the
- * catalog does not know stay `vision=null` (shown as unknown, never guessed).
+ * Reads the model list from ProviderStore's public load (ids only).
  * Returns empty when the host has saved no providers/models.
  */
 fun availableModelsFromProviderStore(context: Context): List<AvailableVisionModel> {
@@ -199,18 +183,11 @@ fun availableModelsFromProviderStore(context: Context): List<AvailableVisionMode
         for (id in p.models) {
             val clean = id.trim()
             if (clean.isBlank() || seen.containsKey(clean)) continue
-            val filled: ListedModel = ModelFacts.fill(p.baseUrl, ListedModel(clean))
-            seen[clean] = AvailableVisionModel(clean, filled.vision)
+            seen[clean] = AvailableVisionModel(clean)
         }
     }
     return seen.values.toList()
 }
-
-/** Host-supplied model + its core capabilities (preferred source when the host passes one). */
-data class HostVisionModel(val id: String, val capabilities: Capabilities?)
-
-fun hostVisionModels(models: List<HostVisionModel>): List<AvailableVisionModel> =
-    models.map { AvailableVisionModel(it.id, it.capabilities?.vision) }
 
 /**
  * P218 root. Mount contract (host wiring, NOT done here):
@@ -299,7 +276,7 @@ fun VisionRoutingRoot(
                         Spacer(Modifier.height(6.dp))
                         models.forEach { m ->
                             Text(
-                                "${m.id} — ${when (m.vision) { true -> "vision"; false -> "no vision"; null -> "vision unknown" }}",
+                                m.id,
                                 style = ShiinaType.Body, color = c.ink,
                             )
                         }
@@ -470,11 +447,6 @@ private fun VisionGroupEditor(
                             style = ShiinaType.Body, color = if (primary == id) c.accent else c.ink3,
                         )
                         Text(id, style = ShiinaType.Body, color = c.ink)
-                        val v = models.firstOrNull { it.id == id }?.vision
-                        Text(
-                            " — ${when (v) { true -> "vision"; false -> "no vision"; null -> "unknown" }}",
-                            style = ShiinaType.Hint, color = c.ink3,
-                        )
                     }
                 }
             }

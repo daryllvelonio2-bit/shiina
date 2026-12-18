@@ -24,7 +24,6 @@ import com.example.shiina.core.screen.map.ScreenMapRender
 import com.example.shiina.core.screen.uistate.interfaces
 import kotlinx.coroutines.CancellationException
 import com.example.shiina.core.general.HISTORY_READ
-import com.example.shiina.core.general.VIEW_USER_SCREEN
 import com.example.shiina.core.agent.AgentLoop.LoopHistory
 import com.example.shiina.core.agent.AgentLoop.LoopOpening
 import com.example.shiina.core.agent.AgentLoop.Companion.APP_CANDIDATES_STATE
@@ -33,7 +32,7 @@ import com.example.shiina.core.agent.AgentLoop.Companion.STEER_MARKER
 // Agent loop: opening and history preparation, knowledge injection, runtime state, and steer assembly
 internal suspend fun AgentLoop.prepareOpening(raw: String, rawPrior: List<Turn>): LoopOpening {
     // Screens the user sent: this sentence is given in full (the words, screenshot, details), earlier turns are collapsed to one line; everything below uses this rewritten sentence
-    val shots = UserScreenTurns(userScreens, zone, tools.seesImages, canAskVision = !tools.seesImages && tools.vision != null && tools.definitions().any { it.name == VIEW_USER_SCREEN },
+    val shots = UserScreenTurns(userScreens, zone,
         image = { tools.modelImage(it, null) }, seen = tools::noteUserScreen).also { screens = it }
     user.answerText = shots::asText
     val opening = shots.render(raw)
@@ -106,10 +105,9 @@ internal suspend fun AgentLoop.prepareHistory(opening: LoopOpening): LoopHistory
         knowledge = matched, knowledgeNote = toolsNote(tools.scriptsOffered()), withLinks = flags.deepLinks,
         miniapps = miniapps,
         skillsIndex = index,
-        // Goal attachments ride the opening words as real images (only when the main model can see
-        // them, like user screens); the Attachment: lines stay in the text either way, so a model
-        // without vision can still read the copied file with its tools instead of only its name.
-        taskImages = opening.screen?.images.orEmpty() + if (tools.seesImages) goalImages else emptyList(),
+        // Goal attachments ride the opening words as real images; the Attachment: lines
+        // stay in the text either way, so the copied inbox file remains reachable by tools.
+        taskImages = opening.screen?.images.orEmpty() + goalImages,
         screens = opening.screen?.details.orEmpty(),
     )
     val history = start.messages.toMutableList()
