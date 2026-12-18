@@ -453,8 +453,21 @@ class ChatState(
     private var frontDesk: FrontDesk? = null
     private var deskScope: CoroutineScope? = null
     private var deskLedger = DeskLedger()
-    private var userExecutor: DeskToolExecutor? = null
-    private var reportExecutor: DeskToolExecutor? = null
+    // Per-conversation executors: a background (channel) turn must dispatch
+    // its tasks into its OWN conversation, never the open one's.
+    private val userExecutors = mutableMapOf<String, DeskToolExecutor>()
+    private val reportExecutors = mutableMapOf<String, DeskToolExecutor>()
+
+    /** One background (channel-originated) desk job and the conversation it serves. */
+    private class BackgroundJob(val conversationId: String, val job: Job)
+
+    /**
+     * Channel-originated desk turns serving a non-open conversation. Kept
+     * apart from [replies] so switching/opening conversations
+     * ([detachConversationWork]) never cancels them; only [stopEverything]
+     * (app quit) does.
+     */
+    private val backgroundJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<BackgroundJob>()
     private val saidWords = CopyOnWriteArrayList<String>()
     @Volatile private var currentWord: String? = null
     @Volatile private var deskStreaming = false
@@ -926,7 +939,7 @@ class ChatState(
                 refreshBusy()
                 return
             }
-            startGuestTurn(text)
+            startGuestTurn(text, pendingAtMs = userMsg.timeMs)
             return
         }
         // Attachments bypass the desk (Shiina sendFiles): straight to a task.
@@ -961,11 +974,20 @@ class ChatState(
         if (own.isNotBlank() && own !in saidWords) saidWords += own
     }
 
-    private fun waitingTask(): TaskSession? = tasksById.values.lastOrNull { s ->
-        !s.finished && s.inActiveConversation() && s.stateFlow.value.let {
-            it is TaskState.WaitingInput || it is TaskState.WaitingConfirmation || it is TaskState.WaitingTakeover
+    private fun waitingTask(): TaskSession? = waitingTaskIn(activeId)
+
+    /** The waiting task of [conversationId] (null = the open conversation), or null. */
+    private fun waitingTaskIn(conversationId: String?): TaskSession? {
+        val target = conversationId ?: activeId
+        return tasksById.values.lastOrNull { s ->
+            !s.finished && s.effectiveConversation() == target && s.stateFlow.value.let {
+                it is TaskState.WaitingInput || it is TaskState.WaitingConfirmation || it is TaskState.WaitingTakeover
+            }
         }
     }
+
+    /** The conversation a session writes to: its own, or the open one when it has none. */
+    private fun TaskSession.effectiveConversation(): String? = conversationId ?: activeId
 
     private fun deliverToTask(
         session: TaskSession,
@@ -993,6 +1015,102 @@ class ChatState(
                     enqueueDesk(text, conversationId, generation, pendingAtMs)
             }
         }
+    }
+
+    /** The waiting task of one specific conversation (a channel thread's), open or not. */
+    private fun waitingTask(conversationId: String): TaskSession? = tasksById.values.lastOrNull { s ->
+        !s.finished && s.conversationId == conversationId && s.stateFlow.value.let {
+            it is TaskState.WaitingInput || it is TaskState.WaitingConfirmation || it is TaskState.WaitingTakeover
+        }
+    }
+
+    /** Like [tracked] but for [backgroundJobs]: conversation switches must not cancel these. */
+    private fun <T : Job> trackedBg(job: T, conversationId: String): T = job.also {
+        val holder = BackgroundJob(conversationId, it)
+        backgroundJobs += holder
+        it.invokeOnCompletion {
+            backgroundJobs -= holder
+            scope.launch { refreshBusy() }
+        }
+    }
+
+    /**
+     * A desk turn for a conversation that may not be open (channel-originated):
+     * same turns-lock queue and [answerDesk] as [enqueueDesk], but never
+     * skipped when the open conversation changes and never cancelled by
+     * [detachConversationWork]. While its conversation is not the open one,
+     * [answerDesk] paints nothing (every UI write is turnCurrent-gated) and
+     * only its persisted completion lands in the owning conversation.
+     */
+    private fun enqueueDeskBackground(text: String, conversationId: String, pendingAtMs: Long? = null) {
+        val generation = turnGeneration
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val replyContext = currentCoroutineContext()
+            withContext(NonCancellable) {
+                turnsLock.withLock {
+                    var answering = false
+                    try {
+                        withContext(replyContext) {
+                            answering = true
+                            answerDesk(text, conversationId, generation, pendingAtMs)
+                        }
+                    } catch (e: CancellationException) {
+                        if (!answering && pendingAtMs == null) {
+                            persist(Turn(text, "", DeskTurn.STATUS, runId = newDeskRunId(), atMs = System.currentTimeMillis()), conversationId)
+                        }
+                        throw e
+                    }
+                }
+            }
+        }
+        trackedBg(job, conversationId)
+        refreshBusy()
+    }
+
+    /**
+     * Send [rawText] into [conversationId] WITHOUT opening it (channel turns):
+     * the open conversation, its draft and its in-flight desk work are all
+     * left untouched. Mirrors [send]'s routing for a text-only turn: a
+     * waiting task in that conversation gets the words as its answer/steer,
+     * a guest conversation runs a guest turn, anything else takes a desk
+     * turn; the pending row is persisted first exactly as [send] does, and
+     * the user bubble is painted only when that conversation is the open
+     * one. Main-thread confined, like [send]. False when the text is blank.
+     */
+    fun sendInBackground(rawText: String, conversationId: String): Boolean {
+        val text = rawText.trim()
+        if (text.isEmpty()) return false
+        val atMs = System.currentTimeMillis()
+        if (conversationId == activeId) {
+            items += ChatItem.Msg(ChatMsg(role = Role.User, text = text, timeMs = atMs))
+        }
+        persist(Turn(text, "", DeskTurn.STATUS, runId = null, atMs = atMs), conversationId)
+        val waiting = waitingTask(conversationId)
+        val runner = waiting?.runner
+        if (waiting != null && runner != null) {
+            scope.launch {
+                val st = waiting.stateFlow.value
+                val receipt = if (st is TaskState.WaitingInput) {
+                    runner.send(RunInput.Answer(text, runner.activeAskId()))
+                } else {
+                    runner.send(RunInput.Steer(UUID.randomUUID().toString(), text))
+                }
+                when (receipt) {
+                    InputReceipt.Accepted -> { waiting.thinkingNow = false; refreshBusy() }
+                    InputReceipt.NextTask, InputReceipt.Closed, InputReceipt.NoPendingInteraction ->
+                        enqueueDeskBackground(text, conversationId, atMs)
+                }
+            }
+            refreshBusy()
+            return true
+        }
+        if (isGuestConversation(conversationId)) {
+            startGuestTurn(text, conversationId, atMs)
+        } else {
+            enqueueDeskBackground(text, conversationId, atMs)
+        }
+        refreshBusy()
+        return true
     }
 
     // --- Front desk: the main chat loop (Shiina LlmBrain + DeskChatOps.answer) ---
@@ -1102,17 +1220,21 @@ class ChatState(
         }
     }
 
-    /** Shiina's DeskRegistry.executor: one executor per words-check, sharing ledger+port, tracking dispatches. */
-    private fun executor(check: DeskWords): DeskToolExecutor {
+    /**
+     * Shiina's DeskRegistry.executor: one executor per words-check AND per
+     * conversation, sharing ledger+port and tracking dispatches. The
+     * conversation matters: it is the parentConversation a dispatched task
+     * is created in, so a background channel turn must pass its own
+     * conversation here rather than inheriting the open one's.
+     */
+    private fun executor(check: DeskWords, conversationId: String = activeConversationId()): DeskToolExecutor {
         val report = check === DeskWords.None
-        synchronized(this) { (if (report) reportExecutor else userExecutor)?.let { return it } }
+        val cache = if (report) reportExecutors else userExecutors
+        synchronized(this) { cache[conversationId]?.let { return it } }
         val made = DeskToolExecutor(
-            deskTaskPort, deskLedger, check, { System.currentTimeMillis() }, activeConversationId(),
+            deskTaskPort, deskLedger, check, { System.currentTimeMillis() }, conversationId,
         ) { entry -> ensureFrontDesk().track(entry.taskId, entry.title) }
-        return synchronized(this) {
-            if (report) reportExecutor ?: made.also { reportExecutor = it }
-            else userExecutor ?: made.also { userExecutor = it }
-        }
+        return synchronized(this) { cache[conversationId] ?: made.also { cache[conversationId] = it } }
     }
 
     /** A fresh brain per turn (Shiina deps.brain), persona re-read from settings each time. */
@@ -1353,21 +1475,29 @@ class ChatState(
         // in send() already; this covers the steer-fallback enqueueDesk
         // paths, which run the same guest turn instead of the brain.
         if (isGuestConversation(conversationId)) {
-            startGuestTurn(text, conversationId)
+            startGuestTurn(text, conversationId, pendingAtMs)
             return
         }
         val startedAt = System.currentTimeMillis()
         val runId = newDeskRunId()
         val resolved = resolveForSend(conversationId) ?: run {
+            val notice = "Add a model provider first, then Shiina can reply.\nSettings \u203a Model \u203a Providers \u203a + Add provider."
             if (turnCurrent(conversationId, generation)) {
                 items += ChatItem.Msg(
                     ChatMsg(
                         role = Role.Assistant,
-                        text = "Add a model provider first, then Shiina can reply.\nSettings \u203a Model \u203a Providers \u203a + Add provider.",
+                        text = notice,
                         timeMs = startedAt,
                     ),
                 )
             }
+            // Persist even when not current (a background channel turn): the
+            // settled-reply delivery reads the stored outcome, and with no
+            // row written a background turn would never answer its channel.
+            persistCompletion(
+                conversationId, pendingAtMs,
+                Turn(text, notice, DeskTurn.STATUS, runId = runId, atMs = startedAt),
+            )
             return
         }
         val brain = makeBrain(resolved)
@@ -1380,7 +1510,7 @@ class ChatState(
         Log.w("ShiinaDesk", "desk turn start (conv=$conversationId)")
         try {
             val finished = withTimeoutOrNull(DESK_TURN_TIMEOUT_MS) {
-                brain.reply(text, replyContext(bubble, reply, tasks, executor(deskWords)))
+                brain.reply(text, replyContext(bubble, reply, tasks, executor(deskWords, conversationId)))
                 true
             }
             if (finished != true) {
@@ -1399,7 +1529,15 @@ class ChatState(
         }
         currentWord = null
         finalizeStreamBubble(bubble, reply)
-        persistCompletion(conversationId, pendingAtMs, Turn(text, reply.toString(), DeskTurn.STATUS, note = failure, runId = runId, atMs = startedAt, deskTasks = tasks.toList()))
+        // A blank reply with a failure leaves no stored outcome to deliver
+        // (or to show on restore) unless the failure line itself is stored;
+        // the live bubble below already shows exactly this text.
+        val completionOutcome = if (failure != null && reply.isBlank()) {
+            if (failure.isBlank()) "Not finished" else "Not finished\n$failure"
+        } else {
+            reply.toString()
+        }
+        persistCompletion(conversationId, pendingAtMs, Turn(text, completionOutcome, DeskTurn.STATUS, note = failure, runId = runId, atMs = startedAt, deskTasks = tasks.toList()))
         if (failure != null && turnCurrent(conversationId, generation)) {
             items += ChatItem.Msg(
                 ChatMsg(
@@ -1488,7 +1626,7 @@ class ChatState(
         val bubble = StreamBubble(convId, generation)
         try {
             val finished = withTimeoutOrNull(DESK_TURN_TIMEOUT_MS) {
-                brain.notice(noticeText(report), replyContext(bubble, reply, tasks, executor(DeskWords.None)))
+                brain.notice(noticeText(report), replyContext(bubble, reply, tasks, executor(DeskWords.None, convId)))
                 true
             }
             if (finished != true) Log.w("ShiinaDesk", "notice timed out after ${DESK_TURN_TIMEOUT_MS}ms (conv=$convId)")
@@ -1742,16 +1880,32 @@ class ChatState(
      * phone task from it. Untracked, the finish paths speak the result
      * directly (as for attachment tasks).
      */
-    private fun startGuestTurn(text: String, conversationId: String? = activeId) {
+    private fun startGuestTurn(text: String, conversationId: String? = activeId, pendingAtMs: Long? = null) {
         val resolved = resolveForSend(conversationId)
         if (resolved == null) {
-            items += ChatItem.Msg(
-                ChatMsg(
-                    role = Role.Assistant,
-                    text = "Add a model provider first, then Shiina can reply.\nSettings › Model › Providers › + Add provider.",
-                    timeMs = System.currentTimeMillis(),
+            val notice = "Add a model provider first, then Shiina can reply.\nSettings › Model › Providers › + Add provider."
+            // Only the open conversation paints a bubble; a background guest
+            // turn just persists its completion (below) for its own channel.
+            if (conversationId == null || conversationId == activeId) {
+                items += ChatItem.Msg(
+                    ChatMsg(
+                        role = Role.Assistant,
+                        text = notice,
+                        timeMs = System.currentTimeMillis(),
+                    )
                 )
-            )
+            }
+            if (pendingAtMs != null) {
+                persistCompletion(
+                    conversationId ?: activeConversationId(), pendingAtMs,
+                    Turn(text, notice, DeskTurn.STATUS, runId = newDeskRunId(), atMs = System.currentTimeMillis()),
+                )
+            } else if (conversationId != null && conversationId != activeId) {
+                persist(
+                    Turn(text, notice, DeskTurn.STATUS, runId = newDeskRunId(), atMs = System.currentTimeMillis()),
+                    conversationId,
+                )
+            }
             return
         }
         val session = TaskSession(
@@ -2230,6 +2384,9 @@ class ChatState(
         workingConversationIds = tasksById.values
             .filter { !it.finished }
             .mapNotNull { it.conversationId }
+            .toSet() + backgroundJobs
+            .filter { it.job.isActive }
+            .map { it.conversationId }
             .toSet()
         if (!nowWorking) {
             tickerJob?.cancel()
@@ -2480,19 +2637,27 @@ class ChatState(
      */
     fun stopEverything() {
         stopReplies()
+        backgroundJobs.toList().forEach { it.job.cancel(Stopped()) }
         tasksById.values.filter { !it.finished }.forEach { it.stopRequested = true; it.runner?.stop() }
         refreshBusy()
     }
 
     // --- P199 channel task parity: the ChatState side of ChannelTaskRoute ---
-    // Channel threads are their own conversations; the host (ShiinaApp)
-    // opens the thread's conversation before routing, so these helpers
-    // operate on the active conversation's waiting task exactly like the
-    // composer does. Ask ids come from the runner (single source).
+    // Channel threads are their own conversations, routed in the background
+    // (sendInBackground) without opening them, so these helpers take the
+    // conversation explicitly; the no-conversation forms keep operating on
+    // the active conversation exactly like the composer does (remote-task
+    // bridge). Ask ids come from the runner (single source).
 
     /** The Delivery.Ask the active conversation's task is waiting on, or null. */
-    fun channelActiveAsk(): com.example.shiina.core.run.Delivery.Ask? {
-        val session = waitingTask() ?: return null
+    fun channelActiveAsk(): com.example.shiina.core.run.Delivery.Ask? =
+        waitingTask()?.let(::askOf)
+
+    /** The Delivery.Ask [conversationId]'s task is waiting on, open or not, or null. */
+    fun channelActiveAsk(conversationId: String): com.example.shiina.core.run.Delivery.Ask? =
+        waitingTask(conversationId)?.let(::askOf)
+
+    private fun askOf(session: TaskSession): com.example.shiina.core.run.Delivery.Ask? {
         val askId = session.runner?.activeAskId() ?: return null
         return when (val st = session.stateFlow.value) {
             is TaskState.WaitingConfirmation -> com.example.shiina.core.run.Delivery.Ask(
@@ -2526,16 +2691,16 @@ class ChatState(
     }
 
     /** Channel answer into the waiting ask. True only when the loop accepted it. */
-    suspend fun channelAnswer(text: String, askId: String): Boolean {
-        val session = waitingTask() ?: return false
+    suspend fun channelAnswer(text: String, askId: String, conversationId: String? = null): Boolean {
+        val session = (if (conversationId == null) waitingTask() else waitingTask(conversationId)) ?: return false
         val r = session.runner ?: return false
         if (r.activeAskId() != askId) return false
         return r.send(RunInput.Answer(text, askId)) == InputReceipt.Accepted
     }
 
     /** Channel confirm (reply-1 approvals land here via core ChannelGateway). */
-    suspend fun channelConfirm(choice: com.example.shiina.core.action.ConfirmChoice, askId: String): Boolean {
-        val session = waitingTask() ?: return false
+    suspend fun channelConfirm(choice: com.example.shiina.core.action.ConfirmChoice, askId: String, conversationId: String? = null): Boolean {
+        val session = (if (conversationId == null) waitingTask() else waitingTask(conversationId)) ?: return false
         val r = session.runner ?: return false
         if (r.activeAskId() != askId) return false
         return r.send(RunInput.Confirm(choice, askId)) == InputReceipt.Accepted
@@ -2547,8 +2712,75 @@ class ChatState(
         refreshBusy()
     }
 
+    /** Stop every running task of one (possibly non-open) conversation. */
+    fun channelStopConversation(conversationId: String) {
+        tasksById.values
+            .filter { !it.finished && it.conversationId == conversationId }
+            .forEach { it.stopRequested = true; it.runner?.stop() }
+        refreshBusy()
+    }
+
     /** Whether any task is still running in the active conversation. */
     fun channelHasRunningTask(): Boolean = runningTask() != null
+
+    /** Whether any task is still running in [conversationId], open or not. */
+    fun channelHasRunningTask(conversationId: String): Boolean =
+        tasksById.values.any {
+            !it.finished && it.conversationId == conversationId && it.stateFlow.value !is TaskState.Idle
+        }
+
+    /** True while [conversationId] has live work: a background desk job, an unfinished task, or (when open) a foreground desk reply. */
+    fun isConversationWorking(conversationId: String): Boolean =
+        backgroundJobs.any { it.conversationId == conversationId && it.job.isActive } ||
+            tasksById.values.any { !it.finished && it.conversationId == conversationId } ||
+            (conversationId == activeId && replies.any { it.isActive })
+
+    /** Everything the channel delivery reads for one conversation, open or not: stored assistant outcomes, task cards by phase, terminal task answers, and whether it is still working. */
+    data class ChannelSnapshot(
+        val assistants: List<Pair<String, String>>,
+        val cards: List<Pair<String, String>>,
+        val answers: Map<String, String>,
+        val working: Boolean,
+    )
+
+    fun channelSnapshot(conversationId: String): ChannelSnapshot {
+        val sessions = tasksById.values.filter { it.conversationId == conversationId }
+        val turns = store.turns(conversationId)
+        // Tasks whose result already landed as a stored report turn: their
+        // answers ride [ChannelSnapshot.assistants], so they are left out of
+        // [ChannelSnapshot.answers] (the not-yet-persisted rescue set).
+        val persistedReports = turns
+            .filter { it.status == DeskTurn.REPORT_STATUS }
+            .flatMap { it.deskTasks }
+            .toSet()
+        return ChannelSnapshot(
+            assistants = channelAssistantsFromTurns(turns),
+            cards = sessions.map { session ->
+                session.taskId to when (val st = session.stateFlow.value) {
+                    is TaskState.Succeeded -> "Done"
+                    is TaskState.Failed -> "Failed"
+                    TaskState.Cancelled -> "Cancelled"
+                    is TaskState.Held -> when {
+                        st.reason.queued -> "Queued"
+                        st.reason.needsYou -> "NeedsYou"
+                        else -> "Running"
+                    }
+                    is TaskState.WaitingInput, is TaskState.WaitingConfirmation, is TaskState.WaitingTakeover -> "NeedsYou"
+                    else -> "Running"
+                }
+            },
+            answers = sessions
+                .filter { it.taskId !in persistedReports }
+                .mapNotNull { session ->
+                    when (val st = session.stateFlow.value) {
+                        is TaskState.Succeeded -> session.taskId to st.answer
+                        is TaskState.Failed -> session.taskId to st.reason
+                        else -> null
+                    }
+                }.toMap(),
+            working = isConversationWorking(conversationId),
+        )
+    }
 
     fun toggleTask(id: String) {
         val idx = items.indexOfFirst { it is ChatItem.Task && it.card.id == id }
@@ -2634,8 +2866,8 @@ class ChatState(
         deskScope = null
         frontDesk = null
         deskLedger = DeskLedger()
-        userExecutor = null
-        reportExecutor = null
+        userExecutors.clear()
+        reportExecutors.clear()
         saidWords.clear()
         currentWord = null
         deskStreaming = false
@@ -2713,3 +2945,19 @@ class ChatState(
         return java.io.File(conversationWorkspaceDir(), rel)
     }
 }
+
+/**
+ * The assistant replies a channel delivery may send back for one
+ * conversation, read from its STORED turns (so a conversation that is not
+ * open works exactly like the open one): every turn with a non-blank
+ * [Turn.outcome], in stored order, keyed by the turn's stable id — its
+ * runId when it has one, else its index+timestamp (indices of existing
+ * turns never move: turns only append, and a completion replaces the
+ * pending row at the tail). Pure, so the derivation is unit-testable.
+ */
+internal fun channelAssistantsFromTurns(turns: List<Turn>): List<Pair<String, String>> =
+    turns.mapIndexedNotNull { index, turn ->
+        val text = turn.outcome.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+        val id = turn.runId?.takeIf { it.isNotBlank() } ?: "turn-$index-${turn.atMs}"
+        id to text
+    }

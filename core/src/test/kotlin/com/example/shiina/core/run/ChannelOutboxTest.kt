@@ -108,7 +108,9 @@ class ChannelOutboxTest {
         channel.receive(ChannelInput.Text(peer, "m-old", "another task", replyToAskId = "old-ask"))
 
         assertEquals(listOf("cancelAsk", "new:a different task", "cancelAsk", "new:another task"), events)
-        assertEquals(emptyList<String>(), channel.acknowledged)
+        // A message accepted as a new task is acknowledged so the channel journal
+        // stops replaying it on every poll.
+        assertEquals(listOf("m-new", "m-old"), channel.acknowledged)
     }
 
     @Test fun rejectedAnswerStaysUnacknowledgedForRedelivery() = runBlocking {

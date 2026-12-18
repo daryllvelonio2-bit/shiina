@@ -42,7 +42,10 @@ class ChannelGateway(
                     // That question just ended: "1" is dropped, and anything else is treated as a new task as usual
                     if (route.confirm(input.peer.threadId, ask.askId, if (approve) ConfirmChoice.Once else ConfirmChoice.Deny) || approve) {
                         channel.acknowledge(input.messageId)
-                    } else route.newTask(input.peer, input.messageId, input.text)
+                    } else {
+                        route.newTask(input.peer, input.messageId, input.text)
+                        channel.acknowledge(input.messageId)
+                    }
                     return@ChannelInputSink
                 }
                 if (input.replyToAskId != null && ask?.askId == input.replyToAskId && ask.kind == Delivery.Ask.Kind.Input) {
@@ -52,6 +55,11 @@ class ChannelGateway(
                 } else {
                     if (ask != null) route.cancelAsk(input.peer.threadId)
                     route.newTask(input.peer, input.messageId, input.text)
+                    // Accepted as a task (or deduped downstream by message id): acknowledge so
+                    // the channel journal drops it instead of replaying the same message on
+                    // every poll (Mika acknowledges in TaskLaunchOps after start/queue/duplicate;
+                    // Shiina's chat route bypasses that seam, so the gateway acks here).
+                    channel.acknowledge(input.messageId)
                 }
             }
             is ChannelInput.Confirm -> {

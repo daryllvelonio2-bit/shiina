@@ -110,6 +110,14 @@ abstract class ChannelLinkRuntime(protected val context: Context) {
                 // The gateway route only ever carries ChannelInput.Text
                 // turns here; media/unsupported shapes are refused by the
                 // channel adapters before this seam, unchanged.
+                // Before ShiinaApp installs the real route, refusing honestly
+                // must NOT look like acceptance: the gateway acknowledges
+                // after newTask, so throw to leave the journal entry pending
+                // for replay once the route is installed.
+                if (taskRoute === UnavailableChannelTaskRoute) {
+                    DiagLog.record("channel_task_unavailable", "newTask refused: no task host wired")
+                    throw IllegalStateException("channel task route not installed")
+                }
                 taskRoute.newTask(peer, messageId, text)
             }
             override suspend fun answer(threadId: String, askId: String, text: String): Boolean {
@@ -128,7 +136,7 @@ abstract class ChannelLinkRuntime(protected val context: Context) {
                     // Nothing was running to stop: the text is a new turn.
                     // Same forwarding as newTask — the route guest-marks
                     // senders the switches keep off phone tasks.
-                    taskRoute.newTask(peer, messageId, text)
+                    newTask(peer, messageId, text)
                 }
             }
             override suspend fun cancelAsk(threadId: String) = taskRoute.cancelAsk(threadId)

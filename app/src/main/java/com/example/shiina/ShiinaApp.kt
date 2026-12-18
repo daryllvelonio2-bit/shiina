@@ -55,7 +55,6 @@ import com.example.shiina.chat.ChatWithDrawerHost
 import com.example.shiina.ui.components.QuitPrompt
 import com.example.shiina.chat.ChatItem
 import com.example.shiina.chat.Role
-import com.example.shiina.chat.TaskPhase
 import com.example.shiina.chat.HowItWentRoute
 import com.example.shiina.chat.RunDetailPage
 import com.example.shiina.chat.AndroidSelfPort
@@ -545,29 +544,19 @@ fun ShiinaRoot() {
         (context.applicationContext as? ShiinaApplication)?.setTaskBusy(chat.working)
     }
 
-    // P199: channel completion observer — when a channel-originated task
-    // reaches a terminal card and the chat goes idle, deliver its result
-    // back to the originating channel thread (exactly once per card,
-    // deduped by card id in ChatChannelTaskRoute.deliverIfPending).
+    // P199: channel completion observer — when the chat goes idle, deliver
+    // each pending channel turn's settled reply back to its originating
+    // thread (ChatChannelTaskRoute.deliverSettledIfPending): plain desk
+    // chats and guest turns (no task card), task results, and terminal
+    // Failed/Cancelled cards alike, exactly once per bubble/card. Keyed on
+    // working/conversation/items-size: the working true->false edge is what
+    // marks a streamed bubble settled, and opening the channel conversation
+    // again re-triggers for a reply that settled while it was not open.
     LaunchedEffect(chat.working, chat.conversationId, chat.items.size) {
         if (chat.working) return@LaunchedEffect
         val cid = chat.conversationId ?: return@LaunchedEffect
         if (!channelRoute.hasPendingResult(cid)) return@LaunchedEffect
-        val card = chat.items.filterIsInstance<ChatItem.Task>().lastOrNull()?.card
-            ?: return@LaunchedEffect
-        val answer = chat.items.filterIsInstance<ChatItem.Msg>()
-            .lastOrNull { it.msg.role == Role.Assistant }?.msg?.text?.takeIf { it.isNotBlank() }
-        when (card.phase) {
-            TaskPhase.Done -> if (answer != null) {
-                channelRoute.deliverIfPending(cid, card.id, answer)
-            }
-            TaskPhase.Failed -> channelRoute.deliverIfPending(
-                cid, card.id,
-                "That task didn't finish. Open Shiina to see what happened.",
-            )
-            TaskPhase.Cancelled -> channelRoute.deliverIfPending(cid, card.id, "Task cancelled.")
-            else -> Unit
-        }
+        channelRoute.deliverSettledIfPending(cid)
     }
 
     // Host integration (P171): the capsule service is a plain started

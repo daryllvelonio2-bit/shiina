@@ -23,7 +23,7 @@ Counting: **45 mock-removal items (A1–A45) + 240 parity items (P1–P240)**.
 > Harness todo_list sync 2026-12-16 requested: file above is authoritative (219/240 P, 43/45 A checked); harness items for checked lines should read done, unchecked lines above stay open.
 >
 > Still unchecked after this sync (reasons on their lines): P4, P25, P240, A45. Residual gaps on already-checked lines (P29/P31/P32 unlock trio, P37 account pick UI, P41 key rotation UI, P61 service-run takeover, P62 run-scoped media ids, P77 Haze glass, P145 registry-row restore, P153 composer PCM routing, P203 download scope + history/companion endpoints, P225 focus consumption + coarse targets, P236 secret sweep) are itemized in `docs/polish-todo.md`.
-> P199 stays checked for the terminal-card observer path only (desk-only replies + inbox-screenshot paths noted on its line).
+> P199 stays checked with noted residuals (inbox-screenshot paths + process-death pending loss on its line; desk-only replies landed 2026-12-19).
 
 ---
 
@@ -329,7 +329,7 @@ P177. `RegionCaptureOverlay` — select region, mosaic, boxes, circles, arrows, 
 [x] P196. Discord channel — same shape, gateway socket. [wired 2026-12-16 (Discord quoted-image fallback via ChannelImagePolicy.withQuoted + outbound re-accept after read)] [todo-sync 2026-12-16: Discord gateway runtime landed per note on this line (app/channels DiscordRuntime)]
 [x] P197. Slack channel — same shape, socket mode. [wired 2026-12-16 (Slack DM owner-only at ingress + accepts() DM thread check + outbound re-accept)] [todo-sync 2026-12-16: Slack socket-mode runtime landed per note on this line (app/channels SlackRuntime)]
 [x] P198. WeChat channel — QR link, runtime, keep-alive service, image prep.
-[x] P199. Channel task parity — full task capability, "reply 1" approvals for calls/resets, results incl. screenshots back to the channel. [completion observer 2026-12-16 code-only: ChatChannelTaskRoute.newTask records peer per conversation; ShiinaApp idle observer delivers terminal-card answers via deliverIfPending (deduped by card id); desk-only replies + inbox-screenshot paths still pending]
+[x] P199. Channel task parity — full task capability, "reply 1" approvals for calls/resets, results incl. screenshots back to the channel. [completion observer 2026-12-16 code-only, extended 2026-12-19: ChatChannelTaskRoute.newTask queues peer+baseline per conversation; ShiinaApp idle observer delivers via deliverSettledIfPending — last NEW assistant bubble (desk-only/guest chats included, previously dropped card-only) or terminal Failed/Cancelled card fallback, deduped by bubble/card key with honest outbox outcome logging; inbound fix same day: ChannelGateway acknowledges after newTask (Mika TaskLaunchOps ack parity — the missing ack replayed the same Telegram message every poll) + ChannelMessageDedupe in the route + unavailable-route guard leaves the journal entry pending; inbox-screenshot paths + process-death pending loss still pending]
 
 ### B18. MCP, computer access, relay (P200–P205)
 

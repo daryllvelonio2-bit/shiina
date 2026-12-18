@@ -5,11 +5,13 @@ import com.example.shiina.chat.ChatState
 import com.example.shiina.core.action.ConfirmChoice
 import com.example.shiina.core.run.ChannelPeer
 import com.example.shiina.core.run.Delivery
+import com.example.shiina.core.run.DeliveryState
 import com.example.shiina.core.run.RunId
 import com.example.shiina.diagnostics.DiagLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -18,30 +20,36 @@ import kotlinx.coroutines.withContext
  * (Shiina `channelTaskGateway` analogue over Shiina's chat):
  * - Each channel threadId maps to its own conversation (persisted in
  *   `filesDir/channels/thread-map.json` via [ThreadConversationMap]);
- *   a new owner message opens/creates that conversation and sends it
- *   through the real chat path (fillDraft + send), so channel tasks are
- *   full-parity tasks with the same cards/results as in-app tasks.
- * - Answers/confirms go to the waiting ask of the ACTIVE conversation
- *   after opening the thread's conversation ([ChatState.channelAnswer] /
- *   [ChatState.channelConfirm]) — reply-1 approvals resume the run.
+ *   a new owner message is sent into that conversation IN THE BACKGROUND
+ *   ([ChatState.sendInBackground]) — the user's open conversation, draft
+ *   and in-flight chat work are never switched or cleared — so channel
+ *   tasks are full-parity tasks with the same cards/results as in-app
+ *   tasks, persisted to the thread's own conversation.
+ * - Answers/confirms go to the waiting ask of the thread's conversation
+ *   ([ChatState.channelAnswer] / [ChatState.channelConfirm] with its id)
+ *   — reply-1 approvals resume the run without opening anything.
  * - Stop cancels the run / stops the thread's running task.
  *
  * Delivery back to the channel (results, asks, screenshots) rides the
  * [com.example.shiina.core.run.Outbox] in the runtimes: the host calls
  * [deliverResult] when a channel-originated task finishes.
  *
- * Completion delivery (P199): [newTask] records the originating peer per
- * conversation and the ShiinaApp idle observer calls [deliverIfPending]
- * on a terminal task card (Done/Failed/Cancelled), delivering the answer
- * text through the durable outbox exactly once per card. Desk-only
- * replies (no task card) and process-death pending loss are the named
- * remaining gaps; screenshots ride only real inbox files (see
- * [deliverIfPending]).
+ * Completion delivery (P199): [newTask] queues the originating peer per
+ * conversation together with the stored-outcome/card baseline at send
+ * time and starts a per-conversation delivery poller (the ShiinaApp idle
+ * observer covers the open conversation too). [deliverSettledIfPending]
+ * sends the settled reply back through the durable outbox exactly once
+ * per stored outcome/card: the last NEW stored outcome covers plain
+ * front-desk chats (no task card), guest turns and task results alike; a
+ * terminal Failed/Cancelled card with no new outcome falls back to the
+ * fixed failure/cancelled line. Process-death pending loss remains the
+ * named gap (in-memory queue); screenshots ride only real inbox files
+ * (see [deliverResult]).
  *
  * Guest turns (P194): a group non-owner the switches keep off phone tasks
  * gets a chat-only guest turn (RunSpec.guest via ChatState's guest seam)
- * instead of no turn; the pending result is recorded the same way, so
- * the same card-keyed delivery gap applies to pure-chat guest answers.
+ * instead of no turn; the pending entry is recorded the same way and its
+ * settled bubble is delivered back like any other reply.
  */
 class ChatChannelTaskRoute(
     context: Context,
@@ -52,19 +60,33 @@ class ChatChannelTaskRoute(
     private val app = context.applicationContext
     private val threads = ThreadConversationMap(app)
 
-    /** conversationId -> originating peer, recorded in [newTask] until the
-     *  host observer ([deliverIfPending]) reports the terminal state.
-     *  In-memory only: process death loses the pending entry (named
-     *  limitation; the durable thread map still routes follow-ups). */
-    private data class PendingResult(val peer: ChannelPeer, val messageId: String)
-    private val pendingResults = mutableMapOf<String, PendingResult>()
+    /** conversationId -> queue of originating peers, recorded in [newTask]
+     *  (FIFO: several channel messages can queue behind one desk turn) until
+     *  delivery ([deliverSettledIfPending]) sends the settled reply.
+     *  [baselineAssistantId]/[baselineCardId] are the last stored outcome /
+     *  task card already in the conversation before the send, so only a NEW
+     *  outcome/card counts as the reply. In-memory only: process death loses
+     *  pending entries (named limitation; the durable thread map still
+     *  routes follow-ups). */
+    private data class PendingResult(
+        val peer: ChannelPeer,
+        val messageId: String,
+        val baselineAssistantId: String?,
+        val baselineCardId: String?,
+    )
+    private val pendingResults = mutableMapOf<String, java.util.ArrayDeque<PendingResult>>()
     private val deliveredRunKeys = mutableSetOf<String>()
 
+    /** Message ids already started here: a replayed journal delivery (crash
+     *  between send and ack, or an older stuck journal) must not start the
+     *  same channel message twice. */
+    private val startedMessages = ChannelMessageDedupe()
+
     override fun activeAsk(threadId: String): Delivery.Ask? {
-        // Asks are per active conversation; opening is a UI-state change we
-        // only do on message routing, so reads stay on the open thread.
-        if (threads.conversationOf(threadId) != chat.conversationId) return null
-        return chat.channelActiveAsk()
+        // Asks are per conversation; the thread's own conversation is read
+        // directly, whether or not it is the open one.
+        val conversationId = threads.conversationOf(threadId) ?: return null
+        return chat.channelActiveAsk(conversationId)
     }
 
     override suspend fun newTask(peer: ChannelPeer, messageId: String, text: String) {
@@ -83,30 +105,48 @@ class ChatChannelTaskRoute(
         // behaviour (normal send) — nothing here invents a policy for it.
         val runtime = ShiinaChannels.runtimeFor(app, peer.channelId)
         val guest = runtime != null && !runtime.isOwnerSender(peer) && !runtime.allowsPhoneTasks(peer)
+        var startedConversationId: String? = null
         withContext(Dispatchers.Main) {
-            val conversationId = openThread(peer)
+            if (!startedMessages.claim(messageId)) {
+                DiagLog.record("channel_duplicate_message_dropped", "${peer.channelId} msg=$messageId")
+                return@withContext
+            }
+            val conversationId = resolveThread(peer)
             if (guest) chat.markGuestConversation(conversationId, peer.peerId)
-            chat.fillDraft(text)
-            chat.send()
-            synchronized(pendingResults) { pendingResults[conversationId] = PendingResult(peer, messageId) }
+            // Baselines BEFORE the send, from the stored snapshot (valid
+            // whether or not this conversation is open): anything settled
+            // after this point (a new stored outcome, or a new terminal
+            // card) is the reply.
+            val before = chat.channelSnapshot(conversationId)
+            val baselineAssistantId = before.assistants.lastOrNull()?.first
+            val baselineCardId = before.cards.lastOrNull()?.first
+            if (!chat.sendInBackground(text, conversationId)) return@withContext
+            synchronized(pendingResults) {
+                pendingResults.getOrPut(conversationId) { java.util.ArrayDeque() }
+                    .addLast(PendingResult(peer, messageId, baselineAssistantId, baselineCardId))
+            }
+            startedConversationId = conversationId
             DiagLog.record(
                 if (guest) "channel_guest_task_started" else "channel_task_started",
                 "${peer.channelId} msg=$messageId",
             )
         }
+        // Delivery no longer waits for this conversation to be opened: a
+        // poller delivers each settled reply whenever it lands.
+        startedConversationId?.let(::ensureDeliveryPolling)
     }
 
     override suspend fun answer(threadId: String, askId: String, text: String): Boolean {
+        val conversationId = threads.conversationOf(threadId) ?: return false
         return withContext(Dispatchers.Main) {
-            openThreadId(threadId)
-            chat.channelAnswer(text, askId)
+            chat.channelAnswer(text, askId, conversationId)
         }
     }
 
     override suspend fun confirm(threadId: String, askId: String, choice: ConfirmChoice): Boolean {
+        val conversationId = threads.conversationOf(threadId) ?: return false
         return withContext(Dispatchers.Main) {
-            openThreadId(threadId)
-            chat.channelConfirm(choice, askId)
+            chat.channelConfirm(choice, askId, conversationId)
         }
     }
 
@@ -115,13 +155,17 @@ class ChatChannelTaskRoute(
     }
 
     override suspend fun stopThread(peer: ChannelPeer, messageId: String, text: String): Boolean {
-        val wasRunning = withContext(Dispatchers.Main) {
-            openThread(peer)
-            val running = chat.channelHasRunningTask()
-            if (running) chat.stop()
-            running
+        val (wasRunning, conversationId) = withContext(Dispatchers.Main) {
+            val cid = resolveThread(peer)
+            val running = chat.channelHasRunningTask(cid)
+            if (running) chat.channelStopConversation(cid)
+            running to cid
         }
         if (wasRunning) {
+            // The "Stopped." reply below is this thread's answer; drop the
+            // pending entries so the idle observer does not also deliver a
+            // second "Task cancelled." for the same stop.
+            synchronized(pendingResults) { pendingResults.remove(conversationId) }
             // Best-effort reply back to the channel thread.
             scope.launch {
                 runCatching {
@@ -137,45 +181,120 @@ class ChatChannelTaskRoute(
     }
 
     override suspend fun cancelAsk(threadId: String) {
+        val conversationId = threads.conversationOf(threadId) ?: return
         withContext(Dispatchers.Main) {
-            openThreadId(threadId)
-            chat.channelConfirm(ConfirmChoice.Deny, chat.channelActiveAsk()?.askId.orEmpty())
+            chat.channelConfirm(
+                ConfirmChoice.Deny,
+                chat.channelActiveAsk(conversationId)?.askId.orEmpty(),
+                conversationId,
+            )
         }
     }
 
-    /** True while [conversationId] has a channel-originated task awaiting delivery. */
+    /** True while [conversationId] has a channel-originated turn awaiting delivery. */
     fun hasPendingResult(conversationId: String?): Boolean =
-        conversationId != null && synchronized(pendingResults) { pendingResults.containsKey(conversationId) }
+        conversationId != null && synchronized(pendingResults) {
+            pendingResults[conversationId]?.isNotEmpty() == true
+        }
+
+    /** Conversations with a delivery poller already running (see [ensureDeliveryPolling]). */
+    private val pollingConversations = mutableSetOf<String>()
 
     /**
-     * Host observer entry (ShiinaApp): called when the chat goes idle with a
-     * terminal task card. [runKey] is the terminal card's id — the dedupe
-     * key, so repeated idle emissions never resend. Delivers through
-     * [deliverResult] to the peer recorded in [newTask] and clears the
-     * pending entry. Returns true only when a delivery was made.
+     * Deliver [conversationId]'s pending replies as they settle, without the
+     * conversation ever needing to be opened: one lightweight poller per
+     * conversation tries [deliverSettledIfPending] until the queue drains
+     * (a stop clears it, which ends the poller too). Claims inside
+     * [deliverSettledIfPending] keep this from ever duplicating the host
+     * observer's deliveries for the open conversation.
+     */
+    private fun ensureDeliveryPolling(conversationId: String) {
+        synchronized(pollingConversations) {
+            if (!pollingConversations.add(conversationId)) return
+        }
+        scope.launch {
+            try {
+                while (hasPendingResult(conversationId)) {
+                    runCatching { deliverSettledIfPending(conversationId) }
+                    if (!hasPendingResult(conversationId)) break
+                    delay(DELIVERY_POLL_MS)
+                }
+            } finally {
+                synchronized(pollingConversations) { pollingConversations.remove(conversationId) }
+            }
+        }
+    }
+
+    /**
+     * Delivery entry (the ShiinaApp idle observer for the open conversation,
+     * and the per-conversation poller from [ensureDeliveryPolling] for every
+     * other): for the oldest pending entry of [conversationId], once that
+     * conversation has no live work left, picks the settled reply from its
+     * STORED snapshot ([ChatState.channelSnapshot]) via [settledChannelReply]
+     * — the last NEW stored outcome (plain desk chats and guest turns have
+     * no task card, so a card-only trigger never delivered them), else a new
+     * terminal Failed/Cancelled card's fixed line — and sends it through
+     * [deliverResult] exactly once (claimed in [deliveredRunKeys] before the
+     * send, so repeated emissions and concurrent callers cannot duplicate
+     * it). Loops so several queued channel messages each get their reply.
+     * Works whether or not [conversationId] is open. Returns true when at
+     * least one delivery was made. The outbox outcome is logged honestly: a
+     * Failed/Uncertain send is recorded as not-delivered instead of claiming
+     * delivery (the outbox keeps the terminal record by delivery id, so the
+     * same reply is not resent).
      * Screenshots: only real files already in the thread inbox are sent
      * (see [deliverResult]); live screen-media ids have no inbox file
      * path yet, so task screenshots are not claimed here.
      */
-    suspend fun deliverIfPending(
-        conversationId: String,
-        runKey: String,
-        answerText: String,
-        screenshotPaths: List<String> = emptyList(),
-    ): Boolean {
-        val pending = synchronized(pendingResults) { pendingResults[conversationId] } ?: return false
-        if (!synchronized(deliveredRunKeys) { deliveredRunKeys.add(runKey) }) {
-            synchronized(pendingResults) {
-                if (pendingResults[conversationId] == pending) pendingResults.remove(conversationId)
+    suspend fun deliverSettledIfPending(conversationId: String): Boolean {
+        var deliveredAny = false
+        while (true) {
+            val pending = synchronized(pendingResults) {
+                pendingResults[conversationId]?.peekFirst()
+            } ?: return deliveredAny
+            val snapshot = withContext(Dispatchers.Main) { chat.channelSnapshot(conversationId) }
+            if (snapshot.working) return deliveredAny
+            val delivered = synchronized(deliveredRunKeys) { deliveredRunKeys.toSet() }
+            // Rescue first: a succeeded task whose answer never landed as a
+            // stored report turn (its desk reporting was dropped by a
+            // conversation switch) still has its answer on the session; it
+            // must win over the desk's intermediate "checking" outcome,
+            // which the snapshot still lists as the last stored reply.
+            val rescue = snapshot.answers.entries.lastOrNull { (taskId, answer) ->
+                answer.isNotBlank() && taskId != pending.baselineCardId &&
+                    "task:$taskId" !in delivered &&
+                    snapshot.cards.lastOrNull { it.first == taskId }?.second == "Done"
             }
-            return false
+            val (runKey, text) = if (rescue != null) {
+                "task:${rescue.key}" to rescue.value
+            } else {
+                settledChannelReply(
+                    pending.baselineAssistantId, pending.baselineCardId,
+                    snapshot.assistants, snapshot.cards, delivered,
+                ) ?: return deliveredAny
+            }
+            // Claim before sending so a concurrent observer cannot send twice.
+            if (!synchronized(deliveredRunKeys) { deliveredRunKeys.add(runKey) }) {
+                popPending(conversationId, pending)
+                continue
+            }
+            val state = deliverResult(pending.peer, runKey, text)
+            popPending(conversationId, pending)
+            deliveredAny = true
+            DiagLog.record(
+                if (state == DeliveryState.Delivered) "channel_result_delivered"
+                else "channel_result_delivery_not_delivered",
+                "${pending.peer.channelId} run=$runKey state=$state",
+            )
         }
-        deliverResult(pending.peer, runKey, answerText, screenshotPaths)
+    }
+
+    private fun popPending(conversationId: String, pending: PendingResult) {
         synchronized(pendingResults) {
-            if (pendingResults[conversationId] == pending) pendingResults.remove(conversationId)
+            val queue = pendingResults[conversationId] ?: return
+            if (queue.peekFirst() == pending) queue.pollFirst()
+            if (queue.isEmpty()) pendingResults.remove(conversationId)
         }
-        DiagLog.record("channel_result_delivered", "${pending.peer.channelId} run=$runKey")
-        return true
     }
 
     /**
@@ -185,10 +304,15 @@ class ChatChannelTaskRoute(
      * exported image files (inbox paths), delivered as [Delivery.Image]
      * only when the channel supports images.
      */
-    suspend fun deliverResult(peer: ChannelPeer, runKey: String, text: String, screenshotPaths: List<String> = emptyList()) {
-        val runtime = ShiinaChannels.runtimeFor(app, peer.channelId) ?: return
+    suspend fun deliverResult(
+        peer: ChannelPeer,
+        runKey: String,
+        text: String,
+        screenshotPaths: List<String> = emptyList(),
+    ): DeliveryState? {
+        val runtime = ShiinaChannels.runtimeFor(app, peer.channelId) ?: return null
         val outbox = runtime.outbox()
-        outbox.deliver(
+        val record = outbox.deliver(
             runtime.channel, peer,
             Delivery.Result(com.example.shiina.core.run.RunDeliveryIds.result(runKey), peer.threadId, text),
         )
@@ -211,23 +335,85 @@ class ChatChannelTaskRoute(
             }
             @Suppress("UNUSED_EXPRESSION") dir
         }
+        return record.state
     }
 
-    /** Opens (or assigns) the thread's conversation and returns its id. */
-    private fun openThread(peer: ChannelPeer): String {
-        val existing = threads.conversationOf(peer.threadId)
-        val conversationId = existing ?: threads.assign(peer.threadId, newConversationTitle(peer))
-        if (chat.conversationId != conversationId) chat.openConversation(conversationId)
-        return conversationId
-    }
-
-    private fun openThreadId(threadId: String) {
-        val conversationId = threads.conversationOf(threadId) ?: return
-        if (chat.conversationId != conversationId) chat.openConversation(conversationId)
-    }
+    /**
+     * The thread's conversation id, assigning a fresh one when the thread
+     * has none yet. Deliberately does NOT open it: channel turns run in the
+     * background (see [ChatState.sendInBackground]) so the user's open
+     * conversation is never taken over by an incoming channel message.
+     */
+    private fun resolveThread(peer: ChannelPeer): String =
+        threads.conversationOf(peer.threadId)
+            ?: threads.assign(peer.threadId, newConversationTitle(peer))
 
     private fun newConversationTitle(peer: ChannelPeer): String =
         "Channel · ${peer.channelId}"
+
+    private companion object {
+        /** How often a conversation's delivery poller re-checks for a settled reply. */
+        const val DELIVERY_POLL_MS = 1500L
+    }
+}
+
+/**
+ * Which settled reply (if any) an idle channel conversation should send
+ * back for one pending entry. Pure, so the selection is unit-testable
+ * without a live [ChatState].
+ *
+ * - [assistants] are the conversation's stored assistant outcomes (id to
+ *   text) in stored order; the LAST one that is new
+ *   ([baselineAssistantId] is the outcome already present before the
+ *   channel send), non-blank and not in [deliveredKeys] wins, keyed
+ *   `msg:<id>`. This covers plain front-desk chats and guest turns (no
+ *   task card at all), task result outcomes and desk follow-up outcomes —
+ *   the reply landing last in the thread's own conversation.
+ * - Otherwise, the last NEW task card ([baselineCardId]) in a terminal
+ *   Failed/Cancelled phase yields its fixed line, keyed by the card id;
+ *   a Done card without a new bubble (or a still-running card) yields
+ *   null, never a stale card from an earlier turn.
+ *
+ * [cards] are (card id to phase name) in items order. Returns the
+ * delivery runKey to text, or null when nothing has settled yet.
+ */
+internal fun settledChannelReply(
+    baselineAssistantId: String?,
+    baselineCardId: String?,
+    assistants: List<Pair<String, String>>,
+    cards: List<Pair<String, String>>,
+    deliveredKeys: Set<String>,
+): Pair<String, String>? {
+    val assistant = assistants.lastOrNull { (id, text) ->
+        id != baselineAssistantId && text.isNotBlank() && "msg:$id" !in deliveredKeys
+    }
+    if (assistant != null) return "msg:${assistant.first}" to assistant.second
+    val card = cards.lastOrNull { (id, _) -> id != baselineCardId && id !in deliveredKeys } ?: return null
+    return when (card.second) {
+        "Failed" -> card.first to "That task didn't finish. Open Shiina to see what happened."
+        "Cancelled" -> card.first to "Task cancelled."
+        else -> null
+    }
+}
+
+/**
+ * Bounded set of channel message ids already started by
+ * [ChatChannelTaskRoute.newTask]. [claim] returns true only for the first
+ * delivery of an id; a replay (journal redelivery after a crash between
+ * send and ack, or a stuck pre-fix journal) is dropped instead of starting
+ * the same user message again. Pure, so the rule is unit-testable.
+ * In-memory only and FIFO-trimmed: the durable journal ack is the primary
+ * stop against replay, this is the belt-and-braces layer.
+ */
+internal class ChannelMessageDedupe(private val capacity: Int = 512) {
+    private val seen = LinkedHashSet<String>()
+
+    @Synchronized
+    fun claim(messageId: String): Boolean {
+        if (!seen.add(messageId)) return false
+        while (seen.size > capacity) seen.remove(seen.first())
+        return true
+    }
 }
 
 /**
