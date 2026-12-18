@@ -157,7 +157,7 @@ internal class ModelCaller(
         } catch (e: Exception) {
             // Key, quota, model name, or the request itself is wrong - retries will not help: all remaining steps of this task use the main model
             if (e is ModelError.Auth || e is ModelError.IllegalHeader || e is ModelError.QuotaExceeded || e is ModelError.ModelNotFound ||
-                e is ModelError.ModelNotAvailable || e is ModelError.ToolsUnsupported ||
+                e is ModelError.ModelNotAvailable || e is ModelError.ToolsUnsupported || e is ModelError.ImageUnsupported ||
                 e is ModelError.ChatGptLimitReached || e is ModelError.ChatGptNotEligible || e is ModelError.SignInExpired || e is ModelError.AccountPlanNotAllowed ||
                 e is ModelError.GroupUnavailable || e is ModelError.GroupExhausted ||
                 (e is ModelError.Server && e.status in 400..499)) r.disable()
@@ -226,18 +226,35 @@ internal class ModelCaller(
                 lastMainUsed = result.second
                 return result
             } catch (e: ModelError) {
-                if (trialLog.none { it.first == chainIndex }) trialLog += chainIndex to e
-                if (chainIndex == 0 && headError == null) headError = e
-                val next = Failover.nextIndex(e, chainIndex, chain.size)
+                val err = imageRefusalOf(e, current, history)
+                if (trialLog.none { it.first == chainIndex }) trialLog += chainIndex to err
+                if (chainIndex == 0 && headError == null) headError = err
+                val next = Failover.nextIndex(err, chainIndex, chain.size)
                     // Chain exhausted: revisit the cooling-skipped ones; switch to them only when this error permits failover to them
-                    ?: skippedCooling.firstOrNull { Failover.nextIndex(e, it - 1, it + 1) == it }
+                    ?: skippedCooling.firstOrNull { Failover.nextIndex(err, it - 1, it + 1) == it }
                         ?.also { skippedCooling.remove(it) }
-                    ?: throw terminalError(e)
+                    ?: throw terminalError(err)
                 onText?.invoke("")
-                emit(RunEvent.State(now(), "model_switch", "${current.name} -> ${chain[next].name} ${RetryPolicy.label(e)}"))
+                emit(RunEvent.State(now(), "model_switch", "${current.name} -> ${chain[next].name} ${RetryPolicy.label(err)}"))
                 chainIndex = next
             }
         }
+    }
+
+    /**
+     * Safety net for adapters that surface an image refusal as a generic HTTP 400 [ModelError.Server]:
+     * a request that carried images and failed 4xx with the server's own words mentioning image/vision
+     * is an image refusal — another model may accept it, and the user-facing wording must say so plainly.
+     * Errors already classified ([ModelError.ImageUnsupported] included) pass through unchanged.
+     */
+    private fun imageRefusalOf(e: ModelError, current: ChatModel, history: List<Message>): ModelError {
+        if (e is ModelError.ImageUnsupported) return e
+        val server = e as? ModelError.Server ?: return e
+        if (server.status !in 400..499) return e
+        if (history.none { m -> m.parts.any { it is Part.Image } }) return e
+        val said = (server.detail ?: e.message.orEmpty()).lowercase()
+        if ("image" !in said && "vision" !in said && "multimodal" !in said) return e
+        return ModelError.ImageUnsupported(current.name, server.detail.orEmpty())
     }
 
     /** No more switching in the chain; decide which error to deliver: a task-budget error as-is; a single tried model as-is; a whole tried chain wrapped as [ModelError.ChainFailed]. */

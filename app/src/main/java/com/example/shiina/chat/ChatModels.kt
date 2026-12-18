@@ -245,8 +245,13 @@ class ChatState(
     private val sandbox: SandboxPortImpl? = null,
 ) {
     private companion object {
-        /** P68: longest side an attached image is downscaled to on send. */
-        const val MAX_ATTACH_IMAGE_DIM = 1568
+        /**
+         * P68: longest side an attached image is downscaled to on send.
+         * Matches ModelImage.MAX_SIDE (1280): the inbox copy is already the
+         * exact size/quality the model receives, so the runner never needs
+         * to decode + re-encode it a second time.
+         */
+        const val MAX_ATTACH_IMAGE_DIM = 1280
 
         /** P24: grace for the service to claim a chat spec before the direct-runner fallback runs. */
         const val SERVICE_CLAIM_GRACE_MS = 3_000L
@@ -468,6 +473,13 @@ class ChatState(
      * (app quit) does.
      */
     private val backgroundJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<BackgroundJob>()
+
+    /**
+     * True while an attachment send's inbox prep (copy + shrink) runs on IO
+     * (see [send]). One prep at a time: a second attachment send would race
+     * the pending-bubble state the prep completes.
+     */
+    @Volatile private var attachmentPrepInFlight = false
     private val saidWords = CopyOnWriteArrayList<String>()
     @Volatile private var currentWord: String? = null
     @Volatile private var deskStreaming = false
@@ -657,20 +669,28 @@ class ChatState(
      */
     private class AttachmentSend(val lines: List<String>, val imageFiles: List<java.io.File>, val sent: List<Attachment>)
 
-    private fun attachmentLinesForSend(atts: List<Attachment>): AttachmentSend {
+    /**
+     * [picked] pairs each attachment with its picker metadata, snapshotted
+     * on the main thread by [send] (AttachmentMeta is main-confined); this
+     * runs on IO and never touches it — the caller forgets the metas on
+     * main once prep lands. [convId] is captured at send time, so a
+     * conversation switch during prep cannot redirect the copies.
+     */
+    private fun attachmentLinesForSend(
+        picked: List<Pair<Attachment, PickedFile?>>,
+        convId: String,
+    ): AttachmentSend {
         val context = appContext
-        val convId = activeId ?: "shiina-chat"
         val out = mutableListOf<String>()
         val images = mutableListOf<java.io.File>()
         val sent = mutableListOf<Attachment>()
-        for (att in atts) {
-            val picked = AttachmentMeta.of(att)
-            if (picked == null) {
+        for ((att, meta) in picked) {
+            if (meta == null) {
                 out += "Attachment:${att.name}(selected file not found)"
                 sent += att
                 continue
             }
-            val dest = copyPickedToInbox(context, convId, picked)
+            val dest = copyPickedToInbox(context, convId, meta)
             if (dest == null) {
                 out += "Attachment:${att.name}(could not copy to workspace)"
                 sent += att
@@ -680,9 +700,8 @@ class ChatState(
                 "/workspace/inbox/${dest.name}",
                 com.example.shiina.core.agent.AttachmentLines.sizeLabel(dest.length()),
             )
-            sent += att.copy(name = dest.name, kind = picked.mime, path = dest.absolutePath)
-            if (picked.mime.startsWith("image/")) images += dest
-            AttachmentMeta.forget(att)
+            sent += att.copy(name = dest.name, kind = meta.mime, path = dest.absolutePath)
+            if (meta.mime.startsWith("image/")) images += dest
         }
         return AttachmentSend(out, images, sent)
     }
@@ -739,7 +758,8 @@ class ChatState(
                         val jpgName = picked.name.substringBeforeLast('.', picked.name) + ".jpg"
                         val jpgDest = inboxDest(dir, jpgName)
                         val written = jpgDest.outputStream().use { out ->
-                            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+                            // 80 = ModelImage.QUALITY: the copy is model-ready as-is.
+                            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out)
                         }
                         if (written) return@runCatching jpgDest
                     }
@@ -872,13 +892,18 @@ class ChatState(
         val text = draft.trim()
         val atts = attachments.toList()
         if (text.isEmpty() && atts.isEmpty()) return
-        // P68: copy picked files into the workspace inbox before the tray clears.
-        val attachmentSend = if (atts.isNotEmpty()) attachmentLinesForSend(atts) else null
-        val attachmentLines = attachmentSend?.lines.orEmpty()
-        // The bubble carries the inbox copies, so an image attachment draws as
-        // the picture itself instead of its file name.
-        val sentAtts = attachmentSend?.sent ?: atts
-        val userMsg = ChatMsg(role = Role.User, text = text, attachments = sentAtts, timeMs = System.currentTimeMillis())
+        // One attachment prep at a time (see attachmentPrepInFlight): the
+        // draft/tray stay untouched, so the user can simply send again.
+        if (atts.isNotEmpty() && attachmentPrepInFlight) return
+        val isAttachmentSend = atts.isNotEmpty()
+        // Snapshot picker metadata on the main thread (AttachmentMeta is
+        // main-confined); the background prep below reads these pairs on IO.
+        val pickedSnapshot = if (isAttachmentSend) atts.map { it to AttachmentMeta.of(it) } else emptyList()
+        // The bubble appears immediately, before any copy/shrink work: an
+        // attachment send's bubble first carries the picked names, then its
+        // attachments are swapped for the inbox copies (which draw as the
+        // picture itself) when background prep lands.
+        val userMsg = ChatMsg(role = Role.User, text = text, attachments = atts, timeMs = System.currentTimeMillis())
         items += ChatItem.Msg(userMsg)
         draft = ""
         attachments.clear()
@@ -898,12 +923,6 @@ class ChatState(
         // only while its outcome is still empty (see withdrawPending).
         val quotedText = pendingQuotePrefix?.let { q -> "> " + q.lineSequence().joinToString("\n> ") + "\n\n" + text }
             ?: text
-        // Attachment lines are stored with the turn (AttachmentLines: "stored in
-        // the conversation"), so a restored page can rebuild the attachments —
-        // and draw their pictures — instead of losing them at restart. The live
-        // bubble keeps the clean words; renderTurns strips the lines back off.
-        val storedText = if (attachmentLines.isEmpty()) quotedText
-            else (listOf(quotedText).filter { it.isNotEmpty() } + attachmentLines).joinToString("\n")
         pendingQuotePrefix = null
         pendingUserMsgId = userMsg.id
         pendingUserText = text
@@ -913,38 +932,94 @@ class ChatState(
         // mid-reply.
         val convId = activeConversationId()
         val generation = turnGeneration
-        persist(Turn(storedText, "", DeskTurn.STATUS, runId = null, atMs = userMsg.timeMs), convId)
+        if (!isAttachmentSend) {
+            persist(Turn(quotedText, "", DeskTurn.STATUS, runId = null, atMs = userMsg.timeMs), convId)
+            routeSentTurn(text, atts, userMsg.id, userMsg.timeMs, convId, generation, null)
+            return
+        }
+        // Attachment send: the bubble above is already on screen. Copying and
+        // shrinking the files runs on IO (never the main thread, so the UI
+        // never waits on it); when prep lands, the bubble's attachments are
+        // swapped for the inbox copies, the pending row is persisted with
+        // its Attachment: lines exactly as the synchronous path stored
+        // them, and routing continues. The prep job is deliberately not in
+        // replies: switching conversations must not cancel it (its writes
+        // are all addressed to the captured convId).
+        attachmentPrepInFlight = true
+        scope.launch {
+            val prepared = runCatching {
+                withContext(Dispatchers.IO) { attachmentLinesForSend(pickedSnapshot, convId) }
+            }.getOrNull() ?: AttachmentSend(
+                atts.map { "Attachment:${it.name}(could not copy to workspace)" },
+                emptyList(),
+                atts,
+            )
+            attachmentPrepInFlight = false
+            pickedSnapshot.forEach { (att, _) -> AttachmentPicker.forget(att) }
+            val idx = items.indexOfFirst { it is ChatItem.Msg && it.msg.id == userMsg.id }
+            if (idx >= 0) {
+                items[idx] = ChatItem.Msg((items[idx] as ChatItem.Msg).msg.copy(attachments = prepared.sent))
+            }
+            // Attachment lines are stored with the turn (AttachmentLines:
+            // "stored in the conversation"), so a restored page can rebuild
+            // the attachments — and draw their pictures — instead of losing
+            // them at restart. The live bubble keeps the clean words.
+            val storedText = if (prepared.lines.isEmpty()) quotedText
+                else (listOf(quotedText).filter { it.isNotEmpty() } + prepared.lines).joinToString("\n")
+            persist(Turn(storedText, "", DeskTurn.STATUS, runId = null, atMs = userMsg.timeMs), convId)
+            routeSentTurn(text, atts, userMsg.id, userMsg.timeMs, convId, generation, prepared)
+        }
 
+    }
+
+    /**
+     * Routing tail of [send], shared by the synchronous text path and the
+     * background attachment path (which calls this once inbox prep lands).
+     * [convId]/[generation] are the values captured at send time, so a
+     * conversation switch during prep cannot reroute the turn.
+     */
+    private fun routeSentTurn(
+        text: String,
+        atts: List<Attachment>,
+        userMsgId: String,
+        userMsgAtMs: Long?,
+        convId: String,
+        generation: Long,
+        attachmentSend: AttachmentSend?,
+    ) {
         // A message sent to a waiting task is that task's answer, not a desk
         // turn; queueing it here would also double-store it when the task's
         // own turn lands. The user words are already in the store from send().
-        val waiting = waitingTask()
+        val waiting = waitingTaskIn(convId)
         if (waiting != null && text.isNotBlank()) {
-            deliverToTask(waiting, text, userMsg.id, convId, generation, userMsg.timeMs)
+            deliverToTask(waiting, text, userMsgId, convId, generation, userMsgAtMs)
             return
         }
         // P194 guest conversations are chat-only: no desk dispatch and no
         // attachment tasks (a guest run offers no phone/sandbox tools).
         // A plain guest send runs as a direct guest turn instead of
         // enqueueDesk below; attachments are refused in the open.
-        if (isGuestConversation(activeId)) {
+        if (isGuestConversation(convId)) {
             if (atts.isNotEmpty()) {
-                items += ChatItem.Msg(
-                    ChatMsg(
-                        role = Role.Assistant,
-                        text = "Attachments aren't read in a chat-only group turn — please send text instead.",
-                        timeMs = System.currentTimeMillis(),
-                    ),
-                )
+                if (convId == activeId) {
+                    items += ChatItem.Msg(
+                        ChatMsg(
+                            role = Role.Assistant,
+                            text = "Attachments aren't read in a chat-only group turn — please send text instead.",
+                            timeMs = System.currentTimeMillis(),
+                        ),
+                    )
+                }
                 refreshBusy()
                 return
             }
-            startGuestTurn(text, pendingAtMs = userMsg.timeMs)
+            startGuestTurn(text, convId, pendingAtMs = userMsgAtMs)
             return
         }
         // Attachments bypass the desk (Shiina sendFiles): straight to a task.
         // The goal carries the AttachmentLines the inbox copy produced (P68).
         if (atts.isNotEmpty()) {
+            val attachmentLines = attachmentSend?.lines.orEmpty()
             val base = text.ifBlank { atts.joinToString(", ") { it.name } }
             val goal = if (attachmentLines.isEmpty()) base
                 else com.example.shiina.core.agent.AttachmentLines.compose(base, attachmentLines.map { line ->
@@ -958,6 +1033,8 @@ class ChatState(
                 goal = goal, title = text.takeIf { it.isNotBlank() } ?: "Attachments",
                 // The images themselves ride the run, so the model sees the picture, not just its name.
                 goalImageFiles = attachmentSend?.imageFiles.orEmpty(),
+                conversationId = convId,
+                generation = generation,
             )
             return
         }
@@ -965,7 +1042,7 @@ class ChatState(
         // Plain talk: the front desk answers; sends queue behind the reply
         // in flight on the turns lock (Shiina DeskChatOps.send), so they are
         // answered in send order and a dispatch is never lost to a race.
-        enqueueDesk(text, convId, generation, pendingAtMs = userMsg.timeMs)
+        enqueueDesk(text, convId, generation, pendingAtMs = userMsgAtMs)
     }
 
     /** Notes the user's own words in [text] for desk-tool verification (Shiina: DeskChatOps.remember). */
@@ -1849,21 +1926,29 @@ class ChatState(
 
     // --- Tasks: attachment sends (Shiina sendFiles) and desk dispatches ---
 
-    private fun startDirectTask(goal: String, title: String, goalImageFiles: List<java.io.File> = emptyList()) {
-        val resolved = resolveForSend()
+    private fun startDirectTask(
+        goal: String, title: String, goalImageFiles: List<java.io.File> = emptyList(),
+        conversationId: String? = null, generation: Long = turnGeneration,
+    ) {
+        val convId = conversationId ?: activeId
+        val resolved = resolveForSend(convId)
         if (resolved == null) {
-            items += ChatItem.Msg(
-                ChatMsg(
-                    role = Role.Assistant,
-                    text = "Add a model provider first, then Shiina can reply.\nSettings › Model › Providers › + Add provider.",
-                    timeMs = System.currentTimeMillis(),
+            // Painted only into its own conversation: an attachment send
+            // whose prep finished after a switch must not paint here.
+            if (convId == null || convId == activeId) {
+                items += ChatItem.Msg(
+                    ChatMsg(
+                        role = Role.Assistant,
+                        text = "Add a model provider first, then Shiina can reply.\nSettings › Model › Providers › + Add provider.",
+                        timeMs = System.currentTimeMillis(),
+                    )
                 )
-            )
+            }
             return
         }
         val session = TaskSession(
             UUID.randomUUID().toString(), title = title, words = goal,
-            conversationId = activeId, generation = turnGeneration,
+            conversationId = convId, generation = generation,
         )
         tasksById[session.taskId] = session
         ensureFrontDesk().track(session.taskId, session.title)

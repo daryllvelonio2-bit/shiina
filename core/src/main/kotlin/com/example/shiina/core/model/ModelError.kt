@@ -39,6 +39,12 @@ sealed class ModelError(message: String, cause: Throwable? = null) : Exception(m
     /** The server explicitly said this model does not support tool calling (requests with tools were rejected). Shiina works through tools, so it cannot be the main model. */
     class ToolsUnsupported(val model: String = "") :
         ModelError(if (model.isEmpty()) "This model does not support tool calling" else "Model $model does not support tool calling")
+    /**
+     * The server explicitly rejected image input for this model (requests carrying images were refused because the model takes no images).
+     * Retrying the same model with the same images cannot help; another model may accept them. [detail] is the server's own words (clipped), empty when absent.
+     */
+    class ImageUnsupported(val model: String = "", val detail: String = "") :
+        ModelError(if (model.isEmpty()) "This model does not accept images" else "Model $model does not accept images")
     class Network(cause: Throwable? = null) : ModelError("Network connection failed", cause)
     /**
      * When going through a network proxy, a failure on the proxy leg (cannot reach the proxy, or the proxy rejected the credentials), not the provider's problem. See [com.example.shiina.core.net.NetProxy].

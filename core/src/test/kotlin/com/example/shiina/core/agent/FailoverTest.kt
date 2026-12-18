@@ -18,6 +18,7 @@ class FailoverTest {
         assertEquals(1, Failover.nextIndex(ModelError.ModelNotFound("x"), 0, 3))
         assertEquals(1, Failover.nextIndex(ModelError.ModelNotAvailable("x"), 0, 3))
         assertEquals(1, Failover.nextIndex(ModelError.ToolsUnsupported("x"), 0, 3))
+        assertEquals(1, Failover.nextIndex(ModelError.ImageUnsupported("x"), 0, 3))
         assertEquals(1, Failover.nextIndex(ModelError.SignInExpired(), 0, 3))
         assertEquals(1, Failover.nextIndex(ModelError.AccountPlanNotAllowed("xAI"), 0, 3))
         assertEquals(2, Failover.nextIndex(ModelError.ChatGptLimitReached(), 1, 3))

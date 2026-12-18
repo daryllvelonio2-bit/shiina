@@ -102,6 +102,18 @@ class AgentLoopSkillTest {
         assertEquals(listOf("zhihu-collections" to "viewed"), used)
     }
 
+    // Long bundled skills are read in full: the miniapp-authoring Creating
+    // section sits past the old 12,000-char cut, so truncating hid the
+    // manifest/files requirement from the agent entirely.
+    @Test fun longBundledSkillIsNotTruncated() {
+        val v = bundled.view("miniapp-authoring", among = com.example.shiina.core.learn.knowledge.SKILL_KINDS)
+        assertTrue(v is com.example.shiina.core.learn.knowledge.GuideView.Found)
+        v as com.example.shiina.core.learn.knowledge.GuideView.Found
+        assertTrue(!v.truncated)
+        assertTrue("## Creating" in v.content)
+        assertTrue("placeholderUi" in v.content)
+    }
+
     @Test fun indexOffWhenRecommendDisabled() {
         val off = run("message Mom", personalSkill("lao-ma-msg", display = "message Mom"), recommend = false)
         assertTrue(off.requests.first().index().isEmpty())

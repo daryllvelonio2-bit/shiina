@@ -1,6 +1,6 @@
 Create a mini app, or save a new version of an existing one. Read the miniapp-authoring skill before building or changing an app.
 
-Create: leave out id; give the whole manifest and every file with content (at least the UI entry file). The conversation becomes the app's editing conversation.
+Create: leave out id; give the whole manifest and every file with content (at least the UI entry file). For a large app, stage it: send the manifest alone first (a missing UI entry gets a minimal placeholder page; the result's placeholderUi names it), then a follow-up save with the returned id and baseVersion and files only. A files-only call cannot create an app. The conversation becomes the app's editing conversation.
 
 Change: give id and baseVersion (the version from the card you opened). Change the manifest with manifestPatch (JSON Patch ops add, replace, remove, move; paths use /, with ~1 for / and ~0 for ~), or give the whole manifest; leave both out to change only files. The app.json you opened leaves out fields still at their defaults, so add such a field with op add, not replace. Rename a column with move from /tables/<table>/columns/<old> to /tables/<table>/columns/<new>, which keeps its data. app.json cannot be sent in files; it changes only through manifest or manifestPatch. Change a file with {"path": …, "edits": [{"find": exact text, "replace": new text, "expect": how many times find occurs}]}; give content for a new file or a full rewrite, and delete: true to remove one. Send only what changes.
 

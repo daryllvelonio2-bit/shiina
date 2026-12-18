@@ -50,6 +50,28 @@ import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import com.example.shiina.ui.theme.userBubble
 
+/**
+ * Process-wide decoded-thumbnail cache (composer chips, sent-bubble image
+ * tiles, screen thumbs): scrolling a tile off-screen and back used to
+ * re-decode its file from scratch every time. Keyed by source + target
+ * size; bounded to a slice of the heap. Decoded replacements for the same
+ * path are overwritten by the newer decode, never served stale.
+ */
+internal object AttachmentThumbCache {
+    private val maxBytes = (Runtime.getRuntime().maxMemory() / 8).toInt()
+        .coerceIn(4 * 1024 * 1024, 16 * 1024 * 1024)
+    private val cache = object : android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(maxBytes) {
+        override fun sizeOf(key: String, value: androidx.compose.ui.graphics.ImageBitmap): Int =
+            maxOf(1, value.width * value.height * 4)
+    }
+
+    fun get(key: String): androidx.compose.ui.graphics.ImageBitmap? = cache.get(key)
+
+    fun put(key: String, value: androidx.compose.ui.graphics.ImageBitmap) {
+        cache.put(key, value)
+    }
+}
+
 @Composable
 fun PulsingDot(color: Color, size: androidx.compose.ui.unit.Dp = 9.dp) {
     val t = rememberInfiniteTransition(label = "pulse")
@@ -197,8 +219,11 @@ fun FileCards(attachments: List<Attachment>) {
 @Composable
 private fun AttachmentImageTile(file: java.io.File, name: String) {
     val c = LocalShiinaColors.current
-    val img by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, file.absolutePath) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val cacheKey = "file:${file.absolutePath}:720"
+    val img by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = AttachmentThumbCache.get(cacheKey), file.absolutePath,
+    ) {
+        value = AttachmentThumbCache.get(cacheKey) ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 android.graphics.BitmapFactory.decodeFile(file.path, bounds)
@@ -207,7 +232,7 @@ private fun AttachmentImageTile(file: java.io.File, name: String) {
                 while (bounds.outWidth / (sample * 2) >= 720 && bounds.outHeight / (sample * 2) >= 720) sample *= 2
                 val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
                 android.graphics.BitmapFactory.decodeFile(file.path, opts)?.asImageBitmap()
-            }.getOrNull()
+            }.getOrNull()?.also { AttachmentThumbCache.put(cacheKey, it) }
         }
     }
     val bitmap = img
@@ -446,17 +471,20 @@ fun ScreenMessageRows(
 @Composable
 private fun ScreenThumb(workspaceDir: java.io.File, id: String) {
     val c = LocalShiinaColors.current
-    val img by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, id) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val file = java.io.File(java.io.File(workspaceDir, "screens"), "$id.jpg")
-            if (!file.isFile) null else runCatching {
+    val screenFile = java.io.File(java.io.File(workspaceDir, "screens"), "$id.jpg")
+    val cacheKey = "screen:${screenFile.absolutePath}:720"
+    val img by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = AttachmentThumbCache.get(cacheKey), cacheKey,
+    ) {
+        value = AttachmentThumbCache.get(cacheKey) ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (!screenFile.isFile) null else runCatching {
                 val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+                android.graphics.BitmapFactory.decodeFile(screenFile.path, bounds)
                 var sample = 1
                 while (bounds.outWidth / (sample * 2) >= 720) sample *= 2
                 val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
-                android.graphics.BitmapFactory.decodeFile(file.path, opts)?.asImageBitmap()
-            }.getOrNull()
+                android.graphics.BitmapFactory.decodeFile(screenFile.path, opts)?.asImageBitmap()
+            }.getOrNull()?.also { AttachmentThumbCache.put(cacheKey, it) }
         }
     }
     val bitmap = img

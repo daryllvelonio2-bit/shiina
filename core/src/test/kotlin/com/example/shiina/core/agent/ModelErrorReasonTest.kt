@@ -68,6 +68,19 @@ class ModelErrorReasonTest {
         )
     }
 
+    /** A model that refuses attached images: say plainly that the image was refused and where to set a vision-capable model. */
+    @Test fun imageUnsupportedSaysTheImageWasRefused() {
+        assertEquals(
+            "Model \"gemma\" refused the attached image because it does not accept images, so Shiina could not read it. " +
+                "Server reply: gemma does not support image input. " +
+                "Set a vision-capable model in Settings > Models > Vision, or pick a main model that accepts images, then send the image again.",
+            StopRules.modelFailed(ModelError.ImageUnsupported("gemma", "gemma does not support image input.")).reason,
+        )
+        val bare = StopRules.modelFailed(ModelError.ImageUnsupported()).reason
+        assertTrue(bare, bare.contains("refused the attached image") && bare.contains("Settings > Models > Vision"))
+        assertFalse(bare, bare.contains("Server reply"))
+    }
+
     /** When the server rejects the thinking effort, keep the parameter error and point at the level setting instead of blaming the Base URL or the API type. */
     @Test fun rejectedReasoningEffortPointsToTheActualSetting() {
         val detail = "Invalid value: 'ultra'. Supported values are: 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', and 'max'."

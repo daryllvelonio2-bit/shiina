@@ -62,12 +62,28 @@ object BitmapImageOps : ImageOps {
         gray.foldIndexed(0L) { i, acc, g -> if (g >= mean) acc or (1L shl i) else acc }
     }
 
-    override fun toJpeg(img: ByteArray, maxSide: Int, quality: Int): ByteArray = use(img) { bmp ->
-        val f = maxSide.toDouble() / max(bmp.width, bmp.height)
-        val out = if (f < 1.0) {
-            Bitmap.createScaledBitmap(bmp, max(1, (bmp.width * f).roundToInt()), max(1, (bmp.height * f).roundToInt()), true)
-        } else bmp
-        try { out.encode(Bitmap.CompressFormat.JPEG, quality) } finally { if (out !== bmp) out.recycle() }
+    override fun toJpeg(img: ByteArray, maxSide: Int, quality: Int): ByteArray {
+        // Sampled decode: shrink while decoding (largest power of two that
+        // keeps the long edge >= maxSide), so a full-resolution original is
+        // never materialised just to be scaled to maxSide right after. The
+        // encoded result is identical in size and quality to a full decode.
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(img, 0, img.size, bounds)
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "not a decodable image" }
+        var sample = 1
+        while (sample < 64 && max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bmp = BitmapFactory.decodeByteArray(img, 0, img.size, opts)
+            ?: throw IllegalArgumentException("not a decodable image")
+        try {
+            val f = maxSide.toDouble() / max(bmp.width, bmp.height)
+            val out = if (f < 1.0) {
+                Bitmap.createScaledBitmap(bmp, max(1, (bmp.width * f).roundToInt()), max(1, (bmp.height * f).roundToInt()), true)
+            } else bmp
+            try { return out.encode(Bitmap.CompressFormat.JPEG, quality) } finally { if (out !== bmp) out.recycle() }
+        } finally {
+            bmp.recycle()
+        }
     }
 
     override fun drawFrame(img: ByteArray, box: IntArray, expandPx: Int, strokePx: Int): ByteArray = use(img) { bmp ->

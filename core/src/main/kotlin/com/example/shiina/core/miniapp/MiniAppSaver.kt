@@ -33,7 +33,7 @@ data class SaveRequest(
 
 sealed interface SaveOutcome {
     /** Built, or saved as a new version; [steps] is what migration did, one English sentence per step, empty when there was no migration. */
-    data class Saved(val entry: MiniAppEntry, val created: Boolean, val steps: List<String>) : SaveOutcome
+    data class Saved(val entry: MiniAppEntry, val created: Boolean, val steps: List<String>, val placeholderUi: String? = null) : SaveOutcome
 
     /** The request itself or the manifest is at fault, each English message verbatim (patch and manifest-check messages passed through as-is). */
     data class Invalid(val issues: List<String>) : SaveOutcome
@@ -99,12 +99,24 @@ class MiniAppSaver(
 
     private suspend fun create(req: SaveRequest): SaveOutcome {
         val json = req.manifest
-            ?: return invalid("manifest: required when creating a mini app (manifestPatch only changes an existing one)")
+            ?: return invalid("manifest: required when creating a mini app — send manifest first, then save files in a follow-up save with the returned id and baseVersion (manifestPatch only changes an existing one)")
         req.files.firstOrNull { it.content == null || it.edits.isNotEmpty() || it.delete }
             ?.let { return invalid("files.${it.path}: only content is allowed when creating a mini app") }
         val m = decode(json).getOrElse { return invalid(it) }
         val files = PackagePatch.files(emptyMap(), req.files).getOrElse { return invalid(it) }
-        return createChecked(m, files, req.origin, req.conversationId, req.note)
+        // Manifest-first creation: a creation call carrying only the manifest
+        // (two large params in one call are easy for a model to lose one of)
+        // still succeeds; the missing UI entry gets a minimal placeholder the
+        // follow-up files-only save replaces. Imports stay strict (install()).
+        val placeholder = if (m.ui in files) null else m.ui
+        val staged = if (placeholder == null) files else files + (placeholder to placeholderUi(m.name))
+        return createChecked(m, staged, req.origin, req.conversationId, req.note, placeholder)
+    }
+
+    private fun placeholderUi(name: String): ByteArray {
+        val title = name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return "<!doctype html><html><head><meta charset=\"utf-8\"><title>$title</title></head><body><p>$title</p></body></html>"
+            .toByteArray(Charsets.UTF_8)
     }
 
     /** Shared by create and import: manifest check -> trial run -> create. */
@@ -114,11 +126,12 @@ class MiniAppSaver(
         origin: AppOrigin,
         conversationId: String?,
         note: String,
+        placeholderUi: String? = null,
     ): SaveOutcome {
         ManifestCheck.issues(m, files.keys).ifNotEmpty { return SaveOutcome.Invalid(it) }
         probe.probe(m, files).ifNotEmpty { return SaveOutcome.ProbeFailed(it) }
         val entry = store.create(m, files, origin, conversationId, note)
-        return SaveOutcome.Saved(entry, created = true, steps = emptyList())
+        return SaveOutcome.Saved(entry, created = true, steps = emptyList(), placeholderUi = placeholderUi)
     }
 
     private suspend fun edit(id: String, req: SaveRequest): SaveOutcome {

@@ -194,8 +194,13 @@ private fun AttachmentThumb(uri: Uri, size: Dp) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     val maxPx = with(androidx.compose.ui.platform.LocalDensity.current) { (size * 2).roundToPx() }
-    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, uri) {
-        value = withContext(Dispatchers.IO) { decodeThumbnail(context, uri, maxPx) }
+    val cacheKey = "uri:$uri:$maxPx"
+    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = AttachmentThumbCache.get(cacheKey), uri, maxPx,
+    ) {
+        value = AttachmentThumbCache.get(cacheKey) ?: withContext(Dispatchers.IO) {
+            decodeThumbnail(context, uri, maxPx)?.also { AttachmentThumbCache.put(cacheKey, it) }
+        }
     }
     Box(
         modifier = Modifier.size(size).clip(RoundedCornerShape(8.dp)).background(c.surface),

@@ -641,6 +641,18 @@ class ChatLoopRunner(
             screenControl = com.example.shiina.keepalive.A11yScreenControl.create(
                 context, spec.id.value, runManualControl,
             )
+            // Attachment routing: only an explicitly picked Vision model
+            // (a Vision pick different from Main's) outranks Main for runs
+            // carrying image attachments (see goalImages below). Unset /
+            // "Use main model" / blank resolves Vision to Main in
+            // RoleChoices, so it is never explicit and Main runs as before.
+            val visionExplicit = runCatching {
+                val roles = RoleChoices.effectiveRoles(appCtx)
+                val v = roles[ModelRole.Vision]
+                val m = roles[ModelRole.Main]
+                v != null && m != null &&
+                    (v.provider.name != m.provider.name || v.model != m.model)
+            }.getOrDefault(false)
             // P4 vision: persisted vision pick (RoleChoices Vision role) built
             // like Shiina's snapshot.vision, plus its fallback chain.
             // Shiina's RunToolStage shares one service with children.
@@ -895,20 +907,52 @@ class ChatLoopRunner(
             } else {
                 null
             }
-            // Attached images, encoded here on IO (never the caller's thread) through the one
-            // model-image path: JPEG, long edge 1280. Unreadable files become no image part and
-            // keep only their Attachment: line in the goal text.
+            // Attached images, on IO (never the caller's thread): a copy that
+            // is already model-ready (JPEG, long edge <=1280 — what background
+            // inbox prep produces) goes as-is; everything else takes the one
+            // model-image path (JPEG, long edge 1280, quality 80). Unreadable
+            // files become no image part and keep only their Attachment: line.
             val goalImages = goalImageFiles.filter { it.isFile }.mapNotNull { file ->
                 runCatching {
-                    com.example.shiina.core.screen.vision.ModelImage.part(
-                        file.readBytes(), com.example.shiina.media.BitmapImageOps,
-                    ) as? com.example.shiina.core.model.Part.Image
+                    val bytes = file.readBytes()
+                    val isJpeg = bytes.size >= 3 &&
+                        bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+                    val size = if (isJpeg) runCatching { com.example.shiina.media.BitmapImageOps.size(bytes) }.getOrNull() else null
+                    if (size != null && maxOf(size.first, size.second) <= com.example.shiina.core.screen.vision.ModelImage.MAX_SIDE) {
+                        com.example.shiina.core.model.Part.Image(
+                            java.util.Base64.getEncoder().encodeToString(bytes),
+                            "image/jpeg", size.first, size.second, null,
+                        )
+                    } else {
+                        com.example.shiina.core.screen.vision.ModelImage.part(
+                            bytes, com.example.shiina.media.BitmapImageOps,
+                        ) as? com.example.shiina.core.model.Part.Image
+                    }
                 }.getOrNull()
             }
-            val oneShotMain = RetryingChatModel(listOf(effectiveModel) + fallbackModels)
+            // Attachment runs go to the Vision model first (when one is
+            // explicitly picked and differs from Main), then Main, then the
+            // usual fallbacks: the opening images ride EVERY model call of
+            // the loop, so a text-only Main first would be refused the
+            // images before ever seeing them. No attachments (or no explicit
+            // Vision pick) keeps the plain Main-first chain untouched.
+            val visionPrimary = visionService?.chain?.firstOrNull()
+            val useVisionForAttachments = goalImages.isNotEmpty() && visionExplicit &&
+                visionPrimary != null && visionPrimary.name != effectiveMainModelId
+            val agentModel = if (useVisionForAttachments) visionPrimary!! else effectiveModel
+            val agentFallbacks: List<com.example.shiina.core.model.ChatModel> =
+                if (useVisionForAttachments) {
+                    onEvent(RunEvent.State(System.currentTimeMillis(), "attachment_vision_first", visionPrimary!!.name))
+                    (listOf(effectiveModel) + visionService!!.chain.drop(1) + fallbackModels)
+                        .distinctBy { it.name }
+                        .filter { it !== visionPrimary }
+                } else {
+                    fallbackModels
+                }
+            val oneShotMain = RetryingChatModel(listOf(agentModel) + agentFallbacks)
             val oneShotLight = lightModel?.let { RetryingChatModel(listOf(it) + lightFallbacks) }
             val agent = AgentLoop(
-                effectiveModel,
+                agentModel,
                 tools,
                 basePrompt,
                 maxSteps = AgentLoop.UNLIMITED_STEPS,
@@ -967,11 +1011,13 @@ class ChatLoopRunner(
                         if (devOptions.verboseLoopLog) DiagLog.record("route_decision", detail)
                     }
                 } else null,
-                router = routedLight?.let { ModelRouter(effectiveModel, it, fallbacks = lightFallbacks) },
-                stagePlanner = lightModel ?: effectiveModel,
+                // Light routing off for attachment runs: the light model may
+                // not accept the opening images every call carries.
+                router = if (useVisionForAttachments) null else routedLight?.let { ModelRouter(effectiveModel, it, fallbacks = lightFallbacks) },
+                stagePlanner = if (useVisionForAttachments) agentModel else lightModel ?: effectiveModel,
                 stages = taskStages,
                 trace = runTrace,
-                modelFallbacks = fallbackModels,
+                modelFallbacks = agentFallbacks,
                 // Opening-fact seams (see the setup block above): installed
                 // apps for candidate matching, the persona label, and the
                 // post-run judge/stop writer over the one-shot chains.

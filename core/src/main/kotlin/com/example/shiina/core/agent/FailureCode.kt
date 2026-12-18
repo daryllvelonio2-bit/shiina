@@ -30,6 +30,8 @@ sealed interface FailureCode {
     data class ModelNotFound(val model: String, val detail: String) : FailureCode
     data class ModelNotAvailable(val model: String) : FailureCode
     data class ToolsUnsupported(val model: String) : FailureCode
+    /** [detail] is the server's wording (trailing period removed), empty when absent; [model] empty when unknown. */
+    data class ImageUnsupported(val model: String, val detail: String = "") : FailureCode
     data object ContextTooLong : FailureCode
     data object ContentRefused : FailureCode
     data class ReasoningEffortRejected(val detail: String) : FailureCode
@@ -67,6 +69,7 @@ sealed interface FailureCode {
             is ModelError.ModelNotFound -> ModelNotFound(e.model, if (e.detail.isEmpty()) "" else quoted(e.detail))
             is ModelError.ModelNotAvailable -> ModelNotAvailable(e.model)
             is ModelError.ToolsUnsupported -> ToolsUnsupported(e.model)
+            is ModelError.ImageUnsupported -> ImageUnsupported(e.model, if (e.detail.isEmpty()) "" else quoted(e.detail))
             is ModelError.ContextTooLong -> ContextTooLong
             is ModelError.ContentRefused -> ContentRefused
             is ModelError.ReasoningEffortRejected -> ReasoningEffortRejected(quoted(e.detail))
@@ -138,6 +141,10 @@ object FailureTexts {
             "Model \"${code.model.ifEmpty { "the current model" }}\" is not enabled for this account, or the account lacks permission. Go to Settings > Models to pick another model, or enable it in the provider console."
         is FailureCode.ToolsUnsupported ->
             "Model \"${code.model.ifEmpty { "the current model" }}\" does not support tool calls, and Shiina needs tools to work. Go to Settings > Models to pick a model that supports tool calls."
+        is FailureCode.ImageUnsupported ->
+            "Model \"${code.model.ifEmpty { "the current model" }}\" refused the attached image because it does not accept images, so Shiina could not read it." +
+                (if (code.detail.isEmpty()) "" else " Server reply: ${code.detail}.") +
+                " Set a vision-capable model in Settings > Models > Vision, or pick a main model that accepts images, then send the image again."
         FailureCode.ContextTooLong -> "The conversation exceeds the model's context length. Use a model with a longer context, or split the task into smaller pieces."
         FailureCode.ContentRefused -> "The model refused this content. Adjust the task description or switch models."
         is FailureCode.ReasoningEffortRejected ->

@@ -18,7 +18,7 @@ internal object Failover {
     fun nextIndex(e: ModelError, fromIndex: Int, chainSize: Int): Int? = when (e) {
         is ModelError.TaskBudgetExceeded -> null
         is ModelError.QuotaExceeded, is ModelError.Auth, is ModelError.IllegalHeader, is ModelError.ModelNotFound, is ModelError.ModelNotAvailable,
-        is ModelError.ToolsUnsupported, is ModelError.SignInExpired, is ModelError.AccountPlanNotAllowed,
+        is ModelError.ToolsUnsupported, is ModelError.ImageUnsupported, is ModelError.SignInExpired, is ModelError.AccountPlanNotAllowed,
         is ModelError.ChatGptLimitReached, is ModelError.ChatGptNotEligible,
         is ModelError.RateLimited, is ModelError.Network, is ModelError.StreamCut,
         // Group currently has nobody available/exhausted: already cannot switch within the group, so let the chain move to the next

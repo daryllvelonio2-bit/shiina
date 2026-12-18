@@ -32,7 +32,7 @@ object FailoverPolicy {
         is ModelError.Proxy -> e.failure == ProxyFailure.Unreachable
         is ModelError.Server -> e.status >= 500 || e.status == 429
         is ModelError.Auth, is ModelError.QuotaExceeded, is ModelError.ModelNotFound, is ModelError.ModelNotAvailable,
-        is ModelError.ToolsUnsupported, is ModelError.ChatGptLimitReached, is ModelError.ChatGptNotEligible,
+        is ModelError.ToolsUnsupported, is ModelError.ImageUnsupported, is ModelError.ChatGptLimitReached, is ModelError.ChatGptNotEligible,
         is ModelError.SignInExpired, is ModelError.AccountPlanNotAllowed -> true
         else -> false
     }

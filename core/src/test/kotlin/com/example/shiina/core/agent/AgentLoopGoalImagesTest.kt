@@ -2,6 +2,7 @@ package com.example.shiina.core.agent
 
 import com.example.shiina.core.model.Author
 import com.example.shiina.core.model.Message
+import com.example.shiina.core.model.ModelError
 import com.example.shiina.core.model.Part
 import com.example.shiina.core.assembly.toolDispatcher
 import com.example.shiina.core.testing.answerReply
@@ -33,5 +34,33 @@ class AgentLoopGoalImagesTest {
         val m = FakeModel(answerReply("A cat."))
         AgentLoop(m, toolDispatcher(FakeScreen()), "BASE", goalImages = listOf(photo)).run(goal)
         assertTrue(m.requests.first().flatMap { it.parts }.filterIsInstance<Part.Image>().isNotEmpty())
+    }
+
+    /** First model refusing the images (generic HTTP 400 naming images) fails over to the next model at once: no same-model retry, the next model answers. */
+    @Test fun imageRefusalFailsOverToTheNextModel() = runTest {
+        val refusing = FakeModel(ModelError.Server(400, "this model does not support image input"))
+        val next = FakeModel(answerReply("A cat."))
+        val state = AgentLoop(
+            refusing, toolDispatcher(FakeScreen()), "BASE",
+            goalImages = listOf(photo), modelFallbacks = listOf(next),
+        ).run(goal)
+        assertTrue(state.toString(), state is TaskState.Succeeded)
+        assertEquals(1, refusing.requests.size)
+        assertEquals(1, next.requests.size)
+    }
+
+    /** Every model refusing the images ends the task with the plain image-refusal wording, not a generic service error. */
+    @Test fun imageRefusalEverywhereEndsWithClearMessage() = runTest {
+        val refusing = FakeModel(ModelError.Server(400, "this model does not support image input"))
+        val alsoRefusing = FakeModel(ModelError.Server(400, "vision is not supported"))
+        val state = AgentLoop(
+            refusing, toolDispatcher(FakeScreen()), "BASE",
+            goalImages = listOf(photo), modelFallbacks = listOf(alsoRefusing),
+        ).run(goal)
+        assertTrue(state.toString(), state is TaskState.Failed)
+        val reason = (state as TaskState.Failed).reason
+        assertTrue(reason, "refused the attached image" in reason)
+        assertTrue(reason, "Settings > Models > Vision" in reason)
+        assertTrue(state.code.toString(), (state.code as? FailureCode.ChainFailed)?.primary is FailureCode.ImageUnsupported)
     }
 }

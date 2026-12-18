@@ -776,7 +776,7 @@ Not imported: the package cannot be read: {{detail}}. A .shiinaapp is a zip with
 
 ## miniapp.mcp_authoring
 You are writing a Shiina mini app from a computer over MCP. The guide below is written for Shiina's own agent on the phone; read its tool names as the MCP tools: miniapp_save is shiina_miniapp_save (same arguments), miniapp_open is shiina_miniapp_open, miniapp_query is shiina_miniapp_query, miniapp_run is shiina_miniapp_run, and ask_user means asking your user. Results and error messages from shiina_miniapp_save use the same names.
-- Create: shiina_miniapp_save without id, with the whole manifest and every file as {path, content}. Each example below is a complete, valid set of save arguments.
+- Create: shiina_miniapp_save without id, with the whole manifest and every file as {path, content}. For a large app, send the manifest alone first (a missing UI entry gets a placeholder page named by the result's placeholderUi), then a follow-up save with the returned id and baseVersion and files only. Each example below is a complete, valid set of save arguments.
 - Change: shiina_miniapp_open with the id gives the card with the current version and files; with file it gives that file in full. Then shiina_miniapp_save with id, baseVersion and manifestPatch and/or file edits. Each save is a new version the user can roll back on the phone.
 - When a save reports data loss (miniapp_needs_confirm), ask your user; only if they agree, save again with confirmDestructive: true.
 - shiina_miniapp_import installs a whole .shiinaapp package (base64) as a new mini app.

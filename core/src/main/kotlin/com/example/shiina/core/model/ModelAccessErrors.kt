@@ -11,6 +11,7 @@ import kotlinx.serialization.json.contentOrNull
  * Shared by all adapters: when an HTTP 400 / 403 / 404 error body says "this model will not work" rather than that the Key or the request itself is wrong, recognize which kind it is.
  * Providers word their errors differently, so only these kinds of phrasing are looked for in the body (case-insensitive):
  * - Tool calling unsupported ("does not support tools", "function calling is not supported", ...) -> [ModelError.ToolsUnsupported];
+ * - Image input refused by this model ("does not support image input", "vision is not supported", ...) -> [ModelError.ImageUnsupported], carrying the server's own words;
  * - This model cannot go through the current endpoint (the provider requires a different endpoint shape, e.g. "Model ... must be called via /messages",
  *   "unsupported_model", ..., see [ENDPOINT_MISMATCH]) -> [ModelError.ModelNotAvailable], carrying the server's own words:
  *   only a different model or endpoint type works; handled like "this account cannot use it", moving on to the next one;
@@ -31,6 +32,20 @@ object ModelAccessErrors {
         "does not support tools", "does not support tool", "doesn't support tools", "tools is not supported", "tools are not supported",
         "tool use is not supported", "tool calling is not supported", "function calling is not supported",
         "does not support function calling", "tool calling is not supported", "function call is not supported", "tools are not supported",
+    )
+
+    private val IMAGE_UNSUPPORTED = listOf(
+        "does not support image", "doesn't support image", "does not support vision", "doesn't support vision",
+        "image input is not supported", "image inputs are not supported", "image input not supported",
+        "image is not supported", "images are not supported", "vision is not supported", "vision not supported",
+        "does not accept image", "does not accept images", "cannot accept image", "cannot accept images",
+        "does not support multimodal", "multimodal input is not supported", "no vision support",
+        "unsupported image input", "image_url is not supported", "image_url not supported",
+    )
+
+    /** "does not support <recent words> image/vision/multimodal" or "<image/vision> ... not supported": providers word refusals many ways. */
+    private val IMAGE_UNSUPPORTED_REGEX = Regex(
+        """(?:does not support|doesn't support|not support|no support for)[^.\n]{0,24}?(?:image|vision|multimodal)|(?:image|images|vision|multimodal)[^.\n]{0,24}?(?:is not supported|are not supported|not supported)""",
     )
 
     private val NOT_AVAILABLE = listOf(
@@ -82,6 +97,8 @@ object ModelAccessErrors {
         if (status != 400 && status != 403 && status != 404) return null
         return when {
             TOOLS_UNSUPPORTED.any { it in lower } -> ModelError.ToolsUnsupported(model)
+            status == 400 && (IMAGE_UNSUPPORTED.any { it in lower } || IMAGE_UNSUPPORTED_REGEX.containsMatchIn(lower)) ->
+                ModelError.ImageUnsupported(model, detail(body))
             ENDPOINT_MISMATCH.any { it in lower } && aboutTheModel(lower, body, model) -> ModelError.ModelNotAvailable(model, detail(body), status)
             NOT_AVAILABLE.any { it in lower } || MODEL_RETIRED.containsMatchIn(lower) -> ModelError.ModelNotAvailable(model, detail(body), status)
             status != 404 && NOT_FOUND.any { it in lower } -> ModelError.ModelNotFound(model, jsonDetail(body))

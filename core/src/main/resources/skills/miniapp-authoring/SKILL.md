@@ -146,6 +146,8 @@ All return Promises and only ever address this one mini app.
 
 `miniapp_save` without an id: manifest is the whole manifest, each file in files gets its content (at least the UI entry), and note says in one sentence what was done this time. app.json never goes into files; the manifest is given only via manifest. Before saving, the runtime checks the manifest and trial-runs the UI on an invisible page; problems are returned one by one and nothing is saved -- fix them in the original and save again.
 
+For a large app, stage it in two smaller saves (one big call carrying both a whole manifest and whole files is easy to send incompletely): (1) `miniapp_save` with the manifest alone — if the UI entry file is missing, a minimal placeholder page is created at the manifest's ui path and the result carries `placeholderUi` with that path; (2) a follow-up `miniapp_save` with the returned id and baseVersion and files only, giving the real UI file content to replace the placeholder. A files-only call cannot create an app (manifest is required first).
+
 Only an ok result counts as done, and a mini-app card appears below the reply. Tell the user its name and how to use it; when it has data sources, use feedsOff in the result to tell the user where to turn them on (open the mini app -> menu -> 'Data sources'; notification sources also need notification access granted to Shiina) -- never turn them on yourself. This conversation becomes its editing conversation.
 
 ## Editing

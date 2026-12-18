@@ -807,6 +807,6 @@ private fun ParitySection(
             value = if (expanded) "Hide" else "Show",
             first = true,
         ) { onToggle() }
-        AnimatedVisibility(visible = expanded) { content() }
+        AnimatedVisibility(visible = expanded) { Column(Modifier.fillMaxWidth()) { content() } }
     }
 }

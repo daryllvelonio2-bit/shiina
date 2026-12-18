@@ -33,6 +33,19 @@ class ModelAccessErrorsTest {
         assertTrue(ModelAccessErrors.of(400, """{"error":{"message":"Function calling is not supported for this model"}}""", "x") is ModelError.ToolsUnsupported)
     }
 
+    /** A 400 saying this model takes no images: recognised as image-unsupported, carrying the server's own words, so the caller can move to the next model and say plainly why. */
+    @Test fun modelRefusesImageInput() {
+        val e = ModelAccessErrors.of(400, """{"error":{"message":"gemma does not support image input"}}""", "gemma") as ModelError.ImageUnsupported
+        assertEquals("gemma", e.model)
+        assertEquals("gemma does not support image input", e.detail)
+        assertTrue(ModelAccessErrors.of(400, """{"error":{"message":"This model does not support vision"}}""", "x") is ModelError.ImageUnsupported)
+        assertTrue(ModelAccessErrors.of(400, """{"error":{"message":"image_url is not supported for this model"}}""", "x") is ModelError.ImageUnsupported)
+        assertTrue(ModelAccessErrors.of(400, """{"error":{"message":"model does not support images"}}""", "x") is ModelError.ImageUnsupported)
+        // Only a 400 refusal counts; other statuses and unrelated request errors stay with the caller
+        assertNull(ModelAccessErrors.of(403, """{"error":{"message":"does not support image input"}}""", "x"))
+        assertNull(ModelAccessErrors.of(400, """{"error":{"message":"Invalid value for 'temperature': 3"}}""", "x"))
+    }
+
     /** A 400 / 403 saying there is no such model: recognised as model-not-found, carrying the original words; a 404 saying nothing else is left to the caller as usual. */
     @Test fun modelNotFoundInsideOtherStatuses() {
         val nf = ModelAccessErrors.of(400, """{"error":{"message":"Model Not Exist","type":"invalid_request_error"}}""", "m") as ModelError.ModelNotFound

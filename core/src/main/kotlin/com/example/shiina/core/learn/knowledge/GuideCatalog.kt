@@ -7,8 +7,6 @@ import com.example.shiina.core.learn.skills.PersonalSkills
 import com.example.shiina.core.learn.skills.PluginSkills
 import com.example.shiina.core.learn.skills.SkillStatus
 import com.example.shiina.core.learn.teach.TeachSkill
-import com.example.shiina.core.model.takeWhole
-
 /** Built-in App knowledge (kind `app`), site knowledge (`site`), skills (`skill`), the user's personal skills (`personal`), or plugin skills (`plugin`); [files] are the readable files (main file first, the rest attachments). */
 data class GuideInfo(
     val kind: String,
@@ -48,7 +46,6 @@ const val SANDBOX_TOOLS_NOTE = "(Note: scripts marked runnable can be run with r
 
 /** Note for injected reference material and knowledge_read / skill_read, depending on whether sandbox tools are provided. */
 fun toolsNote(sandboxAvailable: Boolean): String = if (sandboxAvailable) SANDBOX_TOOLS_NOTE else UNAVAILABLE_TOOLS_NOTE
-const val VIEW_LIMIT = 12_000
 const val FIND_LIMIT = 10
 /** Score threshold for the App/site knowledge index by task text at task start: name/display name/alias must at least partially match. */
 const val RECOMMEND_MIN_SCORE = 60
@@ -155,8 +152,7 @@ class GuideCatalog private constructor(
             return GuideView.Failed("file_not_found", "No file '$path' in ${info.kind}:${info.name}. Available: ${info.files.joinToString()}.")
         val text = (if (path == main) fullText(info) else read(info, path))
             ?: return GuideView.Failed("file_not_found", "File '$path' could not be read.")
-        val cut = text.length > VIEW_LIMIT
-        return GuideView.Found(info, path, note + "\n" + (if (cut) text.takeWhole(VIEW_LIMIT) + "\n…(truncated; use file_path to view the other files)" else text), cut, text.length)
+        return GuideView.Found(info, path, note + "\n" + text, false, text.length)
     }
 
     // A broken personal skill errors explicitly and never falls back to a same-named built-in skill
@@ -167,8 +163,7 @@ class GuideCatalog private constructor(
             val bytes = personal?.readFile(info.name, path) ?: return GuideView.Failed("file_not_found", "File '$path' could not be read.")
             val text = bytes.takeIf { b -> b.none { it == 0.toByte() } }?.let { runCatching { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(it)).toString() }.getOrNull() }
                 ?: return GuideView.Found(info, path, "(Binary file, ${bytes.size} bytes, at ${ImportedSkillNote.sandboxDir(info.name)}/$path; open it with a script or run_command.)", false, 0)
-            val cut = text.length > VIEW_LIMIT
-            return GuideView.Found(info, path, if (cut) text.takeWhole(VIEW_LIMIT) + "\n…(truncated; read the rest with read_file at ${ImportedSkillNote.sandboxDir(info.name)}/$path)" else text, cut, text.length)
+            return GuideView.Found(info, path, text, false, text.length)
         }
         val body = personalEntries().find { it.info.name == info.name }?.body
             ?: return GuideView.Failed("personal_skill_invalid",
@@ -179,8 +174,7 @@ class GuideCatalog private constructor(
             ImportedSkillNote.note(info.name, meta, s.origin, sandbox = note == SANDBOX_TOOLS_NOTE) + "\n" +
                 ImportedSkillNote.resolvePaths(body, info.name, meta.name)
         } else body
-        val cut = text.length > VIEW_LIMIT
-        return GuideView.Found(info, SKILL_FILE, if (cut) text.takeWhole(VIEW_LIMIT) + "\n…(truncated)" else text, cut, text.length)
+        return GuideView.Found(info, SKILL_FILE, text, false, text.length)
     }
 
     // Plugin skills are third-party content: mark the source and treat the body as untrusted
@@ -192,8 +186,7 @@ class GuideCatalog private constructor(
             ?: return GuideView.Failed("file_not_found", "Plugin skill ${info.name} could not be read; the plugin may have been disabled or removed.")
         val pluginId = info.name.substringBefore('/')
         val text = "(third-party plugin skill: $pluginId)\n$note\n$body"
-        val cut = text.length > VIEW_LIMIT
-        return GuideView.Found(info, path, if (cut) text.takeWhole(VIEW_LIMIT) + "\n…(truncated)" else text, cut, text.length)
+        return GuideView.Found(info, path, text, false, text.length)
     }
 
     /** Body of the main file (APP.md / SITE.md / SKILL.md), header removed. Null for a broken personal skill. */

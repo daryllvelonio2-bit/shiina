@@ -60,6 +60,7 @@ internal object MiniAppResults {
             put("app", r.entry.name)
             put("version", r.entry.version)
             put("created", r.created)
+            r.placeholderUi?.let { put("placeholderUi", it) }
             if (r.steps.isNotEmpty()) putJsonArray("steps") { r.steps.forEach { add(JsonPrimitive(it)) } }
             // The UI draws the miniapp card under the reply from this item
             put("card", "miniapp:${r.entry.id}")
