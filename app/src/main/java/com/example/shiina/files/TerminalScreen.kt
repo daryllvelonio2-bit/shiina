@@ -31,10 +31,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -43,6 +45,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
@@ -112,6 +115,7 @@ fun TerminalRoot(
         mutableStateOf(TextFieldValue(TEXT_SENTINEL, TextRange(TEXT_SENTINEL.length)))
     }
     val inputFocus = remember(workspace) { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     // P139: a host-supplied shell wins; otherwise a shell opens here
     // automatically once the runtime probe says Ready (openShell refuses
     // honestly until the launcher itself is wired — that refusal is shown,
@@ -166,7 +170,14 @@ fun TerminalRoot(
     }
 
     LaunchedEffect(liveShell) {
-        if (liveShell != null) runCatching { inputFocus.requestFocus() }
+        if (liveShell != null) {
+            // Wait for the hidden editor to be attached, then focus it and
+            // explicitly raise the IME: requestFocus alone does not show the
+            // soft keyboard on Android.
+            withFrameNanos { }
+            runCatching { inputFocus.requestFocus() }
+            keyboard?.show()
+        }
     }
 
     fun sendInput(bytes: ByteArray) {
@@ -284,7 +295,10 @@ fun TerminalRoot(
                 Column(
                     modifier = Modifier.fillMaxSize()
                         .verticalScroll(termScroll)
-                        .clickable { runCatching { inputFocus.requestFocus() } }
+                        .clickable {
+                            runCatching { inputFocus.requestFocus() }
+                            keyboard?.show()
+                        }
                         .padding(12.dp),
                 ) {
                     Text(
@@ -311,6 +325,7 @@ fun TerminalRoot(
                     onValueChange = { onHiddenChange(it) },
                     modifier = Modifier.align(Alignment.BottomStart).size(8.dp)
                         .focusRequester(inputFocus)
+                        .onFocusChanged { if (it.isFocused) keyboard?.show() }
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when (event.key) {
