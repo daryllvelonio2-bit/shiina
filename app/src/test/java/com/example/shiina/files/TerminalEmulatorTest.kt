@@ -77,4 +77,44 @@ class TerminalEmulatorTest {
         val snap = emu.feed("╭─╮\r│x│")
         assertEquals("│x│", snap.lines[0])
     }
+
+    @Test
+    fun fullWidthLineWrapsOnlyOnNextPrintableChar() {
+        val emu = TerminalEmulator(4, 3)
+        val snap = emu.feed("abcdX")
+        assertEquals(listOf("abcd", "X"), snap.lines)
+        assertEquals(1, snap.cursorRow)
+        assertEquals(1, snap.cursorCol)
+    }
+
+    @Test
+    fun fullWidthLineThenCrLfDoesNotSkipALine() {
+        val emu = TerminalEmulator(4, 3)
+        val snap = emu.feed("abcd\r\nX")
+        assertEquals(listOf("abcd", "X"), snap.lines)
+    }
+
+    @Test
+    fun cursorUpFromLastColumnOverwritesLastCellNotNextLine() {
+        val emu = TerminalEmulator(4, 3)
+        val snap = emu.feed("abcd\u001B[AX")
+        assertEquals(listOf("abcX"), snap.lines)
+        assertEquals(0, snap.cursorRow)
+    }
+
+    @Test
+    fun lineFeedFromLastColumnKeepsColumnWithoutPhantomLine() {
+        val emu = TerminalEmulator(4, 3)
+        val snap = emu.feed("abcd\nX")
+        assertEquals(listOf("abcd", "   X"), snap.lines)
+    }
+
+    @Test
+    fun altScreenFullWidthRowsStayAlignedWhenRewritten() {
+        val emu = TerminalEmulator(4, 2)
+        emu.feed("\u001B[?1049habcd\r\nwxyz")
+        val snap = emu.feed("\u001B[2;1Hhi")
+        assertTrue(snap.altScreen)
+        assertEquals(listOf("abcd", "hiyz"), snap.lines)
+    }
 }

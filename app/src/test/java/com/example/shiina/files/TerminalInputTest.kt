@@ -1,0 +1,40 @@
+package com.example.shiina.files
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The invisible IME editor's diff: only the change streams to the shell
+ * (inserted UTF-8, DEL per deleted char), so a batched IME Send such as
+ * "text\n" sends the text once and then submits instead of dropping or
+ * duplicating it in the prompt.
+ */
+class TerminalInputTest {
+
+    @Test
+    fun appendStreamsOnlyInsertedText() {
+        assertArrayEquals(", hi".toByteArray(Charsets.UTF_8), inputDiffBytes("", ", hi"))
+        assertArrayEquals("!".toByteArray(Charsets.UTF_8), inputDiffBytes(", hi", ", hi!"))
+    }
+
+    @Test
+    fun deletionSendsOneDelPerChar() {
+        assertArrayEquals(byteArrayOf(127), inputDiffBytes("abc", "ab"))
+        assertArrayEquals(byteArrayOf(127, 127), inputDiffBytes("abc", "a"))
+    }
+
+    @Test
+    fun deletionWithInsertSendsDelsThenInsert() {
+        assertArrayEquals(
+            byteArrayOf(127, 127, 'x'.code.toByte()),
+            inputDiffBytes("abc", "ax"),
+        )
+    }
+
+    @Test
+    fun unchangedSendsNothing() {
+        assertTrue(inputDiffBytes("hi", "hi").isEmpty())
+        assertTrue(inputDiffBytes("", "").isEmpty())
+    }
+}

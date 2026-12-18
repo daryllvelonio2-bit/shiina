@@ -3,7 +3,6 @@ package com.example.shiina.files
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,6 +39,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -146,7 +146,6 @@ fun TerminalRoot(
     val termScope = rememberCoroutineScope()
     val scroll = rememberScrollState()
     val termScroll = rememberScrollState()
-    val termHScroll = rememberScrollState()
     // Ordered writer queue: one writer coroutine instead of a new Thread
     // per keystroke, so fast typing cannot reorder or interleave bytes.
     val inputQueue = remember(workspace) { Channel<ByteArray>(Channel.UNLIMITED) }
@@ -170,13 +169,16 @@ fun TerminalRoot(
         textMeasurer.measure(AnnotatedString("M"), termTextStyle).size.height.toFloat()
     }
     val padPx = with(density) { 12.dp.toPx() }
+    // One spare cell on each axis: measurer cell sizes are whole pixels
+    // rounded down, so sizing to the exact fit overflows the surface by a
+    // few pixels — enough to scroll sideways/down and clip the prompt row.
     val measuredCols = if (surfaceWidthPx > 0 && cellWidthPx > 0f) {
-        (((surfaceWidthPx - padPx * 2) / cellWidthPx).toInt()).coerceIn(32, 200)
+        (((surfaceWidthPx - padPx * 2) / cellWidthPx).toInt() - 1).coerceIn(32, 200)
     } else {
         shellCols
     }
     val measuredRows = if (surfaceHeightPx > 0 && cellHeightPx > 0f) {
-        (((surfaceHeightPx - padPx * 2) / cellHeightPx).toInt()).coerceIn(8, 200)
+        (((surfaceHeightPx - padPx * 2) / cellHeightPx).toInt() - 1).coerceIn(8, 200)
     } else {
         shellRows
     }
@@ -191,7 +193,7 @@ fun TerminalRoot(
         shellError = null
         termScope.launch {
             try {
-                liveShell = effectivePort.openShell(workspace, shellCols, shellRows)
+                liveShell = effectivePort.openShell(workspace, measuredCols, measuredRows)
             } catch (e: Exception) {
                 shellError = e.message ?: e::class.simpleName
             } finally {
@@ -325,6 +327,16 @@ fun TerminalRoot(
     fun onInputChange(new: TextFieldValue) {
         val oldText = inputLine.text
         if (new.text.contains('\n') || new.text.contains('\r')) {
+            // An IME Send can arrive as one batch ("text\n") instead of
+            // per-keystroke edits: stream the part before the break first
+            // (the diff sends nothing for text already sent), then submit.
+            // Submitting outright dropped that batch, so the prompt on the
+            // far side received the text out of order or not at all.
+            val before = new.text.substringBefore('\n').substringBefore('\r')
+            if (before != oldText) {
+                val bytes = inputDiffBytes(oldText, before)
+                if (bytes.isNotEmpty()) sendInput(bytes)
+            }
             submitLine()
             return
         }
@@ -338,7 +350,6 @@ fun TerminalRoot(
         while (suffix < oldText.length - prefix && suffix < new.text.length - prefix &&
             oldText[oldText.lastIndex - suffix] == new.text[new.text.lastIndex - suffix]
         ) suffix++
-        val deleted = oldText.length - prefix - suffix
         val inserted = new.text.substring(prefix, new.text.length - suffix)
         if (inserted.isNotEmpty() && (ctrlArmed || altArmed)) {
             val hadCtrl = ctrlArmed
@@ -349,8 +360,10 @@ fun TerminalRoot(
             inputLine = TextFieldValue(left, TextRange(left.length))
             return
         }
-        if (deleted > 0) sendInput(ByteArray(deleted) { 127 })
-        if (inserted.isNotEmpty()) sendInput(inserted.toByteArray(Charsets.UTF_8))
+        // One combined write: separate DEL/insert writes could interleave
+        // with an extra-key tap between them and scramble the prompt text.
+        val bytes = inputDiffBytes(oldText, new.text)
+        if (bytes.isNotEmpty()) sendInput(bytes)
         inputLine = new
     }
 
@@ -397,13 +410,24 @@ fun TerminalRoot(
             Box(
                 // Opaque: the glass-theme surface is translucent (0.88) and
                 // lets the wallpaper wash through the cell grid.
+                // Fixed size, never panned: the PTY is sized to this surface
+                // (measuredCols/measuredRows) and clipToBounds pins the frame
+                // to it, so neither sideways nor upwards scrolling can pull
+                // the view away from a full-screen TUI's frame.
                 modifier = Modifier.weight(1f).fillMaxWidth().background(c.surface.copy(alpha = 1f))
+                    .clipToBounds()
                     .onSizeChanged { surfaceWidthPx = it.width; surfaceHeightPx = it.height },
             ) {
                 Column(
                     modifier = Modifier.fillMaxSize()
-                        .verticalScroll(termScroll)
-                        .horizontalScroll(termHScroll)
+                        // Alt-screen frames are pinned to the viewport (their
+                        // height is exactly the PTY rows); main-screen
+                        // scrollback keeps vertical scrolling. There is no
+                        // horizontal scrolling on either screen.
+                        .then(
+                            if (termSnapshot.altScreen) Modifier
+                            else Modifier.verticalScroll(termScroll),
+                        )
                         .clickable {
                             runCatching { inputFocus.requestFocus() }
                             keyboard?.show()
@@ -414,8 +438,9 @@ fun TerminalRoot(
                         if (termSnapshot.isEmpty) AnnotatedString("Shell output will appear here.") else termAnnotated,
                         // No soft wrap: a wrapped line breaks the cell grid a
                         // cursor-addressed frame was drawn on (right-aligned
-                        // text drops to a phantom next line). Overflow pans
-                        // horizontally instead of corrupting the layout.
+                        // text drops to a phantom next line). The grid is
+                        // sized to fit the surface, so any overflow is
+                        // clipped by the box instead of scrolling.
                         softWrap = false,
                         style = ShiinaType.Body.copy(
                             fontFamily = FontFamily.Monospace,
@@ -645,12 +670,19 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
     private var savedRow = 0
     private var savedCol = 0
     private var decGraphics = false
+    // DECAWM deferred wrap: set after writing the last column; the cursor
+    // stays in that cell until the next printable char actually wraps.
+    private var pendingWrap = false
 
     private enum class Parse { Normal, Esc, Csi, Osc, OscEsc, Str, StrEsc, Charset }
 
     private var parse = Parse.Normal
     private val csiParams = StringBuilder()
 
+    // feed() runs on the reader's IO thread while resize() runs on the main
+    // thread (surface measuring); locking the grid keeps a resize from
+    // landing mid-frame and splicing two frames together.
+    @Synchronized
     fun feed(text: String): TermSnapshot {
         for (ch in text) step(ch)
         return snapshot()
@@ -661,8 +693,10 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
      * full-screen TUI repaints itself in the new size when the PTY resize
      * delivers SIGWINCH, so its buffer is trimmed/padded to the new height.
      */
+    @Synchronized
     fun resize(newCols: Int, newRows: Int) {
         if (newCols == cols && newRows == rows) return
+        pendingWrap = false
         cols = newCols.coerceAtLeast(1)
         rows = newRows.coerceAtLeast(1)
         cursorCol = cursorCol.coerceIn(0, cols - 1)
@@ -673,6 +707,7 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
         }
     }
 
+    @Synchronized
     fun snapshot(): TermSnapshot {
         val out = lines.map { it.toString().trimEnd() }.toMutableList()
         while (out.size <= cursorRow) out.add("")
@@ -715,16 +750,28 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
     private fun normal(ch: Char) {
         when {
             ch == '\u001B' -> parse = Parse.Esc
-            ch == '\r' -> cursorCol = 0
+            ch == '\r' -> {
+                cursorCol = 0
+                pendingWrap = false
+            }
             ch == '\n' || ch == '\u000B' || ch == '\u000C' -> lineFeed()
-            ch == '\u0008' -> cursorCol = maxOf(0, cursorCol - 1)
-            ch == '\t' -> cursorCol = minOf(cols - 1, ((cursorCol / 8) + 1) * 8)
+            ch == '\u0008' -> {
+                cursorCol = maxOf(0, cursorCol - 1)
+                pendingWrap = false
+            }
+            ch == '\t' -> {
+                pendingWrap = false
+                cursorCol = minOf(cols - 1, ((cursorCol / 8) + 1) * 8)
+            }
             ch < ' ' || ch == '\u007F' -> Unit
             else -> putChar(if (decGraphics) decGraphicsChar(ch) else ch)
         }
     }
 
     private fun esc(ch: Char) {
+        // An escape sequence cancels a deferred wrap: the next printable
+        // char is placed by the sequence's cursor result, not by wrapping.
+        pendingWrap = false
         when (ch) {
             '[' -> {
                 csiParams.clear()
@@ -772,6 +819,10 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
             val v = parts.getOrNull(index) ?: 0
             return if (v <= 0) def else v
         }
+        // Cursor-addressing sequences cancel a deferred wrap (they place the
+        // cursor explicitly); SGR/erase leave it armed so the next printable
+        // char still wraps from the last column.
+        if (final in "ABCDEFfGHdsu`") pendingWrap = false
         when (final) {
             'A' -> cursorRow = maxOf(0, cursorRow - p(0, 1))
             'B' -> cursorRow += p(0, 1)
@@ -816,6 +867,16 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
     }
 
     private fun putChar(ch: Char) {
+        // Deferred wrap: a full-width TUI line ends exactly at the last
+        // column; wrapping eagerly here made the following CR/LF or cursor
+        // move start one line too low, shifting the rest of the frame and
+        // splicing prompt text into neighbouring lines. Wrap only when the
+        // next printable char actually arrives.
+        if (pendingWrap) {
+            pendingWrap = false
+            cursorCol = 0
+            lineFeed()
+        }
         if (cursorCol >= cols) {
             cursorCol = 0
             lineFeed()
@@ -824,10 +885,11 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
         val line = lines[cursorRow]
         while (line.length < cursorCol) line.append(' ')
         if (line.length == cursorCol) line.append(ch) else line[cursorCol] = ch
-        cursorCol++
+        if (cursorCol >= cols - 1) pendingWrap = true else cursorCol++
     }
 
     private fun lineFeed() {
+        pendingWrap = false
         if (cursorCol >= cols) cursorCol = cols - 1
         if (altScreen && cursorRow >= rows - 1) {
             lines.removeAt(0)
@@ -965,6 +1027,7 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
 
     private fun setAltScreen(on: Boolean) {
         if (on == altScreen) return
+        pendingWrap = false
         if (on) {
             mainLines = lines
             mainCursorRow = cursorRow
@@ -994,6 +1057,7 @@ internal class TerminalEmulator(private var cols: Int, private var rows: Int) {
         savedRow = 0
         savedCol = 0
         decGraphics = false
+        pendingWrap = false
     }
 
     private fun decGraphicsChar(ch: Char): Char = when (ch) {
@@ -1030,6 +1094,29 @@ private fun ExtraKey(label: String, modifier: Modifier = Modifier, armed: Boolea
             maxLines = 1,
         )
     }
+}
+
+/**
+ * Bytes to stream for an editor change [oldText] -> [newText]: one DEL (127)
+ * per deleted char, then the inserted text as UTF-8. Pure prefix/suffix diff;
+ * the shell-side cursor is at the end of its line, matching the editor's.
+ */
+internal fun inputDiffBytes(oldText: String, newText: String): ByteArray {
+    if (oldText == newText) return ByteArray(0)
+    var prefix = 0
+    while (prefix < minOf(oldText.length, newText.length) && oldText[prefix] == newText[prefix]) prefix++
+    var suffix = 0
+    while (suffix < oldText.length - prefix && suffix < newText.length - prefix &&
+        oldText[oldText.lastIndex - suffix] == newText[newText.lastIndex - suffix]
+    ) suffix++
+    val deleted = oldText.length - prefix - suffix
+    val inserted = newText.substring(prefix, newText.length - suffix)
+    val insertedBytes = inserted.toByteArray(Charsets.UTF_8)
+    if (deleted == 0) return insertedBytes
+    val out = ByteArray(deleted + insertedBytes.size)
+    for (i in 0 until deleted) out[i] = 127
+    insertedBytes.copyInto(out, deleted)
+    return out
 }
 
 /** Ctrl+letter -> control byte (Ctrl+C = 0x03, Ctrl+[ = Esc, Ctrl+? = DEL). */
