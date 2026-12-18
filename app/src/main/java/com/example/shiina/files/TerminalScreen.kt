@@ -57,10 +57,12 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
@@ -100,7 +102,10 @@ fun TerminalRoot(
     // phone and broke every full-screen CLI's borders.
     val config = LocalConfiguration.current
     val shellCols = (((config.screenWidthDp - 24) / (15.5f * config.fontScale * 0.65f)).toInt()).coerceIn(32, 120)
-    val shellRows = ((config.screenHeightDp * 0.45f / (22f * config.fontScale)).toInt()).coerceIn(12, 60)
+    // Fallback only (replaced by the measured surface on first layout):
+    // full height minus the extra-keys bar (80dp) and surface padding
+    // (24dp), at Body's 22sp rendered line pitch.
+    val shellRows = (((config.screenHeightDp - 104f) / (22f * config.fontScale)).toInt()).coerceIn(12, 60)
     val effectivePort = port ?: remember(context) { SandboxPortImpl(context.applicationContext) }
     // Poll while the first-run rootfs install is still in flight (started in
     // the background at app start) so this screen flips to Ready on its own
@@ -160,28 +165,35 @@ fun TerminalRoot(
     val density = LocalDensity.current
     var surfaceWidthPx by remember(workspace) { mutableStateOf(0) }
     var surfaceHeightPx by remember(workspace) { mutableStateOf(0) }
-    val termTextStyle = ShiinaType.Body.copy(fontFamily = FontFamily.Monospace)
+    val termTextStyle = ShiinaType.Body.copy(
+        fontFamily = FontFamily.Monospace,
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.Both,
+        ),
+    )
     val cellWidthPx = remember(textMeasurer, termTextStyle) {
-        val ten = textMeasurer.measure(AnnotatedString("M".repeat(10)), termTextStyle)
-        if (ten.size.width > 0) ten.size.width / 10f else 0f
+        val twenty = textMeasurer.measure(AnnotatedString("M".repeat(20)), termTextStyle)
+        if (twenty.size.width > 0) twenty.size.width / 20f else 0f
     }
-    val cellHeightPx = remember(textMeasurer, termTextStyle) {
-        textMeasurer.measure(AnnotatedString("M"), termTextStyle).size.height.toFloat()
+    // Row pitch is the style's rendered line height (22sp for Body), NOT a
+    // single glyph's measured height: with Trim.Both a one-line measure
+    // returns the trimmed font height (~18sp), ~20% under the pitch a
+    // multi-line frame actually renders at. Sizing rows from the trimmed
+    // height over-counts them, so a full-screen frame's last rows —
+    // opencode's prompt box — render below the surface and are clipped.
+    val cellHeightPx = remember(textMeasurer, termTextStyle, density) {
+        val lineHeight = termTextStyle.lineHeight
+        if (lineHeight != TextUnit.Unspecified) {
+            with(density) { lineHeight.toPx() }
+        } else {
+            val ten = textMeasurer.measure(AnnotatedString("M\n".repeat(9) + "M"), termTextStyle)
+            if (ten.size.height > 0) ten.size.height / 10f else 0f
+        }
     }
     val padPx = with(density) { 12.dp.toPx() }
-    // One spare cell on each axis: measurer cell sizes are whole pixels
-    // rounded down, so sizing to the exact fit overflows the surface by a
-    // few pixels — enough to scroll sideways/down and clip the prompt row.
-    val measuredCols = if (surfaceWidthPx > 0 && cellWidthPx > 0f) {
-        (((surfaceWidthPx - padPx * 2) / cellWidthPx).toInt() - 1).coerceIn(32, 200)
-    } else {
-        shellCols
-    }
-    val measuredRows = if (surfaceHeightPx > 0 && cellHeightPx > 0f) {
-        (((surfaceHeightPx - padPx * 2) / cellHeightPx).toInt() - 1).coerceIn(8, 200)
-    } else {
-        shellRows
-    }
+    val measuredCols = terminalColsForWidth(surfaceWidthPx, cellWidthPx, padPx, shellCols)
+    val measuredRows = terminalRowsForHeight(surfaceHeightPx, cellHeightPx, padPx, shellRows)
     LaunchedEffect(measuredCols, measuredRows, liveShell) {
         emulator.resize(measuredCols, measuredRows)
         liveShell?.resize(measuredCols, measuredRows)
@@ -529,8 +541,12 @@ fun TerminalRoot(
             }
             // Termux extra-keys bar: two rows of equal-width rectangular
             // keys. CTRL/ALT are latches (inverted while armed); every
-            // other key sends its terminal sequence immediately.
-            Column(modifier = Modifier.fillMaxWidth().background(c.surface)) {
+            // other key sends its terminal sequence immediately. The fixed
+            // bottom clearance keeps the keys clear of the gesture bar:
+            // the root consumes navigation-bar insets (and a virtual
+            // display reports none), so navigationBarsPadding alone
+            // reserves nothing there.
+            Column(modifier = Modifier.fillMaxWidth().background(c.surface).padding(bottom = 20.dp)) {
                 Row(modifier = Modifier.fillMaxWidth()) {
                     ExtraKey("ESC", Modifier.weight(1f)) { sendExtraKey(byteArrayOf(27)) }
                     ExtraKey("/", Modifier.weight(1f)) { sendExtraKey(byteArrayOf('/'.code.toByte())) }
@@ -596,7 +612,7 @@ fun TerminalRoot(
             }
             if (supported) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -1095,6 +1111,31 @@ private fun ExtraKey(label: String, modifier: Modifier = Modifier, armed: Boolea
         )
     }
 }
+
+/**
+ * Grid columns that fit a surface of [surfaceWidthPx] with [padPx] padding
+ * on both sides at [cellWidthPx] per cell, minus one spare column (cell
+ * sizes round down, so an exact fit overflows by a few pixels and clips
+ * the right edge). [fallback] is used before the surface is measured.
+ */
+internal fun terminalColsForWidth(surfaceWidthPx: Int, cellWidthPx: Float, padPx: Float, fallback: Int): Int =
+    if (surfaceWidthPx > 0 && cellWidthPx > 0f) {
+        (((surfaceWidthPx - padPx * 2) / cellWidthPx).toInt() - 1).coerceIn(32, 200)
+    } else {
+        fallback
+    }
+
+/**
+ * Grid rows that fit a surface of [surfaceHeightPx]: see
+ * [terminalColsForWidth]. [cellHeightPx] must be the rendered line pitch,
+ * or the frame's last rows render below the surface and are clipped.
+ */
+internal fun terminalRowsForHeight(surfaceHeightPx: Int, cellHeightPx: Float, padPx: Float, fallback: Int): Int =
+    if (surfaceHeightPx > 0 && cellHeightPx > 0f) {
+        (((surfaceHeightPx - padPx * 2) / cellHeightPx).toInt() - 1).coerceIn(8, 200)
+    } else {
+        fallback
+    }
 
 /**
  * Bytes to stream for an editor change [oldText] -> [newText]: one DEL (127)
