@@ -1065,7 +1065,6 @@ fun UpdateAppPage(onBack: () -> Unit) {
                 "Update to ${available.release.tagName}",
                 { downloadAndInstall(available.release, asset) },
                 enabled = !checking, large = false,
-                modifier = Modifier.padding(horizontal = 16.dp),
             )
             Spacer(Modifier.height(10.dp))
         }
@@ -1076,7 +1075,6 @@ fun UpdateAppPage(onBack: () -> Unit) {
                 "Install ${readyNow.tagName}",
                 { install(File(readyNow.filePath)) },
                 enabled = !busy, large = false,
-                modifier = Modifier.padding(horizontal = 16.dp),
             )
             Spacer(Modifier.height(10.dp))
         }
@@ -1085,7 +1083,6 @@ fun UpdateAppPage(onBack: () -> Unit) {
             if (checking) "Checking…" else "Check updates",
             { check() },
             enabled = !checking && !busy, large = false,
-            modifier = Modifier.padding(horizontal = 16.dp),
         )
 
         if (error == INSTALL_NOT_ALLOWED_HELP) {
@@ -1101,7 +1098,6 @@ fun UpdateAppPage(onBack: () -> Unit) {
                         .onFailure { error = "Could not open that settings page on this phone." }
                 },
                 large = false,
-                modifier = Modifier.padding(horizontal = 16.dp),
             )
         }
     }
