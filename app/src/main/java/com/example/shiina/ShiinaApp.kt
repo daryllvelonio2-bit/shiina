@@ -60,6 +60,7 @@ import com.example.shiina.chat.RunDetailPage
 import com.example.shiina.chat.AndroidSelfPort
 import com.example.shiina.chat.AttachmentPicker
 import com.example.shiina.chat.LunaBridge
+import com.example.shiina.chat.UiCommands
 import com.example.shiina.chat.Picked
 import com.example.shiina.chat.SelfScreenRegistry
 import com.example.shiina.assistant.AssistPanelHolder
