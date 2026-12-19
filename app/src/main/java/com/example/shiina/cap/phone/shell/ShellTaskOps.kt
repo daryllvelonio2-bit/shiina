@@ -279,6 +279,30 @@ internal fun ShellService.sendToBack(ids: Set<Int>) {
 /** IActivityTaskManager.moveRootTaskToDisplay; falls back to `am display move-stack` (the same call) when the interface is absent. */
 internal fun ShellService.moveRoot(taskId: Int, displayId: Int): Boolean = moveTask(taskId, displayId)
 
+/**
+ * The stack holding [taskId], parsed from `cmd activity stack list`
+ * ("Stack id=<n>" headers followed by "  taskId=<n>: <component>" lines).
+ * TaskInfo has no stackId field on Android 10, and `am display move-stack`
+ * needs the stack id, not the task id (verified on device: task 3665 in stack 360).
+ */
+internal fun ShellService.stackIdForTask(taskId: Int): Int? {
+    val (code, out) = sh("cmd", "activity", "stack", "list")
+    if (code != 0) return null
+    var stack: Int? = null
+    for (line in out.lineSequence()) {
+        val header = STACK_HEADER.find(line)
+        if (header != null) {
+            stack = header.groupValues[1].toIntOrNull()
+            continue
+        }
+        if (stack != null && TASK_LINE.find(line)?.groupValues?.get(1)?.toIntOrNull() == taskId) return stack
+    }
+    return null
+}
+
+private val STACK_HEADER = Regex("""^Stack id=(\d+)""")
+private val TASK_LINE = Regex("""^\s+taskId=(\d+):""")
+
 /** IActivityTaskManager.removeTask (close the task, like swiping it away in recents); falls back to `am stack remove` when unavailable. */
 internal fun ShellService.removeTask(taskId: Int): Boolean = try {
     taskManager.javaClass.getMethod("removeTask", Int::class.java).invoke(taskManager, taskId) as Boolean
