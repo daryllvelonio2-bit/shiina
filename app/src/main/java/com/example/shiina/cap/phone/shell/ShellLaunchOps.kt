@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.UserHandle
+import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
 import android.view.Display
@@ -95,7 +96,10 @@ internal fun ShellService.start(displayId: Int, packageName: String, userId: Int
     val options = launchOptions(displayId).toBundle()
     // For another user's copy, first use the launcher-icon route: some systems prompt 'open with which one' for programmatically started copies, while this route never prompts
     val component = intent.component
-    if (userId != myUser && component != null && startAsLauncher(component, userId, options)) return START_OK
+    if (userId != myUser && component != null && startAsLauncher(component, userId, options)) {
+        rehomeIfMislanded(displayId, packageName, userId)
+        return START_OK
+    }
     val ok = try {
         startAsShell(intent, null, options, if (userId == myUser) USER_CURRENT else userId, "$packageName, user $userId")
     } catch (t: Throwable) {
@@ -104,7 +108,8 @@ internal fun ShellService.start(displayId: Int, packageName: String, userId: Int
         val user = if (userId == myUser) emptyArray() else arrayOf("--user", "$userId")
         exec("am", "start", *user, "--display", "$displayId", "-n", component) == 0
     }
-    if (ok) START_OK else START_ERROR
+    if (ok) rehomeIfMislanded(displayId, packageName, userId)
+    return if (ok) START_OK else START_ERROR
 }
 
 /**
@@ -158,6 +163,50 @@ internal fun ShellService.onOtherOwnDisplay(packages: Collection<String>, displa
 /** The task is [packageName]'s copy in [userId]'s user (see [sameCopy] for the rule). */
 internal fun ShellService.isCopy(task: Any, packageName: String, userId: Int?): Boolean =
     sameCopy(packagesOf(task), runCatching { TASK_INFO.getField("userId").getInt(task) }.getOrNull(), packageName, userId)
+
+/**
+ * Some launchers are trampolines: the exported entry activity forwards to the real
+ * activity with a fresh start that drops the requested display (Huawei Browser's
+ * `.Main2` -> `.BrowserPCActivity` lands on display 0 even with `--display 10`, so
+ * the previous app stays in front on Shiina's screen). After a launch that reported
+ * success, pull the copy's newest task onto [displayId] when it landed elsewhere -
+ * unless the user is visibly using it on the main screen, which the pre-launch
+ * occupancy check ([inUseCode]) already refuses before we get here.
+ */
+internal fun ShellService.rehomeIfMislanded(displayId: Int, packageName: String, userId: Int) {
+    try {
+        val idField = TASK_INFO.getField("taskId")
+        val displayField = TASK_INFO.getField("displayId")
+        val activeField = runCatching { TASK_INFO.getField("lastActiveTime") }.getOrNull()
+        val deadline = SystemClock.uptimeMillis() + REHOME_WAIT_MS
+        while (true) {
+            val newest = allTasks()
+                .filter { isCopy(it, packageName, userId) }
+                .maxByOrNull { activeField?.getLong(it) ?: 0L }
+            if (newest == null) {
+                if (SystemClock.uptimeMillis() >= deadline) return
+            } else if (displayField.getInt(newest) == displayId) {
+                return
+            } else if (displayField.getInt(newest) == Display.DEFAULT_DISPLAY && !inUseOnMainScreen(packageName, userId)) {
+                val id = idField.getInt(newest)
+                if (moveRoot(id, displayId)) {
+                    Log.i(TAG, "task $id ($packageName) landed off display $displayId; moved it there")
+                } else {
+                    Log.w(TAG, "task $id ($packageName) landed off display $displayId; could not move it there")
+                }
+                return
+            } else {
+                return
+            }
+            Thread.sleep(REHOME_POLL_MS)
+        }
+    } catch (t: Throwable) {
+        Log.w(TAG, "rehome check failed for $packageName", t)
+    }
+}
+
+private const val REHOME_WAIT_MS = 1_500L
+private const val REHOME_POLL_MS = 150L
 
 /** [restartApp] acts on the copy in [userId]'s user: only that copy's tasks are considered and only that user's process is ended; a copy installed in another user is untouched. */
 internal fun ShellService.restart(displayId: Int, packageName: String, userId: Int): Int = synchronized(launchLock) {
@@ -297,7 +346,8 @@ internal fun ShellService.launchView(displayId: Int, action: String?, uri: Strin
                 (if (action == null) listOf("-c", Intent.CATEGORY_BROWSABLE) else emptyList()))
         exec("am", "start", "--display", "$displayId", *target.toTypedArray()) == 0
     }
-    if (ok) START_OK else START_ERROR
+    if (ok) handlers.forEach { rehomeIfMislanded(displayId, it, myUser) }
+    return if (ok) START_OK else START_ERROR
 }
 
 /** Implementation of [ShellService.startShare]. */
@@ -315,7 +365,8 @@ internal fun ShellService.launchShare(displayId: Int, packageName: String, text:
         Log.w(TAG, "startActivityAsUser unavailable, falling back to am start", t)
         exec(*ShareIntent.amArgs(displayId, packageName, text, intent.component?.flattenToShortString()).toTypedArray()) == 0
     }
-    if (ok) START_OK else START_ERROR
+    if (ok) rehomeIfMislanded(displayId, packageName, myUser)
+    return if (ok) START_OK else START_ERROR
 }
 
 /** Implementation of [ShellService.startShareFile]. */
