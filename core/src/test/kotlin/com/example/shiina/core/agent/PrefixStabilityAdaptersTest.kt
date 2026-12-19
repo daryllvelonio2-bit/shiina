@@ -91,8 +91,8 @@ class PrefixStabilityAdaptersTest {
         )
         override val keys = setOf("instructions", "tools", "input")
         override val replay = "ENC"
-        // Tool definitions count toward the estimated context; a few more tools after the sandbox group expands, and every step now carries its screen image, so each compaction fires earlier than the old 12/21/30
-        override val compactions = listOf(9, 16, 24)
+        // Tool definitions count toward the estimated context; a few more tools after the sandbox group expands (view_image is offered even without a vision model), and every step now carries its screen image, so each compaction fires earlier than the old 12/21/30
+        override val compactions = listOf(9, 16, 23, 30)
         override fun zone0(body: JsonObject) = body["instructions"].toString() + body["tools"]
         override fun messages(body: JsonObject) = body["input"]!!.jsonArray.map { it.toString() }
         override fun tools(body: JsonObject) = body["tools"]!!.jsonArray.map { it.toString() to it.jsonObject.str("name")!! }
