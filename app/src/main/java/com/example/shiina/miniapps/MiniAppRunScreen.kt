@@ -281,7 +281,7 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
 
             override suspend fun read(path: String, maxBytes: Int): ByteArray = withContext(Dispatchers.IO) {
                 val f = dataFile(runtime, appId, path)
-                if (!f.isFile) ByteArray(0) else f.inputStream().use { it.readBytes(maxBytes.coerceIn(1, 16 * 1024 * 1024)) }
+                if (!f.isFile) ByteArray(0) else f.inputStream().use { it.readBytes().copyOf(maxBytes.coerceIn(1, 16 * 1024 * 1024)) }
             }
 
             override suspend fun write(path: String, bytes: ByteArray) = withContext(Dispatchers.IO) {
