@@ -505,12 +505,35 @@ private fun ShizukuPage(context: Context, onBack: () -> Unit) {
             { phone.shellManager.shizuku.openGrantPermissionOrApp(context) },
             large = false,
         )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "Shiina never starts Shizuku itself. Install Shizuku, start its service, then grant Shiina permission here.",
-            style = ShiinaType.Hint, color = LocalShiinaColors.current.ink3,
-        )
-        FooterNote("State comes from the Shizuku binder (package moe.shizuku.privileged.api).")
+    val self by phone.selfHostedShizuku.state.collectAsState()
+    LaunchedEffect(Unit) { phone.selfHostedShizuku.refresh() }
+    ShiinaButton(
+        if (self.autoStart) "Auto-start Shizuku: on (tap to turn off)" else "Auto-start Shizuku: off (tap to turn on)",
+        { phone.selfHostedShizuku.setAutoStart(!self.autoStart) },
+        large = false,
+    )
+    Spacer(Modifier.height(6.dp))
+    ShiinaButton(
+        if (self.busy) "Working…" else "Prepare self-start (one-time ADB approval)",
+        { phone.selfHostedShizuku.prepare() },
+        large = false,
+    )
+    Spacer(Modifier.height(6.dp))
+    ShiinaButton(
+        if (self.busy) "Working…" else "Start Shizuku without PC",
+        { phone.selfHostedShizuku.start() },
+        large = false,
+    )
+    if (self.lastMessage != null) {
+        Text(self.lastMessage ?: "", style = ShiinaType.Hint, color = LocalShiinaColors.current.ink3)
+    }
+    Text(
+        "Self-start uses Shiina's own Keystore ADB key and Shizuku's rish loader. " +
+            "After a reboot the PC (Luna) still needs one 'adb tcpip 5555' to put adbd in TCP mode; " +
+            "EMUI does not let an app set persist.adb.tcp.port.",
+        style = ShiinaType.Hint, color = LocalShiinaColors.current.ink3,
+    )
+    FooterNote("State comes from the Shizuku binder (package moe.shizuku.privileged.api).")
     }
 }
 

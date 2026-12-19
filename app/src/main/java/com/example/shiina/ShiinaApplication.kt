@@ -214,6 +214,10 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
             DeviceStateWatcher.start(applicationContext)
         }
         runCatching { phone.shellManager.start() }
+        runCatching {
+            phone.selfHostedShizuku.refresh()
+            phone.selfHostedShizuku.autoStartIfEnabled()
+        }
         runCatching { phone.recovery.start() }
         runCatching {
             RestoreWishSync(

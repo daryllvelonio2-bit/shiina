@@ -2,6 +2,7 @@ package com.example.shiina.cap.phone
 
 import android.content.Context
 import com.example.shiina.cap.phone.setup.BuiltinShellManager
+import com.example.shiina.cap.phone.setup.SelfHostedShizuku
 import com.example.shiina.cap.phone.setup.BuiltinShellRecovery
 import com.example.shiina.cap.phone.setup.PairingCoordinator
 import com.example.shiina.cap.phone.setup.PhoneSetupPrompt
@@ -24,6 +25,12 @@ class PhoneServices(context: Context) {
     val hub = HelperHub(app)
 
     val shellManager = BuiltinShellManager(app, hub) { recoverySettings.consent.value }
+
+    val selfHostedShizuku = SelfHostedShizuku(
+        app,
+        { shellManager.shizuku.state.value.running },
+        { shellManager.refreshShizukuAsync() },
+    )
 
     val shellControl: BuiltinShellControl get() = shellManager.engine
 
