@@ -2,8 +2,8 @@
 name: configure-shiina
 display: Change Shiina's own settings
 description: Use it to view and change Shiina's own settings when the user asks; models, keys, and data deletion are not included
-aliases: ["set yourself up", "change your settings", "make it faster", "stop muting", "change the look"]
-terms: ["settings", "configure", "faster", "slower", "mute", "appearance", "dark", "light", "pill"]
+aliases: ["set yourself up", "change your settings", "make it faster", "stop muting", "change the look", "hide the header"]
+terms: ["settings", "configure", "faster", "slower", "mute", "appearance", "dark", "light", "pill", "header", "top bar", "back button", "hide header", "turn off header"]
 ---
 ## First see what can be changed
 
@@ -26,6 +26,10 @@ When the user clearly said what to change, use `settings_set` to change it direc
 - **The container's network and proxy**: not in the list. Both of these let data leave the phone; the user must switch them on or fill them in themselves under "Settings > Advanced > Files & computing environment". Do not change them for the user.
 
 These exclusions are deliberate: the first is effectively letting the model swap out its own brain and touch the user's money; the second is irreversible; the network line has to be drawn by the user.
+
+## Default header
+
+"Default header" (or "top bar") is the standard bar with the back button, page title and the buttons on the right. `settings_set` can turn it `off` or back `on`. When it is off the bar disappears from the next screen onward; the Android back gesture still works, so navigation is not lost. The chat home header is a different bar and is not affected.
 
 ## When changes take effect
 

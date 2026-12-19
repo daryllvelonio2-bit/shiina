@@ -35,6 +35,8 @@ jobs:
       # reaches models.dev, so CI stays green regardless of that service being up.
       - name: Model catalog is current
         run: python3 tools/models/refresh-catalog.py --check
+      - name: Open-command list is current
+        run: python3 tools/gen-open-commands.py --check
       - name: Install Android SDK 36
         run: |
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -1)"

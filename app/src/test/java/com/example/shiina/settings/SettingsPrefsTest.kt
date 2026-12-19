@@ -15,6 +15,7 @@ class SettingsPrefsTest {
         val s = SettingsSnapshot(
             webSearch = "Provider",
             floatingCapsule = true,
+            defaultHeader = false,
             connectComputer = true,
             readNotifications = true,
             language = "Español",
@@ -42,6 +43,7 @@ class SettingsPrefsTest {
         val s = SettingsSnapshot(
             webSearch = "Off",
             floatingCapsule = false,
+            defaultHeader = true,
             connectComputer = false,
             readNotifications = false,
             language = "English",
@@ -77,6 +79,7 @@ class SettingsPrefsTest {
               "webSearch": "bogus",
               "operatingPace": "weird",
               "floatingCapsule": "yes",
+              "defaultHeader": "yes",
               "language": "",
               "tokenCalls": "oops",
               "tokenTotal": -9
@@ -87,6 +90,7 @@ class SettingsPrefsTest {
         assertEquals("Off", s.webSearch)
         assertEquals("Standard", s.operatingPace)
         assertEquals(false, s.floatingCapsule)
+        assertEquals(true, s.defaultHeader)
         assertEquals("English", s.language)
         assertEquals("Default", s.personaName)
         assertEquals("", s.personaText)

@@ -97,6 +97,8 @@ fun channelsSummary(channels: List<ChannelConnection>): String {
 data class SettingsSnapshot(
     val webSearch: String = DEFAULT_WEB_SEARCH,
     val floatingCapsule: Boolean = false,
+    /** Standard app bar (back button, title, right-side buttons); hidden when false. */
+    val defaultHeader: Boolean = true,
     val connectComputer: Boolean = false,
     val readNotifications: Boolean = false,
     val language: String = DEFAULT_LANGUAGE,
@@ -214,6 +216,10 @@ object SettingsPrefs {
     fun getFloatingCapsule(context: Context): Boolean = load(context).floatingCapsule
     fun setFloatingCapsule(context: Context, value: Boolean) =
         update(context) { it.copy(floatingCapsule = value) }
+
+    fun getDefaultHeader(context: Context): Boolean = load(context).defaultHeader
+    fun setDefaultHeader(context: Context, value: Boolean) =
+        update(context) { it.copy(defaultHeader = value) }
 
     fun getConnectComputer(context: Context): Boolean = load(context).connectComputer
     fun setConnectComputer(context: Context, value: Boolean) =
@@ -367,6 +373,7 @@ fun toJson(s: SettingsSnapshot, cipher: KeyCipher?): String {
     val o = JSONObject()
     o.put("webSearch", s.webSearch)
     o.put("floatingCapsule", s.floatingCapsule)
+    o.put("defaultHeader", s.defaultHeader)
     o.put("connectComputer", s.connectComputer)
     o.put("readNotifications", s.readNotifications)
     o.put("language", s.language)
@@ -481,6 +488,7 @@ fun fromJson(raw: String?, cipher: KeyCipher?): SettingsSnapshot {
         SettingsSnapshot(
             webSearch = normalizeWebSearch(str("webSearch", DEFAULT_WEB_SEARCH)),
             floatingCapsule = o.optBoolean("floatingCapsule", false),
+            defaultHeader = o.optBoolean("defaultHeader", true),
             connectComputer = o.optBoolean("connectComputer", false),
             readNotifications = o.optBoolean("readNotifications", false),
             language = str("language", DEFAULT_LANGUAGE),

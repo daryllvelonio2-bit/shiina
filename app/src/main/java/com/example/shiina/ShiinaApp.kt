@@ -364,6 +364,14 @@ fun ShiinaRoot() {
             }
         }
     }
+    fun openFileViewer(path: String) {
+        // Workspace-relative paths resolve under filesDir/workspace (the same
+        // contract as the self-file port); absolute paths are used as-is.
+        val file = java.io.File(path).let { f ->
+            if (f.isAbsolute) f else java.io.File(context.filesDir, "workspace/$path")
+        }
+        if (file.isFile) push(Route.FileViewer, file.absolutePath)
+    }
     fun resetChat() { stack.clear(); stack += NavEntry(Route.Chat) }
     fun popToChat() {
         val idx = stack.indexOfLast { it.route == Route.Chat }
@@ -615,6 +623,19 @@ fun ShiinaRoot() {
             // in files/runs/<id>/events.jsonl for Luna to poll back.
             val lunaPrompt = LunaBridge.promptOf(intent)
             if (lunaPrompt != null) {
+                // External agent direct trigger: a whole prompt that is a
+                // registered UI command navigates immediately and never
+                // becomes a chat turn (or an agent run).
+                val command = UiCommands.resolve(lunaPrompt.text)
+                if (command != null) {
+                    when (command) {
+                        is UiCommands.Target.RouteTarget ->
+                            if (command.route == Route.Chat) popToChat()
+                            else push(command.route, command.param)
+                        is UiCommands.Target.FileTarget -> openFileViewer(command.path)
+                    }
+                    continue
+                }
                 chat.fillDraft(lunaPrompt.text)
                 if (lunaPrompt.send) chat.send()
                 popToChat()
@@ -689,10 +710,7 @@ fun ShiinaRoot() {
                 // PhoneToolsHost.openFile fallback contract: open the real
                 // file viewer for the requested path (sandbox-workspace
                 // relative paths resolve under filesDir/workspace).
-                val file = java.io.File(selfFile).let { f ->
-                    if (f.isAbsolute) f else java.io.File(context.filesDir, "workspace/$selfFile")
-                }
-                if (file.isFile) push(Route.FileViewer, file.absolutePath)
+                openFileViewer(selfFile)
                 continue
             }
             when (intent.getStringExtra(AndroidSelfPort.EXTRA_SELF_SCREEN)) {

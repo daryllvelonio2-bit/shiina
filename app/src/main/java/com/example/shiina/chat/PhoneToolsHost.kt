@@ -505,6 +505,8 @@ class AndroidSelfConfig(private val context: Context) : SelfConfig {
             ShiinaAccent.entries.map { it.name.lowercase() }),
         SelfConfig.Option(KEY_CAPSULE, "Floating capsule",
             if (SettingsPrefs.getFloatingCapsule(appContext)) "on" else "off", listOf("off", "on")),
+        SelfConfig.Option(KEY_HEADER, "Default header",
+            if (SettingsPrefs.getDefaultHeader(appContext)) "on" else "off", listOf("off", "on")),
     )
 
     override fun set(key: String, value: String): String? {
@@ -535,6 +537,14 @@ class AndroidSelfConfig(private val context: Context) : SelfConfig {
                 }
                 null
             }
+            KEY_HEADER -> {
+                when (v) {
+                    "on", "true", "1" -> SettingsPrefs.setDefaultHeader(appContext, true)
+                    "off", "false", "0" -> SettingsPrefs.setDefaultHeader(appContext, false)
+                    else -> return "default header is one of off, on"
+                }
+                null
+            }
             else -> "there is no such setting"
         }
     }
@@ -544,6 +554,7 @@ class AndroidSelfConfig(private val context: Context) : SelfConfig {
         const val KEY_THEME = "appearance"
         const val KEY_ACCENT = "accent_color"
         const val KEY_CAPSULE = "capsule"
+        const val KEY_HEADER = "default_header"
     }
 }
 

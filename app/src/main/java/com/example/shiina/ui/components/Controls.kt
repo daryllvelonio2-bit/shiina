@@ -36,11 +36,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.shiina.R
+import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 
@@ -68,6 +70,13 @@ fun PlainPage(
 
 @Composable
 fun TopBar(title: String, onBack: (() -> Unit)? = null, right: @Composable () -> Unit = {}) {
+    // The model can turn off the standard app bar through settings_set. Keep the
+    // status-bar inset so content does not slide under the status bar; Android's
+    // back gesture still handles navigation without the on-screen back button.
+    if (!SettingsPrefs.getDefaultHeader(LocalContext.current)) {
+        Spacer(Modifier.statusBarsPadding())
+        return
+    }
     val c = LocalShiinaColors.current
     Box(
         modifier = Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 8.dp),
