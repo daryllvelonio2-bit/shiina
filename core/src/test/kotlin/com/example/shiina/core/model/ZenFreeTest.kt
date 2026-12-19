@@ -59,7 +59,7 @@ class ZenFreeTest {
 
         assertEquals(own, shaped.take(own.size))
         val names = shaped.map { it.name }
-        assertEquals(names.distinct(), names, "no placeholder may duplicate a caller tool")
+        assertEquals("no placeholder may duplicate a caller tool", names.distinct(), names)
         assertEquals(
             listOf("edit", "glob", "grep", "question", "shell"),
             shaped.drop(own.size).map { it.name },
