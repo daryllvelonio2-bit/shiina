@@ -84,13 +84,13 @@ Each entry: id (naming rules), title, on (write exactly one of the three below),
 - ai: ai actions, and ai fill-in for notifications.
 - task: ask_shiina actions.
 - script: script actions.
-- net: the page itself sends https requests. Prefer writing outside data as a data source for Shiina to fetch; declare net only when the page itself truly must call some https endpoint.
+- net: accepted for compatibility, but no longer gates anything — the page can always use the network. Prefer writing outside data as a data source for Shiina to fetch; declaring net is optional.
 
 When importing someone else's mini app the user sees each of these capabilities item by item; do not declare what is not used.
 
 ## The UI
 
-The entry file (ui/index.html) is one HTML page, **assembled only from the component library**: no frameworks, no other scripts, fonts, or images. Skeleton:
+The entry file (ui/index.html) is an HTML page served from `https://app.shiina.local/`. It may be one file or many: keep sibling files under `ui/` (for example `ui/app.js`, `ui/style.css`, `ui/worker.js`, `ui/art.svg`) and reference them with relative URLs. Frameworks, CDNs, custom fonts, images, workers, `eval`, inline scripts, and Web APIs (canvas, WebAudio, camera, geolocation) are all allowed. The component library below is optional, not mandatory. Skeleton:
 
 ```html
 <!doctype html>
@@ -108,7 +108,9 @@ The entry file (ui/index.html) is one HTML page, **assembled only from the compo
 </html>
 ```
 
-- **Pages cannot use the network by default**: only two origins load -- the package's own files (https://app.shiina.local/) and the component library (shiina-ui.js and shiina-ui.css under https://lib.shiina.local/1/); requests to any other address (fetch, CDNs, network images and fonts) are all blocked. Links tapped on the page open in the system browser. Prefer writing outside data as a data source for Shiina to fetch; declare net in uses only when the page itself truly must call some https endpoint -- after declaring it the page can send https requests, and the user sees this item at import time.
+- **The page can use the network freely**: http/https/ws/wss, CDN scripts/styles, network images, fonts, media and fetches all work; file:// and content:// stay blocked. External links navigate inside the WebView rather than opening the browser. Colors/fonts still follow Shiina's theme when you use its components, but a custom UI may draw and style itself however it likes.
+- The `window.shiina` bridge also exposes unrestricted helpers: `shiina.http({url, method, headers, body, timeoutMs})` returns `{status, headers, text, base64}` with no CORS limit; `shiina.download({url, path})` saves a URL into the app's `data/files/`; `shiina.readFile({path, maxBytes})`, `shiina.writeFile({path, text|base64})` and `shiina.listFiles({path})` manage that folder. Paths are relative and cannot escape it.
+- Prefer components for data entry and lists when they fit; use custom JS/canvas for games, players, visualizations, and anything the components cannot express.
 - Colors, fonts, corner radius, and light/dark follow Shiina's theme; never hard-code a color scheme yourself. For layout, a little CSS in the page is fine, using variables like var(--shiina-fg) and var(--shiina-accent) for colors. Fixed text inside components is provided by Shiina in the user's language; titles and labels you write on the page use the user's language.
 - A component's query is raw read-only SQL seeing the stored values: **money columns are in cents**, so write amount / 100.0 in SQL to display the major unit; time is milliseconds. Declared actions fetched via action already give the major unit. **Components never convert money themselves**: shiina-list, shiina-stat, shiina-chart, and shiina-calendar display exactly what the query gives; amounts entered in shiina-form are in the major unit and pass to the write action as-is.
 - Include _id and _source in a list's query: deletion and source badges rely on them. The badge's 'undo this entry' needs to know which table the row is in: use the table of the action / delete action, or failing both, the outermost FROM table of the SQL.
@@ -183,5 +185,5 @@ Each is a complete `miniapp_save` parameter set for one creation (manifest + fil
 - Money: action parameters and declared-action results are in the major unit (e.g. 12.5); raw SQL (component queries, shiina.query, the sql of `miniapp_query`, script inputs) is in cents (hundredths).
 - Every action needs a title; write actions need a table; columns named in filters, orderBy, and groupBy must exist in the table (_id, _created, _updated, and _source are allowed).
 - Every {{name}} in an ask_shiina goal or ai prompt must be in params.
-- Without a net declaration the page must not request outside addresses (fetch, CDNs, network images); never hard-code colors yourself.
+- The page may request outside addresses freely; `uses: net` is accepted but no longer required. Theme components follow Shiina's colors; a custom UI may hard-code its own look.
 - forShiina must say when to use which action; do not merely repeat description.

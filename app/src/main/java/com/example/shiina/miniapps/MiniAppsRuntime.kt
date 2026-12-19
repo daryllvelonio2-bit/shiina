@@ -198,20 +198,24 @@ class WebUiProbe(context: Context) : UiProbe {
                     val host = request.url.host
                     if (host == MiniAppWebSetup.APP_HOST || host == MiniAppWebSetup.LIB_HOST) {
                         errors += "HTTP ${response.statusCode} ${request.url}"
-                    } else if (response.statusCode == 403 && "net" !in manifest.uses) {
-                        errors += "blocked request to ${request.url}: declare uses \"net\" to use the network"
                     }
+                    // External hosts are unrestricted; a 403 is that server's answer, not a sandbox block.
                 }
             }
             web.webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(m: ConsoleMessage): Boolean {
                     if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                        val hint = if ("Content Security Policy" in m.message() && "net" !in manifest.uses) {
-                            " (the page cannot use the network unless the manifest declares uses: net)"
-                        } else ""
-                        errors += "console error: ${m.message()} (${m.sourceId()}:${m.lineNumber()})$hint"
+                        errors += "console error: ${m.message()} (${m.sourceId()}:${m.lineNumber()})"
                     }
                     return true
+                }
+                override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
+                    request.grant(request.resources)
+                }
+                override fun onGeolocationPermissionsShowPrompt(
+                    origin: String?, callback: android.webkit.GeolocationPermissions.Callback?,
+                ) {
+                    callback?.invoke(origin, true, false)
                 }
             }
             web.loadUrl(MiniAppWebSetup.entryUrl(manifest))

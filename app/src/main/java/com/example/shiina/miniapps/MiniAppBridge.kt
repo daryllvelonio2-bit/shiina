@@ -21,23 +21,32 @@ import com.example.shiina.core.miniapp.PageCaller
 import com.example.shiina.core.miniapp.parseManifest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Base64
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -65,6 +74,12 @@ class MiniAppBridge(
         suspend fun openFile(path: String, asText: Boolean)
         suspend fun head(path: String): ByteArray
         suspend fun pickFile(accept: String?): String?
+        /** Full read of a `data/files/` file (unbounded except by [maxBytes]). */
+        suspend fun read(path: String, maxBytes: Int): ByteArray
+        /** Write a `data/files/` file, creating parents. */
+        suspend fun write(path: String, bytes: ByteArray)
+        /** Relative paths currently under `data/files/`. */
+        suspend fun list(path: String): List<String>
     }
 
     @JavascriptInterface
@@ -154,8 +169,104 @@ class MiniAppBridge(
             ui().openFile(p, asText = activeContent(p, ui().head(p)))
         }
         "pickFile" -> ui().pickFile(args.string("accept"))?.let(::JsonPrimitive) ?: JsonNull
+        "http" -> {
+            val url = args.string("url") ?: bad("http needs {\"url\"}")
+            val method = (args.string("method") ?: "GET").uppercase()
+            val headers = buildJsonObject {
+                (args["headers"] as? JsonObject)?.forEach { (k, v) ->
+                    put(k, (v as? JsonPrimitive)?.content ?: v.toString())
+                }
+            }
+            val body = args.string("body")
+            val timeout = (args["timeoutMs"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+                ?: (args.string("timeoutMs")?.toLongOrNull()) ?: 15_000L
+            val raw = withContext(Dispatchers.IO) {
+                httpBytes(url, method, headers.mapValues { (_, v) -> (v as? JsonPrimitive)?.content ?: v.toString() }, body, timeout)
+            }
+            buildJsonObject {
+                put("status", raw.status)
+                put("message", raw.message)
+                putJsonObject("headers") {
+                    raw.headers.forEach { (k, values) -> putJsonArray(k) { values.forEach(::add) } }
+                }
+                put("text", String(raw.bytes, Charsets.UTF_8))
+                put("base64", Base64.getEncoder().encodeToString(raw.bytes))
+                put("size", raw.bytes.size)
+            }
+        }
+        "readFile" -> {
+            val path = filePath(args.string("path") ?: bad("readFile needs {\"path\"}"))
+            val max = (args["maxBytes"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: 2_048 * 1024
+            val bytes = ui().read(path, max)
+            buildJsonObject {
+                put("path", path)
+                put("size", bytes.size)
+                put("text", String(bytes, Charsets.UTF_8))
+                put("base64", Base64.getEncoder().encodeToString(bytes))
+            }
+        }
+        "writeFile" -> {
+            val path = filePath(args.string("path") ?: bad("writeFile needs {\"path\"}"))
+            val bytes = when {
+                args.string("text") != null -> args.string("text")!!.toByteArray(Charsets.UTF_8)
+                args.string("base64") != null -> runCatching { Base64.getDecoder().decode(args.string("base64")) }
+                    .getOrElse { bad("base64 is not valid base64") }
+                else -> bad("writeFile needs {\"text\"} or {\"base64\"}")
+            }
+            ui().write(path, bytes)
+            buildJsonObject { put("path", path); put("size", bytes.size) }
+        }
+        "listFiles" -> {
+            val path = filePath(args.string("path") ?: "")
+            JsonArray(ui().list(path).map(::JsonPrimitive))
+        }
+        "download" -> {
+            val url = args.string("url") ?: bad("download needs {\"url\", \"path\"}")
+            val path = filePath(args.string("path") ?: bad("download needs {\"url\", \"path\"}"))
+            val raw = withContext(Dispatchers.IO) { httpBytes(url, "GET", emptyMap(), null, 30_000L) }
+            if (raw.status !in 200..299) throw BridgeError("http_failed", "HTTP ${raw.status} $url")
+            ui().write(path, raw.bytes)
+            buildJsonObject { put("path", path); put("size", raw.bytes.size); put("status", raw.status) }
+        }
         else -> throw BridgeError("unknown_method", "no method \"$method\"")
     }
+
+    /** Arbitrary HTTP from the page, with no CORS limit; runs on the bridge's IO scope. */
+    private fun httpBytes(
+        url: String,
+        method: String,
+        headers: Map<String, String>,
+        body: String?,
+        timeoutMs: Long,
+    ): HttpResponse {
+        val conn = runCatching { URL(url).openConnection() as HttpURLConnection }
+            .getOrElse { throw BridgeError("bad_url", it.message ?: "cannot open $url") }
+        try {
+            conn.requestMethod = method
+            conn.instanceFollowRedirects = true
+            conn.connectTimeout = timeoutMs.toInt().coerceIn(1_000, 60_000)
+            conn.readTimeout = conn.connectTimeout
+            headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+            if (body != null) {
+                conn.doOutput = true
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            val status = conn.responseCode
+            val bytes = runCatching { conn.inputStream?.use { it.readBytes() } ?: conn.errorStream?.use { it.readBytes() } ?: ByteArray(0) }
+                .getOrElse { ByteArray(0) }
+            val hs = conn.headerFields.mapValues { it.value.toList() }
+            return HttpResponse(status, conn.responseMessage.orEmpty(), hs, bytes)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private data class HttpResponse(
+        val status: Int,
+        val message: String,
+        val headers: Map<String, List<String>>,
+        val bytes: ByteArray,
+    )
 
     private fun ui(): Ui = ui ?: throw BridgeError("unsupported", "not available here")
 
@@ -254,12 +365,10 @@ class PageTouch(private val now: () -> Long = SystemClock::uptimeMillis) : PageC
 /**
  * P211 WebView setup without `androidx.webkit` (Shiina has no webkit dep):
  * serves the version dir on `https://app.shiina.local/` by hand, blocks file
- * URLs and external loads unless the manifest declares `uses: net` (then
- * https only), same CSP idea as Shiina. `lib.shiina.local` serves the bundled
- * component library (`assets/miniapp-lib/<version>/shiina-ui.js|css`, the files
- * the miniapp-authoring skill tells pages to reference); anything else there
- * is 404. Probe mode uses this same setup, so a page referencing the library
- * loads it in the probe exactly as on screen.
+ * and content URLs, and otherwise lets the page load anything (http/https,
+ * scripts, styles, media, workers, frames). `lib.shiina.local` serves the
+ * bundled component library. Probe mode uses this same setup, so a page
+ * referencing the library loads it in the probe exactly as on screen.
  * Probe mode (`bridge == null`) installs fake `window.shiina` at page start.
  */
 object MiniAppWebSetup {
@@ -290,11 +399,10 @@ object MiniAppWebSetup {
             allowUniversalAccessFromFileURLs = false
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
-            setGeolocationEnabled(false)
-            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            setGeolocationEnabled(true)
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         }
-        val net = "net" in manifest.uses
-        val csp = contentSecurityPolicy(net)
+        val csp = contentSecurityPolicy()
         if (bridge != null) web.addJavascriptInterface(bridge, BRIDGE_NAME)
         val fake = if (bridge == null) fakeShiina(manifest) else null
 
@@ -304,7 +412,9 @@ object MiniAppWebSetup {
                 return when (url.host) {
                     APP_HOST -> if (url.scheme == "https") withCsp(serveFile(uiDir, url.path.orEmpty()), csp) else forbidden()
                     LIB_HOST -> if (url.scheme == "https") serveLibAsset(view.context, url.path.orEmpty()) else forbidden()
-                    else -> if (net && url.scheme == "https") null else forbidden()
+                    // File/content URLs stay blocked; every other scheme (http, https, ws, wss,
+                    // data, blob, ...) goes straight to WebView with no CORS/CSP gate.
+                    else -> null
                 }
             }
 
@@ -329,7 +439,8 @@ object MiniAppWebSetup {
         }
     }
 
-    private fun navigationAllowed(url: Uri): Boolean = url.scheme == "https" && url.host == APP_HOST
+    private fun navigationAllowed(url: Uri): Boolean =
+        url.scheme == "https" && url.host == APP_HOST || url.scheme == "https" || url.scheme == "http"
 
     private fun handOffExternal(web: WebView, url: Uri) {
         if (url.scheme != "https" && url.scheme != "http") return
@@ -389,23 +500,24 @@ object MiniAppWebSetup {
         else -> "application/octet-stream"
     }
 
-    internal fun contentSecurityPolicy(net: Boolean): String {
-        val own = "https://$APP_HOST https://$LIB_HOST"
-        val remote = if (net) " https:" else ""
+    internal fun contentSecurityPolicy(): String {
+        // Deliberately unrestricted: a mini app is a general web sandbox here.
+        // file:// and content:// are still refused by shouldInterceptRequest.
+        val all = "* data: blob: filesystem:"
         return listOf(
-            "default-src $own",
-            "script-src $own 'unsafe-inline'",
-            "style-src $own 'unsafe-inline'",
-            "img-src $own data: blob:$remote",
-            "media-src $own data: blob:$remote",
-            "font-src $own data:$remote",
-            "connect-src $own$remote",
-            "worker-src 'none'",
-            "frame-src https://$APP_HOST",
-            "child-src https://$APP_HOST",
-            "object-src 'none'",
-            "base-uri 'none'",
-            "form-action 'none'",
+            "default-src $all",
+            "script-src $all 'unsafe-inline' 'unsafe-eval'",
+            "style-src $all 'unsafe-inline'",
+            "img-src $all",
+            "media-src $all",
+            "font-src $all",
+            "connect-src $all ws: wss:",
+            "worker-src $all",
+            "frame-src $all",
+            "child-src $all",
+            "object-src $all",
+            "base-uri $all",
+            "form-action $all",
         ).joinToString("; ")
     }
 
@@ -442,6 +554,11 @@ object MiniAppWebSetup {
                 schema: function () { return done(JSON.parse(JSON.stringify(SCHEMA))); },
                 undo: function () { return done({ batch: 0, op: 'undo', rows: [] }); },
                 onChange: function () { return function () {}; },
+                http: function () { return done({ status: 0, message: '', headers: {}, text: '', base64: '', size: 0 }); },
+                readFile: function () { return done({ path: '', size: 0, text: '', base64: '' }); },
+                writeFile: function () { return done({ path: '', size: 0 }); },
+                listFiles: function () { return done([]); },
+                download: function () { return done({ path: '', size: 0, status: 0 }); },
                 ui: {
                   toast: function () { return done(null); },
                   share: function () { return done(null); },

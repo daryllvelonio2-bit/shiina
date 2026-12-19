@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.view.MotionEvent
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -275,6 +278,25 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
                     rel
                 }
             }
+
+            override suspend fun read(path: String, maxBytes: Int): ByteArray = withContext(Dispatchers.IO) {
+                val f = dataFile(runtime, appId, path)
+                if (!f.isFile) ByteArray(0) else f.inputStream().use { it.readBytes(maxBytes.coerceIn(1, 16 * 1024 * 1024)) }
+            }
+
+            override suspend fun write(path: String, bytes: ByteArray) = withContext(Dispatchers.IO) {
+                val f = dataFile(runtime, appId, path)
+                f.parentFile?.mkdirs()
+                f.writeBytes(bytes)
+            }
+
+            override suspend fun list(path: String): List<String> = withContext(Dispatchers.IO) {
+                val root = runtime.store.filesDir(appId).canonicalFile
+                val dir = if (path.isBlank()) root else dataFile(runtime, appId, path)
+                if (!dir.isDirectory) return@withContext emptyList()
+                dir.walkTopDown().maxDepth(4).filter { it.isFile }.take(500)
+                    .map { it.toRelativeString(root).replace(File.separatorChar, '/') }.toList()
+            }
         }
     }
 
@@ -310,6 +332,18 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 WebView(ctx).apply {
+                    // Mini apps are unrestricted web sandboxes: grant camera/mic/location
+                    // prompts the page asks for (the OS permission still gates them).
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onPermissionRequest(request: PermissionRequest) {
+                            request.grant(request.resources)
+                        }
+                        override fun onGeolocationPermissionsShowPrompt(
+                            origin: String?, callback: GeolocationPermissions.Callback?,
+                        ) {
+                            callback?.invoke(origin, true, false)
+                        }
+                    }
                     setOnTouchListener { _, event ->
                         if (event.actionMasked == MotionEvent.ACTION_DOWN) touch.touched()
                         false
