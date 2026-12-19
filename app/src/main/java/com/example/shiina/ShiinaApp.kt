@@ -780,6 +780,14 @@ fun ShiinaRoot() {
                     },
                 )
             }
+            // Auto update check: silent mirror check on open/resume; a newer
+            // release pops the collapsed UpdateAvailableDialog (suppressed
+            // while its own page, the drawer, or the quit prompt is showing).
+            com.example.shiina.update.UpdateAutoPromptHost(
+                enabled = onboardingDone,
+                suppress = quitPrompt || drawerOpen ||
+                    (current.route == Route.Feature && current.param == Feature.UPDATE),
+            )
             // App-wide safe area: MainActivity does not enable edge-to-edge,
             // so the window is fitted between the system bars and no route
             // can draw under them. The insets are consumed here so pages

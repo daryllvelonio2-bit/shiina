@@ -10,17 +10,22 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -29,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.shiina.BuildConfig
@@ -41,6 +47,8 @@ import com.example.shiina.ui.components.RadioRow
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,6 +74,8 @@ data class ReleaseInfo(
     val tagName: String,
     val title: String = "",
     val htmlUrl: String = "",
+    val body: String = "",
+    val publishedAt: String = "",
     val assets: List<ReleaseAsset> = emptyList(),
 )
 
@@ -221,6 +231,55 @@ object UpdateReadyStore {
     }
 }
 
+
+// ------------------------------------------------------------------ prompt snooze
+
+/**
+ * "Remind me later" snooze for the auto update popup: snoozed until the next
+ * app open. The snooze is cleared exactly once per cold process start
+ * ([onAppOpened]'s static guard), so returning from the background in the
+ * same process stays snoozed while the next launch prompts again. A release
+ * newer than the snoozed tag always prompts immediately.
+ */
+object UpdatePromptStore {
+    private const val PREFS = "shiina_update"
+    private const val KEY_SNOOZED_TAG = "prompt_snoozed_tag"
+
+    @Volatile private var sessionStarted = false
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** Call once when the app root first composes in this process. */
+    fun onAppOpened(context: Context) {
+        if (sessionStarted) return
+        sessionStarted = true
+        prefs(context).edit().remove(KEY_SNOOZED_TAG).apply()
+    }
+
+    fun snooze(context: Context, tagName: String) {
+        prefs(context).edit().putString(KEY_SNOOZED_TAG, tagName).apply()
+    }
+
+    fun clear(context: Context) {
+        prefs(context).edit().remove(KEY_SNOOZED_TAG).apply()
+    }
+
+    fun snoozedTag(context: Context): String? =
+        prefs(context).getString(KEY_SNOOZED_TAG, null)?.takeIf { it.isNotBlank() }
+
+    /** Pure prompt decision: a snoozed tag, or anything not newer, stays quiet. */
+    fun shouldPrompt(snoozedTag: String?, candidateTag: String): Boolean {
+        if (snoozedTag.isNullOrBlank()) return true
+        if (snoozedTag == candidateTag) return false
+        val cmp = Updater.compareVersionNames(candidateTag, snoozedTag) ?: return true
+        return cmp > 0
+    }
+
+    fun shouldPrompt(context: Context, candidateTag: String): Boolean =
+        shouldPrompt(snoozedTag(context), candidateTag)
+}
+
 // ------------------------------------------------------------------ updater
 
 object Updater {
@@ -285,6 +344,8 @@ object Updater {
             tagName = tag,
             title = root.optString("name").trim(),
             htmlUrl = root.optString("html_url").trim(),
+            body = root.optString("body").trim(),
+            publishedAt = root.optString("published_at").trim(),
             assets = assets,
         )
     }.getOrNull()
@@ -1058,32 +1119,38 @@ fun UpdateAppPage(onBack: () -> Unit) {
         }
         Spacer(Modifier.height(16.dp))
 
-        // No download button while a download runs: progress and Cancel live
-        // in its notification, and the Update button returns when it ends.
-        if (available != null && asset != null && !busy) {
-            ShiinaButton(
+        // One primary button, swapping in place (never a second button stacked
+        // under it): checking → update available → already downloaded → busy.
+        // While a download runs its progress and Cancel live in its
+        // notification, so the button just says so and stays disabled.
+        val readyNow = ready
+        when {
+            busy -> ShiinaButton(
+                "Downloading…",
+                {},
+                enabled = false, large = false,
+            )
+            checking -> ShiinaButton(
+                "Checking…",
+                {},
+                enabled = false, large = false,
+            )
+            available != null && asset != null -> ShiinaButton(
                 "Update to ${available.release.tagName}",
                 { downloadAndInstall(available.release, asset) },
-                enabled = !checking, large = false,
+                large = false,
             )
-            Spacer(Modifier.height(10.dp))
-        }
-
-        val readyNow = ready
-        if (readyNow != null && available == null && !busy) {
-            ShiinaButton(
+            readyNow != null -> ShiinaButton(
                 "Install ${readyNow.tagName}",
                 { install(File(readyNow.filePath)) },
-                enabled = !busy, large = false,
+                large = false,
             )
-            Spacer(Modifier.height(10.dp))
+            else -> ShiinaButton(
+                "Check updates",
+                { check() },
+                large = false,
+            )
         }
-
-        ShiinaButton(
-            if (checking) "Checking…" else "Check updates",
-            { check() },
-            enabled = !checking && !busy, large = false,
-        )
 
         if (error == INSTALL_NOT_ALLOWED_HELP) {
             Spacer(Modifier.height(10.dp))
@@ -1101,4 +1168,228 @@ fun UpdateAppPage(onBack: () -> Unit) {
             )
         }
     }
+}
+
+// ------------------------------------------------------------------ auto update popup
+
+@Composable
+private fun UpdateDetailLine(label: String, value: String) {
+    val c = LocalShiinaColors.current
+    Column(Modifier.padding(bottom = 6.dp)) {
+        Text(label, style = ShiinaType.Caption, color = c.ink3)
+        Text(value, style = ShiinaType.Body, color = c.ink)
+    }
+}
+
+/**
+ * Startup "update available" popup. Collapsed it only names the new and
+ * current versions; expanding shows the release title, published time, APK
+ * name/size/checksum status, release notes and the release link. "Update
+ * now" starts the same download service the Update page uses; "Remind me
+ * later" snoozes this version until the next app open ([UpdatePromptStore]).
+ */
+@Composable
+fun UpdateAvailableDialog(
+    release: ReleaseInfo,
+    error: String? = null,
+    onUpdateNow: () -> Unit,
+    onRemindLater: () -> Unit,
+    onDismiss: () -> Unit = onRemindLater,
+) {
+    val context = LocalContext.current
+    val c = LocalShiinaColors.current
+    var expanded by remember(release.tagName) { mutableStateOf(false) }
+    val asset = Updater.preferredApk(release)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Update available", style = ShiinaType.Title, color = c.ink) },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    "Version ${release.tagName} is available. You have ${BuildConfig.VERSION_NAME}.",
+                    style = ShiinaType.Body, color = c.ink2,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable { expanded = !expanded }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (expanded) "Hide details" else "Show details",
+                        style = ShiinaType.Caption.copy(
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        ),
+                        color = c.accent,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        if (expanded) "\u25BE" else "\u25B8",
+                        style = ShiinaType.Caption, color = c.ink3,
+                    )
+                }
+                if (expanded) {
+                    Column(
+                        Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                    ) {
+                        if (release.title.isNotBlank() && release.title != release.tagName) {
+                            UpdateDetailLine("Release", release.title)
+                        }
+                        if (release.publishedAt.isNotBlank()) {
+                            UpdateDetailLine("Published", release.publishedAt)
+                        }
+                        if (asset != null) {
+                            UpdateDetailLine(
+                                "Download",
+                                "${asset.name} \u00B7 ${sizeLabel(asset.sizeBytes)}",
+                            )
+                            UpdateDetailLine(
+                                "Checksum",
+                                Updater.verificationLabel(false, asset.digest != null),
+                            )
+                        }
+                        UpdateDetailLine(
+                            "What's new",
+                            release.body.ifBlank { "No release notes were provided." }
+                                .take(4000),
+                        )
+                        if (release.htmlUrl.startsWith("http")) {
+                            Text(
+                                "View release",
+                                style = ShiinaType.Caption,
+                                color = c.accent,
+                                modifier = Modifier.clickable {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                        )
+                                    }
+                                }.padding(vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+                if (error != null) {
+                    Text(
+                        error, style = ShiinaType.Caption, color = c.bad,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onUpdateNow, enabled = asset != null) {
+                Text(
+                    if (asset != null) "Update now" else "No APK available",
+                    color = if (asset != null) c.accent else c.ink3,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onRemindLater) {
+                Text("Remind me later", color = c.ink2)
+            }
+        },
+        containerColor = c.surface,
+    )
+}
+
+/**
+ * Silent auto-check mounted once at the app root ([ShiinaRoot]). On open and
+ * on every resume it asks the mirrors; only an actionable newer release
+ * (with an APK, not already downloaded, not snoozed) pops the dialog — a
+ * failed or up-to-date check stays silent and is never shown as a popup.
+ * [suppress] (Update page open, drawer open, quit prompt showing) hides the
+ * dialog and snoozes that version instead of double-prompting.
+ */
+@Composable
+fun UpdateAutoPromptHost(enabled: Boolean, suppress: Boolean) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var available by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    var resumeTick by remember { mutableIntStateOf(0) }
+    val download by UpdateDownloadBus.state.collectAsState()
+
+    DisposableEffect(Unit) {
+        UpdatePromptStore.onAppOpened(context)
+        onDispose { }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun runCheck() {
+        if (!enabled || checking) return
+        if (download.phase == UpdateDownloadPhase.Downloading) {
+            available = null
+            return
+        }
+        checking = true
+        scope.launch {
+            val r = Updater.checkForUpdateAsync(context)
+            checking = false
+            if (r is UpdateCheckResult.Available) {
+                val readyTag = UpdateReadyStore.ready(context)?.tagName
+                // Only prompt when there is an APK to install: the ready
+                // capsule already covers a downloaded update, and the Update
+                // page reports a release with no APK when asked manually.
+                if (Updater.preferredApk(r.release) != null &&
+                    readyTag != r.release.tagName &&
+                    UpdatePromptStore.shouldPrompt(context, r.release.tagName)
+                ) {
+                    available = r.release
+                    error = null
+                }
+            }
+            // UpToDate / Failed: silent here — never a popup.
+        }
+    }
+
+    LaunchedEffect(enabled) { if (enabled) runCheck() }
+    LaunchedEffect(resumeTick) { if (resumeTick > 0 && enabled) runCheck() }
+    LaunchedEffect(suppress) {
+        if (suppress) {
+            available?.let { UpdatePromptStore.snooze(context, it.tagName) }
+            available = null
+        }
+    }
+    LaunchedEffect(download.phase) {
+        if (download.phase == UpdateDownloadPhase.Downloading) available = null
+    }
+
+    val release = available ?: return
+    if (suppress) return
+    UpdateAvailableDialog(
+        release = release,
+        error = error,
+        onUpdateNow = {
+            val asset = Updater.preferredApk(release)
+            when {
+                asset == null ->
+                    error = "This release has no APK to install."
+                UpdateDownloadService.start(context, release, asset) -> {
+                    UpdatePromptStore.clear(context)
+                    available = null
+                    error = null
+                }
+                else ->
+                    error = "Could not start the download. Try again from the Update page."
+            }
+        },
+        onRemindLater = {
+            UpdatePromptStore.snooze(context, release.tagName)
+            available = null
+            error = null
+        },
+    )
 }

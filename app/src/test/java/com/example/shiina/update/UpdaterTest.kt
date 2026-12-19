@@ -122,4 +122,25 @@ class UpdaterTest {
             file.delete()
         }
     }
+
+    @Test
+    fun parseReleaseReadsBodyAndPublishedAt() {
+        val json = "{\"tag_name\":\"v2\",\"body\":\"Line one\\nLine two\"," +
+            "\"published_at\":\"2026-12-20T00:00:00Z\",\"assets\":[]}"
+        val release = Updater.parseRelease(json)!!
+        assertEquals("Line one\nLine two", release.body)
+        assertEquals("2026-12-20T00:00:00Z", release.publishedAt)
+        val bare = Updater.parseRelease("{\"tag_name\":\"v2\"}")!!
+        assertEquals("", bare.body)
+        assertEquals("", bare.publishedAt)
+    }
+
+    @Test
+    fun shouldPromptRespectsSnoozeUntilNewerVersion() {
+        assertTrue(UpdatePromptStore.shouldPrompt(null, "v1.0.1"))
+        assertTrue(UpdatePromptStore.shouldPrompt("", "v1.0.1"))
+        assertTrue(!UpdatePromptStore.shouldPrompt("v1.0.1", "v1.0.1"))
+        assertTrue(!UpdatePromptStore.shouldPrompt("v1.0.2", "v1.0.1"))
+        assertTrue(UpdatePromptStore.shouldPrompt("v1.0.1", "v1.0.2"))
+    }
 }
