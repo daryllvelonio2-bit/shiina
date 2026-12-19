@@ -376,6 +376,57 @@ object MiniAppWebSetup {
     const val LIB_HOST = "lib.shiina.local"
     const val BRIDGE_NAME = "ShiinaBridge"
 
+    /**
+     * Minimal native bridge for pages that do not load the bundled component library.
+     * The library overwrites `window.shiina` with an equivalent glue (plus UI helpers),
+     * so both paths expose the same promise API. Only injected for the app's own origin.
+     */
+    private const val BRIDGE_BOOTSTRAP = """
+(function(){
+  if (window.shiina && window.shiina.__nativeBridge) return;
+  var pending = {}, seq = 0, changes = [];
+  function call(method, args) {
+    return new Promise(function(resolve, reject) {
+      var id = 'b' + (++seq);
+      pending[id] = { resolve: resolve, reject: reject };
+      try { window.ShiinaBridge.call(id, method, JSON.stringify(args || {})); }
+      catch (e) { delete pending[id]; reject(e); }
+    });
+  }
+  window.__shiinaReply = function(id, json) {
+    var p = pending[id];
+    if (!p) return;
+    delete pending[id];
+    var r = typeof json === 'string' ? JSON.parse(json) : json;
+    if (r && r.ok) p.resolve(r.value === undefined ? null : r.value);
+    else p.reject(new Error((r && r.error && r.error.detail) || 'error'));
+  };
+  window.__shiinaChanged = function() { changes.slice().forEach(function(cb) { try { cb(); } catch (e) {} }); };
+  window.shiina = {
+    __nativeBridge: true,
+    run: function(action, params) { return call('run', { action: action, params: params || {} }); },
+    query: function(sql, args) { return call('query', { sql: sql, args: args || [] }); },
+    schema: function() { return call('schema', {}); },
+    undo: function(batch) { return call('undo', batch !== null && typeof batch === 'object' ? batch : { batch: Number(batch) }); },
+    onChange: function(cb) {
+      changes.push(cb);
+      return function() { var i = changes.indexOf(cb); if (i >= 0) changes.splice(i, 1); };
+    },
+    http: function(opts) { return call('http', opts || {}); },
+    readFile: function(opts) { return call('readFile', typeof opts === 'string' ? { path: opts } : (opts || {})); },
+    writeFile: function(opts) { return call('writeFile', opts || {}); },
+    listFiles: function(opts) { return call('listFiles', typeof opts === 'string' ? { path: opts } : (opts || {})); },
+    download: function(opts) { return call('download', opts || {}); },
+    ui: {
+      toast: function(text) { return call('toast', { text: String(text) }); },
+      share: function(what) { return call('share', typeof what === 'string' ? { text: what } : (what || {})); },
+      openFile: function(path) { return call('openFile', { path: path }); },
+      pickFile: function(accept) { return call('pickFile', accept ? { accept: accept } : {}); }
+    }
+  };
+})();
+"""
+
     fun entryUrl(manifest: MiniAppManifest): String = "https://$APP_HOST/" + manifest.ui.trimStart('/')
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -405,6 +456,7 @@ object MiniAppWebSetup {
         val csp = contentSecurityPolicy()
         if (bridge != null) web.addJavascriptInterface(bridge, BRIDGE_NAME)
         val fake = if (bridge == null) fakeShiina(manifest) else null
+        val bootstrap = if (bridge != null) BRIDGE_BOOTSTRAP else null
 
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -432,8 +484,9 @@ object MiniAppWebSetup {
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 // Old WebViews have no document-start scripts: inject before page scripts run where possible.
-                if (fake != null && url != null && Uri.parse(url).host == APP_HOST) {
-                    view.evaluateJavascript(fake, null)
+                if (url != null && Uri.parse(url).host == APP_HOST) {
+                    if (fake != null) view.evaluateJavascript(fake, null)
+                    if (bootstrap != null) view.evaluateJavascript(bootstrap, null)
                 }
             }
         }

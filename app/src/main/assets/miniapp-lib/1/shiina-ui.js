@@ -112,6 +112,7 @@
     };
 
     window.shiina = {
+      __nativeBridge: true,
       run: function (action, params) { return call('run', { action: action, params: params || {} }); },
       query: function (sql, args) { return call('query', { sql: sql, args: args || [] }); },
       schema: function () { return call('schema', {}); },
@@ -125,6 +126,15 @@
           if (i >= 0) changeCallbacks.splice(i, 1);
         };
       },
+      http: function (opts) { return call('http', opts || {}); },
+      readFile: function (opts) {
+        return call('readFile', typeof opts === 'string' ? { path: opts } : (opts || {}));
+      },
+      writeFile: function (opts) { return call('writeFile', opts || {}); },
+      listFiles: function (opts) {
+        return call('listFiles', typeof opts === 'string' ? { path: opts } : (opts || {}));
+      },
+      download: function (opts) { return call('download', opts || {}); },
       ui: {
         toast: function (text) { return call('toast', { text: String(text) }); },
         share: function (what) { return call('share', typeof what === 'string' ? { text: what } : (what || {})); },
