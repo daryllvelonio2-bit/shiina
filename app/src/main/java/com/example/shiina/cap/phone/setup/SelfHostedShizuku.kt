@@ -20,10 +20,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
+import java.security.interfaces.RSAPrivateCrtKey
 import java.security.interfaces.RSAPublicKey
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.RSAPublicKeySpec
 import java.util.Base64
 import java.util.zip.ZipFile
 
@@ -64,12 +68,36 @@ class SelfHostedShizuku(
     private fun keyStore(): KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 
     private fun keyPair(): Pair<PrivateKey, String>? {
+        // EMUI's adbd refuses to persist keys from its authorization dialog (the
+        // prompt returns even with "Always allow"), so prefer a key the PC already
+        // authorized, copied into the app's private files as PKCS#8 PEM.
+        val imported = importedKeyPair()
+        if (imported != null) return imported
         val ks = keyStore()
         if (!ks.containsAlias(KEY_ALIAS)) return null
         val privateKey = ks.getKey(KEY_ALIAS, null) as? PrivateKey ?: return null
         val publicKey = ks.getCertificate(KEY_ALIAS)?.publicKey as? RSAPublicKey ?: return null
         val base64 = Base64.getEncoder().encodeToString(AdbPublicKey.encode(publicKey))
         return privateKey to base64
+    }
+
+    private fun importedKeyPair(): Pair<PrivateKey, String>? {
+        val file = File(app.filesDir, IMPORTED_KEY)
+        if (!file.exists()) return null
+        return runCatching {
+            val pem = file.readText()
+                .replace("-----BEGIN PRIVATE KEY-----", "")
+                .replace("-----END PRIVATE KEY-----", "")
+                .replace(Regex("\\s"), "")
+            val private = KeyFactory.getInstance("RSA")
+                .generatePrivate(PKCS8EncodedKeySpec(Base64.getDecoder().decode(pem))) as RSAPrivateCrtKey
+            val publicSpec = RSAPublicKeySpec(private.modulus, private.publicExponent)
+            val public = KeyFactory.getInstance("RSA").generatePublic(publicSpec) as RSAPublicKey
+            private to Base64.getEncoder().encodeToString(AdbPublicKey.encode(public))
+        }.getOrElse {
+            Log.w(TAG, "cannot read imported ADB key", it)
+            null
+        }
     }
 
     private fun createKey() {
@@ -237,6 +265,7 @@ class SelfHostedShizuku(
         private const val TAG = "ShiinaSelfShizuku"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "shiina-self-shizuku-adb"
+        private const val IMPORTED_KEY = "adbkey-pk8.pem"
         private const val DIR = "shizuku"
         private const val PUB_FILE = "adbkey.pub"
         private const val AUTO_FLAG = "shizuku-auto-start"
