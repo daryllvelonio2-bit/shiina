@@ -1,6 +1,7 @@
 package com.example.shiina.core.tool
 
 import com.example.shiina.core.screen.observation.ObsKind
+import com.example.shiina.core.model.ModelError
 import com.example.shiina.core.model.Part
 import com.example.shiina.core.cap.sandbox.CommandResult
 import com.example.shiina.core.cap.sandbox.FakeSandbox
@@ -280,15 +281,27 @@ class ToolDispatcherSandboxTest {
     }
 
     @Test fun viewImageRoutesToTheVisionModel() = runTest {
-        File(ws, "note.png").writeBytes(byteArrayOf(-119, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0))
+        val png = byteArrayOf(-119, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0)
+        File(ws, "note.png").writeBytes(png)
         val vision = VisionService(says("The image says \"It is booked\""), JvmTestImageOps)
         val d = toolDispatcher(FakeScreen(), vision = vision, sandbox = sb, workspace = { "conv1" })
-        // The tool is offered only when a vision model is configured
+        // Offered with or without a vision model: with none configured the main model gets the image itself
         assertTrue(d.definitions().any { it.name == "view_image" })
-        assertTrue(dispatcher().definitions().none { it.name == "view_image" })
+        assertTrue(dispatcher().definitions().any { it.name == "view_image" })
         val r = d.execute(call("view_image", buildJsonObject { put("path", "note.png"); put("question", "What does it say") })).content
         assertEquals("true", r.s("ok"))
         assertEquals("The image says \"It is booked\"", r.s("seen"))
+        // No vision model configured: the image comes back for the main model, with no "seen" text
+        val main = dispatcher().execute(call("view_image", buildJsonObject { put("path", "note.png") }))
+        assertEquals("true", main.content.s("ok"))
+        assertArrayEquals(png, main.image)
+        assertNull(main.content["seen"])
+        // The vision model cannot read it: same fallback to the main model instead of a failure
+        val broken = toolDispatcher(FakeScreen(), vision = VisionService(says(ModelError.Network()), JvmTestImageOps), sandbox = sb, workspace = { "conv1" })
+        val fell = broken.execute(call("view_image", buildJsonObject { put("path", "note.png") }))
+        assertEquals("true", fell.content.s("ok"))
+        assertArrayEquals(png, fell.image)
+        assertNull(fell.content["seen"])
         // Not an image: refused as not_text
         File(ws, "a.txt").writeText("hi")
         val txt = d.execute(call("view_image", buildJsonObject { put("path", "a.txt") })).content

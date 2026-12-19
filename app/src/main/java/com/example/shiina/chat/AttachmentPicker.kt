@@ -1,14 +1,23 @@
 package com.example.shiina.chat
 
+import android.Manifest
 import android.content.ClipboardManager
+import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.shiina.core.chat.AttachmentNames
 import java.io.File
 import java.io.FileNotFoundException
@@ -212,5 +221,89 @@ object CameraCapture {
     internal fun setPending(context: Context, uri: Uri, pending: Boolean) {
         val values = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, if (pending) 1 else 0) }
         runCatching { context.contentResolver.update(uri, values, null, null) }
+    }
+}
+
+/** Photo-library access for the attach sheet's recent photos: full, partial (Android 14+ selected photos), or none. */
+enum class PhotoAccess { Full, Partial, None }
+
+/**
+ * Recent photos for the + sheet: MediaStore images newest first, shown in the
+ * app itself instead of a system picker. Null/empty when there is no access.
+ */
+object RecentPhotos {
+    private const val PREFS = "shiina_attach"
+    private const val ASKED = "photos_asked"
+
+    /** Permissions to ask: Android 14+ also asks for selected-photos access, 13 reads media images, earlier reads external storage. */
+    fun permissions(): Array<String> = when {
+        Build.VERSION.SDK_INT >= 34 -> arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+        )
+        Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    fun access(context: Context): PhotoAccess {
+        fun granted(p: String) =
+            ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
+        return when {
+            Build.VERSION.SDK_INT >= 33 && granted(Manifest.permission.READ_MEDIA_IMAGES) -> PhotoAccess.Full
+            Build.VERSION.SDK_INT >= 34 && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) -> PhotoAccess.Partial
+            Build.VERSION.SDK_INT < 33 && granted(Manifest.permission.READ_EXTERNAL_STORAGE) -> PhotoAccess.Full
+            else -> PhotoAccess.None
+        }
+    }
+
+    /** First sheet open asks once; afterwards only the "Allow photo access" button asks again. */
+    fun asked(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ASKED, false)
+
+    fun markAsked(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(ASKED, true).apply()
+    }
+
+    /** Newest photos first; empty when unreadable (no permission). Runs off the main thread. */
+    suspend fun query(context: Context, limit: Int = 120): List<PickedFile> = withContext(Dispatchers.IO) {
+        val base = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.SIZE,
+            MediaStore.Images.Media.MIME_TYPE,
+        )
+        // Bundle-arg query needs API 30; older phones (API 29) sort in SQL and stop at [limit] themselves.
+        val cursor = runCatching {
+            if (Build.VERSION.SDK_INT >= 30) {
+                val args = Bundle().apply {
+                    putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.Images.Media.DATE_ADDED))
+                    putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
+                    putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
+                }
+                context.contentResolver.query(base, projection, args, null)
+            } else {
+                context.contentResolver.query(
+                    base, projection, null, null,
+                    "${MediaStore.Images.Media.DATE_ADDED} DESC",
+                )
+            }
+        }.getOrNull() ?: return@withContext emptyList()
+        cursor.use { c ->
+            buildList {
+                while (c.moveToNext() && size < limit) {
+                    val name = c.getString(1)?.takeIf { it.isNotBlank() } ?: "photo.jpg"
+                    val mime = if (c.isNull(3)) null else c.getString(3)?.takeIf { it.isNotBlank() }
+                    add(
+                        PickedFile(
+                            uri = ContentUris.withAppendedId(base, c.getLong(0)),
+                            name = name,
+                            mime = mime ?: AttachmentNames.mimeFromName(name) ?: AttachmentNames.UNKNOWN_MIME,
+                            sizeBytes = if (c.isNull(2)) null else c.getLong(2).takeIf { it >= 0 },
+                        ),
+                    )
+                }
+            }
+        }
     }
 }

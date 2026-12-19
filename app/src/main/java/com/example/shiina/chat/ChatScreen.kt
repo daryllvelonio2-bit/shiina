@@ -239,6 +239,23 @@ fun ChatScreen(
         filesLauncher.launch(arrayOf("*/*"))
     }
 
+    /** In-app recent photo tap: detach it when already attached, otherwise attach the really-queried file (sheet stays open). */
+    fun toggleRecent(picked: PickedFile) {
+        val existing = state.attachments.firstOrNull { AttachmentMeta.of(it)?.uri == picked.uri }
+        if (existing != null) {
+            AttachmentPicker.forget(existing)
+            state.removeAttachment(existing)
+            return
+        }
+        if (AttachmentNames.remaining(state.attachments.size) == 0) { composerNote = fullNote; return }
+        val size = picked.sizeBytes
+        if (size != null && size > 200L * 1024 * 1024) {
+            composerNote = "${picked.name} is ${size shr 20} MiB; at most 200 MiB can be attached."
+            return
+        }
+        AttachmentPicker.attach(state, picked)
+    }
+
     /** Clipboard text goes into the message field: a clip has no name or size to attach. */
     fun pasteClipboard() {
         val text = ClipboardReader.text(context)
@@ -456,6 +473,7 @@ fun ChatScreen(
             onOpenSkills = { showSkills = true },
             onCamera = { takePhoto() },
             onPhotos = { pickPhotos() },
+            onToggleRecent = { toggleRecent(it) },
             onFiles = { pickFiles() },
             onGrantFolder = { grantFolderLauncher() },
             onClipboard = { pasteClipboard() },

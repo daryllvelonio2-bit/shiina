@@ -43,6 +43,12 @@ object ModelFacts {
     fun outputTokens(baseUrl: String, id: String): Int? = lookup(baseUrl, id)?.output
 
     /**
+     * Vision support of [id] strictly at [baseUrl] (no cross-provider consensus fallback).
+     * Null when [baseUrl] or [id] is not listed in the built-in catalog.
+     */
+    fun visionOfExact(baseUrl: String, id: String): Boolean? = lookup(baseUrl, id)?.vision
+
+    /**
      * Vision support of [id] at [baseUrl]: the address-keyed fact when present, else the
      * by-id consensus across providers ([visionOfId]). Null when unknown or disputed —
      * callers gating fallback chains on this must treat null as "not proven".

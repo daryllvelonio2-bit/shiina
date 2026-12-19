@@ -12,6 +12,7 @@ import com.example.shiina.core.model.Role
 import com.example.shiina.core.model.StopReason
 import com.example.shiina.core.model.ToolSpec
 import com.example.shiina.core.net.RateLimitGovernor
+import com.example.shiina.core.run.record.RunEvent
 import com.example.shiina.core.testing.answerReply
 import com.example.shiina.core.tool.FakeScreen
 import kotlinx.coroutines.test.runTest
@@ -334,5 +335,37 @@ class ModelCallerChainTest {
         assertEquals(false, sent.parts.any { it is Part.Thinking })
         assertEquals(null, sent.parts.filterIsInstance<Part.ToolCall>().single().opaque)
         assertEquals("answer with tools", sent.parts.filterIsInstance<Part.Text>().single().text)
+    }
+
+    @Test fun image503WithFallbackSwitchesImmediatelyAndLogsDetail() = runTest {
+        val main = Scripted("nemotron-vl", ModelError.Server(503, "content safety screening is temporarily unavailable"))
+        val backup = Scripted("backup-vision", null)
+        val events = mutableListOf<RunEvent>()
+        val retry = RetryPolicy(maxRetries = 3, jitter = { 0.0 })
+        val caller = ModelCaller(main, toolDispatcher(FakeScreen()), null, SpeedFlags.OFF, retry, events::add, { 0 },
+            fallbacks = listOf(backup)).also { it.reset("") }
+        val imgHistory = listOf(Message(Role.User, listOf(Part.Text("Describe"), Part.Image("AA==", "image/jpeg", 1, 1, null)), Author.User))
+        caller.ask(imgHistory, emptyList(), step = 1)
+        assertEquals(1, main.calls)
+        assertEquals(1, backup.calls)
+        val switch = events.filterIsInstance<RunEvent.State>().single { it.name == "model_switch" }
+        assertTrue(switch.detail.contains("server_503"))
+        assertTrue(switch.detail.contains("content safety screening is temporarily unavailable"))
+    }
+
+    @Test fun image503WithoutFallbackRetriesAndLogsDetail() = runTest {
+        val main = Scripted("nemotron-vl-solo", ModelError.Server(503, "content safety screening is temporarily unavailable"))
+        val events = mutableListOf<RunEvent>()
+        val retry = RetryPolicy(maxRetries = 2, jitter = { 0.0 })
+        val caller = ModelCaller(main, toolDispatcher(FakeScreen()), null, SpeedFlags.OFF, retry, events::add, { 0 })
+            .also { it.reset("") }
+        val imgHistory = listOf(Message(Role.User, listOf(Part.Text("Describe"), Part.Image("AA==", "image/jpeg", 1, 1, null)), Author.User))
+        var thrown: Throwable? = null
+        try { caller.ask(imgHistory, emptyList(), step = 1) } catch (e: ModelError) { thrown = e }
+        assertTrue(thrown is ModelError.Server)
+        assertEquals(3, main.calls)
+        val retries = events.filterIsInstance<RunEvent.State>().filter { it.name == "model_retry" }
+        assertEquals(2, retries.size)
+        assertTrue(retries.all { it.detail.contains("content safety screening is temporarily unavailable") })
     }
 }

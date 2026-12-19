@@ -205,7 +205,7 @@ private fun chainErrorTag(e: ModelError): String = when (e) {
     else -> " ${RetryPolicy.label(e)}"
 }
 
-private fun safeServerDetail(raw: String?): String? {
+internal fun safeServerDetail(raw: String?): String? {
     val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     if (trimmed.startsWith("<!", ignoreCase = true) ||
         trimmed.startsWith("<html", ignoreCase = true) ||

@@ -143,16 +143,27 @@ class ProviderModelFactoryTest {
             name = "luna",
             baseUrl = "https://integrate.api.nvidia.com/v1",
             apiKey = "sk-x",
-            models = listOf("z-ai/glm-5.3-flash", "bigcode/starcoder2-15b", "fastino/gliner2-pii"),
+            models = listOf("z-ai/glm-5.3-flash", "google/gemma-3-12b-it", "bigcode/starcoder2-15b", "fastino/gliner2-pii"),
         )
-        // GLM-5.3-Flash is catalogued tools+vision; code/NER ids have no facts and must never
-        // be treated as proven fallback material.
+        // NIM itself is not in catalog.json: cross-provider consensus must NOT prove vision
+        // there (avoids admitting account-404 models like google/gemma-3-12b-it into vision
+        // fallbacks). Code/NER ids have no facts at all.
         assertTrue(ProviderModelFactory.toolsProven(nim, "z-ai/glm-5.3-flash"))
-        assertTrue(ProviderModelFactory.visionProven(nim, "z-ai/glm-5.3-flash"))
+        assertEquals(false, ProviderModelFactory.visionProven(nim, "z-ai/glm-5.3-flash"))
+        assertEquals(false, ProviderModelFactory.visionProven(nim, "google/gemma-3-12b-it"))
         assertEquals(false, ProviderModelFactory.toolsProven(nim, "bigcode/starcoder2-15b"))
         assertEquals(false, ProviderModelFactory.visionProven(nim, "bigcode/starcoder2-15b"))
         assertEquals(false, ProviderModelFactory.toolsProven(nim, "fastino/gliner2-pii"))
         assertEquals(false, ProviderModelFactory.visionProven(nim, "fastino/gliner2-pii"))
+
+        // Catalogued providers still prove vision via catalog.json.
+        val openRouter = StoredProvider(
+            name = "openrouter",
+            baseUrl = "https://openrouter.ai/api/v1",
+            apiKey = "sk-x",
+            models = listOf("google/gemma-3-12b-it"),
+        )
+        assertTrue(ProviderModelFactory.visionProven(openRouter, "google/gemma-3-12b-it"))
     }
 
     @Test

@@ -236,7 +236,7 @@ internal class ModelCaller(
                         ?.also { skippedCooling.remove(it) }
                     ?: throw terminalError(err)
                 onText?.invoke("")
-                emit(RunEvent.State(now(), "model_switch", "${current.name} -> ${chain[next].name} ${RetryPolicy.label(err)}"))
+                emit(RunEvent.State(now(), "model_switch", "${current.name} -> ${chain[next].name} ${RetryPolicy.label(err)}${errorDetail(err)}"))
                 chainIndex = next
             }
         }
@@ -418,16 +418,16 @@ internal class ModelCaller(
                 if (!again) throw e
             } catch (e: ModelError) {
                 onText?.invoke("")
-                // A network timeout on an image-carrying request is the payload talking, not a blip:
-                // with another model waiting, fail over at once instead of repeating the same
-                // (up to a full read timeout) send on this model. No next model -> retries below.
-                if (e is ModelError.Network && hasNext &&
+                // A network timeout or HTTP 503 on an image-carrying request is the payload or
+                // image backend talking, not a blip: with another model waiting, fail over at
+                // once instead of repeating the same send on this model. No next model -> retries below.
+                if ((e is ModelError.Network || (e is ModelError.Server && e.status == 503)) && hasNext &&
                     sent.messages.any { m -> m.parts.any { it is Part.Image } }
                 ) throw e
                 // Rate limits go into global cooldown, the rest back off, sharing [ModelRetry] with the foreground
                 val wait = retrier.waitAfter(e, using.name, taskRetryWaitMs) ?: throw e
                 taskRetryWaitMs += wait
-                emit(RunEvent.State(now(), "model_retry", "${roleOf(using)} ${RetryPolicy.label(e)} #${retrier.retries} ${wait}ms"))
+                emit(RunEvent.State(now(), "model_retry", "${roleOf(using)} ${RetryPolicy.label(e)} #${retrier.retries} ${wait}ms${errorDetail(e)}"))
                 // Cancelling the task while waiting ends it here
                 retrier.pause(e, wait)
             }
@@ -444,7 +444,18 @@ internal class ModelCaller(
         )
     }
 
+    private fun errorDetail(e: ModelError): String {
+        val raw = when (e) {
+            is ModelError.Server -> safeServerDetail(e.detail)
+            is ModelError.ModelNotFound -> safeServerDetail(e.detail)
+            is ModelError.ImageUnsupported -> safeServerDetail(e.detail)
+            else -> null
+        }
+        return raw?.take(MAX_EVENT_ERROR_CHARS)?.let { ": $it" }.orEmpty()
+    }
+
     companion object {
+        private const val MAX_EVENT_ERROR_CHARS = 120
         /** Value of [RunEvent.ModelReply.role]; null when the split is inactive. */
         const val ROLE_MAIN = "main"
         const val ROLE_LIGHT = "light"

@@ -59,6 +59,7 @@ import com.example.shiina.chat.HowItWentRoute
 import com.example.shiina.chat.RunDetailPage
 import com.example.shiina.chat.AndroidSelfPort
 import com.example.shiina.chat.AttachmentPicker
+import com.example.shiina.chat.LunaBridge
 import com.example.shiina.chat.Picked
 import com.example.shiina.chat.SelfScreenRegistry
 import com.example.shiina.assistant.AssistPanelHolder
@@ -609,6 +610,16 @@ fun ShiinaRoot() {
             if (intent == null) { delay(400); continue }
             PendingIntents.arrived = null
             val action = intent.action
+            // Luna bridge: adb prompt intent / shiina://prompt deep link goes
+            // straight into chat (auto-sent unless send=false). The run lands
+            // in files/runs/<id>/events.jsonl for Luna to poll back.
+            val lunaPrompt = LunaBridge.promptOf(intent)
+            if (lunaPrompt != null) {
+                chat.fillDraft(lunaPrompt.text)
+                if (lunaPrompt.send) chat.send()
+                popToChat()
+                continue
+            }
             if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
                 val result = ShareInHandler.copyShared(context, intent)
                 if (result is ShareInResult.Ok) {
@@ -642,6 +653,9 @@ fun ShiinaRoot() {
                     }
                     ShareInHandler.sharedText(intent)?.let { chat.requestFillDraft(it) }
                     popToChat()
+                } else if (result is ShareInResult.NotAShare) {
+                    // Text-only share (no stream): fill the draft instead of dropping it.
+                    ShareInHandler.sharedText(intent)?.let { chat.requestFillDraft(it); popToChat() }
                 }
                 continue
             }

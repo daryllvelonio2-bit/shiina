@@ -4,11 +4,14 @@ import android.Manifest
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -17,8 +20,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
@@ -32,6 +38,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -62,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.focus.FocusRequester
@@ -71,6 +81,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -603,6 +614,8 @@ fun PlusSheet(
     onOpenSkills: () -> Unit,
     onCamera: () -> Unit,
     onPhotos: () -> Unit,
+    /** Toggle one in-app recent photo (attach when absent, remove when present); sheet stays open. */
+    onToggleRecent: (PickedFile) -> Unit = {},
     onFiles: () -> Unit,
     /** P119: grant a whole folder tree via the system picker (launcher in ChatScreen). */
     onGrantFolder: () -> Unit = {},
@@ -622,7 +635,36 @@ fun PlusSheet(
     // fill keeps the list; rows come from the real store, enabled only.
     val savedTasks = remember(context) { SavedTaskStore.load(context).filter { it.enabled } }
     var showSavedTasks by remember { mutableStateOf(false) }
+    var showPhotos by remember { mutableStateOf(false) }
     var fillTask by remember { mutableStateOf<SavedTask?>(null) }
+    // Recent photos shown in-app (no system picker): permission asked once on
+    // first sheet open, then only via "Allow photo access" / "Change".
+    var photoAccess by remember { mutableStateOf(RecentPhotos.access(context)) }
+    var photoRefresh by remember { mutableStateOf(0) }
+    val recentPhotos by produceState<List<PickedFile>?>(null, photoAccess, photoRefresh) {
+        value = if (photoAccess == PhotoAccess.None) emptyList() else RecentPhotos.query(context)
+    }
+    val photoPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        RecentPhotos.markAsked(context)
+        photoAccess = RecentPhotos.access(context)
+        photoRefresh++
+    }
+    LaunchedEffect(Unit) {
+        if (photoAccess == PhotoAccess.None && !RecentPhotos.asked(context)) {
+            RecentPhotos.markAsked(context)
+            photoPermissions.launch(RecentPhotos.permissions())
+        }
+    }
+    val grantPhotos: () -> Unit = {
+        RecentPhotos.markAsked(context)
+        photoPermissions.launch(RecentPhotos.permissions())
+    }
+    // 1-based badge numbers for photos already attached to this message.
+    val selectedOrders: Map<Uri, Int> = buildMap {
+        state.attachments.forEachIndexed { index, att ->
+            AttachmentMeta.of(att)?.uri?.let { put(it, index + 1) }
+        }
+    }
     // The same local registry the Settings › Skills page lists.
     val skillCount = remember(context) { runCatching { SkillsRegistry.count(context) }.getOrDefault(0) }
     val skillLabel = when (skillCount) {
@@ -640,7 +682,17 @@ fun PlusSheet(
         else -> "$grantedFolderCount folders"
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = c.surface) {
-        if (showSavedTasks) {
+        if (showPhotos) {
+            PlusPhotosPage(
+                access = photoAccess,
+                recent = recentPhotos,
+                selectedOrders = selectedOrders,
+                onToggle = onToggleRecent,
+                onGrant = grantPhotos,
+                onAllPhotos = { onDismiss(); onPhotos() },
+                onBack = { showPhotos = false },
+            )
+        } else if (showSavedTasks) {
             SavedTasksPlusPage(
                 tasks = savedTasks,
                 onBack = { showSavedTasks = false },
@@ -653,9 +705,18 @@ fun PlusSheet(
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                 QuickAction(Icons.Filled.CameraAlt, "Camera") { onDismiss(); onCamera() }
-                QuickAction(Icons.Filled.Photo, "Photos") { onDismiss(); onPhotos() }
+                QuickAction(Icons.Filled.Photo, "Photos") { showPhotos = true }
                 QuickAction(Icons.Filled.FolderOpen, "Files") { onDismiss(); onFiles() }
                 QuickAction(Icons.Filled.ContentPaste, "Clipboard") { onDismiss(); onClipboard() }
+            }
+            val recentList = recentPhotos.orEmpty()
+            if (photoAccess != PhotoAccess.None && recentList.isNotEmpty()) {
+                PlusRecentRow(
+                    recent = recentList,
+                    selectedOrders = selectedOrders,
+                    onToggle = onToggleRecent,
+                    onMore = { showPhotos = true },
+                )
             }
             Spacer(Modifier.height(8.dp))
             Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
@@ -683,6 +744,160 @@ fun PlusSheet(
             onDismiss = { fillTask = null },
             onFill = { text -> fillTask = null; onDismiss(); onFillDraft(text) },
         )
+    }
+}
+
+/**
+ * Recent photos directly in the + sheet: newest four thumbnails plus a
+ * "More" tile into the full in-app grid. Tap toggles selection (sheet stays
+ * open); [selectedOrders] gives each attached photo its 1-based badge.
+ */
+@Composable
+private fun PlusRecentRow(
+    recent: List<PickedFile>,
+    selectedOrders: Map<Uri, Int>,
+    onToggle: (PickedFile) -> Unit,
+    onMore: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        recent.take(4).forEach { picked ->
+            Box(Modifier.weight(1f)) {
+                RecentCell(picked, selectedOrders[picked.uri], onToggle)
+            }
+        }
+        Box(
+            Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(c.fill)
+                .clickable { onMore() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Icon(ShiinaIcons.Image, contentDescription = null, tint = c.ink2, modifier = Modifier.size(22.dp))
+                Text("More", style = ShiinaType.Caption, color = c.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** One recent photo: square thumbnail; selected gets accent wash, 2.5dp frame and numbered badge, otherwise an empty ring. */
+@Composable
+private fun RecentCell(photo: PickedFile, order: Int?, onToggle: (PickedFile) -> Unit) {
+    val c = LocalShiinaColors.current
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(c.fill)
+            .clickable { onToggle(photo) },
+    ) {
+        RecentThumb(photo.uri, Modifier.matchParentSize())
+        if (order != null) {
+            Box(Modifier.matchParentSize().background(c.accent.copy(alpha = 0.12f)).border(2.5.dp, c.accent, shape))
+        }
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(5.dp).size(22.dp)
+                .background(if (order != null) c.accent else Color.Black.copy(alpha = 0.18f), CircleShape)
+                .border(1.5.dp, if (order != null) c.accent else Color.White, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (order != null) Text("$order", style = ShiinaType.Micro, color = c.onAccent)
+        }
+    }
+}
+
+/** Real thumbnail of a gallery image via MediaStore loadThumbnail (honours EXIF orientation), falling back to the chip decoder. */
+@Composable
+private fun RecentThumb(uri: Uri, modifier: Modifier = Modifier) {
+    val c = LocalShiinaColors.current
+    val context = LocalContext.current
+    val px = 256
+    val cacheKey = "recent:$uri:$px"
+    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = AttachmentThumbCache.get(cacheKey), uri,
+    ) {
+        value = AttachmentThumbCache.get(cacheKey) ?: withContext(Dispatchers.IO) {
+            (runCatching {
+                if (Build.VERSION.SDK_INT >= 28) {
+                    context.contentResolver.loadThumbnail(uri, Size(px, px), null).asImageBitmap()
+                } else {
+                    decodeThumbnail(context, uri, px)
+                }
+            }.getOrNull() ?: decodeThumbnail(context, uri, px))?.also { AttachmentThumbCache.put(cacheKey, it) }
+        }
+    }
+    Box(modifier.background(c.fill), contentAlignment = Alignment.Center) {
+        val image = bitmap
+        if (image != null) {
+            Image(bitmap = image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+        } else {
+            Icon(ShiinaIcons.Image, contentDescription = null, tint = c.ink3, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+/** In-app recent-photos page: 4-column grid of MediaStore images; "All photos" falls back to the system picker. */
+@Composable
+private fun PlusPhotosPage(
+    access: PhotoAccess,
+    recent: List<PickedFile>?,
+    selectedOrders: Map<Uri, Int>,
+    onToggle: (PickedFile) -> Unit,
+    onGrant: () -> Unit,
+    onAllPhotos: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    Column(Modifier.fillMaxWidth().height(520.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            Text("‹", style = ShiinaType.Title, color = c.ink, modifier = Modifier.clickable { onBack() }.padding(end = 8.dp))
+            Text(
+                if (access == PhotoAccess.Partial) "Photos you let Shiina access" else "Recent photos",
+                style = ShiinaType.Label, color = c.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (access == PhotoAccess.Partial) {
+                Text("Change", style = ShiinaType.Hint, color = c.accent, modifier = Modifier.clickable { onGrant() }.padding(horizontal = 6.dp, vertical = 4.dp))
+            }
+            Text("All photos", style = ShiinaType.Hint, color = c.accent, modifier = Modifier.clickable { onAllPhotos() }.padding(horizontal = 6.dp, vertical = 4.dp))
+        }
+        when {
+            access == PhotoAccess.None -> Column(
+                Modifier.fillMaxSize().padding(horizontal = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+            ) {
+                Text(
+                    "To pick photos here, allow Shiina to access your photos",
+                    style = ShiinaType.Caption, color = c.ink2, textAlign = TextAlign.Center,
+                )
+                Box(
+                    Modifier.clip(RoundedCornerShape(percent = 50)).background(c.accent).clickable { onGrant() }
+                        .padding(horizontal = 18.dp, vertical = 9.dp),
+                ) {
+                    Text("Allow photo access", style = ShiinaType.Caption, color = c.onAccent)
+                }
+                Text(
+                    "You can also tap \u201CAll photos\u201D above to use the system photo picker",
+                    style = ShiinaType.Hint, color = c.ink3, textAlign = TextAlign.Center,
+                )
+            }
+            recent == null -> Box(Modifier.fillMaxSize())
+            recent.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No photos yet", style = ShiinaType.Caption, color = c.ink3)
+            }
+            else -> LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp),
+            ) {
+                items(recent, key = { it.uri }) { picked ->
+                    RecentCell(picked, selectedOrders[picked.uri], onToggle)
+                }
+            }
+        }
     }
 }
 

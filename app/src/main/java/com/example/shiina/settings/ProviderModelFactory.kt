@@ -644,14 +644,16 @@ object ProviderModelFactory {
         }
     }
 
+    private fun isNvidiaNim(kind: String, baseUrl: String): Boolean =
+        kind == KIND_NVIDIA_NIM || "integrate.api.nvidia.com" in baseUrl.lowercase()
+
     /**
      * A GLM model on an NVIDIA NIM endpoint: NIM serves it through SGLang, whose streamed
      * tool-call arguments lose whole fields, so its tool calls must go non-streamed.
      * Matched by kind or by the NIM host, never by model id alone (other GLM routes stream fine).
      */
     internal fun nimGlm(kind: String, baseUrl: String, model: String): Boolean =
-        "glm" in model.lowercase() &&
-            (kind == KIND_NVIDIA_NIM || "integrate.api.nvidia.com" in baseUrl.lowercase())
+        "glm" in model.lowercase() && isNvidiaNim(kind, baseUrl)
 
     /** Shiina ProviderPresets.caps() defaults per kind (context), plus ModelFacts output limit. */
     private fun capabilitiesFor(kind: String, baseUrl: String, model: String): Capabilities {
@@ -676,9 +678,17 @@ object ProviderModelFactory {
     internal fun toolsProven(provider: StoredProvider, model: String): Boolean =
         ModelFacts.toolsOf(baseUrlFor(kindOf(provider), provider.baseUrl), model) == true
 
-    /** True only when the bundled facts prove [model] on [provider] can see images; see [toolsProven]. */
-    internal fun visionProven(provider: StoredProvider, model: String): Boolean =
-        ModelFacts.visionOf(baseUrlFor(kindOf(provider), provider.baseUrl), model) == true
+    /**
+     * True only when the bundled facts prove [model] on [provider] can see images; see [toolsProven].
+     * NVIDIA NIM is not catalogued in catalog.json, so cross-provider consensus must not be
+     * trusted there (it admits account-404 models like google/gemma-3-12b-it into vision fallbacks).
+     */
+    internal fun visionProven(provider: StoredProvider, model: String): Boolean {
+        val kind = kindOf(provider)
+        val url = baseUrlFor(kind, provider.baseUrl)
+        val fact = if (isNvidiaNim(kind, url)) ModelFacts.visionOfExact(url, model) else ModelFacts.visionOf(url, model)
+        return fact == true
+    }
 
     /** True only when the bundled facts prove this built model's id can see images, by id alone. */
     internal fun visionProven(model: ChatModel): Boolean =

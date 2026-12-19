@@ -17,7 +17,6 @@ import com.example.shiina.core.tool.ToolExecution
 import com.example.shiina.core.tool.Verb
 import com.example.shiina.core.tool.argStr
 import com.example.shiina.core.tool.bool
-import com.example.shiina.core.tool.fail
 import com.example.shiina.core.tool.int
 import com.example.shiina.core.tool.str
 import com.example.shiina.core.tool.strArray
@@ -275,8 +274,8 @@ private fun output(text: String, place: Place? = null, authored: String? = null)
     Observation(ObsKind.Output, text, source = SANDBOX, place = place, authored = authored)
 
 /**
- * Read a workspace image with a vision model. When the main model cannot see images but settings configure one, attachment screenshots/photos rely on it for OCR and description;
- * when the main model sees images itself, read_file brings the image back directly. Not offered without a vision model.
+ * Read a workspace image. A configured vision model reads it first (attachment screenshots/photos rely on it for OCR and description);
+ * with no vision model configured — or when the vision model cannot read it — the image itself goes back to the main model.
  */
 internal object ViewImage : SandboxTool {
     override val verb = Verb.ViewImage
@@ -290,22 +289,26 @@ internal object ViewImage : SandboxTool {
             "question" to str("What to look for in the image, 1-300 characters."),
         ), listOf("path"))
 
-    override fun offered(ctx: ToolContext) = ctx.sandboxAvailable() && ctx.config.vision != null
+    override fun offered(ctx: ToolContext) = ctx.sandboxAvailable()
 
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
         val read = ctx.sandboxRunner!!.run { ws, _ -> withContext(Dispatchers.IO) { readImage(a, ws) } }
         val bytes = read.image ?: return read
-        val vision = ctx.config.vision ?: return fail("vision_unavailable", "No vision model is configured; read the image another way.")
-        val question = a.str("question", max = 300)?.trim()?.takeIf { it.isNotEmpty() }
-            ?: "Describe this image and transcribe any text in it."
-        val seen = try {
-            vision.ask(ROLE, question, listOf(bytes))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: ModelError) {
-            return fail("vision_failed", "The vision model could not read the image: ${e.message}")
+        val vision = ctx.config.vision
+        if (vision != null) {
+            val question = a.str("question", max = 300)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "Describe this image and transcribe any text in it."
+            try {
+                val seen = vision.ask(ROLE, question, listOf(bytes))
+                return ToolExecution(JsonObject(read.content + ("seen" to JsonPrimitive(seen))))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ModelError) {
+                // The vision model could not read the image: fall through and hand it to the main model.
+            }
         }
-        return ToolExecution(JsonObject(read.content + ("seen" to JsonPrimitive(seen))))
+        // No vision model configured (or it failed): the main model sees the image itself.
+        return ToolExecution(read.content, image = bytes)
     }
 
     private val ROLE: String by lazy { Prompts.role("view_image") }
