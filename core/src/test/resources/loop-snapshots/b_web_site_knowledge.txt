@@ -2,7 +2,7 @@ outcome: Succeeded(answer=The top of the Zhihu hot list is "Today's topic", veri
 
 ## main #1
 system: len=21885 #ffb22b15 | You are Shiina, the user's personal assistant on their phone. Your job is to get ⏎…
-tools: #78be8360 [wait, ask_user, request_confirmation, end_not_done, knowledge_search, knowledge_read, skill_search, skill_read, phone_system_command, phone_list_apps, phone_launch_app, phone_take_user_app, phone_set_alarm, phone_set_timer, phone_add_calendar_event, phone_calendar_bulk_insert, web_navigate, web_read_page, run_command]
+tools: #7b8b4e32 [wait, ask_user, request_confirmation, end_not_done, knowledge_search, knowledge_read, skill_search, skill_read, phone_system_command, phone_list_apps, phone_launch_app, phone_take_user_app, phone_set_alarm, phone_set_timer, phone_add_calendar_event, phone_calendar_bulk_insert, web_navigate, web_read_page, run_command]
 user:
   text #a8a5ad4c | Look at the Zhihu hot list in the browser
 user:
@@ -13,7 +13,7 @@ user:
 
 ## main #2
 system: len=36052 #0aa329a6 | You are Shiina, the user's personal assistant on their phone. Your job is to get ⏎…
-tools: #5799385e [wait, ask_user, request_confirmation, end_not_done, knowledge_search, knowledge_read, skill_search, skill_read, view_past_screens, hand_to_user, handle_obstacle, phone_system_command, phone_list_apps, phone_launch_app, phone_take_user_app, phone_set_alarm, phone_set_timer, phone_add_calendar_event, phone_calendar_bulk_insert, web_observe, web_list_elements, web_screenshot, web_tap, web_scroll, web_swipe, web_type_text, web_clear_text, web_back, web_press_key, web_diagnose, web_navigate, web_read_page, web_evaluate_js, web_tabs, web_downloads, web_upload, web_site_mode, web_script, web_interact, web_capture, web_wait_for, web_keep_open, run_command]
+tools: #4d4011d3 [wait, ask_user, request_confirmation, end_not_done, knowledge_search, knowledge_read, skill_search, skill_read, view_past_screens, hand_to_user, handle_obstacle, phone_system_command, phone_list_apps, phone_launch_app, phone_take_user_app, phone_set_alarm, phone_set_timer, phone_add_calendar_event, phone_calendar_bulk_insert, web_observe, web_list_elements, web_screenshot, web_tap, web_scroll, web_swipe, web_type_text, web_clear_text, web_back, web_press_key, web_diagnose, web_navigate, web_read_page, web_evaluate_js, web_tabs, web_downloads, web_upload, web_site_mode, web_script, web_interact, web_capture, web_wait_for, web_keep_open, run_command]
 … 3 messages unchanged
 assistant:
   call main_1 web_navigate {"url":"https://www.zhihu.com/hot"}
