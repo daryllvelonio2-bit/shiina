@@ -14,6 +14,10 @@ import java.net.URLDecoder
  * Auto-sends by default; `--ez send false` (or `--es send false`) only fills
  * the draft. The same prompt as a deep link:
  *   adb shell am start -a android.intent.action.VIEW -d "shiina://prompt?text=do%20X"
+ * Note: `adb shell` re-splits arguments on the device, so a raw multi-word
+ * --es prompt arrives truncated at the first space. Quote it for the device
+ * shell (single quotes), or prefer the percent-encoded deep link above
+ * (what tools/luna-ask.sh sends).
  *
  * MainActivity is already exported (launcher/share-in), so this adds no new
  * trust surface beyond the existing ACTION_SEND entry; a prompt that
