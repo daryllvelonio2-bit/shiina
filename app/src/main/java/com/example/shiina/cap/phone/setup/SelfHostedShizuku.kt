@@ -24,10 +24,8 @@ import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
-import java.security.interfaces.RSAPrivateCrtKey
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.PKCS8EncodedKeySpec
-import java.security.spec.RSAPublicKeySpec
 import java.util.Base64
 import java.util.zip.ZipFile
 
@@ -84,16 +82,17 @@ class SelfHostedShizuku(
     private fun importedKeyPair(): Pair<PrivateKey, String>? {
         val file = File(app.filesDir, IMPORTED_KEY)
         if (!file.exists()) return null
+        val pubFile = File(app.filesDir, IMPORTED_PUB)
+        if (!pubFile.exists()) return null
         return runCatching {
             val pem = file.readText()
                 .replace("-----BEGIN PRIVATE KEY-----", "")
                 .replace("-----END PRIVATE KEY-----", "")
                 .replace(Regex("\\s"), "")
             val private = KeyFactory.getInstance("RSA")
-                .generatePrivate(PKCS8EncodedKeySpec(Base64.getDecoder().decode(pem))) as RSAPrivateCrtKey
-            val publicSpec = RSAPublicKeySpec(private.modulus, private.publicExponent)
-            val public = KeyFactory.getInstance("RSA").generatePublic(publicSpec) as RSAPublicKey
-            private to Base64.getEncoder().encodeToString(AdbPublicKey.encode(public))
+                .generatePrivate(PKCS8EncodedKeySpec(Base64.getDecoder().decode(pem)))
+            val base64 = pubFile.readText().trim().substringBefore(' ').substringBefore('\t')
+            private to base64
         }.getOrElse {
             Log.w(TAG, "cannot read imported ADB key", it)
             null
@@ -266,6 +265,7 @@ class SelfHostedShizuku(
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "shiina-self-shizuku-adb"
         private const val IMPORTED_KEY = "adbkey-pk8.pem"
+        private const val IMPORTED_PUB = "adbkey.pub"
         private const val DIR = "shizuku"
         private const val PUB_FILE = "adbkey.pub"
         private const val AUTO_FLAG = "shizuku-auto-start"
