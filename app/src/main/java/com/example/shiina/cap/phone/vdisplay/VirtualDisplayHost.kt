@@ -12,13 +12,19 @@ import android.util.Log
 import com.example.shiina.cap.phone.PhoneServices
 import com.example.shiina.cap.phone.shell.ShellBinding
 import com.example.shiina.shell.IShiinaShell
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -36,6 +42,12 @@ import java.io.ByteArrayOutputStream
  * honestly - with no helper connected [ensureDisplay] returns null within
  * [SHELL_RETRY_MS] of the last attempt, and callers fall back to the user's
  * screen.
+ *
+ * An app left open here is closed automatically after [IDLE_CLOSE_MS] with
+ * no activity on this screen (no launch, tap, key, stroke, typing or read):
+ * the idle watchdog closes what is open via [home], like the panel's Home
+ * button, so a finished task cannot leave its app sitting on the agent
+ * screen forever.
  */
 class VirtualDisplayHost private constructor(context: Context) {
 
@@ -77,6 +89,20 @@ class VirtualDisplayHost private constructor(context: Context) {
         private set
 
     @Volatile private var lastReadAt = 0L
+
+    /**
+     * Last successful activity on this screen (uptime ms): a launch, tap, key,
+     * stroke, typing or frame/top read. New frames arriving alone do not
+     * count — a playing video is not activity. 0 while nothing was ever done.
+     */
+    @Volatile private var lastActivityAt = 0L
+
+    private val idleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var idleJob: Job? = null
+
+    private fun noteActivity() {
+        lastActivityAt = SystemClock.uptimeMillis()
+    }
 
     /** MainActivity lifecycle hook: switch the pump between foreground and background rates. */
     fun setForeground(value: Boolean) {
@@ -127,12 +153,16 @@ class VirtualDisplayHost private constructor(context: Context) {
         _error.value = null
         missedAt = 0L
         Log.i(TAG, "Shiina's screen is up on display $id (${width}x$height)")
+        startIdleWatchdog()
         id
     }
 
     /** Take Shiina's screen down: stop the frames, drop the display, let the helper go. */
     suspend fun stop() {
         mutex.withLock {
+            idleJob?.cancel()
+            idleJob = null
+            lastActivityAt = 0L
             pump?.quitSafely()
             pump = null
             runCatching { reader?.close() }
@@ -162,6 +192,43 @@ class VirtualDisplayHost private constructor(context: Context) {
         bound.shell.value?.let { return it }
         if (waitMs <= 0) return null
         return withTimeoutOrNull(waitMs) { bound.shell.filterNotNull().first() }
+    }
+
+    // ------------------------------------------------------------- idle close
+
+    /** Start the idle watchdog (once per screen-up); it stops with [stop]. */
+    private fun startIdleWatchdog() {
+        if (idleJob?.isActive == true) return
+        noteActivity()
+        idleJob = idleScope.launch {
+            while (isActive) {
+                delay(IDLE_CHECK_MS)
+                closeIfIdle()
+            }
+        }
+    }
+
+    /**
+     * Close what is open when this screen saw no activity for [IDLE_CLOSE_MS].
+     * Reads the top app without stamping activity (the public [topPackage]
+     * stamps, which would reset the very timer being checked); with nothing
+     * open the timer simply restarts, so an empty screen costs no binder
+     * calls beyond one check per [IDLE_CHECK_MS] window.
+     */
+    private suspend fun closeIfIdle() {
+        val last = lastActivityAt
+        if (last == 0L) return
+        if (SystemClock.uptimeMillis() - last < IDLE_CLOSE_MS) return
+        if (_displayId.value <= 0) return
+        val top = topPackageRaw()
+        if (top == null) {
+            noteActivity()
+            return
+        }
+        Log.i(TAG, "Closing idle $top on Shiina's screen (no activity for ${IDLE_CLOSE_MS / 60_000} minutes)")
+        // home() stamps activity on success (via call), restarting the timer;
+        // on failure the next check retries while the screen stays idle.
+        home()
     }
 
     // ----------------------------------------------------------------- frames
@@ -255,6 +322,7 @@ class VirtualDisplayHost private constructor(context: Context) {
      * publishes within [FRAME_GAP_MS], so anything longer only stalls reads.
      */
     suspend fun awaitFrame(timeoutMs: Long = FRAME_WAIT_MS): ByteArray? {
+        noteActivity()
         lastReadAt = SystemClock.uptimeMillis()
         val before = _frames.value
         val waitMs = if (before == null) timeoutMs else minOf(timeoutMs, FRAME_REFRESH_MS)
@@ -270,46 +338,56 @@ class VirtualDisplayHost private constructor(context: Context) {
     suspend fun launch(packageName: String, cold: Boolean = false): Int {
         val id = ensureDisplay() ?: return START_ERROR
         val shell = shellFor(0) ?: return START_ERROR
-        return withContext(Dispatchers.IO) {
+        val code = withContext(Dispatchers.IO) {
             runCatching { if (cold) shell.restartApp(id, packageName) else shell.startApp(id, packageName) }
                 .getOrDefault(START_ERROR)
         }
+        if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
+        return code
     }
 
     /** Open a link or settings page on Shiina's screen; the helper's own codes, see [START_*]. */
     suspend fun openView(action: String?, uri: String?, packageName: String?): Int {
         val id = ensureDisplay() ?: return START_ERROR
         val shell = shellFor(0) ?: return START_ERROR
-        return withContext(Dispatchers.IO) {
+        val code = withContext(Dispatchers.IO) {
             runCatching { shell.startView(id, action, uri, packageName) }.getOrDefault(START_ERROR)
         }
+        if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
+        return code
     }
 
     /** Share [text] to [packageName] on Shiina's screen; the helper's own codes, see [START_*]. */
     suspend fun shareTextTo(packageName: String, text: String): Int {
         val id = ensureDisplay() ?: return START_ERROR
         val shell = shellFor(0) ?: return START_ERROR
-        return withContext(Dispatchers.IO) {
+        val code = withContext(Dispatchers.IO) {
             runCatching { shell.startShare(id, packageName, text) }.getOrDefault(START_ERROR)
         }
+        if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
+        return code
     }
 
     /** Share the file at [uri] (a content URI) to [packageName] on Shiina's screen; codes as in [launch]. */
     suspend fun shareFileTo(packageName: String, uri: String, mime: String, text: String?): Int {
         val id = ensureDisplay() ?: return START_ERROR
         val shell = shellFor(0) ?: return START_ERROR
-        return withContext(Dispatchers.IO) {
+        val code = withContext(Dispatchers.IO) {
             runCatching { shell.startShareFile(id, packageName, uri, mime, text.orEmpty()) }.getOrDefault(START_ERROR)
         }
+        if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
+        return code
     }
 
     /** Launch a copy of [packageName] installed in another user on Shiina's screen; codes as in [launch]. */
     suspend fun launchInUser(packageName: String, userId: Int, cold: Boolean): Int {
         val id = ensureDisplay() ?: return START_ERROR
         val shell = shellFor(0) ?: return START_ERROR
-        return withContext(Dispatchers.IO) {
+        val code = withContext(Dispatchers.IO) {
             runCatching { shell.startAppInUser(id, packageName, userId, cold) }.getOrDefault(START_ERROR)
         }
+        if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
+        return code
     }
 
     suspend fun tap(x: Int, y: Int): Boolean = call { shell, id -> shell.injectTap(id, x, y) }
@@ -334,9 +412,11 @@ class VirtualDisplayHost private constructor(context: Context) {
     suspend fun text(text: String, taskId: Int, packageName: String): Int {
         val id = ensureDisplay() ?: return TEXT_ERROR
         val shell = shellFor(0) ?: return TEXT_ERROR
-        return withContext(Dispatchers.IO) {
+        val code = withContext(Dispatchers.IO) {
             runCatching { shell.injectAsciiText(id, taskId, packageName, text) }.getOrDefault(TEXT_ERROR)
         }
+        if (code == TEXT_FULL || code == TEXT_PARTIAL) noteActivity()
+        return code
     }
 
     /** Put [text] on the clipboard as the helper, without the "copied" overlay. */
@@ -345,8 +425,14 @@ class VirtualDisplayHost private constructor(context: Context) {
         return withContext(Dispatchers.IO) { runCatching { shell.setClipText(text) == 0 }.getOrDefault(false) }
     }
 
-    /** The app on top of Shiina's screen; null when the screen is empty or unreadable. */
+    /** The app on top of Shiina's screen; null when the screen is empty or unreadable. A read counts as activity. */
     suspend fun topPackage(): String? {
+        noteActivity()
+        return topPackageRaw()
+    }
+
+    /** [topPackage] without stamping activity, for the idle watchdog's own check. */
+    private suspend fun topPackageRaw(): String? {
         val id = _displayId.value
         if (id <= 0) return null
         val shell = shellFor(0) ?: return null
@@ -359,6 +445,7 @@ class VirtualDisplayHost private constructor(context: Context) {
     }
 
     suspend fun topTask(): Int {
+        noteActivity()
         val id = _displayId.value
         if (id <= 0) return -1
         val shell = shellFor(0) ?: return -1
@@ -370,19 +457,24 @@ class VirtualDisplayHost private constructor(context: Context) {
         val id = _displayId.value
         if (id <= 0) return null
         val shell = shellFor(0) ?: return null
-        return withContext(Dispatchers.IO) {
+        val result = withContext(Dispatchers.IO) {
             runCatching {
                 val b = shell.runSystemCommand(id, command) ?: return@runCatching null
                 b.getInt("exitCode") to b.getString("output").orEmpty()
             }.getOrNull()
         }
+        if (result != null) noteActivity()
+        return result
     }
 
+    /** Tap/key/stroke entry point: a successful injection counts as activity. */
     private suspend fun call(block: (IShiinaShell, Int) -> Boolean): Boolean {
         val id = _displayId.value
         if (id <= 0) return false
         val shell = binding?.shell?.value ?: return false
-        return withContext(Dispatchers.IO) { runCatching { block(shell, id) }.getOrDefault(false) }
+        val done = withContext(Dispatchers.IO) { runCatching { block(shell, id) }.getOrDefault(false) }
+        if (done) noteActivity()
+        return done
     }
 
     companion object {
@@ -425,6 +517,12 @@ class VirtualDisplayHost private constructor(context: Context) {
 
         /** In the background, stop encoding after this long with no frame read (buffers still drain). */
         private const val BACKGROUND_IDLE_MS = 20_000L
+
+        /** No activity on Shiina's screen for this long closes the app left open on it. */
+        private const val IDLE_CLOSE_MS = 5 * 60_000L
+
+        /** How often the idle watchdog checks for [IDLE_CLOSE_MS] of silence. */
+        private const val IDLE_CHECK_MS = 30_000L
 
         /** The helper could not be reached (no shell connected). */
         const val NO_HELPER = "no_helper"
