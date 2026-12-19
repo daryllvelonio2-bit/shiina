@@ -77,11 +77,7 @@ class VirtualScreenPort(
             listOf("Agent screen", "Main screen", "Agent screen — remember this", "Main screen — remember this"),
         ) ?: return false
         return when {
-            answer.contains("remember", ignoreCase = true) && answer.contains("main", i
-
-[tool argument clipped when replayed: middle omitted]
-
-main", ignoreCase = true) -> { PhoneOpsPrefs.setLaunchDestination(appContext, "main"); true }
+            answer.contains("remember", ignoreCase = true) && answer.contains("main", ignoreCase = true) -> { PhoneOpsPrefs.setLaunchDestination(appContext, "main"); true }
             answer.contains("remember", ignoreCase = true) -> { PhoneOpsPrefs.setLaunchDestination(appContext, "agent"); false }
             answer.contains("main", ignoreCase = true) -> true
             else -> false

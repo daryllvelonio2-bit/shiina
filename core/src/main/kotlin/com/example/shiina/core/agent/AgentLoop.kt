@@ -438,6 +438,13 @@ class AgentLoop(
     /** Answer a follow-up; return false when no question is waiting (timed out or already answered) so the UI tells the user the answer came too late. */
     suspend fun answerInput(text: String): Boolean = user.answerInput(text)
 
+    /**
+     * Ask the user a question and wait for the answer (same path as ask_user,
+     * for host code outside a tool). Null when nobody can answer (unattended,
+     * timed out) — callers treat that as "no answer", never as consent.
+     */
+    suspend fun askUser(prompt: String, options: List<String>? = null): String? = user.awaitAnswer(prompt, options)
+
     fun cancelInput(askId: String): Boolean = user.cancelInput(askId)
 
     suspend fun answerConfirmation(approved: Boolean) = answerConfirmation(if (approved) ConfirmChoice.Once else ConfirmChoice.Deny)

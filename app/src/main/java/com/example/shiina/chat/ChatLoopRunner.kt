@@ -1061,7 +1061,7 @@ class ChatLoopRunner(
             )
             loop = agent
             // Wire the port's first-open destination question to this loop's ask path.
-            vport.ask = { prompt, options -> agent.askPort.awaitAnswer(prompt, options) }
+            vport.ask = { prompt, options -> agent.askUser(prompt, options) }
             val runHandle = agent.start(scope, spec)
             handle = runHandle
             withContext(Dispatchers.Main.immediate) { onRunId(runHandle.id.value) }
