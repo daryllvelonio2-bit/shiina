@@ -1,5 +1,6 @@
 package com.example.shiina.chat
 
+import com.example.shiina.Route
 import com.example.shiina.settings.Feature
 import com.example.shiina.settings2.SETTINGS_DESTINATION_INDEX
 
