@@ -1,6 +1,8 @@
 package com.example.shiina.files
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,5 +38,32 @@ class TerminalInputTest {
     fun unchangedSendsNothing() {
         assertTrue(inputDiffBytes("hi", "hi").isEmpty())
         assertTrue(inputDiffBytes("", "").isEmpty())
+    }
+
+    @Test
+    fun exactStaleSubmitIsDropped() {
+        assertEquals("", termStaleSubmitSuffix("ls", "", "ls"))
+    }
+
+    @Test
+    fun staleSubmitWithNewlineIsDropped() {
+        assertEquals("", termStaleSubmitSuffix("ls", "", "ls\n"))
+    }
+
+    @Test
+    fun staleSubmitKeepsOnlyExtraSuffix() {
+        assertEquals("x", termStaleSubmitSuffix("ls", "", "lsx"))
+        assertEquals("-la", termStaleSubmitSuffix("ls", "", "ls-la\n"))
+    }
+
+    @Test
+    fun freshUnrelatedTypingIsNotStale() {
+        assertNull(termStaleSubmitSuffix("ls", "", "pwd"))
+        assertNull(termStaleSubmitSuffix("ls", "", "l"))
+        // A new line already typed in the editor is real input, not stale.
+        assertNull(termStaleSubmitSuffix("ls", "pw", "pwd"))
+        // Nothing was submitted: everything streams.
+        assertNull(termStaleSubmitSuffix("", "", "ls"))
+        assertNull(termStaleSubmitSuffix("", "", "ls\n"))
     }
 }

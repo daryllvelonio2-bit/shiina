@@ -147,6 +147,10 @@ fun TerminalRoot(
     // never reset per keystroke: keeping the editor state coherent lets
     // fast IME input through.
     var inputLine by remember(workspace) { mutableStateOf(TextFieldValue("")) }
+    // The line last submitted with Enter. The soft keyboard can deliver one
+    // final composing commit of it after the editor was cleared; the next
+    // onInputChange drops exactly that delivery (see termStaleSubmitSuffix).
+    var staleSubmitText by remember(workspace) { mutableStateOf("") }
     val inputFocus = remember(workspace) { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     // P139: a host-supplied shell wins; otherwise a shell opens here
@@ -399,6 +403,7 @@ fun TerminalRoot(
         // Ctrl-J and puts a newline in its prompt instead of submitting,
         // while a cooked shell accepts CR too (the PTY's ICRNL maps it
         // back to NL), so CR reaches both.
+        staleSubmitText = inputLine.text
         sendInput(byteArrayOf(13))
         ctrlArmed = false
         altArmed = false
@@ -423,6 +428,20 @@ fun TerminalRoot(
     // (it is only cleared on Enter, never reset per keystroke).
     fun onInputChange(new: TextFieldValue) {
         val oldText = inputLine.text
+        val staleSuffix = termStaleSubmitSuffix(staleSubmitText, oldText, new.text)
+        if (staleSuffix != null) {
+            // The IME re-delivered the line just submitted: it is already in
+            // the shell, so send nothing (or only what was typed on top of it).
+            staleSubmitText = ""
+            inputLine = TextFieldValue("")
+            if (staleSuffix.isNotEmpty()) {
+                onInputChange(TextFieldValue(staleSuffix, TextRange(staleSuffix.length)))
+            }
+            return
+        }
+        // Any other delivery means the IME did not re-send the submitted
+        // line: the marker is consumed so it can never drop later typing.
+        if (new.text != oldText) staleSubmitText = ""
         if (new.text.contains('\n') || new.text.contains('\r')) {
             // An IME Send/paste can arrive as one batch ("text\n", or a
             // whole multi-line paste) instead of per-keystroke edits.
@@ -922,6 +941,20 @@ internal fun terminalPasteSequence(text: String, enabled: Boolean): ByteArray {
     if (!enabled) return text.toByteArray(Charsets.UTF_8)
     val safe = text.replace("\u001B[201~", "")
     return ("\u001B[200~$safe\u001B[201~").toByteArray(Charsets.UTF_8)
+}
+
+/**
+ * Extra text an IME delivery [newText] carries on top of the line just
+ * submitted as [submitted], when the delivery is the stale re-commit of that
+ * line ([submitted], or [submitted] + a newline, or [submitted] + more
+ * typing). Null when the delivery is unrelated, or when nothing was
+ * submitted: then it must be streamed to the shell as normal input.
+ */
+internal fun termStaleSubmitSuffix(submitted: String, oldText: String, newText: String): String? {
+    if (submitted.isEmpty() || oldText.isNotEmpty()) return null
+    val base = newText.removeSuffix("\n").removeSuffix("\r")
+    if (!base.startsWith(submitted)) return null
+    return base.substring(submitted.length)
 }
 
 /** Text inserted going from editor content [oldText] to [newText] (prefix/suffix diff). */
