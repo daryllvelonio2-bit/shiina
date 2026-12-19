@@ -91,11 +91,11 @@ private open class MeteredModel(
         val reply = try {
             withContext(attempts) { call() }
         } catch (e: Throwable) {
-            runCatching { conversation?.record(null, attempts.started) }
+            runCatching { conversation?.record(null, attempts.started, main = step != null) }
             note(null, tally, attempts.started, startedAt)
             throw e
         }
-        runCatching { conversation?.record(reply.usage, attempts.started) }
+        runCatching { conversation?.record(reply.usage, attempts.started, main = step != null) }
         note(reply.usage, tally, attempts.started, startedAt)
         return reply
     }

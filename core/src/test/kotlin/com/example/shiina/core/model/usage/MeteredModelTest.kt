@@ -85,6 +85,7 @@ class MeteredModelTest {
             assertEquals(first, totals.latest)
             withContext(ConversationMeter.MainRequest(2)) { explicitMiss.completeStreaming("system", user, emptyList()) {} }
         }
+        assertEquals(300L, totals.latestMainInput)
         assertEquals(1300L, totals.input)
         assertEquals(24L, totals.output)
         assertEquals(400L, totals.cacheReportedInput)
@@ -94,6 +95,36 @@ class MeteredModelTest {
         assertEquals(0L, totals.latest!!.references)
         assertTrue(totals.add(null, 1).partial)
         assertFalse(totals.add(null, 0).partial)
+    }
+
+    @Test fun latestMainInputTracksOnlySuccessfulMainCalls() = runTest {
+        var totals = ConversationUsage()
+        val meter = ConversationMeter { change -> totals = change(totals) }
+        val main = Plain { reply(Usage(100, 12)) }.metered(source, sink)
+        val aux = Plain { reply(Usage(900, 8)) }.metered(source, sink)
+        val failing = Plain { throw ModelError.RateLimited(1000) }.metered(source, sink)
+        val silent = Plain { reply(null) }.metered(source, sink)
+        withContext(meter) {
+            withContext(ConversationMeter.MainRequest(1)) { main.complete("s", user, emptyList()) }
+            assertEquals(100L, totals.latestMainInput)
+            // Auxiliary (non-main) success does not overwrite.
+            aux.complete("s", user, emptyList())
+            assertEquals(100L, totals.latestMainInput)
+            // Failed main call does not overwrite.
+            runCatching { withContext(ConversationMeter.MainRequest(2)) { failing.complete("s", user, emptyList()) } }
+            assertEquals(100L, totals.latestMainInput)
+            // Successful main call with no reported usage does not overwrite.
+            withContext(ConversationMeter.MainRequest(3)) { silent.complete("s", user, emptyList()) }
+            assertEquals(100L, totals.latestMainInput)
+            // A later successful main call replaces it (streaming path included).
+            val streaming = Streaming(reply(Usage(300, 4))).metered(source, sink) as StreamingChatModel
+            withContext(ConversationMeter.MainRequest(4)) { streaming.completeStreaming("s", user, emptyList()) {} }
+            assertEquals(300L, totals.latestMainInput)
+        }
+        // Pure accumulator semantics: only main=true writes the field.
+        assertEquals(null, ConversationUsage().add(Usage(5, 1), 1).latestMainInput)
+        assertEquals(5L, ConversationUsage().add(Usage(5, 1), 1, main = true).latestMainInput)
+        assertEquals(null, ConversationUsage().add(null, 1, main = true).latestMainInput)
     }
 
     @Test fun keepsNameAndCapabilities() {

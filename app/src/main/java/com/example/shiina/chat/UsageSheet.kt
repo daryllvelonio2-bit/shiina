@@ -38,9 +38,12 @@ import okhttp3.OkHttpClient
  *   `fun addUsage(context: Context, calls: Int, tokens: Int)` (read-modify-write
  *   of tokenCalls/tokenTotal). ProviderModelFactory does NOT wrap models with
  *   core MeteredModel, so ChatModels wraps before handing to brain/loop.
- * - Context %: TokenEstimate.of(all visible message text) over the model's
- *   capabilities.contextTokens; labelled "est." — the estimate is over chat
- *   text only, not the full request (system/tools), so it is an estimate.
+ * - Conversation context: the provider-reported total input of the latest
+ *   main-loop call in this chat (system prompt + tools + injected
+ *   memory/knowledge + history + tool results), persisted per conversation
+ *   by ChatState's ConversationMeter; null until such a call succeeds.
+ *   The percentage uses the effective window in effect for this session
+ *   (per-session pick clamped to 500k, else the model's declared window).
  * - Current model: chatModel override, else the persisted main model.
  * - Allowance: core ProviderAllowanceClient queried for the current model's
  *   provider when it is a known source (DeepSeek/Kimi/SiliconFlow/OpenRouter);
@@ -54,9 +57,9 @@ fun ConversationUsageSheet(state: ChatState, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState()
     val savedCalls = remember { SettingsPrefs.getTokenCalls(context) }
     val savedTokens = remember { SettingsPrefs.getTokenTotal(context) }
-    val estTokens = state.estimatedContextTokens()
-    val window = state.contextWindowTokens()
-    val pct = if (window > 0) (estTokens * 100 / window) else null
+    val usedTokens = state.realContextTokens()
+    val window = state.effectiveContextWindowTokens()
+    val pct = usedTokens?.let { contextPercent(it, window) }
     // P57 allowance: query the current model's provider balance/limit with
     // core ProviderAllowanceClient when the provider is a known source;
     // otherwise say so instead of inventing a number.
@@ -97,8 +100,13 @@ fun ConversationUsageSheet(state: ChatState, onDismiss: () -> Unit) {
             UsageRow("Total calls (saved)", savedCalls.toString())
             UsageRow("Total tokens (saved)", savedTokens.toString())
             UsageRow(
-                "Context used (est.)",
-                if (pct != null) "$pct% · ~$estTokens / $window tokens (estimate)" else "~$estTokens tokens est. (window unknown)",
+                "Conversation context",
+                when {
+                    usedTokens == null -> "No model call yet in this chat"
+                    pct != null -> "$pct% · $usedTokens / $window tokens (real, last call)"
+                    window > 0 -> "$usedTokens tokens (real, last call)"
+                    else -> "$usedTokens tokens (real, last call; window unknown)"
+                },
             )
             Spacer(Modifier.height(24.dp))
         }

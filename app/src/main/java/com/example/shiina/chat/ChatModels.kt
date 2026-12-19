@@ -56,9 +56,10 @@ import com.example.shiina.core.chat.ChatTitles
 import com.example.shiina.core.chat.AttachmentNames
 import com.example.shiina.core.model.ChatModel as CoreChatModel
 import com.example.shiina.core.model.Part // CHAT-DEBUG
-import com.example.shiina.core.model.TokenEstimate
 import com.example.shiina.core.model.Usage
 import com.example.shiina.core.model.takeWhole
+import com.example.shiina.core.model.usage.ConversationMeter
+import com.example.shiina.core.model.usage.ConversationUsage
 import com.example.shiina.core.model.usage.UsageSink
 import com.example.shiina.core.model.usage.UsageSource
 import com.example.shiina.core.model.usage.metered
@@ -106,6 +107,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -316,11 +318,51 @@ class ChatState(
 
     // P57 usage: real deltas counted here from metered model replies (see
     // noteModelUsage). [usageCalls]/[usageTokens] mirror what SettingsPrefs
-    // was told via addUsage; context estimate uses TokenEstimate over items.
+    // was told via addUsage. [conversationContextTokens] is separate: the
+    // real provider-reported input of the latest main-loop call in the open
+    // conversation (null until one succeeds), persisted per conversation.
     var usageCalls by mutableIntStateOf(0)
         private set
     var usageTokens by mutableIntStateOf(0)
         private set
+    var conversationContextTokens by mutableStateOf<Int?>(null)
+        private set
+
+    private val conversationMetersLock = Any()
+    private val conversationMeters = mutableMapOf<String, ConversationMeter>()
+
+    /** The meter installed in this conversation's main-loop coroutines; one per conversation. */
+    private fun conversationMeter(conversationId: String): ConversationMeter =
+        synchronized(conversationMetersLock) {
+            conversationMeters.getOrPut(conversationId) {
+                ConversationMeter { change ->
+                    var latest: Int? = null
+                    synchronized(conversationMetersLock) {
+                        val prev = conversationMeterTotals[conversationId] ?: ConversationUsage()
+                        val next = change(prev)
+                        conversationMeterTotals[conversationId] = next
+                        latest = next.latestMainInput?.toInt()
+                    }
+                    val used = latest
+                    if (used != null) {
+                        ChatConversationContext.save(appContext, conversationId, used)
+                        if (conversationId == activeId) {
+                            main.post { if (conversationId == activeId) conversationContextTokens = used }
+                        }
+                    }
+                    next
+                }
+            }
+        }
+
+    private val conversationMeterTotals = mutableMapOf<String, ConversationUsage>()
+
+    private fun meterFor(conversationId: String?): ConversationMeter? =
+        conversationId?.let { conversationMeter(it) }
+
+    private fun loadConversationContext(conversationId: String?) {
+        conversationContextTokens = conversationId?.let { ChatConversationContext.load(appContext, it) }
+    }
 
     private fun noteModelUsage(usage: Usage?) {
         if (usage == null) return
@@ -368,9 +410,14 @@ class ChatState(
         thinkingEffort = null
     }
 
-    /** Estimated context tokens of this conversation's visible text (labelled estimate in UI). */
-    fun estimatedContextTokens(): Int =
-        TokenEstimate.of(items.filterIsInstance<ChatItem.Msg>().joinToString("\n") { it.msg.text })
+    /**
+     * Real conversation context: provider-reported total input tokens of the
+     * latest main-loop call in the open conversation (null before the first
+     * such call). This is what the model actually received — system prompt,
+     * tools, injected memory/knowledge, history, tool results — not an
+     * estimate over visible text.
+     */
+    fun realContextTokens(): Int? = conversationContextTokens
 
     /** Effective planning window for this chat: the manual per-session pick (clamped to 500k), else the resolved model's declared window. */
     fun effectiveContextWindowTokens(): Int =
@@ -1618,7 +1665,9 @@ class ChatState(
         Log.w("ShiinaDesk", "desk turn start (conv=$conversationId)")
         try {
             val finished = withTimeoutOrNull(DESK_TURN_TIMEOUT_MS) {
-                brain.reply(text, replyContext(bubble, reply, tasks, executor(deskWords, conversationId)))
+                withContext(meterFor(conversationId) ?: EmptyCoroutineContext) {
+                    brain.reply(text, replyContext(bubble, reply, tasks, executor(deskWords, conversationId)))
+                }
                 true
             }
             if (finished != true) {
@@ -1734,7 +1783,9 @@ class ChatState(
         val bubble = StreamBubble(convId, generation)
         try {
             val finished = withTimeoutOrNull(DESK_TURN_TIMEOUT_MS) {
-                brain.notice(noticeText(report), replyContext(bubble, reply, tasks, executor(DeskWords.None, convId)))
+                withContext(meterFor(convId) ?: EmptyCoroutineContext) {
+                    brain.notice(noticeText(report), replyContext(bubble, reply, tasks, executor(DeskWords.None, convId)))
+                }
                 true
             }
             if (finished != true) Log.w("ShiinaDesk", "notice timed out after ${DESK_TURN_TIMEOUT_MS}ms (conv=$convId)")
@@ -1835,6 +1886,7 @@ class ChatState(
             } ?: return@launch
             if (items.isNotEmpty() || activeId != null) return@launch
             setActive(id)
+            loadConversationContext(id)
             store.rememberOpened(id)
             renderTurns(withContext(Dispatchers.IO) { store.turns(id) })
             refreshBusy()
@@ -2067,6 +2119,7 @@ class ChatState(
             meteredModel = metered,
             priorTurns = priorTurns,
             sandbox = sandbox,
+            conversationMeter = meterFor(conversationId),
             goalImageFiles = goalImageFiles,
             // P194: a marked guest conversation's runs are guest runs
             // (fixed at runner construction, like Shiina's execute start).
@@ -2107,6 +2160,7 @@ class ChatState(
             // (fixed here, at construction, like Shiina's execute start).
             guest = isGuestConversation(session.conversationId),
             guestMemberId = session.conversationId?.let { guestMemberIds[it] },
+            conversationMeter = meterFor(session.conversationId),
         )
         session.runner = r
         refreshBusy()
@@ -2918,6 +2972,7 @@ class ChatState(
         pendingQuote = null; pendingUserMsgId = null; pendingUserText = null; pendingUserAtMs = null
         takeoverRequested = false
         usageCalls = 0; usageTokens = 0
+        loadConversationContext(created.id)
     }
 
     /**
@@ -2940,6 +2995,7 @@ class ChatState(
         pendingQuote = null; pendingUserMsgId = null; pendingUserText = null; pendingUserAtMs = null
         takeoverRequested = false
         usageCalls = 0; usageTokens = 0
+        loadConversationContext(id)
         scope.launch {
             val prior = withContext(Dispatchers.IO) { store.turns(id) }
             if (activeId != id) return@launch

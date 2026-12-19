@@ -7,6 +7,7 @@ import com.example.shiina.core.agent.GeneratedPhoto
 import com.example.shiina.core.agent.GeneratedVideo
 import com.example.shiina.core.agent.Turn
 import com.example.shiina.core.model.ChatModel
+import com.example.shiina.core.model.usage.ConversationMeter
 import com.example.shiina.core.run.Channel
 import com.example.shiina.core.run.ChannelPeer
 import com.example.shiina.core.run.Outbox
@@ -94,6 +95,8 @@ class ChatRunSpec(
     val priorTurns: List<Turn>,
     /** ChatState's sandbox instance (may be null = sandbox tools off, as direct). */
     val sandbox: SandboxPortImpl?,
+    /** ChatState's per-conversation meter for the real conversation-context reading; null = none. */
+    val conversationMeter: ConversationMeter? = null,
     val guest: Boolean = false,
     val guestMemberId: String? = null,
     /** Inbox copies of this send's image attachments, sent to the model as real images (see ChatLoopRunner). */

@@ -89,6 +89,11 @@ import com.example.shiina.settings.PROVIDER_XAI
 import com.example.shiina.settings.RoleChoices
 import com.example.shiina.core.model.ChatModel
 import com.example.shiina.core.model.ModelRole
+import com.example.shiina.core.model.usage.ConversationMeter
+import com.example.shiina.core.model.usage.UsagePurpose
+import com.example.shiina.core.model.usage.UsageSink
+import com.example.shiina.core.model.usage.UsageSource
+import com.example.shiina.core.model.usage.metered
 import com.example.shiina.core.run.InputReceipt
 import com.example.shiina.core.run.RunHandle
 import com.example.shiina.core.run.RunId
@@ -222,6 +227,13 @@ class ChatLoopRunner(
      * file name. Empty for plain sends, scheduled and channel runs.
      */
     private val goalImageFiles: List<File> = emptyList(),
+    /**
+     * This conversation's meter: installed around the run so the provider's
+     * real main-loop input for this conversation is recorded (see
+     * ChatState.conversationMeter). Null = no context reading (service and
+     * other non-chat runs).
+     */
+    private val conversationMeter: ConversationMeter? = null,
 ) {
     var loop: AgentLoop? = null
         private set
@@ -557,6 +569,15 @@ class ChatLoopRunner(
             // core GroupPool (a ChatModel) over all resolved members instead
             // of a flattened first-model + fallback chain. Slot-0 provider
             // id stays the first member's provider for budget grouping.
+            // Raw pool/fallback/account models bypass ChatState's metered
+            // wrapper, so their real usage would never reach the conversation
+            // meter. Wrap just those with a no-op sink (cumulative counters
+            // unchanged); the meter itself records main-loop input only.
+            fun meterRaw(m: ChatModel, providerName: String, modelId: String): ChatModel =
+                if (conversationMeter == null) m else m.metered(
+                    UsageSource(providerName, providerName, modelId, UsagePurpose.Main),
+                    UsageSink { _, _ -> },
+                )
             val groupPoolBuilt: Pair<ChatModel, String>? =
                 if (mainGroup != null && groupFirst != null && callerModelIsImplicit) {
                     runCatching {
@@ -564,7 +585,10 @@ class ChatLoopRunner(
                             mainGroup, groupPicks,
                             stickyKey = "${mainGroup.id}/$effectiveConversationId",
                             buildModel = { pick ->
-                                ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders)
+                                meterRaw(
+                                    ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders),
+                                    pick.provider.name, pick.model,
+                                )
                             },
                         ) ?: return@runCatching null
                         pool to groupFirst.provider.name
@@ -572,7 +596,9 @@ class ChatLoopRunner(
                 } else {
                     null
                 }
-            val effectiveModel = groupPoolBuilt?.first ?: accountPick?.chatModel ?: model
+            val effectiveModel = groupPoolBuilt?.first
+                ?: accountPick?.let { pick -> meterRaw(pick.chatModel, pick.provider.name, pick.model) }
+                ?: model
             val effectiveProviderName = groupPoolBuilt?.second ?: accountPick?.provider?.name
                 ?: ProviderStore.providerForModel(appCtx, model.name)?.name
             // The running main's model id for same-config checks below: a
@@ -600,7 +626,7 @@ class ChatLoopRunner(
                     .filter { it.second != excludeName }
                     .filter { (provider, modelId) -> ProviderModelFactory.toolsProven(provider, modelId) }
                     .mapNotNull { (provider, modelId) ->
-                        runCatching { ProviderModelFactory.build(provider, modelId, null, sessionHeaders) to provider.name }.getOrNull()
+                        runCatching { meterRaw(ProviderModelFactory.build(provider, modelId, null, sessionHeaders), provider.name, modelId) to provider.name }.getOrNull()
                     }
             }.getOrDefault(emptyList())
             val fallbackBuilt: List<Pair<ChatModel, String>> = when {
@@ -668,7 +694,7 @@ class ChatLoopRunner(
             val visionService = runCatching {
                 val visionPick = RoleChoices.effectiveRoles(appCtx)[ModelRole.Vision]
                 val visionModel = visionPick?.let { pick ->
-                    ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders)
+                    meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model)
                 }
                 visionModel?.let { vm ->
                     // Only facts-proven vision models back up the Vision pick, at most two:
@@ -679,7 +705,7 @@ class ChatLoopRunner(
                         .take(2)
                         .mapNotNull { (provider, modelId) ->
                             runCatching {
-                                ProviderModelFactory.build(provider, modelId, null, sessionHeaders)
+                                meterRaw(ProviderModelFactory.build(provider, modelId, null, sessionHeaders), provider.name, modelId)
                             }.getOrNull()
                         }
                     com.example.shiina.core.screen.vision.VisionService(
@@ -1068,7 +1094,8 @@ class ChatLoopRunner(
             loop = agent
             // Wire the port's first-open destination question to this loop's ask path.
             vport.ask = { prompt, options -> agent.askUser(prompt, options) }
-            val runHandle = agent.start(scope, spec)
+            val runScope = conversationMeter?.let { scope + it } ?: scope
+            val runHandle = agent.start(runScope, spec)
             handle = runHandle
             withContext(Dispatchers.Main.immediate) { onRunId(runHandle.id.value) }
             subscription?.close()

@@ -14,6 +14,15 @@ import com.example.shiina.core.run.RunProvenance
 import com.example.shiina.core.run.RunSpec
 import com.example.shiina.core.testing.answerReply
 import com.example.shiina.core.testing.fakeModel
+import com.example.shiina.core.model.usage.ConversationMeter
+import com.example.shiina.core.model.usage.ConversationUsage
+import com.example.shiina.core.model.usage.UsagePurpose
+import com.example.shiina.core.model.usage.UsageSource
+import com.example.shiina.core.model.usage.metered
+import com.example.shiina.core.model.ModelReply
+import com.example.shiina.core.model.StopReason
+import com.example.shiina.core.model.Usage
+import kotlinx.coroutines.withContext
 import com.example.shiina.core.tool.ActionPass
 import com.example.shiina.core.tool.FakeScreen
 import kotlinx.coroutines.runBlocking
@@ -205,6 +214,32 @@ class ChildRunsTest {
         val result = runner.spawn(child, null)
         assertEquals(ChildPhase.Failed, result.phase)
         assertEquals(ChildPhase.Failed, store.get("c")?.phase)
+    }
+
+    @Test fun spawnedChildDoesNotOverwriteParentLatestMainInput() = runBlocking {
+        var totals = ConversationUsage()
+        val meter = ConversationMeter { change -> totals = change(totals) }
+        val source = UsageSource("p", "P", "m", UsagePurpose.Main)
+        fun usageReply(text: String, input: Int) =
+            ModelReply(listOf(Part.Text(text)), StopReason.EndTurn, Usage(input, 1))
+        val childModel = FakeModel(usageReply("child answer", 999)).metered(
+            source, sink = { _, _ -> },
+        )
+        val store = MemoryChildRunStore()
+        val runner = ChildAgentRunner({ s -> AgentLoop(childModel,
+            toolDispatcher(FakeScreen(), web = FakeWebPort(), runSpec = s), "BASE", confirmations = null) }, store)
+        val parent = RunSpec(RunId("p"), "goal", "thread",
+            provenance = RunProvenance(RunOrigin.Ui, Attendance.Present))
+        val child = RunSpec(RunId("c"), "research", "thread",
+            provenance = RunProvenance(RunOrigin.Child, Attendance.Unattended), parent = parent.id)
+        withContext(meter) {
+            val parentModel = FakeModel(usageReply("parent answer", 111)).metered(source, sink = { _, _ -> })
+            AgentLoop(parentModel, toolDispatcher(FakeScreen(), web = FakeWebPort(), runSpec = parent), "BASE", confirmations = null).run(parent, RunInbox())
+            val afterParent = totals.latestMainInput
+            assertEquals(111L, afterParent)
+            assertEquals(ChildPhase.Completed, runner.spawn(child, null).phase)
+            assertEquals(afterParent, totals.latestMainInput)
+        }
     }
 
     @Test fun batchReportsEachChildStatusAndStartupErrorInTaskOrder() = runBlocking {

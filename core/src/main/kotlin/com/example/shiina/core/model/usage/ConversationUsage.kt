@@ -85,15 +85,24 @@ data class RequestComposition(
 data class ConversationUsage(
     val input: Long = 0, val output: Long = 0, val cached: Long = 0, val cacheReportedInput: Long = 0,
     val partial: Boolean = false, val latest: RequestComposition? = null,
+    /**
+     * Real total input tokens the provider reported for the latest main-loop
+     * call (system prompt + tools + injected memory/knowledge + history +
+     * tool results + tool arguments of that one request). Null until a main
+     * call with reported usage succeeds; auxiliary calls and failed calls
+     * never change it.
+     */
+    val latestMainInput: Long? = null,
 ) {
     val cacheRate: Double? get() = if (cacheReportedInput > 0) cached.toDouble() / cacheReportedInput else null
 
-    fun add(usage: Usage?, attempts: Int): ConversationUsage {
+    fun add(usage: Usage?, attempts: Int, main: Boolean = false): ConversationUsage {
         if (usage == null) return if (attempts > 0) copy(partial = true) else this
         return copy(input = input + usage.inputTokens, output = output + usage.outputTokens,
             cached = cached + if (usage.cacheReported) usage.cachedInputTokens else 0,
             cacheReportedInput = cacheReportedInput + if (usage.cacheReported) usage.inputTokens else 0,
-            partial = partial || attempts > 1)
+            partial = partial || attempts > 1,
+            latestMainInput = if (main) usage.inputTokens.toLong() else latestMainInput)
     }
 }
 
@@ -101,7 +110,7 @@ data class ConversationUsage(
 class ConversationMeter(private val update: ((ConversationUsage) -> ConversationUsage) -> Unit) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ConversationMeter>
 
-    fun record(usage: Usage?, attempts: Int) = update { it.add(usage, attempts) }
+    fun record(usage: Usage?, attempts: Int, main: Boolean = false) = update { it.add(usage, attempts, main) }
     fun request(composition: RequestComposition) = update { it.copy(latest = composition) }
 
     /** Set at primary agent and user-facing front desk call sites. Auxiliary calls still contribute tokens. */

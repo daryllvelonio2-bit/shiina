@@ -1064,6 +1064,36 @@ object ChatContextChoice {
 }
 
 /**
+ * The real conversation context of one chat: the provider-reported total
+ * input tokens of its latest main-loop call (see
+ * [com.example.shiina.core.model.usage.ConversationUsage.latestMainInput]),
+ * kept per conversation id alongside [ChatContextChoice] so a restart or a
+ * switch back restores the same reading. Null until a main call with
+ * reported usage has succeeded in that conversation.
+ */
+object ChatConversationContext {
+    private const val PREFS = "shiina_chat_choices"
+    private const val KEY_PREFIX = "context_used:"
+
+    fun load(context: Context, conversationId: String): Int? {
+        val raw = prefs(context).getInt(KEY_PREFIX + conversationId, 0)
+        return raw.takeIf { it > 0 }
+    }
+
+    fun save(context: Context, conversationId: String, tokens: Int) {
+        if (conversationId.isBlank() || tokens <= 0) return
+        prefs(context).edit().putInt(KEY_PREFIX + conversationId, tokens).apply()
+    }
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+}
+
+/** Whole-percent share of [used] in [window] for the usage sheet; null when the window is unknown. */
+internal fun contextPercent(used: Int, window: Int): Int? =
+    if (window > 0) used * 100 / window else null
+
+/**
  * Human label for a manual context pick: "Auto" with the model's declared
  * size when known, else the pick itself ("128k", trailing K dropped).
  */
