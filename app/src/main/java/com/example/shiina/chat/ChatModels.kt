@@ -1412,10 +1412,12 @@ class ChatState(
     ) {
         var id: String? = null
         var chip: String? = null
+        /** Set at finalize/remove: a late streamed delta must not recreate this bubble beside the final answer. */
+        var done: Boolean = false
     }
 
     private fun upsertStreamBubble(bubble: StreamBubble, text: String) {
-        if (!turnCurrent(bubble.conversationId, bubble.generation)) return
+        if (bubble.done || !turnCurrent(bubble.conversationId, bubble.generation)) return
         val id = bubble.id
         val idx = if (id != null) items.indexOfFirst { it is ChatItem.Msg && it.msg.id == id } else -1
         if (idx >= 0) {
@@ -1429,6 +1431,7 @@ class ChatState(
     }
 
     private fun finalizeStreamBubble(bubble: StreamBubble, reply: StringBuilder) {
+        bubble.done = true
         if (!turnCurrent(bubble.conversationId, bubble.generation)) return
         deskStreaming = false
         val id = bubble.id ?: return
@@ -1443,6 +1446,7 @@ class ChatState(
     }
 
     private fun removeStreamBubble(bubble: StreamBubble) {
+        bubble.done = true
         if (!turnCurrent(bubble.conversationId, bubble.generation)) { bubble.id = null; return }
         deskStreaming = false
         val id = bubble.id ?: return
@@ -2348,9 +2352,17 @@ class ChatState(
                 session.thinkingNow = preview == null && s.tool == null && said == null && progressText == null
                 val label = progressText ?: said
                 if (label != null) session.liveLabel = label
-                if (preview != null) {
+                val shownPreview = preview?.trim().takeUnless { it.isNullOrEmpty() }
+                if (shownPreview != null) {
                     session.thinkingNow = false
-                    upsertTaskStream(session, preview)
+                    upsertTaskStream(session, shownPreview)
+                } else if (preview != null || s.tool != null) {
+                    // A tool-call step's streamed text is only that step's
+                    // progress note, not an answer (and a whitespace-only
+                    // preview is no answer either). Drop the live bubble here so
+                    // notes are replaced at the next step and never linger
+                    // beside the final answer.
+                    removeTaskStream(session)
                 }
                 if (session.cardId != null) {
                     updateTaskCard(session) { it.copy(phase = TaskPhase.Running, steps = liveSteps(session, TaskPhase.Running)) }
@@ -2603,6 +2615,7 @@ class ChatState(
     }
 
     private fun upsertTaskStream(session: TaskSession, text: String) {
+        if (session.finished) return
         val idx = session.streamId?.let { id -> items.indexOfFirst { it is ChatItem.Msg && it.msg.id == id } } ?: -1
         if (idx >= 0) {
             val m = (items[idx] as ChatItem.Msg).msg

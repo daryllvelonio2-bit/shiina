@@ -267,7 +267,19 @@ fun ChatScreen(
         state.draft = if (state.draft.isBlank()) text else state.draft.trimEnd() + "\n" + text
     }
 
-    LaunchedEffect(state.items.size, state.thinking) {
+    // The final answer replaces the streamed preview bubble one-for-one (one
+    // item removed, one appended), so items.size and thinking can both stay the
+    // same and the effect below would never re-run. Key on the tail item too,
+    // otherwise the answer lands below the fold and the user has to scroll
+    // down by hand to read it.
+    val tailKey = state.items.lastOrNull()?.let { item ->
+        when (item) {
+            is ChatItem.Msg -> item.msg.id + ":" + item.msg.text.length
+            is ChatItem.Task -> item.card.id
+            is ChatItem.Work -> "work:" + item.taskId
+        }
+    }
+    LaunchedEffect(state.items.size, state.thinking, tailKey) {
         if (state.items.isNotEmpty()) {
             runCatching { listState.animateScrollToItem(state.items.lastIndex + if (state.thinking) 1 else 0) }
         }
