@@ -114,7 +114,7 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
             <!-- Luna bridge (tools/luna-ask.sh): external agent prompt via
-                 adb am start --es prompt "..." (--ez send false to fill only). -->
+                 adb am start with prompt extra (send=false to fill only). -->
             <intent-filter>
                 <action android:name="com.example.shiina.action.PROMPT" />
                 <category android:name="android.intent.category.DEFAULT" />
