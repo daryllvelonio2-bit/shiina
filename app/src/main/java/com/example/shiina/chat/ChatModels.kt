@@ -337,9 +337,10 @@ class ChatState(
             conversationMeters.getOrPut(conversationId) {
                 ConversationMeter { change ->
                     var latest: Int? = null
+                    var next = ConversationUsage()
                     synchronized(conversationMetersLock) {
                         val prev = conversationMeterTotals[conversationId] ?: ConversationUsage()
-                        val next = change(prev)
+                        next = change(prev)
                         conversationMeterTotals[conversationId] = next
                         latest = next.latestMainInput?.toInt()
                     }

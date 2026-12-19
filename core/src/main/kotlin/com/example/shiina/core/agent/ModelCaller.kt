@@ -79,6 +79,13 @@ internal class ModelCaller(
     /** This task's system prompt: assembled at start from the same tool list sent to the model ([SystemPrompt.assemble]), fixed within the task. */
     var systemPrompt: String = ""
 
+    /**
+     * Spawned child runs set this: their main requests must not overwrite the
+     * parent conversation's latest context (they inherit the parent's
+     * coroutine context, meter included). Totals still record as auxiliary.
+     */
+    @Volatile var suppressConversationMeter: Boolean = false
+
     /** Plugin prompt hook: the assembled system prompt passes through it before being sent; null sends as-is. */
     var promptTransform: (suspend (String) -> String)? = null
 
@@ -391,7 +398,7 @@ internal class ModelCaller(
                     LeakedToolMarkup.repair(raw)
                 }
                 suspend fun send(): ModelReply =
-                    if (currentCoroutineContext()[ConversationMeter] != null && roleOf(using) == ROLE_MAIN)
+                    if (!suppressConversationMeter && currentCoroutineContext()[ConversationMeter] != null && roleOf(using) == ROLE_MAIN)
                         withContext(ConversationMeter.MainRequest(step)) { invokeModel() }
                     else invokeModel()
                 val reply = if (trace == null) send() else {

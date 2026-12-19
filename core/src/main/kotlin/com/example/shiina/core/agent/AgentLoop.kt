@@ -326,26 +326,13 @@ class AgentLoop(
     internal suspend fun runInternal(
         task: String, priorTurns: List<Turn>, inbox: RunInbox?, runProvenance: RunProvenance, threadId: String,
         tokenBudget: Long? = null,
-    ): TaskState =
-        // Spawned children run inside the parent's coroutine context; without
-        // stripping the meter their own main requests would overwrite the
-        // parent conversation's latest context with the child's.
-        if (runProvenance.origin == RunOrigin.Child &&
-            currentCoroutineContext()[com.example.shiina.core.model.usage.ConversationMeter] != null
-        ) {
-            withContext(currentCoroutineContext().minusKey(com.example.shiina.core.model.usage.ConversationMeter)) {
-                runLoopEntry(task, priorTurns, inbox, runProvenance, threadId, tokenBudget)
-            }
-        } else {
-            runLoopEntry(task, priorTurns, inbox, runProvenance, threadId, tokenBudget)
-        }
-
-    private suspend fun runLoopEntry(
-        task: String, priorTurns: List<Turn>, inbox: RunInbox?, runProvenance: RunProvenance, threadId: String,
-        tokenBudget: Long? = null,
     ): TaskState {
         cancelRequested = false
         provenance = runProvenance
+        // Spawned children inherit the parent's coroutine context (meter
+        // included); without this their main requests would overwrite the
+        // parent conversation's latest context with the child's own.
+        caller.suppressConversationMeter = runProvenance.origin == RunOrigin.Child
         user.begin(threadId, runProvenance, interaction)
         inbox?.bind(object : RunInbox.Handler {
             override suspend fun answer(text: String, askId: String?) = user.answerInput(text, askId)
