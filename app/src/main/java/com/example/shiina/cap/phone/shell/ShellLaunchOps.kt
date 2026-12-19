@@ -169,37 +169,46 @@ internal fun ShellService.isCopy(task: Any, packageName: String, userId: Int?): 
  * activity with a fresh start that drops the requested display (Huawei Browser's
  * `.Main2` -> `.BrowserPCActivity` lands on display 0 even with `--display 10`, so
  * the previous app stays in front on Shiina's screen). After a launch that reported
- * success, pull the copy's newest task onto [displayId] when it landed on the main
+ * success, pull the copy's tasks onto [displayId] when any landed on the main
  * screen. The pre-launch occupancy check ([inUseCode]) already refused the launch
  * when the user was using the app, so a task that just landed on display 0 here is
  * the one we started; it must not be re-checked with [inUseOnMainScreen], which
  * would see it resumed there and refuse the move.
+ *
+ * All of the copy's tasks are scanned every poll, not just the newest: a
+ * trampoline leaves its entry task behind on the requested display (verified
+ * on device: Browser's empty `.Main2` task sits on the virtual display while
+ * `.BrowserPCActivity` lands on display 0), so the newest-by-activity task can
+ * already be "home" while the real page is stranded. Stranded tasks are moved
+ * as soon as they appear; polling continues briefly after the first sighting
+ * so a late-arriving escape is still caught.
  */
 internal fun ShellService.rehomeIfMislanded(displayId: Int, packageName: String, userId: Int) {
     try {
         val idField = TASK_INFO.getField("taskId")
         val displayField = TASK_INFO.getField("displayId")
-        val activeField = runCatching { TASK_INFO.getField("lastActiveTime") }.getOrNull()
         val deadline = SystemClock.uptimeMillis() + REHOME_WAIT_MS
+        var firstSeenMs = -1L
         while (true) {
-            val newest = allTasks()
-                .filter { isCopy(it, packageName, userId) }
-                .maxByOrNull { activeField?.getLong(it) ?: 0L }
-            if (newest == null) {
-                if (SystemClock.uptimeMillis() >= deadline) return
-            } else if (displayField.getInt(newest) == displayId) {
-                return
-            } else if (displayField.getInt(newest) == Display.DEFAULT_DISPLAY) {
-                val id = idField.getInt(newest)
-                if (moveRoot(id, displayId)) {
-                    Log.i(TAG, "task $id ($packageName) landed off display $displayId; moved it there")
-                } else {
-                    Log.w(TAG, "task $id ($packageName) landed off display $displayId; could not move it there")
+            val now = SystemClock.uptimeMillis()
+            val tasks = allTasks().filter { isCopy(it, packageName, userId) }
+            if (tasks.isNotEmpty() && firstSeenMs < 0L) firstSeenMs = now
+            val stranded = tasks.filter { displayField.getInt(it) == Display.DEFAULT_DISPLAY }
+            if (stranded.isNotEmpty()) {
+                for (task in stranded) {
+                    val id = idField.getInt(task)
+                    if (moveRoot(id, displayId)) {
+                        Log.i(TAG, "task $id ($packageName) landed off display $displayId; moved it there")
+                    } else {
+                        Log.w(TAG, "task $id ($packageName) landed off display $displayId; could not move it there")
+                    }
                 }
                 return
-            } else {
-                return
             }
+            // Nothing stranded: done once tasks have been visible for a short
+            // grace period (a trampoline's escape lands within it), or at deadline.
+            if (firstSeenMs >= 0L && now - firstSeenMs >= REHOME_GRACE_MS) return
+            if (now >= deadline) return
             Thread.sleep(REHOME_POLL_MS)
         }
     } catch (t: Throwable) {
@@ -208,6 +217,7 @@ internal fun ShellService.rehomeIfMislanded(displayId: Int, packageName: String,
 }
 
 private const val REHOME_WAIT_MS = 4_000L
+private const val REHOME_GRACE_MS = 1_000L
 private const val REHOME_POLL_MS = 150L
 
 /** [restartApp] acts on the copy in [userId]'s user: only that copy's tasks are considered and only that user's process is ended; a copy installed in another user is untouched. */
