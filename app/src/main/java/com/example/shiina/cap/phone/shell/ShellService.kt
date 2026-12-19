@@ -346,6 +346,9 @@ class ShellService(
     /**
      * IActivityTaskManager.moveRootTaskToDisplay(taskId, displayId), i.e. the call behind `am display move-stack`.
      * Verified manually on a real device (Android 14): tasks move both ways between virtual display and main screen. Tasks Shiina launches are all root tasks.
+     * Note: the `am display move-stack` fallback takes a stackId, not a taskId; they differ on
+     * EMUI (task 3654 lives in stack 344). Passing the taskId made the move fail with
+     * "Unknown stackId" and the task stayed on the wrong display.
      */
     override fun moveTask(taskId: Int, displayId: Int): Boolean = try {
         taskManager.javaClass.getMethod("moveRootTaskToDisplay", Int::class.java, Int::class.java)
@@ -353,7 +356,8 @@ class ShellService(
         true
     } catch (t: Throwable) {
         Log.w(TAG, "moveRootTaskToDisplay unavailable, falling back to am", t)
-        exec("am", "display", "move-stack", "$taskId", "$displayId") == 0
+        val stackId = task(taskId)?.let { runCatching { TASK_INFO.getField("stackId").getInt(it) }.getOrNull() } ?: taskId
+        exec("am", "display", "move-stack", "$stackId", "$displayId") == 0
     }
 
     /**
