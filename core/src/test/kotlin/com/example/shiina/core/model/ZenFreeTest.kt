@@ -75,7 +75,9 @@ class ZenFreeTest {
 
         val burst = ModelError.RateLimited(2_000L)
         assertEquals(burst, ZenFreeErrors.map(burst))
-        assertEquals(ModelError.RateLimited(null), ZenFreeErrors.map(ModelError.RateLimited(null)))
+        // RateLimited is a plain class (no structural equality): same instance, not a twin.
+        val noWait = ModelError.RateLimited(null)
+        assertEquals(noWait, ZenFreeErrors.map(noWait))
     }
 
     @Test
