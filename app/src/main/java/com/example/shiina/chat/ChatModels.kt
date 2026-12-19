@@ -1521,6 +1521,16 @@ class ChatState(
             ?.copy(elapsedSeconds = elapsed)
     }
 
+    /**
+     * The most recent task card in this conversation, finished or not.
+     * The agent-screen PiP falls back to this after a turn ends, so the
+     * screen stays visible (and tappable into its run detail) while the
+     * virtual display is up and idle instead of vanishing with the run.
+     */
+    fun lastTaskCard(): TaskCard? =
+        items.filterIsInstance<ChatItem.Task>().lastOrNull()?.card
+            ?.copy(elapsedSeconds = elapsed)
+
     private fun enqueueDesk(
         text: String,
         conversationId: String? = null,

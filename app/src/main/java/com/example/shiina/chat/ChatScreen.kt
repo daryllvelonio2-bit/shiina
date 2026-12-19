@@ -411,6 +411,10 @@ fun ChatScreen(
         // (ChatState.pipScreenSeen), and the user's collapse latches in
         // ChatState.pipClosed until the next task — so a command/chat task
         // never launches it and a collapsed PiP never pops back mid-run.
+        // After the turn ends it stays on the last task's card while the
+        // agent display is up, instead of vanishing the moment the run
+        // finishes; the display itself is only taken down by its Power
+        // button (or the idle app-close), never by turn end.
         state.runningTaskCard()?.let { card ->
             if (state.pipScreenSeen) {
                 AgentPip(
@@ -422,6 +426,21 @@ fun ChatScreen(
                     // Collapsed: a small circle centred below the header's
                     // three-dots button (header bottom is status bar + 52dp;
                     // the button centre is 34dp from the right edge).
+                    modifier = if (state.pipClosed) {
+                        Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 56.dp, end = 20.dp)
+                    } else {
+                        Modifier.align(Alignment.TopEnd).padding(top = 76.dp, end = 10.dp)
+                    },
+                )
+            }
+        } ?: state.lastTaskCard()?.let { card ->
+            if (state.pipScreenSeen) {
+                AgentPip(
+                    state = state,
+                    awaitingUser = false,
+                    collapsed = state.pipClosed,
+                    onCollapsedChange = { state.pipClosed = it },
+                    onOpenDetail = { onOpenRunDetail(card.id) },
                     modifier = if (state.pipClosed) {
                         Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 56.dp, end = 20.dp)
                     } else {
