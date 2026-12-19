@@ -20,7 +20,7 @@ class UiCommandsTest {
 
     @Test
     fun miniAppAliasesAndChatWork() {
-        listOf("open_mini-app", "open_miniapp", "open_mini-apps").forEach { command ->
+        listOf("open_mini-app", "open_miniapp", "open_miniapps").forEach { command ->
             val target = UiCommands.resolve(command)
             assertEquals(command, Route.MiniApps, (target as UiCommands.Target.RouteTarget).route)
         }
