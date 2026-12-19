@@ -113,7 +113,8 @@ class SelfHostedShizuku(
         } catch (_: PackageManager.NameNotFoundException) {
             error("Shizuku is not installed")
         }
-        ZipFile(info.applicationInfo.sourceDir).use { zip ->
+        val apk = info.applicationInfo?.sourceDir ?: error("Shizuku APK path unavailable")
+        ZipFile(apk).use { zip ->
             for ((name, out) in listOf("assets/rish" to rish, "assets/rish_shizuku.dex" to dex)) {
                 val entry = zip.getEntry(name) ?: error("Shizuku APK is missing $name")
                 zip.getInputStream(entry).use { input ->
