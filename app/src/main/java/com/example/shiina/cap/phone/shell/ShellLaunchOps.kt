@@ -169,9 +169,11 @@ internal fun ShellService.isCopy(task: Any, packageName: String, userId: Int?): 
  * activity with a fresh start that drops the requested display (Huawei Browser's
  * `.Main2` -> `.BrowserPCActivity` lands on display 0 even with `--display 10`, so
  * the previous app stays in front on Shiina's screen). After a launch that reported
- * success, pull the copy's newest task onto [displayId] when it landed elsewhere -
- * unless the user is visibly using it on the main screen, which the pre-launch
- * occupancy check ([inUseCode]) already refuses before we get here.
+ * success, pull the copy's newest task onto [displayId] when it landed on the main
+ * screen. The pre-launch occupancy check ([inUseCode]) already refused the launch
+ * when the user was using the app, so a task that just landed on display 0 here is
+ * the one we started; it must not be re-checked with [inUseOnMainScreen], which
+ * would see it resumed there and refuse the move.
  */
 internal fun ShellService.rehomeIfMislanded(displayId: Int, packageName: String, userId: Int) {
     try {
@@ -187,7 +189,7 @@ internal fun ShellService.rehomeIfMislanded(displayId: Int, packageName: String,
                 if (SystemClock.uptimeMillis() >= deadline) return
             } else if (displayField.getInt(newest) == displayId) {
                 return
-            } else if (displayField.getInt(newest) == Display.DEFAULT_DISPLAY && !inUseOnMainScreen(packageName, userId)) {
+            } else if (displayField.getInt(newest) == Display.DEFAULT_DISPLAY) {
                 val id = idField.getInt(newest)
                 if (moveRoot(id, displayId)) {
                     Log.i(TAG, "task $id ($packageName) landed off display $displayId; moved it there")
@@ -205,7 +207,7 @@ internal fun ShellService.rehomeIfMislanded(displayId: Int, packageName: String,
     }
 }
 
-private const val REHOME_WAIT_MS = 1_500L
+private const val REHOME_WAIT_MS = 4_000L
 private const val REHOME_POLL_MS = 150L
 
 /** [restartApp] acts on the copy in [userId]'s user: only that copy's tasks are considered and only that user's process is ended; a copy installed in another user is untouched. */
