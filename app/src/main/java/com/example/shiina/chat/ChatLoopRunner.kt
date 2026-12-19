@@ -516,6 +516,9 @@ class ChatLoopRunner(
             // never an explicitly supplied foreign model.
             val appCtx = context.applicationContext
             val savedProviders = ProviderStore.load(appCtx)
+            // Per-session manual context window for this chat (null = Auto);
+            // clamped to 500k and applied to both loops built below.
+            val sessionContextWindow = ChatContextChoice.load(appCtx, effectiveConversationId)
             val wantedMainId = ChatModelChoice.load(appCtx, effectiveConversationId)
                 ?: ConversationSettingsStore.load(appCtx, effectiveConversationId).mainOverride
                 ?: ProviderStore.loadMainModel(appCtx)
@@ -725,6 +728,7 @@ class ChatLoopRunner(
                         reviewFinalAnswer = false,
                         // P13: same ToolLabels table as the main loop.
                         stopLabel = com.example.shiina.ui.ToolLabels()::label,
+                        contextWindowOverride = sessionContextWindow,
                     )
                 },
                 store = sharedChildRunStore(context),
@@ -1058,6 +1062,8 @@ class ChatLoopRunner(
                     }.getOrDefault(pkg)
                 },
                 personaLabel = personaLabel,
+                // Per-session manual context window (Auto when null).
+                contextWindowOverride = sessionContextWindow,
             )
             loop = agent
             // Wire the port's first-open destination question to this loop's ask path.

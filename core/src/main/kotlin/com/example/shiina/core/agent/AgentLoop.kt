@@ -202,7 +202,20 @@ class AgentLoop(
     /** Persona used this turn (name - revision); written only into the run record, not into prompt assembly. Null when there is none. */
     internal val personaLabel: String? = null,
     internal val stages: TaskStages? = null,
+    /**
+     * Per-session manual context window for this chat (tokens, clamped to
+     * [SessionContextWindow.MAX_TOKENS]); null = Auto (each model's own
+     * declared window). Sized once at construction so builder/memory/skills
+     * budgets and every compaction use the same effective window.
+     */
+    contextWindowOverride: Int? = null,
 ) {
+    internal val contextWindowOverride: Int? = SessionContextWindow.clampOverride(contextWindowOverride)
+
+    /** Window the loop plans around: this session's manual pick, else the main model's declared size. */
+    internal val effectiveContextTokens: Int =
+        SessionContextWindow.effective(model.capabilities.contextTokens, this.contextWindowOverride)
+
     init {
         require(maxSteps > 0) { "maxSteps must be positive" }
         // Only when replay is on, fetch target elements and anchors before write operations
@@ -231,7 +244,7 @@ class AgentLoop(
     @Volatile var stopSummaryText: String? = null
         private set
 
-    internal val caller = ModelCaller(model, tools, router, flags, retry, ::emit, ::now, autonomous, trace, modelFallbacks)
+    internal val caller = ModelCaller(model, tools, router, flags, retry, ::emit, ::now, autonomous, trace, modelFallbacks, contextWindowOverride)
     /** This task's context builder (envelopes, budget, reference material already given). */
     internal var ctx = ContextBuilder()
     /** Screens the user sent in this task (built at the start). */
@@ -517,7 +530,7 @@ class AgentLoop(
         interruptedStep = 0
         carriedBody = null
         // All context besides the user's own words is generated through it: uniform envelope, uniform budget
-        ctx = ContextBuilder(ContextBudget.forWindow(model.capabilities.contextTokens), zone = zone)
+        ctx = ContextBuilder(ContextBudget.forWindow(effectiveContextTokens), zone = zone)
         val (history, labels) = prepareHistory(opening)
         return LoopSession(opening, offer, allToolNames, guards, recorder, executor, history, labels, inbox).run()
     }

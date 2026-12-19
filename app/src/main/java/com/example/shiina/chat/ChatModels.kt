@@ -280,6 +280,8 @@ class ChatState(
     var chatModel by mutableStateOf<String?>(null) // null = Default
     /** P58 per-conversation thinking effort (null = follow global); applies to the next task only. */
     var thinkingEffort by mutableStateOf<String?>(null)
+    /** Per-session manual context window for this chat (tokens); null = Auto. Persisted per conversation, applies from the next task. */
+    var contextWindowOverride by mutableStateOf<Int?>(null)
     val attachments = mutableStateListOf<Attachment>()
     var holding by mutableStateOf(false)
     var holdSeconds by mutableIntStateOf(0)
@@ -369,6 +371,10 @@ class ChatState(
     /** Estimated context tokens of this conversation's visible text (labelled estimate in UI). */
     fun estimatedContextTokens(): Int =
         TokenEstimate.of(items.filterIsInstance<ChatItem.Msg>().joinToString("\n") { it.msg.text })
+
+    /** Effective planning window for this chat: the manual per-session pick (clamped to 500k), else the resolved model's declared window. */
+    fun effectiveContextWindowTokens(): Int =
+        com.example.shiina.core.agent.SessionContextWindow.effective(contextWindowTokens(), contextWindowOverride)
 
     fun contextWindowTokens(): Int =
         ProviderModelFactory.resolve(appContext, chatModel)?.chatModel?.capabilities?.contextTokens ?: 0
@@ -2908,6 +2914,7 @@ class ChatState(
         store.rememberOpened(created.id)
         items.clear(); draft = ""; attachments.clear(); chatModel = null; pendingReplaceDraft = null
         thinkingEffort = null; quoteText = null; editingMsgId = null; queuedSteers.clear()
+        contextWindowOverride = null
         pendingQuote = null; pendingUserMsgId = null; pendingUserText = null; pendingUserAtMs = null
         takeoverRequested = false
         usageCalls = 0; usageTokens = 0
@@ -2929,6 +2936,7 @@ class ChatState(
         store.rememberOpened(id)
         items.clear(); draft = ""; attachments.clear(); chatModel = null; pendingReplaceDraft = null
         thinkingEffort = null; quoteText = null; editingMsgId = null; queuedSteers.clear()
+        contextWindowOverride = null
         pendingQuote = null; pendingUserMsgId = null; pendingUserText = null; pendingUserAtMs = null
         takeoverRequested = false
         usageCalls = 0; usageTokens = 0

@@ -121,6 +121,7 @@ fun ChatScreen(
     // resolved model's provider list (declared, else manual for the
     // manual protocols, none for Anthropic/Gemini without a declaration).
     var showThinking by rememberSaveable { mutableStateOf(false) }
+    var showContextWindow by rememberSaveable { mutableStateOf(false) }
     var takeoverVisible by rememberSaveable { mutableStateOf(false) }
     var composerNote by rememberSaveable { mutableStateOf<String?>(null) }
     // P91/P92 replace guard: filling a saved task over a non-empty draft asks first.
@@ -138,6 +139,9 @@ fun ChatScreen(
     // The model this conversation was left on, restored from the per-conversation choice.
     LaunchedEffect(conversationId) {
         if (state.chatModel == null) ChatModelChoice.load(context, conversationId)?.let { state.chatModel = it }
+        if (state.contextWindowOverride == null) {
+            ChatContextChoice.load(context, conversationId)?.let { state.contextWindowOverride = it }
+        }
     }
 
     /**
@@ -499,6 +503,20 @@ fun ChatScreen(
             onFillDraft = { text -> fillDraftGuarded(text) },
             onShowThinking = { showThinking = true },
             thinkingLevels = thinkingLevels,
+            contextWindowOverride = state.contextWindowOverride,
+            modelContextTokens = state.contextWindowTokens(),
+            onShowContextWindow = { showContextWindow = true },
+        )
+    }
+    if (showContextWindow) {
+        ContextWindowDialog(
+            current = state.contextWindowOverride,
+            modelTokens = state.contextWindowTokens(),
+            onPick = { tokens ->
+                state.contextWindowOverride = tokens
+                ChatContextChoice.save(context, conversationId, tokens)
+            },
+            onDismiss = { showContextWindow = false },
         )
     }
     if (showThinking) {

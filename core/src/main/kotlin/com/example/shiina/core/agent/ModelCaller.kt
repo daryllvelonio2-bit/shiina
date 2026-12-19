@@ -49,6 +49,8 @@ internal class ModelCaller(
     private val trace: RunTrace? = null,
     /** Main-model fallback (project 3): when the main model fails this step and [Failover] says switch, take over in order; none by default, behaviour as before. */
     private val fallbacks: List<ChatModel> = emptyList(),
+    /** Per-session manual context window (tokens, clamped to [SessionContextWindow.MAX_TOKENS]); null = each model's own window. */
+    private val contextWindowOverride: Int? = null,
 ) {
     /** One compaction state per model: its own context and its own sent history, so lightweight-model compaction never drags in the main model's request prefix. */
     private val compressors = java.util.IdentityHashMap<ChatModel, ContextCompressor>()
@@ -349,7 +351,7 @@ internal class ModelCaller(
     ): ModelReply {
         val retrier = ModelRetry(policy, maxRetries, hasNext)
         val overhead = TokenEstimate.of(systemPrompt) + specs.sumOf { TokenEstimate.of(it.name + it.description + it.parametersJsonSchema) }
-        val contextTokens = using.capabilities.contextTokens
+        val contextTokens = SessionContextWindow.effective(using.capabilities.contextTokens, contextWindowOverride)
         val compressor = compressorFor(using)
         var compaction = compactions[using] ?: CompactionState()
         var overflowRetried = false

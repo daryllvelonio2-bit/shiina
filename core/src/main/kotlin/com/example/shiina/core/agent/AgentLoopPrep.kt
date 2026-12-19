@@ -64,7 +64,7 @@ internal suspend fun AgentLoop.prepareOpening(raw: String, rawPrior: List<Turn>)
     // The product path uses Auto: inject all memory when it fits (no retrieval misses), fall back to retrieval only when it does not fit
     val block = memory?.takeIf { it.reloadIfNeeded() }?.let {
         MemoryContext.build(it.items.value, PageValues.plain(task), priorTurns.lastOrNull()?.userText?.let(PageValues::plain), tools.legacy::rewrite,
-            mode = MemoryContext.Mode.Auto, contextTokens = model.capabilities.contextTokens)
+            mode = MemoryContext.Mode.Auto, contextTokens = effectiveContextTokens)
     }
     if (block?.message != null) {
         usedMemory = block.usedIds
@@ -91,7 +91,7 @@ internal suspend fun AgentLoop.prepareHistory(opening: LoopOpening): LoopHistory
         if (c.isNotEmpty()) emit(RunEvent.State(now(), APP_CANDIDATES_STATE, c.joinToString(",") { it.pkg }))
     }
     openingMark("candidates")
-    val index = if (skills != null && recommendSkills) GuideRecommender.index(skills, words, model.capabilities.contextTokens) else null
+    val index = if (skills != null && recommendSkills) GuideRecommender.index(skills, words, effectiveContextTokens) else null
     val start = ctx.start(
         opening.task, priorTurns = opening.context?.let { (it.parts.single() as Part.Text).text }?.let { prior ->
             // Mention it when earlier turns' reads can be looked up (only for turns with recorded runs when history_read is provided)

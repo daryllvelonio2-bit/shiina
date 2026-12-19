@@ -45,6 +45,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
@@ -627,6 +629,12 @@ fun PlusSheet(
     onShowThinking: () -> Unit = {},
     /** P58: this model's effort levels (declared, else manual); empty hides the row. */
     thinkingLevels: List<String> = emptyList(),
+    /** Per-session manual context window for this chat (tokens); null = Auto. */
+    contextWindowOverride: Int? = null,
+    /** The resolved model's own declared window (0 = unknown), shown on the Auto row. */
+    modelContextTokens: Int = 0,
+    /** Open this chat's context-window dialog. */
+    onShowContextWindow: () -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
@@ -722,6 +730,10 @@ fun PlusSheet(
             Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
                 Column {
                     PlusRowImage(Icons.Filled.CameraAlt, "Change model", state.chatModel ?: "Default") { onDismiss(); onChangeModel() }
+                    PlusRowImage(
+                        ShiinaIcons.Maximize, "Context window",
+                        contextWindowLabel(contextWindowOverride, modelContextTokens),
+                    ) { onDismiss(); onShowContextWindow() }
                     if (thinkingLevels.isNotEmpty()) {
                         PlusRowImage(
                             ShiinaIcons.Star, "Thinking effort",
@@ -1020,6 +1032,148 @@ object ThinkingChoice {
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+}
+
+/**
+ * The context window picked for one chat, kept per conversation id (same
+ * store and keying as [ChatModelChoice]) so a restart restores the same
+ * pick. Null means Auto (the model's own declared window); a stored value
+ * is clamped to 500k by [com.example.shiina.core.agent.SessionContextWindow]
+ * when it is read for a run, so an old or hand-edited value can never ask
+ * for more.
+ */
+object ChatContextChoice {
+    private const val PREFS = "shiina_chat_choices"
+    private const val KEY_PREFIX = "context:"
+
+    fun load(context: Context, conversationId: String): Int? {
+        val raw = prefs(context).getInt(KEY_PREFIX + conversationId, 0)
+        return com.example.shiina.core.agent.SessionContextWindow.clampOverride(raw.takeIf { it > 0 })
+    }
+
+    fun save(context: Context, conversationId: String, tokens: Int?) {
+        val key = KEY_PREFIX + conversationId
+        val editor = prefs(context).edit()
+        val clamped = com.example.shiina.core.agent.SessionContextWindow.clampOverride(tokens)
+        if (clamped == null) editor.remove(key) else editor.putInt(key, clamped)
+        editor.apply()
+    }
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+}
+
+/**
+ * Human label for a manual context pick: "Auto" with the model's declared
+ * size when known, else the pick itself ("128k", trailing K dropped).
+ */
+fun contextWindowLabel(overrideTokens: Int?, modelTokens: Int): String {
+    if (overrideTokens != null) {
+        return if (overrideTokens % 1000 == 0) "${overrideTokens / 1000}k" else "$overrideTokens"
+    }
+    return if (modelTokens > 0) {
+        "Auto · " + if (modelTokens % 1000 == 0) "${modelTokens / 1000}k" else "$modelTokens"
+    } else {
+        "Auto"
+    }
+}
+
+/** Preset manual context sizes offered for one chat, largest last (max 500k). */
+val contextWindowPresets: List<Int> = listOf(32_000, 64_000, 128_000, 200_000, 256_000, 500_000)
+
+/**
+ * This chat's manual context window: Auto (the model's own size), a preset
+ * up to 500k, or a custom number of tokens (clamped to 500k). Applies to
+ * the next task in this chat; a running task keeps the window it started
+ * with. Choosing above the model's declared window is allowed — the
+ * provider still enforces its real limit and the loop compacts harder
+ * when it answers context-too-long.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ContextWindowDialog(
+    current: Int?,
+    modelTokens: Int,
+    onPick: (Int?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    val sheetState = rememberModalBottomSheetState()
+    var custom by remember { mutableStateOf("") }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = c.surface) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Text("Context window", style = ShiinaType.Title, color = c.ink)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "How much conversation this chat plans around before compacting. Applies from the next task in this chat. A running task keeps its window.",
+                style = ShiinaType.Caption, color = c.ink3,
+            )
+            Spacer(Modifier.height(12.dp))
+            Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
+                Column {
+                    val autoLabel = if (modelTokens > 0) {
+                        "Auto · " + if (modelTokens % 1000 == 0) "${modelTokens / 1000}k (model)" else "$modelTokens (model)"
+                    } else {
+                        "Auto (model's own size)"
+                    }
+                    RadioRow(autoLabel, null, selected = current == null) {
+                        onPick(null); onDismiss()
+                    }
+                    contextWindowPresets.forEach { tokens ->
+                        RadioRow(contextWindowLabel(tokens, modelTokens), null, selected = current == tokens) {
+                            onPick(tokens); onDismiss()
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Text("Custom tokens (max 500,000)", style = ShiinaType.Body, color = c.ink)
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        BasicTextField(
+                            value = custom,
+                            onValueChange = { text -> custom = text.filter { it.isDigit() }.take(9) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            textStyle = ShiinaType.Body.copy(color = c.ink),
+                            cursorBrush = SolidColor(c.accent),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        val parsed = custom.toIntOrNull()
+                        val clamped = com.example.shiina.core.agent.SessionContextWindow.clampOverride(parsed)
+                        Text(
+                            "Use",
+                            style = ShiinaType.Body,
+                            color = if (clamped != null) c.accent else c.ink3,
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                                .then(if (clamped != null) Modifier.clickable { onPick(clamped); onDismiss() } else Modifier)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                    val parsedRaw = custom.toIntOrNull()
+                    if (parsedRaw != null && parsedRaw > com.example.shiina.core.agent.SessionContextWindow.MAX_TOKENS) {
+                        Text(
+                            "Above 500k — will be clamped to 500,000.",
+                            style = ShiinaType.Caption, color = c.warn,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Above the model's own window the provider still enforces its real limit; Shiina then compacts harder and resends instead of failing.",
+                style = ShiinaType.Caption, color = c.ink3,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.height(24.dp))
+        }
+    }
 }
 
 /** Human label for a thinking effort id (Shiina `reasoningLabel` English values). */
