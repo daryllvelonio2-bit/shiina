@@ -10,6 +10,7 @@ import com.example.shiina.chat.SourcePixelStore
 import com.example.shiina.core.device.shell.RecoveryConsent
 import com.example.shiina.core.net.NetProxy
 import com.example.shiina.files.SandboxPortImpl
+import com.example.shiina.files.sandbox.ZenFreeTransport
 import com.example.shiina.keepalive.DeviceStateWatcher
 import com.example.shiina.keepalive.TriggerRuntime
 import com.example.shiina.settings.AccountStore
@@ -51,6 +52,9 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
     override fun onCreate() {
         super.onCreate()
         SourcePixelStore.bindDisk(applicationContext)
+        // Bind the Zen free-tier transport's context once; the forwarder process itself
+        // starts lazily on the first free-model call (and needs the sandbox ready then).
+        ZenFreeTransport.bind(applicationContext)
         // P48: wire the persisted network proxy (SettingsPrefs.networkProxy,
         // sealed at rest) into core NetProxy.shared once at process start;
         // clients built via NetProxy.shared.client(...) then honour it.

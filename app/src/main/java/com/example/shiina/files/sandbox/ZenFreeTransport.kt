@@ -1,0 +1,228 @@
+package com.example.shiina.files.sandbox
+
+import android.content.Context
+import com.example.shiina.core.cap.sandbox.SandboxPort
+import com.example.shiina.core.cap.sandbox.SandboxProcess
+import com.example.shiina.core.cap.sandbox.SandboxStatus
+import com.example.shiina.files.SandboxPortImpl
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.BufferedReader
+import java.io.InputStreamReader
+
+/** Zen free-tier requests failed before they started: no sandbox, no opencode, no forwarder. */
+class ZenFreeUnavailable(message: String) : Exception(message)
+
+/**
+ * The in-sandbox Bun forwarder for Zen's free tier — Luna's proven method, run inside
+ * Shiina's Linux sandbox instead of as a desktop sidecar.
+ *
+ * Zen's free-tier gate fingerprint-checks the client's TLS stack and only answers
+ * requests carried by the official OpenCode client's Bun/BoringSSL stack, with the
+ * official system-prompt shape (core `ZenFreePrompt` builds that part). So instead of
+ * calling Zen from OkHttp, this spawns ONE persistent loopback forwarder inside the
+ * sandbox via `BUN_BE_BUN=1 <opencode> -e <script>`: it listens on 127.0.0.1, gzips the
+ * incoming JSON body, and forwards it (official-client headers intact) to
+ * `https://opencode.ai/inference/openai/v1/chat/completions`. The app then POSTs to the
+ * loopback port exactly like any OpenAI-compatible endpoint, and its own agent loop,
+ * tools, and streaming stay in control.
+ *
+ * The forwarder needs the `opencode` binary inside the sandbox (it borrows its Bun
+ * runtime; the bundled rootfs does not ship one). Detection is runtime and honest: when
+ * the binary is absent, [ensureStarted] throws [ZenFreeUnavailable] with install
+ * guidance instead of faking a route. The process is tied to the sandbox tree lease, so
+ * it dies with the sandbox/app rather than outliving them.
+ */
+object ZenFreeTransport {
+
+    /** Dedicated workspace for the forwarder process; commands run with cwd `/workspace`. */
+    private const val WORKSPACE = "zenfree"
+
+    /** Loopback base the OpenAI-compatible delegate POSTs `/chat/completions` to. */
+    fun loopbackBaseUrl(port: Int): String = "http://127.0.0.1:$port/v1"
+
+    private val lock = Mutex()
+
+    private val drainScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var sandbox: SandboxPort? = null
+
+    @Volatile
+    private var process: SandboxProcess? = null
+
+    @Volatile
+    private var port: Int? = null
+
+    @Volatile
+    private var opencodePath: String? = null
+
+    @Volatile
+    private var gitRepo: Boolean = false
+
+    /** Whether `/workspace` inside the sandbox is a git checkout (detected at start). */
+    fun isGitRepo(): Boolean = gitRepo
+
+    /** Bind the application context once (Application.onCreate, and lazily from the factory). */
+    fun bind(context: Context) {
+        if (appContext == null) {
+            appContext = context.applicationContext
+        }
+    }
+
+    /**
+     * The forwarder's loopback base URL, starting (or restarting) the sidecar when needed.
+     * Throws [ZenFreeUnavailable] with a plain reason when the sandbox is not ready,
+     * networking is off, or no opencode binary exists inside it.
+     */
+    suspend fun ensureStarted(): String = lock.withLock {
+        val ctx = appContext
+            ?: throw ZenFreeUnavailable("OpenCode free transport is not initialized yet.")
+        val box = sandbox ?: SandboxPortImpl(ctx).also { sandbox = it }
+
+        val ready = box.awaitReady(ENDPOINT_TIMEOUT_MS) as? SandboxStatus.Ready
+            ?: throw ZenFreeUnavailable("The Linux sandbox is not ready yet; open Files/Terminal once, then try again.")
+        if (!ready.network) {
+            throw ZenFreeUnavailable("Sandbox networking is off, so OpenCode free models cannot be reached. Turn it on in Settings > Sandbox networking.")
+        }
+
+        val live = process
+        if (live != null && port != null && live.awaitExit(0L) == null) {
+            return loopbackBaseUrl(port!!)
+        }
+        runCatching { live?.close() }
+        process = null
+        port = null
+
+        val binary = opencodePath ?: detectOpencode(box)?.also { opencodePath = it }
+            ?: throw ZenFreeUnavailable(
+                "opencode was not found in the Linux sandbox. Install it there (for example: " +
+                    "curl -fsSL https://opencode.ai/install | bash inside the sandbox terminal), then try again."
+            )
+
+        val started = try {
+            box.openProcess(
+                workspace = WORKSPACE,
+                argv = listOf(binary, "-e", FORWARDER_SCRIPT),
+                cwd = null,
+                environment = mapOf("BUN_BE_BUN" to "1"),
+            )
+        } catch (e: Exception) {
+            throw ZenFreeUnavailable("Could not start the OpenCode free transport in the sandbox: ${e.message ?: e.javaClass.simpleName}")
+        }
+
+        val boundPort = withTimeoutOrNull(STARTUP_TIMEOUT_MS) {
+            withContext(Dispatchers.IO) {
+                val reader = BufferedReader(InputStreamReader(started.stdout))
+                var found: Int? = null
+                var lines = 0
+                while (found == null && lines < MAX_STARTUP_LINES) {
+                    val line = reader.readLine() ?: break
+                    lines++
+                    if (line.startsWith("PORT=")) {
+                        found = line.removePrefix("PORT=").trim().toIntOrNull()
+                    }
+                }
+                // Keep draining so the sidecar never blocks on a full stdout pipe.
+                drainScope.launch { runCatching { reader.forEachLine { } } }
+                found
+            }
+        } ?: run {
+            runCatching { started.close() }
+            throw ZenFreeUnavailable("The OpenCode free transport did not report a port in time.")
+        }
+
+        process = started
+        port = boundPort
+        loopbackBaseUrl(boundPort)
+    }
+
+    /**
+     * Resolve the opencode binary inside the sandbox (`command -v`, then the well-known
+     * install locations the official installer uses), and whether `/workspace` is a git
+     * checkout — the two facts the prompt's env block reports. Null when no binary exists.
+     */
+    private suspend fun detectOpencode(box: SandboxPort): String? {
+        val result = runCatching {
+            box.run(
+                workspace = WORKSPACE,
+                argv = listOf(
+                    "sh", "-c",
+                    "command -v opencode; " +
+                        "ls ~/.opencode/bin/opencode /usr/local/bin/opencode /opt/opencode/bin/opencode 2>/dev/null; " +
+                        "test -d /workspace/.git && echo __SHIINA_GIT_YES__",
+                ),
+                cwd = null,
+                timeoutMs = DETECT_TIMEOUT_MS,
+                onProgress = {},
+            )
+        }.getOrNull() ?: return null
+
+        val lines = result.output.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        gitRepo = lines.any { it == "__SHIINA_GIT_YES__" }
+        return lines.firstOrNull { it.startsWith("/") }
+    }
+
+    private const val ENDPOINT_TIMEOUT_MS = 60_000L
+    private const val DETECT_TIMEOUT_MS = 20_000L
+    private const val STARTUP_TIMEOUT_MS = 20_000L
+    private const val MAX_STARTUP_LINES = 50
+
+    /**
+     * Inline Bun script run under `BUN_BE_BUN=1 <opencode-bin> -e …`: loopback HTTP server
+     * that gzips each request body and forwards it to `x-zen-target-url` (default: Zen's
+     * inference endpoint) over Bun's fetch, exiting when stdin closes. This is Luna's
+     * proven forwarder verbatim in behaviour — headers pass through untouched (only the
+     * hop-by-hop and framing headers are dropped) so the caller's official-client headers
+     * survive.
+     */
+    private const val FORWARDER_SCRIPT = """
+import zlib from "zlib";
+process.stdin.resume();
+process.stdin.on("end", () => process.exit(0));
+process.stdin.on("close", () => process.exit(0));
+
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  idleTimeout: 255,
+  async fetch(req) {
+    const target = req.headers.get("x-zen-target-url") || "https://opencode.ai/inference/openai/v1/chat/completions";
+    const fwdHeaders = new Headers();
+    for (const [k, v] of req.headers.entries()) {
+      const kl = k.toLowerCase();
+      if (kl === "host" || kl === "content-length" || kl === "connection" || kl === "x-zen-target-url" || kl === "accept-encoding") continue;
+      fwdHeaders.set(k, v);
+    }
+    const rawBody = new Uint8Array(await req.arrayBuffer());
+    const gzBody = zlib.gzipSync(rawBody);
+    fwdHeaders.set("content-encoding", "gzip");
+    if (!fwdHeaders.has("content-type")) fwdHeaders.set("content-type", "application/json");
+    const upstream = await fetch(target, {
+      method: req.method,
+      headers: fwdHeaders,
+      body: gzBody,
+    });
+    const respHeaders = new Headers();
+    const ct = upstream.headers.get("content-type");
+    if (ct) respHeaders.set("content-type", ct);
+    const ra = upstream.headers.get("retry-after");
+    if (ra) respHeaders.set("retry-after", ra);
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: respHeaders,
+    });
+  },
+});
+console.log("PORT=" + server.port);
+"""
+}

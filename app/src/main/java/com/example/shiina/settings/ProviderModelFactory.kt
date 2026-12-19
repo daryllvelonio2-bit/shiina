@@ -26,7 +26,9 @@ import com.example.shiina.core.model.Part
 import com.example.shiina.core.model.ResponsesModel
 import com.example.shiina.core.model.Role
 import com.example.shiina.core.model.Message
+import com.example.shiina.core.model.ZenFreeCatalog
 import com.example.shiina.core.net.NetProxy
+import com.example.shiina.files.sandbox.ZenFreeTransport
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -42,6 +44,7 @@ import java.util.concurrent.TimeUnit
  * - Google/Gemini     -> [GeminiModel]           (generateContent)
  * - OpenAI official   -> [ResponsesModel]        (Responses API, BearerToken.fixed)
  * - NVIDIA NIM        -> [OpenAiCompatModel]     (integrate.api.nvidia.com, Bearer)
+ * - Zen free tier     -> [ZenFreeModel]          (in-sandbox Bun forwarder, `public` token)
  * - everything else   -> [OpenAiCompatModel]     (Chat Completions compatible)
  *
  * Subscription-account sessions (P37, [AccountStore]: ChatGPT / xAI /
@@ -72,7 +75,18 @@ object ProviderModelFactory {
     const val KIND_OPENAI_RESPONSES = "OpenAiResponses"
     const val KIND_NVIDIA_NIM = "NvidiaNim"
 
+    /**
+     * Zen's anonymous free tier ("OpenCode Free (in sandbox)"): [ZenFreeModel] over the
+     * in-sandbox Bun forwarder ([ZenFreeTransport]). The stored base URL is only the
+     * form preset / kind inference signal — calls go to the loopback forwarder, and the
+     * stored key is ignored (the route always sends the keyless `public` token).
+     */
+    const val KIND_ZEN_FREE = "ZenFree"
+
     const val NVIDIA_NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
+
+    /** Zen's inference endpoint the forwarder targets; also the preset's form URL. */
+    const val ZEN_FREE_BASE_URL = "https://opencode.ai/inference/openai/v1"
 
     /** Starter ids saved when the user skips the fetch ("save anyway"); a successful fetch replaces these. */
     val NVIDIA_NIM_DEFAULT_MODELS = listOf(
@@ -150,6 +164,7 @@ object ProviderModelFactory {
      * model. Returns null when no provider has been saved yet.
      */
     fun resolve(context: Context, overrideModel: String?): Resolved? {
+        ZenFreeTransport.bind(context)
         val providers = ProviderStore.load(context)
         val wanted = overrideModel?.takeIf { it.isNotBlank() }
             ?: ProviderStore.loadMainModel(context)
@@ -180,6 +195,7 @@ object ProviderModelFactory {
         reasoningEffort: String?,
         headers: Map<String, String> = emptyMap(),
     ): Resolved? {
+        ZenFreeTransport.bind(context)
         val providers = ProviderStore.load(context)
         val wanted = overrideModel?.takeIf { it.isNotBlank() }
             ?: ProviderStore.loadMainModel(context)
@@ -210,6 +226,7 @@ object ProviderModelFactory {
         reasoningEffort: String? = null,
         headers: Map<String, String> = emptyMap(),
     ): Resolved? {
+        ZenFreeTransport.bind(context)
         // P37: no saved provider lists it — a signed-in account may own it.
         val wanted = modelFor(ProviderStore.load(context), modelId)
             ?: return resolveAccountFallback(context, modelId, reasoningEffort, headers)
@@ -297,6 +314,16 @@ object ProviderModelFactory {
         val key = provider.apiKey.trim()
         val poolKeys = keyPoolKeys(provider)
         return when (kind) {
+            // Zen free tier: the in-sandbox Bun forwarder ([ZenFreeModel]) — the stored
+            // key and base URL are ignored; the route always sends `public` to Zen's
+            // inference endpoint through the forwarder's loopback port.
+            KIND_ZEN_FREE -> ZenFreeModel(
+                model = model,
+                caps = caps,
+                http = http,
+                reasoningEffort = reasoningEffort,
+                callerHeaders = headers,
+            )
             KIND_ANTHROPIC -> AnthropicModel(
                 baseUrl, key, model, caps, http,
                 headers = headers,
@@ -342,6 +369,7 @@ object ProviderModelFactory {
         val n = name.lowercase()
         val u = baseUrl.lowercase()
         return when {
+            ("opencode" in n && "free" in n) || "opencode.ai/inference" in u -> KIND_ZEN_FREE
             "nvidia" in n || "integrate.api.nvidia.com" in u -> KIND_NVIDIA_NIM
             "anthropic" in n || "anthropic" in u -> KIND_ANTHROPIC
             "google" in n || "gemini" in n || "generativelanguage" in u -> KIND_GEMINI
@@ -353,6 +381,7 @@ object ProviderModelFactory {
     fun defaultModelFor(kind: String): String = when (kind) {
         KIND_ANTHROPIC -> "claude-sonnet-4-5"
         KIND_GEMINI -> "gemini-2.5-flash"
+        KIND_ZEN_FREE -> ZenFreeCatalog.ids.first()
         KIND_NVIDIA_NIM -> NVIDIA_NIM_DEFAULT_MODELS.first()
         KIND_OPENAI_RESPONSES -> "gpt-5-mini"
         else -> "gpt-5-mini"
@@ -362,6 +391,7 @@ object ProviderModelFactory {
     fun defaultBaseUrlForKind(kind: String): String = when (kind) {
         KIND_ANTHROPIC -> "https://api.anthropic.com"
         KIND_GEMINI -> "https://generativelanguage.googleapis.com"
+        KIND_ZEN_FREE -> ZEN_FREE_BASE_URL
         KIND_NVIDIA_NIM -> NVIDIA_NIM_BASE_URL
         KIND_OPENAI_RESPONSES -> "https://api.openai.com/v1"
         else -> "https://api.openai.com/v1"
@@ -371,6 +401,7 @@ object ProviderModelFactory {
     fun defaultModelsForKind(kind: String): List<String> = when (kind) {
         KIND_ANTHROPIC -> listOf("claude-sonnet-4-5")
         KIND_GEMINI -> listOf("gemini-2.5-flash", "gemini-2.5-pro")
+        KIND_ZEN_FREE -> ZenFreeCatalog.ids
         KIND_NVIDIA_NIM -> NVIDIA_NIM_DEFAULT_MODELS
         KIND_OPENAI_RESPONSES -> listOf("gpt-5-mini", "gpt-5")
         else -> listOf("gpt-5-mini")
@@ -395,6 +426,17 @@ object ProviderModelFactory {
      * the provider itself reported.
      */
     suspend fun fetchModels(baseUrl: String, apiKey: String, kind: String): ModelListResult {
+        // Zen free tier: the model set is fixed by the gateway and declared in
+        // [ZenFreeCatalog]; listing it needs no credential and no network call (a live
+        // fetch against Zen with `public` would also surface paid models this route
+        // cannot call).
+        if (kind == KIND_ZEN_FREE) {
+            return ModelListResult.Ok(
+                ZenFreeCatalog.models.map { (id, context) ->
+                    ListedModel(id = id, toolCalls = true, contextTokens = context, chat = true)
+                }
+            )
+        }
         val catalog = ModelCatalog(http)
         val url = baseUrlFor(kind, baseUrl)
         val result = when (kind) {
@@ -661,6 +703,9 @@ object ProviderModelFactory {
             KIND_ANTHROPIC -> 200_000
             KIND_GEMINI -> 128_000
             KIND_OPENAI_RESPONSES -> 400_000
+            // Zen free windows come from the declared catalog (the gateway's own limits),
+            // not the generic default: the loopback delegate's facts lookup never sees them.
+            KIND_ZEN_FREE -> ZenFreeCatalog.contextOf(model) ?: 200_000
             else -> 128_000
         }
         return Capabilities(

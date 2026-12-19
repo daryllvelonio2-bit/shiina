@@ -8,6 +8,48 @@ import org.junit.Test
 class ProviderModelFactoryTest {
 
     @Test
+    fun opencodeFreeNameOrUrlInfersZenFreeKind() {
+        assertEquals(
+            ProviderModelFactory.KIND_ZEN_FREE,
+            ProviderModelFactory.inferKind(
+                "OpenCode Free (in sandbox)",
+                "https://api.openai.com/v1",
+            ),
+        )
+        assertEquals(
+            ProviderModelFactory.KIND_ZEN_FREE,
+            ProviderModelFactory.inferKind(
+                "Work",
+                "https://opencode.ai/inference/openai/v1",
+            ),
+        )
+        assertEquals(
+            "https://opencode.ai/inference/openai/v1",
+            ProviderModelFactory.defaultBaseUrlForKind(ProviderModelFactory.KIND_ZEN_FREE),
+        )
+        assertEquals(
+            "deepseek-v4.1-flash-free",
+            ProviderModelFactory.defaultModelFor(ProviderModelFactory.KIND_ZEN_FREE),
+        )
+        assertEquals(10, ProviderModelFactory.defaultModelsForKind(ProviderModelFactory.KIND_ZEN_FREE).size)
+    }
+
+    @Test
+    fun zenFreeBuildsZenFreeModelWithCatalogContext() {
+        val provider = StoredProvider(
+            name = "OpenCode Free (in sandbox)",
+            baseUrl = ProviderModelFactory.ZEN_FREE_BASE_URL,
+            apiKey = "",
+            models = listOf("muse-ember-1.1-free"),
+            kind = ProviderModelFactory.KIND_ZEN_FREE,
+        )
+        val built = ProviderModelFactory.build(provider, "muse-ember-1.1-free")
+        assertTrue(built is ZenFreeModel)
+        assertEquals("muse-ember-1.1-free", built.name)
+        assertEquals(1_048_576, built.capabilities.contextTokens)
+    }
+
+    @Test
     fun nvidiaNameOrUrlInfersNimKind() {
         assertEquals(
             ProviderModelFactory.KIND_NVIDIA_NIM,
