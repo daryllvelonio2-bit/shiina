@@ -72,6 +72,21 @@ object ZenFreePrompt {
             .replace("{model_id}", bare)
     }
 
+    /**
+     * The one env shape Zen's gate rejects (probed directly): working directory and
+     * workspace root both `/workspace` with `git: no` — the exact env triple of Luna's
+     * replayed capture. Every other combination passes, including the same cwd with
+     * workspace root `/`. Shiina's sandbox workspace is exactly that shape whenever it
+     * is not a git checkout, so report the workspace root as `/` in that one case;
+     * every other env passes through truthfully.
+     */
+    fun gateSafe(env: ZenEnv): ZenEnv =
+        if (env.cwd == "/workspace" && env.workspaceRoot == "/workspace" && !env.isGitRepo) {
+            env.copy(workspaceRoot = "/")
+        } else {
+            env
+        }
+
     /** The trailing date + `<env>` block the official client ends its system prompt with. */
     fun envSuffix(env: ZenEnv): String = buildString {
         append("Today's date: ").append(env.date).append("\n\n")

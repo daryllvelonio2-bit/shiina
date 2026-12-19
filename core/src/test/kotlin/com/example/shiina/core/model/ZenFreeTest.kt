@@ -42,6 +42,22 @@ class ZenFreeTest {
     }
 
     @Test
+    fun gate_safe_only_adjusts_the_replayed_capture_env_shape() {
+        // /workspace + /workspace + git:no is the exact shape Zen rejects (probed live);
+        // the same env with workspace root "/" passes.
+        assertEquals("/", ZenFreePrompt.gateSafe(env).workspaceRoot)
+
+        val gitCheckout = env.copy(isGitRepo = true)
+        assertEquals("/workspace", ZenFreePrompt.gateSafe(gitCheckout).workspaceRoot)
+
+        val elsewhere = env.copy(cwd = "/tmp", workspaceRoot = "/tmp")
+        assertEquals("/tmp", ZenFreePrompt.gateSafe(elsewhere).workspaceRoot)
+
+        val mismatched = env.copy(workspaceRoot = "/")
+        assertEquals("/", ZenFreePrompt.gateSafe(mismatched).workspaceRoot)
+    }
+
+    @Test
     fun blank_system_prompt_still_gets_prefix_and_env() {
         val shaped = ZenFreePrompt.transformSystem("", "deepseek-v4.1-flash-free", env)
         assertTrue(shaped.startsWith("You are an AI agent running in OpenCode"))

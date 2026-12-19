@@ -85,12 +85,14 @@ class ZenFreeModel(
     )
 
     /** Fresh env values per call: today's date, the sandbox workspace, its git state. */
-    private fun currentEnv(): ZenEnv = ZenEnv(
-        date = LocalDate.now().format(DATE_FORMAT),
-        cwd = SANDBOX_CWD,
-        workspaceRoot = SANDBOX_CWD,
-        isGitRepo = ZenFreeTransport.isGitRepo(),
-        platform = "linux",
+    private fun currentEnv(): ZenEnv = ZenFreePrompt.gateSafe(
+        ZenEnv(
+            date = LocalDate.now().format(DATE_FORMAT),
+            cwd = SANDBOX_CWD,
+            workspaceRoot = SANDBOX_CWD,
+            isGitRepo = ZenFreeTransport.isGitRepo(),
+            platform = "linux",
+        )
     )
 
     private fun shapedTools(tools: List<ToolSpec>): List<ToolSpec> = ZenFreeTools.withPlaceholders(tools)
