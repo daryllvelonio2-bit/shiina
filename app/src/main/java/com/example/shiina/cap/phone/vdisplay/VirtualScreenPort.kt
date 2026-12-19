@@ -10,6 +10,7 @@ import com.example.shiina.core.screen.uistate.DEFAULT_SWIPE_MS
 import com.example.shiina.core.screen.uistate.OpenedElsewhere
 import com.example.shiina.core.screen.uistate.ScreenPort
 import com.example.shiina.core.screen.uistate.ScreenSnapshot
+import com.example.shiina.settings.PhoneOpsPrefs
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
@@ -46,6 +47,46 @@ class VirtualScreenPort(
     private val appContext = context.applicationContext
 
     private val seq = AtomicLong(0)
+
+    /**
+     * Late-bound question channel, wired by the run host after the loop exists
+     * (the loop's own ask path). Null in tests/headless runs: the destination
+     * question is then skipped and the remembered pref (or the agent screen)
+     * decides.
+     */
+    @Volatile var ask: (suspend (prompt: String, options: List<String>?) -> String?)? = null
+
+    /** Whether this run has settled its launch destination; the question fires once per run at most. */
+    @Volatile private var destinationAsked = false
+
+    /**
+     * Decides where the next open goes. A remembered destination ([PhoneOpsPrefs])
+     * wins silently. Otherwise, once per run, the user is asked (agent screen /
+     * main screen, each in a one-off and a remembered form); the remembered
+     * forms persist and are never asked again until cleared in Settings.
+     * No answer (timeout/unattended) defaults to the agent screen, unremembered.
+     * Returns true when the open must go to the user's own screen (fallback).
+     */
+    private suspend fun useMainScreen(): Boolean {
+        PhoneOpsPrefs.getLaunchDestination(appContext)?.let { return it == "main" }
+        if (destinationAsked) return false
+        destinationAsked = true
+        val askFn = ask ?: return false
+        val answer = askFn(
+            "Where should I open apps? My agent screen is a virtual screen you won't see on your phone; your main screen is the real one you're looking at.",
+            listOf("Agent screen", "Main screen", "Agent screen — remember this", "Main screen — remember this"),
+        ) ?: return false
+        return when {
+            answer.contains("remember", ignoreCase = true) && answer.contains("main", i
+
+[tool argument clipped when replayed: middle omitted]
+
+main", ignoreCase = true) -> { PhoneOpsPrefs.setLaunchDestination(appContext, "main"); true }
+            answer.contains("remember", ignoreCase = true) -> { PhoneOpsPrefs.setLaunchDestination(appContext, "agent"); false }
+            answer.contains("main", ignoreCase = true) -> true
+            else -> false
+        }
+    }
 
     /** The display id when Shiina's screen is up; null when it is not, and the fallback screen is used. */
     private suspend fun screen(): Int? = host.ensureDisplay()
@@ -180,7 +221,7 @@ class VirtualScreenPort(
     }
 
     override suspend fun openApp(packageName: String, cold: Boolean): ActionResult {
-        if (screen() == null) {
+        if (screen() == null || useMainScreen()) {
             val r = fallback.openApp(packageName, cold)
             // Mark it: the app really did open on the user's own screen, so the
             // run's record and the model both see that nothing was virtual.
@@ -208,7 +249,7 @@ class VirtualScreenPort(
      * of silently opening on the user's own screen.
      */
     override suspend fun openLink(action: String?, uri: String?, packageName: String?): ActionResult {
-        if (screen() == null) {
+        if (screen() == null || useMainScreen()) {
             return onUserScreen(fallback.openLink(action, uri, packageName), "opened the link on your own screen instead of Shiina's")
         }
         return when (val code = host.openView(action, uri, packageName)) {
@@ -267,7 +308,7 @@ class VirtualScreenPort(
     }
 
     override suspend fun openAppCopy(packageName: String, userId: Int, cold: Boolean): ActionResult {
-        if (screen() == null) {
+        if (screen() == null || useMainScreen()) {
             return onUserScreen(fallback.openAppCopy(packageName, userId, cold), "opened $packageName on your own screen instead of Shiina's")
         }
         return when (val code = host.launchInUser(packageName, userId, cold)) {

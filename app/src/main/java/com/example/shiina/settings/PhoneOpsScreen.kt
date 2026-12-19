@@ -73,6 +73,7 @@ fun PhoneOpsScreen(
     var skipAds by remember(context) { mutableStateOf(SettingsPrefs.getSkipSplashAds(context)) }
     var wake by remember(context) { mutableStateOf(UnlockSwitch.enabled(context)) }
     var recovery by remember(context) { mutableStateOf(PhoneOpsPrefs.getRecoveryMode(context)) }
+    var launchDest by remember(context) { mutableStateOf(PhoneOpsPrefs.getLaunchDestination(context)) }
     var unlocking by remember { mutableStateOf(false) }
     var unlockDraft by remember { mutableStateOf("") }
     var unlockKind by remember { mutableStateOf("pin") }
@@ -82,6 +83,27 @@ fun PhoneOpsScreen(
     PlainPage(title = "Phone operations", onBack = onBack) {
         // Live connection/access state (setup flow's own section).
         PhoneControlSection(state = state, onOpenSetup = onOpenSetup)
+
+        GroupLabel("Launch destination")
+        GroupCard {
+            RadioRow("Agent screen", "Apps open on Shiina's virtual screen; you don't see them on your phone. Asked once before the first open.", selected = launchDest == "agent", plain = true) {
+                launchDest = "agent"
+                PhoneOpsPrefs.setLaunchDestination(context, "agent")
+            }
+            RadioRow("Main screen", "Apps open on your phone's real screen, in front of you.", selected = launchDest == "main") {
+                launchDest = "main"
+                PhoneOpsPrefs.setLaunchDestination(context, "main")
+            }
+            ListRow(
+                "Ask again next time",
+                subtitle = "Clears the remembered choice; Shiina asks before the next app open.",
+                value = if (launchDest == null) "Not set" else "Remembered",
+                first = false,
+            ) {
+                launchDest = null
+                PhoneOpsPrefs.setLaunchDestination(context, null)
+            }
+        }
 
         GroupLabel("Operating pace")
         GroupCard {

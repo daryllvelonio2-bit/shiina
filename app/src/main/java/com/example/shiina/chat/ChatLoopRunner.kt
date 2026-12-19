@@ -736,12 +736,13 @@ class ChatLoopRunner(
             // view_user_screen (tools) and UserScreenTurns (loop below).
             // Guest runs get none (owner screen content stays owner-only).
             val userScreens = if (guest) null else UserScreenCapture.filesFor(appCtx, effectiveConversationId)
+            val vport = com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context) as com.example.shiina.cap.phone.vdisplay.VirtualScreenPort
             val tools = toolDispatcher(
                 // P110–P112: wrapped port — inner AnyAppScreenPort implements
                 // list/launch/open-link/share/systems/wheel/diagnose/event;
                 // PhoneScreenPort adds honest single-display take/present and
                 // other-user app copies. deepLinks=true opens phone_open_link.
-                PhoneScreenPort(com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context), context, muter = runMuter),
+                PhoneScreenPort(vport, context, muter = runMuter),
                 // P4 vision: the service is the persisted vision pick + its
                 // fallback chain, or null when no vision model is configured.
                 vision = visionService,
@@ -1059,6 +1060,8 @@ class ChatLoopRunner(
                 personaLabel = personaLabel,
             )
             loop = agent
+            // Wire the port's first-open destination question to this loop's ask path.
+            vport.ask = { prompt, options -> agent.askPort.awaitAnswer(prompt, options) }
             val runHandle = agent.start(scope, spec)
             handle = runHandle
             withContext(Dispatchers.Main.immediate) { onRunId(runHandle.id.value) }
