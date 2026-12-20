@@ -12,6 +12,11 @@ import kotlinx.coroutines.sync.withLock
  * memory. [lastUserText] is the user's last words in the conversation (empty when there are none);
  * null when there is nothing to include. It is sent to the model as a note at the end of this request,
  * stays out of the system prompt (preserving the cached prefix), and stays out of conversation history.
+ *
+ * Small talk gets a lighter board: while a task is merely running or queued, a greeting, thanks,
+ * or check-in is answered on its own, so the board keeps only tasks that need the user (or have
+ * finished). A task that is waiting on the user stays on the board even for small talk: its
+ * question is still open and the user may be answering it with unrelated-sounding words.
  */
 fun interface DeskBackground {
     suspend fun render(lastUserText: String): String?
@@ -23,6 +28,28 @@ fun interface DeskBackground {
 
         /** Heading for the user's mini apps section (`miniapp.desk_index` in `prompts/feedback/loop.md`). */
         fun miniAppsHeading(): String = Feedback["miniapp.desk_index"]
+
+        // Punctuation stripped at the message edges for the greeting test; the user's own
+        // words are never changed, this only decides which board travels with the turn.
+        private val EDGE_PUNCTUATION = Regex("""^[\s\p{Punct}]+|[\s\p{Punct}]+$""")
+
+        /**
+         * Whether [text] is just a greeting, thanks, or a brief check-in: at most three words,
+         * all of them small-talk, with no question and no request. A greeting that carries a
+         * question or a job ("hi, open the calculator") is not small talk and keeps the full board.
+         */
+        fun isSmallTalk(text: String): Boolean {
+            val normalized = EDGE_PUNCTUATION.replace(text.lowercase(), "").trim()
+            if (normalized.isEmpty() || '?' in text) return false
+            val words = normalized.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+            if (words.size > 3) return false
+            return words.all { it in SMALL_TALK_WORDS }
+        }
+
+        private val SMALL_TALK_WORDS = setOf(
+            "hi", "hello", "hey", "hiya", "yo", "there", "goodmorning", "morning", "afternoon", "evening",
+            "thanks", "thank", "thx", "ok", "okay", "cool", "nice", "great", "good", "bye",
+        )
     }
 }
 
@@ -43,7 +70,14 @@ fun deskBackground(
 ): DeskBackground {
     val recalled = RecallOncePerText(memory)
     return DeskBackground { last ->
-        val board = DeskBoard.render(tasks())
+        val allTasks = tasks()
+        // Small talk while work merely runs: keep needs-you and finished tasks on the
+        // board, drop running/queued ones, so a greeting is answered as a greeting.
+        val boardTasks = if (DeskBackground.isSmallTalk(last)) {
+            allTasks.filter { it.state == DeskTaskPhase.NeedsYou || it.state == DeskTaskPhase.Done ||
+                it.state == DeskTaskPhase.Failed || it.state == DeskTaskPhase.Cancelled }
+        } else allTasks
+        val board = DeskBoard.render(boardTasks)
         val remembered = if (last.isBlank()) null else recalled.get(last)
         val apps = recall(miniApps, last)
         listOfNotNull(

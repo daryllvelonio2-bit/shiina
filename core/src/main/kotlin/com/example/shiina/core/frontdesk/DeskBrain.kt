@@ -197,8 +197,19 @@ class LlmBrain(
     private suspend fun run(ctx: ReplyContext, userText: String? = null) {
         var calledTool = false
         var sentBack = false
+        // Rounds of one turn go into one bubble, concatenated as spoken: round 2's
+        // text follows round 1's directly, so without a separator "…now." and
+        // "Still …" glue into "…now.Still …" on screen and in speech.
+        var spokenAnything = false
+        val sayJoined: suspend (String) -> Unit = { delta ->
+            if (delta.isNotBlank()) {
+                if (spokenAnything) ctx.say(" ")
+                spokenAnything = true
+            }
+            ctx.say(delta)
+        }
         repeat(maxToolRounds) { round ->
-            val reply = complete(ctx, step = round + 1)
+            val reply = complete(ctx, step = round + 1, say = sayJoined)
             runCatching { ctx.onReplyRound(reply, "reply", round + 1) } // CHAT-DEBUG
             val calls = reply.filterIsInstance<Part.ToolCall>()
             add(Message(Role.Assistant, reply.filterNot { it is Part.Thinking }.ifEmpty { listOf(Part.Text("")) }, Author.Shiina))
@@ -232,7 +243,7 @@ class LlmBrain(
         }
     }
 
-    private suspend fun complete(ctx: ReplyContext, step: Int): List<Part> {
+    private suspend fun complete(ctx: ReplyContext, step: Int, say: suspend (String) -> Unit = { ctx.say(it) }): List<Part> {
         val (prompt, past) = synchronized(lock) {
             val prompt = if (opening.isEmpty()) system else "$system\n\nYou opened the conversation by saying:\n$opening"
             // History itself stays as-is; the ever-changing summary tail note follows it (marked uncached), so cache markers still land on stable history
@@ -248,7 +259,7 @@ class LlmBrain(
             else EmptyCoroutineContext
         if (model !is StreamingChatModel) {
             val reply = withContext(requestContext) { model.complete(prompt, messages, tools) }
-            reply.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }.takeIf { it.isNotBlank() }?.let { ctx.say(it) }
+            reply.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }.takeIf { it.isNotBlank() }?.let { say(it) }
             return reply.parts
         }
         return coroutineScope {
@@ -261,7 +272,7 @@ class LlmBrain(
                     if (full.length > spoken) {
                         val delta = full.substring(spoken)
                         spoken = full.length
-                        ctx.say(delta)
+                        say(delta)
                     }
                 }
             }
@@ -275,7 +286,7 @@ class LlmBrain(
             speaker.join()
             // Text the stream never surfaced (a provider that only returns it at the end) is spoken now.
             val text = reply.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }
-            if (text.length > spoken && text.isNotBlank()) ctx.say(text.substring(spoken))
+            if (text.length > spoken && text.isNotBlank()) say(text.substring(spoken))
             reply.parts
         }
     }

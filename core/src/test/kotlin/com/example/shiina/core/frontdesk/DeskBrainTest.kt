@@ -144,4 +144,38 @@ class DeskBrainTest {
         assertTrue(ctx.calls.isEmpty())
         assertEquals("I'll take care of it.", ctx.said.toString())
     }
+
+    /**
+     * Two rounds of one turn land in one bubble: the second round's opening
+     * follows the first round's close, so a separator sits between them —
+     * "…now." + "Still …" reads "…now. Still …", never "…now.Still …".
+     */
+    @Test
+    fun roundsOfOneTurnAreSeparatedByASpace() = runBlocking {
+        val desk = fakeModel("desk") {
+            reply {
+                text("Got it — opening Calculator for you now.")
+                call(DeskTools.DISPATCH, "words" to "Open Calculator", "title" to "Calculator")
+            }
+            answer("Still opening Calculator for you.")
+        }
+        val ctx = FakeReply()
+
+        LlmBrain(desk, "system", userTools()).reply("Open Calculator", ctx)
+
+        assertTrue(ctx.said.toString().endsWith(" Still opening Calculator for you."))
+        assertFalse(ctx.said.toString().contains(".Still"))
+    }
+
+    /** A single-round reply is spoken exactly as written, with nothing prepended. */
+    @Test
+    fun aSingleRoundReplyGetsNoSeparator() = runBlocking {
+        val desk = fakeModel("desk") { answer("Hi! How can I help you today?") }
+        val judge = fakeModel("judge") { answer("FINE") }
+        val ctx = FakeReply()
+
+        LlmBrain(desk, "system", userTools(), judge = judge).reply("Hi", ctx)
+
+        assertEquals("Hi! How can I help you today?", ctx.said.toString())
+    }
 }
