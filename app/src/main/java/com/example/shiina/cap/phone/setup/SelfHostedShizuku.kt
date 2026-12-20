@@ -129,11 +129,21 @@ class SelfHostedShizuku(
         return LocalAdbShell(privateKey, publicKey, extraHosts = lanHosts())
     }
 
-    /** This device's LAN addresses (preferred adbd targets before loopback).
-
-[tool argument clipped when replayed: middle omitted]
-
-eturn out
+    private fun lanHosts(): List<String> {
+        val out = mutableListOf<String>()
+        runCatching {
+            val nets = java.net.NetworkInterface.getNetworkInterfaces() ?: return@runCatching
+            for (net in nets) {
+                if (!net.isUp || net.isLoopback || net.isVirtual) continue
+                for (addr in net.inetAddresses) {
+                    if (addr is java.net.Inet4Address && !addr.isLoopbackAddress) {
+                        addr.hostAddress?.let { if (it !in out) out.add(it) }
+                    }
+                }
+            }
+        }
+        if ("192.168.43.1" !in out) out.add("192.168.43.1")
+        return out
     }
 
     // Latch files for loopback ADB authorization outcomes, keyed by key fingerprint:
