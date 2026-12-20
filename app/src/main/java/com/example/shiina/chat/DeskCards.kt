@@ -431,6 +431,38 @@ fun DeskPill(card: TaskCard, onStop: () -> Unit = {}, onSeeProcess: () -> Unit =
     }
 }
 
+/**
+ * Opt-in agent-screen pin: shown in the conversation once a task's screen has
+ * opened. Tapping pins (or unpins) the live preview; it only shows/hides the
+ * PiP and never starts, stops, or steers the task.
+ */
+@Composable
+fun PinScreenPill(pinned: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalShiinaColors.current
+    Surface(
+        color = c.glass, shape = RoundedCornerShape(17.dp), shadowElevation = 6.dp,
+        border = BorderStroke(0.5.dp, c.glassEdge),
+        modifier = modifier.clip(CircleShape).clickable(role = Role.Button) { onClick() },
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                ShiinaIcons.Maximize,
+                contentDescription = if (pinned) "Unpin agent screen" else "Pin agent screen",
+                tint = c.accent,
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (pinned) "Unpin screen" else "Pin screen",
+                style = DeskTrayText, color = c.ink, fontWeight = FontWeight.Medium, maxLines = 1,
+            )
+        }
+    }
+}
+
 /** P65 FollowUpBar: queued steers above the composer with per-item cancel. */
 @Composable
 fun FollowUpBar(state: ChatState) {

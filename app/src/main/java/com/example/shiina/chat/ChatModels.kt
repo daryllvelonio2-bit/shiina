@@ -305,6 +305,23 @@ class ChatState(
         private set
     /** P60 PiP close latch (Mika pipClosed): the user's collapse, held until the next tracked task. */
     var pipClosed by mutableStateOf(false)
+    /**
+     * Opt-in PiP pin: the task whose live screen the user pinned open; null =
+     * nothing pinned and no PiP is shown (no auto-spawn, no capture loop).
+     * Pinning only shows/hides the preview — it never starts, stops, or
+     * steers work, and ignoring the offer changes nothing.
+     */
+    var pinnedTaskId by mutableStateOf<String?>(null)
+        private set
+
+    fun pinScreen(taskId: String) {
+        pinnedTaskId = taskId
+        pipClosed = false
+    }
+
+    fun unpinScreen() {
+        pinnedTaskId = null
+    }
     private var pipTaskId: String? = null
     private var pipFrameAtStart: ByteArray? = null
     private var pipPageAtStart: String? = null
@@ -2580,8 +2597,9 @@ class ChatState(
     }
 
     /**
-     * Mika PipUi gate (ChatSession.gated): the PiP appears only once the
-     * tracked task's screen has actually opened — a live virtual-screen
+     * Mika PipUi gate (ChatSession.gated): the pin offer (and, once pinned,
+     * the PiP) appears only once the tracked task's screen has actually
+     * opened — a live virtual-screen
      * frame, or a newly opened web page, arriving after the task started —
      * so chat and sandbox command tasks never launch it. [pipClosed] is the
      * user's collapse latch: it holds for this task (a needs-you transition
@@ -2601,6 +2619,7 @@ class ChatState(
             pipTaskId = id
             pipScreenSeen = false
             pipClosed = false
+            pinnedTaskId = null
             pipFrameAtStart = host?.frames?.value
             pipPageAtStart = page
             return

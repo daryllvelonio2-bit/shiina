@@ -1194,9 +1194,23 @@ class ChatLoopRunner(
                     // capsule goes orange with the real prompt; any other
                     // state clears that.
                     when (state) {
-                        is TaskState.WaitingInput -> CapsuleStateHolder.publishNeedsYou(state.prompt.take(200))
+                        is TaskState.WaitingInput -> {
+                            CapsuleStateHolder.publishNeedsYou(state.prompt.take(200))
+                            // Paused on the user (a question is open, no write is
+                            // in flight): free the phone seat so another
+                            // session's task can use the one display meanwhile.
+                            // The next gated write re-takes it via the gate.
+                            // (WaitingConfirmation keeps its seat: a confirmed
+                            // write is already past the gate.)
+                            phoneSeats.release(spec.id.value)
+                        }
                         is TaskState.WaitingConfirmation -> CapsuleStateHolder.publishNeedsYou("Confirm an action to continue.")
-                        is TaskState.WaitingTakeover -> CapsuleStateHolder.publishNeedsYou(state.message.take(200))
+                        is TaskState.WaitingTakeover -> {
+                            CapsuleStateHolder.publishNeedsYou(state.message.take(200))
+                            // Handed back to the user: same as WaitingInput —
+                            // not operating the phone, so free the seat.
+                            phoneSeats.release(spec.id.value)
+                        }
                         is TaskState.Running -> {
                             CapsuleStateHolder.clearNeedsYou()
                             // Collapsed chip text is core TaskChip's (stage
@@ -1438,6 +1452,13 @@ class ChatLoopRunner(
                 // P238: close the trace archive on every terminal path
                 // (success, failure, cancellation). No-op when untraced.
                 runCatching { traceStore?.finish(runTrace) }
+                // Seat guarantee: the terminal paths above already release,
+                // but release once more here (idempotent) so no exit path —
+                // an error in onFinished, a racing cancellation — can strand
+                // the seat and leave the next session's task queued forever.
+                // Last in the finally, after task-end disposition, so a woken
+                // waiter cannot grab the display mid-disposition.
+                phoneSeats.release(spec.id.value)
             }
         }
     }

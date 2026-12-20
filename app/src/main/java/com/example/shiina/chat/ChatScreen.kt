@@ -405,6 +405,19 @@ fun ChatScreen(
                         modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
                 }
             }
+            // Opt-in agent screen: once this task's screen has opened, offer
+            // Pin screen. Tapping pins the live preview below; ignoring it
+            // changes nothing — the task runs either way.
+            val pinCard = state.runningTaskCard() ?: state.lastTaskCard()
+            if (pinCard != null && state.pipScreenSeen) {
+                PinScreenPill(
+                    pinned = state.pinnedTaskId == pinCard.id,
+                    onClick = {
+                        if (state.pinnedTaskId == pinCard.id) state.unpinScreen() else state.pinScreen(pinCard.id)
+                    },
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
+                )
+            }
             QuoteChip(state)
             EditMessageBanner(state)
             FollowUpBar(state)
@@ -421,18 +434,19 @@ fun ChatScreen(
             )
         }
 
-        // Agent screen: live view of the running task's screen, orange while
-        // it needs the user; tap opens its run detail. Mika-style gate: it
-        // appears only once this task's screen has actually opened
-        // (ChatState.pipScreenSeen), and the user's collapse latches in
-        // ChatState.pipClosed until the next task — so a command/chat task
-        // never launches it and a collapsed PiP never pops back mid-run.
-        // After the turn ends it stays on the last task's card while the
-        // agent display is up, instead of vanishing the moment the run
-        // finishes; the display itself is only taken down by its Power
+        // Agent screen (opt-in): live view of a task's screen, orange while
+        // it needs the user; tap opens its run detail. Nothing auto-spawns:
+        // the PiP shows only for the task the user pinned with the Pin
+        // screen pill above the composer (ChatState.pinnedTaskId), and only
+        // once that task's screen has actually opened (pipScreenSeen) — so
+        // a command/chat task never offers it, and ignoring the pill costs
+        // nothing (no capture loop runs while unpinned). The user's collapse
+        // latches in pipClosed until the next task. After the turn ends a
+        // pinned screen stays on the last task's card while the agent
+        // display is up; the display itself is only taken down by its Power
         // button (or the idle app-close), never by turn end.
         state.runningTaskCard()?.let { card ->
-            if (state.pipScreenSeen) {
+            if (state.pinnedTaskId == card.id) {
                 AgentPip(
                     state = state,
                     awaitingUser = state.needsAnswer,
@@ -450,7 +464,7 @@ fun ChatScreen(
                 )
             }
         } ?: state.lastTaskCard()?.let { card ->
-            if (state.pipScreenSeen) {
+            if (state.pinnedTaskId == card.id) {
                 AgentPip(
                     state = state,
                     awaitingUser = false,
