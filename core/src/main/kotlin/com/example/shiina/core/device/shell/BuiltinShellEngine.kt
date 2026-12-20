@@ -61,6 +61,15 @@ interface BuiltinShellPlatform {
     /** Shiina's key has been trusted on this machine's `adb tcpip` port (the user tapped "Allow USB debugging"): while the port is open Shiina can start the helper itself. Persisted. */
     fun localPortAuthorized(): Boolean = false
     fun setLocalPortAuthorized(on: Boolean) {}
+    /**
+     * Shiina can start Shizuku itself without a PC (own loopback ADB key + rish), and
+     * auto-start is on. False by default; app wires its self-hosted Shizuku here.
+     * When true, the engine treats "Shizuku installed but not running" as startable:
+     * [startShizukuItself] is awaited, then the state is re-read and the helper launched via Shizuku.
+     */
+    fun canSelfStartShizuku(): Boolean = false
+    /** Start Shizuku via Shiina's own loopback ADB identity; return true when it is running afterwards. Blocking; callers run it on IO. */
+    suspend fun startShizukuItself(): Boolean = false
     /** Start the helper via this machine's `adb tcpip` port (without waiting for handoff); throw [AdbConnectionException] on failure. */
     suspend fun launchHelperViaLocalPort() {
         throw AdbConnectionException(AdbConnectionException.Reason.CONNECT_FAILED, "no local adb port")
@@ -145,7 +154,8 @@ class BuiltinShellEngine(
     override val transport: ShellTransport get() = platform.transport()
 
     override val shizukuStart: Boolean
-        get() = platform.transport() != ShellTransport.WirelessDebugging && platform.shizukuState().ready
+        get() = platform.transport() != ShellTransport.WirelessDebugging &&
+            (platform.shizukuState().ready || canSelfStart())
 
     override val restart: HelperRestart get() = when {
         platform.transport() == ShellTransport.Shizuku ||
@@ -159,12 +169,22 @@ class BuiltinShellEngine(
 
     override val rootStart: Boolean get() = platform.rootStart() == RootStart.Ready
 
-    /** Shiina can start the helper itself: by current channel, Shizuku, su, paired wireless debugging, or an authorized local port. */
+    /** Shiina can start the helper itself: by current channel, Shizuku, su, paired wireless debugging, or an authorized local port.
+     *
+     * Self-started Shizuku counts: when the user enabled it, "Shizuku installed but not
+     * running" is startable — [launchSteps] will start Shizuku itself first, then re-read
+     * the state. Without this the engine reported NotPaired forever on phones with no
+     * wireless debugging and no root, even though Shiina could bring Shizuku up alone.
+     */
     private fun selfStart(): Boolean = when (platform.transport()) {
-        ShellTransport.Shizuku -> platform.shizukuState().ready
+        ShellTransport.Shizuku -> platform.shizukuState().ready || canSelfStart()
         ShellTransport.WirelessDebugging -> rootStart || adbStart()
-        ShellTransport.Auto -> platform.shizukuState().ready || rootStart || adbStart()
+        ShellTransport.Auto -> platform.shizukuState().ready || canSelfStart() || rootStart || adbStart()
     }
+
+    /** True when Shiina may start Shizuku itself right now (auto-start on, Shizuku installed). */
+    private fun canSelfStart(): Boolean =
+        platform.canSelfStartShizuku() && platform.shizukuState().installed
 
     /** Startable via adbd: wireless debugging paired, or this machine's `adb tcpip` port has accepted Shiina's key. */
     private fun adbStart(): Boolean = platform.paired() || platform.localPortAuthorized()
@@ -385,7 +405,13 @@ class BuiltinShellEngine(
         if (helper.value != null) return
         when (platform.transport()) {
             ShellTransport.Shizuku -> {
-                val shizuku = platform.shizukuState()
+                var shizuku = platform.shizukuState()
+                if (!shizuku.ready && canSelfStart()) {
+                    // Laptop-free: bring Shizuku up ourselves (loopback adbd + rish), then re-read.
+                    _status.value = BuiltinShellStatus.Connecting
+                    runCatching { withContext(io) { platform.startShizukuItself() } }
+                    shizuku = platform.shizukuState()
+                }
                 if (!shizuku.ready) {
                     failed(shizuku.failure())
                     return
@@ -401,16 +427,28 @@ class BuiltinShellEngine(
                 return
             }
             ShellTransport.Auto -> {
-                if (platform.shizukuState().ready) {
+                if (platform.shizukuState().ready || canSelfStart()) {
+                    if (!platform.shizukuState().ready) {
                         _status.value = BuiltinShellStatus.Connecting
-                    val failure = attemptShizuku()
-                        if (failure == null) {
-                        lastError = null
-                        _status.value = BuiltinShellStatus.Running
-                        return
+                        runCatching { withContext(io) { platform.startShizukuItself() } }
                     }
-                    if (!rootStart && !adbStart()) {
-                        failed(failure)
+                    if (platform.shizukuState().ready) {
+                        _status.value = BuiltinShellStatus.Connecting
+                        val failure = attemptShizuku()
+                        if (failure == null) {
+                            lastError = null
+                            _status.value = BuiltinShellStatus.Running
+                            return
+                        }
+                        if (!rootStart && !adbStart()) {
+                            failed(failure)
+                            return
+                        }
+                    } else if (!rootStart && !adbStart()) {
+                        // Self-start was allowed but Shizuku still isn't up (e.g. adbd TCP off
+                        // after a reboot, or the ADB dialog not yet approved): say so honestly
+                        // instead of falling through to "not paired".
+                        _status.value = idleStatus()
                         return
                     }
                 }

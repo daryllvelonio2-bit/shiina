@@ -746,7 +746,7 @@ class ChatLoopRunner(
                                 appCtx.startActivity(
                                     android.content.Intent(appCtx, com.example.shiina.MainActivity::class.java)
                                         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                                        .putExtra(AndroidSelfPort.EXTRA_SELF_SCREEN, "phone_setup"),
+                                        .putExtra(AndroidSelfPort.EXTRA_SELF_SCREEN, "shizuku_setup"),
                                 )
                             }
                             false

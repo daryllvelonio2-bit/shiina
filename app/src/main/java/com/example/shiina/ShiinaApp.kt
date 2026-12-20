@@ -725,6 +725,7 @@ fun ShiinaRoot() {
                 "about" -> push(Route.About)
                 "update" -> push(Route.Feature, Feature.UPDATE)
                 "phone_control" -> push(Route.PhoneControl)
+                "shizuku_setup" -> push(Route.Feature, Feature.SHIZUKU)
                 "phone_setup" -> push(Route.PhoneSetup, "settings")
                 else -> Unit // not a self-screen intent: ignore
             }

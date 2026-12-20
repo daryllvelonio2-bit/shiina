@@ -54,7 +54,7 @@ object MainScreenLaunchGate {
             else ->
                 "Shiina's virtual screen isn't available right now."
         }
-        return "$why $what would open on your main screen instead. Set up the virtual screen, allow it on your main screen once, or cancel?"
+        return "$why $what would open on your main screen instead. Set up the virtual screen (Shiina can start it itself, no PC needed), allow it on your main screen once, or cancel?"
     }
 
     fun decide(answer: String?): Decision {

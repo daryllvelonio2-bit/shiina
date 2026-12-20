@@ -18,7 +18,13 @@ open class BootRestoreHandler : BroadcastReceiver() {
         val phone = PhoneServices.of(context)
         phone.pairing.scope.launch {
             try {
+                // Laptop-free path first: when the user enabled self-start, bring Shizuku
+                // up ourselves (loopback adbd + rish) so the watchdog can start the helper
+                // via Shizuku — no wireless-debugging pairing or PC needed. The engine's
+                // need() then launches the helper; restoreAfterBoot covers the paired case.
+                runCatching { phone.selfHostedShizuku.autoStartIfEnabled() }
                 runCatching { phone.recovery.restoreAfterBoot() }
+                runCatching { phone.shellManager.need() }
             } finally {
                 pending.finish()
             }

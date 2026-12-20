@@ -90,8 +90,16 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
             { lastConnectCandidates = it },
             { _scanningPorts.value = it },
             { lastHelperLaunchStage = it },
+            selfHostedShizukuProvider,
         )
     }
+
+    /**
+     * Late-bound self-hosted Shizuku: `PhoneServices` builds it after this manager,
+     * so the platform reads it through this provider instead of a constructor cycle.
+     * Null until wired (headless/tests) — self-start then simply reports unavailable.
+     */
+    @Volatile var selfHostedShizukuProvider: () -> SelfHostedShizuku? = { null }
 
     /** How many candidates each source offered at the last port lookup (for diagnostics); null if this process has not connected yet. */
     @Volatile var lastConnectCandidates: ConnectCandidates? = null
@@ -210,6 +218,7 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
         private val candidates: (ConnectCandidates) -> Unit,
         private val scanning: (Boolean) -> Unit,
         private val launchStage: (String) -> Unit,
+        private val selfHosted: () -> SelfHostedShizuku?,
     ) : BuiltinShellPlatform {
         /** The port the user entered, consumed by the next connection. */
         val manualPort = AtomicReference<Int?>(null)
@@ -246,6 +255,21 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
         }
 
         override fun shizukuState(): ShizukuPlatformState = shizuku.state.value
+
+        /** Laptop-free self-start is available when the user turned auto-start on (key prepared or preparing). */
+        override fun canSelfStartShizuku(): Boolean = selfHosted()?.state?.value?.autoStart == true
+
+        /**
+         * Start Shizuku through Shiina's own loopback ADB identity (rish), then refresh
+         * the Shizuku state so the engine's re-read sees it running. Returns whether
+         * Shizuku is running afterwards. Never throws into the watchdog.
+         */
+        override suspend fun startShizukuItself(): Boolean {
+            val host = selfHosted() ?: return false
+            val ok = runCatching { host.startBlocking() }.getOrDefault(false)
+            runCatching { shizuku.refresh() }
+            return ok || shizuku.state.value.running
+        }
 
         override suspend fun launchHelperViaShizuku(): BuiltinShellFailure? {
             shizuku.launchHelper()?.let { return it }

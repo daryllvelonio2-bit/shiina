@@ -30,7 +30,11 @@ class PhoneServices(context: Context) {
         app,
         { shellManager.shizuku.state.value.running },
         { shellManager.refreshShizukuAsync() },
-    )
+    ).also { host ->
+        // Late-bind into the shell manager's platform so the watchdog can start
+        // Shizuku itself (laptop-free) whenever the helper is needed.
+        shellManager.selfHostedShizukuProvider = { host }
+    }
 
     val shellControl: BuiltinShellControl get() = shellManager.engine
 

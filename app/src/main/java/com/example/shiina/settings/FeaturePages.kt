@@ -528,9 +528,8 @@ private fun ShizukuPage(context: Context, onBack: () -> Unit) {
         Text(self.lastMessage ?: "", style = ShiinaType.Hint, color = LocalShiinaColors.current.ink3)
     }
     Text(
-        "Self-start uses Shiina's own Keystore ADB key and Shizuku's rish loader. " +
-            "After a reboot the PC (Luna) still needs one 'adb tcpip 5555' to put adbd in TCP mode; " +
-            "EMUI does not let an app set persist.adb.tcp.port.",
+        "Self-start uses Shiina's own Keystore ADB key and Shizuku's rish loader — no PC needed once prepared. " +
+            "After a reboot the PC may need one 'adb tcpip 5555' to put adbd in TCP mode again (EMUI does not let an app set persist.adb.tcp.port); if the port is already open, Shiina comes back by itself.",
         style = ShiinaType.Hint, color = LocalShiinaColors.current.ink3,
     )
     FooterNote("State comes from the Shizuku binder (package moe.shizuku.privileged.api).")

@@ -197,8 +197,18 @@ class SelfHostedShizuku(
                 withContext(Dispatchers.IO) {
                     createKey()
                     prepareFiles()
-                    val result = adb()?.run(LocalAdbShell.withExitCode("echo shiina-adb-ready"))
-                        ?: error("ADB identity unavailable")
+                    val result = try {
+                        adb()?.run(LocalAdbShell.withExitCode("echo shiina-adb-ready"))
+                    } catch (e: Exception) {
+                        // Not authorized yet (dialog pending) or adbd TCP is off: both are
+                        // recoverable, neither is a preparation failure of the key/files.
+                        _state.value = _state.value.copy(
+                            keyReady = keyPair() != null,
+                            authorized = false,
+                            lastMessage = "Approve the 'Allow USB debugging' dialog, or plug in once and run: adb tcpip 5555",
+                        )
+                        return@withContext
+                    } ?: error("ADB identity unavailable")
                     val authorized = result.output.contains("shiina-adb-ready")
                     _state.value = _state.value.copy(
                         keyReady = true,
@@ -206,6 +216,13 @@ class SelfHostedShizuku(
                         lastMessage = if (authorized) "ADB authorized; Shiina can start Shizuku itself"
                         else "Approve the 'Allow USB debugging' dialog, then retry",
                     )
+                    if (authorized) {
+                        // One tap sets up the whole laptop-free path: remember auto-start
+                        // (monitor + app-start + boot restore now bring Shizuku up alone)
+                        // and start it right away so phone control works immediately.
+                        setAutoStart(true)
+                        startBlockingCapture()
+                    }
                 }
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
@@ -218,33 +235,52 @@ class SelfHostedShizuku(
         }
     }
 
-    /** Run Shizuku's own rish loader over our ADB connection; this starts its privileged service. */
-    fun start() = scope.launch {
-        mutex.withLock {
-            setBusy(true)
-            try {
-                withContext(Dispatchers.IO) {
-                    createKey()
-                    prepareFiles()
-                    val shell = adb() ?: error("ADB identity unavailable")
-                    val target = dir ?: error("external files dir unavailable")
-                    val rish = File(target, "rish").absolutePath
-                    val command = "RISH_APPLICATION_ID=com.android.shell sh $rish -c 'echo shizuku-started'"
-                    val result = shell.run(LocalAdbShell.withExitCode(command))
-                    val ok = result.output.contains("shizuku-started") || shizukuRunning()
-                    refreshShizuku()
-                    _state.value = _state.value.copy(
-                        authorized = true,
-                        shizukuRunning = shizukuRunning(),
-                        lastMessage = if (ok) "Shizuku started by Shiina"
-                        else result.output.trim().ifEmpty { "Shizuku did not start" },
-                    )
-                }
-            } catch (e: Exception) {
-                _state.value = _state.value.copy(lastMessage = e.message ?: "Could not start Shizuku")
-            } finally {
-                setBusy(false)
+    /** Inline start used right after a successful prepare (already holding [mutex]). */
+    private suspend fun startBlockingCapture() {
+        runCatching { startBlockingInner() }
+    }
+
+    /** Lock-free rish start; callers hold [mutex] (or use [startBlocking] which takes it). Returns whether Shizuku is running afterwards. */
+    private suspend fun startBlockingInner(): Boolean {
+        var started = false
+        try {
+            withContext(Dispatchers.IO) {
+                createKey()
+                prepareFiles()
+                val shell = adb() ?: error("ADB identity unavailable")
+                val target = dir ?: error("external files dir unavailable")
+                val rish = File(target, "rish").absolutePath
+                val command = "RISH_APPLICATION_ID=com.android.shell sh $rish -c 'echo shizuku-started'"
+                val result = shell.run(LocalAdbShell.withExitCode(command))
+                started = result.output.contains("shizuku-started") || shizukuRunning()
+                refreshShizuku()
+                _state.value = _state.value.copy(
+                    authorized = true,
+                    shizukuRunning = shizukuRunning(),
+                    lastMessage = if (started) "Shizuku started by Shiina; phone control is ready without a PC"
+                    else result.output.trim().ifEmpty { "Shizuku did not start" },
+                )
             }
+        } catch (e: Exception) {
+            _state.value = _state.value.copy(lastMessage = e.message ?: "Could not start Shizuku")
+        }
+        return started || shizukuRunning()
+    }
+
+    /** Run Shizuku's own rish loader over our ADB connection; this starts its privileged service. */
+    fun start() = scope.launch { startBlocking() }
+
+    /**
+     * Blocking form of [start] for the helper watchdog, which already runs on IO and
+     * holds its launch lock: runs the same rish command inline and reports whether
+     * Shizuku is running afterwards. Also refreshes the Shizuku platform state.
+     */
+    suspend fun startBlocking(): Boolean {
+        setBusy(true)
+        try {
+            return mutex.withLock { startBlockingInner() }
+        } finally {
+            setBusy(false)
         }
     }
 
