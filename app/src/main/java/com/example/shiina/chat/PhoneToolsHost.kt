@@ -289,9 +289,22 @@ class AndroidSelfPort(private val context: Context) : SelfPort {
     override suspend fun copy(text: String): Boolean = putClipboard(appContext, text)
 
     override suspend fun openInBrowser(url: String, show: Boolean, reason: String?): SelfResult {
-        // No user-browser surface this wave. Attempt a plain ACTION_VIEW only
-        // when showing; background tabs are unsupported honestly.
+        // No user-browser surface this wave. When showing, open through
+        // Shiina's virtual screen when it is up — a plain ACTION_VIEW would
+        // pop the user's browser onto their main screen; background tabs
+        // stay unsupported honestly.
         if (!show) return SelfResult(ok = false, reason = "not_supported")
+        val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(appContext)
+        if (host.ensureDisplay() != null) {
+            return when (host.openView(Intent.ACTION_VIEW, url, null)) {
+                com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.START_OK,
+                com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.START_OK_COLD_IGNORED ->
+                    SelfResult(ok = true, opened = true)
+                com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.START_UNRESOLVED ->
+                    SelfResult(ok = false, reason = "not_supported")
+                else -> SelfResult(ok = false, reason = "open_failed")
+            }
+        }
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val resolved = runCatching { appContext.packageManager.resolveActivity(intent, 0) }.getOrNull()
             ?: return SelfResult(ok = false, reason = "not_supported")
@@ -303,8 +316,19 @@ class AndroidSelfPort(private val context: Context) : SelfPort {
 
     override suspend fun searchInBrowser(query: String, show: Boolean): SelfResult {
         if (!show) return SelfResult(ok = false, reason = "not_supported")
-        val uri = Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))
-        val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val uri = "https://www.google.com/search?q=" + Uri.encode(query)
+        val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(appContext)
+        if (host.ensureDisplay() != null) {
+            return when (host.openView(Intent.ACTION_VIEW, uri, null)) {
+                com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.START_OK,
+                com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.START_OK_COLD_IGNORED ->
+                    SelfResult(ok = true, opened = true)
+                com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.START_UNRESOLVED ->
+                    SelfResult(ok = false, reason = "not_supported")
+                else -> SelfResult(ok = false, reason = "open_failed")
+            }
+        }
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val resolved = runCatching { appContext.packageManager.resolveActivity(intent, 0) }.getOrNull()
             ?: return SelfResult(ok = false, reason = "not_supported")
         return runCatching {

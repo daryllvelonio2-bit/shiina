@@ -397,7 +397,8 @@ internal fun ShellService.launchShareFile(displayId: Int, packageName: String, u
         Log.w(TAG, "startActivityAsUser unavailable, falling back to am start", t)
         exec(*ShareIntent.amArgsFile(displayId, packageName, target, mime, text, intent.component?.flattenToShortString()).toTypedArray()) == 0
     }
-    if (ok) START_OK else START_ERROR
+    if (ok) rehomeIfMislanded(displayId, packageName, myUser)
+    return if (ok) START_OK else START_ERROR
 }
 
 /** Implementation of [ShellService.startSystemAction]. */
@@ -418,7 +419,10 @@ internal fun ShellService.launchSystemAction(displayId: Int, intent: Intent, asS
         Log.w(TAG, "startActivityAsUser(${intent.action}) refused as shell", t)
         false
     }
-    if (asShell) return START_OK
+    if (asShell) {
+        handlers.forEach { rehomeIfMislanded(displayId, it, myUser) }
+        return START_OK
+    }
     if (asShiina == null) return START_ERROR
     // From Android 14, a PendingIntent's sender must explicitly allow it to start an activity from the background
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -426,6 +430,7 @@ internal fun ShellService.launchSystemAction(displayId: Int, intent: Intent, asS
     }
     return try {
         asShiina.send(context, 0, null, null, null, null, options.toBundle())
+        handlers.forEach { rehomeIfMislanded(displayId, it, myUser) }
         START_OK
     } catch (t: Throwable) {
         Log.w(TAG, "sending ${intent.action} as Shiina failed", t)

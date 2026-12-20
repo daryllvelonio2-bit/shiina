@@ -1,8 +1,12 @@
 package com.example.shiina.cap.phone.vdisplay
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.view.KeyEvent
 import androidx.core.content.FileProvider
+import com.example.shiina.cap.phone.shell.SystemIntents
 import com.example.shiina.core.screen.uistate.ActionResult
 import com.example.shiina.core.screen.uistate.APP_IN_USE_BY_OTHER_TASK
 import com.example.shiina.core.screen.uistate.DOUBLE_TAP_GAP_MS
@@ -10,6 +14,8 @@ import com.example.shiina.core.screen.uistate.DEFAULT_SWIPE_MS
 import com.example.shiina.core.screen.uistate.OpenedElsewhere
 import com.example.shiina.core.screen.uistate.ScreenPort
 import com.example.shiina.core.screen.uistate.ScreenSnapshot
+import com.example.shiina.core.screen.uistate.SystemAction
+import com.example.shiina.core.screen.uistate.SystemActionResult
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
@@ -46,6 +52,8 @@ class VirtualScreenPort(
     private val appContext = context.applicationContext
 
     private val seq = AtomicLong(0)
+
+    private val pendingSeq = AtomicLong(System.nanoTime() and 0x3fff)
 
     /** The display id when Shiina's screen is up; null when it is not, and the fallback screen is used. */
     private suspend fun screen(): Int? = host.ensureDisplay()
@@ -265,6 +273,65 @@ class VirtualScreenPort(
             else -> refused("The share did not open on Shiina's screen (helper code $code).")
         }
     }
+
+    /**
+     * System actions (alarm/timer/calendar insert) open their handler on
+     * Shiina's screen through the helper while it is up, instead of the
+     * accessibility port's `startActivity`, which would land on the user's
+     * screen. A [PendingIntent] as this app lets the helper land the action
+     * when the clock refuses shell (SET_ALARM needs the calling app's own
+     * grant); the helper still forces the launch display. Without a screen
+     * it falls back honestly, like every other verb here.
+     */
+    override suspend fun systemAction(action: SystemAction): SystemActionResult {
+        if (screen() == null) {
+            val r = fallback.systemAction(action)
+            return if (r.result is ActionResult.Ok) {
+                r.copy(result = onUserScreen(r.result, "ran on your own screen instead of Shiina's") as ActionResult.Ok)
+            } else {
+                r
+            }
+        }
+        val before = nextAlarmMs()
+        val readable = before != null || runCatching {
+            appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        }.getOrNull() != null
+        val intent = SystemIntents.toIntent(SystemIntents.spec(action))
+        val pending = runCatching {
+            PendingIntent.getActivity(
+                appContext, pendingSeq.incrementAndGet(), intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }.getOrNull()
+        return when (val code = host.systemAction(intent, pending)) {
+            VirtualDisplayHost.START_OK, VirtualDisplayHost.START_OK_COLD_IGNORED -> SystemActionResult(
+                result = ActionResult.Ok(),
+                handledBy = host.topPackage(),
+                nextAlarmBefore = before,
+                nextAlarmAfter = nextAlarmMs(),
+                alarmReadable = readable,
+                showing = !action.silent,
+            )
+            VirtualDisplayHost.START_UNRESOLVED -> SystemActionResult(
+                ActionResult.Failed(SystemActionResult.NOT_SUPPORTED), alarmReadable = readable,
+            )
+            VirtualDisplayHost.START_IN_USE -> SystemActionResult(
+                ActionResult.Failed("app_in_use_by_user", APP_OPENED_BY_USER), alarmReadable = readable,
+            )
+            START_IN_USE_BY_OTHER -> SystemActionResult(
+                ActionResult.Failed(APP_IN_USE_BY_OTHER_TASK, OTHER_TASK_HAS_IT), alarmReadable = readable,
+            )
+            else -> SystemActionResult(
+                ActionResult.Failed("launch_failed", "The action did not open on Shiina's screen (helper code $code)."),
+                alarmReadable = readable,
+            )
+        }
+    }
+
+    private fun nextAlarmMs(): Long? = runCatching {
+        val am = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return null
+        am.nextAlarmClock?.triggerTime
+    }.getOrNull()
 
     override suspend fun openAppCopy(packageName: String, userId: Int, cold: Boolean): ActionResult {
         if (screen() == null) {

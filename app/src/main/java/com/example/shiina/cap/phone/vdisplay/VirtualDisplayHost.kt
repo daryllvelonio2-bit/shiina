@@ -1,6 +1,8 @@
 package com.example.shiina.cap.phone.vdisplay
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.media.Image
@@ -385,6 +387,17 @@ class VirtualDisplayHost private constructor(context: Context) {
         val shell = shellFor(0) ?: return START_ERROR
         val code = withContext(Dispatchers.IO) {
             runCatching { shell.startAppInUser(id, packageName, userId, cold) }.getOrDefault(START_ERROR)
+        }
+        if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
+        return code
+    }
+
+    /** Open a system action (alarm/timer/calendar insert) on Shiina's screen; codes as in [launch]. The [PendingIntent] lets the helper land it as this app when shell lacks the permission. */
+    suspend fun systemAction(intent: Intent, asShiina: PendingIntent?): Int {
+        val id = ensureDisplay() ?: return START_ERROR
+        val shell = shellFor(0) ?: return START_ERROR
+        val code = withContext(Dispatchers.IO) {
+            runCatching { shell.startSystemAction(id, intent, asShiina) }.getOrDefault(START_ERROR)
         }
         if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
         return code

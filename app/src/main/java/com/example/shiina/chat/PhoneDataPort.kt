@@ -80,6 +80,27 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
 
     // ------------------------------------------------------------------ read
 
+    /**
+     * Open a settings/uninstall page on Shiina's virtual screen when it is
+     * up, instead of popping it onto the user's main screen; falls back to a
+     * plain start (and says so) when no helper could make the display.
+     * Returns true when the page opened somewhere. Runs on the IO dispatcher
+     * (every caller here already does).
+     */
+    private suspend fun openOnAgentScreen(action: String, uri: String?): Boolean {
+        val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(appContext)
+        if (host.ensureDisplay() != null) {
+            return when (host.openView(action, uri, null)) {
+                com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.START_OK,
+                com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.START_OK_COLD_IGNORED -> true
+                else -> false
+            }
+        }
+        val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        uri?.let { intent.data = Uri.parse(it) }
+        return runCatching { appContext.startActivity(intent); true }.getOrDefault(false)
+    }
+
     override suspend fun read(kind: String, args: JsonObject): JsonObject = withContext(Dispatchers.IO) {
         when (kind) {
             "sms" -> readSms(args, verificationMode = false)
@@ -1254,7 +1275,7 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
         }
     }
 
-    private fun writeToggle(args: JsonObject): JsonObject {
+    private suspend fun writeToggle(args: JsonObject): JsonObject {
         val target = (args.strField("target") ?: args.strField("key") ?: "").lowercase()
         val op = (args.strField("op") ?: args.strField("value") ?: "").lowercase()
         if (target.isBlank()) return failJson("missing_target", "Toggle name is required (wifi, bluetooth, mobile_data, airplane, location, nfc, dnd, auto_rotate).")
@@ -1270,18 +1291,18 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
             "mobile_data" -> failJson("unsupported", "Mobile data cannot be toggled by apps without system permission. Open Settings > Network to change it.")
             "airplane" -> failJson("unsupported", "Airplane mode cannot be toggled by apps without system permission. Open Settings > Network to change it.")
             "location" -> {
-                val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching {
-                    appContext.startActivity(intent)
+                if (openOnAgentScreen(Settings.ACTION_LOCATION_SOURCE_SETTINGS, null)) {
                     ok { put("target", target); put("opened", true); put("hint", "Location services page opened; toggle it there.") }
-                }.getOrElse { failJson("open_failed", it.message ?: "Could not open location settings.") }
+                } else {
+                    failJson("open_failed", "Could not open location settings.")
+                }
             }
             "nfc" -> {
-                val intent = Intent(Settings.ACTION_NFC_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching {
-                    appContext.startActivity(intent)
+                if (openOnAgentScreen(Settings.ACTION_NFC_SETTINGS, null)) {
                     ok { put("target", target); put("opened", true); put("hint", "NFC settings opened; toggle it there.") }
-                }.getOrElse { failJson("open_failed", it.message ?: "Could not open NFC settings.") }
+                } else {
+                    failJson("open_failed", "Could not open NFC settings.")
+                }
             }
             "dnd" -> toggleDnd(wantOn)
             "auto_rotate" -> {
@@ -1303,7 +1324,7 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
         }
     }
 
-    private fun toggleWifi(wantOn: Boolean): JsonObject {
+    private suspend fun toggleWifi(wantOn: Boolean): JsonObject {
         val wifi = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
             ?: return failJson("unsupported", "Wi-Fi service unavailable.")
         val before = runCatching { wifi.isWifiEnabled }.getOrDefault(false)
@@ -1313,8 +1334,7 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
             val result = runCatching { wifi.setWifiEnabled(wantOn) }.getOrDefault(false)
             if (!result) {
                 // Open the Wi-Fi panel (legal without system permission) and say so honestly.
-                val intent = Intent(Settings.Panel.ACTION_WIFI).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { appContext.startActivity(intent) }
+                openOnAgentScreen(Settings.Panel.ACTION_WIFI, null)
                 return failJson("unsupported", "Apps cannot toggle Wi-Fi directly since Android 10. The Wi-Fi panel was opened; toggle Wi-Fi there.")
             }
         } else {
@@ -1328,7 +1348,7 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
         }
     }
 
-    private fun toggleBluetooth(wantOn: Boolean): JsonObject {
+    private suspend fun toggleBluetooth(wantOn: Boolean): JsonObject {
         val bt = BluetoothAdapter.getDefaultAdapter() ?: return failJson("unsupported", "Bluetooth is not supported on this device.")
         val before = runCatching { bt.isEnabled }.getOrDefault(false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -1339,8 +1359,7 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
         @Suppress("DEPRECATION")
         val result = runCatching { if (wantOn) bt.enable() else bt.disable() }.getOrDefault(false)
         if (!result) {
-            val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { appContext.startActivity(intent) }
+            openOnAgentScreen(Settings.ACTION_BLUETOOTH_SETTINGS, null)
             return failJson("unsupported", "Apps cannot toggle Bluetooth directly. Bluetooth settings were opened; toggle it there.")
         }
         val after = runCatching { bt.isEnabled }.getOrDefault(before)
@@ -1368,61 +1387,56 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
         }.getOrElse { failJson("dnd_failed", it.message ?: "DND toggle failed.") }
     }
 
-    private fun writeApp(args: JsonObject): JsonObject {
+    private suspend fun writeApp(args: JsonObject): JsonObject {
         val op = (args.strField("op") ?: "").lowercase()
         val target = args.strField("target") ?: args.strField("key") ?: args.strField("package") ?: ""
         if (target.isBlank()) return failJson("missing_target", "Package name (target) is required.")
         return when (op) {
             "uninstall" -> {
-                val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$target"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching {
-                    appContext.startActivity(intent)
+                if (openOnAgentScreen(Intent.ACTION_DELETE, "package:$target")) {
                     ok {
                         put("target", target); put("op", op); put("opened", true)
                         put("hint", "System uninstall confirmation opened; the app is removed only if you confirm there.")
                     }
-                }.getOrElse { failJson("open_failed", it.message ?: "Could not open uninstall.") }
+                } else {
+                    failJson("open_failed", "Could not open uninstall.")
+                }
             }
             "clear_data" -> {
-                // Direct clear needs system/shell; open manage-space/details instead.
-                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$target"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching {
-                    appContext.startActivity(intent)
+                if (openOnAgentScreen(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$target")) {
                     ok {
                         put("target", target); put("op", op); put("opened", true)
                         put("hint", "App details opened; clear storage there. Direct clear needs system access.")
                     }
-                }.getOrElse { failJson("open_failed", it.message ?: "Could not open app details.") }
+                } else {
+                    failJson("open_failed", "Could not open app details.")
+                }
             }
             "force_stop", "disable", "enable" -> {
                 // Direct force-stop/disable needs system/shell (PackageManager
                 // is signature-level for other apps). Open the app-details page
                 // where the user confirms it — never claim executed.
-                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$target"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching {
-                    appContext.startActivity(intent)
+                if (openOnAgentScreen(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$target")) {
                     ok {
                         put("target", target); put("op", op); put("opened", true)
                         put("hint", "App details opened; $op there. Direct $op needs system access, so Shiina did not execute it.")
                     }
-                }.getOrElse { failJson("open_failed", it.message ?: "Could not open app details.") }
+                } else {
+                    failJson("open_failed", "Could not open app details.")
+                }
             }
             "grant", "revoke" -> {
                 val perm = args.strField("value") ?: args.strField("permission") ?: ""
                 if (perm.isBlank()) return failJson("missing_permission", "permission name is required in value.")
                 // Runtime grants for another app are not legal via public API; open details.
-                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$target"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching {
-                    appContext.startActivity(intent)
+                if (openOnAgentScreen(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$target")) {
                     ok {
                         put("target", target); put("op", op); put("permission", perm); put("opened", true)
                         put("hint", "App details opened; change the permission there. Apps cannot grant for others.")
                     }
-                }.getOrElse { failJson("open_failed", it.message ?: "Could not open app details.") }
+                } else {
+                    failJson("open_failed", "Could not open app details.")
+                }
             }
             else -> failJson("unsupported_op", "Unknown app op: $op")
         }
