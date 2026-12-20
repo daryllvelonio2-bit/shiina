@@ -1,12 +1,23 @@
 package com.example.shiina.chat
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
@@ -26,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -39,9 +52,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -84,6 +99,10 @@ fun RunDetailPage(
     val tools = remember { com.example.shiina.ui.ToolLabels() }
     val (header, steps) = remember(events, taskState) { buildTimeline(events, taskState, toolLabel = tools::label) }
     var zoomPng by remember { mutableStateOf<ByteArray?>(null) }
+    // Expanded step details; failed steps start expanded so their output is visible.
+    var expandedSteps by remember(taskId) {
+        mutableStateOf(steps.filter { it.failed }.map { it.step }.toSet())
+    }
     // P29/P61: this page's takeover caller (below), mounting the same
     // InteractiveOperationScreen ChatScreen mounts from DeskPill.
     var takeOverVisible by remember { mutableStateOf(false) }
@@ -147,22 +166,22 @@ fun RunDetailPage(
         val excerpts = events.filterIsInstance<RunEvent.Observed>()
             .filter { it.id != 0 }
             .associateBy({ it.id }, { it.text })
+        // P62: persisted frames back the in-memory pixel store, so frames
+        // still resolve after the process (or its pixel cache) is gone.
+        val frameContext = androidx.compose.ui.platform.LocalContext.current
+        val resolveFrame: (Int) -> ByteArray? = { id ->
+            val rid = state.runIdFor(taskId)
+            SourcePixelStore.get(rid, id)
+                ?: rid?.let {
+                    com.example.shiina.runrecords.RunEventsStore.screenFile(frameContext, it, id)?.readBytes()
+                }
+        }
         if (sources.isNotEmpty()) {
-            val ctx = androidx.compose.ui.platform.LocalContext.current
             SourceList(
                 sources,
                 onZoomSource = if (screenshot != null) { { zoomPng = screenshot } } else null,
                 excerpts = excerpts,
-                // P62: persisted frames back the in-memory pixel store, so
-                // sources still zoom after the process (or its 48-entry
-                // pixel cache) is gone.
-                resolvePng = { id ->
-                    val rid = state.runIdFor(taskId)
-                    SourcePixelStore.get(rid, id)
-                        ?: rid?.let {
-                            com.example.shiina.runrecords.RunEventsStore.screenFile(ctx, it, id)?.readBytes()
-                        }
-                },
+                resolvePng = resolveFrame,
             )
         }
         if (steps.isNotEmpty()) {
@@ -170,15 +189,32 @@ fun RunDetailPage(
             GroupCard {
                 Column(Modifier.padding(start = 16.dp)) {
                     steps.forEach { s ->
-                        Column(Modifier.padding(top = 10.dp, bottom = 10.dp, end = 16.dp)) {
+                        val c = LocalShiinaColors.current
+                        val expanded = s.step in expandedSteps
+                        Column(
+                            Modifier.padding(top = 10.dp, bottom = 10.dp, end = 16.dp)
+                                .clickable {
+                                    expandedSteps = if (expanded) expandedSteps - s.step else expandedSteps + s.step
+                                },
+                        ) {
                             Row {
-                                Text("Step ${s.step}", style = ShiinaType.Label, color = LocalShiinaColors.current.ink3)
-                                Text(s.title, style = ShiinaType.Body, color = LocalShiinaColors.current.ink, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                                Text("Step ${s.step}", style = ShiinaType.Label, color = c.ink3)
+                                Text(s.title, style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                                Text(
+                                    if (expanded) "Hide" else "Details",
+                                    style = ShiinaType.Caption, color = c.accent,
+                                )
                             }
-                            Text(s.timingLabel, style = ShiinaType.Hint, color = LocalShiinaColors.current.ink3, modifier = Modifier.padding(top = 2.dp))
-                            if (s.said.isNotBlank()) Text(s.said, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2, modifier = Modifier.padding(top = 6.dp))
-                            s.activities.forEach { a ->
-                                Text(a, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2, modifier = Modifier.padding(top = 3.dp))
+                            Text(s.timingLabel, style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(top = 2.dp))
+                            if (!s.resultLabel.isNullOrBlank()) {
+                                Text(
+                                    s.resultLabel!!, style = ShiinaType.Hint,
+                                    color = if (s.failed) c.bad else c.ink2,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                            if (expanded) {
+                                StepExpandedDetail(s, resolveFrame) { zoomPng = it }
                             }
                         }
                     }
@@ -211,19 +247,7 @@ fun RunDetailPage(
     }
     if (zoomPng != null) {
         val bmp = remember(zoomPng) { zoomPng?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
-        Dialog(onDismissRequest = { zoomPng = null }) {
-            Surface(shape = RoundedCornerShape(16.dp), color = LocalShiinaColors.current.surface) {
-                Column(Modifier.padding(12.dp)) {
-                    if (bmp != null) {
-                        Image(bmp.asImageBitmap(), contentDescription = "Screenshot zoom", contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth())
-                    } else {
-                        Text("Screenshot could not be decoded.", style = ShiinaType.Caption, color = LocalShiinaColors.current.bad)
-                    }
-                    Text("Close", style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2,
-                        modifier = Modifier.align(Alignment.End).padding(top = 8.dp).clickable { zoomPng = null })
-                }
-            }
-        }
+        AgentFullscreenDialog(bmp = bmp, awaitingUser = false, onClose = { zoomPng = null })
     }
 }
 
@@ -234,6 +258,105 @@ private fun DetailStat(label: String, value: String) {
         Text(label, style = ShiinaType.Hint, color = c.ink3)
         Text(value, style = ShiinaType.BodyStrong, color = c.ink)
     }
+}
+
+@Composable
+private fun DetailLabel(text: String) {
+    Text(
+        text, style = ShiinaType.Label, color = LocalShiinaColors.current.ink3,
+        modifier = Modifier.padding(top = 10.dp),
+    )
+}
+
+/**
+ * Everything a step actually did, shown when the row is expanded: the real
+ * command/arguments, the tool's output, what changed, what was on screen,
+ * and its screenshots (tap for true full screen). Text is selectable so
+ * commands and output can be copied.
+ */
+@Composable
+private fun StepExpandedDetail(
+    s: TimelineStep,
+    resolveFrame: (Int) -> ByteArray?,
+    onZoom: (ByteArray) -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    SelectionContainer {
+        Column {
+            s.detail?.line()?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = ShiinaType.Caption, color = c.ink, modifier = Modifier.padding(top = 6.dp))
+            }
+            if (s.said.isNotBlank()) {
+                Text(s.said, style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.padding(top = 6.dp))
+            }
+            s.activities.forEach { a ->
+                Text(a, style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.padding(top = 3.dp))
+            }
+            if (s.argumentLines.isNotEmpty()) {
+                DetailLabel("Command / arguments")
+                s.argumentLines.forEach { line ->
+                    Text(
+                        line, style = ShiinaType.Caption, color = c.ink,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+            if (!s.output.isNullOrBlank()) {
+                DetailLabel("Output")
+                Text(
+                    s.output!!, style = ShiinaType.Caption, color = c.ink,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            if (s.changes.isNotEmpty()) {
+                DetailLabel("Changed")
+                s.changes.forEach {
+                    Text("· $it", style = ShiinaType.Caption, color = c.ink, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+            if (s.observed.isNotEmpty()) {
+                DetailLabel("On screen")
+                s.observed.forEach {
+                    Text(it, style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+            if (s.mediaIds.isNotEmpty()) {
+                DetailLabel("Screenshots")
+                Row(
+                    Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    s.mediaIds.forEach { id ->
+                        val png = remember(id) { resolveFrame(id) }
+                        val thumb = remember(png) { png?.let { decodeSampled(it, 240) } }
+                        if (thumb != null && png != null) {
+                            Image(
+                                bitmap = thumb.asImageBitmap(),
+                                contentDescription = "Step ${s.step} screenshot",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(56.dp, 76.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onZoom(png) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Downsampled decode for step thumbnails (full decode only in the viewer). */
+private fun decodeSampled(png: ByteArray, targetPx: Int): android.graphics.Bitmap? {
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= targetPx && bounds.outHeight / (sample * 2) >= targetPx) {
+        sample *= 2
+    }
+    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+    return android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size, opts)
 }
 
 // P62 SourceScreen/SourceList live in SourceScreen.kt (per-mediaId pixels).
@@ -504,21 +627,65 @@ private fun AgentFullscreenDialog(
             decorFitsSystemWindows = false,
         ),
     ) {
-        Box(
+        // Orientation-aware true full screen: the frame fills the window in
+        // whichever way the phone is held. When the frame's shape and the
+        // phone's orientation disagree, an animated Rotate button appears;
+        // tapping it turns the frame sideways to fill the screen. Physically
+        // rotating the phone resets to the natural fit.
+        val config = LocalConfiguration.current
+        var rotated by remember { mutableStateOf(false) }
+        LaunchedEffect(config.orientation) { rotated = false }
+        val contentLandscape = bmp != null && bmp.width > bmp.height
+        val deviceLandscape =
+            config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val mismatch = bmp != null &&
+            config.orientation != android.content.res.Configuration.ORIENTATION_UNDEFINED &&
+            contentLandscape != deviceLandscape
+        BoxWithConstraints(
             Modifier.fillMaxSize().background(Color.Black)
                 .border(2.dp, if (awaitingUser) c.warnSolid else Color.Transparent),
             contentAlignment = Alignment.Center,
         ) {
             if (bmp != null) {
-                Image(
-                    bitmap = bmp.asImageBitmap(), contentDescription = "Live agent screen, full screen",
-                    contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
-                )
+                if (rotated) {
+                    Box(
+                        Modifier.align(Alignment.Center)
+                            .size(maxHeight, maxWidth)
+                            .graphicsLayer(rotationZ = if (contentLandscape) 90f else -90f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(), contentDescription = "Live agent screen, full screen",
+                            contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                } else {
+                    Image(
+                        bitmap = bmp.asImageBitmap(), contentDescription = "Live agent screen, full screen",
+                        contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
+                    )
+                }
             } else {
                 Text(
                     "No agent screen frame yet.",
                     style = ShiinaType.Body, color = Color.White,
                 )
+            }
+            AnimatedVisibility(
+                visible = mismatch && !rotated,
+                enter = fadeIn() + scaleIn(),
+                exit = fadeOut() + scaleOut(),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp),
+            ) {
+                RotateScreenButton("Rotate", animated = true) { rotated = true }
+            }
+            AnimatedVisibility(
+                visible = rotated,
+                enter = fadeIn() + scaleIn(),
+                exit = fadeOut() + scaleOut(),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp),
+            ) {
+                RotateScreenButton("Rotate back", animated = false) { rotated = false }
             }
             // Restore: the only way back (besides system Back). Tapping the
             // frame itself does nothing — it must never open the run detail.
@@ -528,6 +695,36 @@ private fun AgentFullscreenDialog(
                     description = "Exit full screen",
                 ) { onClose() }
             }
+        }
+    }
+}
+
+/** Animated rotate affordance for the full-screen agent view. */
+@Composable
+private fun RotateScreenButton(label: String, animated: Boolean, onClick: () -> Unit) {
+    val c = LocalShiinaColors.current
+    val transition = rememberInfiniteTransition(label = "rotate-hint")
+    val degrees by transition.animateFloat(
+        0f, 90f,
+        infiniteRepeatable(tween(1_100), RepeatMode.Reverse),
+        label = "degrees",
+    )
+    Surface(
+        color = c.surface.copy(alpha = 0.92f), shape = RoundedCornerShape(50.dp),
+        shadowElevation = 4.dp,
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge),
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                ShiinaIcons.RotateScreen, contentDescription = label, tint = c.ink,
+                modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = if (animated) degrees else 0f },
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(label, style = ShiinaType.Caption, color = c.ink)
         }
     }
 }

@@ -299,4 +299,71 @@ class RunTimelineModelTest {
         assertEquals("detail", actionLabel(null, null, "detail"))
         assertEquals("", actionLabel(null, null, null))
     }
+
+    @Test
+    fun expandedStepShowsCommandOutputChangesAndScreenshot() {
+        val events = listOf(
+            RunEvent.TaskStarted(atMs = 0, goal = "List files", model = "m"),
+            RunEvent.ModelReply(
+                atMs = 100, step = 1, text = "Listing files", tool = "run_command",
+                argsJson = """{"command":"ls -l /workspace","reason":"see files"}""",
+                inputTokens = 10, outputTokens = 5, cachedTokens = 0, latencyMs = 100,
+            ),
+            RunEvent.Media(atMs = 150, mediaId = 7, step = 1, place = null),
+            RunEvent.ToolResult(
+                atMs = 200, step = 1, tool = "run_command",
+                resultJson = """{"ok":true,"output":"a.txt\nb.txt","changedFiles":["/workspace/a.txt"]}""",
+                changed = true, screenshotId = 7, durationMs = 50,
+            ),
+            RunEvent.TaskEnded(atMs = 300, outcome = "succeeded", answerOrReason = "done"),
+        )
+        val step = buildTimeline(events).second.single()
+        assertTrue(step.argumentLines.contains("ls -l /workspace"))
+        assertTrue(step.argumentLines.contains("reason: see files"))
+        assertEquals("a.txt\nb.txt", step.output)
+        assertEquals(listOf("/workspace/a.txt"), step.changes)
+        assertEquals(listOf(7), step.mediaIds)
+    }
+
+    @Test
+    fun statusResultFlattensToReadableOutput() {
+        val events = listOf(
+            RunEvent.TaskStarted(atMs = 0, goal = "Check status", model = "m"),
+            RunEvent.ModelReply(
+                atMs = 100, step = 1, text = "Checking", tool = "shiina_status",
+                argsJson = """{"reason":"check"}""",
+                inputTokens = 10, outputTokens = 5, cachedTokens = 0, latencyMs = 100,
+            ),
+            RunEvent.ToolResult(
+                atMs = 200, step = 1, tool = "shiina_status",
+                resultJson = """{"ok":true,"status":{"foreground":false,"version":"0.1.153","phone":{"accessibility":"on"}}}""",
+                changed = null, screenshotId = null, durationMs = 10,
+            ),
+        )
+        val step = buildTimeline(events).second.single()
+        assertTrue(step.output.orEmpty().contains("version: 0.1.153"))
+        assertTrue(step.output.orEmpty().contains("phone.accessibility: on"))
+        // A bare ok result carries no fake output.
+        assertNull(outputTextOf("""{"ok":true}"""))
+    }
+
+    @Test
+    fun editArgumentsRenderRemovedAndAddedLines() {
+        val lines = argumentLinesOf(
+            """{"path":"/workspace/f.kt","oldText":"val x = 1","newText":"val x = 2"}""",
+        )
+        assertTrue(lines.contains("path: /workspace/f.kt"))
+        assertTrue(lines.contains("- val x = 1"))
+        assertTrue(lines.contains("+ val x = 2"))
+    }
+
+    @Test
+    fun observedTextAttachesToItsStep() {
+        val events = listOf(
+            RunEvent.TaskStarted(atMs = 0, goal = "Read screen", model = "m"),
+            RunEvent.Observed(atMs = 100, step = 1, text = "  Hello screen  ", id = 1),
+        )
+        val step = buildTimeline(events).second.single()
+        assertEquals(listOf("Hello screen"), step.observed)
+    }
 }

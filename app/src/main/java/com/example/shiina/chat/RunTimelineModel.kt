@@ -5,6 +5,9 @@ import com.example.shiina.core.model.takeWhole
 import com.example.shiina.core.run.record.RunEvent
 import com.example.shiina.core.run.record.RunMetrics
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -68,6 +71,16 @@ data class TimelineStep(
     val activities: List<String> = emptyList(),
     /** The actual command/path/url this step ran and what it did; see [TimelineStepDetail]. */
     val detail: TimelineStepDetail? = null,
+    /** Full human-readable tool output for the expanded row (shell stdout, file content, page text, status fields, error message…); null when the recorded result carried nothing readable. */
+    val output: String? = null,
+    /** Files/places this step changed, from the recorded result; empty when none were recorded. */
+    val changes: List<String> = emptyList(),
+    /** Every recorded argument worth showing expanded (the command, paths, edit old/new text…), as display lines. */
+    val argumentLines: List<String> = emptyList(),
+    /** Screenshot media ids captured at this step. */
+    val mediaIds: List<Int> = emptyList(),
+    /** Screen/page text observed at this step (clipped excerpts). */
+    val observed: List<String> = emptyList(),
 )
 
 /** Recorded timings for one step. Copy of Shiina's timeline-local `StepTiming` (not Shiina core's breakdown `StepTiming`). */
@@ -188,6 +201,148 @@ private fun clipStepArgument(s: String): String {
 }
 
 private const val STEP_ARG_MAX = 120
+
+/** One-line clip for argument/output fragments shown expanded. */
+private fun clipOneLine(s: String, max: Int): String {
+    val oneLine = s.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+    return if (oneLine.length <= max) oneLine else oneLine.take(max) + "…"
+}
+
+/** Multi-line clip that keeps the text readable and says it was cut. */
+private fun clipBlock(s: String, max: Int): String =
+    if (s.length <= max) s else s.takeWhole(max) + "\n… (cut)"
+
+private fun clipOutput(s: String): String = clipBlock(s, 6_000)
+private fun clipObserved(s: String): String = clipBlock(s.trim(), 600)
+
+private val ARG_LINE_KEYS = listOf(
+    "command", "path", "url", "package", "query", "pattern", "script", "code",
+    "text", "content", "value", "input", "name", "title", "answer", "key",
+    "direction", "reason", "source",
+)
+private val OLD_TEXT_KEYS = setOf("oldText", "old_text", "old")
+private val NEW_TEXT_KEYS = setOf("newText", "new_text", "new")
+private val BLOCK_ARG_KEYS = setOf("command", "script", "code", "content", "input")
+
+/**
+ * Every recorded argument worth showing in the expanded row, as display
+ * lines: the actual command, targets, typed text, and edits rendered as
+ * Removed (- old) / Added (+ new) lines. Element refs (`@e40`) are
+ * model-only and never shown.
+ */
+fun argumentLinesOf(argsJson: String?): List<String> {
+    val o = argsJson?.let(::parseObject) ?: return emptyList()
+    val ordered = (ARG_LINE_KEYS.filter { it in o } + OLD_TEXT_KEYS.filter { it in o } +
+        NEW_TEXT_KEYS.filter { it in o } + o.keys.filter {
+        it !in ARG_LINE_KEYS && it !in OLD_TEXT_KEYS && it !in NEW_TEXT_KEYS
+    })
+    val out = mutableListOf<String>()
+    for (k in ordered) {
+        val v = o[k] ?: continue
+        val prim = v as? JsonPrimitive
+        val text = prim?.contentOrNull?.trim().orEmpty()
+        if (prim != null && (text.isBlank() || text.startsWith("@"))) continue
+        when {
+            k in OLD_TEXT_KEYS -> {
+                out += "Removed:"
+                text.lineSequence().forEach { out += "- ${clipOneLine(it, 300)}" }
+            }
+            k in NEW_TEXT_KEYS -> {
+                out += "Added:"
+                text.lineSequence().forEach { out += "+ ${clipOneLine(it, 300)}" }
+            }
+            k in BLOCK_ARG_KEYS -> {
+                out += "$k:"
+                out += clipBlock(text, 2_000)
+            }
+            prim != null -> out += "$k: ${clipOneLine(text, 500)}"
+            else -> out += "$k: ${clipOneLine(v.toString(), 500)}"
+        }
+        if (out.size > 60) break
+    }
+    return out.map { clipBlock(it, 2_000) }
+}
+
+private val OUTPUT_KEYS = listOf("output", "stdout", "result", "text", "content", "message", "answer", "body", "errorMessage")
+private val FLATTEN_EXCLUDE = setOf(
+    "ok", "changed", "counts_as_failure", "executed", "durationMs", "waitMs",
+    "screenshotId", "mediaId", "snapshotId", "ref", "id", "error", "approved",
+    "reported", "subtype", "recoverable",
+)
+
+/**
+ * The readable output of a recorded tool result: its output/message text
+ * when there is one, otherwise its own (or its status/data object's)
+ * fields as "key: value" lines — so `shiina_status`, shell stdout, file
+ * reads and page text actually show instead of a bare "Done". Null when
+ * the result carried nothing readable (e.g. `{"ok":true}`).
+ */
+fun outputTextOf(resultJson: String): String? {
+    val o = parseObject(resultJson) ?: return null
+    for (k in OUTPUT_KEYS) {
+        val v = (o[k] as? JsonPrimitive)?.contentOrNull?.trim()
+        if (!v.isNullOrBlank()) return v
+    }
+    for (k in listOf("status", "data", "result")) {
+        val nested = o[k] as? JsonObject ?: continue
+        val lines = flattenLines(nested)
+        if (lines.isNotEmpty()) return lines.joinToString("\n")
+    }
+    val lines = flattenLines(o)
+    return lines.takeIf { it.isNotEmpty() }?.joinToString("\n")
+}
+
+private fun flattenLines(o: JsonObject, prefix: String = ""): List<String> {
+    val out = mutableListOf<String>()
+    for ((k, v) in o) {
+        if (k in FLATTEN_EXCLUDE && prefix.isEmpty()) continue
+        when (v) {
+            is JsonPrimitive -> {
+                val text = if (v is JsonNull) "" else v.content.trim()
+                if (text.isNotBlank() && !text.startsWith("@")) {
+                    out += "$prefix$k: ${clipOneLine(text, 300)}"
+                }
+            }
+            is JsonObject -> out += flattenLines(v, "$prefix$k.")
+            else -> Unit
+        }
+        if (out.size >= 16) break
+    }
+    return out
+}
+
+private val CHANGE_KEYS = listOf(
+    "changedFiles", "filesChanged", "editedFiles", "createdFiles", "deletedFiles",
+    "changedPaths", "files", "paths", "changes", "written",
+)
+
+/** Files/places a recorded result says it changed, as display lines. */
+fun changesOf(resultJson: String): List<String> {
+    val o = parseObject(resultJson) ?: return emptyList()
+    val out = mutableListOf<String>()
+    fun addFrom(v: JsonElement) {
+        when (v) {
+            is JsonArray -> v.forEach(::addFrom)
+            is JsonPrimitive -> v.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                ?.let { out += clipOneLine(it, 200) }
+            is JsonObject -> {
+                val p = listOf("path", "file", "name").firstNotNullOfOrNull { key ->
+                    (v[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                }
+                if (p != null) {
+                    val verb = listOf("action", "status", "op", "change").firstNotNullOfOrNull { key ->
+                        (v[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                    }
+                    out += clipOneLine(if (verb != null) "$p ($verb)" else p, 220)
+                }
+            }
+            else -> Unit
+        }
+    }
+    for (k in CHANGE_KEYS) o[k]?.let(::addFrom)
+    (o["changed"] as? JsonArray)?.let(::addFrom)
+    return out.distinct().take(20)
+}
 
 /** "about X · model Y · action Z [· incl. retries W]" — copy of Shiina's `timingLabel`. */
 fun timingLabel(modelMs: Long?, toolMs: Long?, retryMs: Long = 0): String {
@@ -323,6 +478,11 @@ private class StepRow(
     var targetName: String? = null,
     val activities: MutableList<ActivityRow> = mutableListOf(),
     var activityFailed: Boolean = false,
+    val outputs: MutableList<String> = mutableListOf(),
+    val changes: MutableList<String> = mutableListOf(),
+    val argumentLines: MutableList<String> = mutableListOf(),
+    val mediaIds: MutableList<Int> = mutableListOf(),
+    val observedTexts: MutableList<String> = mutableListOf(),
 )
 
 private fun buildSteps(events: List<RunEvent>, toolLabel: (String) -> String): List<TimelineStep> {
@@ -346,13 +506,24 @@ private fun buildSteps(events: List<RunEvent>, toolLabel: (String) -> String): L
                 // The actual command/path/url this step ran — shown on the
                 // row so it never reads as a blind tool name.
                 stepArgument(e.argsJson)?.let { if (row.argument == null) row.argument = it }
+                row.argumentLines.addAll(argumentLinesOf(e.argsJson))
             }
         }
         is RunEvent.ToolResult -> {
             toolTimes.getOrPut(e.step) { mutableListOf() } += e
-            at(e.step).resultLabel = resultText(e.resultJson, e.changed)
+            val row = at(e.step)
+            row.resultLabel = resultText(e.resultJson, e.changed)
+            outputTextOf(e.resultJson)?.let { row.outputs.add(it) }
+            row.changes.addAll(changesOf(e.resultJson))
         }
-        is RunEvent.Media -> at(e.step)
+        is RunEvent.Media -> at(e.step).mediaIds.add(e.mediaId)
+        is RunEvent.Observed -> {
+            val row = at(e.step)
+            val text = e.text.trim()
+            if (text.isNotBlank() && row.observedTexts.size < 3) {
+                row.observedTexts.add(clipObserved(text))
+            }
+        }
         is RunEvent.ActionTarget -> {
             val row = at(e.step)
             val name = e.target?.name?.trim()?.takeIf { it.isNotEmpty() }
@@ -426,6 +597,11 @@ private fun buildSteps(events: List<RunEvent>, toolLabel: (String) -> String): L
             said = row.said,
             activities = row.activities.map(::formatActivity),
             detail = stepDetail,
+            output = row.outputs.takeIf { it.isNotEmpty() }?.joinToString("\n\n")?.let(::clipOutput),
+            changes = row.changes.distinct(),
+            argumentLines = row.argumentLines.distinct(),
+            mediaIds = row.mediaIds.distinct(),
+            observed = row.observedTexts.toList(),
         )
     }
 }
