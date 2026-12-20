@@ -20,8 +20,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,9 +46,15 @@ import kotlinx.coroutines.launch
  * nowhere on the user's screen. The panel is a view of the process-wide
  * host: it starts the screen on demand and says nothing when there is no
  * frame yet, beyond offering to turn the screen on.
+ *
+ * Surface follow: while the agent's last surface is a kept browser page
+ * ([BrowserStore.keptPage]), the panel shows that page instead of whatever
+ * app a previous task may have left on the virtual display — the preview
+ * follows the surface the agent is currently using (see
+ * `ChatState.liveScreenshotPng` priority).
  */
 @Composable
-fun VirtualScreenPanel() {
+fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
     val context = LocalContext.current
     val host = remember(context) { VirtualDisplayHost.of(context) }
     val displayId by host.displayId.collectAsState()
@@ -56,9 +64,21 @@ fun VirtualScreenPanel() {
     val c = LocalShiinaColors.current
     val running = displayId > 0
 
+    // Kept browser page wins over a leftover app on the virtual display.
+    val kept by remember(context) { com.example.shiina.browser.BrowserStore.of(context).keptPage }.collectAsState()
+    val keptActive = kept != null && System.currentTimeMillis() < kept!!.expiresAtMs
+    var browserFrame by remember { mutableStateOf<ByteArray?>(null) }
+    androidx.compose.runtime.LaunchedEffect(keptActive, kept?.tabId) {
+        browserFrame = if (keptActive) {
+            runCatching { com.example.shiina.browser.BrowserStore.of(context).webPort.screenshotPng() }.getOrNull()
+        } else null
+        onSurfaceFrame?.invoke(browserFrame)
+    }
+    val shownFrame = if (keptActive) browserFrame else frame
+
     GroupCard {
         Column {
-            val bitmap = remember(frame) { frame?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
+            val bitmap = remember(shownFrame) { shownFrame?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -66,24 +86,30 @@ fun VirtualScreenPanel() {
                     .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                     .background(c.fill),
             ) {
+                // While a kept browser page is the surface, taps belong to the
+                // page's WebView, not the virtual display behind it: the panel
+                // shows the frame but does not forward taps to the display.
                 if (bitmap != null) {
                     Image(
                         bitmap = bitmap.asImageBitmap(),
-                        contentDescription = "Shiina's screen",
+                        contentDescription = if (keptActive) "Kept browser page" else "Shiina's screen",
                         contentScale = ContentScale.FillBounds,
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(host.width.toFloat() / host.height)
-                            .pointerInput(displayId) {
-                                detectTapGestures { at ->
-                                    val x = (at.x * host.width / size.width).toInt().coerceIn(0, host.width - 1)
-                                    val y = (at.y * host.height / size.height).toInt().coerceIn(0, host.height - 1)
-                                    scope.launch { host.tap(x, y) }
-                                }
-                            },
+                            .then(
+                                if (keptActive) Modifier
+                                else Modifier.pointerInput(displayId) {
+                                    detectTapGestures { at ->
+                                        val x = (at.x * host.width / size.width).toInt().coerceIn(0, host.width - 1)
+                                        val y = (at.y * host.height / size.height).toInt().coerceIn(0, host.height - 1)
+                                        scope.launch { host.tap(x, y) }
+                                    }
+                                },
+                            ),
                     )
                 }
-                if (running) {
+                if (running && !keptActive) {
                     Row(
                         Modifier.align(Alignment.TopEnd).padding(6.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),

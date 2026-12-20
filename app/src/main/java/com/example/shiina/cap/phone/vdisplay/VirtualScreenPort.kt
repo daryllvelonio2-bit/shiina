@@ -89,6 +89,13 @@ object MainScreenLaunchGate {
  * phones this ships to include Android 10), so [snapshot] reports the top app
  * with no elements - the state core already treats as "contents unreadable,
  * here is the frame" - and find_visually works from [screenshotPng].
+ *
+ * App identity reads are virtual-first: the fallback (accessibility) port
+ * reads the user's screen only, so delegating `currentApp`/`diagnose`/
+ * `systemCommand` to it while Shiina's screen is up reports the wrong screen
+ * ("no_app_open" while an app is visibly open here, foreground events made for
+ * an open that never happened). Instead the top package is read from the
+ * virtual display itself, and system commands run there.
  */
 class VirtualScreenPort(
     context: Context,
@@ -123,6 +130,61 @@ class VirtualScreenPort(
 
     /** The display id when Shiina's screen is up; null when it is not, and the fallback screen is used. */
     private suspend fun screen(): Int? = host.ensureDisplay()
+
+    // ------------------------------------------------------------- app reads
+
+    /** Packages opened on Shiina's screen during this run (virtual path only). */
+    private val openedHere = LinkedHashSet<String>()
+
+    /**
+     * The app open on Shiina's screen; null while the fallback port alone
+     * answers (no screen up) or the virtual screen is empty. Peeked without
+     * stamping activity, so repeated app reads cannot keep a finished task's
+     * app alive by polling.
+     */
+    private suspend fun virtualTop(): String? =
+        if (host.displayId.value > 0) host.peekTopPackage() else null
+
+    /** True when [pkg] is the app currently open on Shiina's screen. */
+    private suspend fun virtualOpen(pkg: String?): Boolean =
+        pkg != null && pkg == virtualTop()
+
+    override suspend fun currentApp(): String? = virtualTop() ?: fallback.currentApp()
+
+    override suspend fun diagnose(packageName: String): ScreenCheck? =
+        if (screen() == null || !virtualOpen(packageName)) fallback.diagnose(packageName)
+        else ScreenCheck(
+            state = ScreenState.BLANK,
+            currentApp = packageName,
+            needsHuman = false,
+            cause = "Open on Shiina's screen; its window is read by sight there (no element tree).",
+        )
+
+    override suspend fun systemCommand(command: String): SystemCommandResult? {
+        val id = screen() ?: return fallback.systemCommand(command)
+        return host.systemCommand(command)?.let { (exitCode, output) ->
+            SystemCommandResult(exitCode = exitCode, output = output)
+        }
+    }
+
+    /** Apps this run opened on Shiina's screen; marks an app at task end by its key. */
+    internal fun openedHereSnapshot(): List<String> = openedHere.toList()
+
+    /**
+     * Discard this run's after-task marks at run end (after the finish sort):
+     * the port is per-run, so leftovers must never carry into the next run's
+     * disposition. [AfterTaskMarks] has no clear; a fresh instance replaces
+     * the shared one.
+     */
+    @Synchronized
+    internal fun discardAfterTaskMarks() {
+        afterTaskMarks = com.example.shiina.core.screen.uistate.AfterTaskMarks()
+    }
+
+    /** Run-end disposition marks, shared process-wide per run host instance. */
+    @Volatile private var afterTaskMarks = com.example.shiina.core.screen.uistate.AfterTaskMarks()
+
+    override val afterTask: com.example.shiina.core.screen.uistate.AfterTaskMarks get() = afterTaskMarks
 
     // ------------------------------------------------------------------ read
 
@@ -271,7 +333,10 @@ class VirtualScreenPort(
             }
         }
         return when (host.launch(packageName, cold)) {
-            VirtualDisplayHost.START_OK, VirtualDisplayHost.START_OK_COLD_IGNORED -> ActionResult.Ok()
+            VirtualDisplayHost.START_OK, VirtualDisplayHost.START_OK_COLD_IGNORED -> {
+                openedHere += packageName
+                ActionResult.Ok()
+            }
             VirtualDisplayHost.START_NOT_FOUND -> ActionResult.Failed("app_not_found", "$packageName is not installed on this phone.")
             VirtualDisplayHost.START_IN_USE -> ActionResult.Failed("app_in_use_by_user", APP_OPENED_BY_USER)
             START_IN_USE_BY_OTHER -> ActionResult.Failed(APP_IN_USE_BY_OTHER_TASK, OTHER_TASK_HAS_IT)
@@ -421,7 +486,10 @@ class VirtualScreenPort(
             return onUserScreen(fallback.openAppCopy(packageName, userId, cold), "opened $packageName on your own screen instead of Shiina's")
         }
         return when (val code = host.launchInUser(packageName, userId, cold)) {
-            VirtualDisplayHost.START_OK, VirtualDisplayHost.START_OK_COLD_IGNORED -> ActionResult.Ok()
+            VirtualDisplayHost.START_OK, VirtualDisplayHost.START_OK_COLD_IGNORED -> {
+                openedHere += packageName
+                ActionResult.Ok()
+            }
             VirtualDisplayHost.START_NOT_FOUND -> ActionResult.Failed("copy_not_found", "$packageName is not installed in that copy.")
             VirtualDisplayHost.START_USER_NOT_ALLOWED -> ActionResult.Failed("copy_not_found", "That copy of the app cannot be used here.")
             VirtualDisplayHost.START_IN_USE -> ActionResult.Failed("app_in_use_by_user", APP_OPENED_BY_USER)

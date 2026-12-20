@@ -3091,12 +3091,17 @@ class ChatState(
 
     /**
      * Live agent-screen frame for the PiP/takeover preview, best source first:
-     * Shiina's own virtual display while an app is actually open on it
-     * ([VirtualDisplayHost] frames), then the built-in browser's current page
-     * (drawn from its WebView, so web tasks show on Android 10 too), then the
-     * a11y main-screen capture (Android 11+ only). Null when none of them has
-     * a frame.
+     * the built-in browser's current page while the agent's last surface is a
+     * kept browser page ([BrowserStore.keptPage] — set by a web task that kept
+     * its page open), then Shiina's own virtual display while an app is
+     * actually open on it ([VirtualDisplayHost] frames), then the browser's
+     * current tab whenever it holds a real page, then the a11y main-screen
+     * capture (Android 11+ only). Null when none of them has a frame.
      *
+     * The kept-page browser wins over the virtual display: a web task may
+     * finish while an unrelated app still sits on the virtual display (e.g.
+     * the Settings page an earlier close-task left there), and the preview
+     * must show the page the agent is showing the user, not that leftover.
      * The virtual branch is gated on an app being on the display, not just on
      * the display being up: an up-but-empty display's cached frame keeps
      * showing the last (closed) app, which would shadow a browser page the
@@ -3105,6 +3110,14 @@ class ChatState(
      * polling it here cannot keep a finished task's app alive.
      */
     suspend fun liveScreenshotPng(): ByteArray? {
+        runCatching {
+            val store = com.example.shiina.browser.BrowserStore.of(appContext)
+            val kept = store.expireKeptPage()
+            if (kept != null) {
+                val tab = store.tabs.value.firstOrNull { it.id == kept.tabId }
+                if (tab != null && tab.url.value.isNotBlank()) store.webPort.screenshotPng()?.let { return it }
+            }
+        }
         runCatching {
             val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(appContext)
             if (host.displayId.value > 0 && host.hasOpenApp()) host.awaitFrame()?.let { return it }

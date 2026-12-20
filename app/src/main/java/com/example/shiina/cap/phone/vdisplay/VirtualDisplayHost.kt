@@ -458,6 +458,16 @@ class VirtualDisplayHost private constructor(context: Context) {
      */
     suspend fun hasOpenApp(): Boolean = topPackageRaw() != null
 
+    /** Run [block] against the live helper while the virtual screen is up; false when there is no screen/helper or the call failed. */
+    suspend fun finishCurrentAtTaskEnd(block: suspend (IShiinaShell, Int) -> Unit): Boolean {
+        val id = _displayId.value
+        if (id <= 0) return false
+        val shell = shellFor(0) ?: return false
+        return withContext(Dispatchers.IO) {
+            runCatching { block(shell, id) }.isSuccess
+        }
+    }
+
     /** [topPackage] without stamping activity, for the idle watchdog's own check. */
     private suspend fun topPackageRaw(): String? {
         val id = _displayId.value
@@ -478,6 +488,14 @@ class VirtualDisplayHost private constructor(context: Context) {
         val shell = shellFor(0) ?: return -1
         return withContext(Dispatchers.IO) { runCatching { shell.topTaskId(id) }.getOrDefault(-1) }
     }
+
+    /**
+     * The top app on Shiina's screen, without stamping activity; null when the
+     * screen is empty or unreadable. For virtual-first app reads in
+     * [VirtualScreenPort] (its `currentApp`/`diagnose`), which must not keep
+     * a finished task's app alive by polling like [topPackage] does.
+     */
+    suspend fun peekTopPackage(): String? = topPackageRaw()
 
     /** Run a command in Shiina's screen's task context; null when there is no helper. */
     suspend fun systemCommand(command: String): Pair<Int, String>? {

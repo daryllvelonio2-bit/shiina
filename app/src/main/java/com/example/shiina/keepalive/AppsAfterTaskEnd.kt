@@ -11,10 +11,12 @@ import com.example.shiina.shell.IShiinaShell
  * core [AfterTaskMarks] on the run's screen port) to the helper's
  * `finishDisplay`, which sorts every task on the agent's display by the
  * shell-side rules ([AppsAfterTask]: marked wins; unmarked-but-playing
- * closes; otherwise kept on the main screen behind the user's view),
- * then releases the display. Call this *before* unmuting the task's apps
- * (`AppMuter.restoreAll`): a still-playing app must be closed while it is
- * still muted, not suddenly audible.
+ * closes; otherwise kept on the main screen behind the user's view).
+ * Call this *before* unmuting the task's apps (`AppMuter.restoreAll`): a
+ * still-playing app must be closed while it is still muted, not suddenly
+ * audible. The display itself is process-wide and stays up; whatever is
+ * sorted off it leaves no leftover occupying the agent screen, so the next
+ * task (or the preview) never shows a previous task's page.
  *
  * Honest scope for Shiina's accessibility (main-screen) port: there is no
  * agent display to finish, so hosts on that path must not call this —

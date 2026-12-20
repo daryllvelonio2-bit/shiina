@@ -302,6 +302,9 @@ class ChatLoopRunner(
         // persisted at terminal via RunEventsStore into runs/<id>/screens/.
         // Bounded like SourcePixelStore so a long run cannot grow it without limit.
         val runFrames = java.util.Collections.synchronizedMap(mutableMapOf<Int, ByteArray>())
+        // P32: this run's own virtual-screen port (children get separate ones;
+        // only the run's finishes the display at terminal, below).
+        var runVport: com.example.shiina.cap.phone.vdisplay.VirtualScreenPort? = null
         var capsuleThreadPublished = false
         val spec = RunSpec(
             id = RunId("shiina-${UUID.randomUUID()}"),
@@ -795,6 +798,7 @@ class ChatLoopRunner(
             val userScreens = if (guest) null else UserScreenCapture.filesFor(appCtx, effectiveConversationId)
             val vport = com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context) as com.example.shiina.cap.phone.vdisplay.VirtualScreenPort
             vport.askMainScreen = askMainScreenFn
+            runVport = vport
             val selfPort = AndroidSelfPort(context).apply { askMainScreen = askMainScreenFn }
             val phoneDataPort = AndroidPhoneDataPort(context).apply { askMainScreen = askMainScreenFn }
             val tools = toolDispatcher(
@@ -1394,6 +1398,27 @@ class ChatLoopRunner(
                 }
             } finally {
                 runCatching { runWakeLocks.close() }
+                // P32 task-end disposition: sort whatever this run left on
+                // the agent display off it (the model's keep/close marks, or
+                // the shell rules) BEFORE unmuting, so a finished task cannot
+                // leave its app sitting on the agent screen to shadow the
+                // next task's surface in the preview.
+                runCatching {
+                    val cfg = runVport
+                    if (cfg != null) {
+                        val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(context)
+                        val outcome = host.finishCurrentAtTaskEnd { shell, id ->
+                            com.example.shiina.keepalive.AppsAfterTaskEnd.finish(
+                                shell, id, cfg.afterTask,
+                            )
+                        }
+                        if (outcome) {
+                            com.example.shiina.keepalive.AppsAfterTaskEnd.lastLine
+                                ?.let { DiagLog.record("apps_after_task", it) }
+                        }
+                        cfg.discardAfterTaskMarks()
+                    }
+                }
                 runCatching { runMuter.restoreAll() }
                 runCatching { runManualControl.close() }
                 // P238: close the trace archive on every terminal path
