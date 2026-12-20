@@ -1915,9 +1915,18 @@ class ChatState(
         }
     }
 
-    /** Paints stored turns as the page's messages (task cards are not persisted; a task's answer is). */
+    /** Paints stored turns as the page's messages. Task cards are rebuilt from
+     * report turns (terminal phase/title only; no live run backs a restored card). */
     private fun renderTurns(prior: List<Turn>) {
         items.clear()
+        // Report turns carry no user words; the dispatching desk turn's words
+        // name the restored card ("Open Calculator", not a bare "Task").
+        val dispatchWords = mutableMapOf<String, String>()
+        for (t in prior) {
+            if (t.userText.isNotBlank()) {
+                for (id in t.deskTasks) dispatchWords[id] = t.userText
+            }
+        }
         for (t in prior) {
             if (t.userText.isNotBlank()) {
                 // P67: screen lines keep their ids; words stay visible as stored.
@@ -1956,12 +1965,18 @@ class ChatState(
                         hasScreenshot = t.photos.isNotEmpty(),
                     ),
                 )
-                // P66/P69 restored cards, only from fields the stored turn really carries.
-                if (t.keptPage != null || t.audios.isNotEmpty() || t.videos.isNotEmpty() || t.photos.isNotEmpty()) {
+                // P66/P69 restored cards, only from fields the stored turn really
+                // carries — plus plain report turns (a finished task's card must
+                // come back on reopen even with no media attached).
+                if (t.keptPage != null || t.audios.isNotEmpty() || t.videos.isNotEmpty() ||
+                    t.photos.isNotEmpty() ||
+                    (t.status == DeskTurn.REPORT_STATUS && t.deskTasks.isNotEmpty())
+                ) {
                     items += ChatItem.Task(
                         TaskCard(
-                            title = t.userText.lineSequence().firstOrNull()?.take(60)?.ifBlank { "Task" } ?: "Task",
-                            phase = when (t.status) {
+                            title = (t.deskTasks.firstNotNullOfOrNull { dispatchWords[it] }
+                                ?: t.userText).lineSequence().firstOrNull()?.take(60)?.ifBlank { "Task" } ?: "Task",
+                            phase = when (t.outcomeSystemType ?: t.status) {
                                 "succeeded", "unverified" -> TaskPhase.Done
                                 "failed" -> TaskPhase.Failed
                                 "cancelled" -> TaskPhase.Cancelled
@@ -2608,7 +2623,8 @@ class ChatState(
      * one run cannot pop a collapsed PiP back open.
      */
     private fun syncPipGate() {
-        val id = runningTask()?.taskId ?: return
+        val session = runningTask() ?: return
+        val id = session.taskId
         val host = runCatching {
             com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(appContext)
         }.getOrNull()
@@ -2626,8 +2642,21 @@ class ChatState(
         }
         if (pipScreenSeen) return
         val frame = host?.frames?.value
+        val keptPage = runCatching {
+            com.example.shiina.browser.BrowserStore.of(appContext).keptPage.value
+        }.getOrNull()
+        // A screen exists for this task when: the virtual display produced a
+        // new frame, the browser moved to a new page, a web task kept its
+        // page, or the task has already acted/observed on a screen. The last
+        // two matter because frame/URL identity alone misses real cases: the
+        // a11y main-screen path produces no virtual frames at all, and a
+        // stable URL (e.g. a homepage) never "changes".
+        val screenActivity = session.events.any {
+            it is RunEvent.Activity && (it.kind == "act" || it.kind == "observe")
+        }
         if ((frame != null && frame !== pipFrameAtStart) ||
-            (!page.isNullOrBlank() && page != pipPageAtStart)
+            (!page.isNullOrBlank() && page != pipPageAtStart) ||
+            keptPage != null || screenActivity
         ) {
             pipScreenSeen = true
         }

@@ -13,10 +13,10 @@ import kotlinx.coroutines.sync.withLock
  * null when there is nothing to include. It is sent to the model as a note at the end of this request,
  * stays out of the system prompt (preserving the cached prefix), and stays out of conversation history.
  *
- * Small talk gets a lighter board: while a task is merely running or queued, a greeting, thanks,
- * or check-in is answered on its own, so the board keeps only tasks that need the user (or have
- * finished). A task that is waiting on the user stays on the board even for small talk: its
- * question is still open and the user may be answering it with unrelated-sounding words.
+ * Small talk gets no board at all, plus an explicit greeting-only instruction: a greeting,
+ * thanks, or check-in is answered as itself, never as a status report on running, waiting, or
+ * finished work. (A waiting task still receives the words directly as its answer through the
+ * task route; a desk turn that reaches here is not that answer.)
  */
 fun interface DeskBackground {
     suspend fun render(lastUserText: String): String?
@@ -70,18 +70,18 @@ fun deskBackground(
 ): DeskBackground {
     val recalled = RecallOncePerText(memory)
     return DeskBackground { last ->
-        val allTasks = tasks()
-        // Small talk while work merely runs: keep needs-you and finished tasks on the
-        // board, drop running/queued ones, so a greeting is answered as a greeting.
-        val boardTasks = if (DeskBackground.isSmallTalk(last)) {
-            allTasks.filter { it.state == DeskTaskPhase.NeedsYou || it.state == DeskTaskPhase.Done ||
-                it.state == DeskTaskPhase.Failed || it.state == DeskTaskPhase.Cancelled }
-        } else allTasks
-        val board = DeskBoard.render(boardTasks)
+        val smallTalk = DeskBackground.isSmallTalk(last)
+        // Small talk: no task board travels with the turn, and an explicit
+        // greeting-only instruction replaces it — without that, the desk
+        // narrates whatever the board/history shows instead of greeting.
+        val board = if (smallTalk) null else DeskBoard.render(tasks())
         val remembered = if (last.isBlank()) null else recalled.get(last)
         val apps = recall(miniApps, last)
         listOfNotNull(
             board?.let { "${DeskBackground.TASKS_HEADING}\n$it" },
+            if (smallTalk) "The user's last message is only a greeting or small talk. " +
+                "Reply to it as a greeting or acknowledgement only — do not mention, summarize, " +
+                "or report on any task, work, or progress." else null,
             remembered?.let { "${DeskBackground.MEMORY_HEADING}\n$it" },
             apps?.let { "${DeskBackground.miniAppsHeading()}\n$it" },
         ).takeIf { it.isNotEmpty() }?.joinToString("\n\n")

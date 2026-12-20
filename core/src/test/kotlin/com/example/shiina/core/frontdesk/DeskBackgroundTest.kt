@@ -3,15 +3,15 @@ package com.example.shiina.core.frontdesk
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * Small talk while work runs: a greeting is answered as a greeting, not as a
- * status report on whatever happens to be running. Turns that ask, need the
- * user, or finish keep the full board; a question waiting on the user stays
- * visible even for small talk, because the greeting may be its answer.
+ * status report on whatever happens to be running. Small talk carries no
+ * board in any state, plus an explicit greeting-only instruction (a waiting
+ * task still gets the words directly as its answer via the task route);
+ * turns that ask, need the user, or finish keep the full board.
  */
 class DeskBackgroundTest {
 
@@ -42,7 +42,9 @@ class DeskBackgroundTest {
 
     @Test fun runningTaskDropsOffTheBoardForAGreeting() = runBlocking {
         val bg = background(listOf(view("t1", DeskTaskPhase.Running)))
-        assertNull(bg.render("Hi"))
+        val greeted = bg.render("Hi").orEmpty()
+        assertFalse(greeted.contains("- task_id"))
+        assertTrue(greeted.contains("greeting or small talk"))
         val asked = bg.render("what is it doing?")
         assertTrue(asked.orEmpty().contains("- task_id t1"))
         assertTrue(asked.orEmpty().contains("running"))
@@ -50,23 +52,23 @@ class DeskBackgroundTest {
 
     @Test fun queuedTaskDropsOffTheBoardForAGreeting() = runBlocking {
         val bg = background(listOf(view("t1", DeskTaskPhase.Queued)))
-        assertNull(bg.render("hello"))
+        assertFalse(bg.render("hello").orEmpty().contains("- task_id"))
     }
 
-    /** A waiting question survives small talk: the words may yet be its answer. */
-    @Test fun needsYouStaysOnTheBoardForAGreeting() = runBlocking {
+    /** Even a waiting task leaves the board for small talk: if the words were
+     * its answer, the task route delivered them before this desk turn existed. */
+    @Test fun needsYouTaskDropsOffTheBoardForAGreeting() = runBlocking {
         val bg = background(listOf(view("t1", DeskTaskPhase.NeedsYou)))
-        val out = bg.render("Hi")
-        assertTrue(out.orEmpty().contains("- task_id t1"))
-        assertTrue(out.orEmpty().contains("needs_you"))
+        val out = bg.render("Hi").orEmpty()
+        assertFalse(out.contains("- task_id t1"))
+        assertTrue(out.contains("greeting or small talk"))
     }
 
-    /** And a small-talk turn still shows work that has finished, so it can be mentioned. */
-    @Test fun finishedTaskStaysOnTheBoardForAGreeting() = runBlocking {
+    /** Finished work likewise: a greeting is not a results summary. */
+    @Test fun finishedTaskDropsOffTheBoardForAGreeting() = runBlocking {
         val bg = background(listOf(view("t1", DeskTaskPhase.Done)))
-        val out = bg.render("Hi")
-        assertTrue(out.orEmpty().contains("- task_id t1"))
-        assertTrue(out.orEmpty().contains("done"))
+        val out = bg.render("Hi").orEmpty()
+        assertFalse(out.contains("- task_id t1"))
     }
 
     /** The board still renders every task for a normal turn. */
@@ -80,10 +82,11 @@ class DeskBackgroundTest {
         assertTrue(out.contains("- task_id t1"))
         assertTrue(out.contains("- task_id t2"))
         assertTrue(out.contains("- task_id t3"))
+        assertFalse(out.contains("greeting or small talk"))
     }
 
-    /** Every rendered line of every state, for the mixed small-talk board. */
-    @Test fun smallTalkBoardListsOnlyKeptTasks() = runBlocking {
+    /** No state survives small talk: the turn carries the instruction only. */
+    @Test fun greetingTurnCarriesNoBoardAtAll() = runBlocking {
         val views = listOf(
             view("t-run", DeskTaskPhase.Running),
             view("t-queue", DeskTaskPhase.Queued),
@@ -94,14 +97,7 @@ class DeskBackgroundTest {
         )
         val out = background(views).render("hey")!!
         val lines = out.lineSequence().filter { it.startsWith("- task_id") }.toList()
-        assertEquals(
-            listOf(
-                "- task_id t-need · Open Calculator · needs_you · Opening Calculator",
-                "- task_id t-done · Open Calculator · done · Opening Calculator",
-                "- task_id t-fail · Open Calculator · failed · Opening Calculator",
-                "- task_id t-stop · Open Calculator · cancelled · Opening Calculator",
-            ),
-            lines,
-        )
+        assertEquals(emptyList<String>(), lines)
+        assertTrue(out.contains("greeting or small talk"))
     }
 }

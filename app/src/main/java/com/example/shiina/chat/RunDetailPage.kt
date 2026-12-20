@@ -55,14 +55,17 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogWindowProvider
 import com.example.shiina.core.agent.TaskState
 import com.example.shiina.core.run.ManualControl
 import com.example.shiina.core.run.record.RunEvent
@@ -588,6 +591,26 @@ private fun PipControlButton(
 }
 
 /**
+ * Measures the content with width/height swapped (parent constraints are
+ * deliberately exceeded), centers it, and rotates the layer — the standard
+ * way to turn a portrait window into a filled landscape view (and back).
+ * A plain size-swap does not work: the parent clamps it to its own bounds.
+ */
+private fun Modifier.rotatedFill(rotationZ: Float): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(
+        Constraints(maxWidth = constraints.maxHeight, maxHeight = constraints.maxWidth)
+    )
+    layout(constraints.maxWidth, constraints.maxHeight) {
+        placeable.placeRelativeWithLayer(
+            x = (constraints.maxWidth - placeable.width) / 2,
+            y = (constraints.maxHeight - placeable.height) / 2,
+        ) {
+            this.rotationZ = rotationZ
+        }
+    }
+}
+
+/**
  * True full-screen agent screen: a transparent, edge-to-edge dialog over
  * the whole window with the live frame fitted whole (never cropped) and
  * only a restore button — system Back also leaves it. Status and
@@ -620,6 +643,42 @@ private fun AgentFullscreenDialog(
         }
     }
     androidx.activity.compose.BackHandler { onClose() }
+    // The Dialog has its OWN window (the activity-window handling above does
+    // not reach it): make it match-parent and immersive there, or the page
+    // behind peeks out at the bottom edge and the system bars stay up.
+    val dialogView = androidx.compose.ui.platform.LocalView.current
+    val dialogWindow = remember(dialogView) {
+        var found: android.view.Window? = null
+        var parent: android.view.ViewParent? = dialogView.parent
+        while (parent != null && found == null) {
+            if (parent is DialogWindowProvider) found = parent.window
+            parent = parent.parent
+        }
+        found
+    }
+    androidx.compose.runtime.SideEffect {
+        dialogWindow?.let { w ->
+            w.attributes = w.attributes.apply {
+                width = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                height = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                gravity = android.view.Gravity.CENTER
+            }
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false)
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(dialogWindow) {
+        val controller = dialogWindow?.let {
+            androidx.core.view.WindowCompat.getInsetsController(it, it.decorView)
+        }
+        controller?.hide(androidx.core.view.WindowInsetsCompat.Type.statusBars() or
+            androidx.core.view.WindowInsetsCompat.Type.navigationBars())
+        controller?.systemBarsBehavior =
+            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        onDispose {
+            controller?.show(androidx.core.view.WindowInsetsCompat.Type.statusBars() or
+                androidx.core.view.WindowInsetsCompat.Type.navigationBars())
+        }
+    }
     Dialog(
         onDismissRequest = onClose,
         properties = androidx.compose.ui.window.DialogProperties(
@@ -648,17 +707,12 @@ private fun AgentFullscreenDialog(
         ) {
             if (bmp != null) {
                 if (rotated) {
-                    Box(
-                        Modifier.align(Alignment.Center)
-                            .size(maxHeight, maxWidth)
-                            .graphicsLayer(rotationZ = if (contentLandscape) 90f else -90f),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(), contentDescription = "Live agent screen, full screen",
-                            contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize(),
-                        )
-                    }
+                    Image(
+                        bitmap = bmp.asImageBitmap(), contentDescription = "Live agent screen, full screen",
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier.fillMaxSize()
+                            .rotatedFill(if (contentLandscape) 90f else -90f),
+                    )
                 } else {
                     Image(
                         bitmap = bmp.asImageBitmap(), contentDescription = "Live agent screen, full screen",
