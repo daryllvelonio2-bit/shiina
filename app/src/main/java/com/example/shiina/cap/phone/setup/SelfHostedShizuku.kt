@@ -126,7 +126,14 @@ class SelfHostedShizuku(
 
     private fun adb(): LocalAdbShell? {
         val (privateKey, publicKey) = keyPair() ?: return null
-        return LocalAdbShell(privateKey, publicKey)
+        return LocalAdbShell(privateKey, publicKey, extraHosts = lanHosts())
+    }
+
+    /** This device's LAN addresses (preferred adbd targets before loopback).
+
+[tool argument clipped when replayed: middle omitted]
+
+eturn out
     }
 
     // Latch files for loopback ADB authorization outcomes, keyed by key fingerprint:

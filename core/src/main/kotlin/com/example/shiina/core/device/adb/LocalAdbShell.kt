@@ -28,6 +28,10 @@ class LocalAdbShell(
     private val port: Int = DEFAULT_PORT,
     private val connectTimeoutMs: Int = 2500,
     private val readTimeoutMs: Int = 20_000,
+    /** Extra loopback-class targets to try before 127.0.0.1 (LAN IPs of this device).
+     *  Some firmwares (EMUI) never persist loopback ADB authorization but trust the
+     *  same key from the device's LAN address, like any other LAN client. */
+    private val extraHosts: List<String> = emptyList(),
 ) {
     /** Error from the local ADB handshake or shell stream. */
     class LocalAdbException(message: String, cause: Throwable? = null) : IOException(message, cause)
@@ -41,9 +45,28 @@ class LocalAdbShell(
      * to approve; a later retry then succeeds.
      */
     fun run(command: String): ShellResult {
+        tryHosts(extraHosts + LOOPBACK).forEachIndexed { idx, host ->
+            try {
+                return runOn(host, command)
+            } catch (e: LocalAdbException) {
+                // Authorization pending is a definitive answer for this host; trying
+                // more hosts would just raise more dialogs. Other failures (refused,
+                // timeout) fall through to the next host.
+                if (e.message?.contains(AUTH_PENDING) == true || idx == extraHosts.size) throw e
+            }
+        }
+        throw LocalAdbException("no adb host reachable")
+
+[tool argument clipped when replayed: middle omitted]
+
+HOST",
+        )
+    }
+
+    private fun runOn(host: String, command: String): ShellResult {
         val socket = Socket()
         return try {
-            socket.connect(InetSocketAddress(LOOPBACK, port), connectTimeoutMs)
+            socket.connect(InetSocketAddress(host, port), connectTimeoutMs)
             socket.soTimeout = readTimeoutMs
             val input = DataInputStream(socket.getInputStream())
             val output = socket.getOutputStream()
