@@ -201,7 +201,13 @@ class SelfHostedShizuku(
         val shell = LocalAdbShell(key.first, key.second, extraHosts = lanHosts())
         return try {
             shell.run("echo shiina-adb-probe").output.contains("shiina-adb-probe")
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // The probe offered the key and adbd is awaiting the user's
+            // decision — or EMUI refused to persist an earlier "Always
+            // allow" (its TCP/transports do not persist authorizations).
+            // Latch off so no automatic caller ever re-offers it and pops
+            // the dialog again; only a manual Prepare clears this.
+            if (isAuthPending(e)) recordAuthPending()
             false
         }
     }
