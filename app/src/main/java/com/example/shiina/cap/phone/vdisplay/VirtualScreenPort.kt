@@ -53,7 +53,7 @@ class VirtualScreenPort(
 
     private val seq = AtomicLong(0)
 
-    private val pendingSeq = AtomicLong(System.nanoTime().toInt() and 0x3fff)
+    private val pendingSeq = AtomicLong((System.nanoTime() and 0x3fffL).toLong())
 
     /** The display id when Shiina's screen is up; null when it is not, and the fallback screen is used. */
     private suspend fun screen(): Int? = host.ensureDisplay()
