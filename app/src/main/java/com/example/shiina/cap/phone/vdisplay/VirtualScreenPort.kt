@@ -53,7 +53,7 @@ class VirtualScreenPort(
 
     private val seq = AtomicLong(0)
 
-    private val pendingSeq = AtomicLong(System.nanoTime() and 0x3fff)
+    private val pendingSeq = AtomicLong(System.nanoTime().toInt() and 0x3fff)
 
     /** The display id when Shiina's screen is up; null when it is not, and the fallback screen is used. */
     private suspend fun screen(): Int? = host.ensureDisplay()
@@ -298,8 +298,9 @@ class VirtualScreenPort(
         }.getOrNull() != null
         val intent = SystemIntents.toIntent(SystemIntents.spec(action))
         val pending = runCatching {
+            val code = pendingSeq.incrementAndGet().toInt()
             PendingIntent.getActivity(
-                appContext, pendingSeq.incrementAndGet(), intent,
+                appContext, code, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         }.getOrNull()
