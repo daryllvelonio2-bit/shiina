@@ -11,7 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.example.shiina.core.action.ConfirmChoice
 import com.example.shiina.files.SandboxPortImpl
-import com.example.shiina.diagnostics.DiagLog
 import com.example.shiina.core.agent.DeskTurn
 import com.example.shiina.core.agent.FailureCode
 import com.example.shiina.core.agent.FailureTexts
@@ -2639,7 +2638,6 @@ class ChatState(
             pinnedTaskId = null
             pipFrameAtStart = host?.frames?.value
             pipPageAtStart = page
-            DiagLog.record("pip_gate", "new_task=${id.take(8)} page=$page")
             return
         }
         if (pipScreenSeen) return
@@ -2660,11 +2658,6 @@ class ChatState(
         val pageChanged = !page.isNullOrBlank() && page != pipPageAtStart
         if (frameChanged || pageChanged || keptPage != null || screenActivity) {
             pipScreenSeen = true
-            DiagLog.record(
-                "pip_gate",
-                "latch id=${id.take(8)} frame=$frameChanged page=$pageChanged " +
-                    "kept=${keptPage != null} activity=$screenActivity events=${session.events.size}",
-            )
         }
     }
 

@@ -409,13 +409,22 @@ fun ChatScreen(
             // Pin screen. Tapping pins the live preview below; ignoring it
             // changes nothing — the task runs either way.
             val pinCard = state.runningTaskCard() ?: state.lastTaskCard()
-            if (pinCard != null && state.pipScreenSeen) {
+            // Card evidence (screenshots/sources/kept page) counts too: the
+            // latch resets when another tracked task takes over, but a finished
+            // screen task's card still proves a screen existed.
+            if (pinCard != null && (state.pipScreenSeen ||
+                    pinCard.screenshotIds.isNotEmpty() || pinCard.sources.isNotEmpty() ||
+                    pinCard.keptPage != null)
+            ) {
                 PinScreenPill(
                     pinned = state.pinnedTaskId == pinCard.id,
                     onClick = {
                         if (state.pinnedTaskId == pinCard.id) state.unpinScreen() else state.pinScreen(pinCard.id)
                     },
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
+                    // Above the docked composer: this column is bottom-aligned
+                    // to the screen and the composer box draws after it, so a
+                    // pill at the column's bottom edge would sit underneath it.
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 112.dp),
                 )
             }
             QuoteChip(state)
