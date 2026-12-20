@@ -224,6 +224,11 @@ class VirtualDisplayHost private constructor(context: Context) {
         if (_displayId.value <= 0) return
         val top = topPackageRaw()
         if (top == null) {
+            // Nothing is open any more (e.g. the task closed its app): the
+            // cached frame of that app is stale. Drop it so the preview
+            // falls through to the browser page instead of showing the
+            // closed app.
+            _frames.value = null
             noteActivity()
             return
         }
@@ -443,6 +448,15 @@ class VirtualDisplayHost private constructor(context: Context) {
         noteActivity()
         return topPackageRaw()
     }
+
+    /**
+     * Whether an app is actually open on Shiina's screen right now, without
+     * stamping activity (for the preview's source pick: an up-but-empty
+     * display must not shadow the browser/page it is paired with). Unlike
+     * [topPackage] this never counts as activity, so the idle watchdog and
+     * its callers cannot keep a finished task's app alive by polling.
+     */
+    suspend fun hasOpenApp(): Boolean = topPackageRaw() != null
 
     /** [topPackage] without stamping activity, for the idle watchdog's own check. */
     private suspend fun topPackageRaw(): String? {

@@ -3091,15 +3091,23 @@ class ChatState(
 
     /**
      * Live agent-screen frame for the PiP/takeover preview, best source first:
-     * Shiina's own virtual display while it is up ([VirtualDisplayHost] frames),
-     * then the built-in browser's current page (drawn from its WebView, so web
-     * tasks show on Android 10 too), then the a11y main-screen capture
-     * (Android 11+ only). Null when none of them has a frame.
+     * Shiina's own virtual display while an app is actually open on it
+     * ([VirtualDisplayHost] frames), then the built-in browser's current page
+     * (drawn from its WebView, so web tasks show on Android 10 too), then the
+     * a11y main-screen capture (Android 11+ only). Null when none of them has
+     * a frame.
+     *
+     * The virtual branch is gated on an app being on the display, not just on
+     * the display being up: an up-but-empty display's cached frame keeps
+     * showing the last (closed) app, which would shadow a browser page the
+     * agent opened after closing it — e.g. a web task finishing right after a
+     * phone task. [VirtualDisplayHost.hasOpenApp] never stamps activity, so
+     * polling it here cannot keep a finished task's app alive.
      */
     suspend fun liveScreenshotPng(): ByteArray? {
         runCatching {
             val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(appContext)
-            if (host.displayId.value > 0) host.awaitFrame()?.let { return it }
+            if (host.displayId.value > 0 && host.hasOpenApp()) host.awaitFrame()?.let { return it }
         }
         runCatching {
             val store = com.example.shiina.browser.BrowserStore.of(appContext)

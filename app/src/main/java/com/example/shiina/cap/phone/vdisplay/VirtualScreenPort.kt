@@ -143,7 +143,10 @@ class VirtualScreenPort(
     override suspend fun peek(): ScreenSnapshot = snapshot()
 
     override suspend fun screenshotPng(): ByteArray? {
-        if (screen() == null) return fallback.screenshotPng()
+        // An up-but-empty display has no current picture: its cached frame is
+        // the last (closed) app and must not be handed to vision as current.
+        // With nothing open the fallback's own capture is the honest frame.
+        if (screen() == null || !host.hasOpenApp()) return fallback.screenshotPng()
         return host.awaitFrame()
     }
 
