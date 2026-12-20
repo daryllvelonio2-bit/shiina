@@ -57,7 +57,8 @@ jobs:
           if-no-files-found: error
       # Rolling release: one release per build, marked latest, carrying the APK.
       # The Update page reads releases/latest, downloads the asset, verifies the
-      # digest/size, then hands it to Android's installer.
+      # digest/size, then hands it to Android's installer. Only the newest 3
+      # releases are kept; older ones (and their tags) are deleted.
       - name: Publish release
         if: github.ref == 'refs/heads/main'
         env:
@@ -76,3 +77,9 @@ jobs:
             --title "Shiina ${VERSION}" \
             --notes "Automatic build of ${GITHUB_SHA:0:7} on main." \
             --latest
+          # Keep only the newest 3 releases; delete older ones (and their tags).
+          gh release list --limit 500 --json tagName,publishedAt \
+            --jq '[.[] | select(.tagName != env.TAG)] | sort_by(.publishedAt) | reverse | .[2:][] | .tagName' \
+            | while IFS= read -r OLD_TAG; do
+                [ -n "$OLD_TAG" ] && gh release delete "$OLD_TAG" --yes --cleanup-tag
+              done
