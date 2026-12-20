@@ -105,21 +105,6 @@ object PhoneOpsPrefs {
         prefs(context).edit().putString(KEY_RECOVERY, mode.name).apply()
     }
 
-    // ---- launch destination ------------------------------------------------
-
-    private const val KEY_LAUNCH_DESTINATION = "launch_destination"
-
-    /** Where Shiina opens apps: "agent" (virtual screen) or "main" (user's screen); null = not chosen yet, ask on first open. */
-    fun getLaunchDestination(context: Context): String? =
-        prefs(context).getString(KEY_LAUNCH_DESTINATION, null)?.takeIf { it == "agent" || it == "main" }
-
-    /** Stores the remembered destination; null clears it so the next open asks again. */
-    fun setLaunchDestination(context: Context, destination: String?) {
-        val p = prefs(context).edit()
-        if (destination == "agent" || destination == "main") p.putString(KEY_LAUNCH_DESTINATION, destination) else p.remove(KEY_LAUNCH_DESTINATION)
-        p.apply()
-    }
-
     // ---- app access (P104 block/allow) ------------------------------------
 
     fun getBlockedPackages(context: Context): Set<String> =
