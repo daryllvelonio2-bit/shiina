@@ -472,7 +472,7 @@ phone_run #c3fd7552e338
 do_each #c3006aab613b
 phone_system_command #8518c64a8305
 phone_list_apps #d28d98424a02
-phone_launch_app #481c3f3a74a2
+phone_launch_app #07321b2e7053
 phone_take_user_app #781409038ba2
 phone_present_to_user #e8d2d4215d2c
 phone_app_after_task #1b6ad7e372ef

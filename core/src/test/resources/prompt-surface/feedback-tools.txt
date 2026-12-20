@@ -39,7 +39,7 @@
 ### tap failed app_in_use_by_other_task
 {"ok":false,"error":"app_in_use_by_other_task","message":"Another task is using this app right now. Do something else first, or call phone_launch_app for it again with wait (seconds) to wait until it is free and then open it.","recoverable":true,"moreTools":"From your next call on you also have the full phone tools (phone_observe, phone_list_elements, phone_screenshot, phone_tap and the rest), with their descriptions and how to use them."}
 ### tap failed app_not_found
-{"ok":false,"error":"app_not_found","message":"That app is not installed or has no launchable screen. Use phone_list_apps to find the exact package.","recoverable":true,"moreTools":"From your next call on you also have the full phone tools (phone_observe, phone_list_elements, phone_screenshot, phone_tap and the rest), with their descriptions and how to use them."}
+{"ok":false,"error":"app_not_found","message":"That app is not installed or has no launchable screen. Use phone_list_apps to find the exact package. Never invent a package name: copy it from the list entry for the app the user named, and do not retry the invented name.","recoverable":true,"moreTools":"From your next call on you also have the full phone tools (phone_observe, phone_list_elements, phone_screenshot, phone_tap and the rest), with their descriptions and how to use them."}
 ### tap failed no_focus
 {"ok":false,"error":"no_focus","message":"No text field is focused. Tap the field first, or pass its ref+snapshotId.","recoverable":true,"moreTools":"From your next call on you also have the full phone tools (phone_observe, phone_list_elements, phone_screenshot, phone_tap and the rest), with their descriptions and how to use them."}
 ### tap failed not_editable

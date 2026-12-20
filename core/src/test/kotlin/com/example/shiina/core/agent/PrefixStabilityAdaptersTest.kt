@@ -162,7 +162,8 @@ class PrefixStabilityAdaptersTest {
         )
         override val keys = setOf("messages", "tools")
         override val replay = null
-        override val compactions = listOf(9, 16, 24)
+        // Same crossings as [PrefixStabilityTest.compaction] since the 2026-12-20 prompt hardening (was 9, 16, 24).
+        override val compactions = listOf(9, 16, 23, 30)
         override fun zone0(body: JsonObject) = strip(body["messages"]!!.jsonArray.first()).toString() + body["tools"]
         override fun messages(body: JsonObject) = body["messages"]!!.jsonArray.drop(1).map { plain(strip(it).jsonObject).toString() }
         override fun tools(body: JsonObject) =
