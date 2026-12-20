@@ -20,6 +20,17 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+          cache-dependency-path: |
+            **/*.gradle.kts
+            **/gradle-wrapper.properties
+            gradle/libs.versions.toml
+      - name: Cache Gradle build cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-cache-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            gradle-build-cache-${{ runner.os }}-
       # Go sidecar for the built-in Tailscale node (companions/tailscale). It is skipped until that
       # directory is vendored, so the workflow stays green while the program itself is not in the repo.
       - uses: actions/setup-go@v5
@@ -49,7 +60,7 @@ jobs:
           # so Android accepts the APK as an update and the in-app updater can
           # tell newer from current.
           SHIINA_BUILD_NUMBER: ${{ github.run_number }}
-        run: ./gradlew :app:assembleDebug --console=plain
+        run: ./gradlew :app:assembleDebug --build-cache --console=plain
       - uses: actions/upload-artifact@v4
         with:
           name: shiina-debug-apk
