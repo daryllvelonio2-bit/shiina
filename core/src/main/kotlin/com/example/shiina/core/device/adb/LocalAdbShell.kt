@@ -45,22 +45,18 @@ class LocalAdbShell(
      * to approve; a later retry then succeeds.
      */
     fun run(command: String): ShellResult {
-        tryHosts(extraHosts + LOOPBACK).forEachIndexed { idx, host ->
+        val hosts = extraHosts + LOOPBACK
+        var last: Exception? = null
+        for ((idx, host) in hosts.withIndex()) {
             try {
                 return runOn(host, command)
             } catch (e: LocalAdbException) {
-                // Authorization pending is a definitive answer for this host; trying
-                // more hosts would just raise more dialogs. Other failures (refused,
-                // timeout) fall through to the next host.
-                if (e.message?.contains(AUTH_PENDING) == true || idx == extraHosts.size) throw e
+                last = e
+                if (e.message?.contains(AUTH_PENDING) == true) throw e
+                if (idx == hosts.lastIndex) throw e
             }
         }
-        throw LocalAdbException("no adb host reachable")
-
-[tool argument clipped when replayed: middle omitted]
-
-HOST",
-        )
+        throw LocalAdbException("no adb host reachable: " + (last?.message ?: "unknown"))
     }
 
     private fun runOn(host: String, command: String): ShellResult {
