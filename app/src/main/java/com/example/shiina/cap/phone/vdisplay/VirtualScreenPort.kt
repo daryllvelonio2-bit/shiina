@@ -149,21 +149,20 @@ class VirtualScreenPort(
     private suspend fun virtualOpen(pkg: String?): Boolean =
         pkg != null && pkg == virtualTop()
 
-    override suspend fun currentApp(): String? = virtualTop() ?: fallback.currentApp()
-
-    override suspend fun diagnose(packageName: String): ScreenCheck? =
-        if (screen() == null || !virtualOpen(packageName)) fallback.diagnose(packageName)
-        else ScreenCheck(
-            state = ScreenState.BLANK,
-            currentApp = packageName,
+    override suspend fun checkScreen(): com.example.shiina.core.screen.uistate.ScreenCheck? {
+        val topPkg = virtualTop() ?: return fallback.checkScreen()
+        return com.example.shiina.core.screen.uistate.ScreenCheck(
+            state = com.example.shiina.core.screen.uistate.ScreenState.BLANK,
+            currentApp = topPkg,
             needsHuman = false,
             cause = "Open on Shiina's screen; its window is read by sight there (no element tree).",
         )
+    }
 
-    override suspend fun systemCommand(command: String): SystemCommandResult? {
+    override suspend fun systemCommand(command: String): com.example.shiina.core.screen.uistate.SystemCommandResult? {
         val id = screen() ?: return fallback.systemCommand(command)
         return host.systemCommand(command)?.let { (exitCode, output) ->
-            SystemCommandResult(exitCode = exitCode, output = output)
+            com.example.shiina.core.screen.uistate.SystemCommandResult(exitCode = exitCode, output = output)
         }
     }
 
