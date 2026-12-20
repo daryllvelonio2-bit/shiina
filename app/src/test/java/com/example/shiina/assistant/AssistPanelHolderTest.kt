@@ -33,7 +33,7 @@ class AssistPanelHolderTest {
     @Test
     fun holderDefaultsToHiddenWithNoHostCallbacks() {
         AssistPanelHolder.register()
-        assertFalse(AssistPanelHolder.visible)
+        assertFalse(AssistPanelHolder.visible.value)
         assertNull(AssistPanelHolder.screenTextProvider)
         assertNull(AssistPanelHolder.onSendToChat)
         assertNull(AssistPanelHolder.onBack)

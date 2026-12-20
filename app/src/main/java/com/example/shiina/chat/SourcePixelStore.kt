@@ -50,7 +50,8 @@ import java.io.File
  */
 object SourcePixelStore : RunSink {
     private const val MAX_ENTRIES = 48
-    private const val MAX_BYTES = 64 * 1024 * 1024
+    // 32 MB in memory; evicted frames stay resolvable from the disk layer.
+    private const val MAX_BYTES = 32 * 1024 * 1024
 
     /** App-private dir (under filesDir) holding persisted frames. */
     private const val DISK_DIR_NAME = "source-pixels"

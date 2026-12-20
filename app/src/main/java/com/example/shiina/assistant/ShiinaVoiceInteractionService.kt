@@ -5,6 +5,9 @@ import android.os.Bundle
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Assistant-role holder (P235): the [VoiceInteractionService] half.
@@ -113,14 +116,15 @@ object AssistPanelHolder {
     /**
      * Extra key on the fallback MainActivity launch carrying "opened as assistant".
      * Informational only: the host (`ShiinaApp`, not owned here) surfaces the
-     * panel by polling [visible] (set in `onSessionShown` before the launch),
+     * panel by collecting [visible] (set in `onSessionShown` before the launch),
      * and no host code reads this extra — removing it would change nothing.
      */
     const val EXTRA_ASSIST_PANEL = "com.example.shiina.assist.PANEL"
 
-    @Volatile
-    var visible: Boolean = false
-        private set
+    private val _visible = MutableStateFlow(false)
+
+    /** Panel visibility as a flow: the host collects it instead of polling. */
+    val visible: StateFlow<Boolean> = _visible.asStateFlow()
 
     /** Host-registered: current screen / foreground-app text, or null when unavailable. */
     @Volatile
@@ -135,7 +139,7 @@ object AssistPanelHolder {
     var onBack: (() -> Unit)? = null
 
     internal fun onSessionShown(context: android.content.Context, args: Bundle?) {
-        visible = true
+        _visible.value = true
         val host = onBack
         if (host == null) {
             // No panel host registered: fall back to launching the main
@@ -153,7 +157,7 @@ object AssistPanelHolder {
     }
 
     internal fun onSessionHidden() {
-        visible = false
+        _visible.value = false
     }
 
     /** Host calls this when it registers its callbacks (idempotent). */

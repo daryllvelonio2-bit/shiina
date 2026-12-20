@@ -3110,6 +3110,46 @@ class ChatState(
      * polling it here cannot keep a finished task's app alive.
      */
     suspend fun liveScreenshotPng(): ByteArray? {
+        val png = liveScreenshotRaw() ?: return null
+        return previewBytes(png)
+    }
+
+    /**
+     * Live previews are re-captured every couple of seconds and shown at PiP
+     * size, so a full-screen PNG (slow to encode, 10 MB decoded, big GPU
+     * texture) is waste: downscale to at most 900 px wide and re-encode as
+     * JPEG off the main thread. Task screenshots never pass through here.
+     */
+    private suspend fun previewBytes(png: ByteArray): ByteArray =
+        withContext(Dispatchers.Default) {
+            runCatching {
+                val bmp = android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size)
+                if (bmp == null) {
+                    png
+                } else {
+                    try {
+                        val maxW = 900
+                        val scaled = if (bmp.width > maxW) {
+                            android.graphics.Bitmap.createScaledBitmap(
+                                bmp, maxW,
+                                (bmp.height.toFloat() * maxW / bmp.width).toInt().coerceAtLeast(1),
+                                true,
+                            )
+                        } else {
+                            bmp
+                        }
+                        val out = java.io.ByteArrayOutputStream()
+                        val ok = scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+                        if (scaled !== bmp) scaled.recycle()
+                        if (ok) out.toByteArray() else png
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+            }.getOrDefault(png)
+        }
+
+    private suspend fun liveScreenshotRaw(): ByteArray? {
         val atMs = System.currentTimeMillis()
         runCatching {
             val store = com.example.shiina.browser.BrowserStore.of(appContext)

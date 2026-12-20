@@ -301,7 +301,8 @@ class ChatLoopRunner(
         val accumulatedEvents = java.util.Collections.synchronizedList(mutableListOf<RunEvent>())
         // P238: this run's screenshot frames (mediaId -> PNG as delivered),
         // persisted at terminal via RunEventsStore into runs/<id>/screens/.
-        // Bounded like SourcePixelStore so a long run cannot grow it without limit.
+        // Bounded like SourcePixelStore so a long run cannot grow it without limit,
+        // and cleared in the terminal finally below once persisted.
         val runFrames = java.util.Collections.synchronizedMap(mutableMapOf<Int, ByteArray>())
         // P32: this run's own virtual-screen port (children get separate ones;
         // only the run's finishes the display at terminal, below).
@@ -1135,12 +1136,14 @@ class ChatLoopRunner(
             subscription = agent.events.subscribe(object : RunSink {
                 // P238+P62: frames arrive on the media channel just before
                 // their Media event. Publish to the in-memory source store
-                // the chat source rows read, and keep a bounded copy for
-                // the persisted playback file at terminal.
+                // the chat source rows read, and keep them (bounded) for
+                // the persisted playback file at terminal. The delivered
+                // array is a fresh capture encoding that is never mutated
+                // afterwards, so it is kept as-is instead of copied.
                 override fun media(runId: String?, mediaId: Int, png: ByteArray) {
                     SourcePixelStore.put(mediaId, png)
                     synchronized(runFrames) {
-                        runFrames[mediaId] = png.copyOf()
+                        runFrames[mediaId] = png
                         while (runFrames.size > MAX_RUN_FRAMES) {
                             runFrames.remove(runFrames.keys.first())
                         }
@@ -1399,6 +1402,11 @@ class ChatLoopRunner(
                 }
             } finally {
                 runCatching { runWakeLocks.close() }
+                // Persisted above (or not recorded): release this run's retained
+                // pixels/events so finished tasks do not hold them for the
+                // process lifetime. Detail/playback views read the files.
+                synchronized(runFrames) { runFrames.clear() }
+                accumulatedEvents.clear()
                 // P32 task-end disposition: sort whatever this run left on
                 // the agent display off it (the model's keep/close marks, or
                 // the shell rules) BEFORE unmuting, so a finished task cannot

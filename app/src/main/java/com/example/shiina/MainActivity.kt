@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
         RestoreGate.recordBootSeen(applicationContext, intent?.action)
         // Kicked off (share-in / self-screen) before composition: the root
         // consumes this once on its first frame.
-        PendingIntents.arrived = intent
+        intent?.let { PendingIntents.intents.trySend(it) }
         setContent {
             ShiinaRoot()
         }
@@ -119,6 +119,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        PendingIntents.arrived = intent
+        PendingIntents.intents.trySend(intent)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Under memory pressure, release background-tab WebViews (parked pages
+        // hold native/GL memory); tab metadata stays, reopening reloads.
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            runCatching { com.example.shiina.browser.BrowserStore.of(applicationContext).destroyBackgroundWebViews() }
+        }
     }
 }

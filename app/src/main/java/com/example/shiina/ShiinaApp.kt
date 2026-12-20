@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -145,14 +146,15 @@ import com.example.shiina.ui.theme.ShiinaTheme
 import com.example.shiina.ui.theme.ThemeMode
 import com.example.shiina.ui.theme.ThemeStore
 import com.example.shiina.ui.theme.rememberCustomBackground
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog }
 
-/** Intents MainActivity hands to the root (share-in, self-screen): set in onCreate/onNewIntent, consumed once. */
+/** Intents MainActivity hands to the root (share-in, self-screen): offered in onCreate/onNewIntent, consumed once each by the root's collector. A channel (not a polled slot) so the root never busy-polls and no intent arriving mid-handling is overwritten. */
 object PendingIntents {
-    @Volatile var arrived: Intent? = null
+    val intents = Channel<Intent>(Channel.UNLIMITED)
 }
 
 data class NavEntry(val route: Route, val param: String = "")
@@ -614,10 +616,7 @@ fun ShiinaRoot() {
     }
 
     LaunchedEffect(Unit) {
-        while (true) {
-            val intent = PendingIntents.arrived
-            if (intent == null) { delay(400); continue }
-            PendingIntents.arrived = null
+        for (intent in PendingIntents.intents) {
             val action = intent.action
             // Luna bridge: adb prompt intent / shiina://prompt deep link goes
             // straight into chat (auto-sent unless send=false). The run lands
@@ -1334,13 +1333,7 @@ fun ShiinaRoot() {
     // shows the panel (long-press power as default assistant), render it
     // over the current route. AssistPanelRoot reads the holder callbacks
     // registered above; hardware back hides the panel via onBack.
-    var assistVisible by remember { mutableStateOf(AssistPanelHolder.visible) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            assistVisible = AssistPanelHolder.visible
-            delay(300)
-        }
-    }
+    val assistVisible by AssistPanelHolder.visible.collectAsState()
     if (assistVisible) {
         Box(Modifier.fillMaxSize()) {
             AssistPanelRoot(

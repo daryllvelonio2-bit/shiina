@@ -1074,10 +1074,15 @@ class WebPortImpl(private val store: BrowserStore) :
         checkCrashed(tab)
         val wv = onMain { currentWebView(tab) }
         val bmp = onMain { drawToBitmap(wv) } ?: return null
-        val out = ByteArrayOutputStream()
-        val ok = bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-        bmp.recycle()
-        return if (ok) out.toByteArray() else null
+        // PNG encoding a full-screen bitmap is the expensive part (hundreds of
+        // ms on photo-like pages); keep it off the main thread so preview
+        // captures and helper calls never block the UI.
+        return withContext(Dispatchers.Default) {
+            val out = ByteArrayOutputStream()
+            val ok = bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            bmp.recycle()
+            if (ok) out.toByteArray() else null
+        }
     }
 
     override suspend fun readVisibleText(): List<com.example.shiina.core.screen.uistate.VisibleTextLine>? = null

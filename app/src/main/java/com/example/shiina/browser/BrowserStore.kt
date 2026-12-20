@@ -354,6 +354,31 @@ class BrowserStore private constructor(context: Context) {
         WebDevtoolsHost.detachAll()
     }
 
+    /**
+     * Memory-pressure eviction: destroys every background tab's WebView (parked
+     * pages hold native/GL memory) while keeping tab metadata, so reopening a
+     * tab reloads its retained URL. The current tab and the kept page behind
+     * the PiP preview are never destroyed.
+     */
+    @Synchronized
+    fun destroyBackgroundWebViews() {
+        val current = _currentTabId.value
+        val keptTab = _keptPage.value?.tabId
+        _tabs.value.forEach { t ->
+            if (t.id == current || t.id == keptTab) return@forEach
+            runCatching {
+                t.webView?.apply {
+                    WebViewParking.forget(this)
+                    stopLoading(); loadUrl("about:blank"); clearHistory(); removeAllViews(); destroy()
+                    liveWebViews.remove(this)
+                }
+            }
+            t.webView = null
+            webPort.forgetTab(t.id)
+            WebDevtoolsHost.detach(t.id)
+        }
+    }
+
     fun tabInfos(): List<com.example.shiina.core.cap.web.TabInfo> =
         _tabs.value.map { it.toTabInfo(it.id == _currentTabId.value) }
 
