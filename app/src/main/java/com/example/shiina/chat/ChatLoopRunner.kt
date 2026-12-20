@@ -7,6 +7,7 @@ import com.example.shiina.capsule.CapsuleLine
 import com.example.shiina.capsule.CapsuleStateHolder
 import com.example.shiina.capsule.CapsuleVisualState
 import com.example.shiina.debug.ChatDebugRecorder // CHAT-DEBUG
+import com.example.shiina.diagnostics.AgentScreenLog
 import com.example.shiina.diagnostics.DevOptionsStore
 import com.example.shiina.diagnostics.DiagLog
 import com.example.shiina.runrecords.RunRecordStatus
@@ -1414,7 +1415,12 @@ class ChatLoopRunner(
                         }
                         if (outcome) {
                             com.example.shiina.keepalive.AppsAfterTaskEnd.lastLine
-                                ?.let { DiagLog.record("apps_after_task", it) }
+                                ?.let {
+                                    DiagLog.record("apps_after_task", it)
+                                    AgentScreenLog.record("task_end_finish", it)
+                                }
+                        } else {
+                            AgentScreenLog.record("task_end_finish", "skipped (no display/helper); see finish_skipped above")
                         }
                         cfg.discardAfterTaskMarks()
                     }

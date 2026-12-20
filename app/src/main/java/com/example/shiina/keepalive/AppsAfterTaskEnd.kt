@@ -3,6 +3,7 @@ package com.example.shiina.keepalive
 import android.util.Log
 import com.example.shiina.cap.phone.shell.AppsAfterTask
 import com.example.shiina.core.screen.uistate.AfterTaskMarks
+import com.example.shiina.diagnostics.AgentScreenLog
 import com.example.shiina.shell.IShiinaShell
 
 /**
@@ -54,16 +55,23 @@ object AppsAfterTaskEnd {
      * [lastLine]; never throws into run teardown.
      */
     fun finish(shell: IShiinaShell?, displayId: Int, marks: AfterTaskMarks?): Outcome {
+        val keepKeys = marks?.keepKeys().orEmpty()
+        val closeKeys = marks?.closeKeys().orEmpty()
         if (shell == null || displayId < 0) {
+            AgentScreenLog.record(
+                "finish_display",
+                "display=$displayId shell=${shell != null} keep=$keepKeys close=$closeKeys -> no sort (closed with display)",
+            )
             return Outcome(emptyList(), emptyList(), "closed with the display (helper did not sort them)")
                 .also { lastLine = it.diagnostics }
         }
-        val keep = marks?.keepKeys()?.toTypedArray()
-        val close = marks?.closeKeys()?.toTypedArray()
+        val keep = keepKeys.toTypedArray()
+        val close = closeKeys.toTypedArray()
         val result = try {
             shell.finishDisplay(displayId, keep, close)
         } catch (t: Throwable) {
             Log.w(TAG, "finishDisplay failed; apps close with the display", t)
+            AgentScreenLog.record("finish_display", "display=$displayId keep=$keepKeys close=$closeKeys -> threw: ${t.message}")
             null
         }
         val outcome = if (result == null) {
@@ -76,6 +84,10 @@ object AppsAfterTaskEnd {
             )
         }
         lastLine = outcome.diagnostics
+        AgentScreenLog.record(
+            "finish_display",
+            "display=$displayId keep=$keepKeys close=$closeKeys -> kept=${outcome.kept} closed=${outcome.closed} note=${outcome.note}",
+        )
         return outcome
     }
 }

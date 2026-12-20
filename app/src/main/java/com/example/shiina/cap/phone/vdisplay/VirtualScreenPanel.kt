@@ -32,6 +32,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.shiina.diagnostics.AgentScreenLog
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
@@ -73,6 +74,11 @@ fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
             runCatching { com.example.shiina.browser.BrowserStore.of(context).webPort.screenshotPng() }.getOrNull()
         } else null
         onSurfaceFrame?.invoke(browserFrame)
+        AgentScreenLog.record(
+            "panel_surface",
+            if (keptActive) "kept_browser_page host=${kept?.host} frame=${browserFrame != null}"
+            else "virtual_display id=$displayId frame=${frame != null}",
+        )
     }
     val shownFrame = if (keptActive) browserFrame else frame
 

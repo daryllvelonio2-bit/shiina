@@ -129,6 +129,39 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
             FooterNote("Showing the newest ${entries.size} of ${DiagLog.size()} stored entries.")
         }
 
+        // Agent-screen debug log: helper/display/preview events, newest
+        // last. Same lines as diag/agent-screen.log (pullable over adb).
+        val screenLines = remember(context, tick) {
+            AgentScreenLog.bind(context)
+            AgentScreenLog.recent(SCREEN_RECENT_LIMIT)
+        }
+        GroupLabel(
+            if (screenLines.isEmpty()) "Agent screen log"
+            else "Agent screen log (${screenLines.size} shown)"
+        )
+        if (screenLines.isEmpty()) {
+            GroupCard {
+                ListRow(
+                    title = "No agent-screen events yet",
+                    subtitle = "Helper connections, display create/release, launches and preview picks are recorded here as they happen.",
+                    first = true, chevron = false,
+                )
+            }
+        } else {
+            GroupCard {
+                screenLines.forEachIndexed { index, line ->
+                    ListRow(
+                        title = line,
+                        first = index == 0, chevron = false,
+                    )
+                }
+            }
+            FooterNote(
+                "Newest ${screenLines.size} of ${AgentScreenLog.size()} stored lines. " +
+                    "Full log: diag/agent-screen.log (adb: run-as com.example.shiina cat files/diag/agent-screen.log)."
+            )
+        }
+
         Spacer(Modifier.height(12.dp))
         ShiinaButton(
             text = if (copied) "Copied diagnostics" else "Copy diagnostics",
@@ -177,6 +210,9 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
 
 /** How many log rows the sheet shows at once; the full ring is still copied/counted. */
 private const val RECENT_LIMIT = 50
+
+/** How many agent-screen lines the sheet shows at once; full log stays in diag/agent-screen.log. */
+private const val SCREEN_RECENT_LIMIT = 50
 
 /**
  * Copies the full stored log to the real clipboard. Returns false when the

@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.example.shiina.cap.phone.PhoneServices
 import com.example.shiina.cap.phone.shell.ShellBinding
+import com.example.shiina.diagnostics.AgentScreenLog
 import com.example.shiina.shell.IShiinaShell
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -125,12 +126,16 @@ class VirtualDisplayHost private constructor(context: Context) {
         // A miss only backs off while no helper has shown up since: if the
         // binder connected meanwhile (a cold start finishing just after the
         // wait gave up), go straight for the display instead of stalling.
-        if (attemptedRecently() && binding?.shell?.value == null) return@withLock null
+        if (attemptedRecently() && binding?.shell?.value == null) {
+            AgentScreenLog.record("display_create_skipped", "recent miss within ${SHELL_RETRY_MS}ms backoff and no helper connected")
+            return@withLock null
+        }
         if (binding?.shell?.value != null) missedAt = 0L
         val shell = shellFor()
         if (shell == null) {
             missedAt = SystemClock.uptimeMillis()
             _error.value = NO_HELPER
+            AgentScreenLog.record("display_create_failed", "no helper connected (binder wait ${SHELL_WAIT_MS}ms); error=$NO_HELPER")
             return@withLock null
         }
         val r = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, MAX_IMAGES)
@@ -148,6 +153,7 @@ class VirtualDisplayHost private constructor(context: Context) {
             missedAt = SystemClock.uptimeMillis()
             _error.value = CREATE_FAILED
             Log.w(TAG, "createDisplay returned $id")
+            AgentScreenLog.record("display_create_failed", "helper refused: createDisplay=$id; error=$CREATE_FAILED")
             return@withLock null
         }
         reader = r
@@ -155,6 +161,7 @@ class VirtualDisplayHost private constructor(context: Context) {
         _error.value = null
         missedAt = 0L
         Log.i(TAG, "Shiina's screen is up on display $id (${width}x$height)")
+        AgentScreenLog.record("display_up", "display $id ${width}x$height @${DPI}dpi created by helper")
         startIdleWatchdog()
         id
     }
@@ -179,6 +186,7 @@ class VirtualDisplayHost private constructor(context: Context) {
             _displayId.value = -1
             _frames.value = null
             _error.value = null
+            AgentScreenLog.record("display_down", "display $id released; helper released")
             binding?.let { runCatching { services.sharedShell.release() } }
             binding = null
         }
@@ -229,10 +237,12 @@ class VirtualDisplayHost private constructor(context: Context) {
             // falls through to the browser page instead of showing the
             // closed app.
             _frames.value = null
+            AgentScreenLog.record("idle_frame_drop", "nothing open (top=null); dropped cached frame of the closed app")
             noteActivity()
             return
         }
         Log.i(TAG, "Closing idle $top on Shiina's screen (no activity for ${IDLE_CLOSE_MS / 60_000} minutes)")
+        AgentScreenLog.record("idle_close", "closing idle $top (no activity for ${IDLE_CLOSE_MS / 60_000} min)")
         // home() stamps activity on success (via call), restarting the timer;
         // on failure the next check retries while the screen stays idle.
         home()
@@ -332,35 +342,71 @@ class VirtualDisplayHost private constructor(context: Context) {
         noteActivity()
         lastReadAt = SystemClock.uptimeMillis()
         val before = _frames.value
+        val hadCache = before != null
         val waitMs = if (before == null) timeoutMs else minOf(timeoutMs, FRAME_REFRESH_MS)
         val fresh = withTimeoutOrNull(waitMs) {
             _frames.filter { it !== before && it != null }.first()
         }
-        return fresh ?: before
+        val result = fresh ?: before
+        // Log only the interesting cases: a wait that found a fresh frame is
+        // routine (every screenshot does it); a null result or a stale-cache
+        // reuse is what explains a frozen/black preview.
+        if (result == null) {
+            AgentScreenLog.record("frame_wait", "no frame available after ${waitMs}ms (display=${_displayId.value})")
+        } else if (fresh == null) {
+            AgentScreenLog.record("frame_wait", "reused cached frame (no fresh frame in ${waitMs}ms, hadCache=$hadCache)")
+        }
+        return result
     }
 
     // ---------------------------------------------------------------- control
 
     /** Launch [packageName] on Shiina's screen (restart it when [cold]); the helper's own codes, see [START_*]. */
     suspend fun launch(packageName: String, cold: Boolean = false): Int {
-        val id = ensureDisplay() ?: return START_ERROR
-        val shell = shellFor(0) ?: return START_ERROR
+        val id = ensureDisplay()
+        if (id == null) {
+            AgentScreenLog.record("launch_failed", "pkg=$packageName cold=$cold no display (ensureDisplay null)")
+            return START_ERROR
+        }
+        val shell = shellFor(0)
+        if (shell == null) {
+            AgentScreenLog.record("launch_failed", "pkg=$packageName cold=$cold no helper on display $id")
+            return START_ERROR
+        }
         val code = withContext(Dispatchers.IO) {
             runCatching { if (cold) shell.restartApp(id, packageName) else shell.startApp(id, packageName) }
                 .getOrDefault(START_ERROR)
         }
         if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
+        val top = if (code == START_OK || code == START_OK_COLD_IGNORED) topPackageRaw() else null
+        AgentScreenLog.record(
+            "launch",
+            "pkg=$packageName cold=$cold display=$id code=$code(${startCodeLabel(code)}) topAfter=$top",
+        )
         return code
     }
 
     /** Open a link or settings page on Shiina's screen; the helper's own codes, see [START_*]. */
     suspend fun openView(action: String?, uri: String?, packageName: String?): Int {
-        val id = ensureDisplay() ?: return START_ERROR
-        val shell = shellFor(0) ?: return START_ERROR
+        val id = ensureDisplay()
+        if (id == null) {
+            AgentScreenLog.record("open_view_failed", "action=$action uri=$uri pkg=$packageName no display")
+            return START_ERROR
+        }
+        val shell = shellFor(0)
+        if (shell == null) {
+            AgentScreenLog.record("open_view_failed", "action=$action uri=$uri pkg=$packageName no helper on display $id")
+            return START_ERROR
+        }
         val code = withContext(Dispatchers.IO) {
             runCatching { shell.startView(id, action, uri, packageName) }.getOrDefault(START_ERROR)
         }
         if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
+        val top = if (code == START_OK || code == START_OK_COLD_IGNORED) topPackageRaw() else null
+        AgentScreenLog.record(
+            "open_view",
+            "action=$action uri=$uri pkg=$packageName display=$id code=$code(${startCodeLabel(code)}) topAfter=$top",
+        )
         return code
     }
 
@@ -388,12 +434,25 @@ class VirtualDisplayHost private constructor(context: Context) {
 
     /** Launch a copy of [packageName] installed in another user on Shiina's screen; codes as in [launch]. */
     suspend fun launchInUser(packageName: String, userId: Int, cold: Boolean): Int {
-        val id = ensureDisplay() ?: return START_ERROR
-        val shell = shellFor(0) ?: return START_ERROR
+        val id = ensureDisplay()
+        if (id == null) {
+            AgentScreenLog.record("launch_copy_failed", "pkg=$packageName user=$userId cold=$cold no display")
+            return START_ERROR
+        }
+        val shell = shellFor(0)
+        if (shell == null) {
+            AgentScreenLog.record("launch_copy_failed", "pkg=$packageName user=$userId cold=$cold no helper on display $id")
+            return START_ERROR
+        }
         val code = withContext(Dispatchers.IO) {
             runCatching { shell.startAppInUser(id, packageName, userId, cold) }.getOrDefault(START_ERROR)
         }
         if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
+        val top = if (code == START_OK || code == START_OK_COLD_IGNORED) topPackageRaw() else null
+        AgentScreenLog.record(
+            "launch_copy",
+            "pkg=$packageName user=$userId cold=$cold display=$id code=$code(${startCodeLabel(code)}) topAfter=$top",
+        )
         return code
     }
 
@@ -461,11 +520,20 @@ class VirtualDisplayHost private constructor(context: Context) {
     /** Run [block] against the live helper while the virtual screen is up; false when there is no screen/helper or the call failed. */
     suspend fun finishCurrentAtTaskEnd(block: suspend (IShiinaShell, Int) -> Unit): Boolean {
         val id = _displayId.value
-        if (id <= 0) return false
-        val shell = shellFor(0) ?: return false
-        return withContext(Dispatchers.IO) {
+        if (id <= 0) {
+            AgentScreenLog.record("finish_skipped", "no display up (id=$id); nothing to finish")
+            return false
+        }
+        val shell = shellFor(0)
+        if (shell == null) {
+            AgentScreenLog.record("finish_skipped", "display $id up but no helper connected")
+            return false
+        }
+        val ok = withContext(Dispatchers.IO) {
             runCatching { block(shell, id) }.isSuccess
         }
+        AgentScreenLog.record("finish", "task-end finish on display $id ok=$ok")
+        return ok
     }
 
     /** [topPackage] without stamping activity, for the idle watchdog's own check. */
@@ -596,6 +664,19 @@ class VirtualDisplayHost private constructor(context: Context) {
         const val TEXT_FULL = 1
         const val TEXT_PARTIAL = 2
         const val TEXT_ERROR = 3
+
+        /** Human label for a helper launch code, for the agent-screen log. */
+        fun startCodeLabel(code: Int): String = when (code) {
+            START_OK -> "ok"
+            START_IN_USE -> "in_use_by_user"
+            START_NOT_FOUND -> "not_found"
+            START_ERROR -> "error"
+            START_OK_COLD_IGNORED -> "ok_cold_ignored"
+            START_UNRESOLVED -> "unresolved"
+            START_INVALID_LINK -> "invalid_link"
+            START_USER_NOT_ALLOWED -> "user_not_allowed"
+            else -> "code_$code"
+        }
 
         @Volatile
         private var instance: VirtualDisplayHost? = null

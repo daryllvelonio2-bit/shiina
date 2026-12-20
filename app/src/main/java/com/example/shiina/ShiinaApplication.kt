@@ -8,6 +8,8 @@ import com.example.shiina.cap.phone.setup.RestoreWishSync
 import com.example.shiina.capsule.CapsuleShortcutsPrefs
 import com.example.shiina.chat.SourcePixelStore
 import com.example.shiina.core.device.shell.RecoveryConsent
+import com.example.shiina.diagnostics.AgentScreenLog
+import com.example.shiina.diagnostics.DiagLog
 import com.example.shiina.core.net.NetProxy
 import com.example.shiina.files.SandboxPortImpl
 import com.example.shiina.files.sandbox.ZenFreeTransport
@@ -51,6 +53,12 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
 
     override fun onCreate() {
         super.onCreate()
+        // Bind both debug logs at process start so the agent-screen log and
+        // the diagnostics ring are live from the first event (helper connect,
+        // display create, first launch) instead of only after a screen opens.
+        DiagLog.bind(applicationContext)
+        AgentScreenLog.bind(applicationContext)
+        AgentScreenLog.record("process_start", "app process started; agent-screen log bound")
         SourcePixelStore.bindDisk(applicationContext)
         // Bind the Zen free-tier transport's context once; the forwarder process itself
         // starts lazily on the first free-model call (and needs the sandbox ready then).

@@ -3110,24 +3110,60 @@ class ChatState(
      * polling it here cannot keep a finished task's app alive.
      */
     suspend fun liveScreenshotPng(): ByteArray? {
+        val atMs = System.currentTimeMillis()
         runCatching {
             val store = com.example.shiina.browser.BrowserStore.of(appContext)
             val kept = store.expireKeptPage()
             if (kept != null) {
                 val tab = store.tabs.value.firstOrNull { it.id == kept.tabId }
-                if (tab != null && tab.url.value.isNotBlank()) store.webPort.screenshotPng()?.let { return it }
+                if (tab != null && tab.url.value.isNotBlank()) {
+                    store.webPort.screenshotPng()?.let {
+                        com.example.shiina.diagnostics.AgentScreenLog.record(
+                            "preview_pick",
+                            "source=kept_browser_page host=${kept.host} url=${tab.url.value}",
+                        )
+                        return it
+                    }
+                }
             }
         }
         runCatching {
             val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(appContext)
-            if (host.displayId.value > 0 && host.hasOpenApp()) host.awaitFrame()?.let { return it }
+            val top = if (host.displayId.value > 0) host.peekTopPackage() else null
+            if (host.displayId.value > 0 && top != null) {
+                host.awaitFrame()?.let {
+                    com.example.shiina.diagnostics.AgentScreenLog.record(
+                        "preview_pick",
+                        "source=virtual_display display=${host.displayId.value} top=$top",
+                    )
+                    return it
+                }
+            } else if (host.displayId.value > 0) {
+                com.example.shiina.diagnostics.AgentScreenLog.record(
+                    "preview_pick",
+                    "source=virtual_empty display=${host.displayId.value} top=null (falling through)",
+                )
+            }
         }
         runCatching {
             val store = com.example.shiina.browser.BrowserStore.of(appContext)
             val tab = store.currentTab
-            if (tab != null && tab.url.value.isNotBlank()) store.webPort.screenshotPng()?.let { return it }
+            if (tab != null && tab.url.value.isNotBlank()) {
+                store.webPort.screenshotPng()?.let {
+                    com.example.shiina.diagnostics.AgentScreenLog.record(
+                        "preview_pick",
+                        "source=browser_tab url=${tab.url.value}",
+                    )
+                    return it
+                }
+            }
         }
-        return runCatching { com.example.shiina.a11y.AnyAppScreenPort(appContext).screenshotPng() }.getOrNull()
+        val a11y = runCatching { com.example.shiina.a11y.AnyAppScreenPort(appContext).screenshotPng() }.getOrNull()
+        com.example.shiina.diagnostics.AgentScreenLog.record(
+            "preview_pick",
+            "source=${if (a11y != null) "a11y_main" else "none"} waitedMs=${System.currentTimeMillis() - atMs}",
+        )
+        return a11y
     }
 
     /** P60/P61: the live task waiting on the user, if any (for the PiP/takeover chrome). */
