@@ -362,7 +362,7 @@ class VirtualDisplayHost private constructor(context: Context) {
         // with a real START_ERROR keeps the original code.
         if (code == START_ERROR) {
             val alive = withContext(Dispatchers.IO) {
-                runCatching { shell.isDisplayAlive(id) }.isSuccess
+                runCatching { shell.isDisplayAlive(id) }.getOrDefault(false)
             }
             if (!alive) {
                 val fresh = recreateDisplay(id)
@@ -401,7 +401,7 @@ class VirtualDisplayHost private constructor(context: Context) {
         }
         if (code == START_ERROR) {
             val alive = withContext(Dispatchers.IO) {
-                runCatching { shell.isDisplayAlive(id) }.isSuccess
+                runCatching { shell.isDisplayAlive(id) }.getOrDefault(false)
             }
             if (!alive) {
                 val fresh = recreateDisplay(id)
@@ -479,7 +479,7 @@ class VirtualDisplayHost private constructor(context: Context) {
         }
         if (code == START_ERROR) {
             val alive = withContext(Dispatchers.IO) {
-                runCatching { shell.isDisplayAlive(id) }.isSuccess
+                runCatching { shell.isDisplayAlive(id) }.getOrDefault(false)
             }
             if (!alive) {
                 val fresh = recreateDisplay(id)
@@ -611,7 +611,7 @@ class VirtualDisplayHost private constructor(context: Context) {
         if (_displayId.value != staleId) return
         val shell = shellFor(0)
         val alive = shell != null && withContext(Dispatchers.IO) {
-            runCatching { shell.isDisplayAlive(staleId) }.isSuccess
+            runCatching { shell.isDisplayAlive(staleId) }.getOrDefault(false)
         }
         if (alive) {
             AgentScreenLog.record("display_drop_skipped", "display $staleId still alive on helper; keeping it")
@@ -641,7 +641,7 @@ class VirtualDisplayHost private constructor(context: Context) {
     private suspend fun displayDead(displayId: Int): Boolean {
         val shell = shellFor(0) ?: return false
         val alive = withContext(Dispatchers.IO) {
-            runCatching { shell.isDisplayAlive(displayId) }.isSuccess
+            runCatching { shell.isDisplayAlive(displayId) }.getOrDefault(false)
         }
         return !alive
     }
