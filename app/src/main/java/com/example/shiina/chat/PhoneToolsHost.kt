@@ -288,11 +288,19 @@ class AndroidSelfPort(private val context: Context) : SelfPort {
 
     override suspend fun copy(text: String): Boolean = putClipboard(appContext, text)
 
+    /**
+     * Late-bound confirmation callback wired by the run host. Called whenever
+     * opening a browser URL/search would have to fall back to the user's main
+     * screen because the virtual display is unavailable. Null = refuse.
+     */
+    @Volatile
+    var askMainScreen: (suspend (what: String) -> Boolean)? = null
+
     override suspend fun openInBrowser(url: String, show: Boolean, reason: String?): SelfResult {
         // No user-browser surface this wave. When showing, open through
         // Shiina's virtual screen when it is up — a plain ACTION_VIEW would
-        // pop the user's browser onto their main screen; background tabs
-        // stay unsupported honestly.
+        // pop the user's browser onto their main screen; if unavailable, ask
+        // first instead of falling back blindly.
         if (!show) return SelfResult(ok = false, reason = "not_supported")
         val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(appContext)
         if (host.ensureDisplay() != null) {
@@ -304,6 +312,9 @@ class AndroidSelfPort(private val context: Context) : SelfPort {
                     SelfResult(ok = false, reason = "not_supported")
                 else -> SelfResult(ok = false, reason = "open_failed")
             }
+        }
+        if (!com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.confirm("Opening $url in browser", askMainScreen)) {
+            return SelfResult(ok = false, reason = com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.DECLINED_CODE)
         }
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val resolved = runCatching { appContext.packageManager.resolveActivity(intent, 0) }.getOrNull()
@@ -327,6 +338,9 @@ class AndroidSelfPort(private val context: Context) : SelfPort {
                     SelfResult(ok = false, reason = "not_supported")
                 else -> SelfResult(ok = false, reason = "open_failed")
             }
+        }
+        if (!com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.confirm("Searching \"$query\" in browser", askMainScreen)) {
+            return SelfResult(ok = false, reason = com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.DECLINED_CODE)
         }
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val resolved = runCatching { appContext.packageManager.resolveActivity(intent, 0) }.getOrNull()

@@ -32,10 +32,37 @@ fun virtualScreenPort(context: Context): ScreenPort {
 }
 
 /**
+ * Decision constants and helper for gating any launch that would fall back to
+ * the user's main screen (display 0) when Shiina's virtual display is down.
+ * There is deliberately no persisted "remember main screen" choice.
+ */
+object MainScreenLaunchGate {
+    const val OPEN_OPTION = "Open on main screen"
+    const val CANCEL_OPTION = "Cancel"
+    const val DECLINED_CODE = "main_screen_declined"
+    val OPTIONS: List<String> = listOf(OPEN_OPTION, CANCEL_OPTION)
+
+    fun promptFor(what: String): String =
+        "Shiina's virtual screen isn't available right now. $what would open on your main screen instead. Allow this once?"
+
+    fun isApproved(answer: String?): Boolean =
+        answer != null && answer.trim().equals(OPEN_OPTION, ignoreCase = true)
+
+    suspend fun confirm(
+        what: String,
+        ask: (suspend (what: String) -> Boolean)?,
+    ): Boolean {
+        if (ask == null) return false
+        return runCatching { ask(what) }.getOrDefault(false)
+    }
+}
+
+/**
  * The screen a run operates. Shiina's own virtual screen while the shell helper
- * is connected (apps opened there never appear on the user's screen), and the
- * user's screen through [fallback] when it is not - one run, one port, and every
- * verb says honestly which screen it acted on.
+ * is connected (apps opened there never appear on the user's screen). When the
+ * virtual screen is unavailable, launch verbs never blindly fall back to the
+ * user's main screen: they ask via [askMainScreen] first and refuse cleanly if
+ * declined, timed out, or headless.
  *
  * Reads are by sight on the virtual screen: Shiina's accessibility service can
  * read the user's screen only (Android 11+ exposes other displays to it, the
@@ -54,6 +81,25 @@ class VirtualScreenPort(
     private val seq = AtomicLong(0)
 
     private val pendingSeq = AtomicLong((System.nanoTime() and 0x3fffL).toLong())
+
+    /**
+     * Late-bound confirmation callback wired by the run host. Called every time
+     * a launch would have to fall back to the user's main screen (display 0).
+     * Null in headless/test runs: fallback launches are refused rather than
+     * opening on the main screen blindly. Never remembers a "yes".
+     */
+    @Volatile
+    var askMainScreen: (suspend (what: String) -> Boolean)? = null
+
+    /** Ask the user before letting [what] open on the main screen. */
+    private suspend fun confirmMainScreen(what: String): Boolean =
+        MainScreenLaunchGate.confirm(what, askMainScreen)
+
+    private fun mainScreenDeclined(what: String): ActionResult =
+        ActionResult.Failed(
+            MainScreenLaunchGate.DECLINED_CODE,
+            "Shiina's virtual screen is unavailable and $what was not opened on your main screen.",
+        )
 
     /** The display id when Shiina's screen is up; null when it is not, and the fallback screen is used. */
     private suspend fun screen(): Int? = host.ensureDisplay()
@@ -189,6 +235,7 @@ class VirtualScreenPort(
 
     override suspend fun openApp(packageName: String, cold: Boolean): ActionResult {
         if (screen() == null) {
+            if (!confirmMainScreen("Opening $packageName")) return mainScreenDeclined(packageName)
             val r = fallback.openApp(packageName, cold)
             // Mark it: the app really did open on the user's own screen, so the
             // run's record and the model both see that nothing was virtual.
@@ -212,11 +259,13 @@ class VirtualScreenPort(
     /**
      * Links, shares and other-user copies go through the helper onto Shiina's
      * screen while it is up ([VirtualDisplayHost.openView] and friends); with
-     * no screen up they use the fallback port and the result says so, instead
-     * of silently opening on the user's own screen.
+     * no screen up they ask before using the fallback port, instead of
+     * silently opening on the user's own screen.
      */
     override suspend fun openLink(action: String?, uri: String?, packageName: String?): ActionResult {
         if (screen() == null) {
+            val what = uri?.let { "Opening $it" } ?: "Opening ${packageName ?: "that link"}"
+            if (!confirmMainScreen(what)) return mainScreenDeclined(what)
             return onUserScreen(fallback.openLink(action, uri, packageName), "opened the link on your own screen instead of Shiina's")
         }
         return when (val code = host.openView(action, uri, packageName)) {
@@ -231,6 +280,8 @@ class VirtualScreenPort(
 
     override suspend fun shareText(packageName: String, text: String): ActionResult {
         if (screen() == null) {
+            val what = "Sharing text to $packageName"
+            if (!confirmMainScreen(what)) return mainScreenDeclined(what)
             return onUserScreen(fallback.shareText(packageName, text), "shared on your own screen instead of Shiina's")
         }
         return when (val code = host.shareTextTo(packageName, text)) {
@@ -259,6 +310,8 @@ class VirtualScreenPort(
         fallbackShare: suspend () -> ActionResult,
     ): ActionResult {
         if (screen() == null) {
+            val what = "Sharing a file to $packageName"
+            if (!confirmMainScreen(what)) return mainScreenDeclined(what)
             return onUserScreen(fallbackShare(), "shared on your own screen instead of Shiina's")
         }
         val file = workspaceFile(path) ?: return ActionResult.Failed("cannot_share", "That file is not available to share.")
@@ -281,10 +334,14 @@ class VirtualScreenPort(
      * screen. A [PendingIntent] as this app lets the helper land the action
      * when the clock refuses shell (SET_ALARM needs the calling app's own
      * grant); the helper still forces the launch display. Without a screen
-     * it falls back honestly, like every other verb here.
+     * it asks before falling back, never opening on the main screen blindly.
      */
     override suspend fun systemAction(action: SystemAction): SystemActionResult {
         if (screen() == null) {
+            val what = "Running system action ${action.javaClass.simpleName}"
+            if (!confirmMainScreen(what)) {
+                return SystemActionResult(mainScreenDeclined(what))
+            }
             val r = fallback.systemAction(action)
             return if (r.result is ActionResult.Ok) {
                 r.copy(result = onUserScreen(r.result, "ran on your own screen instead of Shiina's") as ActionResult.Ok)
@@ -336,6 +393,8 @@ class VirtualScreenPort(
 
     override suspend fun openAppCopy(packageName: String, userId: Int, cold: Boolean): ActionResult {
         if (screen() == null) {
+            val what = "Opening $packageName (user $userId)"
+            if (!confirmMainScreen(what)) return mainScreenDeclined(what)
             return onUserScreen(fallback.openAppCopy(packageName, userId, cold), "opened $packageName on your own screen instead of Shiina's")
         }
         return when (val code = host.launchInUser(packageName, userId, cold)) {

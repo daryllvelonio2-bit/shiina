@@ -726,10 +726,23 @@ class ChatLoopRunner(
             // file ledger (core FileChildRunStore over filesDir/children-v3.json,
             // ShiinaApp.childRuns parity — shared so concurrent parents never
             // rewrite each other's ledger).
+            val askMainScreenFn: suspend (String) -> Boolean = { what ->
+                val agent = loop
+                if (agent == null) false
+                else {
+                    val answer = agent.askUser(
+                        com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.promptFor(what),
+                        com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.OPTIONS,
+                    )
+                    com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.isApproved(answer)
+                }
+            }
             val childHost = ChildAgentRunner(
                 create = { childSpec, _ ->
+                    val childVport = com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context) as com.example.shiina.cap.phone.vdisplay.VirtualScreenPort
+                    childVport.askMainScreen = askMainScreenFn
                     val childTools = toolDispatcher(
-                        PhoneScreenPort(com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context), context, muter = runMuter),
+                        PhoneScreenPort(childVport, context, muter = runMuter),
                         // P4: children share the main run's vision service (Shiina parity).
                         vision = visionService,
                         imageOps = com.example.shiina.media.BitmapImageOps,
@@ -767,6 +780,9 @@ class ChatLoopRunner(
             // Guest runs get none (owner screen content stays owner-only).
             val userScreens = if (guest) null else UserScreenCapture.filesFor(appCtx, effectiveConversationId)
             val vport = com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context) as com.example.shiina.cap.phone.vdisplay.VirtualScreenPort
+            vport.askMainScreen = askMainScreenFn
+            val selfPort = AndroidSelfPort(context).apply { askMainScreen = askMainScreenFn }
+            val phoneDataPort = AndroidPhoneDataPort(context).apply { askMainScreen = askMainScreenFn }
             val tools = toolDispatcher(
                 // P110–P112: wrapped port — inner AnyAppScreenPort implements
                 // list/launch/open-link/share/systems/wheel/diagnose/event;
@@ -791,10 +807,10 @@ class ChatLoopRunner(
                 conversationId = effectiveConversationId,
                 taskMemory = if (guest) null else runtime.taskMemory(),
                 // P116: self status + operate (open own pages via MainActivity contract).
-                self = AndroidSelfPort(context),
-                selfOperate = AndroidSelfPort(context),
+                self = selfPort,
+                selfOperate = selfPort,
                 // P123–P127: direct phone-data reads/writes (honest permission failures).
-                phoneData = AndroidPhoneDataPort(context),
+                phoneData = phoneDataPort,
                 // copy_media_to_workspace (P111-adjacent): needs this + sandbox;
                 // offered only when both are live (core checks sandboxAvailable).
                 mediaImporter = AndroidMediaImporter(context),

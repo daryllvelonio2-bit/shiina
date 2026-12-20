@@ -78,12 +78,21 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
 
     private val appContext = context.applicationContext
 
+    /**
+     * Late-bound confirmation callback wired by the run host. Called whenever
+     * a settings/uninstall page would have to fall back to the user's main
+     * screen because the virtual display is unavailable. Null = refuse.
+     */
+    @Volatile
+    var askMainScreen: (suspend (what: String) -> Boolean)? = null
+
     // ------------------------------------------------------------------ read
 
     /**
      * Open a settings/uninstall page on Shiina's virtual screen when it is
-     * up, instead of popping it onto the user's main screen; falls back to a
-     * plain start (and says so) when no helper could make the display.
+     * up, instead of popping it onto the user's main screen. When no helper
+     * could make the display, never blindly launch onto the main screen:
+     * ask via [askMainScreen] first and refuse cleanly if declined/headless.
      * Returns true when the page opened somewhere. Runs on the IO dispatcher
      * (every caller here already does).
      */
@@ -95,6 +104,10 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
                 com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.START_OK_COLD_IGNORED -> true
                 else -> false
             }
+        }
+        val what = uri?.let { "Opening $action ($it)" } ?: "Opening $action"
+        if (!com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.confirm(what, askMainScreen)) {
+            return false
         }
         val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         uri?.let { intent.data = Uri.parse(it) }
