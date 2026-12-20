@@ -730,11 +730,25 @@ class ChatLoopRunner(
                 val agent = loop
                 if (agent == null) false
                 else {
+                    val reason = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(context).error.value
                     val answer = agent.askUser(
-                        com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.promptFor(what),
+                        com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.promptFor(what, reason),
                         com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.OPTIONS,
                     )
-                    com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.isApproved(answer)
+                    when (com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.decide(answer)) {
+                        com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.Decision.OPEN_MAIN -> true
+                        com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.Decision.SETUP -> {
+                            runCatching {
+                                appCtx.startActivity(
+                                    android.content.Intent(appCtx, com.example.shiina.MainActivity::class.java)
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                        .putExtra(AndroidSelfPort.EXTRA_SELF_SCREEN, "phone_setup"),
+                                )
+                            }
+                            false
+                        }
+                        com.example.shiina.cap.phone.vdisplay.MainScreenLaunchGate.Decision.CANCEL -> false
+                    }
                 }
             }
             val childHost = ChildAgentRunner(

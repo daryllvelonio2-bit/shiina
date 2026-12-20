@@ -37,16 +37,36 @@ fun virtualScreenPort(context: Context): ScreenPort {
  * There is deliberately no persisted "remember main screen" choice.
  */
 object MainScreenLaunchGate {
+    const val SETUP_OPTION = "Set up virtual screen"
     const val OPEN_OPTION = "Open on main screen"
     const val CANCEL_OPTION = "Cancel"
     const val DECLINED_CODE = "main_screen_declined"
-    val OPTIONS: List<String> = listOf(OPEN_OPTION, CANCEL_OPTION)
+    val OPTIONS: List<String> = listOf(SETUP_OPTION, OPEN_OPTION, CANCEL_OPTION)
 
-    fun promptFor(what: String): String =
-        "Shiina's virtual screen isn't available right now. $what would open on your main screen instead. Allow this once?"
+    enum class Decision { OPEN_MAIN, SETUP, CANCEL }
 
-    fun isApproved(answer: String?): Boolean =
-        answer != null && answer.trim().equals(OPEN_OPTION, ignoreCase = true)
+    fun promptFor(what: String, reason: String? = null): String {
+        val why = when (reason) {
+            VirtualDisplayHost.NO_HELPER ->
+                "The phone helper (Shizuku / wireless debugging) isn't connected right now."
+            VirtualDisplayHost.CREATE_FAILED ->
+                "The phone helper is connected, but couldn't create Shiina's virtual screen."
+            else ->
+                "Shiina's virtual screen isn't available right now."
+        }
+        return "$why $what would open on your main screen instead. Set up the virtual screen, allow it on your main screen once, or cancel?"
+    }
+
+    fun decide(answer: String?): Decision {
+        val norm = answer?.trim().orEmpty()
+        return when {
+            norm.equals(OPEN_OPTION, ignoreCase = true) -> Decision.OPEN_MAIN
+            norm.equals(SETUP_OPTION, ignoreCase = true) -> Decision.SETUP
+            else -> Decision.CANCEL
+        }
+    }
+
+    fun isApproved(answer: String?): Boolean = decide(answer) == Decision.OPEN_MAIN
 
     suspend fun confirm(
         what: String,
