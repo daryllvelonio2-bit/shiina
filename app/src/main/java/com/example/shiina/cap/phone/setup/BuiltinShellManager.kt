@@ -256,8 +256,17 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub, private 
 
         override fun shizukuState(): ShizukuPlatformState = shizuku.state.value
 
-        /** Laptop-free self-start is available when the user turned auto-start on (key prepared or preparing). */
-        override fun canSelfStartShizuku(): Boolean = selfHosted()?.state?.value?.autoStart == true
+        /**
+         * Laptop-free self-start is available to **automatic** callers only when the
+         * key is already silently authorized (probe passed, no pending latch).
+         * Otherwise the watchdog must not offer the key: EMUI would raise the
+         * "Allow USB debugging" dialog again and again. The manual Settings
+         * buttons (Prepare / Start) remain the way to re-probe.
+         */
+        override fun canSelfStartShizuku(): Boolean {
+            val host = selfHosted() ?: return false
+            return host.state.value.autoStart && !host.state.value.authPending && host.state.value.authorized
+        }
 
         /**
          * Start Shizuku through Shiina's own loopback ADB identity (rish), then refresh

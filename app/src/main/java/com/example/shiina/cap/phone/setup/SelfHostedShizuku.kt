@@ -53,13 +53,26 @@ class SelfHostedShizuku(
         val busy: Boolean = false,
         val autoStart: Boolean = false,
         val lastMessage: String? = null,
-    )
+        /** Automatic starts are latched off after an unanswered ADB authorization;
 
-    private val _state = MutableStateFlow(State(autoStart = autoStartFile().exists()))
+[tool argument clipped when replayed: middle omitted]
+
+oading it in the constructor so a stale flag cannot spam the dialog on the
+     * first launch either way.
+     */
     val state: StateFlow<State> = _state.asStateFlow()
 
     @Volatile private var monitorStarted = false
     @Volatile private var lastStartAttempt = 0L
+
+    /**
+     * Keys whose loopback ADB authorization is too
+
+[tool argument clipped when replayed: middle omitted]
+
+_auth_pending_${fp}.flag
+        return File(app.filesDir, "shizuku-$action-$fp.flag")
+    }
 
     private val dir: File? get() = app.getExternalFilesDir(null)?.let { File(it, DIR) }
 
@@ -123,6 +136,56 @@ class SelfHostedShizuku(
         return LocalAdbShell(privateKey, publicKey)
     }
 
+    /** Fingerprint
+
+[tool argument clipped when replayed: middle omitted]
+
+er or latch file is unreadable: treated as not ready, so nothing automatic runs until the manual buttons re-probe. */
+    private suspend fun adbReadyNow(): Boolean {
+        val key = keyPair() ?: return false
+        val fingerprint = keyFingerprint(key.second)
+        if (flagFile("pending", fingerprint).exists() || flagFile("unavailable", fingerprint).exists()) return false
+        val shell = LocalAdbShell(key.first, key.second)
+        return try {
+            shell.run("echo shiina-adb-probe").output.contains("shiina-adb-probe")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Automatic start gate: ready key, no pending latch, and the engine/monitor must
+     * prove adbd accepts the key silently before any automatic call may offer it.
+     */
+    suspend fun canStartAutomatically(): Boolean =
+        _state.value.autoStart && !_state.value.authPending && adbReadyNow()
+
+    /** Record an authorization outcome observed while offering the key; returns
+
+[tool argument clipped when replayed: middle omitted]
+
+ningerprint()).exists()
+    }
+
+    /** Clear both latches for the current key (manual Prepare/Start taps only). */
+    private fun clearAuthLatches() {
+        val fp = currentFingerprint() ?: return
+        runCatching { flagFile("pending", fp).delete() }
+        runCatching { flagFile("unavailable", fp).delete() }
+        _state.value = _state.value.copy(authPending = false, authorized = false)
+    }
+
+    /**
+
+[tool argument clipped when replayed: middle omitted]
+
+if (_state.value.autoStart) startMonitor()
+        if (enabled) {
+            // Fresh user intent re-arms exactly one automatic attempt.
+            scope.launch { if (canStartAutomatically()) start() }
+        }
+    }
+
     private fun prepareFiles() {
         val target = dir ?: error("external files dir unavailable")
         target.mkdirs()
@@ -174,47 +237,72 @@ class SelfHostedShizuku(
         scope.launch {
             while (true) {
                 delay(10_000L)
-                if (!_state.value.autoStart || shizukuRunning() || _state.value.busy) continue
+                if (!_state.value.autoStart || _state.value.authPending || shizukuRunning() || _state.value.busy) continue
                 if (android.os.SystemClock.elapsedRealtime() - lastStartAttempt < 30_000L) continue
                 lastStartAttempt = android.os.SystemClock.elapsedRealtime()
-                start()
+                // Probe first: offering an untrusted key would raise the system
+                // dialog, which automatic code must never do repeatedly.
+                if (canStartAutomatically()) start()
             }
         }
     }
 
-    /** Called when the app starts or the Shizuku binder dies; only acts when the user enabled auto-start. */
+    /**
+     * Called when the app starts or the Shizuku binder dies; only acts when the user
+     * enabled auto-start **and** the key is already silently authorized.
+     */
     fun autoStartIfEnabled() {
         if (!_state.value.autoStart) return
         startMonitor()
-        if (!shizukuRunning()) scope.launch { start() }
+        if (!shizukuRunning()) scope.launch { if (canStartAutomatically()) start() }
+
     }
 
-    /** Generate the key, export rish, and test the ADB authorization (adbd prompts on first use). */
-    fun prepare() = scope.launch {
-        mutex.withLock {
+    /**
+     * Generate the key, export rish, and test the ADB authorization (adbd prompts on first use).
+     *
+     * This is a **manual** action (the Settings button): it may offer the key once,
+     * which is when the system dialog legitimately appears. An unanswered
+
+[tool argument clipped when replayed: middle omitted]
+
             setBusy(true)
             try {
                 withContext(Dispatchers.IO) {
                     createKey()
+                    clearAuthLatches()
                     prepareFiles()
+                    val adb = adb() ?: error("ADB identity unavailable")
                     val result = try {
-                        adb()?.run(LocalAdbShell.withExitCode("echo shiina-adb-ready"))
+                        adb.run(LocalAdbShell.withExitCode("echo shiina-adb-ready"))
                     } catch (e: Exception) {
-                        // Not authorized yet (dialog pending) or adbd TCP is off: both are
-                        // recoverable, neither is a preparation failure of the key/files.
-                        _state.value = _state.value.copy(
-                            keyReady = keyPair() != null,
-                            authorized = false,
-                            lastMessage = "Approve the 'Allow USB debugging' dialog, or plug in once and run: adb tcpip 5555",
-                        )
+                        if (isAuthPending(e)) {
+                            recordAuthPending()
+                            _state.value = _state.value.copy(
+                                keyReady = keyPair() != null,
+                                authorized = false,
+                                authPending = true,
+                                lastMessage = "Approve the 'Allow USB debugging' dialog once, then tap Prepare again. " +
+                                    "EMUI may ask again after a reboot; Shiina will not keep asking on its own.",
+                            )
+                        } else {
+                            recordAuthUnavailable()
+                            _state.value = _state.value.copy(
+                                keyReady = keyPair() != null,
+                                authorized = false,
+                                lastMessage = "Local ADB is unavailable (adbd TCP may be off after a reboot). " +
+                                    "Plug in once and run: adb tcpip 5555 — then tap Prepare again.",
+                            )
+                        }
                         return@withContext
-                    } ?: error("ADB identity unavailable")
+                    }
                     val authorized = result.output.contains("shiina-adb-ready")
                     _state.value = _state.value.copy(
                         keyReady = true,
                         authorized = authorized,
+                        authPending = !authorized,
                         lastMessage = if (authorized) "ADB authorized; Shiina can start Shizuku itself"
-                        else "Approve the 'Allow USB debugging' dialog, then retry",
+                        else "Approve the 'Allow USB debugging' dialog, then tap Prepare again",
                     )
                     if (authorized) {
                         // One tap sets up the whole laptop-free path: remember auto-start
@@ -246,23 +334,45 @@ class SelfHostedShizuku(
         try {
             withContext(Dispatchers.IO) {
                 createKey()
+                clearAuthLatches()
                 prepareFiles()
                 val shell = adb() ?: error("ADB identity unavailable")
                 val target = dir ?: error("external files dir unavailable")
                 val rish = File(target, "rish").absolutePath
                 val command = "RISH_APPLICATION_ID=com.android.shell sh $rish -c 'echo shizuku-started'"
-                val result = shell.run(LocalAdbShell.withExitCode(command))
+                val result = try {
+                    shell.run(LocalAdbShell.withExitCode(command))
+                } catch (e: Exception) {
+                    if (isAuthPending(e)) {
+                        recordAuthPending()
+                        _state.value = _state.value.copy(
+                            authorized = false,
+                            authPending = true,
+                            lastMessage = "Waiting for 'Allow USB debugging' approval. Tap Prepare once in Settings; Shiina will not keep asking.",
+                        )
+                    } else {
+                        recordAuthUnavailable()
+                        _state.value = _state.value.copy(
+                            authorized = false,
+                            lastMessage = "Local ADB unavailable (adbd TCP may be off). Plug in once: adb tcpip 5555",
+                        )
+                    }
+                    throw e
+                }
                 started = result.output.contains("shizuku-started") || shizukuRunning()
                 refreshShizuku()
                 _state.value = _state.value.copy(
                     authorized = true,
+                    authPending = false,
                     shizukuRunning = shizukuRunning(),
                     lastMessage = if (started) "Shizuku started by Shiina; phone control is ready without a PC"
                     else result.output.trim().ifEmpty { "Shizuku did not start" },
                 )
             }
         } catch (e: Exception) {
-            _state.value = _state.value.copy(lastMessage = e.message ?: "Could not start Shizuku")
+            if (!isAuthPending(e)) {
+                _state.value = _state.value.copy(lastMessage = _state.value.lastMessage ?: (e.message ?: "Could not start Shizuku"))
+            }
         }
         return started || shizukuRunning()
     }
@@ -289,6 +399,8 @@ class SelfHostedShizuku(
             keyReady = keyPair() != null,
             shizukuRunning = shizukuRunning(),
             autoStart = autoStartFile().exists(),
+            authPending = authPendingNow(),
+            authorized = _state.value.authorized && !authPendingNow(),
         )
     }
 
