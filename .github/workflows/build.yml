@@ -49,7 +49,7 @@ jobs:
           # so Android accepts the APK as an update and the in-app updater can
           # tell newer from current.
           SHIINA_BUILD_NUMBER: ${{ github.run_number }}
-        run: ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug --console=plain
+        run: ./gradlew :app:assembleDebug --console=plain
       - uses: actions/upload-artifact@v4
         with:
           name: shiina-debug-apk

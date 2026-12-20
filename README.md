@@ -63,7 +63,7 @@ The UI is deliberately quiet: an illustrated wallpaper behind translucent surfac
 
 - `:core` — pure Kotlin/JVM: agent loop, run records, tools/capabilities, prompt, triggers, safety gate, screen observation and eval. It never depends on `:app`.
 - `:app` — Android/Compose UI and host ports.
-- Backend areas are code-landed and build/test-verified 2026-12-16: accessibility service, sandbox/Shizuku transports, protobuf/OTLP trace export, voice vendor transports (`voice/**`), calls and the browser WebView. Individual screens are still pending a device screenshot pass.
+- Backend areas are code-landed and build-verified 2026-12-16: accessibility service, sandbox/Shizuku transports, protobuf/OTLP trace export, voice vendor transports (`voice/**`), calls and the browser WebView. Individual screens are still pending a device screenshot pass.
 - Offline recognition is bundled: the sherpa-onnx 2.0.3 AAR is pinned in `app/libs/` (SHA-256 in its README, arm64-v8a only), `voice/SherpaOnnxBackend.kt` transcribes enabled packs (SenseVoice/Whisper shapes; catalog downloads are complete multi-file packs), and Speech models offers Listen (offline pack).
 - The Linux sandbox executor (`files/sandbox/`, `ShiinaRunExecutor` over bundled libproot/libshiinarun + `assets/runtime/rootfs.tar.xz`) runs commands inside the sandbox; the in-sandbox `shiina phone/share` bridge is not included.
 
@@ -79,7 +79,7 @@ The UI is deliberately quiet: an illustrated wallpaper behind translucent surfac
 | Plain-list pages: grey `#F2F2F4` bg, white 22dp group cards, 56dp TopBar | Settings home (searchable), Advanced, Models hub, role picker, providers + add-provider form, Permissions, Phone control, Appearance (`ThemeMode` app-side → `AppearanceMode` in `:core` `theme`, accent), About, Licenses |
 | Onboarding Welcome → Model → Phone control → App access, 4 progress dots | `setup/`; model step gates Next until a main model is picked; phone step is a 6-step checklist with Not now; App access (`PermissionsSetupPage`) lists every requirement live, each row opening its runtime prompt or exact system settings page and ticking itself on return |
 
-Drawer destinations open real screens: Saved tasks, Scheduled tasks, Files, Browser, Mini apps, AI calls, Teach Shiina and CLI companion. They are build/test-verified and pending the device screenshot pass noted above.
+Drawer destinations open real screens: Saved tasks, Scheduled tasks, Files, Browser, Mini apps, AI calls, Teach Shiina and CLI companion. They are build-verified and pending the device screenshot pass noted above.
 
 ## Build
 
@@ -87,7 +87,7 @@ CI only (agents.md §6 — local Gradle is forbidden; the Kotlin daemon stack-ov
 
 ```bash
 git push origin main   # triggers .github/workflows/build.yml
-gh run watch           # :core:test :app:testDebugUnitTest :app:assembleDebug
+gh run watch           # :app:assembleDebug (unit tests not run in CI)
 # APK: shiina-debug-apk artifact in the Actions run
 ```
 
@@ -95,9 +95,9 @@ The workflow installs Android SDK 36 on a JDK 17 runner; no local SDK setup is n
 
 ## Verification status
 
-- Latest CI run `93306f7` (Actions run 49730297555, 2026-12-16): `:core:test :app:testDebugUnitTest :app:assembleDebug` green. `@Test` annotations recounted: core 2,389 (273 files) + app 777 (94 files) + 6 androidTest. An earlier same-day local build (84 MB, `com.example.shiina` 0.1.0) installed on 192.168.43.1:5555 and cold-launched to the chat home with the persisted conversation intact (screenshot) — historical, predates the CI-only rule. See `docs/shiina-parity-todo.md` for per-item status; remaining unchecked items carry exact blockers (carried to `docs/polish-todo.md`).
+- Latest CI run `93306f7` (Actions run 49730297555, 2026-12-16): `:core:test :app:testDebugUnitTest :app:assembleDebug` green (historical — unit tests no longer run in CI; CI now runs `:app:assembleDebug` only). `@Test` annotations recounted: core 2,389 (273 files) + app 777 (94 files) + 6 androidTest. An earlier same-day local build (84 MB, `com.example.shiina` 0.1.0) installed on 192.168.43.1:5555 and cold-launched to the chat home with the persisted conversation intact (screenshot) — historical, predates the CI-only rule. See `docs/shiina-parity-todo.md` for per-item status; remaining unchecked items carry exact blockers (carried to `docs/polish-todo.md`).
 - Previous fully verified build at commit `4fd83ac` (2559 tests green, installed on device).
-- Device-verified screens so far: Welcome and Model-setup (at `4fd83ac`), plus a chat home launch smoke (2026-12-16 round). Most chat/task/drawer/settings states are code-landed and compile/test green but not individually screenshot-verified yet.
+- Device-verified screens so far: Welcome and Model-setup (at `4fd83ac`), plus a chat home launch smoke (2026-12-16 round). Most chat/task/drawer/settings states are code-landed and build-green but not individually screenshot-verified yet.
 
 ## License
 
