@@ -66,6 +66,8 @@ data class TimelineStep(
     val timingLabel: String = "",
     val said: String = "",
     val activities: List<String> = emptyList(),
+    /** The actual command/path/url this step ran and what it did; see [TimelineStepDetail]. */
+    val detail: TimelineStepDetail? = null,
 )
 
 /** Recorded timings for one step. Copy of Shiina's timeline-local `StepTiming` (not Shiina core's breakdown `StepTiming`). */
@@ -75,6 +77,27 @@ data class TimelineStepTiming(
     val retryMs: Long = 0,
 ) {
     val totalMs: Long? get() = if (modelMs != null && toolMs != null) modelMs + toolMs else null
+}
+
+/**
+ * What a step actually ran, for the process/step lists: the human action
+ * ([verbLabel], e.g. "Run shell command") plus the real argument it acted
+ * on — the actual command, file path, URL, package, search text, typed
+ * text or question — never the raw tool name (`run_command` alone tells
+ * the user nothing). [effectLabel] says what happened ("Worked" /
+ * "No change" / the error words). Empty fields are omitted, never faked.
+ */
+data class TimelineStepDetail(
+    val verbLabel: String,
+    val argument: String? = null,
+    val effectLabel: String? = null,
+) {
+    /** One line for a step row: "Run shell command · ls -l /workspace · Worked". */
+    fun line(): String = listOfNotNull(
+        verbLabel.takeIf { it.isNotBlank() },
+        argument?.takeIf { it.isNotBlank() },
+        effectLabel?.takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
 }
 
 fun buildTimeline(
@@ -136,6 +159,35 @@ fun actionLabel(tool: String?, target: String?, detail: String?, appName: String
         else -> detail.orEmpty()
     }
 }
+
+/**
+ * The real argument a step acted on, read from its recorded call
+ * arguments ([argsJson] is already redacted in the record). This is what
+ * makes a process row say the actual command (`ls -l`), file path, URL
+ * or package instead of a blind tool name. Keys checked in order:
+ * command first (a shell command is the whole point of the step), then
+ * path/url/package/query/text and friends. Element refs (`@e40`) are
+ * model-only and never shown.
+ */
+fun stepArgument(argsJson: String?): String? {
+    val o = argsJson?.let(::parseObject) ?: return null
+    return ARG_KEYS.firstNotNullOfOrNull { k ->
+        (o[k] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() && !it.startsWith("@") }
+    }?.let(::clipStepArgument)
+}
+
+private val ARG_KEYS = listOf(
+    "command", "path", "url", "package", "query", "pattern", "text", "value",
+    "name", "title", "key", "direction", "answer", "reason", "source", "script",
+)
+
+/** A command/path can be long; keep the row readable and say it was cut. */
+private fun clipStepArgument(s: String): String {
+    val oneLine = s.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+    return if (oneLine.length <= STEP_ARG_MAX) oneLine else oneLine.take(STEP_ARG_MAX) + "…"
+}
+
+private const val STEP_ARG_MAX = 120
 
 /** "about X · model Y · action Z [· incl. retries W]" — copy of Shiina's `timingLabel`. */
 fun timingLabel(modelMs: Long?, toolMs: Long?, retryMs: Long = 0): String {
@@ -263,6 +315,10 @@ private class StepRow(
     var said: String = "",
     var tool: String? = null,
     var detail: String? = null,
+    /** Raw tool name as recorded (`run_command`), kept so the detail line can be built after labels resolve. */
+    var rawTool: String? = null,
+    /** The actual argument (command/path/url/…) from the recorded call. */
+    var argument: String? = null,
     var resultLabel: String? = null,
     var targetName: String? = null,
     val activities: MutableList<ActivityRow> = mutableListOf(),
@@ -285,7 +341,11 @@ private fun buildSteps(events: List<RunEvent>, toolLabel: (String) -> String): L
                 val row = at(e.step)
                 row.said = listOf(row.said, e.text.trim()).filter { it.isNotEmpty() }.joinToString(" ")
                 row.tool = e.tool?.let(toolLabel) ?: row.tool
+                row.rawTool = e.tool ?: row.rawTool
                 row.detail = e.argsJson?.let(::detailOf) ?: row.detail
+                // The actual command/path/url this step ran — shown on the
+                // row so it never reads as a blind tool name.
+                stepArgument(e.argsJson)?.let { if (row.argument == null) row.argument = it }
             }
         }
         is RunEvent.ToolResult -> {
@@ -345,6 +405,18 @@ private fun buildSteps(events: List<RunEvent>, toolLabel: (String) -> String): L
             }
         }
         val title = action.ifBlank { row.resultLabel.orEmpty() }.ifBlank { clipSaid(row.said) }
+        // Human verb + the real argument + what happened. The verb is the
+        // resolved label (never the raw `run_command`); when no tool was
+        // recorded the observed target stands in.
+        val verbLabel = row.tool ?: row.activities.firstOrNull()?.label
+        val effect = row.resultLabel ?: row.activities.firstNotNullOfOrNull { effectLabel(it.effect).takeIf(String::isNotBlank) }
+        val stepDetail = if (!verbLabel.isNullOrBlank() || !row.argument.isNullOrBlank() || !effect.isNullOrBlank()) {
+            TimelineStepDetail(
+                verbLabel = verbLabel.orEmpty(),
+                argument = row.argument,
+                effectLabel = effect,
+            )
+        } else null
         TimelineStep(
             step = step,
             title = title,
@@ -353,6 +425,7 @@ private fun buildSteps(events: List<RunEvent>, toolLabel: (String) -> String): L
             timingLabel = timingText,
             said = row.said,
             activities = row.activities.map(::formatActivity),
+            detail = stepDetail,
         )
     }
 }
@@ -390,7 +463,7 @@ private const val SAID_MAX = 80
 
 private fun clipSaid(s: String) = if (s.length <= SAID_MAX) s else s.takeWhole(SAID_MAX) + "…"
 
-private val DETAIL_KEYS = listOf("text", "package", "query", "key", "direction", "ref", "answer", "reason")
+private val DETAIL_KEYS = listOf("command", "path", "url", "text", "package", "query", "key", "direction", "ref", "answer", "reason")
 
 private fun detailOf(argsJson: String): String? {
     val o = parseObject(argsJson) ?: return null

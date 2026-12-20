@@ -48,7 +48,8 @@ import com.example.shiina.ui.theme.ShiinaType
 fun HowItWentRoute(state: ChatState, taskId: String, onBack: () -> Unit) {
     val events by state.runEventsFlow(taskId).collectAsState()
     val taskState by state.runStateFlow(taskId).collectAsState()
-    val (header, steps) = remember(events, taskState) { buildTimeline(events, taskState) }
+    val tools = remember { com.example.shiina.ui.ToolLabels() }
+    val (header, steps) = remember(events, taskState) { buildTimeline(events, taskState, toolLabel = tools::label) }
     HowItWentPage(header = header, steps = steps, onBack = onBack)
 }
 

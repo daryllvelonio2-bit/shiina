@@ -48,7 +48,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import com.example.shiina.cap.phone.vdisplay.VirtualScreenPanel
 import com.example.shiina.core.agent.TaskState
 import com.example.shiina.core.run.ManualControl
 import com.example.shiina.core.run.record.RunEvent
@@ -66,7 +65,8 @@ import kotlin.math.roundToInt
  * A12/A13/A14 run detail page. Renders buildTimeline(runEvents) — label,
  * elapsed, typed/tapped inputs (detailOf activities), outcome — plus the
  * real screenshot bitmap only when one was recorded (screenshotPng bytes
- * from the a11y port; never a placeholder image). Live while running:
+ * from the a11y port; never a placeholder image), shown as a small
+ * thumbnail that taps through to a full-screen zoom. Live while running:
  * collects the task's events/state StateFlows.
  *
  * Full-details typing appends via ChatState.queueSteer (the steer path, so
@@ -81,7 +81,8 @@ fun RunDetailPage(
 ) {
     val events by state.runEventsFlow(taskId).collectAsState()
     val taskState by state.runStateFlow(taskId).collectAsState()
-    val (header, steps) = remember(events, taskState) { buildTimeline(events, taskState) }
+    val tools = remember { com.example.shiina.ui.ToolLabels() }
+    val (header, steps) = remember(events, taskState) { buildTimeline(events, taskState, toolLabel = tools::label) }
     var zoomPng by remember { mutableStateOf<ByteArray?>(null) }
     // P29/P61: this page's takeover caller (below), mounting the same
     // InteractiveOperationScreen ChatScreen mounts from DeskPill.
@@ -108,17 +109,26 @@ fun RunDetailPage(
                 }
             }
         }
-        VirtualScreenPanel()
+        // No live Shiina-screen panel on this page: the agent screen is the
+        // chat's AgentPip (and its full-screen view), not a second live
+        // preview buried in the process record.
         if (screenshot != null) {
             GroupLabel("Screenshot")
             val bmp = remember(screenshot) { screenshot?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
             if (bmp != null) {
-                Image(
-                    bitmap = bmp.asImageBitmap(), contentDescription = "Run screenshot",
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                        .clickable { zoomPng = screenshot },
-                )
+                Row(verticalAlignment = Alignment.Top) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(), contentDescription = "Run screenshot thumbnail",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(72.dp, 96.dp).clip(RoundedCornerShape(12.dp))
+                            .clickable { zoomPng = screenshot },
+                    )
+                    Text(
+                        "Tap the thumbnail to view full screen.",
+                        style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+                        modifier = Modifier.padding(start = 12.dp, top = 4.dp),
+                    )
+                }
             } else {
                 Text("Screenshot recorded but could not be decoded.", style = ShiinaType.Caption, color = LocalShiinaColors.current.bad)
             }
@@ -259,11 +269,12 @@ private fun RunDetailSteerField(state: ChatState) {
  * no close button, no captions). Drag the picture to move the window, use
  * the magnifying-glass buttons at the bottom-right to step the window
  * smaller/bigger (clamped to the phone screen), drag its corner to resize
- * it by hand, or tap maximize to fill the chat area. Tap it to open the run
- * detail. Triple-tap collapses it to the small [ClosedPipChip] circle (the
- * caller positions that circle below the chat header's three-dots button);
- * tapping the circle reopens the window at its default place. A single tap
- * opens the run detail once the triple-tap window (350ms) has passed.
+ * it by hand, or tap maximize for a true full-screen view. Tap it to open
+ * the run detail. Triple-tap collapses it to the small [ClosedPipChip]
+ * circle (the caller positions that circle below the chat header's
+ * three-dots button); tapping the circle reopens the window at its default
+ * place. A single tap opens the run detail once the triple-tap window
+ * (350ms) has passed.
  * Until the user resizes it by hand, the window follows the frame's aspect
  * ratio — wide for desktop/landscape frames, tall for phone frames — and
  * the picture is fitted whole (ContentScale.Fit), never cropped.
@@ -287,7 +298,11 @@ fun AgentPip(
     // Bottom-right magnifier steppers: stepped scale over the base size,
     // clamped so the window never grows past the phone screen.
     var pipScale by remember { mutableFloatStateOf(1f) }
-    var maximized by remember { mutableStateOf(false) }
+    // True full-screen (immersive) view, shown in a dialog that covers the
+    // whole window. The maximize button only enters this view, and only
+    // its own restore control (or system Back) leaves it — a tap there
+    // never falls through to the frame tap that opens the run detail.
+    var fullscreen by remember { mutableStateOf(false) }
     val config = LocalConfiguration.current
     val maxWindowWidthDp = (config.screenWidthDp - 20).coerceAtLeast(140).toFloat()
     val maxWindowHeightDp = (config.screenHeightDp - 150).coerceAtLeast(120).toFloat()
@@ -321,7 +336,7 @@ fun AgentPip(
     }
     // Reopening from the collapsed chip always starts windowed.
     androidx.compose.runtime.LaunchedEffect(collapsed) {
-        if (collapsed) maximized = false
+        if (collapsed) fullscreen = false
     }
     val shownWidthDp = (widthDp * pipScale).coerceIn(120f, maxWindowWidthDp)
     val shownHeightDp = (heightDp * pipScale).coerceIn(100f, maxWindowHeightDp)
@@ -334,15 +349,9 @@ fun AgentPip(
         return
     }
     Box(
-        (if (maximized) {
-            // Maximize: fill the chat area (the caller's alignment/padding
-            // still insets it below the header); frame fitted whole inside.
-            modifier.fillMaxSize()
-        } else {
-            modifier
-                .offset { IntOffset(dragX.roundToInt(), dragY.roundToInt()) }
-                .size(shownWidthDp.dp, shownHeightDp.dp)
-        })
+        modifier
+            .offset { IntOffset(dragX.roundToInt(), dragY.roundToInt()) }
+            .size(shownWidthDp.dp, shownHeightDp.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(c.surface)
             .border(1.dp, if (awaitingUser) c.warnSolid else c.edge, RoundedCornerShape(14.dp))
@@ -373,15 +382,13 @@ fun AgentPip(
     ) {
         Box(
             Modifier.fillMaxSize()
-                .then(
-                    if (maximized) Modifier else Modifier.pointerInput(Unit) {
-                        detectDragGestures { change, drag ->
-                            change.consume()
-                            dragX += drag.x
-                            dragY += drag.y
-                        }
-                    },
-                ),
+                .pointerInput(Unit) {
+                    detectDragGestures { change, drag ->
+                        change.consume()
+                        dragX += drag.x
+                        dragY += drag.y
+                    }
+                },
             contentAlignment = Alignment.Center,
         ) {
             if (bmp != null) {
@@ -395,45 +402,45 @@ fun AgentPip(
             )
         }
         // Corner-drag resize (by hand), under the visible controls.
-        if (!maximized) {
-            Box(
-                Modifier.align(Alignment.BottomEnd).size(40.dp)
-                    .pointerInput(Unit) {
-                        detectDragGestures { change, drag ->
-                            change.consume()
-                            resized = true
-                            widthDp = (widthDp + drag.x.toDp().value).coerceIn(140f, 400f)
-                            heightDp = (heightDp + drag.y.toDp().value).coerceIn(120f, 560f)
-                        }
-                    },
-            )
-        }
+        Box(
+            Modifier.align(Alignment.BottomEnd).size(40.dp)
+                .pointerInput(Unit) {
+                    detectDragGestures { change, drag ->
+                        change.consume()
+                        resized = true
+                        widthDp = (widthDp + drag.x.toDp().value).coerceIn(140f, 400f)
+                        heightDp = (heightDp + drag.y.toDp().value).coerceIn(120f, 560f)
+                    }
+                },
+        )
         // Bottom-right controls: magnifier − shrinks, magnifier + enlarges,
-        // corners maximize/restore. In maximized view only restore shows.
+        // corners open the true full-screen view. Taps on these buttons are
+        // consumed here so they never fall through to the frame tap above
+        // (which would open the run detail).
         Row(
             Modifier.align(Alignment.BottomEnd).padding(6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (!maximized) {
-                PipControlButton(
-                    icon = ShiinaIcons.SearchMinus,
-                    description = "Make agent screen smaller",
-                ) { stepPipScale(1f / 1.2f) }
-                PipControlButton(
-                    icon = ShiinaIcons.SearchPlus,
-                    description = "Make agent screen bigger",
-                ) { stepPipScale(1.2f) }
-                PipControlButton(
-                    icon = ShiinaIcons.Maximize,
-                    description = "Maximize agent screen",
-                ) { maximized = true }
-            } else {
-                PipControlButton(
-                    icon = ShiinaIcons.Minimize,
-                    description = "Restore agent screen size",
-                ) { maximized = false }
-            }
+            PipControlButton(
+                icon = ShiinaIcons.SearchMinus,
+                description = "Make agent screen smaller",
+            ) { stepPipScale(1f / 1.2f) }
+            PipControlButton(
+                icon = ShiinaIcons.SearchPlus,
+                description = "Make agent screen bigger",
+            ) { stepPipScale(1.2f) }
+            PipControlButton(
+                icon = ShiinaIcons.Maximize,
+                description = "Full screen agent screen",
+            ) { fullscreen = true }
         }
+    }
+    if (fullscreen) {
+        AgentFullscreenDialog(
+            bmp = bmp,
+            awaitingUser = awaitingUser,
+            onClose = { fullscreen = false },
+        )
     }
 }
 
@@ -453,6 +460,74 @@ private fun PipControlButton(
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = description, tint = c.ink, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/**
+ * True full-screen agent screen: a transparent, edge-to-edge dialog over
+ * the whole window with the live frame fitted whole (never cropped) and
+ * only a restore button — system Back also leaves it. Status and
+ * navigation bars are hidden while it is up (immersive sticky). The frame
+ * is the latest one the caller captured; no navigation happens here.
+ */
+@Composable
+private fun AgentFullscreenDialog(
+    bmp: android.graphics.Bitmap?,
+    awaitingUser: Boolean,
+    onClose: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val activity = context as? android.app.Activity
+        val window = activity?.window
+        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, it.decorView) }
+        val wasStatus = controller?.isAppearanceLightStatusBars
+        val wasNav = controller?.isAppearanceLightNavigationBars
+        controller?.hide(androidx.core.view.WindowInsetsCompat.Type.statusBars() or
+            androidx.core.view.WindowInsetsCompat.Type.navigationBars())
+        controller?.systemBarsBehavior =
+            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        onDispose {
+            controller?.show(androidx.core.view.WindowInsetsCompat.Type.statusBars() or
+                androidx.core.view.WindowInsetsCompat.Type.navigationBars())
+            if (wasStatus != null) controller.isAppearanceLightStatusBars = wasStatus
+            if (wasNav != null) controller.isAppearanceLightNavigationBars = wasNav
+        }
+    }
+    androidx.activity.compose.BackHandler { onClose() }
+    Dialog(
+        onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Box(
+            Modifier.fillMaxSize().background(Color.Black)
+                .border(2.dp, if (awaitingUser) c.warnSolid else Color.Transparent),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(), contentDescription = "Live agent screen, full screen",
+                    contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text(
+                    "No agent screen frame yet.",
+                    style = ShiinaType.Body, color = Color.White,
+                )
+            }
+            // Restore: the only way back (besides system Back). Tapping the
+            // frame itself does nothing — it must never open the run detail.
+            Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+                PipControlButton(
+                    icon = ShiinaIcons.Minimize,
+                    description = "Exit full screen",
+                ) { onClose() }
+            }
         }
     }
 }
