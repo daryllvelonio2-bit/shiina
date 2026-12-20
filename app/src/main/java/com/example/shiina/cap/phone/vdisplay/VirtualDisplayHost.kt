@@ -46,6 +46,15 @@ import java.io.ByteArrayOutputStream
  * [SHELL_RETRY_MS] of the last attempt, and callers fall back to the user's
  * screen.
  *
+ * The task-end finish ([AppsAfterTaskEnd.finish] via the helper's
+ * `finishDisplay`) releases the helper-side display as its last step, so the
+ * id cached here dies with each finished task. [finishCurrentAtTaskEnd]
+ * therefore drops the cached id/reader after a successful finish (and the
+ * launch paths retry once on a fresh display if the helper answers
+ * [START_ERROR]), so the next task rebuilds the screen instead of launching
+ * onto a dead id forever. The display itself is not kept up across tasks;
+ * only the shell binding is, and its refcount is untouched by this.
+ *
  * An app left open here is closed automatically after [IDLE_CLOSE_MS] with
  * no activity on this screen (no launch, tap, key, stroke, typing or read):
  * the idle watchdog closes what is open via [home], like the panel's Home
@@ -131,39 +140,7 @@ class VirtualDisplayHost private constructor(context: Context) {
             return@withLock null
         }
         if (binding?.shell?.value != null) missedAt = 0L
-        val shell = shellFor()
-        if (shell == null) {
-            missedAt = SystemClock.uptimeMillis()
-            _error.value = NO_HELPER
-            AgentScreenLog.record("display_create_failed", "no helper connected (binder wait ${SHELL_WAIT_MS}ms); error=$NO_HELPER")
-            return@withLock null
-        }
-        val r = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, MAX_IMAGES)
-        // Attach the listener before the display exists: a frame produced before
-        // the listener is set is never notified, and a static screen then leaves
-        // the buffer queue full and starves every later frame.
-        startPump(r)
-        val id = withContext(Dispatchers.IO) {
-            runCatching { shell.createDisplay(r.surface, width, height, DPI) }.getOrDefault(-1)
-        }
-        if (id <= 0) {
-            pump?.quitSafely()
-            pump = null
-            runCatching { r.close() }
-            missedAt = SystemClock.uptimeMillis()
-            _error.value = CREATE_FAILED
-            Log.w(TAG, "createDisplay returned $id")
-            AgentScreenLog.record("display_create_failed", "helper refused: createDisplay=$id; error=$CREATE_FAILED")
-            return@withLock null
-        }
-        reader = r
-        _displayId.value = id
-        _error.value = null
-        missedAt = 0L
-        Log.i(TAG, "Shiina's screen is up on display $id (${width}x$height)")
-        AgentScreenLog.record("display_up", "display $id ${width}x$height @${DPI}dpi created by helper")
-        startIdleWatchdog()
-        id
+        buildDisplayLocked()
     }
 
     /** Take Shiina's screen down: stop the frames, drop the display, let the helper go. */
@@ -373,15 +350,36 @@ class VirtualDisplayHost private constructor(context: Context) {
             AgentScreenLog.record("launch_failed", "pkg=$packageName cold=$cold no helper on display $id")
             return START_ERROR
         }
-        val code = withContext(Dispatchers.IO) {
+        var code = withContext(Dispatchers.IO) {
             runCatching { if (cold) shell.restartApp(id, packageName) else shell.startApp(id, packageName) }
                 .getOrDefault(START_ERROR)
+        }
+        // Stale display recovery: the helper answers START_ERROR for every
+        // launch path when the id died under us (its task-end finish released
+        // it, or a disconnect/reconnect left it unknown). isDisplayAlive can
+        // tell them apart (START_ERROR there vs. a returned Int), so only a
+        // dead display triggers the one rebuild-and-retry; a live display
+        // with a real START_ERROR keeps the original code.
+        if (code == START_ERROR) {
+            val alive = withContext(Dispatchers.IO) {
+                runCatching { shell.isDisplayAlive(id) }.isSuccess
+            }
+            if (!alive) {
+                val fresh = recreateDisplay(id)
+                if (fresh != null && fresh != id) {
+                    code = withContext(Dispatchers.IO) {
+                        runCatching { if (cold) shell.restartApp(fresh, packageName) else shell.startApp(fresh, packageName) }
+                            .getOrDefault(START_ERROR)
+                    }
+                    AgentScreenLog.record("launch_retry_fresh", "pkg=$packageName cold=$cold old=$id fresh=$fresh code=$code(${startCodeLabel(code)})")
+                }
+            }
         }
         if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
         val top = if (code == START_OK || code == START_OK_COLD_IGNORED) topPackageRaw() else null
         AgentScreenLog.record(
             "launch",
-            "pkg=$packageName cold=$cold display=$id code=$code(${startCodeLabel(code)}) topAfter=$top",
+            "pkg=$packageName cold=$cold display=${_displayId.value} code=$code(${startCodeLabel(code)}) topAfter=$top",
         )
         return code
     }
@@ -398,14 +396,28 @@ class VirtualDisplayHost private constructor(context: Context) {
             AgentScreenLog.record("open_view_failed", "action=$action uri=$uri pkg=$packageName no helper on display $id")
             return START_ERROR
         }
-        val code = withContext(Dispatchers.IO) {
+        var code = withContext(Dispatchers.IO) {
             runCatching { shell.startView(id, action, uri, packageName) }.getOrDefault(START_ERROR)
+        }
+        if (code == START_ERROR) {
+            val alive = withContext(Dispatchers.IO) {
+                runCatching { shell.isDisplayAlive(id) }.isSuccess
+            }
+            if (!alive) {
+                val fresh = recreateDisplay(id)
+                if (fresh != null && fresh != id) {
+                    code = withContext(Dispatchers.IO) {
+                        runCatching { shell.startView(fresh, action, uri, packageName) }.getOrDefault(START_ERROR)
+                    }
+                    AgentScreenLog.record("open_view_retry_fresh", "action=$action uri=$uri pkg=$packageName old=$id fresh=$fresh code=$code(${startCodeLabel(code)})")
+                }
+            }
         }
         if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
         val top = if (code == START_OK || code == START_OK_COLD_IGNORED) topPackageRaw() else null
         AgentScreenLog.record(
             "open_view",
-            "action=$action uri=$uri pkg=$packageName display=$id code=$code(${startCodeLabel(code)}) topAfter=$top",
+            "action=$action uri=$uri pkg=$packageName display=${_displayId.value} code=$code(${startCodeLabel(code)}) topAfter=$top",
         )
         return code
     }
@@ -414,8 +426,17 @@ class VirtualDisplayHost private constructor(context: Context) {
     suspend fun shareTextTo(packageName: String, text: String): Int {
         val id = ensureDisplay() ?: return START_ERROR
         val shell = shellFor(0) ?: return START_ERROR
-        val code = withContext(Dispatchers.IO) {
+        var code = withContext(Dispatchers.IO) {
             runCatching { shell.startShare(id, packageName, text) }.getOrDefault(START_ERROR)
+        }
+        if (code == START_ERROR && displayDead(id)) {
+            val fresh = recreateDisplay(id)
+            if (fresh != null && fresh != id) {
+                code = withContext(Dispatchers.IO) {
+                    runCatching { shell.startShare(fresh, packageName, text) }.getOrDefault(START_ERROR)
+                }
+                AgentScreenLog.record("share_retry_fresh", "pkg=$packageName old=$id fresh=$fresh code=$code(${startCodeLabel(code)})")
+            }
         }
         if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
         return code
@@ -425,8 +446,17 @@ class VirtualDisplayHost private constructor(context: Context) {
     suspend fun shareFileTo(packageName: String, uri: String, mime: String, text: String?): Int {
         val id = ensureDisplay() ?: return START_ERROR
         val shell = shellFor(0) ?: return START_ERROR
-        val code = withContext(Dispatchers.IO) {
+        var code = withContext(Dispatchers.IO) {
             runCatching { shell.startShareFile(id, packageName, uri, mime, text.orEmpty()) }.getOrDefault(START_ERROR)
+        }
+        if (code == START_ERROR && displayDead(id)) {
+            val fresh = recreateDisplay(id)
+            if (fresh != null && fresh != id) {
+                code = withContext(Dispatchers.IO) {
+                    runCatching { shell.startShareFile(fresh, packageName, uri, mime, text.orEmpty()) }.getOrDefault(START_ERROR)
+                }
+                AgentScreenLog.record("share_file_retry_fresh", "uri=$uri old=$id fresh=$fresh code=$code(${startCodeLabel(code)})")
+            }
         }
         if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
         return code
@@ -444,14 +474,28 @@ class VirtualDisplayHost private constructor(context: Context) {
             AgentScreenLog.record("launch_copy_failed", "pkg=$packageName user=$userId cold=$cold no helper on display $id")
             return START_ERROR
         }
-        val code = withContext(Dispatchers.IO) {
+        var code = withContext(Dispatchers.IO) {
             runCatching { shell.startAppInUser(id, packageName, userId, cold) }.getOrDefault(START_ERROR)
+        }
+        if (code == START_ERROR) {
+            val alive = withContext(Dispatchers.IO) {
+                runCatching { shell.isDisplayAlive(id) }.isSuccess
+            }
+            if (!alive) {
+                val fresh = recreateDisplay(id)
+                if (fresh != null && fresh != id) {
+                    code = withContext(Dispatchers.IO) {
+                        runCatching { shell.startAppInUser(fresh, packageName, userId, cold) }.getOrDefault(START_ERROR)
+                    }
+                    AgentScreenLog.record("launch_copy_retry_fresh", "pkg=$packageName user=$userId cold=$cold old=$id fresh=$fresh code=$code(${startCodeLabel(code)})")
+                }
+            }
         }
         if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
         val top = if (code == START_OK || code == START_OK_COLD_IGNORED) topPackageRaw() else null
         AgentScreenLog.record(
             "launch_copy",
-            "pkg=$packageName user=$userId cold=$cold display=$id code=$code(${startCodeLabel(code)}) topAfter=$top",
+            "pkg=$packageName user=$userId cold=$cold display=${_displayId.value} code=$code(${startCodeLabel(code)}) topAfter=$top",
         )
         return code
     }
@@ -460,8 +504,17 @@ class VirtualDisplayHost private constructor(context: Context) {
     suspend fun systemAction(intent: Intent, asShiina: PendingIntent?): Int {
         val id = ensureDisplay() ?: return START_ERROR
         val shell = shellFor(0) ?: return START_ERROR
-        val code = withContext(Dispatchers.IO) {
+        var code = withContext(Dispatchers.IO) {
             runCatching { shell.startSystemAction(id, intent, asShiina) }.getOrDefault(START_ERROR)
+        }
+        if (code == START_ERROR && displayDead(id)) {
+            val fresh = recreateDisplay(id)
+            if (fresh != null && fresh != id) {
+                code = withContext(Dispatchers.IO) {
+                    runCatching { shell.startSystemAction(fresh, intent, asShiina) }.getOrDefault(START_ERROR)
+                }
+                AgentScreenLog.record("system_action_retry_fresh", "old=$id fresh=$fresh code=$code(${startCodeLabel(code)})")
+            }
         }
         if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
         return code
@@ -533,7 +586,134 @@ class VirtualDisplayHost private constructor(context: Context) {
             runCatching { block(shell, id) }.isSuccess
         }
         AgentScreenLog.record("finish", "task-end finish on display $id ok=$ok")
+        // The helper's task-end finish sorts the display's apps and then
+        // releases the display itself (ShellTaskOps.closeOut), so the id this
+        // host caches is dead from here on. Drop it (and the reader feeding
+        // it) so the next task rebuilds a fresh screen instead of launching
+        // onto a dead id and getting START_ERROR forever. The shell binding
+        // and its refcount stay untouched: only the display goes. If the
+        // block never actually finished anything (helper threw), the display
+        // may still be alive; dropStaleDisplay only drops a dead one.
+        if (ok) dropStaleDisplay(id)
         return ok
+    }
+
+    /**
+     * If [staleId] is the display this host currently caches, tear the local
+     * side down (pump, reader, cached frame, idle watchdog) and clear the id
+     * so the next [ensureDisplay] builds a fresh display. No-op when another
+     * display is already cached (a concurrent recreate won the race) or when
+     * there is no helper to ask. The helper side is *not* touched here: this
+     * is for ids the helper already released (task-end finish), and
+     * [recreateDisplay] releases explicitly before rebuilding.
+     */
+    private suspend fun dropStaleDisplay(staleId: Int) {
+        if (_displayId.value != staleId) return
+        val shell = shellFor(0)
+        val alive = shell != null && withContext(Dispatchers.IO) {
+            runCatching { shell.isDisplayAlive(staleId) }.isSuccess
+        }
+        if (alive) {
+            AgentScreenLog.record("display_drop_skipped", "display $staleId still alive on helper; keeping it")
+            return
+        }
+        mutex.withLock {
+            if (_displayId.value != staleId) return@withLock
+            idleJob?.cancel()
+            idleJob = null
+            lastActivityAt = 0L
+            pump?.quitSafely()
+            pump = null
+            runCatching { reader?.close() }
+            reader = null
+            _displayId.value = -1
+            _frames.value = null
+            AgentScreenLog.record("display_drop", "display $staleId gone on helper; dropped cached id (next ensureDisplay rebuilds)")
+        }
+    }
+
+    /**
+     * True when the helper no longer knows [displayId] (see [dropStaleDisplay]
+     * for the check). Used by the launch paths' one-retry recovery: only a
+     * dead display earns a rebuild, so a real launch error on a live display
+     * keeps its original code.
+     */
+    private suspend fun displayDead(displayId: Int): Boolean {
+        val shell = shellFor(0) ?: return false
+        val alive = withContext(Dispatchers.IO) {
+            runCatching { shell.isDisplayAlive(displayId) }.isSuccess
+        }
+        return !alive
+    }
+
+    /**
+     * Tear down a dead cached display and build a fresh one, returning its id
+     * (or null when it cannot be built). The helper side is released first
+     * (a no-op there when it already forgot the id) so the rebuild never
+     * leaves two displays behind. Serialized on [mutex] with [ensureDisplay],
+     * [stop] and [dropStaleDisplay]; the caller must have already established
+     * that [staleId] is dead (see [displayDead]).
+     */
+    private suspend fun recreateDisplay(staleId: Int): Int? = mutex.withLock {
+        val shell = shellFor(0)
+        if (shell != null) {
+            withContext(Dispatchers.IO) { runCatching { shell.releaseDisplay(staleId) } }
+        }
+        idleJob?.cancel()
+        idleJob = null
+        lastActivityAt = 0L
+        pump?.quitSafely()
+        pump = null
+        runCatching { reader?.close() }
+        reader = null
+        _displayId.value = -1
+        _frames.value = null
+        missedAt = 0L
+        AgentScreenLog.record("display_recreate", "display $staleId dead; rebuilding on next ensure")
+        // ensureDisplay re-acquires mutex: it is a ReentrantMutex-free
+        // kotlinx Mutex, so inline the build instead of recursing.
+        buildDisplayLocked()
+    }
+
+    /**
+     * Build the virtual display on the helper and cache it. Caller holds
+     * [mutex] (the ensureDisplay fast path checks the cached id under it);
+     * this is the body of [ensureDisplay] after its backoff checks.
+     */
+    private suspend fun buildDisplayLocked(): Int? {
+        val shell = shellFor()
+        if (shell == null) {
+            missedAt = SystemClock.uptimeMillis()
+            _error.value = NO_HELPER
+            AgentScreenLog.record("display_create_failed", "no helper connected (binder wait ${SHELL_WAIT_MS}ms); error=$NO_HELPER")
+            return null
+        }
+        val r = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, MAX_IMAGES)
+        // Attach the listener before the display exists: a frame produced before
+        // the listener is set is never notified, and a static screen then leaves
+        // the buffer queue full and starves every later frame.
+        startPump(r)
+        val id = withContext(Dispatchers.IO) {
+            runCatching { shell.createDisplay(r.surface, width, height, DPI) }.getOrDefault(-1)
+        }
+        if (id <= 0) {
+            pump?.quitSafely()
+            pump = null
+            runCatching { r.close() }
+            missedAt = SystemClock.uptimeMillis()
+            _error.value = CREATE_FAILED
+            Log.w(TAG, "createDisplay returned $id")
+            AgentScreenLog.record("display_create_failed", "helper refused: createDisplay=$id; error=$CREATE_FAILED")
+            return null
+        }
+        reader = r
+        _displayId.value = id
+        _error.value = null
+        missedAt = 0L
+        Log.i(TAG, "Shiina's screen is up on display $id (${width}x$height)")
+        AgentScreenLog.record("display_up", "display $id ${width}x$height @${DPI}dpi created by helper")
+        startIdleWatchdog()
+        return id
     }
 
     /** [topPackage] without stamping activity, for the idle watchdog's own check. */

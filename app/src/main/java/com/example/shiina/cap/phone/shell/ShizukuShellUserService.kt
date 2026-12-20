@@ -45,6 +45,8 @@ class ShizukuShellUserService : IShiinaShell.Stub {
 
     override fun releaseDisplay(displayId: Int) = delegate.releaseDisplay(displayId)
 
+    override fun isDisplayAlive(displayId: Int): Boolean = delegate.isDisplayAlive(displayId)
+
     override fun startApp(displayId: Int, packageName: String): Int =
         delegate.startApp(displayId, packageName)
 

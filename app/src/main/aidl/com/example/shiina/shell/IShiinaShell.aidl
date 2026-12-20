@@ -94,5 +94,9 @@ interface IShiinaShell {
     boolean silencePlayers(String packageName, int userId) = 70;
     // Close the tasks open on one of Shiina's displays ("home": the display has no launcher).
     boolean homeDisplay(int displayId) = 71;
+    // Whether this helper still owns [displayId]. The task-end finish releases
+    // the display helper-side, so the app asks here before trusting a cached
+    // id: false means the id is dead and must be rebuilt, true means alive.
+    boolean isDisplayAlive(int displayId) = 72;
     void destroy() = 16777114;
 }

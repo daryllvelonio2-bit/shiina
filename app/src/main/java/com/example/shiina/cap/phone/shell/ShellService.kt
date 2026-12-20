@@ -191,6 +191,9 @@ class ShellService(
         vd?.release()
     }
 
+    /** Whether this helper still owns [displayId]; false after the task-end finish released it (see [closeOut]). */
+    override fun isDisplayAlive(displayId: Int): Boolean = ownDisplay(displayId)
+
     /**
      * First confirm the user is not using this app on the main screen: if it has a visible task there, do not launch (return [START_IN_USE_ON_MAIN]),
      * otherwise the system would move away or interrupt the interface the user is looking at. Background tasks may be pulled onto the virtual display.
