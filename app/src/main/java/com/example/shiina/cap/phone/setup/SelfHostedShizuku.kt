@@ -53,26 +53,19 @@ class SelfHostedShizuku(
         val busy: Boolean = false,
         val autoStart: Boolean = false,
         val lastMessage: String? = null,
-        /** Automatic starts are latched off after an unanswered ADB authorization;
+        // True when automatic starts are latched off (unanswered ADB authorization
+        // or unavailable loopback adbd for the current key). Only a manual tap on
+        // Prepare / Start Shizuku without PC clears it and re-offers the key.
+        val authPending: Boolean = false,
+    )
 
-[tool argument clipped when replayed: middle omitted]
-
-oading it in the constructor so a stale flag cannot spam the dialog on the
-     * first launch either way.
-     */
+    private val _state = MutableStateFlow(
+        State(autoStart = autoStartFile().exists(), authPending = authPendingNow()),
+    )
     val state: StateFlow<State> = _state.asStateFlow()
 
     @Volatile private var monitorStarted = false
     @Volatile private var lastStartAttempt = 0L
-
-    /**
-     * Keys whose loopback ADB authorization is too
-
-[tool argument clipped when replayed: middle omitted]
-
-_auth_pending_${fp}.flag
-        return File(app.filesDir, "shizuku-$action-$fp.flag")
-    }
 
     private val dir: File? get() = app.getExternalFilesDir(null)?.let { File(it, DIR) }
 
@@ -136,14 +129,57 @@ _auth_pending_${fp}.flag
         return LocalAdbShell(privateKey, publicKey)
     }
 
-    /** Fingerprint
+    // Latch files for loopback ADB authorization outcomes, keyed by key fingerprint:
+    // "pending" (dialog shown, still unanswered) and "unavailable" (adbd TCP off).
+    // Persisted in private files so the latch survives process death / reboot.
+    private fun flagFile(action: String, fingerprint: String): File =
+        File(app.filesDir, "shizuku-" + action + "-" + fingerprint + ".flag")
 
-[tool argument clipped when replayed: middle omitted]
+    private fun keyFingerprint(publicKeyBase64: String): String? = runCatching {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(Base64.getDecoder().decode(publicKeyBase64))
+        digest.joinToString("") { "%02x".format(it) }.take(16)
+    }.getOrNull()
 
-er or latch file is unreadable: treated as not ready, so nothing automatic runs until the manual buttons re-probe. */
+    private fun currentFingerprint(): String? =
+        keyPair()?.let { keyFingerprint(it.second) }
+
+    private fun authPendingNow(): Boolean {
+        val fp = currentFingerprint() ?: return true
+        return flagFile("pending", fp).exists() || flagFile("unavailable", fp).exists()
+    }
+
+    private fun recordAuthPending() {
+        val fp = currentFingerprint() ?: return
+        runCatching { flagFile("pending", fp).writeText("1\n") }
+        _state.value = _state.value.copy(authorized = false, authPending = true)
+    }
+
+    private fun recordAuthUnavailable() {
+        val fp = currentFingerprint() ?: return
+        runCatching { flagFile("unavailable", fp).writeText("1\n") }
+        _state.value = _state.value.copy(authorized = false, authPending = true)
+    }
+
+    private fun clearAuthLatches() {
+        val fp = currentFingerprint() ?: return
+        runCatching { flagFile("pending", fp).delete() }
+        runCatching { flagFile("unavailable", fp).delete() }
+        _state.value = _state.value.copy(authPending = false, authorized = false)
+    }
+
+    private fun isAuthPending(e: Throwable?): Boolean =
+        e?.message?.contains("awaiting-adb-authorization") == true
+
+    /**
+     * True only when adbd currently accepts this key silently (probe command runs with
+     * no dialog). Returns false without offering the key when a latch is set, the key
+     * is unreadable, or the probe fails for any reason: automatic callers must prove
+     * readiness before they may offer the key to adbd.
+     */
     private suspend fun adbReadyNow(): Boolean {
         val key = keyPair() ?: return false
-        val fingerprint = keyFingerprint(key.second)
+        val fingerprint = keyFingerprint(key.second) ?: return false
         if (flagFile("pending", fingerprint).exists() || flagFile("unavailable", fingerprint).exists()) return false
         val shell = LocalAdbShell(key.first, key.second)
         return try {
@@ -154,37 +190,12 @@ er or latch file is unreadable: treated as not ready, so nothing automatic runs 
     }
 
     /**
-     * Automatic start gate: ready key, no pending latch, and the engine/monitor must
-     * prove adbd accepts the key silently before any automatic call may offer it.
+     * Automatic start gate: auto-start on, no pending latch, and the key proven
+     * silently authorized. Automatic code (monitor, app-start, boot restore, engine
+     * watchdog) must go through this so it can never raise the system dialog.
      */
     suspend fun canStartAutomatically(): Boolean =
         _state.value.autoStart && !_state.value.authPending && adbReadyNow()
-
-    /** Record an authorization outcome observed while offering the key; returns
-
-[tool argument clipped when replayed: middle omitted]
-
-ningerprint()).exists()
-    }
-
-    /** Clear both latches for the current key (manual Prepare/Start taps only). */
-    private fun clearAuthLatches() {
-        val fp = currentFingerprint() ?: return
-        runCatching { flagFile("pending", fp).delete() }
-        runCatching { flagFile("unavailable", fp).delete() }
-        _state.value = _state.value.copy(authPending = false, authorized = false)
-    }
-
-    /**
-
-[tool argument clipped when replayed: middle omitted]
-
-if (_state.value.autoStart) startMonitor()
-        if (enabled) {
-            // Fresh user intent re-arms exactly one automatic attempt.
-            scope.launch { if (canStartAutomatically()) start() }
-        }
-    }
 
     private fun prepareFiles() {
         val target = dir ?: error("external files dir unavailable")
@@ -227,7 +238,11 @@ if (_state.value.autoStart) startMonitor()
             runCatching { if (f.exists()) f.delete() }
         }
         _state.value = _state.value.copy(autoStart = enabled)
-        if (enabled) startMonitor()
+        if (enabled) {
+            startMonitor()
+            // Fresh user intent re-arms exactly one automatic attempt.
+            scope.launch { if (canStartAutomatically()) start() }
+        }
     }
 
     /** Polls only while auto-start is on: re-start after Shizuku dies or the phone reboots, at most once per 30 s. */
@@ -249,23 +264,17 @@ if (_state.value.autoStart) startMonitor()
 
     /**
      * Called when the app starts or the Shizuku binder dies; only acts when the user
-     * enabled auto-start **and** the key is already silently authorized.
+     * enabled auto-start AND the key is already silently authorized.
      */
     fun autoStartIfEnabled() {
         if (!_state.value.autoStart) return
         startMonitor()
         if (!shizukuRunning()) scope.launch { if (canStartAutomatically()) start() }
-
     }
 
-    /**
-     * Generate the key, export rish, and test the ADB authorization (adbd prompts on first use).
-     *
-     * This is a **manual** action (the Settings button): it may offer the key once,
-     * which is when the system dialog legitimately appears. An unanswered
-
-[tool argument clipped when replayed: middle omitted]
-
+    /** Generate the key, export rish, and test the ADB authorization (adbd prompts on first use). */
+    fun prepare() = scope.launch {
+        mutex.withLock {
             setBusy(true)
             try {
                 withContext(Dispatchers.IO) {
@@ -282,16 +291,15 @@ if (_state.value.autoStart) startMonitor()
                                 keyReady = keyPair() != null,
                                 authorized = false,
                                 authPending = true,
-                                lastMessage = "Approve the 'Allow USB debugging' dialog once, then tap Prepare again. " +
-                                    "EMUI may ask again after a reboot; Shiina will not keep asking on its own.",
+                                lastMessage = "Approve the 'Allow USB debugging' dialog once, then tap Prepare again. EMUI may ask again after a reboot; Shiina will not keep asking on its own.",
                             )
                         } else {
                             recordAuthUnavailable()
                             _state.value = _state.value.copy(
                                 keyReady = keyPair() != null,
                                 authorized = false,
-                                lastMessage = "Local ADB is unavailable (adbd TCP may be off after a reboot). " +
-                                    "Plug in once and run: adb tcpip 5555 — then tap Prepare again.",
+                                authPending = true,
+                                lastMessage = "Local ADB is unavailable (adbd TCP may be off after a reboot). Plug in once and run: adb tcpip 5555, then tap Prepare again.",
                             )
                         }
                         return@withContext
@@ -354,6 +362,7 @@ if (_state.value.autoStart) startMonitor()
                         recordAuthUnavailable()
                         _state.value = _state.value.copy(
                             authorized = false,
+                            authPending = true,
                             lastMessage = "Local ADB unavailable (adbd TCP may be off). Plug in once: adb tcpip 5555",
                         )
                     }
