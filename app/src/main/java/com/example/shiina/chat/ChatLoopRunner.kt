@@ -674,9 +674,9 @@ class ChatLoopRunner(
             manualControl = runManualControl
             // P32: per-run wake locks + app muter + screen control (S4c snippet).
             val runWakeLocks = wakeLocks.newRun()
-            val runMuter = com.example.shiina.keepalive.AppMuter.create(context) { pkg ->
+            val runMuter = com.example.shiina.keepalive.AppMuter.create(context, failed = { pkg ->
                 DiagLog.record("app_mute_failed", "$pkg may make sound")
-            }
+            })
             screenControl = com.example.shiina.keepalive.A11yScreenControl.create(
                 context, spec.id.value, runManualControl,
             )

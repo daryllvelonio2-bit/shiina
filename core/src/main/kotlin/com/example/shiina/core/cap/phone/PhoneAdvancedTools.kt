@@ -331,7 +331,10 @@ internal object PhoneCommand : PhoneTool {
             put("ok", false); put("error", "use_phone_tool")
             put("hint", Feedback.format("system_command.refused", "use" to Feedback[purpose!!.feedbackKey]))
         })
-        val result = ctx.screen.systemCommand(command) ?: return fail("no_app_open")
+        val result = ctx.screen.systemCommand(command) ?: return ToolExecution(buildJsonObject {
+            put("ok", false); put("error", "no_app_open")
+            put("hint", "No app is open on Shiina's screen and no helper is connected to run the command there. Open an app with phone_launch_app first, or read the installed packages with phone_list_apps.")
+        })
         phone.commandFailures = if (result.exitCode == 0) 0 else phone.commandFailures + 1
         if (purpose != null) phone.commandSteered = true
         // Commands imitating dedicated tools, or consecutively failing: first time, remind to switch back and still run.
@@ -342,6 +345,8 @@ internal object PhoneCommand : PhoneTool {
         return ToolExecution(buildJsonObject {
             put("ok", result.exitCode == 0); put("exitCode", result.exitCode)
             put("output", Untrusted.wrapWithin(result.output, 65_536))
+            // A non-zero exit must carry a named error: an unnamed failure reads as a broken tool, and the model retries reworded variants (audit: 6 such).
+            if (result.exitCode != 0) put("error", "command_failed")
             if (hints.isNotEmpty()) put("hint", hints.joinToString(" "))
         })
     }

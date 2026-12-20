@@ -3,6 +3,7 @@ package com.example.shiina.keepalive
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Process
+import android.util.Log
 import com.example.shiina.cap.phone.PhoneServices
 import com.example.shiina.cap.phone.shell.AppAudioKey
 import com.example.shiina.shell.IShiinaShell
@@ -110,8 +111,16 @@ class AppMuter(
     private val enabled: () -> Boolean,
     /** Whether this package may be muted at all (never self / bare system packages). */
     private val mutable: (packageName: String) -> Boolean,
-    /** Whether this package (copy [user], null = the main copy) is visible on the main screen now. */
-    private val onMainScreen: (packageName: String, user: Int?) -> Boolean,
+    /** Whether this package (copy [user], null = the main copy) is visible on the main screen now.
+     *
+     * Tri-state: `null` means unknown (no helper / read failed). Unknown is
+     * neither "visible" (skip + warn) nor "hidden" (attempt mute): callers
+     * skip silently — no mute attempt, no `failed` note. The audit found
+     * the old boolean default `true` both skipped every mute AND reached
+     * `opened()`'s failure branch, logging `app_mute_failed` for apps that
+     * were never attempted (10 diag hits, 2026-12-20 audit).
+     */
+    private val onMainScreen: (packageName: String, user: Int?) -> Boolean?,
     /** Should have been muted but was not: the task progress notes it may make sound. */
     private val failed: (packageName: String) -> Unit,
     /** Keys on [displayId] actually audible right now; null when the system cannot say. */
@@ -154,7 +163,9 @@ class AppMuter(
     @Synchronized
     fun beforeOpen(packageName: String, user: Int?) {
         val key = AppAudioKey.of(packageName, user)
-        if (key in muted || key in unmuted || !wanted(packageName) || onMainScreen(packageName, user)) return
+        if (key in muted || key in unmuted || !wanted(packageName)) return
+        // null = unknown (no helper): skip silently, no attempt, no warning.
+        if (onMainScreen(packageName, user) != false) return
         if (audio.mute(key)) {
             muted += key
             early += key
@@ -167,8 +178,17 @@ class AppMuter(
         val key = AppAudioKey.of(packageName, user)
         early -= key
         if (key in muted || key in unmuted || !wanted(packageName)) return
-        // The user is using it on the main screen: do not mute, say so honestly.
-        if (onMainScreen(packageName, user) || !audio.mute(key)) {
+        when (onMainScreen(packageName, user)) {
+            // Unknown: never attempted, never warned about.
+            null -> return
+            // The user is using it on the main screen: do not mute, say so honestly.
+            true -> {
+                failed(packageName)
+                return
+            }
+            false -> Unit
+        }
+        if (!audio.mute(key)) {
             failed(packageName)
             return
         }
@@ -199,7 +219,8 @@ class AppMuter(
     fun releaseShownOnMain() {
         (muted - forced).forEach { key ->
             val (pkg, user) = AppAudioKey.parse(key) ?: return@forEach
-            if (onMainScreen(pkg, user) && audio.restore(key, force = true)) {
+            // null (unknown) never releases: only a proven main-screen sighting frees sound.
+            if (onMainScreen(pkg, user) == true && audio.restore(key, force = true)) {
                 forget(key)
                 early -= key
             }
@@ -305,14 +326,27 @@ class AppMuter(
          * [ShellAudioMute]; muting is always enabled (Shiina's muteTarget() is
          * the constant true — no Shiina setting gates it), own package and
          * launcher-less system packages are never mutable, main-screen
-         * visibility asks the helper and defaults to "visible" (never mute
-         * what cannot be proven off the main screen) when it is absent.
+         * visibility asks the helper and is tri-state: helper `true` →
+         * visible (skip, warn via [failed] in `opened`), helper `false` →
+         * hidden (attempt mute), helper null / read threw → unknown
+         * (`null`: skip silently, no attempt, no warning — logged once per
+         * package per [create] call to logcat via [onUnknown]). This kills
+         * the old default `true`, which skipped every mute while no helper
+         * was connected AND still logged `app_mute_failed` for apps never
+         * attempted (10 diag hits in the 2026-12-20 audit).
          */
-        fun create(context: Context, failed: (packageName: String) -> Unit): AppMuter {
+        fun create(
+            context: Context,
+            failed: (packageName: String) -> Unit,
+            onUnknown: (packageName: String) -> Unit = { pkg ->
+                Log.w(TAG, "mute visibility unknown for $pkg (no helper); skipping mute silently")
+            },
+        ): AppMuter {
             val app = context.applicationContext
             val shell = { runCatching { PhoneServices.of(app).hub.shell.value }.getOrNull() }
             val pm = app.packageManager
             val own = app.packageName
+            val warned = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
             fun system(pkg: String): Boolean = runCatching {
                 val flags = pm.getApplicationInfo(pkg, 0).flags
                 flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
@@ -324,9 +358,15 @@ class AppMuter(
                     pkg != own && (runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull() != null || !system(pkg))
                 },
                 onMainScreen = { pkg, user ->
-                    runCatching {
+                    val answer = runCatching {
                         shell()?.visibleOnMainScreen(pkg, user ?: Process.myUid() / ShellAudioMute.PER_USER_RANGE)
-                    }.getOrNull() ?: true
+                    }.getOrNull()
+                    if (answer == null) {
+                        if (warned.add(pkg)) onUnknown(pkg)
+                        null
+                    } else {
+                        answer
+                    }
                 },
                 failed = failed,
                 audible = { displayId, keys ->
@@ -334,5 +374,7 @@ class AppMuter(
                 },
             )
         }
+
+        private const val TAG = "ShiinaAppMuter"
     }
 }

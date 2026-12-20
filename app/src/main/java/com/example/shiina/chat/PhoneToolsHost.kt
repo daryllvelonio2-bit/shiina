@@ -2307,7 +2307,43 @@ class PhoneScreenPort(
     /** Packages this port opened during the run; presentToUser hands these back. */
     @Volatile private var openedByUs: MutableSet<String> = mutableSetOf()
 
+    /**
+     * Installed launchable packages, fetched at most once per [LIST_TTL_MS]
+     * and shared across runs of this port instance (each run builds a fresh
+     * port, so the cache lives for the run plus the TTL window). Guards
+     * [openApp] against hallucinated package names: the audit found the
+     * model inventing e.g. `com.janelle.shiinacoder`, which the helper
+     * answered with the generic display error and the model then retried
+     * as if the screen were broken (24 launch failures, guard `too_many_
+     * failures` firing in 19 of 19 runs). An unlisted package now fails
+     * fast as `app_not_found` with "call phone_list_apps first", which the
+     * error feedback turns into one list call instead of a retry loop.
+     * A null fetch (PackageManager hiccup) never blocks a launch.
+     */
+    @Volatile private var listedPackages: Set<String>? = null
+    @Volatile private var listedAtMs: Long = 0L
+
+    private suspend fun installedPackages(): Set<String>? {
+        val now = System.currentTimeMillis()
+        val cached = listedPackages
+        if (cached != null && now - listedAtMs < LIST_TTL_MS) return cached
+        val fresh = runCatching { inner.listApps().map { it.first }.toSet() }.getOrNull() ?: return cached
+        listedPackages = fresh
+        listedAtMs = now
+        return fresh
+    }
+
     override suspend fun openApp(packageName: String, cold: Boolean): ActionResult {
+        // Hallucination guard: a package that was never listed as installed
+        // cannot be opened; say so before touching the display or the muter.
+        val installed = installedPackages()
+        if (installed != null && packageName !in installed) {
+            return ActionResult.Failed(
+                "app_not_found",
+                "$packageName is not installed on this phone (it was not in the installed-apps list). " +
+                    "Call phone_list_apps and use the exact package name of the app you mean; do not retry this name.",
+            )
+        }
         // P32: the muter feed — early-mute before the app can make sound,
         // confirm on a real open, restore the early mute on a failed open.
         muter?.beforeOpen(packageName, null)
@@ -2501,4 +2537,9 @@ class PhoneScreenPort(
         val m = android.os.UserHandle::class.java.getMethod("getIdentifier")
         m.invoke(handle) as? Int
     }.getOrNull()
+
+    private companion object {
+        /** How long the installed-apps list stays reusable for the hallucination guard. */
+        const val LIST_TTL_MS = 5 * 60_000L
+    }
 }

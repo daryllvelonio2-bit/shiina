@@ -331,7 +331,7 @@ class VirtualScreenPort(
                 r
             }
         }
-        return when (host.launch(packageName, cold)) {
+        return when (val code = host.launch(packageName, cold)) {
             VirtualDisplayHost.START_OK, VirtualDisplayHost.START_OK_COLD_IGNORED -> {
                 openedHere += packageName
                 ActionResult.Ok()
@@ -339,7 +339,12 @@ class VirtualScreenPort(
             VirtualDisplayHost.START_NOT_FOUND -> ActionResult.Failed("app_not_found", "$packageName is not installed on this phone.")
             VirtualDisplayHost.START_IN_USE -> ActionResult.Failed("app_in_use_by_user", APP_OPENED_BY_USER)
             START_IN_USE_BY_OTHER -> ActionResult.Failed(APP_IN_USE_BY_OTHER_TASK, OTHER_TASK_HAS_IT)
-            else -> refused("The app did not open on Shiina's screen.")
+            VirtualDisplayHost.START_ERROR -> ActionResult.Failed(
+                "display_error",
+                "Shiina's screen refused to open $packageName (helper error). It was rebuilt once and also refused; " +
+                    "wait a moment, then try again, or open it with phone_launch_app cold=true.",
+            )
+            else -> refused("The app did not open on Shiina's screen (helper code $code).")
         }
     }
 
@@ -361,6 +366,7 @@ class VirtualScreenPort(
             VirtualDisplayHost.START_INVALID_LINK -> ActionResult.Failed("invalid_link", "That link cannot be opened.")
             VirtualDisplayHost.START_IN_USE -> ActionResult.Failed("app_in_use_by_user", APP_OPENED_BY_USER)
             START_IN_USE_BY_OTHER -> ActionResult.Failed(APP_IN_USE_BY_OTHER_TASK, OTHER_TASK_HAS_IT)
+            VirtualDisplayHost.START_ERROR -> ActionResult.Failed("display_error", "Shiina's screen refused to open that link (helper error, rebuilt once). Wait a moment and try again.")
             else -> refused("The link did not open on Shiina's screen (helper code $code).")
         }
     }
@@ -376,6 +382,7 @@ class VirtualScreenPort(
             VirtualDisplayHost.START_UNRESOLVED -> ActionResult.Failed("cannot_share", "That app has no page that receives shared text.")
             VirtualDisplayHost.START_IN_USE -> ActionResult.Failed("app_in_use_by_user", APP_OPENED_BY_USER)
             START_IN_USE_BY_OTHER -> ActionResult.Failed(APP_IN_USE_BY_OTHER_TASK, OTHER_TASK_HAS_IT)
+            VirtualDisplayHost.START_ERROR -> ActionResult.Failed("display_error", "Shiina's screen refused that share (helper error, rebuilt once). Wait a moment and try again.")
             else -> refused("The share did not open on Shiina's screen (helper code $code).")
         }
     }
@@ -410,6 +417,7 @@ class VirtualScreenPort(
             VirtualDisplayHost.START_UNRESOLVED -> ActionResult.Failed("cannot_share", "That app has no page that receives this kind of share.")
             VirtualDisplayHost.START_IN_USE -> ActionResult.Failed("app_in_use_by_user", APP_OPENED_BY_USER)
             START_IN_USE_BY_OTHER -> ActionResult.Failed(APP_IN_USE_BY_OTHER_TASK, OTHER_TASK_HAS_IT)
+            VirtualDisplayHost.START_ERROR -> ActionResult.Failed("display_error", "Shiina's screen refused that share (helper error, rebuilt once). Wait a moment and try again.")
             else -> refused("The share did not open on Shiina's screen (helper code $code).")
         }
     }
@@ -493,6 +501,7 @@ class VirtualScreenPort(
             VirtualDisplayHost.START_USER_NOT_ALLOWED -> ActionResult.Failed("copy_not_found", "That copy of the app cannot be used here.")
             VirtualDisplayHost.START_IN_USE -> ActionResult.Failed("app_in_use_by_user", APP_OPENED_BY_USER)
             START_IN_USE_BY_OTHER -> ActionResult.Failed(APP_IN_USE_BY_OTHER_TASK, OTHER_TASK_HAS_IT)
+            VirtualDisplayHost.START_ERROR -> ActionResult.Failed("display_error", "Shiina's screen refused to open that copy (helper error, rebuilt once). Wait a moment and try again.")
             else -> refused("The app did not open on Shiina's screen (helper code $code).")
         }
     }
@@ -545,7 +554,8 @@ class VirtualScreenPort(
         return Triple(xs, ys, times)
     }
 
-    private fun refused(why: String): ActionResult = ActionResult.Failed("operation_failed", why)
+    private fun refused(why: String, code: String = "operation_failed"): ActionResult =
+        ActionResult.Failed(code, why)
 
     /**
      * The verb reached the user's own screen instead of Shiina's: the phone

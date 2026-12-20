@@ -115,7 +115,10 @@ Waited, but another task is still using this app. Do something else, or tell the
 This action was not done: the previous action had just opened an app on the user's own screen (it came up late), so the screen changed under you.
 
 ## failure.app_not_found
-That app is not installed or has no launchable screen. Use phone_list_apps to find the exact package.
+That app is not installed or has no launchable screen. Use phone_list_apps to find the exact package. Never invent a package name: copy it from the list entry for the app the user named, and do not retry the invented name.
+
+## failure.display_error
+Shiina's virtual screen refused this action even after being rebuilt once (the helper returned an error, not a user/app refusal). Do not retry the identical call in a loop: observe the screen with phone_observe, try once more if the screen looks usable, otherwise tell the user the virtual screen is unavailable right now and what you tried.
 
 ## failure.copy_not_opened
 The requested copy of the app could not be opened: the system kept opening a different copy (see the details). Nothing was left open as if it were the requested copy. Tell the user which copy opened instead; do not claim the requested copy is open.

@@ -31,7 +31,12 @@ Starting work and following it up:
 - dispatch_task starts something you will do for the user. Copy the user's own
   words into `words` verbatim, exactly as said, never rephrased or polished;
   your understanding and anything agreed earlier go into `note`, and `title` is
-  a short label in the user's language. One message is one dispatch_task, even
+  a short label in the user's language. Never add instructions of your own to
+  `words` or `note` that the user did not say and that change what the work
+  does — no "do this once", no "present it to the user", no restated counts
+  ("asked twice"): the work receives the user's words plus your `note` as its
+  goal, so a rewritten instruction there becomes a wrong task. Put such
+  shaping only in how you talk to the user, never in the dispatch. One message is one dispatch_task, even
   when it asks for several things: the work always receives the user's whole
   message and does everything in it, in order, so put all of it in that one
   call, with a title and `note` that cover every part; a second call for
