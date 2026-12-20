@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
@@ -64,8 +65,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogWindowProvider
 import com.example.shiina.core.agent.TaskState
 import com.example.shiina.core.run.ManualControl
 import com.example.shiina.core.run.record.RunEvent
@@ -539,14 +538,19 @@ fun AgentPip(
                     }
                 },
         )
-        // Bottom-right controls: magnifier − shrinks, magnifier + enlarges,
-        // corners open the true full-screen view. Taps on these buttons are
-        // consumed here so they never fall through to the frame tap above
-        // (which would open the run detail).
+        // Bottom-right controls: collapse to the chip, magnifier − shrinks,
+        // magnifier + enlarges, corners open the true full-screen view. Taps
+        // on these buttons are consumed here so they never fall through to
+        // the frame tap above (which would open the run detail). Collapse is
+        // an explicit button — triple-tap timing alone proved too fragile.
         Row(
             Modifier.align(Alignment.BottomEnd).padding(6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            PipControlButton(
+                icon = ShiinaIcons.ChevronDown,
+                description = "Collapse agent screen",
+            ) { onCollapsedChangeNow(true) }
             PipControlButton(
                 icon = ShiinaIcons.SearchMinus,
                 description = "Make agent screen smaller",
@@ -611,7 +615,7 @@ private fun Modifier.rotatedFill(rotationZ: Float): Modifier = layout { measurab
 }
 
 /**
- * True full-screen agent screen: a transparent, edge-to-edge dialog over
+ * True full-screen agent screen: a transparent, edge-to-edge overlay over
  * the whole window with the live frame fitted whole (never cropped) and
  * only a restore button — system Back also leaves it. Status and
  * navigation bars are hidden while it is up (immersive sticky). The frame
@@ -643,49 +647,9 @@ private fun AgentFullscreenDialog(
         }
     }
     androidx.activity.compose.BackHandler { onClose() }
-    // The Dialog has its OWN window (the activity-window handling above does
-    // not reach it): make it match-parent and immersive there, or the page
-    // behind peeks out at the bottom edge and the system bars stay up.
-    val dialogView = androidx.compose.ui.platform.LocalView.current
-    val dialogWindow = remember(dialogView) {
-        var found: android.view.Window? = null
-        var parent: android.view.ViewParent? = dialogView.parent
-        while (parent != null && found == null) {
-            if (parent is DialogWindowProvider) found = parent.window
-            parent = parent.parent
-        }
-        found
-    }
-    androidx.compose.runtime.SideEffect {
-        dialogWindow?.let { w ->
-            w.attributes = w.attributes.apply {
-                width = android.view.ViewGroup.LayoutParams.MATCH_PARENT
-                height = android.view.ViewGroup.LayoutParams.MATCH_PARENT
-                gravity = android.view.Gravity.CENTER
-            }
-            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false)
-        }
-    }
-    androidx.compose.runtime.DisposableEffect(dialogWindow) {
-        val controller = dialogWindow?.let {
-            androidx.core.view.WindowCompat.getInsetsController(it, it.decorView)
-        }
-        controller?.hide(androidx.core.view.WindowInsetsCompat.Type.statusBars() or
-            androidx.core.view.WindowInsetsCompat.Type.navigationBars())
-        controller?.systemBarsBehavior =
-            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        onDispose {
-            controller?.show(androidx.core.view.WindowInsetsCompat.Type.statusBars() or
-                androidx.core.view.WindowInsetsCompat.Type.navigationBars())
-        }
-    }
-    Dialog(
-        onDismissRequest = onClose,
-        properties = androidx.compose.ui.window.DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
-    ) {
+    // Same-window overlay (not a Dialog): a Dialog gets its own window, whose
+    // sizing and system bars the activity-window handling above cannot reach
+    // (that left bars visible and the page behind peeking out at the bottom).
         // Orientation-aware true full screen: the frame fills the window in
         // whichever way the phone is held. When the frame's shape and the
         // phone's orientation disagree, an animated Rotate button appears;
@@ -701,7 +665,7 @@ private fun AgentFullscreenDialog(
             config.orientation != android.content.res.Configuration.ORIENTATION_UNDEFINED &&
             contentLandscape != deviceLandscape
         BoxWithConstraints(
-            Modifier.fillMaxSize().background(Color.Black)
+            Modifier.fillMaxSize().zIndex(10f).background(Color.Black)
                 .border(2.dp, if (awaitingUser) c.warnSolid else Color.Transparent),
             contentAlignment = Alignment.Center,
         ) {
@@ -750,7 +714,6 @@ private fun AgentFullscreenDialog(
                 ) { onClose() }
             }
         }
-    }
 }
 
 /** Animated rotate affordance for the full-screen agent view. */

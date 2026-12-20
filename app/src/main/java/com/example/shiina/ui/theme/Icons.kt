@@ -172,6 +172,10 @@ object ShiinaIcons {
         "minimize",
         "M4 4h5v5 M20 4h-5v5 M20 20h-5v-5 M4 20h5v-5",
     )
+    val ChevronDown = stroke(
+        "chevron-down",
+        "M5 8l7 7 7-7",
+    )
     val RotateScreen = stroke(
         "rotate-screen",
         "M20 12a8 8 0 1 1-2.34-5.66 M20 3v5h-5",
