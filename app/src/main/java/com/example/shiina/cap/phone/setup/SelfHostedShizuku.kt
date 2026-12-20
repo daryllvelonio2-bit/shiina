@@ -188,7 +188,7 @@ eturn out
         val key = keyPair() ?: return false
         val fingerprint = keyFingerprint(key.second) ?: return false
         if (flagFile("pending", fingerprint).exists() || flagFile("unavailable", fingerprint).exists()) return false
-        val shell = LocalAdbShell(key.first, key.second)
+        val shell = LocalAdbShell(key.first, key.second, extraHosts = lanHosts())
         return try {
             shell.run("echo shiina-adb-probe").output.contains("shiina-adb-probe")
         } catch (_: Exception) {
