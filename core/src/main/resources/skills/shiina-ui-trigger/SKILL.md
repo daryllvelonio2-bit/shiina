@@ -1,7 +1,7 @@
 ---
 name: shiina-ui-trigger
 display: Direct UI triggers (external agents)
-description: Open any Shiina screen in one command instead of tapping through the UI or running a chat task; switch between chat sessions by title/id with open_chat; for external agents driving Shiina through the Luna prompt bridge
+description: Open any Shiina screen in one command instead of tapping through the UI; switch chat sessions with open_chat; for external agents via the Luna prompt bridge
 aliases: ["direct UI trigger", "open screen", "open mini app", "jump to page", "skip navigation"]
 terms: ["open_mini-app", "open_settings", "open_feature_", "open_setting_", "open_file", "open_chat", "switch_chat", "conversation switch", "session switch", "direct trigger", "screen", "navigation", "UI command", "adb"]
 ---

@@ -1950,6 +1950,9 @@ class ChatState(
                     }
                 }
         }
+        val reportedTaskIds = prior.filter { it.status == DeskTurn.REPORT_STATUS }
+            .flatMap { it.deskTasks }.toSet()
+        val synthesizedTaskIds = mutableSetOf<String>()
         for (t in prior) {
             if (t.userText.isNotBlank()) {
                 // P67: screen lines keep their ids; words stay visible as stored.
@@ -2031,6 +2034,28 @@ class ChatState(
                             liveRun = false,
                         ),
                     )
+                }
+            }
+            // A dispatched task with no report turn and no live session was
+            // interrupted (process death mid-run, or a blank failure notice):
+            // restore an honest terminal card instead of vanishing silently.
+            if (t.status == DeskTurn.STATUS) {
+                for (id in t.deskTasks) {
+                    val live = tasksById[id]
+                    if (id !in reportedTaskIds && id !in synthesizedTaskIds &&
+                        (live == null || live.finished)
+                    ) {
+                        synthesizedTaskIds += id
+                        items += ChatItem.Task(
+                            TaskCard(
+                                title = (dispatchWords[id] ?: t.userText).lineSequence().firstOrNull()?.take(60)?.ifBlank { "Task" } ?: "Task",
+                                phase = TaskPhase.Failed,
+                                expanded = false,
+                                timeMs = t.atMs,
+                                liveRun = false,
+                            ),
+                        )
+                    }
                 }
             }
         }
