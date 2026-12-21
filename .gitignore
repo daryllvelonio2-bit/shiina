@@ -10,3 +10,4 @@ __pycache__/
 *.pyc
 .verify/shots-*/
 .verify/final-dup-*/
+.verify/
