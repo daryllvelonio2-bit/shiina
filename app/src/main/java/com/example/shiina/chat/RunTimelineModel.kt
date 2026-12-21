@@ -159,7 +159,15 @@ fun buildTimeline(
         ),
         verdict = events.filterIsInstance<RunEvent.Verifier>().lastOrNull()?.let { verifierLabel(it.verdict) },
     )
-    return header to buildSteps(events, toolLabel)
+    // A finished run's final text-only step has no tool result to label it;
+    // its label comes from the run outcome (see buildSteps).
+    val finalStepLabel = if (running) null else when (outcome) {
+        "succeeded", "unverified" -> "Done"
+        "failed", "error" -> "Error"
+        "cancelled" -> "Cancelled"
+        else -> null
+    }
+    return header to buildSteps(events, toolLabel, finalStepLabel)
 }
 
 /** What a step did, in plain words: tool name plus target/detail when there is one worth showing. Copy of Shiina's `actionLabel`. */
@@ -485,7 +493,11 @@ private class StepRow(
     val observedTexts: MutableList<String> = mutableListOf(),
 )
 
-private fun buildSteps(events: List<RunEvent>, toolLabel: (String) -> String): List<TimelineStep> {
+private fun buildSteps(
+    events: List<RunEvent>,
+    toolLabel: (String) -> String,
+    finalStepLabel: String? = null,
+): List<TimelineStep> {
     val rows = LinkedHashMap<Int, StepRow>()
     val modelTimes = mutableMapOf<Int, Long>()
     val retryTimes = mutableMapOf<Int, Long>()
@@ -554,6 +566,7 @@ private fun buildSteps(events: List<RunEvent>, toolLabel: (String) -> String): L
         // Verifier/Confirmation/Takeover/Barrier attached tags in Shiina; the simplified step has no tags field.
         else -> Unit
     }
+    val lastStep = rows.keys.lastOrNull()
     return rows.entries.map { (step, row) ->
         val results = toolTimes[step].orEmpty()
         // do_steps / composite tools also record sub-actions; the outer durationMs already includes them.
@@ -580,7 +593,13 @@ private fun buildSteps(events: List<RunEvent>, toolLabel: (String) -> String): L
         // resolved label (never the raw `run_command`); when no tool was
         // recorded the observed target stands in.
         val verbLabel = row.tool ?: row.activities.firstOrNull()?.label
-        val effect = row.resultLabel ?: row.activities.firstNotNullOfOrNull { effectLabel(it.effect).takeIf(String::isNotBlank) }
+        val activityEffect = row.activities.firstNotNullOfOrNull { effectLabel(it.effect).takeIf(String::isNotBlank) }
+        val effect = row.resultLabel ?: activityEffect
+        // Every row carries a result on a finished run: a step with no tool
+        // result falls back to its recorded activity effect, and the final
+        // text-only step (the answer itself, no tool) to the run outcome.
+        val stepResultLabel = row.resultLabel ?: activityEffect
+            ?: if (step == lastStep && row.rawTool == null && row.said.isNotBlank()) finalStepLabel else null
         val stepDetail = if (!verbLabel.isNullOrBlank() || !row.argument.isNullOrBlank() || !effect.isNullOrBlank()) {
             TimelineStepDetail(
                 verbLabel = verbLabel.orEmpty(),
@@ -591,8 +610,8 @@ private fun buildSteps(events: List<RunEvent>, toolLabel: (String) -> String): L
         TimelineStep(
             step = step,
             title = title,
-            resultLabel = row.resultLabel,
-            failed = row.activityFailed || row.resultLabel?.startsWith("Error") == true,
+            resultLabel = stepResultLabel,
+            failed = row.activityFailed || stepResultLabel?.startsWith("Error") == true,
             timingLabel = timingText,
             said = row.said,
             activities = row.activities.map(::formatActivity),

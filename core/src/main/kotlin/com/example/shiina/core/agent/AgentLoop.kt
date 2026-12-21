@@ -351,6 +351,7 @@ class AgentLoop(
         // Persona is recorded after TaskStarted; the timeline reads "who was used at the start"; nothing written when there is none
         personaLabel?.let { emit(RunEvent.State(now(), "persona", it)) }
         var end: TaskState? = null
+        var endRecorded = false
         replay?.reset()
         lastEnd = null
         handsOn = false
@@ -363,6 +364,15 @@ class AgentLoop(
                 // cancel() returns normally from runLoop ([Cancelled]) rather than throwing: assemble the stop account here likewise.
                 buildStopSummary(task)
             }
+            // Record the ending now, before outcome judging. TaskEnded is the
+            // run's end (the record format places OutcomeJudged after it), and
+            // runLoop has already handed the terminal state over — consumers
+            // such as the run-detail header must see a stable ended event from
+            // that moment, not one arriving only after a judging call that can
+            // take tens of seconds (the header duration otherwise flips
+            // mid-view from last-event-based to ended-based).
+            emit(ended(end))
+            endRecorded = true
             // Judge the outcome after delivering the answer (without changing it): record the judgment in the run record and feed replay-route success counting ([LearnGate] only recognises Done).
             val judge = outcomeJudge
             val done = end as? TaskState.Succeeded
@@ -378,7 +388,7 @@ class AgentLoop(
             throw e
         } finally {
             tools.taskEnded()
-            emit(ended(end))
+            if (!endRecorded) emit(ended(end))
             inbox?.close()
         }
     }

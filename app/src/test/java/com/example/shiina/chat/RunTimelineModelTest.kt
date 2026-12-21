@@ -178,7 +178,8 @@ class RunTimelineModelTest {
 
         val second = steps[1]
         assertEquals("Found it", second.title)
-        assertNull(second.resultLabel)
+        // The final text-only step has no tool result; on a succeeded run it carries the outcome label.
+        assertEquals("Done", second.resultLabel)
         assertEquals("model 600 ms", second.timingLabel)
         assertEquals("Found it", second.said)
     }

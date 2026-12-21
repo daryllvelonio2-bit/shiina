@@ -57,6 +57,10 @@ class AgentLoopTeardownTest {
         val judged = events.filterIsInstance<RunEvent.OutcomeJudged>()
         assertEquals(listOf("done"), judged.map { it.outcome })
         assertEquals(RunOutcome.Done, RunOutcome.recorded(events))
+        // TaskEnded is recorded at loop end, before the judging that follows the handed-over answer.
+        val endIdx = events.indexOfFirst { it is RunEvent.TaskEnded }
+        val judgedIdx = events.indexOfFirst { it is RunEvent.OutcomeJudged }
+        assertTrue(endIdx >= 0 && judgedIdx > endIdx)
     }
 
     /** A pure chat (no tool call) is not judged: the judge model is never asked. */
