@@ -271,19 +271,31 @@ fun ChatScreen(
 
     // The final answer replaces the streamed preview bubble one-for-one (one
     // item removed, one appended), so items.size and thinking can both stay the
-    // same and the effect below would never re-run. Key on the tail item too,
-    // otherwise the answer lands below the fold and the user has to scroll
-    // down by hand to read it.
-    val tailKey = state.items.lastOrNull()?.let { item ->
-        when (item) {
-            is ChatItem.Msg -> item.msg.id + ":" + item.msg.text.length
-            is ChatItem.Task -> item.card.id
-            is ChatItem.Work -> "work:" + item.taskId
+    // same and the effect below would never re-run. Key on the tail item
+    // itself — any in-place growth (streamed text, Work progress, card edits)
+    // produces a new instance — otherwise content lands below the fold and
+    // the user has to scroll down by hand to read it.
+    val tail = state.items.lastOrNull()
+    // Follow the tail only while the user is already reading at/near the end;
+    // a scroll-up to read earlier messages pauses following until they return.
+    val atEnd by remember {
+        androidx.compose.runtime.derivedStateOf {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible >= info.totalItemsCount - 2
         }
     }
-    LaunchedEffect(state.items.size, state.thinking, tailKey) {
-        if (state.items.isNotEmpty()) {
-            runCatching { listState.animateScrollToItem(state.items.lastIndex + if (state.thinking) 1 else 0) }
+    LaunchedEffect(state.items.size, state.thinking, tail) {
+        if (state.items.isNotEmpty() && atEnd) {
+            // Offset trick: the huge offset is clamped, anchoring the item's
+            // END to the viewport bottom — a plain scrollToItem shows the
+            // item's head and leaves the tail below the fold.
+            runCatching {
+                listState.animateScrollToItem(
+                    state.items.lastIndex + if (state.thinking) 1 else 0,
+                    10_000_000,
+                )
+            }
         }
     }
 
@@ -299,7 +311,12 @@ fun ChatScreen(
         if (imeBottom == 0) {
             atEndBeforeIme = !listState.canScrollForward
         } else if (atEndBeforeIme && state.items.isNotEmpty()) {
-            runCatching { listState.scrollToItem(state.items.lastIndex + if (state.thinking) 1 else 0) }
+            runCatching {
+                listState.scrollToItem(
+                    state.items.lastIndex + if (state.thinking) 1 else 0,
+                    10_000_000,
+                )
+            }
         }
     }
 
