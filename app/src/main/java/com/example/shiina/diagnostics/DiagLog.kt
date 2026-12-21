@@ -5,6 +5,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.ArrayDeque
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** One diagnostics log line; persisted verbatim in `diag/diag.log.json`. */
 data class DiagEntry(val atMs: Long, val event: String, val detail: String)
@@ -30,6 +33,12 @@ object DiagLog {
     private var boundContext: Context? = null
     private var loaded = false
 
+    private val writer = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "shiina-diag-log").apply { isDaemon = true }
+    }
+    private val flushPending = AtomicBoolean(false)
+    private const val FLUSH_DELAY_MS = 1_500L
+
     fun file(context: Context): File =
         File(File(context.applicationContext.filesDir, DIR_NAME).apply { mkdirs() }, FILE_NAME)
 
@@ -48,8 +57,8 @@ object DiagLog {
             ensureLoadedLocked()
             ring.addLast(DiagEntry(atMs, ev, detail.take(MAX_DETAIL_CHARS)))
             while (ring.size > MAX_ENTRIES) ring.removeFirst()
-            persistLocked()
         }
+        scheduleFlush()
     }
 
     /** Newest [n] entries, newest first; empty when [n] <= 0. */
@@ -70,8 +79,8 @@ object DiagLog {
         synchronized(lock) {
             ensureLoadedLocked()
             ring.clear()
-            persistLocked()
         }
+        flushNow()
     }
 
     /** Whole ring (oldest first) — what "Copy diagnostics" sends. */
@@ -103,16 +112,28 @@ object DiagLog {
         ring.addAll(merged)
     }
 
-    private fun persistLocked() {
+    private fun scheduleFlush() {
+        if (!flushPending.compareAndSet(false, true)) return
+        runCatching {
+            writer.schedule({
+                flushPending.set(false)
+                flushNow()
+            }, FLUSH_DELAY_MS, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun flushNow() {
         val ctx = boundContext ?: return
+        val snapshot = synchronized(lock) { ring.toList() }
         runCatching {
             val arr = JSONArray()
-            for (e in ring) arr.put(e.toJson())
+            for (e in snapshot) arr.put(e.toJson())
+            val text = arr.toString()
             val f = file(ctx)
             val tmp = File(f.parentFile, "$FILE_NAME.tmp")
-            tmp.writeText(arr.toString())
+            tmp.writeText(text)
             if (!tmp.renameTo(f)) {
-                f.writeText(arr.toString())
+                f.writeText(text)
                 tmp.delete()
             }
         }

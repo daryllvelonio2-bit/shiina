@@ -71,7 +71,7 @@ internal class DisplayAwake(
     }
 
     companion object {
-        const val PERIOD_MS = 4_000L
+        const val PERIOD_MS = 15_000L
         /** How long to wait after waking for this display group to accept input again (300-450 ms measured on device). */
         const val SETTLE_MS = 500L
         private const val DEFAULT_DISPLAY = 0

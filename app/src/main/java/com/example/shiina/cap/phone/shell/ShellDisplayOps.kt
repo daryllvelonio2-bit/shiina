@@ -69,6 +69,31 @@ internal fun ShellService.ensureOrientationWatch() {
     spare?.close()
 }
 
+// Cached hidden-API reflection handles so hot orientation/display paths avoid repeated lookups.
+private object DisplayReflect {
+    val taskDisplayIdField by lazy { runCatching { TASK_INFO.getField("displayId") }.getOrNull() }
+    val taskIdField by lazy { runCatching { TASK_INFO.getField("taskId") }.getOrNull() }
+    val appCompatField by lazy { runCatching { TASK_INFO.getField("appCompatTaskInfo") }.getOrNull() }
+    val wmService by lazy {
+        runCatching {
+            Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null)
+        }.getOrNull()
+    }
+    val freezeDisplayRotationMethod by lazy {
+        wmService?.javaClass?.methods?.firstOrNull { it.name == "freezeDisplayRotation" }
+    }
+    val setWindowingModeMethod by lazy {
+        wmService?.javaClass?.let { cls ->
+            runCatching { cls.getMethod("setWindowingMode", Int::class.java, Int::class.java) }.getOrNull()
+        }
+    }
+    val setDisplayImePolicyMethod by lazy {
+        wmService?.javaClass?.let { cls ->
+            runCatching { cls.getMethod("setDisplayImePolicy", Int::class.java, Int::class.java) }.getOrNull()
+        }
+    }
+}
+
 /**
  * Correct each display's orientation from its top task's app-window aspect. Inside the lock, only snapshot the displays;
  * task queries, field reads, freezeDisplayRotation, and fallback `wm` commands all run outside the lock, never blocking creation, release, or launches.
@@ -77,11 +102,14 @@ internal fun ShellService.ensureOrientationWatch() {
 internal fun ShellService.syncDisplayOrientations() {
     val ours = synchronized(displays) { displays.toMap() }
     if (ours.isEmpty()) return
-    val top = allTasks().groupBy { TASK_INFO.getField("displayId").getInt(it) }
+    val displayIdField = DisplayReflect.taskDisplayIdField ?: return
+    val taskIdField = DisplayReflect.taskIdField ?: return
+    val appCompatField = DisplayReflect.appCompatField
+    val top = allTasks().groupBy { displayIdField.getInt(it) }
     for ((id, vd) in ours) runCatching {
         val task = top[id]?.firstOrNull() ?: return@runCatching
-        val taskId = TASK_INFO.getField("taskId").getInt(task)
-        val compat = runCatching { TASK_INFO.getField("appCompatTaskInfo").get(task) }.getOrNull() ?: task
+        val taskId = taskIdField.getInt(task)
+        val compat = runCatching { appCompatField?.get(task) }.getOrNull() ?: task
         val cls = compat.javaClass
         // From Android 15 there is an explicit letterbox flag; on 14 the dimensions are filled only in some letterbox modes.
         if (runCatching { cls.getField("topActivityBoundsLetterboxed").getBoolean(compat) }.getOrDefault(true).not()) return@runCatching
@@ -95,9 +123,9 @@ internal fun ShellService.syncDisplayOrientations() {
         ) ?: return@runCatching
         // This display may already have been released after the snapshot
         if (!ownDisplay(id)) return@runCatching
-        val ok = runCatching {
-            val wm = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null)!!
-            val method = wm.javaClass.methods.first { it.name == "freezeDisplayRotation" }
+        val wm = DisplayReflect.wmService
+        val method = DisplayReflect.freezeDisplayRotationMethod
+        val ok = wm != null && method != null && runCatching {
             if (method.parameterTypes.size == 3) method.invoke(wm, id, rotation, "shiina") else method.invoke(wm, id, rotation)
         }.isSuccess
         if (!ok) exec("wm", "user-rotation", "-d", "$id", "lock", "$rotation")
@@ -111,12 +139,14 @@ internal fun ShellService.syncDisplayOrientations() {
  */
 @SuppressLint("PrivateApi")
 internal fun ShellService.setFullscreenWindowingMode(displayId: Int) {
-    runCatching {
-        val wm = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null)!!
+    val wm = DisplayReflect.wmService
+    val method = DisplayReflect.setWindowingModeMethod
+    val ok = wm != null && method != null && runCatching {
         // WindowConfiguration.WINDOWING_MODE_FULLSCREEN = 1 (hidden constant)
-        wm.javaClass.getMethod("setWindowingMode", Int::class.java, Int::class.java).invoke(wm, displayId, 1)
-    }.onFailure {
-        Log.w(TAG, "setWindowingMode failed, falling back to wm", it)
+        method.invoke(wm, displayId, 1)
+    }.isSuccess
+    if (!ok) {
+        Log.w(TAG, "setWindowingMode failed, falling back to wm")
         if (exec("wm", "set-display-windowing-mode", "-d", "$displayId", "1") != 0) {
             Log.w(TAG, "could not set fullscreen windowing mode on display $displayId")
         }
@@ -127,7 +157,7 @@ internal fun ShellService.setFullscreenWindowingMode(displayId: Int) {
 internal fun ShellService.homeDisplayOnScreen(displayId: Int): Boolean {
     if (!ownDisplay(displayId)) return false
     return try {
-        val idField = TASK_INFO.getField("taskId")
+        val idField = DisplayReflect.taskIdField ?: TASK_INFO.getField("taskId")
         for (task in tasksOn(displayId)) removeTask(idField.getInt(task))
         tasksOn(displayId).isEmpty()
     } catch (t: Throwable) {
@@ -141,8 +171,10 @@ internal fun ShellService.homeDisplayOnScreen(displayId: Int): Boolean {
 internal fun ShellService.setImePolicy(displayId: Int) {
     // Per-display IME policy exists from Android 11; below it the call would only log a missing-method warning.
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+    val wm = DisplayReflect.wmService
+    val method = DisplayReflect.setDisplayImePolicyMethod
+    if (wm == null || method == null) return
     runCatching {
-        val wm = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null)!!
-        wm.javaClass.getMethod("setDisplayImePolicy", Int::class.java, Int::class.java).invoke(wm, displayId, IME_POLICY)
+        method.invoke(wm, displayId, IME_POLICY)
     }.onFailure { Log.w(TAG, "setDisplayImePolicy failed", it) }
 }

@@ -20,6 +20,7 @@ object BrowserMediaKeeper {
 
     private const val TAG = "BrowserMedia"
     private const val CHECK_MS = 4_000L
+    private const val QUIET_CHECK_MS = 20_000L
     private const val QUIET_CHECKS_TO_STOP = 2
     private const val PLAYING_JS =
         "(()=>{try{const m=document.querySelectorAll('audio,video');" +
@@ -32,7 +33,8 @@ object BrowserMediaKeeper {
     private val loop = object : Runnable {
         override fun run() {
             checkNow()
-            handler.postDelayed(this, CHECK_MS)
+            val nextDelay = if (quietStreak >= QUIET_CHECKS_TO_STOP && !serviceStarted) QUIET_CHECK_MS else CHECK_MS
+            handler.postDelayed(this, nextDelay)
         }
     }
 

@@ -1,32 +1,42 @@
 package com.example.shiina.cap.phone.vdisplay
 
+import android.content.Intent
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.Settings
 import android.view.KeyEvent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -36,40 +46,43 @@ import com.example.shiina.diagnostics.AgentScreenLog
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
-import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Shiina's own screen in the agent screen: the live frame fills the card,
- * taps map straight back onto that display, and the only controls are the
- * back/home/power icons. Everything the agent opens here shows up here and
- * nowhere on the user's screen. The panel is a view of the process-wide
- * host: it starts the screen on demand and says nothing when there is no
- * frame yet, beyond offering to turn the screen on.
+ * taps map straight back onto that display, and controls stay tucked inside a
+ * single transparent 3-dot icon button (no button background fill).
  *
  * Surface follow: while the agent's last surface is a kept browser page
  * ([BrowserStore.keptPage]), the panel shows that page instead of whatever
- * app a previous task may have left on the virtual display — the preview
- * follows the surface the agent is currently using (see
- * `ChatState.liveScreenshotPng` priority).
+ * app a previous task may have left on the virtual display.
  */
 @Composable
 fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
     val context = LocalContext.current
     val host = remember(context) { VirtualDisplayHost.of(context) }
     val displayId by host.displayId.collectAsState()
+    val liveBitmap by host.previewBitmap.collectAsState()
     val frame by host.frames.collectAsState()
     val error by host.error.collectAsState()
+    val floatingShowing by FloatingAgentScreen.showing.collectAsState()
     val scope = rememberCoroutineScope()
     val c = LocalShiinaColors.current
     val running = displayId > 0
+
+    DisposableEffect(host) {
+        host.attachViewer()
+        onDispose { host.detachViewer() }
+    }
 
     // Kept browser page wins over a leftover app on the virtual display.
     val kept by remember(context) { com.example.shiina.browser.BrowserStore.of(context).keptPage }.collectAsState()
     val keptActive = kept != null && System.currentTimeMillis() < kept!!.expiresAtMs
     var browserFrame by remember { mutableStateOf<ByteArray?>(null) }
-    androidx.compose.runtime.LaunchedEffect(keptActive, kept?.tabId) {
+    LaunchedEffect(keptActive, kept?.tabId) {
         browserFrame = if (keptActive) {
             runCatching { com.example.shiina.browser.BrowserStore.of(context).webPort.screenshotPng() }.getOrNull()
         } else null
@@ -80,11 +93,22 @@ fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
             else "virtual_display id=$displayId frame=${frame != null}",
         )
     }
-    val shownFrame = if (keptActive) browserFrame else frame
+
+    // Zero-PNG-roundtrip path for virtual display; off-main-thread decode fallback for browser frames.
+    val fallbackBytes = if (keptActive) browserFrame else if (liveBitmap == null) frame else null
+    val decodedFallback by produceState<android.graphics.Bitmap?>(initialValue = null, fallbackBytes) {
+        value = fallbackBytes?.let { bytes ->
+            withContext(Dispatchers.Default) {
+                runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+            }
+        }
+    }
+    val bitmap = if (keptActive) decodedFallback else (liveBitmap ?: decodedFallback)
+
+    var menuExpanded by remember { mutableStateOf(false) }
 
     GroupCard {
         Column {
-            val bitmap = remember(shownFrame) { shownFrame?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -92,9 +116,6 @@ fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
                     .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                     .background(c.fill),
             ) {
-                // While a kept browser page is the surface, taps belong to the
-                // page's WebView, not the virtual display behind it: the panel
-                // shows the frame but does not forward taps to the display.
                 if (bitmap != null) {
                     Image(
                         bitmap = bitmap.asImageBitmap(),
@@ -116,19 +137,69 @@ fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
                     )
                 }
                 if (running && !keptActive) {
-                    Row(
-                        Modifier.align(Alignment.TopEnd).padding(6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp),
                     ) {
-                        IconButton(onClick = { scope.launch { host.key(KeyEvent.KEYCODE_BACK) } }) {
-                            Icon(ShiinaIcons.ChevronLeft, contentDescription = "Back", tint = c.ink, modifier = Modifier.size(22.dp))
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = Color.Transparent,
+                                contentColor = c.ink,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Agent screen options",
+                                tint = c.ink,
+                                modifier = Modifier.size(22.dp),
+                            )
                         }
-                        IconButton(onClick = { scope.launch { host.home() } }) {
-                            Icon(ShiinaIcons.Home, contentDescription = "Home", tint = c.ink, modifier = Modifier.size(22.dp))
-                        }
-                        IconButton(onClick = { scope.launch { host.stop() } }) {
-                            Icon(ShiinaIcons.Power, contentDescription = "Turn off", tint = c.ink3, modifier = Modifier.size(20.dp))
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (floatingShowing) "Close pop-out" else "Pop out") },
+                                onClick = {
+                                    menuExpanded = false
+                                    if (floatingShowing) {
+                                        FloatingAgentScreen.hide()
+                                    } else if (!FloatingAgentScreen.show(context)) {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(
+                                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                    Uri.parse("package:${context.packageName}"),
+                                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                            )
+                                        }
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Back") },
+                                onClick = {
+                                    menuExpanded = false
+                                    scope.launch { host.key(KeyEvent.KEYCODE_BACK) }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Home") },
+                                onClick = {
+                                    menuExpanded = false
+                                    scope.launch { host.home() }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Turn off") },
+                                onClick = {
+                                    menuExpanded = false
+                                    FloatingAgentScreen.hide()
+                                    scope.launch { host.stop() }
+                                },
+                            )
                         }
                     }
                 }

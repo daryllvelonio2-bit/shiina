@@ -7,6 +7,10 @@ import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Unified debug logger for the agent-screen (virtual display) path.
@@ -41,6 +45,13 @@ object AgentScreenLog {
     private var boundContext: Context? = null
     private var loaded = false
 
+    private val writer = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "shiina-agent-log").apply { isDaemon = true }
+    }
+    private val flushPending = AtomicBoolean(false)
+    @Volatile private var pendingFuture: ScheduledFuture<*>? = null
+    private const val FLUSH_DELAY_MS = 1_500L
+
     fun file(context: Context): File =
         File(File(context.applicationContext.filesDir, DiagLog.DIR_NAME).apply { mkdirs() }, FILE_NAME)
 
@@ -60,8 +71,8 @@ object AgentScreenLog {
             ensureLoadedLocked()
             ring.addLast(line)
             while (ring.size > MAX_LINES) ring.removeFirst()
-            persistLocked()
         }
+        scheduleFlush()
     }
 
     /** Newest [n] lines (oldest first); all stored lines when n <= 0. */
@@ -80,8 +91,8 @@ object AgentScreenLog {
         synchronized(lock) {
             ensureLoadedLocked()
             ring.clear()
-            persistLocked()
         }
+        flushNow()
     }
 
     /** Whole ring as one text block (oldest first) — what Copy/export sends. */
@@ -105,14 +116,27 @@ object AgentScreenLog {
         ring.addAll(merged)
     }
 
-    private fun persistLocked() {
+    private fun scheduleFlush() {
+        if (!flushPending.compareAndSet(false, true)) return
+        pendingFuture = runCatching {
+            writer.schedule({
+                flushPending.set(false)
+                flushNow()
+            }, FLUSH_DELAY_MS, TimeUnit.MILLISECONDS)
+        }.getOrNull()
+    }
+
+    private fun flushNow() {
         val ctx = boundContext ?: return
+        val snapshot = synchronized(lock) {
+            ring.joinToString("\n") + if (ring.isEmpty()) "" else "\n"
+        }
         runCatching {
             val f = file(ctx)
             val tmp = File(f.parentFile, "$FILE_NAME.tmp")
-            tmp.writeText(ring.joinToString("\n") + if (ring.isEmpty()) "" else "\n")
+            tmp.writeText(snapshot)
             if (!tmp.renameTo(f)) {
-                f.writeText(ring.joinToString("\n") + if (ring.isEmpty()) "" else "\n")
+                f.writeText(snapshot)
                 tmp.delete()
             }
         }

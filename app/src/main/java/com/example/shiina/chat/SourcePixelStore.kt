@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
  * P62 app-side pixel store: screenshot PNGs keyed by (run, core media id).
@@ -67,6 +68,13 @@ object SourcePixelStore : RunSink {
 
     private val lock = Any()
     private val diskLock = Any()
+    private val diskWriter = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "shiina-pixel-disk").apply { isDaemon = true }
+    }
+    /** In-memory disk index (name -> size) so puts avoid rescanning/sorting the whole directory. */
+    private val diskIndex = LinkedHashMap<String, Long>()
+    private var diskTotalBytes = 0L
+    private var diskIndexedDir: String? = null
     private val pixels = LinkedHashMap<FrameKey, ByteArray>()
     private var totalBytes = 0
 
@@ -123,9 +131,13 @@ object SourcePixelStore : RunSink {
                 totalBytes -= eldest.value.size
             }
         }
-        // Persist after the memory insert; a disk failure must never reach
-        // the producer (RunSink.media runs on the agent-loop thread).
-        persistToDisk(runId, mediaId, stored)
+        // Persist asynchronously so disk IO never stalls the agent loop thread.
+        val dir = diskDir
+        if (dir != null) {
+            runCatching {
+                diskWriter.execute { persistToDisk(dir, runId, mediaId, stored) }
+            }
+        }
         _version.update { it + 1 }
     }
 
@@ -211,11 +223,11 @@ object SourcePixelStore : RunSink {
         }.getOrNull()
     }
 
-    /** Caller-thread only; soft-fails (memory copy already landed). */
-    private fun persistToDisk(runId: String?, mediaId: Int, png: ByteArray) {
-        val dir = diskDir ?: return
+    /** Runs on [diskWriter]; soft-fails (memory copy already landed). */
+    private fun persistToDisk(dir: File, runId: String?, mediaId: Int, png: ByteArray) {
         runCatching {
             synchronized(diskLock) {
+                if (diskIndexedDir != dir.absolutePath) evictDiskLocked(dir)
                 dir.mkdirs()
                 val name = diskFileName(runId, mediaId)
                 val tmp = File(dir, "$name.tmp")
@@ -226,26 +238,40 @@ object SourcePixelStore : RunSink {
                     tmp.copyTo(target, overwrite = true)
                     tmp.delete()
                 }
-                evictDiskLocked(dir)
+                diskIndex.remove(name)?.let { diskTotalBytes -= it }
+                diskIndex[name] = png.size.toLong()
+                diskTotalBytes += png.size.toLong()
+                while (diskIndex.isNotEmpty() && (diskIndex.size > DISK_MAX_FILES || diskTotalBytes > DISK_MAX_BYTES)) {
+                    val eldest = diskIndex.entries.first()
+                    diskIndex.remove(eldest.key)
+                    diskTotalBytes -= eldest.value
+                    runCatching { File(dir, eldest.key).delete() }
+                }
             }
         }
     }
 
-    /** Caller must hold [diskLock]. Oldest mtime first; name breaks ties deterministically. */
+    /** Caller must hold [diskLock]. Scans once on bind/dir change to seed [diskIndex]. */
     private fun evictDiskLocked(dir: File) {
         val files = dir.listFiles()
             ?.filter { it.isFile && it.name.endsWith(".png") }
             ?.sortedWith(compareBy<File> { it.lastModified() }.thenBy { it.name })
             ?: return
-        var count = files.size
-        var bytes = files.sumOf { it.length() }
-        var i = 0
-        while (i < files.size && (count > DISK_MAX_FILES || bytes > DISK_MAX_BYTES)) {
-            val victim = files[i++]
-            val len = victim.length()
-            if (runCatching { victim.delete() }.getOrDefault(false)) {
-                count--
-                bytes -= len
+        diskIndex.clear()
+        diskTotalBytes = 0L
+        diskIndexedDir = dir.absolutePath
+        for (f in files) {
+            val len = f.length()
+            diskIndex[f.name] = len
+            diskTotalBytes += len
+        }
+        while (diskIndex.isNotEmpty() && (diskIndex.size > DISK_MAX_FILES || diskTotalBytes > DISK_MAX_BYTES)) {
+            val eldest = diskIndex.entries.first()
+            if (runCatching { File(dir, eldest.key).delete() }.getOrDefault(false)) {
+                diskIndex.remove(eldest.key)
+                diskTotalBytes -= eldest.value
+            } else {
+                break
             }
         }
     }
@@ -256,6 +282,8 @@ object SourcePixelStore : RunSink {
             dir.listFiles()
                 ?.filter { it.isFile && (it.name.endsWith(".png") || it.name.endsWith(".png.tmp")) }
                 ?.forEach { runCatching { it.delete() } }
+            diskIndex.clear()
+            diskTotalBytes = 0L
         }
     }
 }

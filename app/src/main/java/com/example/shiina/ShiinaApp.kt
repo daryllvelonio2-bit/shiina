@@ -319,8 +319,9 @@ fun ShiinaRoot() {
             projectStore.unobserve(onStoreChange)
         }
     }
-    // Keeps the relative times honest ("Today 12:33" → "Yesterday") while the drawer stays open.
-    LaunchedEffect(Unit) {
+    // Keeps the relative times honest ("Today 12:33" → "Yesterday") only while the drawer is open.
+    LaunchedEffect(drawerOpen) {
+        if (!drawerOpen) return@LaunchedEffect
         while (true) {
             delay(30_000)
             sessionsTick++

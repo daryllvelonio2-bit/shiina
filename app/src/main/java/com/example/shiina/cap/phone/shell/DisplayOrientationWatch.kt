@@ -24,8 +24,14 @@ internal class DisplayOrientationWatch(
     private val thread = HandlerThread("shiina-display-orientation").apply { start() }
     private val handler = Handler(thread.looper)
     @Volatile private var closed = false
+    private val relevantTransactions = setOfNotNull(
+        transactionCode("onTaskStackChanged"),
+        transactionCode("onTaskDisplayChanged"),
+        transactionCode("onTaskMovedToFront"),
+        transactionCode("onTaskDescriptionChanged"),
+    )
     private val scan = CoalescedScan(
-        schedule = { handler.postDelayed(it, 50) },
+        schedule = { handler.postDelayed(it, 120) },
         cancel = { handler.removeCallbacks(it) },
         scan = { runCatching(sync).onFailure { Log.w("ShiinaShell", "display orientation scan failed", it) } },
     )
@@ -53,8 +59,11 @@ internal class DisplayOrientationWatch(
                 scan.request()
                 return true
             }
-            if (code in FIRST_CALL_TRANSACTION..LAST_CALL_TRANSACTION) {
+            if (code in relevantTransactions) {
                 scan.request()
+                return true
+            }
+            if (code in FIRST_CALL_TRANSACTION..LAST_CALL_TRANSACTION) {
                 return true
             }
             return super.onTransact(code, data, reply, flags)

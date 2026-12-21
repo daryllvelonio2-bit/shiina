@@ -32,7 +32,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import android.view.Surface
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Shiina's own phone screen: a virtual display made by the shell helper and fed
@@ -71,9 +73,13 @@ class VirtualDisplayHost private constructor(context: Context) {
     private val _displayId = MutableStateFlow(-1)
     val displayId: StateFlow<Int> = _displayId.asStateFlow()
 
-    /** Most recent frame as PNG; null before the first frame arrives. */
+    /** Most recent frame as PNG/JPEG; null before the first frame arrives. */
     private val _frames = MutableStateFlow<ByteArray?>(null)
     val frames: StateFlow<ByteArray?> = _frames.asStateFlow()
+
+    /** Direct decoded bitmap for zero-PNG-roundtrip in-app preview. */
+    private val _previewBitmap = MutableStateFlow<Bitmap?>(null)
+    val previewBitmap: StateFlow<Bitmap?> = _previewBitmap.asStateFlow()
 
     /** Why Shiina's screen is not up; null while it is fine or running. */
     private val _error = MutableStateFlow<String?>(null)
@@ -90,15 +96,26 @@ class VirtualDisplayHost private constructor(context: Context) {
     private var lastFrameAt = 0L
     private var missedAt = 0L
 
+    /** Active live-viewer count (e.g. FloatingAgentScreen / VirtualScreenPanel). */
+    private val activeViewers = AtomicInteger(0)
+
+    /** True while an external GPU Surface (e.g. TextureView) owns the virtual display output. */
+    @Volatile var hasPreviewSurface: Boolean = false
+        private set
+
+    /** Optional on-demand snapshot provider registered by the attached GPU preview view. */
+    @Volatile private var surfaceFrameCapture: (() -> ByteArray?)? = null
+
     /**
      * Whether Shiina's own UI is in the foreground (MainActivity onStart/onStop).
-     * In the background the pump publishes far fewer, JPEG frames and skips
-     * encoding entirely while nobody has read a frame recently — an agent run
-     * in the background still gets a fresh frame on demand via [awaitFrame],
-     * which stamps [lastReadAt]. Defaults true (the usual first-use case).
+     * While a floating viewer is attached ([activeViewers] > 0), the display
+     * stays in active mode even when MainActivity is in the background.
      */
     @Volatile var foreground: Boolean = true
         private set
+
+    private val isActiveMode: Boolean
+        get() = foreground || activeViewers.get() > 0
 
     @Volatile private var lastReadAt = 0L
 
@@ -120,6 +137,69 @@ class VirtualDisplayHost private constructor(context: Context) {
     fun setForeground(value: Boolean) {
         foreground = value
         if (value) lastFrameAt = 0L
+    }
+
+    /** Mark a live viewer (in-app panel or floating window) as open so playback stays active. */
+    fun attachViewer() {
+        activeViewers.incrementAndGet()
+        lastFrameAt = 0L
+    }
+
+    /** Release a live viewer previously added with [attachViewer]. */
+    fun detachViewer() {
+        if (activeViewers.decrementAndGet() < 0) activeViewers.set(0)
+    }
+
+    /**
+     * Route the virtual display directly onto a hardware-composited [surface]
+     * (e.g. a TextureView inside FloatingAgentScreen) for zero-copy 30-60 fps
+     * playback. While attached, [capture] supplies on-demand PNG frames for
+     * agent vision reads via [awaitFrame].
+     */
+    suspend fun attachPreviewSurface(surface: Surface, capture: (() -> ByteArray?)? = null): Boolean = mutex.withLock {
+        val id = _displayId.value
+        if (id <= 0 || !surface.isValid) return@withLock false
+        val shell = shellFor(0) ?: return@withLock false
+        val ok = withContext(Dispatchers.IO) {
+            runCatching { shell.resizeDisplay(id, surface, width, height, DPI) }.getOrDefault(false)
+        }
+        if (ok) {
+            hasPreviewSurface = true
+            surfaceFrameCapture = capture
+            // Pause ImageReader pumping while the GPU surface owns the display.
+            pump?.quitSafely()
+            pump = null
+            runCatching { reader?.close() }
+            reader = null
+            AgentScreenLog.record("preview_surface_on", "display $id switched to live GPU surface")
+        }
+        ok
+    }
+
+    /**
+     * Detach the live GPU preview surface and restore the ImageReader pump so
+     * agent vision reads and the in-app panel continue to receive frames.
+     */
+    suspend fun detachPreviewSurface() = mutex.withLock {
+        if (!hasPreviewSurface) return@withLock
+        hasPreviewSurface = false
+        surfaceFrameCapture = null
+        val id = _displayId.value
+        if (id <= 0) return@withLock
+        val shell = shellFor(0) ?: return@withLock
+        val r = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, MAX_IMAGES)
+        startPump(r)
+        val ok = withContext(Dispatchers.IO) {
+            runCatching { shell.resizeDisplay(id, r.surface, width, height, DPI) }.getOrDefault(false)
+        }
+        if (ok) {
+            reader = r
+            AgentScreenLog.record("preview_surface_off", "display $id restored to ImageReader")
+        } else {
+            pump?.quitSafely()
+            pump = null
+            runCatching { r.close() }
+        }
     }
 
     // ------------------------------------------------------------------ start
@@ -162,7 +242,10 @@ class VirtualDisplayHost private constructor(context: Context) {
             }
             _displayId.value = -1
             _frames.value = null
+            _previewBitmap.value = null
             _error.value = null
+            hasPreviewSurface = false
+            surfaceFrameCapture = null
             AgentScreenLog.record("display_down", "display $id released; helper released")
             binding?.let { runCatching { services.sharedShell.release() } }
             binding = null
@@ -245,22 +328,26 @@ class VirtualDisplayHost private constructor(context: Context) {
             } ?: return@setOnImageAvailableListener
             try {
                 val now = SystemClock.uptimeMillis()
-                val gap = if (foreground) FRAME_GAP_MS else BACKGROUND_FRAME_GAP_MS
+                val active = isActiveMode
+                val gap = if (active) FRAME_GAP_MS else BACKGROUND_FRAME_GAP_MS
                 if (publishing || now - lastFrameAt < gap) {
                     return@setOnImageAvailableListener
                 }
-                // Background + nothing read a frame for a while + one is already
-                // cached: skip the encode entirely (the image is still drained
-                // and closed below, so the display never stalls).
-                if (!foreground && _frames.value != null && now - lastReadAt > BACKGROUND_IDLE_MS) {
+                // Background + no live viewer + nothing read a frame for a while +
+                // one is already cached: skip the encode entirely (the image is
+                // still drained and closed below, so the display never stalls).
+                if (!active && _frames.value != null && now - lastReadAt > BACKGROUND_IDLE_MS) {
                     return@setOnImageAvailableListener
                 }
                 publishing = true
                 try {
-                    val png = encode(image, jpeg = !foreground)
-                    if (png != null) {
+                    val bmp = decodeBitmap(image)
+                    if (bmp != null) {
+                        val bytes = if (active) compressBitmap(bmp, jpeg = false) else compressBitmap(bmp, jpeg = true)
                         lastFrameAt = SystemClock.uptimeMillis()
-                        _frames.value = png
+                        if (activeViewers.get() > 0) _previewBitmap.value = bmp
+                        else bmp.recycle()
+                        if (bytes != null) _frames.value = bytes
                     }
                 } finally {
                     publishing = false
@@ -271,40 +358,39 @@ class VirtualDisplayHost private constructor(context: Context) {
         }, Handler(thread.looper))
     }
 
-    /**
-     * One frame as an image; the bitmap is built here (before the caller closes
-     * the image). Foreground frames are PNG (lossless for vision/taps);
-     * background frames are JPEG — a fraction of the encode CPU and bytes,
-     * which is the right trade when nobody is watching live.
-     */
-    private fun encode(image: Image, jpeg: Boolean = false): ByteArray? {
+    /** Build an immutable ARGB_8888 Bitmap from an ImageReader RGBA frame. */
+    private fun decodeBitmap(image: Image): Bitmap? {
         val plane = image.planes.firstOrNull() ?: return null
         val pixelStride = plane.pixelStride
         val rowStride = plane.rowStride
         if (pixelStride <= 0 || rowStride <= 0) return null
         val padded = Bitmap.createBitmap(rowStride / pixelStride, image.height, Bitmap.Config.ARGB_8888)
-        val frame: Bitmap
-        try {
+        return try {
             plane.buffer.rewind()
             padded.copyPixelsFromBuffer(plane.buffer)
-            frame = if (rowStride == pixelStride * image.width) padded else Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
+            if (rowStride == pixelStride * image.width) {
+                padded
+            } else {
+                val cropped = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
+                padded.recycle()
+                cropped
+            }
         } catch (t: Throwable) {
             padded.recycle()
             Log.w(TAG, "frame decode failed", t)
-            return null
-        }
-        return try {
-            val out = ByteArrayOutputStream()
-            if (jpeg) frame.compress(Bitmap.CompressFormat.JPEG, 80, out)
-            else frame.compress(Bitmap.CompressFormat.PNG, 100, out)
-            out.toByteArray()
-        } catch (t: Throwable) {
-            Log.w(TAG, "frame encode failed", t)
             null
-        } finally {
-            if (frame !== padded) frame.recycle()
-            padded.recycle()
         }
+    }
+
+    /** Compress a Bitmap to PNG (active/vision) or JPEG (background idle). */
+    private fun compressBitmap(frame: Bitmap, jpeg: Boolean): ByteArray? = try {
+        val out = ByteArrayOutputStream(if (jpeg) 64 * 1024 else 256 * 1024)
+        if (jpeg) frame.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        else frame.compress(Bitmap.CompressFormat.PNG, 100, out)
+        out.toByteArray()
+    } catch (t: Throwable) {
+        Log.w(TAG, "frame encode failed", t)
+        null
     }
 
     /**
@@ -318,6 +404,15 @@ class VirtualDisplayHost private constructor(context: Context) {
     suspend fun awaitFrame(timeoutMs: Long = FRAME_WAIT_MS): ByteArray? {
         noteActivity()
         lastReadAt = SystemClock.uptimeMillis()
+        // When a GPU preview surface (e.g. FloatingAgentScreen) owns the display,
+        // grab a snapshot straight from it instead of waiting on an idle ImageReader.
+        if (hasPreviewSurface) {
+            val shot = surfaceFrameCapture?.invoke()
+            if (shot != null) {
+                _frames.value = shot
+                return shot
+            }
+        }
         val before = _frames.value
         val hadCache = before != null
         val waitMs = if (before == null) timeoutMs else minOf(timeoutMs, FRAME_REFRESH_MS)
@@ -376,10 +471,9 @@ class VirtualDisplayHost private constructor(context: Context) {
             }
         }
         if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
-        val top = if (code == START_OK || code == START_OK_COLD_IGNORED) topPackageRaw() else null
         AgentScreenLog.record(
             "launch",
-            "pkg=$packageName cold=$cold display=${_displayId.value} code=$code(${startCodeLabel(code)}) topAfter=$top",
+            "pkg=$packageName cold=$cold display=${_displayId.value} code=$code(${startCodeLabel(code)})",
         )
         return code
     }
@@ -414,10 +508,9 @@ class VirtualDisplayHost private constructor(context: Context) {
             }
         }
         if (code == START_OK || code == START_OK_COLD_IGNORED) noteActivity()
-        val top = if (code == START_OK || code == START_OK_COLD_IGNORED) topPackageRaw() else null
         AgentScreenLog.record(
             "open_view",
-            "action=$action uri=$uri pkg=$packageName display=${_displayId.value} code=$code(${startCodeLabel(code)}) topAfter=$top",
+            "action=$action uri=$uri pkg=$packageName display=${_displayId.value} code=$code(${startCodeLabel(code)})",
         )
         return code
     }
@@ -785,8 +878,8 @@ class VirtualDisplayHost private constructor(context: Context) {
         private const val DPI = 300
         private const val MAX_IMAGES = 2
 
-        /** At most this many frames a second reach the agent screen. */
-        private const val FRAME_GAP_MS = 250L
+        /** At most this many frames a second reach the fallback ImageReader preview. */
+        private const val FRAME_GAP_MS = 100L
 
         /**
          * How long a first call waits for the helper's binder. A cold helper
