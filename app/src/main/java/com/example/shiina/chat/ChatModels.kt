@@ -2015,7 +2015,7 @@ class ChatState(
                                     if (at != null) {
                                         recordPhaseByEnd.entries
                                             .minByOrNull { kotlin.math.abs(it.key - at) }
-                                            ?.takeIf { kotlin.math.abs(it.first - at) <= 15_000L }?.value
+                                            ?.takeIf { kotlin.math.abs(it.key - at) <= 15_000L }?.value
                                             ?: TaskPhase.Done
                                     } else {
                                         TaskPhase.Done
