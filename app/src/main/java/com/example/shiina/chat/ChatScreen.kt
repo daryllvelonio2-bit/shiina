@@ -378,7 +378,19 @@ fun ChatScreen(
                 color = c.glass, shape = CircleShape, shadowElevation = 8.dp,
                 border = androidx.compose.foundation.BorderStroke(0.5.dp, c.glassEdge),
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 128.dp).size(40.dp)
-                    .clickable { scope.launch { runCatching { listState.animateScrollToItem(state.items.lastIndex) } } },
+                    // Offset trick: anchor the tail item's END to the viewport
+                    // bottom — a plain animateScrollToItem parks its head at
+                    // the top and leaves the end below the fold.
+                    .clickable {
+                        scope.launch {
+                            runCatching {
+                                listState.animateScrollToItem(
+                                    state.items.lastIndex + if (state.thinking) 1 else 0,
+                                    10_000_000,
+                                )
+                            }
+                        }
+                    },
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.ArrowDownward, contentDescription = "Scroll to bottom", tint = c.ink, modifier = Modifier.size(20.dp))
