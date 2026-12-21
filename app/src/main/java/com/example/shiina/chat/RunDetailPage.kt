@@ -283,6 +283,10 @@ private fun StepExpandedDetail(
     onZoom: (ByteArray) -> Unit,
 ) {
     val c = LocalShiinaColors.current
+    // Re-resolve thumbnails when a frame lands (e.g. the persisted-screen
+    // fallback arrives at terminal): remember(id) alone would cache the
+    // initial null for the life of this composition.
+    val pixelVersion by SourcePixelStore.version.collectAsState()
     SelectionContainer {
         Column {
             s.detail?.line()?.takeIf { it.isNotBlank() }?.let {
@@ -330,7 +334,7 @@ private fun StepExpandedDetail(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     s.mediaIds.forEach { id ->
-                        val png = remember(id) { resolveFrame(id) }
+                        val png = remember(id, pixelVersion) { resolveFrame(id) }
                         val thumb = remember(png) { png?.let { decodeSampled(it, 240) } }
                         if (thumb != null && png != null) {
                             Image(

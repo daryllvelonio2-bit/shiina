@@ -1143,6 +1143,11 @@ class ChatLoopRunner(
                 // array is a fresh capture encoding that is never mutated
                 // afterwards, so it is kept as-is instead of copied.
                 override fun media(runId: String?, mediaId: Int, png: ByteArray) {
+                    // Scoped key first: run detail resolves frames by the
+                    // session's run id (the legacy unscoped put below alone
+                    // left expanded step thumbnails blank). The legacy key
+                    // stays for chat source rows, which resolve unscoped.
+                    SourcePixelStore.put(runId ?: spec.id.value, mediaId, png)
                     SourcePixelStore.put(mediaId, png)
                     synchronized(runFrames) {
                         runFrames[mediaId] = png
