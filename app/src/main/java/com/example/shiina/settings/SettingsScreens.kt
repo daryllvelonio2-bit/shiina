@@ -1337,6 +1337,10 @@ fun PhoneControlPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
                 }
             }
         }
+        // The virtual-display panel (live frame + Turn on button) belongs on
+        // this screen; it was defined but never mounted after a refactor.
+        GroupLabel("Shiina's screen")
+        com.example.shiina.cap.phone.vdisplay.VirtualScreenPanel()
         GroupCard {
             ListRow("Wireless debugging", icon = Icons.Filled.Link, value = DeviceExtras.wirelessLabel(DeviceExtras.wirelessDebuggingOn(appContext)), first = true) { onOpenSetup() }
             ListRow("Start from a computer (USB)", icon = Icons.Filled.DesktopWindows, value = null) { onPlaceholder(Feature.COMPUTER) }
