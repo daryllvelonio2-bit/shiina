@@ -656,18 +656,19 @@ private fun AgentFullscreenDialog(
     // (that left bars visible and the page behind peeking out at the bottom).
         // Orientation-aware true full screen: the frame fills the window in
         // whichever way the phone is held. When the frame's shape and the
-        // phone's orientation disagree, an animated Rotate button appears;
-        // tapping it turns the frame sideways to fill the screen. Physically
-        // rotating the phone resets to the natural fit.
+        // phone's orientation disagree the frame turns sideways by itself —
+        // a portrait frame fills a landscape-held phone (and vice versa)
+        // with no tap. The Rotate button stays as a manual toggle back to
+        // the natural fit; physically rotating the phone re-syncs.
         val config = LocalConfiguration.current
-        var rotated by remember { mutableStateOf(false) }
-        LaunchedEffect(config.orientation) { rotated = false }
         val contentLandscape = bmp != null && bmp.width > bmp.height
         val deviceLandscape =
             config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val mismatch = bmp != null &&
             config.orientation != android.content.res.Configuration.ORIENTATION_UNDEFINED &&
             contentLandscape != deviceLandscape
+        var rotated by remember { mutableStateOf(mismatch) }
+        LaunchedEffect(config.orientation, mismatch) { rotated = mismatch }
         BoxWithConstraints(
             Modifier.fillMaxSize().zIndex(10f).background(Color.Black)
                 .border(2.dp, if (awaitingUser) c.warnSolid else Color.Transparent),
