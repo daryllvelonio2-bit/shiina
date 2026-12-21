@@ -349,6 +349,15 @@ fun changesOf(resultJson: String): List<String> {
     }
     for (k in CHANGE_KEYS) o[k]?.let(::addFrom)
     (o["changed"] as? JsonArray)?.let(::addFrom)
+    // write_file / edit_file results name the one file they wrote as a scalar
+    // path beside bytesWritten/replacements (reads carry a path too, so the
+    // write-only fields gate this); failed writes never reach here.
+    val wroteOk = (o["ok"] as? JsonPrimitive)?.contentOrNull != "false"
+    if (wroteOk && (o["bytesWritten"] != null || o["replacements"] != null)) {
+        listOf("path", "file").firstNotNullOfOrNull { k ->
+            (o[k] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+        }?.let { out += clipOneLine(it, 200) }
+    }
     return out.distinct().take(20)
 }
 

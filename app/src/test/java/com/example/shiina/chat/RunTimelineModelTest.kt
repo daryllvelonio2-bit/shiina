@@ -349,6 +349,24 @@ class RunTimelineModelTest {
     }
 
     @Test
+    fun writeResultNamesChangedFile() {
+        // write_file's result carries the written path beside bytesWritten (no changed-files list).
+        assertEquals(
+            listOf("/workspace/test-note.txt"),
+            changesOf("""{"ok":true,"path":"/workspace/test-note.txt","bytesWritten":16,"size":16}"""),
+        )
+        // edit_file likewise, via replacements.
+        assertEquals(
+            listOf("/workspace/f.kt"),
+            changesOf("""{"ok":true,"path":"/workspace/f.kt","replacements":2,"size":10}"""),
+        )
+        // A read result also carries a path but wrote nothing: no Changed entry.
+        assertTrue(changesOf("""{"ok":true,"path":"/workspace/f.kt","size":10,"content":"hi"}""").isEmpty())
+        // A failed write names no changed file.
+        assertTrue(changesOf("""{"ok":false,"error":"file_too_large","path":"/workspace/f.kt"}""").isEmpty())
+    }
+
+    @Test
     fun editArgumentsRenderRemovedAndAddedLines() {
         val lines = argumentLinesOf(
             """{"path":"/workspace/f.kt","oldText":"val x = 1","newText":"val x = 2"}""",
