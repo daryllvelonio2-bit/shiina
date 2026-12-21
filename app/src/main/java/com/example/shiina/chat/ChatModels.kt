@@ -1364,9 +1364,16 @@ class ChatState(
                 else -> null
             } ?: return
             if (text.isBlank()) return
+            val systemType = when (report.event) {
+                is DeskEvent.Succeeded -> "succeeded"
+                is DeskEvent.Failed -> "failed"
+                is DeskEvent.Cancelled -> "cancelled"
+                else -> null
+            }
             persist(
                 Turn("", text, DeskTurn.REPORT_STATUS, runId = newDeskRunId(),
-                    atMs = System.currentTimeMillis(), deskTasks = listOf(report.event.taskId)),
+                    atMs = System.currentTimeMillis(), deskTasks = listOf(report.event.taskId),
+                    outcomeSystemType = systemType),
                 conversationId,
             )
         }
@@ -1737,11 +1744,11 @@ class ChatState(
             is DeskEvent.NeedsAnswer, is DeskEvent.NeedsAction -> return true
             is DeskEvent.Succeeded -> {
                 val s = tasksById[event.taskId]
-                return turnsLock.withLock { resultReport(event.taskId, event.answer, s?.conversationId, s?.generation ?: turnGeneration) }
+                return turnsLock.withLock { resultReport(event.taskId, event.answer, s?.conversationId, s?.generation ?: turnGeneration, systemType = "succeeded") }
             }
             is DeskEvent.Cancelled -> return event.note?.let { note ->
                 val s = tasksById[event.taskId]
-                turnsLock.withLock { resultReport(event.taskId, note, s?.conversationId, s?.generation ?: turnGeneration) }
+                turnsLock.withLock { resultReport(event.taskId, note, s?.conversationId, s?.generation ?: turnGeneration, systemType = "cancelled") }
             } ?: true
             is DeskEvent.Failed -> Unit
         }
@@ -1757,7 +1764,7 @@ class ChatState(
     }
 
     /** A succeeded task's answer, verbatim, as its own report row (Shiina DeskChatOps.result). */
-    private fun resultReport(taskId: String, text: String, conversationId: String? = null, generation: Long = turnGeneration): Boolean {
+    private fun resultReport(taskId: String, text: String, conversationId: String? = null, generation: Long = turnGeneration, systemType: String? = null): Boolean {
         if (text.isBlank()) return false
         val session = tasksById[taskId]
         val convId = conversationId ?: session?.conversationId ?: activeConversationId()
@@ -1778,6 +1785,7 @@ class ChatState(
         persist(
             Turn("", text, DeskTurn.REPORT_STATUS, runId = newDeskRunId(),
                 atMs = System.currentTimeMillis(), deskTasks = listOf(taskId),
+                outcomeSystemType = systemType,
                 keptPage = keptPageHost(),
                 audios = session?.audios.orEmpty(),
                 photos = session?.photos.orEmpty(),
@@ -1815,7 +1823,7 @@ class ChatState(
             val spoken = reply.toString()
             if (spoken.isNotBlank()) {
                 finalizeStreamBubble(bubble, reply)
-                persist(Turn("", spoken, DeskTurn.REPORT_STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList()), convId)
+                persist(Turn("", spoken, DeskTurn.REPORT_STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList(), outcomeSystemType = "failed"), convId)
                 kept()
             } else {
                 removeStreamBubble(bubble)
@@ -1833,7 +1841,7 @@ class ChatState(
         kept()
         finalizeStreamBubble(bubble, reply)
         tasksById[taskId]?.resultMsgId = bubble.id
-        persist(Turn("", spoken, DeskTurn.REPORT_STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList()), convId)
+        persist(Turn("", spoken, DeskTurn.REPORT_STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList(), outcomeSystemType = "failed"), convId)
         refreshBusy()
         true
     }
@@ -1976,10 +1984,16 @@ class ChatState(
                         TaskCard(
                             title = (t.deskTasks.firstNotNullOfOrNull { dispatchWords[it] }
                                 ?: t.userText).lineSequence().firstOrNull()?.take(60)?.ifBlank { "Task" } ?: "Task",
-                            phase = when (t.outcomeSystemType ?: t.status) {
-                                "succeeded", "unverified" -> TaskPhase.Done
-                                "failed" -> TaskPhase.Failed
-                                "cancelled" -> TaskPhase.Cancelled
+                            phase = when {
+                                // Stored type wins; legacy report turns (stored
+                                // before the type was recorded) fall back to the
+                                // failure wording their outcome was persisted with.
+                                t.outcomeSystemType == "failed" || t.status == "failed" ||
+                                    (t.outcomeSystemType == null && t.status == DeskTurn.REPORT_STATUS &&
+                                        (t.outcome.startsWith("Not finished") ||
+                                            t.outcome.startsWith("Didn't work out") ||
+                                            t.outcome.startsWith("I wasn't able"))) -> TaskPhase.Failed
+                                t.outcomeSystemType == "cancelled" || t.status == "cancelled" -> TaskPhase.Cancelled
                                 else -> TaskPhase.Done
                             },
                             expanded = false,
@@ -2546,7 +2560,7 @@ class ChatState(
         // The answer itself arrives as a FrontDesk report (deliverReport ->
         // resultReport, verbatim under the turns lock). Only a task the desk
         // is not tracking has no report coming; speak it here instead.
-        if (frontDesk?.tracks(session.taskId) != true) resultReport(session.taskId, answer, session.conversationId, session.generation)
+        if (frontDesk?.tracks(session.taskId) != true) resultReport(session.taskId, answer, session.conversationId, session.generation, systemType = "succeeded")
         refreshBusy()
     }
 
@@ -2564,7 +2578,8 @@ class ChatState(
             }
             persist(
                 Turn("", text, DeskTurn.REPORT_STATUS, runId = newDeskRunId(),
-                    atMs = System.currentTimeMillis(), deskTasks = listOf(session.taskId)),
+                    atMs = System.currentTimeMillis(), deskTasks = listOf(session.taskId),
+                    outcomeSystemType = "failed"),
                 session.conversationId,
             )
         }
