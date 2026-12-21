@@ -1918,14 +1918,14 @@ class ChatState(
             setActive(id)
             loadConversationContext(id)
             store.rememberOpened(id)
-            renderTurns(withContext(Dispatchers.IO) { store.turns(id) })
+            renderTurns(withContext(Dispatchers.IO) { store.turns(id) }, id)
             refreshBusy()
         }
     }
 
     /** Paints stored turns as the page's messages. Task cards are rebuilt from
      * report turns (terminal phase/title only; no live run backs a restored card). */
-    private fun renderTurns(prior: List<Turn>) {
+    private fun renderTurns(prior: List<Turn>, conversationId: String? = null) {
         items.clear()
         // Report turns carry no user words; the dispatching desk turn's words
         // name the restored card ("Open Calculator", not a bare "Task").
@@ -1934,6 +1934,21 @@ class ChatState(
             if (t.userText.isNotBlank()) {
                 for (id in t.deskTasks) dispatchWords[id] = t.userText
             }
+        }
+        // Legacy report turns (stored before outcomeSystemType existed) get
+        // their phase from the run record that ended at the same moment.
+        val recordPhaseByEnd = mutableMapOf<Long, TaskPhase>()
+        if (conversationId != null) {
+            runCatching { com.example.shiina.runrecords.RunRecordStore.load(appContext) }
+                .getOrDefault(emptyList())
+                .filter { it.conversationId == conversationId }
+                .forEach { r ->
+                    recordPhaseByEnd[r.endedAtMs] = when {
+                        r.status.contains("cancel") -> TaskPhase.Cancelled
+                        r.status.contains("fail") -> TaskPhase.Failed
+                        else -> TaskPhase.Done
+                    }
+                }
         }
         for (t in prior) {
             if (t.userText.isNotBlank()) {
@@ -1992,9 +2007,20 @@ class ChatState(
                                     (t.outcomeSystemType == null && t.status == DeskTurn.REPORT_STATUS &&
                                         (t.outcome.startsWith("Not finished") ||
                                             t.outcome.startsWith("Didn't work out") ||
-                                            t.outcome.startsWith("I wasn't able"))) -> TaskPhase.Failed
+                                            t.outcome.startsWith("I wasn't able") ||
+                                            t.outcome.startsWith("I couldn't"))) -> TaskPhase.Failed
                                 t.outcomeSystemType == "cancelled" || t.status == "cancelled" -> TaskPhase.Cancelled
-                                else -> TaskPhase.Done
+                                else -> {
+                                    val at = t.atMs
+                                    if (at != null) {
+                                        recordPhaseByEnd.entries
+                                            .minByOrNull { kotlin.math.abs(it.key - at) }
+                                            ?.takeIf { kotlin.math.abs(it.first - at) <= 15_000L }?.value
+                                            ?: TaskPhase.Done
+                                    } else {
+                                        TaskPhase.Done
+                                    }
+                                }
                             },
                             expanded = false,
                             timeMs = t.atMs,
@@ -3075,7 +3101,7 @@ class ChatState(
         scope.launch {
             val prior = withContext(Dispatchers.IO) { store.turns(id) }
             if (activeId != id) return@launch
-            renderTurns(prior)
+            renderTurns(prior, id)
             reattachLiveTasks(id)
             refreshBusy()
         }
