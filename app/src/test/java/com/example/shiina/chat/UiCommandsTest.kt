@@ -71,5 +71,29 @@ class UiCommandsTest {
         assertEquals(all.toSet().size, all.size)
         assertTrue("open_mini-app" in all)
         assertTrue("open_file <path>" in all)
+        assertTrue("open_chat <id-or-title>" in all)
+        assertTrue("switch_chat <id-or-title>" in all)
+    }
+
+    @Test
+    fun openChatSwitchesByIdTitleSlugAndSubstring() {
+        val chats = listOf(
+            UiCommands.ChatRef("id-1", "Open Calculator", 100),
+            UiCommands.ChatRef("id-2", "Open Calculator", 300),
+            UiCommands.ChatRef("id-3", "Visit eight pages and get headlines", 200),
+            UiCommands.ChatRef("id-4", "Facebook Lite check", 400),
+        )
+        fun chatId(prompt: String): String? =
+            (UiCommands.resolve(prompt, chats) as UiCommands.Target.ChatTarget).conversationId
+        assertEquals("id-1", chatId("open_chat id-1"))
+        assertEquals("id-2", chatId("open_chat Open Calculator"))
+        assertEquals("id-3", chatId("open_chat visit-eight-pages-and-get-headlines"))
+        assertEquals("id-4", chatId("switch_chat facebook lite"))
+        assertEquals("id-2", chatId("open_conversation calculator"))
+        assertEquals("id-3", chatId("open_chat \"visit eight\""))
+        assertNull(chatId("open_chat no such chat"))
+        assertNull((UiCommands.resolve("open_chat anything") as UiCommands.Target.ChatTarget).conversationId)
+        assertEquals(Route.Chat, (UiCommands.resolve("open_chat", chats) as UiCommands.Target.RouteTarget).route)
+        assertNull(UiCommands.resolve("open_chatterbox", chats))
     }
 }

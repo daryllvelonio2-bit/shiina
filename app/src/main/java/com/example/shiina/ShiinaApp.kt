@@ -626,13 +626,22 @@ fun ShiinaRoot() {
                 // External agent direct trigger: a whole prompt that is a
                 // registered UI command navigates immediately and never
                 // becomes a chat turn (or an agent run).
-                val command = UiCommands.resolve(lunaPrompt.text)
+                val chats = withContext(Dispatchers.IO) { chat.conversationRefs() }
+                val command = UiCommands.resolve(lunaPrompt.text, chats)
                 if (command != null) {
                     when (command) {
                         is UiCommands.Target.RouteTarget ->
                             if (command.route == Route.Chat) popToChat()
                             else push(command.route, command.param)
                         is UiCommands.Target.FileTarget -> openFileViewer(command.path)
+                        is UiCommands.Target.ChatTarget -> {
+                            val id = command.conversationId
+                            if (id != null) {
+                                popToChat()
+                                chat.openConversation(id)
+                            }
+                            // No matching chat: do nothing (never a chat turn).
+                        }
                     }
                     continue
                 }

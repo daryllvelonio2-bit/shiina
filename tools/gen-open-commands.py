@@ -52,6 +52,8 @@ def commands():
         result["open_setting_" + slug(page)] = None
         result["open_setting_" + slug(labels[page])] = None
     result["open_file <path>"] = None
+    result["open_chat <id-or-title>"] = None
+    result["switch_chat <id-or-title>"] = None
     return sorted(result)
 
 

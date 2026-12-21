@@ -3085,6 +3085,10 @@ class ChatState(
      * own conversation; returning here rebuilds their live cards, so the run
      * is still active and answering when the user comes back.
      */
+    /** Conversation id+title+recency snapshot for external-agent `open_chat` commands. */
+    fun conversationRefs(): List<UiCommands.ChatRef> =
+        store.list().map { UiCommands.ChatRef(it.id, it.title, it.updatedAtMs) }
+
     fun openConversation(id: String) {
         if (id == activeId && items.isNotEmpty()) return
         if (store.find(id) == null) return

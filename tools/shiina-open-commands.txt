@@ -23,6 +23,7 @@ open_capsule-overlay-floating-widget
 open_capsuleentries
 open_channels-telegram-discord-slack-wechat-reach
 open_chat
+open_chat <id-or-title>
 open_companion
 open_computer
 open_computer-usb-adb-pairing-connect-companion-cli
@@ -237,3 +238,4 @@ open_websearch
 open_wechat
 open_wechat-channel-messaging
 open_welcome
+switch_chat <id-or-title>
