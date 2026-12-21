@@ -374,13 +374,14 @@ private fun DeskStatusDot(phase: TaskPhase) {
     )
 }
 
-/** P66 KeptPageRow: only from Turn.keptPage data carried on TaskCard; omitted otherwise. */
+/** P66 KeptPageRow: only from Turn.keptPage data carried on TaskCard; omitted otherwise. Tapping opens the Browser at the kept page. */
 @Composable
-fun KeptPageRow(card: TaskCard, modifier: Modifier = Modifier) {
+fun KeptPageRow(card: TaskCard, onOpen: () -> Unit = {}, modifier: Modifier = Modifier) {
     val page = card.keptPage ?: return
     val c = LocalShiinaColors.current
     Row(
-        modifier.fillMaxWidth().padding(start = 2.dp, bottom = 6.dp).clip(DeskChipShape).padding(vertical = 4.dp),
+        modifier.fillMaxWidth().padding(start = 2.dp, bottom = 6.dp).clip(DeskChipShape)
+            .clickable { onOpen() }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -494,9 +495,9 @@ fun FollowUpBar(state: ChatState) {
  * trace of it here.
  */
 @Composable
-fun DeskTaskExtras(card: TaskCard) {
+fun DeskTaskExtras(card: TaskCard, onOpenKeptPage: () -> Unit = {}) {
     Column(Modifier.fillMaxWidth().padding(start = 2.dp, bottom = 8.dp)) {
-        KeptPageRow(card)
+        KeptPageRow(card, onOpenKeptPage)
         // Generated media on restored cards (P69) via the same cards as bubbles.
         if (card.audios.isNotEmpty() || card.videos.isNotEmpty()) {
             GeneratedMediaCards(ChatMsg(role = com.example.shiina.chat.Role.Assistant, text = "", audios = card.audios, videos = card.videos))

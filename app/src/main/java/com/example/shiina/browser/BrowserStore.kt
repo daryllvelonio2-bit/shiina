@@ -303,6 +303,16 @@ class BrowserStore private constructor(context: Context) {
         return true
     }
 
+    /** Makes the kept page's tab current (chat kept-page row tap); false when none is kept/left. */
+    @Synchronized
+    fun switchToKeptTab(): Boolean {
+        expireKeptPage()
+        val kept = _keptPage.value ?: return false
+        if (_tabs.value.none { it.id == kept.tabId }) return false
+        _currentTabId.value = kept.tabId
+        return true
+    }
+
     /** Closes a tab and destroys its WebView. Keeps at least one tab alive. */
     @Synchronized
     fun closeTab(tabId: String): Boolean {

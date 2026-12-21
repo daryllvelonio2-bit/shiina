@@ -216,6 +216,18 @@ private class HostWebViewClient(
         tab.lastNetError = "net::ERR_RENDER_PROCESS_GONE"
         tab.setLoading(false)
         store.webPort.onTabCrashed(tab)
+        // The renderer is gone: this WebView object is dead — every later
+        // loadUrl on it silently no-ops ("attempted to call on a destroyed
+        // WebView"), leaving the tab permanently inert. Drop the tab's
+        // reference so the next ensure/host mount recreates a live view
+        // (and reloads the retained URL) instead of reusing the corpse.
+        WebViewParking.forget(view)
+        liveWebViews.remove(view)
+        if (tab.webView === view) tab.webView = null
+        runCatching {
+            (view.parent as? ViewGroup)?.removeView(view)
+            view.destroy()
+        }
         return true
     }
 }

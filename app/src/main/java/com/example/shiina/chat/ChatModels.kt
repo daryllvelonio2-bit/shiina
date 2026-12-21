@@ -3333,6 +3333,10 @@ class ChatState(
     fun keptPageHost(): String? =
         runCatching { com.example.shiina.browser.BrowserStore.of(appContext).keptPage.value?.host }.getOrNull()
 
+    /** Kept-page row tap: make the kept tab current (the host then opens the Browser route). */
+    fun openKeptPage(): Boolean =
+        runCatching { com.example.shiina.browser.BrowserStore.of(appContext).switchToKeptTab() }.getOrDefault(false)
+
     /** P67: workspace dir of the active conversation (screens stored under screens/<id>.json). */
     fun conversationWorkspaceDir(): java.io.File =
         com.example.shiina.files.SandboxWorkspaceDirs.dirFor(appContext, activeId ?: "shiina-chat")

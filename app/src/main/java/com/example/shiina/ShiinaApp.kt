@@ -887,6 +887,7 @@ fun ShiinaRoot() {
                                 onOpenVoiceSettings = { push(Route.Feature, Feature.VOICE_HUB) },
                                 onExportConversation = { push(Route.Feature, Feature.BACKUP) },
                                 onOpenTerminal = { push(Route.Terminal, chat.conversationId ?: "shiina-chat") },
+                                onOpenKeptPage = { chat.openKeptPage(); push(Route.Browser) },
                                 state = chat,
                                 // A switch no longer stops the chat being left:
                                 // any other conversation with live work lights the dot.

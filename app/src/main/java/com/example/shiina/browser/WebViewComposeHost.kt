@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -49,24 +50,32 @@ fun WebViewHost(
     }
 
     Box(modifier = modifier.fillMaxSize().background(colors.bg)) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                val wv = tab.webView ?: WebViewFactory.create(ctx, tab, store)
-                    .also { tab.webView = it }
-                // A parked page still has the parking holder as its parent;
-                // AndroidView must be free to attach it here instead.
-                WebViewParking.unpark(wv)
-                onCreated?.invoke(wv)
-                wv
-            },
-            update = { wv ->
-                if (wv.parent == null) {
-                    // AndroidView re-attaches on recomposition after detach.
-                }
-                if (tab.webView == null) tab.webView = wv
-            },
-        )
+        // Keyed on the WebView instance: when a renderer-dead view is dropped
+        // (tab.webView nulled) and recreated, this remounts the AndroidView
+        // with the live instance instead of keeping the corpse mounted.
+        key(tab.id, tab.webView) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    val existing = tab.webView
+                    val wv = existing ?: WebViewFactory.create(ctx, tab, store)
+                        .also { tab.webView = it }
+                    // A parked page still has the parking holder as its parent;
+                    // AndroidView must be free to attach it here instead.
+                    WebViewParking.unpark(wv)
+                    // A freshly created view for a tab with a retained URL
+                    // (memory-evicted or renderer-replaced) reloads it.
+                    if (existing == null) {
+                        tab.url.value.takeIf { it.isNotBlank() }?.let { wv.loadUrl(it) }
+                    }
+                    onCreated?.invoke(wv)
+                    wv
+                },
+                update = { wv ->
+                    if (tab.webView == null) tab.webView = wv
+                },
+            )
+        }
     }
 }
 

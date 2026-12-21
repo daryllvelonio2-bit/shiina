@@ -109,6 +109,8 @@ fun ChatScreen(
     onExportConversation: (() -> Unit)? = null,
     /** Terminal for this conversation (header ⋯ menu); null falls back via onMenuAction("Terminal"). */
     onOpenTerminal: (() -> Unit)? = null,
+    /** Kept-page row tap: open the Browser at the kept tab; wired by the host (no-op default). */
+    onOpenKeptPage: () -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
@@ -341,7 +343,7 @@ fun ChatScreen(
                                 onSeeHowItWent = { onOpenHowItWent(item.card.id) },
                                 onNeed = { state.resolveNeed(it) },
                             )
-                            DeskTaskExtras(item.card)
+                            DeskTaskExtras(item.card, onOpenKeptPage)
                         }
                         is ChatItem.Work -> WorkBlock(item.progress, item.elapsedSeconds)
                     }
