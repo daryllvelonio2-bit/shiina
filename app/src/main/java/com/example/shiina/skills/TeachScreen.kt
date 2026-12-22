@@ -357,6 +357,12 @@ fun TeachCaptureSection(
     var goal by remember { mutableStateOf("") }
     var session by remember { mutableStateOf<TeachSession?>(null) }
     var recording by remember { mutableStateOf(false) }
+    // IMP-147: the observe collector — cancelled on finish/dispose so it
+    // never leaks past the review screen.
+    var captureJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    androidx.compose.runtime.DisposableEffect(captureJob) {
+        onDispose { captureJob?.cancel() }
+    }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf<com.example.shiina.core.learn.skills.PersonalSkill?>(null) }
@@ -371,7 +377,8 @@ fun TeachCaptureSection(
         val id = java.util.UUID.randomUUID().toString().replace("-", "").take(32)
         session = TeachSession(id = id, goal = goal.trim(), phase = TeachPhase.Recording)
         recording = true
-        scope.launch(Dispatchers.IO) {
+        captureJob?.cancel()
+        captureJob = scope.launch(Dispatchers.IO) {
             runCatching {
                 capture.observe { obs ->
                     val current = session ?: return@observe
@@ -382,6 +389,10 @@ fun TeachCaptureSection(
     }
 
     fun finish() {
+        // IMP-147: stop observing — the old fire-and-forget launch leaked
+        // the collector past the review screen and kept mutating state.
+        captureJob?.cancel()
+        captureJob = null
         val current = session ?: return
         recording = false
         busy = true

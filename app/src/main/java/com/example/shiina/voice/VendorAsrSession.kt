@@ -167,8 +167,10 @@ internal class VendorMicRecorder : StreamingPcmRecorder {
             record = null
             r to job.also { job = null }
         }
-        if (rec != null) release(rec)
+        // IMP-147: cancel the read loop first, then release — releasing
+        // while readLoop is mid-read races AudioRecord internals.
         j?.cancel()
+        if (rec != null) release(rec)
         synchronized(lock) { _level.value = 0f }
         audio.close()
     }

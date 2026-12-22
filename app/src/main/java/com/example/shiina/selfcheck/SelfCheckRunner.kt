@@ -135,7 +135,11 @@ object SelfCheckRunner {
         val state: Int? = runCatching { PhoneServices.of(app)?.hub?.shell?.value?.keyInjectState() }.getOrNull()
         val detail = KeyInjection.diagnostics(state)
         val status = when (state) {
-            null, KeyInjection.OK -> SelfCheckStatus.PASS
+            // IMP-147: null = helper absent/unreadable — never PASS on no
+            // evidence. UNKNOWN (held by the helper) is SKIPPED; a real
+            // OK is PASS; a refusal is PARTIAL.
+            null -> SelfCheckStatus.SKIPPED
+            KeyInjection.OK -> SelfCheckStatus.PASS
             KeyInjection.UNKNOWN -> SelfCheckStatus.SKIPPED
             else -> SelfCheckStatus.PARTIAL
         }
