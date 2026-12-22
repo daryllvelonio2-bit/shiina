@@ -70,6 +70,17 @@ class DeskRememberTest {
         onRememberDeny = { detail, _ ->
             store?.deny(RecordScope.Session("conv-1"), "user", "preference", detail.trim().take(240))
         },
+        rememberPark = { detail, quote ->
+            if (store == null || failWriter) null
+            else store.put(
+                RecordScope.Session("conv-1"),
+                MemoryRecord(
+                    id = "", subject = "user", predicate = "preference", obj = detail.trim().take(240),
+                    category = "user_profile", sourceType = "user_said", quote = quote.trim(),
+                    conversationId = "conv-1", body = detail.trim(), pending = true,
+                ),
+            )
+        },
     )
 
     private fun args() = buildJsonObject {
@@ -122,11 +133,24 @@ class DeskRememberTest {
         store.close()
     }
 
-    @Test fun noAnswerIsDenied() = runBlocking {
+    @Test fun noAnswerParksPendingRowNeverDenied() = runBlocking {
         val port = FakePort(); val store = db()
-        assertEquals("denied", status(executor(port, null, store).execute(DeskTools.REMEMBER, args())))
+        val out = executor(port, "parked", store).execute(DeskTools.REMEMBER, args())
+        assertEquals("parked", status(out))
+        assertNotNull(field(out, "id"))
         assertTrue(port.dispatched.isEmpty())
+        // Pending only: not active, not denied.
+        assertEquals(1, store.pendingFor(RecordScope.Session("conv-1")).size)
         assertTrue(store.forScope(RecordScope.Session("conv-1")).isEmpty())
+        assertFalse(store.isDenied(RecordScope.Session("conv-1"), "user", "preference", "please remember I like tea"))
+        store.close()
+    }
+
+    @Test fun nullAnswerWithoutParkWiringIsDenied() = runBlocking {
+        val port = FakePort(); val store = db()
+        // Legacy null (card unavailable): treated as deny, nothing parked.
+        assertEquals("denied", status(executor(port, null, store).execute(DeskTools.REMEMBER, args())))
+        assertTrue(store.pendingFor(RecordScope.Session("conv-1")).isEmpty())
         store.close()
     }
 

@@ -229,8 +229,12 @@ sealed interface ChatItem {
     data class PendingSave(val id: String, val detail: String, val decided: String? = null) : ChatItem
 }
 
-/** What the user chose for one pending memory save (P3 gate). */
-enum class SaveDecision { Session, Global, Deny }
+/**
+ * What the user chose for one pending memory save (P3 gate). [Parked] =
+ * no answer within 15 s → the fact is parked as a pending row in
+ * Memory → Auto-saved later, never silently dropped or denied.
+ */
+enum class SaveDecision { Session, Global, Deny, Parked }
 
 data class QueuedSteer(val id: String = UUID.randomUUID().toString(), val text: String, val taskId: String? = null)
 
@@ -271,6 +275,9 @@ class ChatState(
 
         /** Deadline for one desk reply (all its rounds + follow-through check). Without it a hung provider call left the page on "Thinking" indefinitely. */
         const val DESK_TURN_TIMEOUT_MS = 180_000L
+
+        /** P3 gate: no tap within 15 s → park the fact in Auto-saved later. */
+        const val MEMORY_SAVE_CHOICE_TIMEOUT_MS = 15_000L
     }
 
     val items = mutableStateListOf<ChatItem>()
@@ -1525,6 +1532,7 @@ class ChatState(
                         SaveDecision.Session -> "Save to this session"
                         SaveDecision.Global -> "Save globally"
                         SaveDecision.Deny -> "Deny"
+                        SaveDecision.Parked -> "parked"
                     }
                 }
             },
@@ -1574,6 +1582,42 @@ class ChatState(
                     )
                 }
             },
+            // 15s timeout (no tap): park as a *pending* row in this
+            // conversation's scope. Not active memory, not denied — the
+            // user later moves it to Session/Global from Auto-saved later.
+            rememberPark = { detail, quote ->
+                if (report) null else runCatching {
+                    val db = MemoryRuntime.of(appContext).storeDb()
+                    val obj = detail.trim().take(240)
+                    val scopes = listOf(
+                        com.example.shiina.core.learn.memory.RecordScope.Global,
+                        com.example.shiina.core.learn.memory.RecordScope.Session(conversationId),
+                    )
+                    // Already stored or already parked? Return the existing
+                    // row/value — never a second pending copy.
+                    db.findDuplicate(scopes, "user", "preference", obj)
+                        ?.let { existing ->
+                            db.readRecord(existing.scope, existing.id)
+                                ?: com.example.shiina.core.learn.memory.MemoryRecord(
+                                    id = existing.id, subject = existing.subject,
+                                    predicate = existing.predicate, obj = existing.obj,
+                                )
+                        }
+                        ?: db.put(
+                            com.example.shiina.core.learn.memory.RecordScope.Session(conversationId),
+                            com.example.shiina.core.learn.memory.MemoryRecord(
+                                id = "", subject = "user", predicate = "preference", obj = obj,
+                                category = "user_profile", sourceType = "user_said",
+                                quote = quote.trim(), conversationId = conversationId,
+                                body = detail.trim(), pending = true,
+                            ),
+                        )
+                }.also { result ->
+                    result.exceptionOrNull()?.let {
+                        android.util.Log.w("ShiinaMemory", "talker remember park failed", it)
+                    }
+                }.getOrNull()
+            },
         )
         return synchronized(this) { cache[conversationId] ?: made.also { cache[conversationId] = it } }
     }
@@ -1614,7 +1658,9 @@ class ChatState(
     /**
      * P3 talker gate: suspends until the user taps a pending-save card
      * choice (or the turn is cancelled). [detail] is shown on the card.
-     * Null when no card could be shown / nobody answered in time.
+     * After [MEMORY_SAVE_CHOICE_TIMEOUT_MS] with no tap the fact is
+     * **parked** ([SaveDecision.Parked]) for Auto-saved later — never
+     * silently dropped and never treated as an explicit deny.
      */
     suspend fun askMemorySave(detail: String): SaveDecision? {
         val id = UUID.randomUUID().toString()
@@ -1623,7 +1669,8 @@ class ChatState(
         val idx = items.size
         items += ChatItem.PendingSave(id, detail)
         return try {
-            kotlinx.coroutines.withTimeoutOrNull(DESK_TURN_TIMEOUT_MS) { deferred.await() }
+            kotlinx.coroutines.withTimeoutOrNull(MEMORY_SAVE_CHOICE_TIMEOUT_MS) { deferred.await() }
+                ?: SaveDecision.Parked
         } catch (e: kotlinx.coroutines.CancellationException) {
             pendingSaves.remove(id)
             val i = items.indexOfFirst { it is ChatItem.PendingSave && it.id == id }
@@ -1634,7 +1681,7 @@ class ChatState(
             val i = items.indexOfFirst { it is ChatItem.PendingSave && it.id == id }
             if (i >= 0) {
                 val p = (items[i] as ChatItem.PendingSave)
-                items[i] = p.copy(decided = if (p.decided != null) p.decided else "No answer — nothing saved")
+                items[i] = p.copy(decided = if (p.decided != null) p.decided else "No answer — parked in Auto-saved later")
             }
         }
     }
@@ -1656,6 +1703,7 @@ class ChatState(
                     SaveDecision.Session -> "Saving to this session…"
                     SaveDecision.Global -> "Saving globally…"
                     SaveDecision.Deny -> "Denied — nothing saved"
+                    SaveDecision.Parked -> "Parked in Auto-saved later"
                 },
             )
         }

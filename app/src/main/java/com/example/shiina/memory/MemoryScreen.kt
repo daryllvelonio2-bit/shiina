@@ -511,10 +511,11 @@ private fun EditMemoryDialog(
 }
 
 /**
- * P6 pending inbox: saver proposals (pending rows) awaiting the user's
- * 3-choice approval — save to the proposal's session, save globally, or
- * deny (deny writes the 30-day fingerprint). Nothing here is active memory
- * until approved.
+ * P6 pending inbox, surfaced as "Auto-saved later": facts Shiina noticed
+ * (background saver proposals) and explicit remembers nobody answered
+ * within 15 s (parked pending rows). Nothing here is active memory until
+ * the user moves it to this session or globally; deny writes the 30-day
+ * fingerprint.
  */
 @Composable
 private fun PendingInboxSection(runtime: MemoryRuntime) {
@@ -540,9 +541,12 @@ private fun PendingInboxSection(runtime: MemoryRuntime) {
         }
     }
     if (pending.isEmpty()) return
-    GroupCard(note = "Waiting for you") {
+    GroupCard(note = "Auto-saved later") {
         Column(Modifier.padding(16.dp)) {
-            Text("Shiina noticed a few things worth remembering.", style = ShiinaType.Body, color = colors.ink)
+            Text(
+                "Parked facts keep here until you decide. Nothing below is active memory yet.",
+                style = ShiinaType.Body, color = colors.ink,
+            )
             Spacer(Modifier.height(10.dp))
             pending.forEach { meta ->
                 Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
@@ -558,17 +562,18 @@ private fun PendingInboxSection(runtime: MemoryRuntime) {
                             val db = runtime.storeDb()
                             db.approvePending(meta.id)
                             tick++
-                        }) { Text("Save to session") }
+                        }) { Text("Keep in session") }
                         TextButton(onClick = {
                             val db = runtime.storeDb()
-                            // Move to global then approve (approvePending activates in place).
+                            // Move to global then approve the NEW id
+                            // (moveRecord renames on collision).
                             val rec = db.readRecord(meta.scope, meta.id)
-                            if (rec != null) {
-                                db.moveRecord(meta.scope, meta.id, com.example.shiina.core.learn.memory.RecordScope.Global, rec.folder)
-                            }
-                            db.approvePending(meta.id)
+                            val newId = if (rec != null) {
+                                db.moveRecord(meta.scope, meta.id, com.example.shiina.core.learn.memory.RecordScope.Global, rec.folder) ?: meta.id
+                            } else meta.id
+                            db.approvePending(newId)
                             tick++
-                        }) { Text("Save globally") }
+                        }) { Text("Move to Global") }
                         TextButton(onClick = {
                             val db = runtime.storeDb()
                             db.deny(meta.scope, meta.subject, meta.predicate, meta.obj)

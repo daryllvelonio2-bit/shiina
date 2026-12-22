@@ -52,6 +52,13 @@ class DeskToolExecutor(
     private val rememberWriter: ((scope: RecordScope, detail: String, quote: String) -> MemoryRecord?)? = null,
     /** Records the 30-day deny fingerprint for a talker-denied fact. */
     private val onRememberDeny: ((detail: String, quote: String) -> Unit)? = null,
+    /**
+     * Parks a timed-out remember (no tap within 15 s) as a *pending* row
+     * in this conversation's scope: not active memory, not denied. The
+     * user later moves it to Session/Global (or denies) in
+     * Memory → Auto-saved later. Returns the stored pending record.
+     */
+    private val rememberPark: ((detail: String, quote: String) -> MemoryRecord?)? = null,
 ) {
     /** Dedup and registration must happen together, otherwise concurrent dispatches of the same sentence would both go through. */
     private val dispatching = Mutex()
@@ -87,11 +94,29 @@ class DeskToolExecutor(
         return when (onRemember?.invoke(detail)?.trim()?.lowercase()) {
             "save globally" -> writeRemembered(RecordScope.Global, detail, quote, "saved_globally")
             "save to this session" -> writeRemembered(RecordScope.Session(conversationId), detail, quote, "saved_session")
+            "parked", "auto-saved later" -> parkRemembered(detail, quote)
             else -> {
-                // Deny/no-answer: fingerprint so this fact is never re-asked.
+                // Explicit deny only: fingerprint so this fact is never
+                // re-asked. (No-answer is "parked" above, never here.)
                 runCatching { onRememberDeny?.invoke(detail, quote) }
                 status("denied")
             }
+        }
+    }
+
+    private fun parkRemembered(detail: String, quote: String): JsonObject {
+        val parker = rememberPark ?: return buildJsonObject {
+            put("status", "failed"); put("reason", "memory_unavailable")
+        }
+        val stored = runCatching { parker(detail, quote) }.getOrElse { e ->
+            return buildJsonObject { put("status", "failed"); put("reason", e.message ?: "park_failed") }
+        } ?: return buildJsonObject {
+            put("status", "failed"); put("reason", "memory_unavailable")
+        }
+        return buildJsonObject {
+            put("status", "parked"); put("id", stored.id)
+            put("scope", RecordScope.Session(conversationId).wire)
+            put("note", "Parked in Auto-saved later; not active memory yet.")
         }
     }
 
