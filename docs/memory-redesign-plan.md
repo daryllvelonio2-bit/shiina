@@ -1,6 +1,6 @@
 # Plan: Luna-style memory for Shiina (SQLite store, Luna semantics)
 
-Status: proposed (2026-12-22), awaiting user approval of defaults in §11.
+Status: SHIPPED (2026-12-22, P0–P7 in-tree). P8 notes below.
 Storage revised 2026-12-22 per user decision: SQLite instead of Markdown files.
 Repo `~/Documents/GitHub/shiina`. Builds on `docs/design-worker-sessions.md`.
 
@@ -337,3 +337,29 @@ Each phase: commit → GitHub Actions → install APK on
   audit list for unparsable files (never silently drop).
 - Scope confusion (session vs global): prompt shows the exact sentence +
   would-be folder path; folder UI always shows scope breadcrumb.
+
+## Shipped (P0-P7)
+
+- P1: `MemoryStoreDb` SQLite store (records/denied/trash/identity tables,
+  FTS5 BM25, metadata-only RAM index, L0/L1/L2 layers, SecretScan).
+- P2: `SqliteMemoryPersistence` backend under the existing `MemoryStore`
+  API; one-time migration from `memory.bin`/`profile.bin` (blobs left as
+  backup). `AndroidMemoryDb` over framework SQLite (no Room/driver dep).
+- P3: gated writes — `memory_save` asks 3 choices (session/global/deny,
+  no-answer = deny) and writes scoped rows; talker `remember_memory`
+  shows a pending-save card; deny fingerprints (30d); read-only runs
+  stripped of `memory_save`.
+- P4: scoped injection — talker L0+L1, tasks L0+L1+L2 (Global + thread
+  session), `layer1WithIds` for used-reporting; profile prefix dropped.
+- P5: folder UI — `Route.MemoryFolder`, drawer memory strip, long-press
+  Memory section, cut/paste clipboard, session picker.
+- P6: background saver (`MemorySaver`: Luna prompt, evidence/secret/caps)
+  → pending inbox with 3-choice approval; extractor direct-writes retired.
+- P7: search abstention (coverage rules), per-entity shaping, redacted
+  excerpts; 2k-record perf fixture; RAM is metadata-only by construction.
+
+P8 remaining (safe follow-ups, not required for correctness):
+- `EncryptedMemoryFile` write path is now migration-only in practice
+  (loader kept); delete `settings/MemoryStore.kt` (dead, comments only);
+  `MemoryContext.Mode.Auto` full injection is unreachable from
+  `prepareOpening` but still referenced by tests/legacy tool paths.
