@@ -101,6 +101,7 @@ import com.example.shiina.ui.theme.ShiinaAccent
 import com.example.shiina.ui.theme.ThemeMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive

@@ -1041,6 +1041,32 @@ object ThinkingChoice {
         editor.apply()
     }
 
+    // Per-role reasoning efforts (Shiina RoleChoices.reasoningEfforts parity):
+    // keyed "effort_<role>", validated against the known effort levels;
+    // a blank/unknown level clears. RoleChoices.effectiveRoles consumes this
+    // map so light/vision builds carry their role effort, never invented:
+    // Main falls back to the global effort when no per-role value is stored.
+    fun effortFor(context: Context, role: com.example.shiina.core.model.ModelRole): String? {
+        val stored = prefs(context).getString("effort_${role.name.lowercase()}", null)
+            ?.takeIf { it.isNotBlank() }
+        if (stored != null && stored in EFFORT_LEVELS) return stored
+        return if (role == com.example.shiina.core.model.ModelRole.Main) globalEffort(context) else null
+    }
+
+    fun setEffortFor(context: Context, role: com.example.shiina.core.model.ModelRole, effort: String?) {
+        val key = "effort_${role.name.lowercase()}"
+        val editor = prefs(context).edit()
+        if (effort.isNullOrBlank() || effort !in EFFORT_LEVELS) editor.remove(key) else editor.putString(key, effort)
+        editor.apply()
+    }
+
+    /** The full per-role map [RoleChoices.effectiveRoles] consumes (all roles, Main included). */
+    fun effortsByRole(context: Context): Map<com.example.shiina.core.model.ModelRole, String?> =
+        com.example.shiina.core.model.ModelRole.entries.associateWith { effortFor(context, it) }
+
+    /** Levels the effort pickers offer (mirrors AdvancedModelPage radios). */
+    val EFFORT_LEVELS = setOf("minimal", "low", "medium", "high", "xhigh", "max")
+
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }

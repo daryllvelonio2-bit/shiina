@@ -120,6 +120,7 @@ import com.example.shiina.core.screen.uistate.ScreenPort
 import com.example.shiina.core.screen.uistate.ScreenSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -581,7 +582,8 @@ class ChatLoopRunner(
                     ProviderStore.load(app).firstOrNull { id in it.models }
                 }
                 if (provider != null && lightId != null) {
-                    ProviderModelFactory.build(provider, lightId, null, sessionHeaders) to provider.name
+                    val lightEffort = ThinkingChoice.effortFor(app, com.example.shiina.core.model.ModelRole.Light)
+                    ProviderModelFactory.build(provider, lightId, lightEffort, sessionHeaders) to provider.name
                 } else {
                     null
                 }
@@ -760,7 +762,7 @@ class ChatLoopRunner(
             // "Use main model" / blank resolves Vision to Main in
             // RoleChoices, so it is never explicit and Main runs as before.
             val visionExplicit = runCatching {
-                val roles = RoleChoices.effectiveRoles(appCtx)
+                val roles = RoleChoices.effectiveRoles(appCtx, ThinkingChoice.effortsByRole(appCtx))
                 val v = roles[ModelRole.Vision]
                 val m = roles[ModelRole.Main]
                 v != null && m != null &&
@@ -770,7 +772,7 @@ class ChatLoopRunner(
             // like Shiina's snapshot.vision, plus its fallback chain.
             // Shiina's RunToolStage shares one service with children.
             val visionService = runCatching {
-                val visionPick = RoleChoices.effectiveRoles(appCtx)[ModelRole.Vision]
+                val visionPick = RoleChoices.effectiveRoles(appCtx, ThinkingChoice.effortsByRole(appCtx))[ModelRole.Vision]
                 val visionModel = visionPick?.let { pick ->
                     meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model)
                 }

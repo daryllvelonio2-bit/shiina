@@ -575,6 +575,32 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
     }
     PlainPage(title = role, onBack = onBack) {
         Text(intro, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        // Per-role reasoning effort (Shiina parity): stored by role and read
+        // by the runner when it builds that role's model. Auto clears to the
+        // model's own default (Main falls back to the global effort).
+        val effortRole = when (role) {
+            "Vision model" -> com.example.shiina.core.model.ModelRole.Vision
+            "Light model" -> com.example.shiina.core.model.ModelRole.Light
+            "Main model" -> com.example.shiina.core.model.ModelRole.Main
+            else -> null
+        }
+        if (effortRole != null) {
+        var effortTick by remember { mutableIntStateOf(0) }
+        @Suppress("UNUSED_EXPRESSION") effortTick
+        val currentEffort = com.example.shiina.chat.ThinkingChoice.effortFor(context, effortRole)
+        GroupLabel("Reasoning effort")
+        GroupCard {
+            RadioRow("Auto", "Use the model's default thinking", selected = currentEffort == null) {
+                com.example.shiina.chat.ThinkingChoice.setEffortFor(context, effortRole, null); effortTick++
+            }
+            for (level in listOf("minimal", "low", "medium", "high", "xhigh", "max")) {
+                RadioRow(level, null, selected = currentEffort == level) {
+                    com.example.shiina.chat.ThinkingChoice.setEffortFor(context, effortRole, level); effortTick++
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        }
         if (isDecision) {
             // Ask/Auto mode first: Ask keeps every confirmation with the
             // user; Auto lets the picked decision model answer instead
