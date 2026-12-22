@@ -2,6 +2,7 @@ package com.example.shiina.core.learn.memory
 
 import java.sql.Connection
 import java.sql.DriverManager
+import java.sql.ResultSet
 
 /**
  * The tiny driver seam the SQLite memory store sits on: JDBC on JVM
