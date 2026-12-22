@@ -1,7 +1,7 @@
 ---
 name: shiina-ui-automation
 display: Shiina tap-free UI automation and testing
-description: Drive Shiina on Android over ADB without manual taps: navigate every screen, switch or create chat sessions, send messages into open/new/background sessions, verify replies from state files, operate the chat composer and drawer, and test cross-workspace branch-gate flows. Use for Shiina UI testing, device automation, session routing, or branch review/merge/discard verification.
+description: Tap-free Shiina automation over ADB: navigation, sessions, sending, composer/drawer control, verification, and branch-gate testing.
 aliases: ["shiina automation", "tap-free Shiina", "drive Shiina", "Shiina E2E", "session send", "branch gate test"]
 terms: ["shiina-open.sh", "luna-ask.sh", "open_chat", "shiina://prompt", "uiautomator", "adb input tap", "Send button", "New chat", "drawer", "composer", "PendingBranch", "workspace gate"]
 ---
