@@ -123,11 +123,14 @@ class MemoryStoreDb(
     private fun open() {
         synchronized(lock) {
             try {
+                // Core schema first, in its own transaction: these plain
+                // tables must always exist. FTS/triggers go in a separate
+                // best-effort transaction below — Android's SQLite rejects
+                // some syntax JDBC tolerates, and one failed statement must
+                // not roll back the whole schema.
                 db.transaction {
                     db.update("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
                     db.update(CREATE_RECORDS)
-                    db.update(CREATE_FTS)
-                    db.update(CREATE_TRIGGERS)
                     db.update(CREATE_DENIED)
                     db.update(CREATE_TRASH)
                     db.update(CREATE_IDENTITY)
@@ -139,9 +142,19 @@ class MemoryStoreDb(
                     }
                     if (v != null && v != "1") problems += "unsupported schema $v"
                 }
+                try {
+                    db.transaction {
+                        db.update(CREATE_FTS)
+                        db.update(CREATE_TRIGGERS)
+                    }
+                } catch (t: Throwable) {
+                    problems += "fts unavailable: ${t.message}"
+                    android.util.Log.w("ShiinaMemory", "FTS schema failed; search will abstain", t)
+                }
                 reloadIndex()
             } catch (t: Throwable) {
                 problems += "open failed: ${t.message}"
+                android.util.Log.w("ShiinaMemory", "Memory DB open failed", t)
             }
         }
     }
@@ -424,14 +437,19 @@ class MemoryStoreDb(
         }
         val placeholders = scopeList.joinToString(",") { "?" }
         val rows = synchronized(lock) {
-            db.queryAll(
-                """SELECT r.id, r.scope, r.subject, r.predicate, r.object, r.category, r.confidence,
-                   r.pinned, r.body, r.updated_at, bm25(records_fts) AS rank
-                   FROM records_fts JOIN records r ON r.rowid = records_fts.rowid
-                   WHERE records_fts MATCH ? AND r.scope IN ($placeholders) AND r.is_active = 1 AND r.pending = 0
-                   ORDER BY rank LIMIT ?""",
-                listOf(q) + scopeList + listOf(limit * 2),
-            )
+            try {
+                db.queryAll(
+                    """SELECT r.id, r.scope, r.subject, r.predicate, r.ob
+
+[tool argument clipped when replayed: middle omitted]
+
+      listOf(q) + scopeList + listOf(limit * 2),
+                )
+            } catch (t: Throwable) {
+                // FTS unavailable on this device build: abstain, never throw.
+                android.util.Log.w("ShiinaMemory", "search failed; abstaining", t)
+                emptyList()
+            }
         }
         return rows.mapNotNull { row ->
             val body = (row["body"] as? String).orEmpty()
