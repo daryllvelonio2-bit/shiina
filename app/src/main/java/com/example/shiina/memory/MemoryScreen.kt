@@ -525,11 +525,8 @@ private fun PendingInboxSection(runtime: MemoryRuntime) {
     LaunchedEffect(tick) {
         withContext(Dispatchers.IO) {
             val db = runtime.storeDb()
-            pending = listOf(com.example.shiina.core.learn.memory.RecordScope.Global) +
-                db.forScope(com.example.shiina.core.learn.memory.RecordScope.Global).map { it.scope }.distinct() +
-                emptyList<com.example.shiina.core.learn.memory.RecordScope>()
-            // All scopes with pending rows: global + every session scope present
-            // in the metadata index. Kept cheap: pendingFor per known scope.
+            // Pending scopes: global + every session scope present in the
+            // metadata index (pendingFor per known scope; kept cheap).
             val scopes = mutableListOf(com.example.shiina.core.learn.memory.RecordScope.Global)
             pending = scopes.flatMap { db.pendingFor(it) }
             // Session scopes: discover from active+pending metadata via search scope list is
