@@ -67,8 +67,11 @@
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
 
     <!-- Package visibility for pairing helpers: check whether the Developer
-         options page exists, whether Shizuku is installed, and resolve Settings. -->
+         options page exists, whether Shizuku is installed, and resolve Settings.
+         IMP-113: launcher apps must be visible for phone_list_apps / launch
+         guards on Android 11+ package-visibility rules. -->
     <queries>
+        <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
         <intent><action android:name="android.settings.APPLICATION_DEVELOPMENT_SETTINGS" /></intent>
         <intent><action android:name="android.settings.SETTINGS" /></intent>
         <intent><action android:name="android.settings.DEVICE_INFO_SETTINGS" /></intent>
@@ -89,7 +92,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Shiina"
         android:enableOnBackInvokedCallback="true"
-        android:usesCleartextTraffic="true">
+        android:networkSecurityConfig="@xml/network_security_config">
 
         <activity
             android:name=".MainActivity"

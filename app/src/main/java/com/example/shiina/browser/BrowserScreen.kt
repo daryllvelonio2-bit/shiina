@@ -161,6 +161,44 @@ fun BrowserSurface(
             )
             // P133 ask-about-this-page: paused banner + ask bar + panel.
             val ask by store.askPage.collectAsState()
+            // IMP-114: JS alert/confirm/prompt/beforeunload dialogs render
+            // here and answer through the port; without this the page froze.
+            val pageDialog by tab.pendingDialogFlow.collectAsState()
+            if (pageDialog != null) {
+                var promptText by remember(pageDialog) { mutableStateOf(pageDialog.defaultText.orEmpty()) }
+                AlertDialog(
+                    onDismissRequest = {
+                        tab.pendingDialog = null
+                        pageDialog.callback(false, null)
+                    },
+                    title = { Text(pageDialog.kind) },
+                    text = {
+                        Column {
+                            if (pageDialog.message.isNotBlank()) Text(pageDialog.message)
+                            if (pageDialog.kind == "prompt") {
+                                Spacer(Modifier.height(8.dp))
+                                BasicTextField(
+                                    value = promptText,
+                                    onValueChange = { promptText = it },
+                                    singleLine = true,
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            tab.pendingDialog = null
+                            pageDialog.callback(true, promptText.ifBlank { null })
+                        }) { Text("OK") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            tab.pendingDialog = null
+                            pageDialog.callback(false, null)
+                        }) { Text("Cancel") }
+                    },
+                )
+            }
             if (ask.paused) {
                 AskPausedBanner(
                     title = tab.title.value,

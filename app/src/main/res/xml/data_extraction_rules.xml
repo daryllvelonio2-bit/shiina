@@ -5,10 +5,12 @@
 
   Secrets leave neither cloud backup nor device-to-device transfer:
 
-  - file/memory        memory.bin + profile.bin: AES-256-GCM sealed with the
-                       AndroidKeyStore alias "shiina-memory" (A43). The key cannot
-                       leave the device, so a restored copy would be unreadable
-                       anyway — and memory text is private.
+  - file/memory        sealed blobs (memory.bin + profile.bin, AES-256-GCM,
+                       alias "shiina-memory", A43) AND memory.db (+ -wal/-shm):
+                       the live SQLite memory store is plaintext SQLite, so
+                       the whole directory stays excluded (IMP-111/151). The
+                       legacy root-level memory.db is excluded explicitly
+                       until its one-time move into memory/ completes.
   - file/task_memory   task_memory.bin: same cipher and alias (A43).
   - sharedpref/shiina_providers.xml       provider metadata; each API key inside
                        is sealed with the keystore alias "shiina-provider-keys"
@@ -25,6 +27,10 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="memory" />
+        <exclude domain="file" path="memory.db" />
+        <exclude domain="file" path="memory.db-wal" />
+        <exclude domain="file" path="memory.db-shm" />
+        <exclude domain="file" path="memory.db-journal" />
         <exclude domain="file" path="task_memory" />
         <exclude domain="sharedpref" path="shiina_providers.xml" />
         <exclude domain="sharedpref" path="shiina_settings_prefs.xml" />
@@ -32,6 +38,10 @@
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="memory" />
+        <exclude domain="file" path="memory.db" />
+        <exclude domain="file" path="memory.db-wal" />
+        <exclude domain="file" path="memory.db-shm" />
+        <exclude domain="file" path="memory.db-journal" />
         <exclude domain="file" path="task_memory" />
         <exclude domain="sharedpref" path="shiina_providers.xml" />
         <exclude domain="sharedpref" path="shiina_settings_prefs.xml" />

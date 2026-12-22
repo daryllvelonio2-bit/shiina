@@ -53,7 +53,16 @@ class BrowserTab(
 
     @Volatile var httpStatus: Int? = null
     @Volatile var lastNetError: String? = null
+
+    /** Observable JS-dialog state: the browser UI renders an answer dialog
+     *  from this flow (IMP-114) instead of freezing the page. */
+    private val _pendingDialog = MutableStateFlow<PendingPageDialog?>(null)
+    val pendingDialogFlow: StateFlow<PendingPageDialog?> = _pendingDialog.asStateFlow()
     @Volatile var pendingDialog: PendingPageDialog? = null
+        set(value) {
+            field = value
+            _pendingDialog.value = value
+        }
 
     /** Snapshot elements keyed "w<tabSeq>-<n>"; ref -> index into [elements]. */
     @Volatile var snapshotId: String = ""
