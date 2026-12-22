@@ -437,11 +437,12 @@ class MemoryStoreDb(
         val rows = synchronized(lock) {
             try {
                 db.queryAll(
-                    """SELECT r.id, r.scope, r.subject, r.predicate, r.ob
-
-[tool argument clipped when replayed: middle omitted]
-
-      listOf(q) + scopeList + listOf(limit * 2),
+                    """SELECT r.id, r.scope, r.subject, r.predicate, r.object, r.category, r.confidence,
+                       r.pinned, r.body, r.updated_at, bm25(records_fts) AS rank
+                       FROM records_fts JOIN records r ON r.rowid = records_fts.rowid
+                       WHERE records_fts MATCH ? AND r.scope IN ($placeholders) AND r.is_active = 1 AND r.pending = 0
+                       ORDER BY rank LIMIT ?""",
+                    listOf(q) + scopeList + listOf(limit * 2),
                 )
             } catch (t: Throwable) {
                 // FTS unavailable on this device build: abstain, never throw.
