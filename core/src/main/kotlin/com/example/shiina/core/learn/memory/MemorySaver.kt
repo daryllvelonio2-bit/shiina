@@ -97,6 +97,10 @@ class MemorySaver(private val model: ChatModel) {
                     if (memWrites >= MAX_MEMORY_WRITES) continue
                     val id = deriveId(op.subject, op.predicate)
                     if (inventory.byId.containsKey(id)) continue // already known → noop shape
+                    // Normalized-duplicate guard (single-writer fix): same
+                    // fact under different casing/predicate wording → noop.
+                    val dupKey = normalizedFactKey(op.subject, op.predicate, op.obj)
+                    if (inventory.metas.any { normalizedFactKey(it.subject, it.predicate, it.obj) == dupKey }) continue
                     val rec = MemoryRecord(
                         id = id, subject = op.subject, predicate = op.predicate, obj = op.obj.take(240),
                         category = op.category.ifBlank { "fact" }, confidence = op.confidence,

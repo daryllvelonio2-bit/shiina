@@ -1,6 +1,10 @@
 package com.example.shiina.core.frontdesk
 
 import com.example.shiina.core.agent.TaskState
+import com.example.shiina.core.learn.memory.MemoryRecord
+import com.example.shiina.core.learn.memory.MemoryStoreDb
+import com.example.shiina.core.learn.memory.RecordScope
+import com.example.shiina.core.learn.memory.jdbcMemoryDb
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
@@ -10,13 +14,15 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * P3 talker remember (docs/memory-redesign-plan.md §6): the user's words are
- * verified first, then the host's 3-choice card decides; deny (or no
- * answer) dispatches nothing.
+ * P3 talker remember + single-writer fix: the user's words are verified,
+ * the host's 3-choice card decides, and on approval the talker writes the
+ * row ITSELF (no worker dispatch) and reports saved only with the stored
+ * id. Deny records the fingerprint and dispatches/writes nothing.
  */
 class DeskRememberTest {
 
@@ -40,8 +46,31 @@ class DeskRememberTest {
         override fun saidNow(fragment: String): String? = said(fragment)
     }
 
-    private fun executor(port: FakePort, choice: String?): DeskToolExecutor =
-        DeskToolExecutor(port, DeskLedger(), words, { 0L }, "conv-1", onRemember = { choice })
+    private fun db() = MemoryStoreDb(jdbcMemoryDb(java.io.File.createTempFile("mem", ".db")))
+
+    private fun executor(
+        port: FakePort,
+        choice: String?,
+        store: MemoryStoreDb? = null,
+        failWriter: Boolean = false,
+    ): DeskToolExecutor = DeskToolExecutor(
+        port, DeskLedger(), words, { 0L }, "conv-1",
+        onRemember = { choice },
+        rememberWriter = { scope, detail, quote ->
+            if (store == null || failWriter) null
+            else store.put(
+                scope,
+                MemoryRecord(
+                    id = "", subject = "user", predicate = "preference", obj = detail.trim().take(240),
+                    category = "user_profile", sourceType = "user_said", quote = quote.trim(),
+                    conversationId = "conv-1", body = detail.trim(),
+                ),
+            )
+        },
+        onRememberDeny = { detail, _ ->
+            store?.deny(RecordScope.Session("conv-1"), "user", "preference", detail.trim().take(240))
+        },
+    )
 
     private fun args() = buildJsonObject {
         put("words", "please remember I like tea")
@@ -51,35 +80,63 @@ class DeskRememberTest {
     private fun status(o: kotlinx.serialization.json.JsonObject) =
         (o["status"] as? JsonPrimitive)?.contentOrNull
 
-    @Test fun sessionChoiceDispatchesScopedSave() = runBlocking {
-        val port = FakePort()
-        val out = executor(port, "Save to this session").execute(DeskTools.REMEMBER, args())
+    private fun field(o: kotlinx.serialization.json.JsonObject, name: String) =
+        (o[name] as? JsonPrimitive)?.contentOrNull
+
+    @Test fun sessionChoiceWritesDirectlyAndDispatchesNothing() = runBlocking {
+        val port = FakePort(); val store = db()
+        val out = executor(port, "Save to this session", store).execute(DeskTools.REMEMBER, args())
         assertEquals("saved_session", status(out))
-        assertEquals(1, port.dispatched.size)
-        assertTrue(port.dispatched[0].second.contains("this session only"))
+        assertNotNull(field(out, "id"))
+        assertTrue(port.dispatched.isEmpty()) // single writer: no worker
+        assertEquals(1, store.forScope(RecordScope.Session("conv-1")).size)
+        assertTrue(store.forScope(RecordScope.Global).isEmpty())
+        store.close()
     }
 
-    @Test fun globalChoiceDispatchesGlobalSave() = runBlocking {
-        val port = FakePort()
-        val out = executor(port, "Save globally").execute(DeskTools.REMEMBER, args())
+    @Test fun globalChoiceWritesGlobalRowDirectly() = runBlocking {
+        val port = FakePort(); val store = db()
+        val out = executor(port, "Save globally", store).execute(DeskTools.REMEMBER, args())
         assertEquals("saved_globally", status(out))
-        assertTrue(port.dispatched[0].second.contains("globally"))
+        assertNotNull(field(out, "id"))
+        assertTrue(port.dispatched.isEmpty())
+        assertEquals(1, store.forScope(RecordScope.Global).size)
+        store.close()
     }
 
-    @Test fun denyAndNoAnswerDispatchNothing() = runBlocking {
-        val denied = FakePort()
-        assertEquals("denied", status(executor(denied, "Deny").execute(DeskTools.REMEMBER, args())))
-        assertTrue(denied.dispatched.isEmpty())
-        val silent = FakePort()
-        assertEquals("denied", status(executor(silent, null).execute(DeskTools.REMEMBER, args())))
-        assertTrue(silent.dispatched.isEmpty())
-        assertFalse(silent.dispatched.isNotEmpty())
+    @Test fun writerFailureNeverClaimsSaved() = runBlocking {
+        val port = FakePort(); val store = db()
+        val out = executor(port, "Save globally", store, failWriter = true).execute(DeskTools.REMEMBER, args())
+        assertEquals("failed", status(out))
+        assertTrue(port.dispatched.isEmpty())
+        assertTrue(store.forScope(RecordScope.Global).isEmpty())
+        store.close()
+    }
+
+    @Test fun denyRecordsFingerprintAndWritesNothing() = runBlocking {
+        val port = FakePort(); val store = db()
+        assertEquals("denied", status(executor(port, "Deny", store).execute(DeskTools.REMEMBER, args())))
+        assertTrue(port.dispatched.isEmpty())
+        assertTrue(store.forScope(RecordScope.Session("conv-1")).isEmpty())
+        assertTrue(store.isDenied(RecordScope.Session("conv-1"), "user", "preference", "please remember I like tea"))
+        store.close()
+    }
+
+    @Test fun noAnswerIsDenied() = runBlocking {
+        val port = FakePort(); val store = db()
+        assertEquals("denied", status(executor(port, null, store).execute(DeskTools.REMEMBER, args())))
+        assertTrue(port.dispatched.isEmpty())
+        assertTrue(store.forScope(RecordScope.Session("conv-1")).isEmpty())
+        store.close()
     }
 
     @Test fun unverifiedWordsAreRejectedBeforeAsking() = runBlocking {
         val port = FakePort()
         var asked = false
-        val exec = DeskToolExecutor(port, DeskLedger(), words, { 0L }, "conv-1", onRemember = { asked = true; "Save globally" })
+        val exec = DeskToolExecutor(
+            port, DeskLedger(), words, { 0L }, "conv-1",
+            onRemember = { asked = true; "Save globally" },
+        )
         val out = exec.execute(
             DeskTools.REMEMBER,
             buildJsonObject { put("words", "something the user never said"); put("quote", "also fake") },

@@ -183,9 +183,25 @@ internal object MemorySave : AgentTool {
                 else -> "fact"
             }
             val obj = content.trim().take(240)
+            // Single-writer dedupe: if any writer (talker direct, saver,
+            // manual, or an earlier task) already stored this normalized
+            // fact — or the user denied it — never prompt again.
+            val thread = ctx.config.conversationId
+            val dupScopes = listOfNotNull(
+                RecordScope.Global,
+                thread?.let { RecordScope.Session(it) },
+            )
+            db.findDuplicate(dupScopes, subject, predicate, obj)?.let { existing ->
+                return ok {
+                    put("id", existing.id); put("kind", kind.name); put("status", "already_saved")
+                    put("scope", if (existing.scope == RecordScope.Global) "global" else "session")
+                }.committing()
+            }
+            if (db.isDeniedAny(dupScopes, subject, predicate, obj)) {
+                return refused(ctx, a, "denied_memory", "This was denied before; nothing was written.")
+            }
             // P3: gated scoped write. Deny (or no answer) writes the
             // fingerprint so the same proposal is not re-asked for 30 days.
-            val thread = ctx.config.conversationId
             when (MemorySaveGate.ask(ctx, subject, predicate, obj)) {
                 SaveScope.Denied -> {
                     if (thread != null) {

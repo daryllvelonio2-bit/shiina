@@ -5,6 +5,9 @@ import com.example.shiina.core.model.takeWhole
 import com.example.shiina.core.net.scalar
 import com.example.shiina.core.agent.QuoteMessage
 import com.example.shiina.core.agent.TaskState
+import com.example.shiina.core.learn.memory.MemoryRecord
+import com.example.shiina.core.learn.memory.MemoryStoreDb
+import com.example.shiina.core.learn.memory.RecordScope
 import com.example.shiina.core.model.wholeEnd
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -40,6 +43,15 @@ class DeskToolExecutor(
      * scope choice; null = unavailable/no answer. Null (default) refuses.
      */
     private val onRemember: (suspend (detail: String) -> String?)? = null,
+    /**
+     * Direct writer for an approved talker remember (single-writer fix):
+     * the host persists the row itself and returns the stored record, so
+     * `saved_*` is only reported after the DB commit. Null = no direct
+     * writer wired (remember refuses rather than dispatching a worker).
+     */
+    private val rememberWriter: ((scope: RecordScope, detail: String, quote: String) -> MemoryRecord?)? = null,
+    /** Records the 30-day deny fingerprint for a talker-denied fact. */
+    private val onRememberDeny: ((detail: String, quote: String) -> Unit)? = null,
 ) {
     /** Dedup and registration must happen together, otherwise concurrent dispatches of the same sentence would both go through. */
     private val dispatching = Mutex()
@@ -61,8 +73,10 @@ class DeskToolExecutor(
      * P3: the talker's own remember. Word verification first (the detail must
      * be the user's), then the host shows the 3-choice card and suspends;
      * [onRemember] returns the tapped label or null (no answer = deny).
-     * The save itself is delegated to a background task only on approval,
-     * so the verified sentence is what gets stored (existing quote rules).
+     * On approval the talker writes the row itself via [rememberWriter]
+     * (single writer — no worker dispatch, no second prompt) and reports
+     * `saved_*` only with the stored record's id. On deny it records the
+     * 30-day fingerprint so worker/saver never re-ask the same fact.
      */
     private suspend fun remember(args: JsonObject): JsonObject {
         val fragment = args.scalar("words").orEmpty()
@@ -70,25 +84,28 @@ class DeskToolExecutor(
         val quote = args.scalar("quote")?.trim().orEmpty()
         if (quote.isBlank() || words.said(quote) == null) return wordsRejected()
         val detail = sentence.trim().takeWhole(240)
-        val choice = onRemember?.invoke(detail) ?: return status("denied")
-        return when (choice.trim().lowercase()) {
-            "save globally" -> {
-                val outcome = tasks.dispatch(sentence, "Remember this globally: $detail. Evidence: \"$quote\".", conversationId)
-                when (outcome) {
-                    is DispatchOutcome.Started -> buildJsonObject { put("status", "saved_globally"); put("task_id", outcome.taskId) }
-                    is DispatchOutcome.Queued -> buildJsonObject { put("status", "saved_globally"); put("task_id", outcome.taskId); put("position", outcome.position) }
-                    is DispatchOutcome.Failed -> buildJsonObject { put("status", "failed"); put("reason", outcome.reason) }
-                }
+        return when (onRemember?.invoke(detail)?.trim()?.lowercase()) {
+            "save globally" -> writeRemembered(RecordScope.Global, detail, quote, "saved_globally")
+            "save to this session" -> writeRemembered(RecordScope.Session(conversationId), detail, quote, "saved_session")
+            else -> {
+                // Deny/no-answer: fingerprint so this fact is never re-asked.
+                runCatching { onRememberDeny?.invoke(detail, quote) }
+                status("denied")
             }
-            "save to this session" -> {
-                val outcome = tasks.dispatch(sentence, "Remember this in this session only: $detail. Evidence: \"$quote\".", conversationId)
-                when (outcome) {
-                    is DispatchOutcome.Started -> buildJsonObject { put("status", "saved_session"); put("task_id", outcome.taskId) }
-                    is DispatchOutcome.Queued -> buildJsonObject { put("status", "saved_session"); put("task_id", outcome.taskId); put("position", outcome.position) }
-                    is DispatchOutcome.Failed -> buildJsonObject { put("status", "failed"); put("reason", outcome.reason) }
-                }
-            }
-            else -> status("denied")
+        }
+    }
+
+    private fun writeRemembered(scope: RecordScope, detail: String, quote: String, savedStatus: String): JsonObject {
+        val writer = rememberWriter ?: return buildJsonObject {
+            put("status", "failed"); put("reason", "memory_unavailable")
+        }
+        val stored = runCatching { writer(scope, detail, quote) }.getOrElse { e ->
+            return buildJsonObject { put("status", "failed"); put("reason", e.message ?: "save_failed") }
+        } ?: return buildJsonObject {
+            put("status", "failed"); put("reason", "memory_unavailable")
+        }
+        return buildJsonObject {
+            put("status", savedStatus); put("id", stored.id); put("scope", scope.wire)
         }
     }
 

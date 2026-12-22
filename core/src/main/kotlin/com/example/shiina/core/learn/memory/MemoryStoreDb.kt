@@ -399,6 +399,27 @@ class MemoryStoreDb(
             }?.toView()
         }
 
+    /**
+     * Duplicate guard shared by the talker, worker tools, and saver: an
+     * active (or pending) record in any of [scopes] whose normalized fact
+     * key matches. Returns the existing record so callers can report the
+     * real stored id instead of writing/prompting again.
+     */
+    fun findDuplicate(scopes: List<RecordScope>, subject: String, predicate: String, obj: String): MetaView? {
+        val key = normalizedFactKey(subject, predicate, obj)
+        val wires = scopes.map { it.wire }.toSet()
+        return synchronized(lock) {
+            index.firstOrNull {
+                it.scope in wires && it.isActive &&
+                    normalizedFactKey(it.subject, it.predicate, it.obj) == key
+            }?.toView()
+        }
+    }
+
+    /** True when this normalized fact was denied in any of [scopes] (scope-specific deny rows). */
+    fun isDeniedAny(scopes: List<RecordScope>, subject: String, predicate: String, obj: String): Boolean =
+        scopes.any { isDenied(it, subject, predicate, obj) }
+
     /** Folder names (with counts) directly under [folder] in scope. */
     fun subfolders(scope: RecordScope, folder: String = ""): List<Pair<String, Int>> = synchronized(lock) {
         val prefix = folder.trim().trim('/')
@@ -827,6 +848,23 @@ object MemoryContextLayers {
 // ---------------------------------------------------------------------------
 // Small helpers.
 // ---------------------------------------------------------------------------
+
+/**
+ * Normalized fact identity used to stop the talker, worker, and saver from
+ * storing (or asking about) the same fact twice under different casing,
+ * punctuation, or derived predicates/objects. Scope is deliberately not
+ * part of the fingerprint: a fact already stored in either the global or
+ * the current session scope is the same fact for duplicate suppression.
+ * Denied-fingerprint checks remain scope-specific in [MemoryStoreDb.isDenied].
+ */
+internal fun normalizedFactKey(subject: String, predicate: String, obj: String): String {
+    fun norm(value: String): String =
+        value.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex(" +"), " ")
+    // Predicate/object wording differs by writer ("The user likes tea" vs
+    // "likes tea"); key on the normalized object text plus the subject so
+    // paraphrases of the same statement still collide.
+    return "${norm(subject)}|${norm(obj)}"
+}
 
 internal fun slug(s: String): String {
     val out = s.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "-").trim('-')

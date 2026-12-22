@@ -1528,6 +1528,48 @@ class ChatState(
                     }
                 }
             },
+            // Single-writer fix: the talker persists directly after the tap.
+            // Returns the stored record (or existing duplicate) so the desk
+            // tool only reports saved_* after a real DB commit.
+            rememberWriter = { scope, detail, quote ->
+                if (report) null else runCatching {
+                    val db = MemoryRuntime.of(appContext).storeDb()
+                    val subject = "user"
+                    val predicate = "preference"
+                    val obj = detail.trim().take(240)
+                    val scopes = listOf(
+                        com.example.shiina.core.learn.memory.RecordScope.Global,
+                        com.example.shiina.core.learn.memory.RecordScope.Session(conversationId),
+                    )
+                    // Already stored (talker/worker/saver/manual)? Return it —
+                    // never a second row, never a second prompt.
+                    db.findDuplicate(scopes, subject, predicate, obj)
+                        ?.let { existing ->
+                            db.readRecord(existing.scope, existing.id)
+                                ?: com.example.shiina.core.learn.memory.MemoryRecord(
+                                    id = existing.id, subject = existing.subject,
+                                    predicate = existing.predicate, obj = existing.obj,
+                                )
+                        }
+                        ?: db.put(
+                            scope,
+                            com.example.shiina.core.learn.memory.MemoryRecord(
+                                id = "", subject = subject, predicate = predicate, obj = obj,
+                                category = "user_profile", sourceType = "user_said",
+                                quote = quote.trim(), conversationId = conversationId,
+                                body = detail.trim(),
+                            ),
+                        )
+                }.getOrNull()
+            },
+            onRememberDeny = { detail, _ ->
+                if (!report) runCatching {
+                    MemoryRuntime.of(appContext).storeDb().deny(
+                        com.example.shiina.core.learn.memory.RecordScope.Session(conversationId),
+                        "user", "preference", detail.trim().take(240),
+                    )
+                }
+            },
         )
         return synchronized(this) { cache[conversationId] ?: made.also { cache[conversationId] = it } }
     }

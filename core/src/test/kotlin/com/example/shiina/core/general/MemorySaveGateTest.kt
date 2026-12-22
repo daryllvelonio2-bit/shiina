@@ -93,4 +93,22 @@ class MemorySaveGateTest {
         assertEquals(0, db.forScope(RecordScope.Session("s2")).size)
         db.close()
     }
+
+    @Test fun normalizedDuplicateFoundAcrossPredicateWordingAndScopes() {
+        val db = MemoryStoreDb(JdbcMemoryDb())
+        db.put(
+            RecordScope.Session("conv-1"),
+            MemoryRecord(id = "", subject = "user", predicate = "preference", obj = "The user likes tea.", body = "The user likes tea."),
+        )
+        val scopes = listOf(RecordScope.Global, RecordScope.Session("conv-1"))
+        // Worker-style re-derivation: different predicate, same fact text.
+        assertTrue(
+            db.findDuplicate(scopes, "user", "fact", "the user likes tea") != null,
+        )
+        // Different fact is not a duplicate.
+        assertTrue(
+            db.findDuplicate(scopes, "user", "fact", "the user likes coffee") == null,
+        )
+        db.close()
+    }
 }
