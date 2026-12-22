@@ -154,7 +154,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder }
+enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder }
 
 /** Intents MainActivity hands to the root (share-in, self-screen): offered in onCreate/onNewIntent, consumed once each by the root's collector. A channel (not a polled slot) so the root never busy-polls and no intent arriving mid-handling is overwritten. */
 object PendingIntents {
@@ -166,7 +166,7 @@ data class NavEntry(val route: Route, val param: String = "")
 private val PLAIN_ROUTES = setOf(
     Route.Settings, Route.Advanced, Route.Models, Route.Providers, Route.AddProvider, Route.VendorDetail, Route.VendorForm, Route.FreeDownload,
     Route.RolePicker, Route.Permissions, Route.PhoneControl, Route.PhoneOps, Route.AppAccess, Route.AppPace,
-    Route.SelfCheck, Route.Appearance, Route.About, Route.Licenses,
+    Route.SelfCheck, Route.Appearance, Route.Language, Route.About, Route.Licenses,
     Route.PhoneSetup, Route.PermissionsSetup, Route.Feature,
     Route.SavedTasks, Route.Plans, Route.Files, Route.Browser, Route.MiniApps, Route.Calls, Route.Teach,
     Route.Terminal, Route.RunDetail, Route.HowItWent,
@@ -1217,7 +1217,9 @@ fun ShiinaRoot() {
                         },
                         onRemoveImage = { ThemeStore.removeImage(context); bgVersion++ },
                         focusKey = entry.param.takeIf { it.isNotBlank() },
+                        onOpenLanguage = { push(Route.Language) },
                     )
+                    Route.Language -> com.example.shiina.settings.LanguagePickerPage(settings) { pop() }
                     Route.About -> AboutPage(BuildConfig.VERSION_NAME, BuildConfig.GIT_HASH, onBack = { pop() }, onLicenses = { push(Route.Licenses) }, onPlaceholder = { push(Route.Feature, it) })
                     Route.Licenses -> LicensesPage(onBack = { pop() })
                     Route.Feature -> {

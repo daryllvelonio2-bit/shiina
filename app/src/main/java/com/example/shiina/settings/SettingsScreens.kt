@@ -1028,7 +1028,7 @@ fun FreeDownloadPage(onBack: () -> Unit, onSaved: (ProviderInfo) -> Unit, onDone
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var phase by remember { mutableStateOf("downloading") }
+    var phase by remember { mutableStateOf("idle") }
     var error by remember { mutableStateOf<String?>(null) }
     var savedModels by remember { mutableStateOf<List<String>>(emptyList()) }
     // Live download line from the transport ("Downloading sandbox…" … null).
@@ -1570,6 +1570,9 @@ fun AppearancePage(
     onPickImage: () -> Unit = {},
     onRemoveImage: () -> Unit = {},
     focusKey: String? = null,
+    /** Opens the Language picker as its own page (never nested inside this
+     *  page's scroll column — that nested verticalScroll crashed). */
+    onOpenLanguage: () -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     // A29: persisted in the settings snapshot (SettingsPrefs) and mirrored in
@@ -1678,11 +1681,10 @@ fun AppearancePage(
             modifier = Modifier.settingsFocus(SettingsFocusKey.APP_LANGUAGE, focusKey) { focusY = it },
         ) {
             // A28: real picker page; the value is the persisted choice.
-            var showLanguage by remember { mutableStateOf(false) }
-            ListRow("Language", icon = Icons.Filled.Language, value = state.language, first = true) { showLanguage = true }
-            if (showLanguage) {
-                LanguagePickerPage(state) { showLanguage = false }
-            }
+            // The picker is its own full page (PlainPage scrolls itself);
+            // composing it inline here nested two verticalScrolls and
+            // crashed — it opens via onOpenLanguage instead.
+            ListRow("Language", icon = Icons.Filled.Language, value = state.language, first = true) { onOpenLanguage() }
         }
         GroupCard {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {

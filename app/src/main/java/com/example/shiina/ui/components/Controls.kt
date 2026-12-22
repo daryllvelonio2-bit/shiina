@@ -259,9 +259,8 @@ fun ListRow(
                             Spacer(Modifier.width(6.dp))
                         }
                         RowValue(value, valueTone)
-                    } else {
-                        trailing()
                     }
+                    trailing()
                     if (chevron) {
                         Spacer(Modifier.width(4.dp))
                         Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = c.ink3.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
