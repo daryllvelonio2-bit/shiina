@@ -36,7 +36,7 @@ data class MemoryRecord(
     val folder: String = "",
 ) {
     fun snippet(max: Int = 200): String {
-        val text = body.ifBlank { "$subject $predicate $object" }.trim()
+        val text = body.ifBlank { "$subject $predicate $obj" }.trim()
         return if (text.length <= max) text else text.takeWhole(max - 3) + "..."
     }
 }
@@ -458,11 +458,11 @@ class MemoryStoreDb internal constructor(
 
     // ---- denied fingerprints ----
 
-    fun isDenied(scope: RecordScope, subject: String, predicate: String, object: String): Boolean {
+    fun isDenied(scope: RecordScope, subject: String, predicate: String, obj: String): Boolean {
         val until = synchronized(lock) {
             (db.queryOne(
                 "SELECT until_ms FROM denied WHERE scope = ? AND subject = ? AND predicate = ? AND object_hash = ?",
-                listOf(scope.wire, subject, predicate, fingerprint(scope, subject, predicate, object)),
+                listOf(scope.wire, subject, predicate, fingerprint(scope, subject, predicate, obj)),
             )?.get("until_ms") as? Number)?.toLong()
         }
         return until != null && until > clock()
@@ -472,7 +472,7 @@ class MemoryStoreDb internal constructor(
         synchronized(lock) {
             db.update(
                 "INSERT INTO denied(scope, subject, predicate, object_hash, until_ms) VALUES(?, ?, ?, ?, ?) ON CONFLICT(scope, subject, predicate, object_hash) DO UPDATE SET until_ms = excluded.until_ms",
-                listOf(scope.wire, subject, predicate, fingerprint(scope, subject, predicate, object), clock() + days * 86_400_000L),
+                listOf(scope.wire, subject, predicate, fingerprint(scope, subject, predicate, obj), clock() + days * 86_400_000L),
             )
         }
     }
@@ -545,8 +545,8 @@ class MemoryStoreDb internal constructor(
         r.supersededBy, r.replaces, r.tags.joinToString(","),
     )
 
-    private fun fingerprint(scope: RecordScope, subject: String, predicate: String, object: String): String =
-        sha256Hex16("${scope.wire}|$subject|$predicate|$object")
+    private fun fingerprint(scope: RecordScope, subject: String, predicate: String, obj: String): String =
+        sha256Hex16("${scope.wire}|$subject|$predicate|$obj")
 
     private fun excerpt(body: String, query: String): String {
         val text = SecretScan.redact(body)
