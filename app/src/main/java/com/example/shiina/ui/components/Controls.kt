@@ -30,14 +30,26 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -52,13 +64,24 @@ fun PlainPage(
     title: String,
     onBack: (() -> Unit)? = null,
     right: @Composable () -> Unit = {},
+    focusKey: String? = null,
+    focusTargetY: Float? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = LocalShiinaColors.current
+    val scroll = rememberScrollState()
+    var containerY by remember { mutableStateOf(0f) }
+    val density = LocalDensity.current
+    LaunchedEffect(focusKey, focusTargetY, containerY) {
+        val y = focusTargetY ?: return@LaunchedEffect
+        val offset = with(density) { ((y - containerY) - 72.dp.toPx()).toInt().coerceAtLeast(0) }
+        scroll.animateScrollTo(offset)
+    }
     Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
         TopBar(title = title, onBack = onBack, right = right)
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            modifier = Modifier.fillMaxSize().verticalScroll(scroll)
+                .onGloballyPositioned { containerY = it.positionInRoot().y }
                 .navigationBarsPadding().padding(horizontal = 16.dp),
         ) {
             Spacer(Modifier.height(4.dp))
@@ -66,6 +89,14 @@ fun PlainPage(
             Spacer(Modifier.height(24.dp))
         }
     }
+}
+
+/** Mark [key] as this [PlainPage]'s deep-link focus target when it equals [focusKey]. */
+fun Modifier.settingsFocus(key: String, focusKey: String?, onPosition: (Float) -> Unit): Modifier {
+    if (focusKey != key) return this
+    return this
+        .testTag("settings/focus/$key")
+        .onGloballyPositioned { onPosition(it.positionInRoot().y) }
 }
 
 @Composable
@@ -110,10 +141,10 @@ fun GroupLabel(text: String) {
 }
 
 @Composable
-fun GroupCard(note: String? = null, content: @Composable ColumnScope.() -> Unit) {
+fun GroupCard(note: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalShiinaColors.current
     Column(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+        modifier = modifier.fillMaxWidth().padding(bottom = 8.dp)
             .clip(RoundedCornerShape(22.dp)).background(c.surface),
     ) {
         content()
@@ -174,7 +205,9 @@ fun ListRow(
         // next to a long value keeps the whole value instead of a fixed 52% cut of the row.
         RowSlots(
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                .then(if (onClick != null && enabled) Modifier.clickable { onClick() } else Modifier)
+                .testTag("settings/row/${title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
+                .then(if (onClick != null && enabled) Modifier.clickable(role = Role.Button) { onClick() } else Modifier)
+                .semantics(mergeDescendants = true) { stateDescription = if (onClick == null) "Not clickable" else if (enabled) "Button" else "Button, disabled" }
                 .padding(horizontal = 16.dp, vertical = 11.dp),
             icon = {
                 if (icon != null && showIcon) {
@@ -245,10 +278,15 @@ fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: 
     val anim by animateFloatAsState(if (checked) 1f else 0f, tween(180), label = "switch")
     Box(
         modifier = Modifier.size(width = 44.dp, height = 26.dp)
+            .testTag("settings/switch")
+            .semantics(mergeDescendants = true) {
+                role = Role.Switch
+                stateDescription = if (checked) "On" else "Off"
+            }
             .clip(RoundedCornerShape(13.dp))
             .background(if (checked) c.ink else c.fill.copy(alpha = 0.9f))
             .border(0.5.dp, c.hair, RoundedCornerShape(13.dp))
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }
             .padding(3.dp),
     ) {
         Box(
@@ -270,9 +308,11 @@ fun ShiinaButton(
     val c = LocalShiinaColors.current
     Box(
         modifier = modifier.height(if (large) 52.dp else 42.dp)
+            .testTag("settings/button/${text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
+            .semantics(mergeDescendants = true) { role = Role.Button }
             .clip(RoundedCornerShape(if (large) 14.dp else 12.dp))
             .background(if (enabled) c.ink else c.ink.copy(alpha = 0.45f))
-            .clickable(enabled = enabled) { onClick() },
+            .clickable(enabled = enabled, role = Role.Button) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -301,7 +341,13 @@ fun RadioRow(title: String, subtitle: String? = null, selected: Boolean, enabled
     val c = LocalShiinaColors.current
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .then(if (enabled) Modifier.clickable { onClick() } else Modifier)
+            .testTag("settings/radio/${title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
+            .semantics(mergeDescendants = true) {
+                role = Role.RadioButton
+                this.selected = selected
+                stateDescription = if (selected) "Selected" else "Not selected"
+            }
+            .then(if (enabled) Modifier.clickable(role = Role.RadioButton) { onClick() } else Modifier)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -319,8 +365,14 @@ fun SelectChip(text: String, selected: Boolean, onClick: () -> Unit) {
     val c = LocalShiinaColors.current
     Box(
         modifier = Modifier.height(34.dp).clip(RoundedCornerShape(17.dp))
+            .testTag("settings/chip/${text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
+            .semantics(mergeDescendants = true) {
+                role = Role.RadioButton
+                this.selected = selected
+                stateDescription = if (selected) "Selected" else "Not selected"
+            }
             .background(if (selected) c.ink else c.fill)
-            .clickable { onClick() }.padding(horizontal = 14.dp),
+            .clickable(role = Role.RadioButton) { onClick() }.padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, style = ShiinaType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = if (selected) c.surface else c.ink)

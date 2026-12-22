@@ -35,6 +35,18 @@ object UiCommands {
         data class FileTarget(val path: String) : Target
         /** Switch to a conversation; null id = no chat matched (do nothing). */
         data class ChatTarget(val conversationId: String?) : Target
+        /** Tap-free chat actions resolved by the host against live ChatState. */
+        sealed interface ActionTarget : Target {
+            data object NewChat : ActionTarget
+            data object SendDraft : ActionTarget
+            data object StopWork : ActionTarget
+            data object OpenDrawer : ActionTarget
+            data object CloseDrawer : ActionTarget
+            data object ToggleDrawer : ActionTarget
+            data class FillDraft(val text: String, val send: Boolean = false) : ActionTarget
+            data class SendIn(val conversationId: String?, val text: String) : ActionTarget
+            data object StatusQuery : ActionTarget
+        }
     }
 
     /** One conversation for `open_chat` matching: id, drawer title, recency. */
@@ -100,9 +112,13 @@ object UiCommands {
 
     /** The command list agents can discover, sorted; `open_file <path>` and `open_chat <id-or-title>` are the parameterized forms. */
     fun allCommands(): List<String> =
-        (commands.keys + "open_file <path>" + "open_chat <id-or-title>" + "switch_chat <id-or-title>").sorted()
+        (commands.keys + "open_file <path>" + "open_chat <id-or-title>" + "switch_chat <id-or-title>" +
+            "new_chat" + "send" + "stop" + "open_drawer" + "close_drawer" + "toggle_drawer" +
+            "fill_draft <text>" + "send_in <chat-id-or-title> <text>" + "status").sorted()
 
     private val CHAT_PREFIXES = listOf("open_chat ", "switch_chat ", "open_conversation ", "switch_conversation ")
+    private val SEND_IN_PREFIXES = listOf("send_in ", "send_to ")
+    private val FILL_PREFIXES = listOf("fill_draft ", "fill ", "draft ")
 
     private fun stripQuotes(arg: String): String =
         if (arg.length >= 2 && arg.first() == '"' && arg.last() == '"') arg.removePrefix("\"").removeSuffix("\"") else arg
@@ -135,11 +151,40 @@ object UiCommands {
      */
     fun resolve(prompt: String?, chats: List<ChatRef> = emptyList()): Target? {
         val text = prompt?.trim().takeUnless { it.isNullOrEmpty() } ?: return null
+        val lower = text.lowercase()
+        when (lower) {
+            "new_chat", "new conversation" -> return Target.ActionTarget.NewChat
+            "send", "send_draft", "send_now" -> return Target.ActionTarget.SendDraft
+            "stop", "stop_work", "stop_all" -> return Target.ActionTarget.StopWork
+            "open_drawer", "drawer_open" -> return Target.ActionTarget.OpenDrawer
+            "close_drawer", "drawer_close" -> return Target.ActionTarget.CloseDrawer
+            "toggle_drawer", "drawer_toggle", "drawer" -> return Target.ActionTarget.ToggleDrawer
+            "status", "status_query", "shiina_status" -> return Target.ActionTarget.StatusQuery
+        }
+        for (prefix in SEND_IN_PREFIXES) {
+            if (lower.startsWith(prefix)) {
+                val rest = text.substring(prefix.length).trim()
+                val split = rest.indexOfFirst { it.isWhitespace() }
+                if (split > 0) {
+                    val targetArg = stripQuotes(rest.substring(0, split).trim())
+                    val body = stripQuotes(rest.substring(split + 1).trim())
+                    if (targetArg.isNotEmpty() && body.isNotEmpty()) {
+                        return Target.ActionTarget.SendIn(matchChat(targetArg, chats), body)
+                    }
+                }
+                return null
+            }
+        }
+        for (prefix in FILL_PREFIXES) {
+            if (lower.startsWith(prefix)) {
+                val body = stripQuotes(text.substring(prefix.length).trim())
+                return if (body.isNotEmpty()) Target.ActionTarget.FillDraft(body) else null
+            }
+        }
         if (text.startsWith("open_file ", ignoreCase = true)) {
             val path = stripQuotes(text.substring("open_file ".length).trim())
             if (path.isNotEmpty()) return Target.FileTarget(path)
         }
-        val lower = text.lowercase()
         for (prefix in CHAT_PREFIXES) {
             if (lower.startsWith(prefix)) {
                 val arg = stripQuotes(text.substring(prefix.length).trim())

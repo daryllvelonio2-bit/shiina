@@ -35,6 +35,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
@@ -413,6 +416,8 @@ fun PendingSaveCard(item: ChatItem.PendingSave, onChoose: (String) -> Unit) {
     val c = LocalShiinaColors.current
     Column(
         Modifier.fillMaxWidth().padding(vertical = 6.dp)
+            .testTag("chat/pending-save/${item.id}")
+            .semantics(mergeDescendants = true) { role = Role.Button }
             .clip(RoundedCornerShape(16.dp)).background(c.fill)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -445,6 +450,8 @@ fun PendingBranchCard(item: ChatItem.PendingBranch, onChoose: (String) -> Unit) 
     ).filterNotNull().joinToString(" · ")
     Column(
         Modifier.fillMaxWidth().padding(vertical = 6.dp)
+            .testTag("chat/pending-branch/${item.id}")
+            .semantics(mergeDescendants = true) { role = Role.Button }
             .clip(RoundedCornerShape(16.dp)).background(c.fill)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -469,7 +476,10 @@ fun PendingBranchCard(item: ChatItem.PendingBranch, onChoose: (String) -> Unit) 
 private fun ChoiceButton(label: String, modifier: Modifier = Modifier, primary: Boolean = false, onClick: () -> Unit) {
     val c = LocalShiinaColors.current
     Box(
-        modifier.height(42.dp).clip(RoundedCornerShape(12.dp))
+        modifier.height(42.dp)
+            .testTag("chat/choice/${label.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
+            .semantics(mergeDescendants = true) { role = Role.Button }
+            .clip(RoundedCornerShape(12.dp))
             .background(if (primary) c.accent else c.surface)
             .border(0.5.dp, c.fill, RoundedCornerShape(12.dp))
             .clickable(role = Role.Button) { onClick() },

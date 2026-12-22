@@ -652,6 +652,36 @@ fun ShiinaRoot() {
                             }
                             // No matching chat: do nothing (never a chat turn).
                         }
+                        is UiCommands.Target.ActionTarget -> when (command) {
+                            UiCommands.Target.ActionTarget.NewChat -> { popToChat(); drawerOpen = false; newChat() }
+                            UiCommands.Target.ActionTarget.SendDraft -> { popToChat(); drawerOpen = false; chat.send() }
+                            UiCommands.Target.ActionTarget.StopWork -> { popToChat(); chat.stop() }
+                            UiCommands.Target.ActionTarget.OpenDrawer -> { popToChat(); drawerOpen = true }
+                            UiCommands.Target.ActionTarget.CloseDrawer -> drawerOpen = false
+                            UiCommands.Target.ActionTarget.ToggleDrawer -> { popToChat(); drawerOpen = !drawerOpen }
+                            is UiCommands.Target.ActionTarget.FillDraft -> { popToChat(); drawerOpen = false; chat.fillDraft(command.text) }
+                            is UiCommands.Target.ActionTarget.SendIn -> {
+                                val targetId = command.conversationId
+                                if (targetId != null) {
+                                    if (targetId == chat.conversationId) {
+                                        popToChat(); drawerOpen = false; chat.fillDraft(command.text); chat.send()
+                                    } else {
+                                        chat.sendInBackground(command.text, targetId)
+                                    }
+                                }
+                            }
+                            UiCommands.Target.ActionTarget.StatusQuery -> {
+                                popToChat()
+                                val status = chat.automationStatus()
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val f = java.io.File(context.filesDir, "automation-status.txt")
+                                        f.parentFile?.mkdirs()
+                                        f.writeText(status)
+                                    }
+                                }
+                            }
+                        }
                     }
                     continue
                 }
@@ -1160,9 +1190,9 @@ fun ShiinaRoot() {
                         state = settings, role = entry.param.ifBlank { "Main model" },
                         onBack = { pop() }, onAddProvider = { push(Route.AddProvider) },
                     )
-                    Route.Permissions -> PermissionsPage(settings, onBack = { pop() }, onPlaceholder = { push(Route.Feature, it) }, onOpenExplainer = { push(Route.PermissionExplainer) }, onOpenPhoneControl = { push(Route.PhoneControl) }, onOpenAppAccess = { push(Route.AppAccess) })
+                    Route.Permissions -> PermissionsPage(settings, onBack = { pop() }, onPlaceholder = { push(Route.Feature, it) }, onOpenExplainer = { push(Route.PermissionExplainer) }, onOpenPhoneControl = { push(Route.PhoneControl) }, onOpenAppAccess = { push(Route.AppAccess) }, focusKey = entry.param.takeIf { it.isNotBlank() })
                     Route.PermissionExplainer -> com.example.shiina.permissions2.PermissionExplainerRoot(onBack = { pop() })
-                    Route.PhoneControl -> PhoneControlPage(settings, onBack = { pop() }, onPlaceholder = { push(Route.Feature, it) }, onOpenSetup = { push(Route.PhoneSetup, "settings") })
+                    Route.PhoneControl -> PhoneControlPage(settings, onBack = { pop() }, onPlaceholder = { push(Route.Feature, it) }, onOpenSetup = { push(Route.PhoneSetup, "settings") }, focusKey = entry.param.takeIf { it.isNotBlank() })
                     Route.PhoneOps -> PhoneOpsScreen(
                         state = settings,
                         onBack = { pop() },
@@ -1186,6 +1216,7 @@ fun ShiinaRoot() {
                             )
                         },
                         onRemoveImage = { ThemeStore.removeImage(context); bgVersion++ },
+                        focusKey = entry.param.takeIf { it.isNotBlank() },
                     )
                     Route.About -> AboutPage(BuildConfig.VERSION_NAME, BuildConfig.GIT_HASH, onBack = { pop() }, onLicenses = { push(Route.Licenses) }, onPlaceholder = { push(Route.Feature, it) })
                     Route.Licenses -> LicensesPage(onBack = { pop() })

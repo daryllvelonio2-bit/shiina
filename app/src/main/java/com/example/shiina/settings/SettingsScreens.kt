@@ -95,6 +95,8 @@ import com.example.shiina.ui.components.SelectChip
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.components.ValueTone
+import com.example.shiina.settings2.SettingsFocusKey
+import com.example.shiina.ui.components.settingsFocus
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaAccent
@@ -1300,6 +1302,7 @@ fun PermissionsPage(
     onOpenExplainer: () -> Unit = {},
     onOpenPhoneControl: () -> Unit = {},
     onOpenAppAccess: () -> Unit = {},
+    focusKey: String? = null,
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
@@ -1339,7 +1342,8 @@ fun PermissionsPage(
     }
     val essential = rows.filter { it.requirement.group == AccessGroup.Essential }
     val phoneData = rows.filter { it.requirement.group == AccessGroup.PhoneData }
-    PlainPage(title = "Permissions", onBack = onBack) {
+    var focusY by remember { mutableStateOf<Float?>(null) }
+    PlainPage(title = "Permissions", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
         Text(
             "These are this phone’s real switches. Tap a row to change it where Android keeps it.",
             style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1351,13 +1355,13 @@ fun PermissionsPage(
         GroupLabel("Shiina needs these to work")
         GroupCard {
             essential.forEachIndexed { i, row ->
-                AccessRequirementRow(row, first = i == 0) { openRow(row) }
+                AccessRequirementRow(row, first = i == 0, focused = focusKey != null, onFocusPosition = { focusY = it }) { openRow(row) }
             }
         }
         GroupLabel("Phone & personal data")
         GroupCard(note = "“Off” just means the feature that needs it is off; it doesn’t count as missing.") {
             phoneData.forEachIndexed { i, row ->
-                AccessRequirementRow(row, first = i == 0) { openRow(row) }
+                AccessRequirementRow(row, first = i == 0, focused = focusKey != null, onFocusPosition = { focusY = it }) { openRow(row) }
             }
         }
         GroupLabel("Access & device control")
@@ -1389,15 +1393,30 @@ fun PermissionsPage(
 }
 
 @Composable
-private fun AccessRequirementRow(row: AccessRowState, first: Boolean, onClick: () -> Unit) {
+private fun AccessRequirementRow(row: AccessRowState, first: Boolean, focused: Boolean = false, onFocusPosition: (Float) -> Unit = {}, onClick: () -> Unit) {
     val on = row.state == AccessState.On
-    ListRow(
-        title = row.requirement.title,
-        subtitle = row.requirement.subtitle,
-        value = if (on) "On" else "Off",
-        valueTone = if (on) ValueTone.Ok else ValueTone.Warn,
-        first = first,
-    ) { onClick() }
+    val focusTarget = when (row.requirement.id) {
+        "accessibility" -> SettingsFocusKey.ACCESSIBILITY
+        "notifications" -> SettingsFocusKey.PERM_NOTIFICATIONS
+        "battery" -> SettingsFocusKey.SCREEN_OFF_BATTERY
+        "exact_alarms" -> SettingsFocusKey.SCREEN_OFF_ALARM
+        "notification_access" -> SettingsFocusKey.PERM_NOTIFICATION_ACCESS
+        "phone_bluetooth" -> SettingsFocusKey.PERM_PHONE
+        "contacts" -> SettingsFocusKey.PERM_CONTACTS
+        else -> ""
+    }
+    Box(
+        Modifier.fillMaxWidth()
+            .settingsFocus(focusTarget, if (focused) focusTarget else null, onFocusPosition),
+    ) {
+        ListRow(
+            title = row.requirement.title,
+            subtitle = row.requirement.subtitle,
+            value = if (on) "On" else "Off",
+            valueTone = if (on) ValueTone.Ok else ValueTone.Warn,
+            first = first,
+        ) { onClick() }
+    }
 }
 
 @Composable
@@ -1430,11 +1449,12 @@ private fun openAccess(context: Context, row: AccessRow, ask: (String) -> Unit) 
 }
 
 @Composable
-fun PhoneControlPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (String) -> Unit, onOpenSetup: () -> Unit) {
+fun PhoneControlPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (String) -> Unit, onOpenSetup: () -> Unit, focusKey: String? = null) {
     val c = LocalShiinaColors.current
     val appContext = LocalContext.current
     var skipAds by remember { mutableStateOf(SettingsPrefs.getSkipSplashAds(appContext)) }
-    PlainPage(title = "Phone control", onBack = onBack) {
+    var focusY by remember { mutableStateOf<Float?>(null) }
+    PlainPage(title = "Phone control", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
         Surface(color = c.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1456,15 +1476,21 @@ fun PhoneControlPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
         // this screen; it was defined but never mounted after a refactor.
         GroupLabel("Shiina's screen")
         com.example.shiina.cap.phone.vdisplay.VirtualScreenPanel()
-        GroupCard {
+        GroupCard(
+            modifier = Modifier.settingsFocus(SettingsFocusKey.WIRELESS, focusKey) { focusY = it },
+        ) {
             ListRow("Wireless debugging", icon = Icons.Filled.Link, value = DeviceExtras.wirelessLabel(DeviceExtras.wirelessDebuggingOn(appContext)), first = true) { onOpenSetup() }
             ListRow("Start from a computer (USB)", icon = Icons.Filled.DesktopWindows, value = null) { onPlaceholder(Feature.COMPUTER) }
         }
         GroupLabel("While working")
-        GroupCard {
+        GroupCard(
+            modifier = Modifier.settingsFocus(SettingsFocusKey.OPERATING_PACE, focusKey) { focusY = it },
+        ) {
             ListRow("Operating pace", icon = Icons.Filled.Tune, value = state.operatingPace, first = true) { onPlaceholder(Feature.PACE) }
         }
-        GroupCard {
+        GroupCard(
+            modifier = Modifier.settingsFocus(SettingsFocusKey.SPLASH_SKIP, focusKey) { focusY = it },
+        ) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Skip splash ads", style = ShiinaType.Body, color = c.ink)
@@ -1489,14 +1515,18 @@ fun AppearancePage(
     customEffectiveDark: Boolean = false,
     onPickImage: () -> Unit = {},
     onRemoveImage: () -> Unit = {},
+    focusKey: String? = null,
 ) {
     val c = LocalShiinaColors.current
     // A29: persisted in the settings snapshot (SettingsPrefs) and mirrored in
     // SettingsMotion, so every animation reached from these screens obeys it.
     val animations = state.animations
-    PlainPage(title = "Language & appearance", onBack = onBack) {
+    var focusY by remember { mutableStateOf<Float?>(null) }
+    PlainPage(title = "Language & appearance", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
         GroupLabel("Appearance")
-        GroupCard {
+        GroupCard(
+            modifier = Modifier.settingsFocus(SettingsFocusKey.APPEARANCE, focusKey) { focusY = it },
+        ) {
             ThemeMode.entries.forEachIndexed { idx, m ->
                 Column {
                     if (idx > 0) Box(Modifier.fillMaxWidth().padding(start = 60.dp).height(0.5.dp).background(c.hair))
@@ -1512,7 +1542,9 @@ fun AppearancePage(
             exit = fadeOut(tween(SettingsMotion.millis(100))) + shrinkVertically(tween(SettingsMotion.millis(160))),
         ) {
             GroupLabel("Background image")
-            GroupCard {
+            GroupCard(
+                modifier = Modifier.settingsFocus(SettingsFocusKey.BACKGROUND_SKIN, focusKey) { focusY = it },
+            ) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Box(
                         modifier = Modifier.fillMaxWidth().height(132.dp)
@@ -1567,7 +1599,9 @@ fun AppearancePage(
             }
         }
         GroupLabel("Accent color")
-        GroupCard {
+        GroupCard(
+            modifier = Modifier.settingsFocus(SettingsFocusKey.ACCENT_COLOR, focusKey) { focusY = it },
+        ) {
             ShiinaAccent.entries.forEachIndexed { idx, a ->
                 Column {
                     if (idx > 0) Box(Modifier.fillMaxWidth().padding(start = 60.dp).height(0.5.dp).background(c.hair))
@@ -1586,7 +1620,9 @@ fun AppearancePage(
             }
         }
         GroupLabel("Language")
-        GroupCard {
+        GroupCard(
+            modifier = Modifier.settingsFocus(SettingsFocusKey.APP_LANGUAGE, focusKey) { focusY = it },
+        ) {
             // A28: real picker page; the value is the persisted choice.
             var showLanguage by remember { mutableStateOf(false) }
             ListRow("Language", icon = Icons.Filled.Language, value = state.language, first = true) { showLanguage = true }

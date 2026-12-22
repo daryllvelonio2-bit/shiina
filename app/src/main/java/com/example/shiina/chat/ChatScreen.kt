@@ -66,6 +66,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -716,7 +719,18 @@ private fun GlassBlock(content: @Composable () -> Unit) {
 @Composable
 private fun HeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     val c = LocalShiinaColors.current
-    Box(modifier = Modifier.size(44.dp).clickable { onClick() }, contentAlignment = Alignment.Center) {
+    val tag = when (label) {
+        "Menu" -> "chat/menu"
+        "New chat" -> "chat/new-chat"
+        else -> "chat/header/${label.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}"
+    }
+    Box(
+        modifier = Modifier.size(44.dp)
+            .testTag(tag)
+            .semantics(mergeDescendants = true) { role = Role.Button }
+            .clickable(role = Role.Button) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
         Icon(icon, contentDescription = label, tint = c.ink, modifier = Modifier.size(22.dp))
     }
 }

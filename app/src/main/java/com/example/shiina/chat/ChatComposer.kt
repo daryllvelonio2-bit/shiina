@@ -82,6 +82,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -402,6 +405,8 @@ private fun ComposerField(state: ChatState, placeholder: String, modifier: Modif
         value = state.draft,
         onValueChange = { state.draft = it },
         modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 8.dp)
+            .testTag("chat/composer")
+            .semantics(mergeDescendants = true) { }
             .focusRequester(focusRequester)
             .onFocusChanged { state.focused = it.isFocused },
         textStyle = ShiinaType.Body.copy(color = c.ink, fontSize = androidx.compose.ui.unit.TextUnit(15.5f, androidx.compose.ui.unit.TextUnitType.Sp)),
@@ -533,15 +538,20 @@ private fun SendOrStop(state: ChatState) {
     val busyStop = state.working && !state.canSend
     if (busyStop) {
         Box(
-            modifier = Modifier.size(40.dp).clip(CircleShape).clickable { state.stop() },
+            modifier = Modifier.size(40.dp).clip(CircleShape)
+                .testTag("chat/stop")
+                .semantics(mergeDescendants = true) { role = Role.Button }
+                .clickable(role = Role.Button) { state.stop() },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Filled.Stop, contentDescription = "Stop", tint = c.ink, modifier = Modifier.size(26.dp)) }
     } else {
         val enabled = state.canSend
         Box(
             modifier = Modifier.size(40.dp).clip(CircleShape)
+                .testTag("chat/send")
+                .semantics(mergeDescendants = true) { role = Role.Button }
                 .background(if (enabled) c.ink else c.neutralSoft)
-                .clickable(enabled = enabled) { state.send() },
+                .clickable(enabled = enabled, role = Role.Button) { state.send() },
             contentAlignment = Alignment.Center,
         ) {
             // c.bg is Transparent under a custom background, so the arrow would

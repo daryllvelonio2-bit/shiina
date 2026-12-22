@@ -727,6 +727,23 @@ class ChatState(
         draft = text
     }
 
+    /** Machine-readable snapshot for external automation (`status` bridge command). */
+    fun automationStatus(): String {
+        val refs = conversationRefs()
+        return buildString {
+            append("conversation=").append(conversationId ?: "")
+            append("\nworking=").append(working)
+            append("\nthinking=").append(thinking)
+            append("\nneedsAnswer=").append(needsAnswer)
+            append("\ncanSend=").append(canSend)
+            append("\ndraftChars=").append(draft.length)
+            append("\nattachments=").append(attachments.size)
+            append("\nitems=").append(items.size)
+            append("\nconversations=").append(refs.size)
+            append("\nworkingConversations=").append(workingConversationIds.joinToString(","))
+        }
+    }
+
     /**
      * P92 replace guard at state level: a fill from another page (saved
      * task, plan edit, browser ask, call follow-up) lands directly only

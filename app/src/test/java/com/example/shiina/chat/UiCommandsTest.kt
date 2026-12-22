@@ -96,4 +96,33 @@ class UiCommandsTest {
         assertEquals(Route.Chat, (UiCommands.resolve("open_chat", chats) as UiCommands.Target.RouteTarget).route)
         assertNull(UiCommands.resolve("open_chatterbox", chats))
     }
+
+    @Test
+    fun actionCommandsResolveExactly() {
+        assertTrue(UiCommands.resolve("new_chat") is UiCommands.Target.ActionTarget.NewChat)
+        assertTrue(UiCommands.resolve("send") is UiCommands.Target.ActionTarget.SendDraft)
+        assertTrue(UiCommands.resolve("stop") is UiCommands.Target.ActionTarget.StopWork)
+        assertTrue(UiCommands.resolve("open_drawer") is UiCommands.Target.ActionTarget.OpenDrawer)
+        assertTrue(UiCommands.resolve("close_drawer") is UiCommands.Target.ActionTarget.CloseDrawer)
+        assertTrue(UiCommands.resolve("toggle_drawer") is UiCommands.Target.ActionTarget.ToggleDrawer)
+        assertTrue(UiCommands.resolve("status") is UiCommands.Target.ActionTarget.StatusQuery)
+        val fill = UiCommands.resolve("fill_draft hello there") as UiCommands.Target.ActionTarget.FillDraft
+        assertEquals("hello there", fill.text)
+        assertTrue(!fill.send)
+        assertNull(UiCommands.resolve("fill_draft"))
+        assertNull(UiCommands.resolve("send please"))
+        assertTrue("new_chat" in UiCommands.allCommands())
+        assertTrue("status" in UiCommands.allCommands())
+    }
+
+    @Test
+    fun sendInResolvesTargetAndBody() {
+        val chats = listOf(UiCommands.ChatRef("id-9", "Branch Test", 10))
+        val target = UiCommands.resolve("send_in id-9 do the thing", chats) as UiCommands.Target.ActionTarget.SendIn
+        assertEquals("id-9", target.conversationId)
+        assertEquals("do the thing", target.text)
+        val missing = UiCommands.resolve("send_in missing hello", chats) as UiCommands.Target.ActionTarget.SendIn
+        assertNull(missing.conversationId)
+        assertNull(UiCommands.resolve("send_in id-9", chats))
+    }
 }
