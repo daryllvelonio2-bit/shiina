@@ -173,7 +173,7 @@ fun taskSourceLabel(items: List<ChatItem>, index: Int): String? {
         when (val item = items[i]) {
             is ChatItem.Task -> sourceLabel(item.card.origin)?.let { return it }
             // The next user turn begins a new exchange: nothing left to attribute.
-            is ChatItem.Msg -> if (item.msg.role == Role.User) break
+            is ChatItem.Msg -> if (item.msg.role == com.example.shiina.chat.Role.User) break
             is ChatItem.Work -> Unit
             is ChatItem.PendingSave -> Unit
         }
