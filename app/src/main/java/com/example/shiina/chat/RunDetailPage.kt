@@ -1134,7 +1134,7 @@ fun InteractiveOperationScreen(
                         }.padding(8.dp),
                     )
                 }
-                Text("Stop task", style = ShiinaType.BodyStrong, color = c.bad, modifier = Modifier.clickable { handBack { state.stop() } }.padding(8.dp))
+                Text("Stop task", style = ShiinaType.BodyStrong, color = c.bad, modifier = Modifier.clickable { handBack { state.stopTask(running.id) } }.padding(8.dp))
                 Text("Close", style = ShiinaType.BodyStrong, color = c.ink, modifier = Modifier.clickable { handBack { onClose() } }.padding(8.dp))
             }
         }

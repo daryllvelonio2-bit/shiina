@@ -305,17 +305,21 @@ class AgentLoop(
     internal var provenance = RunProvenance()
     /** This run's id ([RunSpec.id.value]); carried when images are delivered via the media channel; null for the old entry (run(task)) which has no opening info. */
     @Volatile internal var activeRunId: String? = null
+    /** [RunSpec.fullHistory] of the live run (persistent worker sessions); false for the old entry. Set in [run], cleared when it returns. */
+    @Volatile internal var fullHistory = false
     val activeAsk: Delivery.Ask? get() = user.activeAsk
 
     /** New entry: steers and controls in the same conversation enter via [inbox]; the old entry keeps using the same execution path. */
     suspend fun run(spec: RunSpec, inbox: RunInbox): TaskState {
         activeRunId = spec.id.value
+        fullHistory = spec.fullHistory
         try {
             suspend fun start() = runInternal(spec.goal, spec.priorTurns, inbox, spec.provenance, spec.threadId, spec.tokenBudget)
             // The app installs a shared tally outside the whole run so subtasks share it; entering via the core entry directly, this ensures the RunSpec budget applies.
             if (spec.tokenBudget == null || currentCoroutineContext()[RunUsageTally] != null) return start()
             return withContext(RunUsageTally(spec.tokenBudget)) { start() }
         } finally {
+            fullHistory = false
             activeRunId = null
         }
     }

@@ -55,6 +55,9 @@ import com.example.shiina.chat.ChatState
 import com.example.shiina.chat.ChatWithDrawerHost
 import com.example.shiina.ui.components.QuitPrompt
 import com.example.shiina.chat.ChatItem
+import com.example.shiina.chat.WorkersRoot
+import com.example.shiina.chat.WorkerDetailPage
+import com.example.shiina.chat.WorkerStore
 import com.example.shiina.chat.Role
 import com.example.shiina.chat.HowItWentRoute
 import com.example.shiina.chat.RunDetailPage
@@ -151,7 +154,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog }
+enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail }
 
 /** Intents MainActivity hands to the root (share-in, self-screen): offered in onCreate/onNewIntent, consumed once each by the root's collector. A channel (not a polled slot) so the root never busy-polls and no intent arriving mid-handling is overwritten. */
 object PendingIntents {
@@ -168,7 +171,7 @@ private val PLAIN_ROUTES = setOf(
     Route.SavedTasks, Route.Plans, Route.Files, Route.Browser, Route.MiniApps, Route.Calls, Route.Teach,
     Route.Terminal, Route.RunDetail, Route.HowItWent,
     Route.MiniAppRun, Route.FileViewer, Route.CallHistory, Route.CallSettings, Route.CallPersona,
-    Route.CallTemplates, Route.CallAudioCheck, Route.VoiceCall, Route.PermissionExplainer, Route.SettingsShell, Route.DeviceDirectories, Route.Companion, Route.Relay, Route.Computer, Route.McpTaskLog,
+    Route.CallTemplates, Route.CallAudioCheck, Route.VoiceCall, Route.PermissionExplainer, Route.SettingsShell, Route.DeviceDirectories, Route.Companion, Route.Relay, Route.Computer, Route.McpTaskLog, Route.Workers, Route.WorkerDetail,
 )
 
 @Composable
@@ -588,6 +591,9 @@ fun ShiinaRoot() {
                 runCatching {
                     com.example.shiina.task.TaskService.drainFollowUps(context.applicationContext)
                 }
+                // Worker next-jobs queue here too (they are worker-owned, so
+                // the service drain above never claims them).
+                runCatching { chat.promoteQueuedWorkerJobs() }
                 if (CapsuleShortcutsPrefs.isCapsuleEnabled(context)) {
                     runCatching {
                         context.startService(Intent(context, CapsuleService::class.java))
@@ -922,7 +928,9 @@ fun ShiinaRoot() {
                             // "Working" marker: leaving one no longer stops it.
                             val workingIds = chat.workingConversationIds
                             val rows = remember(drawerOpen, sessionsTick, openId, working, workingIds) {
-                                conversations.list().map { record ->
+                                // Worker conversations live under Workers, not the chat list.
+                                val workerIds = WorkerStore.load(context).map { it.id }.toSet()
+                                conversations.list().filterNot { it.id in workerIds }.map { record ->
                                     val running = record.id in workingIds || (working && record.id == openId)
                                     SessionRow(
                                         id = record.id,
@@ -965,6 +973,7 @@ fun ShiinaRoot() {
                                         "connect" -> pushFromDrawer(Route.ConnectAi, "")
                                         "channels" -> pushFromDrawer(Route.Feature, Feature.MESSAGING)
                                         "saved" -> pushFromDrawer(Route.SavedTasks, "")
+                                        "workers" -> pushFromDrawer(Route.Workers, "")
                                         "plans" -> pushFromDrawer(Route.Plans, "")
                                         "files" -> pushFromDrawer(Route.Files, "")
                                         "browser" -> pushFromDrawer(Route.Browser, "")
@@ -1214,6 +1223,19 @@ fun ShiinaRoot() {
                             popToChat()
                             chat.send()
                         },
+                    )
+                    // Persistent workers (docs/design-worker-sessions.md):
+                    // list/create/rename/delete, then one worker's transcript.
+                    Route.Workers -> WorkersRoot(
+                        state = chat,
+                        onBack = { pop() },
+                        onOpenWorker = { id -> push(Route.WorkerDetail, id) },
+                    )
+                    Route.WorkerDetail -> WorkerDetailPage(
+                        state = chat,
+                        workerId = entry.param,
+                        onBack = { pop() },
+                        onOpenRunDetail = { taskId -> push(Route.RunDetail, taskId) },
                     )
                     Route.Plans -> PlansRoot(
                         onBack = { pop() },

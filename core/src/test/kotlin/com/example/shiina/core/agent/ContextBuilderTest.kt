@@ -129,6 +129,26 @@ class ContextBuilderTest {
         assertEquals(listOf(ContextKind.PriorTurns, ContextKind.Memory, null), big.messages.map { ContextBuilder.kindOf(it) })
     }
 
+    // Persistent worker sessions (`RunSpec.fullHistory`): the prior-turns piece goes in whole,
+    // outside the budget — never clipped to the tiny total/layer allowance, and it does not
+    // eat the allowance the other pieces are granted against (memory still gets its full clip).
+    @Test fun unboundedPriorTurnsBypassTheBudget() {
+        val prior = "Earlier job words. ".repeat(500)
+        val s = ContextBuilder(ContextBudget(total = 100)).start(
+            "t", priorTurns = prior, memory = "글".repeat(500), priorTurnsUnbounded = true,
+        )
+        assertEquals(listOf(ContextKind.PriorTurns, ContextKind.Memory, null), s.messages.map { ContextBuilder.kindOf(it) })
+        assertEquals(prior, ContextBuilder.bodyOf(s.messages[0]))
+        // Memory is charged nothing for the unbounded piece: as a Task-layer piece it is kept
+        // whole either way (Task pieces never drop), so it must arrive unclipped here too.
+        assertEquals("글".repeat(500), ContextBuilder.bodyOf(s.messages[1]))
+        // Without the flag the same prior turns ARE clipped to the allowance (default unchanged):
+        // with no memory eating the total, the piece fits the clip branch (allowance >= minKeep).
+        val bounded = ContextBuilder(ContextBudget(total = 300)).start("t", priorTurns = prior)
+        assertEquals(listOf(ContextKind.PriorTurns, null), bounded.messages.map { ContextBuilder.kindOf(it) })
+        assertTrue(TokenEstimate.of(ContextBuilder.bodyOf(bounded.messages[0])!!) < TokenEstimate.of(prior))
+    }
+
     @Test fun knowledgeOncePerEntryAndAtMostThreePerTask() {
         val b = ContextBuilder()
         val s = b.start("t", knowledge = listOf(app("a"), app("b")))

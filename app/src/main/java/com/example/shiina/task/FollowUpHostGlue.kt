@@ -59,7 +59,8 @@ class FollowUpHostGlue(
         isFree: (String) -> Boolean,
         onlyConversation: String? = null,
         alreadyStarted: (QueuedFollowUp) -> Boolean = { false },
-    ): List<QueuedFollowUp> = queue.claimNext(isFree, onlyConversation, alreadyStarted)
+        includeWorkerOwned: Boolean = false,
+    ): List<QueuedFollowUp> = queue.claimNext(isFree, onlyConversation, alreadyStarted, includeWorkerOwned)
 
     /** The run began (or was deduplicated/cancelled while queued): drop the item and persist. */
     fun remove(id: String): Boolean = queue.remove(id)
@@ -89,6 +90,9 @@ class FollowUpHostGlue(
         provenance: RunProvenance = RunProvenance(),
         channelPeer: ChannelPeer? = null,
         channelMessageId: String? = null,
+        // Persistent-worker next job: marked so the TaskService drain never
+        // claims it (see QueuedFollowUp.workerOwned); the worker router does.
+        workerOwned: Boolean = false,
     ): Boolean {
         if (text.isBlank()) return false
         return queue.add(
@@ -101,6 +105,7 @@ class FollowUpHostGlue(
                 provenance = provenance,
                 channelPeer = channelPeer,
                 channelMessageId = channelMessageId,
+                workerOwned = workerOwned,
             )
         )
     }

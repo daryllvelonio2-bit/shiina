@@ -355,7 +355,7 @@ fun ChatScreen(
                         is ChatItem.Task -> Column {
                             DeskTaskCardView(
                                 card = item.card.copy(elapsedSeconds = if (item.card.phase == TaskPhase.Running || item.card.phase == TaskPhase.NeedsYou) state.elapsed else item.card.elapsedSeconds),
-                                onStop = { state.stop() },
+                                onStop = { state.stopTask(item.card.id) },
                                 onSeeProcess = { onOpenRunDetail(item.card.id) },
                                 onSeeHowItWent = { onOpenHowItWent(item.card.id) },
                                 onNeed = { state.resolveNeed(it) },
@@ -431,7 +431,7 @@ fun ChatScreen(
                     derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.index == cardIndex } }
                 }
                 if (!cardVisible) {
-                    DeskPill(card, onStop = { state.stop() }, onSeeProcess = { onOpenRunDetail(card.id) },
+                    DeskPill(card, onStop = { state.stopTask(card.id) }, onSeeProcess = { onOpenRunDetail(card.id) },
                         onTakeOver = { state.takeoverRequested = true },
                         modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
                 }

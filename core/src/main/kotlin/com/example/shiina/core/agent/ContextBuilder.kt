@@ -141,11 +141,13 @@ class ContextBuilder(
         /** Mini-app index (already length-capped, see MiniAppIndex); omitted when there are no mini-apps. */
         miniapps: String? = null,
         skillsIndex: String? = null,
+        /** Persistent worker session (`RunSpec.fullHistory`): the prior-turns piece goes in whole and outside the budget — never clipped, and it does not eat the allowance of memory/knowledge/skills. */
+        priorTurnsUnbounded: Boolean = false,
         taskImages: List<Part> = emptyList(),
         screens: List<Pair<String, String>> = emptyList(),
     ): Start {
         val pieces = mutableListOf<Piece>()
-        priorTurns?.let { pieces += Piece(ContextKind.PriorTurns, "earlier turns of this conversation", body = it, clip = Int.MAX_VALUE) }
+        priorTurns?.let { pieces += Piece(ContextKind.PriorTurns, "earlier turns of this conversation", body = it, clip = Int.MAX_VALUE, unbounded = priorTurnsUnbounded) }
         memory?.let { pieces += Piece(ContextKind.Memory, "memory", body = it) }
         // No clip: this segment is already length-capped (ObservedContext.MAX_TOKENS), and it contains pairs of untrusted markers; cutting in the middle would lose the closing marker.
         // Task-layer items are never dropped, so this goes in whole; the cost is that when memory and previous turns are large, later app knowledge loses up to 600 tokens of budget
@@ -240,9 +242,10 @@ class ContextBuilder(
      */
     private fun fit(pieces: List<Piece>): List<Piece> {
         val out = arrayOfNulls<Piece>(pieces.size)
-        val budgeted = pieces.indices.filter { pieces[it].kind.layer != ContextLayer.Runtime }
+        // Unbounded pieces (full-history prior turns) bypass the budget entirely: kept whole, never clipped, and charged to no layer/total.
+        val budgeted = pieces.indices.filter { pieces[it].kind.layer != ContextLayer.Runtime && !pieces[it].unbounded }
             .sortedWith(compareBy({ PRIORITY.indexOf(pieces[it].kind.layer) }, { RANK.indexOf(pieces[it].kind) }))
-        for (i in pieces.indices) if (i !in budgeted) out[i] = pieces[i]
+        for (i in pieces.indices) if (i !in budgeted) out[i] = pieces[i].capped()
         for (i in budgeted) {
             val p = pieces[i].capped()
             val layer = p.kind.layer
@@ -264,12 +267,14 @@ class ContextBuilder(
     private class Piece(
         val kind: ContextKind, val source: String, val head: String = "", val body: String, val tail: String = "",
         val clip: Int? = null, val hint: String = CLIPPED_HINT, val entry: KnowledgeEntry? = null,
+        /** Outside the opening budget (full-history prior turns): never clipped by allowance, never charged. */
+        val unbounded: Boolean = false,
     ) {
         val fixed get() = TokenEstimate.of(head) + TokenEstimate.of(tail)
         val size get() = fixed + TokenEstimate.of(body)
 
         /** Per-item cap: body at most [clip] tokens, with [hint] appended after. */
-        fun capped(): Piece = if (clip != null && TokenEstimate.of(body) > clip) withBody(TokenEstimate.clip(body, clip, "\n$hint")) else this
+        fun capped(): Piece = if (!unbounded && clip != null && TokenEstimate.of(body) > clip) withBody(TokenEstimate.clip(body, clip, "\n$hint")) else this
 
         /** Truncate so total length is at most [n] tokens (including notes, links, and the truncation note). */
         fun clipTo(n: Int): Piece {
@@ -278,7 +283,7 @@ class ContextBuilder(
             return withBody(TokenEstimate.clip(body, room, "\n$hint"))
         }
 
-        private fun withBody(b: String) = Piece(kind, source, head, b, tail, clip, hint, entry)
+        private fun withBody(b: String) = Piece(kind, source, head, b, tail, clip, hint, entry, unbounded)
 
         fun message() = Message(Role.User, listOf(Part.Text(envelope(kind, source, head + body + tail))), Author.Shiina)
     }

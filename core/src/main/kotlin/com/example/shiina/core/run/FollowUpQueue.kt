@@ -34,6 +34,15 @@ data class QueuedFollowUp(
     val provenance: RunProvenance = RunProvenance(),
     val channelPeer: ChannelPeer? = null,
     val channelMessageId: String? = null,
+    /**
+     * Persistent-worker next job (docs/design-worker-sessions.md): owned by the
+     * worker router (ChatState.sendToWorker), never claimed by the TaskService
+     * drain — that drain would run it as a plain one-shot service task with the
+     * 5-turn window and a report turn in the worker conversation instead of the
+     * worker's own direct-runner path. The worker queue passes
+     * [FollowUpQueue.claimNext]'s includeWorkerOwned to claim these.
+     */
+    val workerOwned: Boolean = false,
 )
 
 /** How queued items are persisted; tests swap in an in-memory implementation. */
@@ -73,6 +82,7 @@ class FileFollowUpQueueStore(private val file: File) : FollowUpQueueStore {
                     provenance = provenance(o),
                     channelPeer = channelPeer(o),
                     channelMessageId = o["channelMessageId"]?.jsonPrimitive?.contentOrNull,
+                    workerOwned = o["workerOwned"]?.jsonPrimitive?.contentOrNull == "true",
                 )
             }.distinctBy { it.id }
         }.getOrElse {
@@ -103,6 +113,7 @@ class FileFollowUpQueueStore(private val file: File) : FollowUpQueueStore {
                     peer.replyReference?.let { put("replyReference", it) }
                 }) }
                 put("channelMessageId", q.channelMessageId)
+                put("workerOwned", q.workerOwned)
             }
         }).toString()
         if (!AtomicFiles.write(file, json, durable = true, move = AtomicFiles.Move.Rename)) {
@@ -167,11 +178,15 @@ class FollowUpQueue(private val store: FollowUpQueueStore = MemoryFollowUpQueueS
      */
     @Synchronized
     fun claimNext(isFree: (String) -> Boolean, onlyConversation: String? = null,
-        alreadyStarted: (QueuedFollowUp) -> Boolean = { false }): List<QueuedFollowUp> {
+        alreadyStarted: (QueuedFollowUp) -> Boolean = { false },
+        includeWorkerOwned: Boolean = false): List<QueuedFollowUp> {
         val picked = mutableListOf<QueuedFollowUp>()
         val conversations = mutableSetOf<String>()
         for (item in _changes.value) {
             if (item.claimed || alreadyStarted(item)) continue
+            // Worker-owned next jobs belong to the worker router's own queue
+            // claim; the service drain (includeWorkerOwned=false) must skip them.
+            if (item.workerOwned && !includeWorkerOwned) continue
             if (onlyConversation != null && item.conversationId != onlyConversation) continue
             if (!conversations.add(item.conversationId)) continue
             if (!isFree(item.conversationId)) { conversations.remove(item.conversationId); continue }

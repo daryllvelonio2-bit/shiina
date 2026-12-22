@@ -239,4 +239,6 @@ open_websearch
 open_wechat
 open_wechat-channel-messaging
 open_welcome
+open_workerdetail
+open_workers
 switch_chat <id-or-title>

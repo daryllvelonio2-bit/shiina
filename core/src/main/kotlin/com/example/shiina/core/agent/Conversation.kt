@@ -81,8 +81,14 @@ object Conversation {
     /**
      * Build previous turns into one user-role reference message, most recent last; when the whole thing exceeds [maxTokens] (by [TokenEstimate]), drop earlier turns.
      * When one turn alone is still too long, truncate each field separately (keeping a stretch of user words and outcome), then truncate whole if still over. No turns returns null.
+     * [full] (persistent worker sessions, `RunSpec.fullHistory`) skips both windows: every turn renders whole, most recent last. The caller owns the size.
      */
-    fun context(turns: List<Turn>, maxTurns: Int = 5, maxTokens: Int = 2_500): Message? {
+    fun context(turns: List<Turn>, maxTurns: Int = 5, maxTokens: Int = 2_500, full: Boolean = false): Message? {
+        if (full) {
+            if (turns.isEmpty()) return null
+            val body = turns.mapIndexed { i, t -> line(i + 1, t, Int.MAX_VALUE) }.joinToString("\n")
+            return Message(Role.User, listOf(Part.Text("$HEADER\n$body")), Author.Shiina)
+        }
         var recent = turns.takeLast(maxTurns.coerceAtLeast(0))
         if (recent.isEmpty()) return null
         val header = "$HEADER\n"

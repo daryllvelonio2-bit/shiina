@@ -16,7 +16,22 @@ class ConversationTest {
 
     @Test fun noTurnsNoMessage() {
         assertNull(Conversation.context(emptyList()))
+        assertNull(Conversation.context(emptyList(), full = true))
     }
+
+    // Persistent worker sessions: every turn renders whole — no 5-turn window, no 2,500-token cap,
+    // even when the transcript dwarfs the default budget.
+    @Test fun fullHistoryRendersEveryTurnWhole() {
+        val turns = (1..12).map { Turn("Job $it words", "Result $it. ".repeat(200), "succeeded") }
+        val t = fullText(turns)
+        assertTrue(t, (1..12).all { "Job $it words" in t })
+        assertTrue(t, (1..12).all { "Result $it." in t })
+        assertTrue(t.indexOf("Job 1 words") < t.indexOf("Job 12 words"))
+        assertTrue(TokenEstimate.of(t) > 100)
+    }
+
+    private fun fullText(turns: List<Turn>): String =
+        (Conversation.context(turns, full = true)!!.parts.single() as Part.Text).text
 
     @Test fun recentTurnsLastAndTruncated() {
         val turns = (1..8).map { Turn("Question $it", "Answer $it", "succeeded") }

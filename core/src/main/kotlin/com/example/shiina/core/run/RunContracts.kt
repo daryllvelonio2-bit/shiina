@@ -37,6 +37,16 @@ data class RunSpec(
      * notifications, settings, schedules) is given. The host likewise puts none of the owner's memory or profile into the prompt and learns nothing from this turn.
      */
     val guest: Boolean = false,
+    /**
+     * Persistent-session run (a worker conversation): [priorTurns] is the
+     * session's WHOLE transcript and reaches the model untrimmed — no
+     * turn-count/token window in the opening, and the prior-turns context
+     * piece is exempt from the opening budget. Everything else (memory,
+     * knowledge, in-run compaction) behaves as usual. Hosts pass every
+     * stored turn; core only guarantees not to cut them. Default false
+     * keeps every other run byte-identical.
+     */
+    val fullHistory: Boolean = false,
 ) {
     init {
         require(goal.isNotBlank() && threadId.isNotBlank())

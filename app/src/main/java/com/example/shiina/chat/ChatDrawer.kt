@@ -209,6 +209,7 @@ val DRAWER_NAV_MAIN = listOf(
     DrawerNavItem("channels", "Messaging channels", ShiinaIcons.Chats),
     DrawerNavItem("browser", "Browser", ShiinaIcons.Globe),
     DrawerNavItem("saved", "Saved tasks", ShiinaIcons.Star),
+    DrawerNavItem("workers", "Workers", ShiinaIcons.Person),
     DrawerNavItem("plans", "Scheduled tasks", ShiinaIcons.Clock),
 )
 val DRAWER_NAV_MORE = listOf(

@@ -46,7 +46,7 @@ internal suspend fun AgentLoop.prepareOpening(raw: String, rawPrior: List<Turn>)
     earlierGoals.forEach { utterances?.addEarlier(UserWords.said(it, tools)) }
     // Tasks dispatched from the foreground: the user said them in the foreground conversation, and those words count the same
     deskWords.forEach { utterances?.addEarlier(UserWords.said(it, tools)) }
-    val context = Conversation.context(priorTurns)
+    val context = Conversation.context(priorTurns, full = fullHistory)
     // Only "explicit user confirmation last turn + assistant suggestion/question the turn before" may be quoted across turns by memory_save; earlier turns and the assistant's original wording are not collected.
     val confirmation = rawPrior.lastOrNull()
     val proposal = rawPrior.dropLast(1).lastOrNull()
@@ -105,6 +105,7 @@ internal suspend fun AgentLoop.prepareHistory(opening: LoopOpening): LoopHistory
         knowledge = matched, knowledgeNote = toolsNote(tools.scriptsOffered()), withLinks = flags.deepLinks,
         miniapps = miniapps,
         skillsIndex = index,
+        priorTurnsUnbounded = fullHistory,
         // Goal attachments ride the opening words as real images; the Attachment: lines
         // stay in the text either way, so the copied inbox file remains reachable by tools.
         taskImages = opening.screen?.images.orEmpty() + goalImages,

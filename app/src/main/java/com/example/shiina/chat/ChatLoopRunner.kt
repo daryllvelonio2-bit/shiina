@@ -235,6 +235,12 @@ class ChatLoopRunner(
      * other non-chat runs).
      */
     private val conversationMeter: ConversationMeter? = null,
+    /**
+     * Persistent worker session: the run's [RunSpec.fullHistory] — the
+     * conversation's whole stored transcript reaches the model untrimmed.
+     * Set only for worker jobs (see ChatState.sendToWorker).
+     */
+    private val fullHistory: Boolean = false,
 ) {
     var loop: AgentLoop? = null
         private set
@@ -318,6 +324,8 @@ class ChatLoopRunner(
             // P194: guest runs are chat-only — RunAssembler drops every
             // capability provider and keeps only GUEST_VERBS general tools.
             guest = guest,
+            // Persistent worker session: whole transcript, untrimmed (see ctor).
+            fullHistory = fullHistory,
         )
         // Memory wiring mirrors Shiina's RunPrepStages: the stores are read off
         // the main thread (first access decrypts the memory file), then the
