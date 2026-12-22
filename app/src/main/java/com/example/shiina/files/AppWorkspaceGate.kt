@@ -67,19 +67,16 @@ class AppWorkspaceGate(
         }
     }
 
-    /** 3-choice consent. 15 s with a present user → Temporary; unattended/no ask port → Denied. */
+    /** 3-choice consent. IMP-122: timeout DENIES (fail-closed) — a silent
+     *  15s must never grant access the user did not approve; unattended /
+     *  no ask port also denies. Only an explicit present-user answer grants. */
     private suspend fun askConsent(target: String, ask: AskPort?): Boolean {
         if (ask == null || !present()) return false
         val prompt = "Work in another conversation's workspace '$target'? Your changes go to a branch copy for its owner to review and merge — the original files are not touched directly."
         val options = listOf("Allow for this session only", "Link permanently (branch)", "Deny")
-        val answer = withTimeoutOrNull(15_000L) { ask.awaitAnswer(prompt, options) }
+        val answer = withTimeoutOrNull(15_000L) { ask.awaitAnswer(prompt, options) } ?: return false
         val links = WorkspaceLinkStore.of(context)
         return when {
-            answer == null -> {
-                // Present but silent for 15 s → Temporary (process-lifetime).
-                links.grantTemporary(visitor, target)
-                true
-            }
             answer.contains("permanent", ignoreCase = true) || answer.contains("link", ignoreCase = true) -> {
                 links.grantPermanent(visitor, target)
                 true
@@ -89,7 +86,7 @@ class AppWorkspaceGate(
                 false
             }
             else -> {
-                // "Allow for this session only" and any other present-user answer.
+                // "Allow for this session only" and any other explicit answer.
                 links.grantTemporary(visitor, target)
                 true
             }

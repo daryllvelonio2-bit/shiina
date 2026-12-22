@@ -333,9 +333,14 @@ class SandboxPortImpl(
      */
     fun clearWorkspace(workspace: String): Boolean {
         val dir = SandboxWorkspaceDirs.dirFor(appContext, workspace)
-        val gone = dir.deleteRecursively()
+        // IMP-122 guard: never delete outside the workspaces root (a crafted
+        // workspace name must not escape via ../ segments).
+        val root = SandboxWorkspaceDirs.workspacesRoot(appContext).canonicalFile
+        val target = dir.canonicalFile
+        if (!target.path.startsWith(root.path + File.separator) && target != root) return false
+        val gone = target.deleteRecursively()
         sizes.remove(workspace)
-        return gone && !dir.exists()
+        return gone && !target.exists()
     }
 
     /** P138 clear every conversation workspace under the workspaces root. */

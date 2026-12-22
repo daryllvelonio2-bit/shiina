@@ -145,6 +145,10 @@ object BackupZipEngine {
 
     const val FORMAT = 1
     const val MANIFEST_ENTRY = "manifest.json"
+    /** IMP-126 zip-bomb caps for restore staging. */
+    const val MAX_ENTRIES = 512
+    const val MAX_ENTRY_BYTES = 64L * 1024 * 1024
+    const val MAX_TOTAL_BYTES = 256L * 1024 * 1024
     const val SETTINGS_ENTRY = "shared_prefs/shiina_settings_prefs.xml"
 
     /**
@@ -443,7 +447,15 @@ object BackupZipEngine {
         return try {
             ZipInputStream(FileInputStream(zipFile).buffered()).use { zip ->
                 var entry = zip.nextEntry
+                var entryCount = 0
+                var totalBytes = 0L
                 while (entry != null) {
+                    // IMP-126 zip-bomb caps: bounded entry count and staged
+                    // bytes, checked before each entry is inflated.
+                    if (++entryCount > MAX_ENTRIES || totalBytes > MAX_TOTAL_BYTES) {
+                        lastRefusal = "zip exceeds entry/size limits (entries=$entryCount)"
+                        return null
+                    }
                     val name = entry.name
                     if (!entry.isDirectory) {
                         when {
@@ -456,7 +468,21 @@ object BackupZipEngine {
                                     return null
                                 }
                                 out.parentFile?.mkdirs()
-                                out.outputStream().use { zip.copyTo(it) }
+                                var entryBytes = 0L
+                                out.outputStream().use { sink ->
+                                    val buf = ByteArray(8192)
+                                    while (true) {
+                                        val n = zip.read(buf)
+                                        if (n < 0) break
+                                        entryBytes += n
+                                        totalBytes += n
+                                        if (entryBytes > MAX_ENTRY_BYTES || totalBytes > MAX_TOTAL_BYTES) {
+                                            lastRefusal = "zip entry too large: $name"
+                                            return null
+                                        }
+                                        sink.write(buf, 0, n)
+                                    }
+                                }
                             }
                         }
                     }
