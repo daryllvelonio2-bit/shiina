@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
@@ -72,6 +73,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import com.example.shiina.R
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
@@ -188,7 +190,7 @@ fun TerminalRoot(
     // rows taller than their measured pitch, pushing the frame's
     // bottom rows off the surface and wrapping right-aligned content.
     val termTextStyle = ShiinaType.Body.copy(
-        fontFamily = FontFamily.Monospace,
+        fontFamily = TerminalMono,
         lineHeightStyle = LineHeightStyle(
             alignment = LineHeightStyle.Alignment.Center,
             trim = LineHeightStyle.Trim.Both,
@@ -854,6 +856,24 @@ fun TerminalRoot(
 }
 
 private val ESC_B = byteArrayOf(27)
+
+/**
+ * Terminal monospace font. The platform's [FontFamily.Monospace] (Droid Sans
+ * Mono) carries no box-drawing (U+2500–257F), block-element (U+2580–259F),
+ * arrow or shape glyphs, so every full-screen TUI — opencode's entire frame
+ * of ─│┌┐ borders — fell back to a proportional font: glyph advances no
+ * longer matched the measured cell, shifting text and leaving gaps at the
+ * sides, and glyphs missing from the fallbacks drew as empty tofu boxes.
+ * Bundled JetBrains Mono (SIL OFL 1.1, see res/raw/jetbrainsmono_ofl.txt)
+ * covers all of these ranges at one fixed advance, so the drawn rows land
+ * cell-for-cell on the measured grid.
+ */
+private val TerminalMono = FontFamily(
+    Font(R.font.jetbrainsmono_regular, FontWeight.Normal),
+    Font(R.font.jetbrainsmono_bold, FontWeight.Bold),
+    Font(R.font.jetbrainsmono_italic, FontWeight.Italic),
+    Font(R.font.jetbrainsmono_bolditalic, FontWeight.BoldItalic),
+)
 
 /**
  * Height of the terminal's bottom bar: two 40dp extra-key rows plus 20dp
