@@ -2,7 +2,6 @@ package com.example.shiina.core.learn.memory
 
 import java.sql.Connection
 import java.sql.DriverManager
-import java.sql.ResultSet
 
 /**
  * The tiny driver seam the SQLite memory store sits on: JDBC on JVM
@@ -16,9 +15,6 @@ import java.sql.ResultSet
 interface MemoryDb {
     /** Run [block] inside one transaction; rolls back on throw. Nested calls re-enter. */
     fun <T> transaction(block: () -> T): T
-
-    /** Every row of [sql] with [bind] parameters; column values by name. */
-    fun query(sql: String, bind: List<Any?> = emptyList(), map: (ResultSet) -> Unit): Int
 
     /** One row as a map, or null. */
     fun queryOne(sql: String, bind: List<Any?> = emptyList()): Map<String, Any?>?
@@ -89,15 +85,6 @@ internal class JdbcMemoryDb(url: String = "jdbc:sqlite::memory:") : MemoryDb {
             }
         }
         return out
-    }
-
-    override fun query(sql: String, bind: List<Any?>, map: (ResultSet) -> Unit): Int {
-        var n = 0
-        conn.prepareStatement(sql).use { ps ->
-            bind(ps, bind)
-            ps.executeQuery().use { rs -> while (rs.next()) { map(rs); n++ } }
-        }
-        return n
     }
 
     override fun queryOne(sql: String, bind: List<Any?>): Map<String, Any?>? {

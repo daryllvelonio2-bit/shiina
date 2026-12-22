@@ -10,10 +10,16 @@ class AndroidMemoryDb(context: Context) : MemoryDb {
     private val helper = MemoryHelper(context.applicationContext)
     private val db: SQLiteDatabase get() = helper.writableDatabase
 
-    override fun transaction(block: () -> Unit) {
-        if (db.inTransaction()) { block(); return }
+    override fun <T> transaction(block: () -> T): T {
+        if (db.inTransaction()) return block()
         db.beginTransaction()
-        try { block(); db.setTransactionSuccessful() } finally { db.endTransaction() }
+        try {
+            val result = block()
+            db.setTransactionSuccessful()
+            return result
+        } finally {
+            db.endTransaction()
+        }
     }
 
     override fun queryOne(sql: String, bind: List<Any?>) = queryAll(sql, bind).firstOrNull()
