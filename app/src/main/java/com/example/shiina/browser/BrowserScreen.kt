@@ -163,7 +163,8 @@ fun BrowserSurface(
             val ask by store.askPage.collectAsState()
             // IMP-114: JS alert/confirm/prompt/beforeunload dialogs render
             // here and answer through the port; without this the page froze.
-            val pageDialog by tab.pendingDialogFlow.collectAsState()
+            val pageDialogState by tab.pendingDialogFlow.collectAsState()
+            val pageDialog = pageDialogState
             if (pageDialog != null) {
                 var promptText by remember(pageDialog) { mutableStateOf(pageDialog.defaultText.orEmpty()) }
                 AlertDialog(
