@@ -964,6 +964,12 @@ fun SiteSettingsSheet(store: BrowserStore, onDismiss: () -> Unit) {
                     onCheckedChange = { value ->
                         desktop = value
                         if (host != null) BrowserSitePrefs.setDesktopMode(context, host, value)
+                        // Live UA on the open WebView (IMP-117): set before
+                        // reload so the new agent string takes effect now.
+                        tab?.webView?.let { wv ->
+                            wv.settings.userAgentString =
+                                if (value) WebPortImpl.DESKTOP_UA else WebPortImpl.MOBILE_UA
+                        }
                         tab?.webView?.reload()
                     },
                 )

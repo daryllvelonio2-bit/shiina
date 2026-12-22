@@ -105,7 +105,11 @@ object WebViewFactory {
             }
             // P131: WebContents debugging on so the CDP host below can
             // attach per tab (the abstract socket is named for this pid).
-            WebView.setWebContentsDebuggingEnabled(true)
+            // IMP-120: debug builds only — release builds must not expose
+            // the DevTools socket to local processes.
+            WebView.setWebContentsDebuggingEnabled(
+                (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0,
+            )
             liveWebViews.add(this)
             // CookieManager is the only data-isolation knob WebView offers
             // (there is no incognito mode); make sure cookies are accepted

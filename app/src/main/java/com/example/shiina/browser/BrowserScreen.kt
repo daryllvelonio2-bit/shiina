@@ -530,6 +530,14 @@ private fun Pendingprompts(store: BrowserStore) {
 private fun FindBar(tab: BrowserTab, onClose: () -> Unit) {
     val colors = LocalShiinaColors.current
     var query by remember { mutableStateOf("") }
+    var matchInfo by remember { mutableStateOf("" to "") }
+    DisposableEffect(tab.webView) {
+        tab.webView?.setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
+            matchInfo = if (numberOfMatches == 0 && isDoneCounting) "0/0"
+            else "$activeMatchOrdinal/$numberOfMatches"
+        }
+        onDispose { tab.webView?.setFindListener(null) }
+    }
     Row(
         modifier = Modifier.fillMaxWidth().background(colors.surface)
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -551,14 +559,14 @@ private fun FindBar(tab: BrowserTab, onClose: () -> Unit) {
                 inner()
             },
         )
-        TextButton(onClick = {
-            tab.webView?.findAllAsync(query)
-            tab.webView?.let { wv ->
-                // No match-count API on WebView; next/prev step through matches.
-                wv.findNext(false)
-            }
-        }) { Text("Next", color = colors.accent) }
+        if (matchInfo.first.isNotEmpty()) {
+            Text(matchInfo.first, style = ShiinaType.Caption, color = colors.ink3)
+            Spacer(Modifier.width(4.dp))
+        }
         TextButton(onClick = { tab.webView?.findNext(true) }) {
+            Text("Next", color = colors.accent)
+        }
+        TextButton(onClick = { tab.webView?.findNext(false) }) {
             Text("Prev", color = colors.accent)
         }
         IconButton(onClick = onClose) {

@@ -1370,23 +1370,24 @@ class WebPortImpl(private val store: BrowserStore) :
         return raw.trim().trim('"') == "true"
     }
 
-    /** Blocking evaluateJavascript on the main thread with a timeout. */
+    /** Suspending evaluateJavascript on the main thread with a timeout.
+     *  The callback resumes the continuation directly (IMP-119: no latch
+     *  polling, no busy-wait on the main dispatcher). */
     private suspend fun evalJsBlocking(wv: WebView, js: String, timeoutMs: Long): String? {
-        val latch = java.util.concurrent.CountDownLatch(1)
-        var out: String? = null
-        withContext(Dispatchers.Main.immediate) {
-            wv.evaluateJavascript(js) { v ->
-                out = v
-                latch.countDown()
+        return withTimeoutOrNull(timeoutMs) {
+            kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+                withContext(Dispatchers.Main.immediate) {
+                    wv.evaluateJavascript(js) { v ->
+                        if (cont.isActive) cont.resume(v)
+                    }
+                }
+                cont.invokeOnCancellation {
+                    // evaluateJavascript has no cancel; the timeout simply
+                    // abandons the result — the page-side script may still
+                    // complete, but nothing reads it.
+                }
             }
         }
-        val ok = withTimeoutOrNull(timeoutMs) {
-            while (!latch.await(50, TimeUnit.MILLISECONDS)) {
-                currentCoroutineContext().ensureActive()
-            }
-            true
-        }
-        return if (ok == true) out else null
     }
 
     private fun jsonString(s: String): String =
