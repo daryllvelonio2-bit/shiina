@@ -178,8 +178,8 @@ class FollowUpQueue(private val store: FollowUpQueueStore = MemoryFollowUpQueueS
      */
     @Synchronized
     fun claimNext(isFree: (String) -> Boolean, onlyConversation: String? = null,
-        alreadyStarted: (QueuedFollowUp) -> Boolean = { false },
-        includeWorkerOwned: Boolean = false): List<QueuedFollowUp> {
+        includeWorkerOwned: Boolean = false,
+        alreadyStarted: (QueuedFollowUp) -> Boolean = { false }): List<QueuedFollowUp> {
         val picked = mutableListOf<QueuedFollowUp>()
         val conversations = mutableSetOf<String>()
         for (item in _changes.value) {

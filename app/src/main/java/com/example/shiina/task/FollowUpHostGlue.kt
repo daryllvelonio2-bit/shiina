@@ -58,9 +58,9 @@ class FollowUpHostGlue(
     fun claimNext(
         isFree: (String) -> Boolean,
         onlyConversation: String? = null,
-        alreadyStarted: (QueuedFollowUp) -> Boolean = { false },
         includeWorkerOwned: Boolean = false,
-    ): List<QueuedFollowUp> = queue.claimNext(isFree, onlyConversation, alreadyStarted, includeWorkerOwned)
+        alreadyStarted: (QueuedFollowUp) -> Boolean = { false },
+    ): List<QueuedFollowUp> = queue.claimNext(isFree, onlyConversation, includeWorkerOwned, alreadyStarted)
 
     /** The run began (or was deduplicated/cancelled while queued): drop the item and persist. */
     fun remove(id: String): Boolean = queue.remove(id)
