@@ -176,8 +176,11 @@ fun MemoryFolderRoot(
             }
         } else {
             GroupCard {
-                LazyColumn {
-                    items(subs, key = { "f:${it.first}" }) { (path, count) ->
+                // NOTE: plain Column, NOT LazyColumn — PlainPage already
+                // scrolls (verticalScroll), so a LazyColumn here gets
+                // infinite height constraints and crashes the app.
+                Column {
+                    subs.forEach { (path, count) ->
                         val name = path.substringAfterLast('/')
                         Box {
                             ListRow(
@@ -204,7 +207,7 @@ fun MemoryFolderRoot(
                             }
                         }
                     }
-                    items(records, key = { it.id }) { rec ->
+                    records.forEach { rec ->
                         Box {
                             ListRow(
                                 title = "${rec.subject}.${rec.predicate}",
