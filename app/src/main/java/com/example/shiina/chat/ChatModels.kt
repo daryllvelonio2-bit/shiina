@@ -690,8 +690,11 @@ class ChatState(
         restoreConversation()
         collectRuntimeNotes()
         // Queued worker jobs survive process death (durable worker queue):
-        // resume the earliest one per idle worker now.
-        promoteQueuedWorkerJobs()
+        // resume the earliest one per idle worker. Deferred to a launch so
+        // every later property initializer (workerQueuedRam, workerSessions,
+        // …) has run — calling it synchronously here crashes on the null
+        // maps declared below the init block.
+        scope.launch { promoteQueuedWorkerJobs() }
     }
 
     val hasHistory get() = items.any { it is ChatItem.Msg }
