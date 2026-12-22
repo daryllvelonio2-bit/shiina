@@ -58,10 +58,6 @@ class DeskToolExecutor(
      * park callback): it recalls immediately and is listed in Memory →
      * Auto-saved, where the user can move it to Global/Session, keep it
      * (untag), or deny it. Returns the stored record.
-     */nding* row
-     * in this conversation's scope: not active memory, not denied. The
-     * user later moves it to Session/Global (or denies) in
-     * Memory → Auto-saved later. Returns the stored pending record.
      */
     private val rememberPark: ((detail: String, quote: String) -> MemoryRecord?)? = null,
 ) {
