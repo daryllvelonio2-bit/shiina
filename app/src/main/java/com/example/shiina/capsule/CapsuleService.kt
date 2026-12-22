@@ -147,11 +147,9 @@ class CapsuleService : Service() {
      */
     private var cardScale by mutableStateOf(CapsuleShortcutsPrefs.DEFAULT_CARD_SCALE)
 
-    /** Voice callbacks, built onl
-
-[tool argument clipped when replayed: middle omitted]
-
- grants the permission (honest state, no fake listening). */
+    /** Voice callbacks, built only when RECORD_AUDIO is already
+     * granted; routed through VoiceSource (system/pack/vendor).
+     * Without the grant the card stays text-only. */
     private val voiceCallbacks: com.example.shiina.voice.CapsuleVoiceCallbacks? by lazy {
         if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) null
         else com.example.shiina.voice.capsuleVoiceCallbacks(

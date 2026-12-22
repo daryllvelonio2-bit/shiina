@@ -41,11 +41,9 @@ fun capsuleVoiceCallbacks(
     // STT selection routing: pack/vendor choices settle through the same
     // VoiceSource seam as the composer (final text only); system keeps the
     // live controller flow for partials.
-    var routed: VoiceSource.Sess
-
-[tool argument clipped when replayed: middle omitted]
-
-r = VoiceSource.session(
+    var routed: VoiceSource.Session? = null
+    fun startRouted() {
+        routed = VoiceSource.session(
             context, controller,
             onFinal = { text -> if (text.isNotBlank()) onSend(text) },
         )
