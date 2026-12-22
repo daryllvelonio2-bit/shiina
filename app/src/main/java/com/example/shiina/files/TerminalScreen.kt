@@ -180,6 +180,12 @@ fun TerminalRoot(
     val density = LocalDensity.current
     var surfaceWidthPx by remember(workspace) { mutableStateOf(0) }
     var surfaceHeightPx by remember(workspace) { mutableStateOf(0) }
+    // Single source of truth for cell geometry: the grid is measured
+    // from this style AND the surface is drawn with it (below), so a
+    // frame's rows/columns land cell-for-cell. Measuring with the
+    // trimmed style while drawing untrimmed (the old split) painted
+    // rows taller than their measured pitch, pushing the frame's
+    // bottom rows off the surface and wrapping right-aligned content.
     val termTextStyle = ShiinaType.Body.copy(
         fontFamily = FontFamily.Monospace,
         lineHeightStyle = LineHeightStyle(
@@ -238,8 +244,16 @@ fun TerminalRoot(
     // Opening the terminal opens a shell: as soon as the sandbox is Ready
     // (including the flip from Installing/Broken while this screen is open),
     // attach one without waiting for a tap.
-    LaunchedEffect(supported, workspace) {
-        if (supported) openLiveShell()
+    // Auto-open waits for a real surface measurement: opening on the
+    // configuration fallback sized the PTY/emulator from a guess, and a
+    // full-screen TUI that reads its size once at startup (opencode)
+    // then paints a frame for the wrong grid — short of the right edge,
+    // with its last rows below the surface. The log surface below
+    // reports its size through the same state, so this runs as soon as
+    // either surface has been laid out; the live surface's own
+    // measurement then drives the resize effect above.
+    LaunchedEffect(supported, workspace, surfaceWidthPx, surfaceHeightPx) {
+        if (supported && surfaceWidthPx > 0 && surfaceHeightPx > 0) openLiveShell()
     }
 
     LaunchedEffect(liveShell) {
@@ -588,10 +602,12 @@ fun TerminalRoot(
                         // sized to fit the surface, so any overflow is
                         // clipped by the box instead of scrolling.
                         softWrap = false,
-                        style = ShiinaType.Body.copy(
-                            fontFamily = FontFamily.Monospace,
-                            color = c.ink,
-                        ),
+                        // Drawn with the exact style the grid was
+                        // measured with (termTextStyle, above): any
+                        // difference in line-height handling between
+                        // measure and draw shifts every row below the
+                        // first and breaks cursor-addressed frames.
+                        style = termTextStyle.copy(color = c.ink),
                     )
                     shellError?.let { err ->
                         Spacer(Modifier.height(8.dp))
@@ -765,6 +781,7 @@ fun TerminalRoot(
             Column(
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .background(c.surface)
+                    .onSizeChanged { surfaceWidthPx = it.width; surfaceHeightPx = it.height }
                     .verticalScroll(scroll)
                     // Tap the log surface to open the shell, same as "Open shell".
                     .clickable(enabled = supported && !openingShell) { openLiveShell() }
