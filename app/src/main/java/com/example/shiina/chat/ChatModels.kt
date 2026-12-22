@@ -1560,6 +1560,10 @@ class ChatState(
                                 body = detail.trim(),
                             ),
                         )
+                }.also { result ->
+                    result.exceptionOrNull()?.let {
+                        android.util.Log.w("ShiinaMemory", "talker remember write failed", it)
+                    }
                 }.getOrNull()
             },
             onRememberDeny = { detail, _ ->
@@ -1645,10 +1649,12 @@ class ChatState(
         val i = items.indexOfFirst { it is ChatItem.PendingSave && it.id == id }
         if (i >= 0) {
             val p = (items[i] as ChatItem.PendingSave)
+            // Honest card text: the write happens after this tap returns to
+            // the executor; don't claim "Saved" until the DB commit lands.
             items[i] = p.copy(
                 decided = when (decision) {
-                    SaveDecision.Session -> "Saved to this session"
-                    SaveDecision.Global -> "Saved globally"
+                    SaveDecision.Session -> "Saving to this session…"
+                    SaveDecision.Global -> "Saving globally…"
                     SaveDecision.Deny -> "Denied — nothing saved"
                 },
             )
