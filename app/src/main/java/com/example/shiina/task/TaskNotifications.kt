@@ -140,14 +140,15 @@ class TaskNotifications(private val context: Context) {
         when (state) {
             is TaskState.WaitingInput -> builder.addAction(replyAction(run, state.options))
             is TaskState.WaitingConfirmation -> {
-                builder.addAction(serviceAction(run, "Allow once", TaskService.ACTION_CONFIRM, REQUEST_CONFIRM_ONCE, confirmChoice = "once"))
+                val key = ConfirmationNotifier.requestKey(state)
+                builder.addAction(confirmAction(run, "Allow once", key, approve = true, requestCodeOffset = REQUEST_CONFIRM_ONCE))
                 // Task-wide grant, mirroring the chat card's rule
                 // (ChatModels): only when the gate allows it for this
                 // request, and never for money actions.
                 if (state.taskWide && state.request.action != IrrevAction.pay) {
-                    builder.addAction(serviceAction(run, "Allow for this task", TaskService.ACTION_CONFIRM, REQUEST_CONFIRM_TASK, confirmChoice = "task"))
+                    builder.addAction(confirmAction(run, "Allow for this task", key, approve = true, forTask = true, requestCodeOffset = REQUEST_CONFIRM_TASK))
                 }
-                builder.addAction(serviceAction(run, "Deny", TaskService.ACTION_CONFIRM, REQUEST_CONFIRM_DENY, confirmChoice = "deny"))
+                builder.addAction(confirmAction(run, "Deny", key, approve = false, requestCodeOffset = REQUEST_CONFIRM_DENY))
             }
             else -> Unit
         }
@@ -209,6 +210,32 @@ class TaskNotifications(private val context: Context) {
             run.slot * REQUEST_STRIDE + requestCodeOffset,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Action.Builder(0, title, pending).build()
+    }
+
+    /** Confirm button stamped with the request identity ([ConfirmationNotifier.EXTRA_REQUEST]
+     *  + unique data URI + CANCEL_CURRENT), so a tap on a superseded notification can
+     *  never answer the next confirmation (Shiina stale-tap guard). */
+    private fun confirmAction(
+        run: TaskRun,
+        title: String,
+        requestKey: Int,
+        approve: Boolean,
+        forTask: Boolean = false,
+        requestCodeOffset: Int,
+    ): NotificationCompat.Action {
+        val intent = Intent(context, TaskService::class.java)
+            .setAction(TaskService.ACTION_CONFIRM)
+            .setData(android.net.Uri.parse(ConfirmationNotifier.intentData(requestKey, approve, forTask)))
+            .putExtra(TaskService.EXTRA_RUN, run.key)
+            .putExtra(TaskService.EXTRA_CONFIRM_CHOICE, if (!approve) "deny" else if (forTask) "task" else "once")
+            .putExtra(ConfirmationNotifier.EXTRA_REQUEST, requestKey)
+        val pending = PendingIntent.getService(
+            context,
+            run.slot * REQUEST_STRIDE + requestCodeOffset,
+            intent,
+            PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Action.Builder(0, title, pending).build()
     }

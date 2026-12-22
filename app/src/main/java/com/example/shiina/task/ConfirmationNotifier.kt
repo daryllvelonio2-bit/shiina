@@ -12,15 +12,19 @@ import com.example.shiina.core.safety.gate.ConfirmationRequest
  * both via core [ConfirmationCopy] (field sanitisation lives there).
  * [TaskNotifications] builds the actual notification around these.
  *
- * Not included: the stale-request guard (`EXTRA_REQUEST` +
- * per-request intent data) that drops taps on superseded confirmation
- * notifications — Shiina's confirm intents carry only the run key.
- * Carried on the polish list with that exact gap named.
+ * Stale-request guard: buttons stamp [EXTRA_REQUEST] + a per-request
+ * [intentData] URI (Shiina parity), and the service drops taps whose
+ * key is not the live `WaitingConfirmation`.
  */
 object ConfirmationNotifier {
 
-    /** Shiina's extra name for the request identity; reserved for the stale-tap guard above. */
+    /** Shiina's extra name for the request identity; stamped on every confirm button. */
     const val EXTRA_REQUEST = "confirmation_request"
+
+    /** Per-request intent data URI: unique per declaration and button, so the system
+     *  never rebinds an old notification's button to a newer declaration. */
+    fun intentData(key: Int, approve: Boolean, forTask: Boolean = false): String =
+        "shiina-confirm://request/$key/" + if (!approve) "decline" else if (forTask) "approve-task" else "approve"
 
     /** Display name for a confirmation's app: package label, else the package name. */
     fun appLabel(context: Context, packageName: String): String = runCatching {

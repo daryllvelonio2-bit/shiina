@@ -297,7 +297,11 @@ class TaskService : Service() {
                     else -> ConfirmChoice.Once
                 }
                 val run = handlerFor(intent.getStringExtra(EXTRA_RUN))
-                if (run != null) serviceScope.launch { run.control?.confirm(choice) }
+                // Stale-tap guard: a button stamped for a superseded request
+                // (EXTRA_REQUEST != live WaitingConfirmation) confirms nothing.
+                val expectedKey = if (intent.hasExtra(ConfirmationNotifier.EXTRA_REQUEST))
+                    intent.getIntExtra(ConfirmationNotifier.EXTRA_REQUEST, 0) else null
+                if (run != null) serviceScope.launch { run.control?.confirm(choice, expectedKey) }
             }
             ACTION_DRAIN_FOLLOWUPS -> drainFollowUps(intent.getStringExtra(EXTRA_CONVERSATION))
         }

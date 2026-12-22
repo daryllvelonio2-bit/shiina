@@ -140,10 +140,14 @@ class TaskRunControl(
         return runner.send(RunInput.Answer(text, runner.activeAskId())) == InputReceipt.Accepted
     }
 
-    /** Confirm/deny a WaitingConfirmation ask, with the ask id read from the runner. */
-    suspend fun confirm(choice: ConfirmChoice): Boolean {
+    /** Confirm/deny a WaitingConfirmation ask, with the ask id read from the runner.
+     *  When [expectedKey] is given (notification taps), a tap stamped for a
+     *  superseded request — a different WaitingConfirmation instance than the
+     *  live one — is dropped (Shiina stale-tap guard). */
+    suspend fun confirm(choice: ConfirmChoice, expectedKey: Int? = null): Boolean {
         val runner = run.runner ?: return false
-        if (run.lastState !is TaskState.WaitingConfirmation) return false
+        val waiting = run.lastState as? TaskState.WaitingConfirmation ?: return false
+        if (expectedKey != null && ConfirmationNotifier.requestKey(waiting) != expectedKey) return false
         return runner.send(RunInput.Confirm(choice, runner.activeAskId())) == InputReceipt.Accepted
     }
 
