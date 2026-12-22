@@ -471,9 +471,15 @@ private fun PlusButton(onClick: () -> Unit) {
 @Composable
 private fun MicButton(state: ChatState, voice: VoiceInputController, onRequestMic: () -> Unit) {
     val c = LocalShiinaColors.current
+    val context = LocalContext.current
     val currentState by rememberUpdatedState(state)
     val currentVoice by rememberUpdatedState(voice)
     val currentRequest by rememberUpdatedState(onRequestMic)
+    // STT selection routing: the persisted speech-input choice decides the
+    // session. System keeps the live partial card; pack/vendor deliver the
+    // settled final text on release (no partials in the card — honest).
+    var routedFinal by remember { mutableStateOf("") }
+    var routedSession: com.example.shiina.voice.VoiceSource.Session? by remember { mutableStateOf(null) }
     Box(
         modifier = Modifier.size(40.dp).clip(CircleShape)
             .pointerInput(Unit) {
@@ -487,7 +493,13 @@ private fun MicButton(state: ChatState, voice: VoiceInputController, onRequestMi
                             currentRequest()
                         } else {
                             currentState.holding = true
-                            currentVoice.start()
+                            routedFinal = ""
+                            val session = com.example.shiina.voice.VoiceSource.session(
+                                context, currentVoice,
+                                onFinal = { routedFinal = it },
+                            )
+                            routedSession = session
+                            session.start()
                             started = true
                         }
                     },
@@ -495,30 +507,36 @@ private fun MicButton(state: ChatState, voice: VoiceInputController, onRequestMi
                         val s = currentState
                         val v = currentVoice
                         if (started) {
-                            val heard = (v.state.value.finalText.ifBlank { v.state.value.partialText }).trim()
-                            when {
-                                dragY <= -sendThresholdPx && heard.isNotBlank() -> {
-                                    v.stop()
+                            val session = routedSession
+                            val heard = (routedFinal.ifBlank { v.state.value.finalText.ifBlank { v.state.value.partialText } }).trim()
+               
+
+[tool argument clipped when replayed: middle omitted]
+
+dragY <= -sendThresholdPx && heard.isNotBlank() -> {
+                                    session?.stop()
                                     s.draft = heard
                                     s.holding = false
                                     s.send()
                                 }
                                 dragY > 0f -> {
-                                    v.cancel()
+                                    session?.cancel()
                                     s.holding = false
                                 }
                                 else -> {
                                     if (heard.isNotBlank()) s.draft = heard
-                                    v.stop()
+                                    session?.stop()
                                     s.holding = false
                                 }
                             }
+                            routedSession = null
                         }
                         started = false
                     },
                     onDragCancel = {
                         if (started) {
-                            currentVoice.cancel()
+                            routedSession?.cancel()
+                            routedSession = null
                             currentState.holding = false
                         }
                         started = false

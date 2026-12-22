@@ -3,6 +3,8 @@ package com.example.shiina.capsule
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -71,11 +73,12 @@ import kotlin.coroutines.resume
  * The service reads ONLY CapsuleStateHolder. It launches no activities:
  * slot/chat/handoff taps dispatch through holder callbacks, and OPEN_SHIINA
  * / handoff reach MainActivity only via the host-registered onOpenApp.
- * Voice is text-only here: the service publishes no CapsuleVoiceCallbacks
- * (creating a VoiceInputController in a service, with no permission
- * surface, was considered and rejected). CapsuleChatCard's voice param
- * therefore stays null in the overlay; a host that wants capsule voice
- * must host the card in-activity instead (see host report).
+ * Voice (STT selection routing): when RECORD_AUDIO is already granted the
+ * service builds [capsuleVoiceCallbacks] routed to the holder's send action
+ * ([CapsuleStateHolder.fireSend]); without the grant the card stays
+ * text-only — the service owns no permission-request surface, so it never
+ * asks. The composer/capsule both resolve the persisted speech-input
+ * choice (system/pack/vendor/off) via `VoiceSource`.
  *
  * Capsule follow-ups (P177–P180):
  * - P180 pinch/size resize IMPLEMENTED here: [cardScale] is service-owned
@@ -143,6 +146,20 @@ class CapsuleService : Service() {
      * CapsuleShortcutsPrefs on attach; clamped there and here.
      */
     private var cardScale by mutableStateOf(CapsuleShortcutsPrefs.DEFAULT_CARD_SCALE)
+
+    /** Voice callbacks, built onl
+
+[tool argument clipped when replayed: middle omitted]
+
+ grants the permission (honest state, no fake listening). */
+    private val voiceCallbacks: com.example.shiina.voice.CapsuleVoiceCallbacks? by lazy {
+        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) null
+        else com.example.shiina.voice.capsuleVoiceCallbacks(
+            this,
+            onSend = { CapsuleStateHolder.fireSend(it) },
+            onEdit = { CapsuleStateHolder.publishNote(it) },
+        )
+    }
 
     // P177/P178 region capture (see class KDoc): the frozen frame bitmap
     // the overlay renders, session bookkeeping so detach/hide ends an
@@ -263,10 +280,10 @@ class CapsuleService : Service() {
                             onIme = { show -> setRegionIme(show) },
                         )
                     } else if (cardOpen) {
-                        // Text-only in the overlay: service owns no voice
-                        // controller / RECORD_AUDIO surface (see class doc).
+                        // Voice when RECORD_AUDIO is already granted (see
+                        // [voiceCallbacks]); text-only otherwise.
                         CapsuleChatCard(
-                            voice = null,
+                            voice = voiceCallbacks,
                             cardScale = cardScale,
                             onCardScaleChange = { newScale -> updateCardScale(newScale) },
                             onCardPinchZoom = { zoom -> updateCardScale(cardScale * zoom) },

@@ -646,7 +646,7 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
         }
         if (pickerRole != null) {
             val usableGroups = ModelGroupStore.load(context)
-                .filter { ModelGroupStore.usable(it, pickerRole, state.providers) }
+                .filter { ModelGroupStore.usable(it, pickerRole, ProviderStore.load(context)) }
             if (usableGroups.isNotEmpty()) {
                 GroupLabel("Model groups")
                 GroupCard {

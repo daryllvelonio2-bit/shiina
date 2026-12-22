@@ -282,19 +282,19 @@ object SettingsPrefs {
         update(context) { it.copy(lightModel = value?.takeIf { v -> v.isNotBlank() }) }
 
     /** Role→group bindings (Shiina RoleChoice.Group parity); null = model pick for that role. */
-    fun getRoleGroup(context: Context, role: ModelRole): String? = when (role) {
-        ModelRole.Main -> load(context).mainGroup
-        ModelRole.Vision -> load(context).visionGroup
-        ModelRole.Light -> load(context).lightGroup
+    fun getRoleGroup(context: Context, role: com.example.shiina.core.model.ModelRole): String? = when (role) {
+        com.example.shiina.core.model.ModelRole.Main -> load(context).mainGroup
+        com.example.shiina.core.model.ModelRole.Vision -> load(context).visionGroup
+        com.example.shiina.core.model.ModelRole.Light -> load(context).lightGroup
     }?.takeIf { it.isNotBlank() }
 
-    fun setRoleGroup(context: Context, role: ModelRole, groupId: String?) {
+    fun setRoleGroup(context: Context, role: com.example.shiina.core.model.ModelRole, groupId: String?) {
         val v = groupId?.takeIf { it.isNotBlank() }
         update(context) {
             when (role) {
-                ModelRole.Main -> it.copy(mainGroup = v)
-                ModelRole.Vision -> it.copy(visionGroup = v)
-                ModelRole.Light -> it.copy(lightGroup = v)
+                com.example.shiina.core.model.ModelRole.Main -> it.copy(mainGroup = v)
+                com.example.shiina.core.model.ModelRole.Vision -> it.copy(visionGroup = v)
+                com.example.shiina.core.model.ModelRole.Light -> it.copy(lightGroup = v)
             }
         }
     }

@@ -37,11 +37,26 @@ fun capsuleVoiceCallbacks(
     controller: VoiceInputController = VoiceInputController(context),
     onSend: (String) -> Unit,
     onEdit: (String) -> Unit,
-): CapsuleVoiceCallbacks = CapsuleVoiceCallbacks(
-    controller = controller,
-    state = controller.state,
-    startListening = { controller.start() },
-    stopListening = { controller.stop() },
-    onSend = onSend,
-    onEdit = onEdit,
-)
+): CapsuleVoiceCallbacks {
+    // STT selection routing: pack/vendor choices settle through the same
+    // VoiceSource seam as the composer (final text only); system keeps the
+    // live controller flow for partials.
+    var routed: VoiceSource.Sess
+
+[tool argument clipped when replayed: middle omitted]
+
+r = VoiceSource.session(
+            context, controller,
+            onFinal = { text -> if (text.isNotBlank()) onSend(text) },
+        )
+        routed?.start()
+    }
+    return CapsuleVoiceCallbacks(
+        controller = controller,
+        state = controller.state,
+        startListening = { startRouted() },
+        stopListening = { routed?.stop(); routed = null },
+        onSend = onSend,
+        onEdit = onEdit,
+    )
+}
