@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.ChatLogic
+import com.example.shiina.core.model.Role as ModelRole
 import com.example.shiina.core.chat.AttachmentNames
 import com.example.shiina.core.frontdesk.DeskAttribution
 import com.example.shiina.core.frontdesk.DeskInitiator
@@ -173,7 +174,7 @@ fun taskSourceLabel(items: List<ChatItem>, index: Int): String? {
         when (val item = items[i]) {
             is ChatItem.Task -> sourceLabel(item.card.origin)?.let { return it }
             // The next user turn begins a new exchange: nothing left to attribute.
-            is ChatItem.Msg -> if (item.msg.role == Role.User) break
+            is ChatItem.Msg -> if (item.msg.role == ModelRole.User) break
             is ChatItem.Work -> Unit
             is ChatItem.PendingSave -> Unit
         }
