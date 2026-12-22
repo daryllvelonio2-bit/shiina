@@ -141,13 +141,16 @@ class RelayClient(private val scope: CoroutineScope, private val handle: (HttpRe
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) { reject(webSocket) }
-        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null); finished.complete(code == 1008) }
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { finished.complete(code == 1008) }
+        // IMP-149: a 1008 close is a policy/protocol close, not proof the
+        // pairing token is wrong. Only HTTP 401/403 marks Unauthorized;
+        // protocol rejects reconnect instead of stopping forever.
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null); finished.complete(false) }
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { finished.complete(false) }
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             incompatible = response?.code == 426
             finished.complete(incompatible || response?.code in listOf(401, 403))
         }
-        private fun reject(ws: WebSocket) { ws.close(1008, "Invalid relay message"); finished.complete(true) }
+        private fun reject(ws: WebSocket) { ws.close(1008, "Invalid relay message"); finished.complete(false) }
 
         private fun reply(ws: WebSocket, id: String, response: HttpResponse) {
             if (response.body.size > MAX_BODY) {
