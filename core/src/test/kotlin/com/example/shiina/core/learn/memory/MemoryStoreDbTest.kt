@@ -1,0 +1,213 @@
+package com.example.shiina.core.learn.memory
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.file.Files
+
+class MemoryStoreDbTest {
+
+    private fun store(): MemoryStoreDb = MemoryStoreDb(JdbcMemoryDb())
+
+    private fun card(
+        id: String,
+        subject: String = "user",
+        predicate: String = "name",
+        obj: String = "Original",
+        body: String = "The user's name is Original.",
+        scope: String = RecordScope.Global.wire,
+        pending: Boolean = false,
+    ) = MemoryRecord(
+        id = id, subject = subject, predicate = predicate, `object` = obj,
+        category = "user_profile", sourceType = "user_said", quote = "my name is Original",
+        body = body, scope = scope, pending = pending,
+    )
+
+    @Test fun putReadRoundTrip() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.name"))
+        val got = s.readRecord(RecordScope.Global, "user.name")
+        assertNotNull(got)
+        assertEquals("Original", got!!.`object`)
+        assertEquals("The user's name is Original.", got.body)
+        assertEquals(1, s.forScope(RecordScope.Global).size)
+        assertEquals("user", s.forScope(RecordScope.Global).single().subject)
+    }
+
+    @Test fun resaveSupersedesSameSubjectPredicate() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.name"))
+        s.put(RecordScope.Global, card("user.name", obj = "New", body = "The user's name is New."))
+        val active = s.forScope(RecordScope.Global)
+        assertEquals(1, active.size)
+        assertEquals("New", active.single().`object`)
+        // The old row is superseded, not deleted (audit trail).
+        val old = s.readRecord(RecordScope.Global, "user.name")
+        assertNotNull(old)
+        assertFalse(old!!.isActive)
+        assertEquals("user.name", old.supersededBy)
+    }
+
+    @Test fun sessionScopeIsIsolated() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.name", obj = "Global"))
+        s.put(RecordScope.Session("s1"), card("user.name", obj = "Session"))
+        assertEquals("Global", s.readRecord(RecordScope.Global, "user.name")!!.`object`)
+        assertEquals("Session", s.readRecord(RecordScope.Session("s1"), "user.name")!!.`object`)
+        assertEquals(1, s.forScope(RecordScope.Global).size)
+        assertEquals(1, s.forScope(RecordScope.Session("s1")).size)
+        assertEquals(0, s.forScope(RecordScope.Session("s2")).size)
+    }
+
+    @Test fun pendingInvisibleUntilApproved() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.plan", predicate = "plan", obj = "secret plan", pending = true))
+        assertEquals(0, s.forScope(RecordScope.Global).size)
+        assertEquals(1, s.pendingFor(RecordScope.Global).size)
+        s.approvePending("user.plan")
+        assertEquals(1, s.forScope(RecordScope.Global).size)
+        assertEquals(0, s.pendingFor(RecordScope.Global).size)
+    }
+
+    @Test fun denyPendingDeletesRow() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.plan", predicate = "plan", pending = true))
+        s.denyPending("user.plan")
+        assertNull(s.readRecord(RecordScope.Global, "user.plan"))
+    }
+
+    @Test fun deniedFingerprintSuppresses() {
+        val s = store()
+        assertFalse(s.isDenied(RecordScope.Global, "user", "name", "Original"))
+        s.deny(RecordScope.Global, "user", "name", "Original")
+        assertTrue(s.isDenied(RecordScope.Global, "user", "name", "Original"))
+        assertFalse(s.isDenied(RecordScope.Global, "user", "name", "Other"))
+    }
+
+    @Test fun searchFindsByTermsAndAbstains() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.name", body = "The user's name is Daryll and they like spicy food."))
+        s.put(RecordScope.Session("s1"), card("user.drink", predicate = "drink", obj = "Tea", body = "The user drinks tea."))
+        val hits = s.search("spicy food", listOf(RecordScope.Global))
+        assertEquals(1, hits.size)
+        assertEquals("user.name", hits.single().id)
+        // Session scope not searched when not listed.
+        assertTrue(s.search("tea", listOf(RecordScope.Global)).isEmpty())
+        assertEquals(1, s.search("tea", listOf(RecordScope.Global, RecordScope.Session("s1"))).size)
+        // Garbage query abstains.
+        assertTrue(s.search("zzzqqq", listOf(RecordScope.Global)).isEmpty())
+    }
+
+    @Test fun secretScanRefusesCredentials() {
+        assertTrue(SecretScan.isSecret("my api_key is sk-abc123xyz"))
+        assertTrue(SecretScan.isSecret("ghp_" + "A".repeat(36)))
+        assertFalse(SecretScan.isSecret("the user likes spicy food"))
+        assertFalse(SecretScan.isSecret("password" in "the password policy meeting"))
+        val redacted = SecretScan.redact("token sk-abcdefghij1234 here")
+        assertFalse("sk-abcdefghij1234" in redacted)
+        assertTrue("[REDACTED]" in redacted)
+    }
+
+    @Test fun moveRecordToOtherScopeWithCollisionSuffix() {
+        val s = store()
+        s.put(RecordScope.Session("s1"), card("user.name", obj = "Original"))
+        s.put(RecordScope.Global, card("user.name", obj = "Global"))
+        val newId = s.moveRecord(RecordScope.Session("s1"), "user.name", RecordScope.Global, "user")
+        assertEquals("user.name-copy-1", newId)
+        assertEquals("Original", s.readRecord(RecordScope.Global, "user.name-copy-1")!!.`object`)
+        assertEquals("Global", s.readRecord(RecordScope.Global, "user.name")!!.`object`)
+        assertNull(s.readRecord(RecordScope.Session("s1"), "user.name"))
+    }
+
+    @Test fun moveFolderRewritesScopeAndPath() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.a", predicate = "a").copy(folder = "work"))
+        s.put(RecordScope.Global, card("user.b", predicate = "b").copy(folder = "work/docs"))
+        s.moveFolder(RecordScope.Global, "work", RecordScope.Session("s1"), "imported")
+        assertEquals(2, s.forScope(RecordScope.Session("s1")).size)
+        assertEquals(0, s.forScope(RecordScope.Global).size)
+        val folders = s.forScope(RecordScope.Session("s1")).map { it.folder }.toSortedSet()
+        assertEquals(setOf("imported", "imported/docs"), folders)
+    }
+
+    @Test fun deleteFolderCascadesSoft() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.a", predicate = "a").copy(folder = "work"))
+        s.put(RecordScope.Global, card("user.b", predicate = "b").copy(folder = "work/docs"))
+        s.put(RecordScope.Global, card("user.c", predicate = "c").copy(folder = "home"))
+        s.deleteFolder(RecordScope.Global, "work")
+        assertEquals(listOf("user.c"), s.forScope(RecordScope.Global).map { it.id })
+    }
+
+    @Test fun trashSessionSoftDeletesAndRestores() {
+        val s = store()
+        s.put(RecordScope.Session("s1"), card("user.name"))
+        assertTrue(s.trashSession("s1"))
+        assertEquals(0, s.forScope(RecordScope.Session("s1")).size)
+        s.restoreSession("s1")
+        assertEquals(1, s.forScope(RecordScope.Session("s1")).size)
+    }
+
+    @Test fun subfoldersCounts() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.a", predicate = "a").copy(folder = "work"))
+        s.put(RecordScope.Global, card("user.b", predicate = "b").copy(folder = "work/docs"))
+        s.put(RecordScope.Global, card("user.c", predicate = "c").copy(folder = "home"))
+        assertEquals(listOf("home" to 1, "work" to 2), s.subfolders(RecordScope.Global))
+        assertEquals(listOf("docs" to 1), s.subfolders(RecordScope.Global, "work"))
+    }
+
+    @Test fun layer0StripsFrontmatterAndCaps() {
+        val text = "---\nschema: 1\n---\n# Identity\n" + "x".repeat(2_000)
+        val out = MemoryContextLayers.layer0(text)
+        assertTrue(out.contains("## L0 — IDENTITY"))
+        assertTrue(out.contains("stored-memory-"))
+        assertTrue(out.length < 1_200)
+        // Plain identity text passes through.
+        assertTrue(MemoryContextLayers.layer0("# Identity\nShort.").contains("Short."))
+    }
+
+    @Test fun layer1CapsRecordsCharsAndSnippet() {
+        val s = store()
+        val scope = RecordScope.Global
+        repeat(30) { i ->
+            s.put(scope, card("user.pref$i", predicate = "pref$i", obj = "value $i " + "word ".repeat(30),
+                body = "Preference $i is value $i."))
+        }
+        val out = MemoryContextLayers.layer1(s.forScope(scope))
+        assertTrue(out.startsWith("## L1 — ESSENTIAL STORY"))
+        assertTrue(out.length <= MemoryContextLayers.L1_MAX_CHARS + 400) // fence + heading overhead
+        // Pending proposals never enter L1.
+        s.put(scope, card("user.pending", predicate = "pending", obj = "secret plan").copy(pending = true))
+        val out2 = MemoryContextLayers.layer1(s.forScope(scope))
+        assertFalse("secret plan" in out2)
+    }
+
+    @Test fun identityRoundTrip() {
+        val s = store()
+        s.setIdentity("# Identity\nDaryll is a Rust engineer.")
+        assertTrue(s.identityBody().contains("Daryll"))
+        assertTrue(s.audit().isEmpty())
+    }
+
+    @Test fun schemaCreatedOnOpen() {
+        val s = store()
+        assertTrue(s.audit().isEmpty())
+        val integrity = s.audit()
+        assertTrue(integrity.isEmpty())
+    }
+
+    @Test fun fileBackedDbPersistsAcrossReopen() {
+        val dir = Files.createTempDirectory("shiina-memory").toFile()
+        val root = File(dir, "memory")
+        val a = memoryStoreDb(root)
+        a.put(RecordScope.Global, card("user.name"))
+        a.close()
+        val b = memoryStoreDb(root)
+        assertEquals("Original", b.readRecord(RecordScope.Global, "user.name")!!.`object`)
+        b.close()
+    }
+}

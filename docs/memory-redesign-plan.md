@@ -1,15 +1,19 @@
-# Plan: Luna-style memory for Shiina (canonical Markdown store)
+# Plan: Luna-style memory for Shiina (SQLite store, Luna semantics)
 
 Status: proposed (2026-12-22), awaiting user approval of defaults in §11.
+Storage revised 2026-12-22 per user decision: SQLite instead of Markdown files.
 Repo `~/Documents/GitHub/shiina`. Builds on `docs/design-worker-sessions.md`.
 
 ## 1. Goal
 
-Replace Shiina's encrypted whole-file memory blob with Luna's model:
+Replace Shiina's encrypted whole-file memory blob with Luna's **model**,
+stored in SQLite (one `memory.db` file; rows = records, folders = scopes):
 
-- **Canonical storage is real Markdown files** the user can see/open, one
-  record per `.md` file with YAML frontmatter (Luna `harness-memory`,
-  `docs/MEMORY_STORE.md`). SQLite/JSON blobs are never truth again.
+- **Canonical storage is a SQLite database** (`filesDir/memory/memory.db`)
+  the user can open in any SQLite browser; one row per memory/saver record
+  with Luna's trimmed frontmatter fields as columns. Folders are **scopes**:
+  `global` (all sessions) and `sessions/<conversationId>` (follows that
+  session). No whole-file rewrites — writes touch one row.
 - **Shown every session:** L0 identity always injected; L1 essential story
   generated from top records, hard-capped. Wake-up cost < ~1,000 tokens.
 - **Shiina can invoke remember herself** (talker/front-desk gets a direct
@@ -21,9 +25,10 @@ Replace Shiina's encrypted whole-file memory blob with Luna's model:
      The folder travels with the session, can be opened/moved/pasted (§5).
   2. **Save globally** — visible in every session.
   3. **Deny** — nothing is written; the same proposal is not re-asked.
-- **RAM-light by construction** (§9): disk is truth, RAM holds only a
-  metadata index; bodies are read on demand; injection is capped; writes
-  touch one small file, never a whole-store rewrite.
+- **RAM-light by construction** (§9): SQLite pages from disk (OS page
+  cache), in-RAM only a metadata index (id/topic/object/active/pending) —
+  bodies are read on demand; injection is capped; writes touch one row.
+  The DB never loads itself into RAM.
 
 ## 2. Luna spec being ported (minimal phone subset)
 
@@ -32,17 +37,17 @@ From `rust-agent-harness`: `docs/MEMORY_STORE.md`, `docs/MEMORY_SAVER_PLAN.md`,
 
 | Luna piece | Port? | Phone adaptation |
 |---|---|---|
-| One `.md` per record, YAML fm: `id, domain, topic, subject, predicate, object, category, confidence, created_at, updated_at, is_active, superseded_by, name, path` | **Yes, trimmed** (§4) | Drop miner-only fields (`chunk_index`, `line_start/end`, `entities`, `body_hash`) |
-| Atomic temp-file + rename writes, single-writer lock | Yes | Reuse existing `AtomicFiles` |
-| L0 `identity.md` always injected | Yes | `memory/identity.md`, user-editable in Memory page |
+| One record per memory item, fields `id, domain, topic, subject, predicate, object, category, confidence, created_at, updated_at, is_active, superseded_by, name, path` | **Yes, trimmed (§4)** | Fields become SQLite columns; drop miner-only fields (`chunk_index`, `line_start/end`, `entities`, `body_hash`) |
+| Atomic writes, single-writer lock | Yes | SQLite transactions + WAL; one `MemoryDb` lock in-process |
+| L0 `identity.md` always injected | Yes | `identity` row / `identity.md` sidecar, user-editable in Memory page |
 | L1 essential: ≤15 records / 3,200 chars / 200 per record, fenced with stored-memory notice | Yes | Same caps; fenced (injection defense) |
 | L2 on-demand recall by domain/topic, ≤300 chars/record | Yes | Scope-filtered recall |
 | L3 `memory_search` deep search | Yes, BM25 first | Hash vectors deferred (§9) |
 | `save_memory / update_memory / forget_memory / memory_search` tools | Yes | Existing `memory_save/memory_edit/memory_search` rewired + talker tool |
-| `(subject, predicate)` uniqueness, supersession | Yes | Per scope; update instead of duplicate |
+| `(subject, predicate)` uniqueness, supersession | Yes | Per scope; update instead of duplicate (UNIQUE index) |
 | Background saver: every 3 turns + 15 s idle debounce + `/remember`; inventory ≤200 cards/18k chars; ops `add/update/delete/merge/noop` with evidence quote + confidence; four tests (durability, actionability, evidence, novelty); apply caps 3 memory + 2 note + 6 total; conf ≥0.65; secret scan; deny/suppression | Yes, phone-sized | Inventory ≤60 cards / 6,000 chars; caps 2 ops/pass; proposals go to **pending inbox** (§7), not straight to disk |
-| BM25 + 384-d `hash-fnv-v1` vectors, blend 0.6/0.4, abstention rules | BM25 now, vectors later | Corpus cap ~2–5k records |
-| KG triples, links/crosslinks graph, journal/events, miners, daemon/MCP, `records_cache.db` | **No** | Not needed on phone v1 |
+| BM25 + 384-d `hash-fnv-v1` vectors, blend 0.6/0.4, abstention rules | BM25 now, vectors later | FTS5 BM25 built into SQLite; corpus cap ~2–5k records |
+| KG triples, links/crosslinks graph, journal/events, miners, daemon/MCP, `records_cache.db` | **No** | Not needed on phone v1; the DB *is* the index (no derived cache to rebuild) |
 
 ## 3. Current Shiina memory (audit baseline)
 
@@ -74,61 +79,64 @@ result-card notices, `MemoryIndex` scoring ideas, switches.
 What we replace: blob storage, whole-store rewrites, full injection,
 extractor direct-writes, talker-has-no-tools.
 
-## 4. Canonical record + folder layout
+## 4. Canonical record + folder layout (SQLite)
 
-```
-filesDir/memory/
-  store.md                  # schema: 1, embedder: bm25-v1, created_at
-  identity.md               # L0 (from ProfileStore migration), user-editable
-  global/                   # scope: global — injected in every session
-    user/      records/*.md # subject=user cards (fact/preference)
-    workflow/  records/*.md # workflow_rule / code_pattern
-    procedures/records/*.md # approved procedures (≤200 chars, as today)
-    projects/  records/*.md # durable project facts (subject=project.*)
-    <user subfolders>/      # created in folder UI, transferable
-  sessions/<conversationId>/  # scope: session — follows that session only
-    folder.md               # manifest: name, created, counts (cached)
-    user/ workflow/ procedures/ projects/ records/*.md
-    denied.json             # deny fingerprints for this scope (§6)
-  .trash/<id>-<ts>/         # deleted session folders, 30-day recovery
-```
+One database, `filesDir/memory/memory.db` (WAL mode). Tables:
 
-Record frontmatter (trimmed Luna set):
-
-```yaml
----
-id: user.name            # slug(subject).slug(predicate); dupes get -2, -3
-subject: user
-predicate: name
-object: "Daryll"         # short value ≤120 chars, also shown in lists/L1
-category: user_profile   # fact|user_profile|preference|procedure|workflow_rule|code_pattern
-confidence: 1.0000
-pinned: false
-source_type: user_said   # user_said|inferred|manual|saver
-quote: "<verbatim evidence, ≤500 chars>"
-conversation_id: <origin session>
-created_at: 2026-12-22T05:33:26Z
-updated_at: 2026-12-22T05:33:26Z
-is_active: true
-superseded_by:           # optional
-replaces: "<previous content>"   # UI "was: …", as today
-tags: [category:projects]        # keywords become tags
----
-One third-person sentence, ≤1,000 chars (procedures ≤200 as today).
-Optional detail paragraphs below (notes) — phase 6+.
+```sql
+meta(key TEXT PRIMARY KEY, value TEXT)           -- schema: 1, embedder: fts5-bm25-v1
+identity(id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL, updated_at INTEGER NOT NULL)
+records(
+  id            TEXT PRIMARY KEY,               -- slug(subject).slug(predicate); dupes get -2, -3
+  scope         TEXT NOT NULL,                  -- 'global' or 'session:<conversationId>'
+  folder        TEXT NOT NULL,                  -- user subfolder inside the scope ('' = root)
+  subject       TEXT NOT NULL,
+  predicate     TEXT NOT NULL,
+  object        TEXT NOT NULL,                  -- short value ≤120 chars, shown in lists/L1
+  category      TEXT NOT NULL,                  -- fact|user_profile|preference|procedure|workflow_rule|code_pattern
+  confidence    REAL NOT NULL DEFAULT 1.0,
+  pinned        INTEGER NOT NULL DEFAULT 0,
+  source_type   TEXT NOT NULL,                  -- user_said|inferred|manual|saver
+  quote         TEXT,                           -- verbatim evidence, ≤500 chars
+  conversation_id TEXT,                         -- origin session
+  body          TEXT NOT NULL,                  -- one third-person sentence ≤1,000 chars (procedures ≤200)
+  created_at    INTEGER NOT NULL,               -- epoch ms
+  updated_at    INTEGER NOT NULL,
+  is_active     INTEGER NOT NULL DEFAULT 1,     -- 0 = soft-deleted/superseded/trash
+  pending       INTEGER NOT NULL DEFAULT 0,     -- 1 = saver proposal awaiting the 3-choice gate
+  superseded_by TEXT,
+  replaces      TEXT,                           -- UI "was: …", as today
+  tags          TEXT                            -- comma-separated tags (was: keywords)
+);
+CREATE UNIQUE INDEX records_active_sp ON records(scope, subject, predicate) WHERE is_active = 1 AND pending = 0;
+CREATE INDEX records_scope_folder ON records(scope, folder, is_active);
+CREATE VIRTUAL TABLE records_fts USING fts5(object, body, subject, predicate, tags,
+  content='records', content_rowid='rowid');    -- BM25 search, kept in sync by triggers/writes
+denied(scope TEXT, subject TEXT, predicate TEXT, object_hash TEXT, until_ms INTEGER,
+       PRIMARY KEY (scope, subject, predicate, object_hash));
+trash(scope TEXT PRIMARY KEY, deleted_at INTEGER NOT NULL);  -- session scopes, 30-day recovery
 ```
 
-Rules: body sentence is truth; `object` is its short projection for
-lists/L1/index (no body reads needed for injection). One active record
-per `(subject, predicate)` per scope — a re-save updates + supersedes.
-Frontmatter parser is a tiny key/value reader (no YAML library; values
-single-line quoted) — same spirit as Luna's `split/render`.
+Rules: the row is truth; `object` is the short projection for lists/L1 (no
+body reads needed for injection). One active record per
+`(scope, subject, predicate)` — a re-save updates + supersedes. Timestamps
+are epoch-ms integers (ISO only at display). Because the DB *is* the index,
+there is no manifest/rebuild step: schema migrations are versioned `meta`
+checks, and `PRAGMA integrity_check` replaces the audit walk.
+
+**Driver seam:** `:core` is pure JVM — the store sits behind a tiny
+`MemoryDb` interface (`query/update/insert/delete/transaction`) with two
+implementations: JDBC `sqlite-jdbc` on JVM (already a test dependency,
+promoted to `implementation` for `:core` tests/tooling only) and Android's
+built-in `SQLiteOpenHelper`/`SQLiteDatabase` in `:app` (framework-provided,
+no new APK dependency, no Room/KSP). The `:app` implementation is the one
+shipped; tests run against real SQLite via JDBC.
 
 ## 5. Scopes, folders, move/paste (session picker integration)
 
-Concepts: a **memory folder** = `global`, or `sessions/<id>`, or any
-user subfolder inside those. Folders are real directories → transferable
-by rename.
+Concepts: a **memory folder** = the `global` scope, a `sessions/<id>`
+scope, or any user subfolder (`folder` column) inside those. Folders are
+logical (rows where `folder = '<path>'`); transfer = one `UPDATE` per row.
 
 **Session picker (drawer row):**
 - Row gains a trailing memory affordance (folder icon + count, after the
@@ -152,13 +160,13 @@ trail) + `FileLibraryRoot` rows:
 - **⋮ per folder:** Open, New subfolder, New memory, Rename, **Move**,
   **Paste here** (enabled only when clipboard holds a cut item), Delete.
 - **⋮ per record:** Open/edit, Pin/Unpin, **Move**, Copy, Delete.
-- **Move = cut:** sets the in-process memory clipboard (record or folder
-  path); **Paste** = atomic rename into target folder, frontmatter
-  `scope/conversation_id` updated, index patched for that id only.
-  Id collision at target → `<id>-copy-<n>` + provenance kept.
+- **Move = cut:** sets the in-process memory clipboard (record id or folder
+  scope+path); **Paste** = one `UPDATE` (scope/folder changed, id collision
+  at target → `<id>-copy-<n>` + provenance kept, index is the DB itself).
 - Clipboard is in-memory v1 (survives navigation, not process death);
   pasting after restart is not offered. Folder delete cascades with
-  confirm; session delete moves its folder to `.trash/` (30 days).
+  confirm (soft-delete: `is_active = 0`); session delete moves its scope
+  to `trash` (30 days, then purge).
 
 **Memory page** (`MemoryScreen`) becomes the top level: Global folder +
 session folders list + pending inbox (§7) + identity editor + denied
@@ -190,7 +198,7 @@ Shiina wants to remember: "user.name = Daryll"  (evidence: "my name is …")
 - **Explicit “remember X” from the user:** still prompts scope (one tap),
   Deny included. User can pre-decide in words (“remember globally…”).
 - **Deny:** fingerprint `hash(scope.subject|predicate|object)` →
-  `denied.json` in that scope (cap 200, 30-day expiry). Saver/tools
+  `denied` table (cap 200 rows/scope, 30-day expiry). Saver/tools
   check fingerprints before prompting again. Denied list visible +
   clearable in Memory page.
 - **Unattended runs** (scheduled/channel/child): gate returns deny
@@ -231,7 +239,7 @@ Replaces `MemoryExtractor` direct-writes:
 
 | Consumer | Gets (capped, fenced) |
 |---|---|
-| Talker (front desk), every turn via `deskBackground` | L0 `identity.md` head (≤600 chars) + L1 essential: global+current-session top ≤15 (pinned, profile/workflow first, then recency; ≤200 chars each) ≈ ≤800 tok |
+| Talker (front desk), every turn via `deskBackground` | L0 `identity` head (≤600 chars) + L1 essential: global+current-session top ≤15 (pinned, profile/workflow first, then recency; ≤200 chars each) ≈ ≤800 tok |
 | Background task | Same L0+L1 for its conversation scope + L2 relevant ≤8 by goal (≤800 tok total, replacing `MemoryContext` full-32k mode) |
 | Worker jobs | Their conversation is a session scope — global + worker folder L1, automatically |
 | `memory_search` tool / folder search | L3 BM25 over global + session (scope filter param), abstains (empty) instead of recency filler |
@@ -245,9 +253,9 @@ Used-record ids still feed result-card “used memory” lines.
 | Concern | Rule |
 |---|---|
 | Resident set | Metadata index only: id, scope, subject, predicate, object, category, confidence, pinned, updatedAt, search terms hash. Target ≤5 MB @2k records, ≤15 MB @5k. Bodies never fully loaded; >1 KB bodies re-read per open. |
-| Search | BM25 inverted index built lazily on first memory access (IO dispatcher), streamed file-by-file from frontmatter+object (no body reads); incremental patch on each write; manifest `store.md`/`search_index`-style stamp (count + max mtime) checked cheap at task start; rebuild only on mismatch. Vectors deferred (384-d = 1.5 KB/record) unless BM25 proves weak. |
+| Search | SQLite **FTS5** BM25 (`records_fts`), kept in sync on write; no rebuild step exists (the DB is the index). Vectors deferred (384-d = 1.5 KB/record) unless BM25 proves weak. |
 | Injection | L0+L1 ≤ ~1,000 tok/turn always; L2 ≤800. Old 32k full injection deleted. |
-| Writes | One small `.md` atomic rename per record; no whole-store rewrite/encryption pass. Index patch O(1) record. |
+| Writes | One row `INSERT`/`UPDATE` in a transaction; no whole-store rewrite/encryption pass. FTS5 sync is automatic. |
 | Saver | Bounded inventory/tail (above); light model; debounced; cancellable; never main thread; at most one pass in flight. |
 | UI lists | Folder listings from directory metadata (IO), `LazyColumn` paging; search runs over index, bodies opened on tap only. |
 | Encryption cost | Plaintext app-private files (see §11 decision 1): zero crypto CPU per read/write; secret-scan refuses credential-shaped saves. |
@@ -260,8 +268,8 @@ Used-record ids still feed result-card “used memory” lines.
   read-only), map `MemoryItem` → global records (`fact→user`,
   `preference→user_profile`, `procedure→procedures/`; keywords→tags;
   source/pinned/timestamps preserved; pending→active as today).
-  `profile.bin` → `identity.md`. Legacy blob left untouched as backup;
-  new writes go only to Markdown. Report counts in Memory page banner.
+  `profile.bin` → `identity` row. Legacy blob left untouched as backup;
+  new writes go only to SQLite. Report counts in Memory page banner.
 - Settings (Memory page): master memory switch (existing semantics),
   `Ask before saving` (default on), `Auto-remember important details`
   (saver on/off, default on), existing inference-allowed switch kept.
@@ -270,29 +278,32 @@ Used-record ids still feed result-card “used memory” lines.
 
 ## 11. Decisions (defaults chosen — confirm or change)
 
-1. **Plaintext files** in app-private `filesDir/memory/` (visible/editable
-   as requested; excluded from backup), secret-scan refuses credentials.
-   Alternative: per-file envelope encryption (not human-readable).
+1. **Unencrypted SQLite** in app-private `filesDir/memory/memory.db`
+   (openable in any SQLite browser; not encrypted — RAM/CPU win, human
+   visibility as requested; excluded from backup). Secret-scan refuses
+   credential-shaped saves. Alternative: SQLCipher (adds a native dep,
+   not human-readable).
 2. **Prompt on every model-initiated save**, including explicit
    “remember …” (scope choice, Deny present). Manual UI writes exempt.
 3. **Auto-saver never writes directly** — pending inbox with the same
    3 choices per item.
 4. **Deny suppresses** the same (subject,predicate,object) for 30 days;
    visible/clearable in Memory page.
-5. **Session delete** moves its memory folder to `.trash/` (30 days),
-   recoverable from Memory page.
+5. **Session delete** moves its memory scope to `trash` (soft-delete,
+   30 days), recoverable from Memory page.
 6. **Global subfolders** fixed four (`user/workflow/procedures/projects`)
    + user-created subfolders anywhere.
 
 ## 12. Phased build (little by little, CI-green every phase)
 
 - **P0 — Plan (this doc).** Acceptance: user approves defaults (§11).
-- **P1 — Core Markdown store (unused yet).** Record model + frontmatter
-  parse/render, folder layout, atomic write, metadata index (BM25-lite),
-  L0/L1 builders, secret scan. Tests: round-trip, layout, caps, fence.
+- **P1 — Core SQLite store (unused yet).** `MemoryDb` driver seam (JDBC on
+  JVM, framework SQLite in `:app`), record model, folder/scope layout,
+  atomic single-row writes, FTS5 BM25 search, L0/L1 builders, secret scan.
+  Tests: round-trip, layout, caps, fence.
 - **P2 — Facade + migration.** `MemoryRuntime` projection over new store
   (Memory page unchanged), one-time importer from `memory.bin` +
-  `profile.bin`→`identity.md`, banner. Tests: migration fixture.
+  `profile.bin`→`identity` row, banner. Tests: migration fixture.
 - **P3 — Gated tools.** `memory_save/search/edit` rewired to store +
   3-choice gate (tasks), deny fingerprints; talker `remember_memory`
   desk tool + pending-save card UI. Tests: session/global/deny/no-answer.
@@ -306,8 +317,8 @@ Used-record ids still feed result-card “used memory” lines.
 - **P6 — Auto-saver + pending inbox.** Debounced saver (desk + post-task),
   evidence/secret/cap enforcement, batch approval card + inbox UI,
   replace `MemoryExtractor` direct-writes. Tests with fake model.
-- **P7 — Search hardening.** Manifest-stamped index rebuild/incremental
-  patch, abstention, excerpt redaction; vectors only if needed (separate
+- **P7 — Search hardening.** FTS5 query tuning, abstention, excerpt
+  redaction; vectors only if needed (separate
   decision). Load/perf sanity on 2k-record fixture.
 - **P8 — Cleanup + docs.** Remove blob write path (loader stays),
   delete old full-injection code, update `MemoryScreen` copy, this doc

@@ -51,6 +51,8 @@ dependencies {
     // Shiina core test deps (TLS in tests; sqlite-jdbc stands in for Android SQLite on JVM).
     testImplementation(libs.conscrypt.openjdk.uber)
     testImplementation(libs.sqlite.jdbc)
+    // The memory store's JDBC driver seam: JVM/tests only (the :app ships
+    // the same store over Android's framework SQLite, no driver needed).
     testFixturesImplementation(libs.junit)
     testFixturesImplementation(libs.sqlite.jdbc)
     testFixturesImplementation(libs.kotlinx.serialization.json)
