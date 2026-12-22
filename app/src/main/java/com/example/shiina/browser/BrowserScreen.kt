@@ -605,6 +605,7 @@ private fun LoginBanner(
         val looksSignedIn = withContext(kotlinx.coroutines.Dispatchers.IO) { browserLooksSignedIn(context, url) }
         val wv = tab.webView
         val field = if (wv != null) kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
+            cont.invokeOnCancellation { }
             pageHasPasswordField(wv) { cont.resume(it) }
         } else false
         hasPasswordField = field
