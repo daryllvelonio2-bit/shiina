@@ -5,6 +5,7 @@ import com.example.shiina.core.tool.fail
 import com.example.shiina.core.model.Part
 import com.example.shiina.core.workspace.DeviceFileSearchQuery
 import com.example.shiina.core.workspace.DeviceFileImport
+import com.example.shiina.core.tool.ToolContext
 import com.example.shiina.core.tool.SubActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -863,7 +864,7 @@ internal class SandboxTools(
 }
 
 /** Cross-workspace branch gate: consent + branch wires for foreign workspaces. */
-interface WorkspaceGate {
+internal interface WorkspaceGate {
     val visitor: String
     suspend fun resolve(targetWire: String, mutating: Boolean, ask: com.example.shiina.core.tool.AskPort?): WorkspaceResolution
     fun onBranchMutation(targetWire: String, event: String) {}
