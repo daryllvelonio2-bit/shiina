@@ -1,7 +1,7 @@
 ---
 name: create-worker
 display: Create a worker
-description: Use when the user wants a persistent worker (a named agent that remembers its jobs) created by telling Shiina: ask for its name, its description (when to use it), and any fixed requirements, then create it with create_worker
+description: Use when the user wants a persistent worker created by telling Shiina: ask its name, when to use it, and requirements, then create it
 aliases: ["create a worker", "new worker", "make a worker", "add a worker", "persistent worker", "worker"]
 terms: ["worker", "persistent agent", "named agent", "remembers jobs", "create worker", "new worker"]
 ---
