@@ -275,6 +275,17 @@ class ChatState(
 
     val items = mutableStateListOf<ChatItem>()
 
+    /**
+     * The worker next-job queue: ONE dedicated durable queue for worker jobs
+     * (file at tasks/worker-follow-ups.json), claimed only here — never by the
+     * TaskService drain. Declared early + eager: the constructor init block
+     * calls [promoteQueuedWorkerJobs], which touches it before later
+     * property initializers would run.
+     */
+    private val workerQueueInstance: FollowUpQueue = FollowUpQueue(
+        FileFollowUpQueueStore(java.io.File(appContext.filesDir, "tasks/worker-follow-ups.json"))
+    )
+
     /** Waiting P3 save-gate decisions by card id; completed by [resolvePendingSave]. */
     private val pendingSaves = mutableMapOf<String, kotlinx.coroutines.CompletableDeferred<SaveDecision>>()
     var draft by mutableStateOf("")
@@ -3389,19 +3400,6 @@ class ChatState(
             if (ram != null && ramIndex in ram.indices) ram.removeAt(ramIndex)
         }
         bumpWorkerRevision()
-    }
-
-    /**
-     * The worker next-job queue: ONE dedicated durable queue for worker jobs
-     * (file at tasks/worker-follow-ups.json), claimed only here — never by the
-     * TaskService drain, which skips [QueuedFollowUp.workerOwned] items even
-     * if any ever land in its own queue. Works from first launch (no service
-     * needed) and reuses the same file across restarts.
-     */
-    private val workerQueueInstance: FollowUpQueue by lazy {
-        FollowUpQueue(
-            FileFollowUpQueueStore(java.io.File(appContext.filesDir, "tasks/worker-follow-ups.json"))
-        )
     }
 
     private fun workerQueue(): FollowUpQueue = workerQueueInstance
