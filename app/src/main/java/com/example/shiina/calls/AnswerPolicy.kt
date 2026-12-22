@@ -113,8 +113,13 @@ fun shouldAutoAnswer(
     if (alwaysMine.any { normalizeNumber(it) == caller }) return false
     val listed = listedNumbers.any { normalizeNumber(it) == caller } ||
         listedRules.any { rule ->
-            val r = normalizeNumber(rule)
-            r.isNotBlank() && caller.contains(r)
+            val r = normalizeNumber(rule).removePrefix("+")
+            // IMP-142: suffix match on digit-normalized forms (country-code
+            // tolerant), never a bare substring — "555" must not list every
+            // number containing it, and the rule must be long enough to mean
+            // something (last-9-digits identity at minimum).
+            val c = caller.removePrefix("+")
+            r.length >= 7 && c.endsWith(r)
         }
     return when (who) {
         AnswerPolicyStore.AutoAnswerWho.ALL -> true

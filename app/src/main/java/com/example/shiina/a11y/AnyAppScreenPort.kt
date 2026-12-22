@@ -141,8 +141,9 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
                 val rootNode = runCatching { w.root }.getOrNull()
                 val nodes = if (rootNode != null) {
                     val list = mutableListOf<UiTreeNode>()
+                    // treeNode owns (recycles) the node it reads — do not
+                    // recycle again here (IMP-139 double-recycle).
                     treeNode(rootNode, elements, byBounds, width, height)?.let { list += it }
-                    rootNode.recycle()
                     list
                 } else emptyList()
                 out += UiWindowTree(
@@ -192,8 +193,9 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         val children = mutableListOf<UiTreeNode>()
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
+            // treeNode recycles the child it reads (IMP-139) — do not
+            // recycle again here.
             treeNode(child, elements, byBounds, width, height)?.let { children += it }
-            child.recycle()
         }
         node.recycle()
         val secret = node.isPassword
@@ -362,6 +364,9 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
     }
 
     private fun resolveBounds(ref: String, snapshotId: String): List<Int>? {
+        // IMP-140: a tap/text/scroll against a stale snapshot must expire,
+        // not act on whatever element now reuses the ref.
+        if (snapshotId.isNotBlank() && snapshotId != lastSnapshotId) return null
         val el = lastElements.firstOrNull { it.ref == ref } ?: return null
         return el.bounds
     }
