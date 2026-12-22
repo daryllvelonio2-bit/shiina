@@ -634,13 +634,15 @@ class CapsuleService : Service() {
                 // fixed clip-prone dp value.
                 p.height = (metrics.heightPixels * 0.62f * cardScale).toInt()
                     .coerceAtLeast(dp(280)).coerceAtMost(metrics.heightPixels)
-                p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                p.flags = (p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL) and
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
                 p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             }
             SurfaceBranch.Arc -> {
                 p.width = (metrics.widthPixels * 0.9f).toInt().coerceAtLeast(dp(220))
                 p.height = dp(220)
-                p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL.inv()
+                p.flags = (p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL.inv()) or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             }
             SurfaceBranch.FullScreen -> {
@@ -657,7 +659,8 @@ class CapsuleService : Service() {
             SurfaceBranch.Compact -> {
                 p.width = dp(110)
                 p.height = dp(80)
-                p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL.inv()
+                p.flags = (p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL.inv()) or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             }
         }
