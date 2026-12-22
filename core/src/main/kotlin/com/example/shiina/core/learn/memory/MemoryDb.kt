@@ -9,8 +9,11 @@ import java.sql.ResultSet
  * (tests, tooling), Android framework `SQLiteDatabase` in :app — same SQL
  * both sides, no ORM. All values are bound as parameters (never string-
  * interpolated); identifiers (table/column names) are code constants.
+ *
+ * Public because the :app module supplies the Android implementation; the
+ * JDBC implementation below remains internal to :core.
  */
-internal interface MemoryDb {
+interface MemoryDb {
     /** Run [block] inside one transaction; rolls back on throw. Nested calls re-enter. */
     fun <T> transaction(block: () -> T): T
 

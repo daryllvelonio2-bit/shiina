@@ -98,8 +98,11 @@ object SecretScan {
  *
  *  Schema v1. `meta.schema` versions migrations; a corrupt/unreadable DB
  *  fails closed (recorded in [problems]), never rewrites blindly.
+ *
+ * Public so :app can construct it over its Android `MemoryDb`; the JDBC
+ * factory below remains the :core test/tooling path.
  */
-class MemoryStoreDb internal constructor(
+class MemoryStoreDb(
     private val db: MemoryDb,
     val clock: () -> Long = System::currentTimeMillis,
 ) {
