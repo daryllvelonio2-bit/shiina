@@ -948,6 +948,9 @@ class WebPortImpl(private val store: BrowserStore) :
         val deadline = started + timeoutMs.coerceAtLeast(0)
         while (true) {
             currentCoroutineContext().ensureActive()
+            // IMP-119: wv.url is main-thread-only state; read it on Main
+            // (the tab's StateFlow is the off-main source of truth).
+            val currentUrl = onMain { wv.url ?: tab.url.value }
             val met = when (kind) {
                 WaitKind.TEXT_PRESENT -> {
                     val needle = value.orEmpty()
@@ -958,14 +961,14 @@ class WebPortImpl(private val store: BrowserStore) :
                     val needle = value.orEmpty()
                     !evalJsBlocking(wv, hasTextJs(needle), 2000).toBooleanJson()
                 }
-                WaitKind.URL_CONTAINS -> (wv.url ?: "").contains(value.orEmpty())
+                WaitKind.URL_CONTAINS -> currentUrl.contains(value.orEmpty())
                 WaitKind.NETWORK_IDLE -> throw com.example.shiina.core.cap.web.DevtoolsUnavailable()
             }
             if (met) {
-                return WaitOutcome(true, System.currentTimeMillis() - started, wv.url)
+                return WaitOutcome(true, System.currentTimeMillis() - started, currentUrl)
             }
             if (System.currentTimeMillis() >= deadline) {
-                return WaitOutcome(false, System.currentTimeMillis() - started, wv.url)
+                return WaitOutcome(false, System.currentTimeMillis() - started, currentUrl)
             }
             delay(250)
         }

@@ -111,7 +111,13 @@ object PluginToolSpecs {
                 val manifest = runCatching { org.json.JSONObject(raw) }.getOrNull()
                     ?: return@mapNotNull null
                 val script = manifest.optString("promptTransform").trim()
-                if (script.isBlank()) null else File(entry.dir, script)
+                if (script.isBlank()) return@mapNotNull null
+                // IMP-125: a manifest script must stay inside the plugin dir
+                // (no ../ traversal to arbitrary files on the device).
+                val file = File(entry.dir, script).canonicalFile
+                val root = entry.dir.canonicalFile
+                if (!file.path.startsWith(root.path + java.io.File.separator)) return@mapNotNull null
+                file
             },
     )
 

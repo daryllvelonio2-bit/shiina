@@ -108,8 +108,11 @@ object RunRecordStore {
             toolNames = toolNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
             modelId = modelId?.trim()?.takeIf { it.isNotEmpty() },
         )
-        val next = (load(context) + record).takeLast(MAX_RECORDS)
-        write(context, next)
+        // IMP-132: load() is newest-first, so the new record prepends and
+        // the cap keeps the newest MAX_RECORDS (was: append + takeLast,
+        // which reversed history and deleted the newest past the cap).
+        val next = (listOf(record) + load(context)).take(MAX_RECORDS)
+        write(context, next.reversed())
         return record
     }
 
