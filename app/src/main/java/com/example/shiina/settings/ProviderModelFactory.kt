@@ -76,12 +76,20 @@ object ProviderModelFactory {
     const val KIND_NVIDIA_NIM = "NvidiaNim"
 
     /**
-     * Zen's anonymous free tier ("OpenCode Free (in sandbox)"): [ZenFreeModel] over the
+     * Zen's anonymous free tier ("Free (in sandbox)"): [ZenFreeModel] over the
      * in-sandbox Bun forwarder ([ZenFreeTransport]). The stored base URL is only the
      * form preset / kind inference signal — calls go to the loopback forwarder, and the
      * stored key is ignored (the route always sends the keyless `public` token).
+     * Display name is [FREE_PROVIDER_NAME] ("Free"); picker tags read "From sandbox"
+     * (see [FreeProvider]). No name/key form: picking Free saves directly.
      */
     const val KIND_ZEN_FREE = "ZenFree"
+
+    /** Display name of the free provider everywhere in visuals. */
+    const val FREE_PROVIDER_NAME = "Free"
+
+    /** Picker tag for free models (every model picker). */
+    const val FREE_TAG = "From sandbox"
 
     const val NVIDIA_NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
@@ -369,7 +377,8 @@ object ProviderModelFactory {
         val n = name.lowercase()
         val u = baseUrl.lowercase()
         return when {
-            ("opencode" in n && "free" in n) || "opencode.ai/inference" in u -> KIND_ZEN_FREE
+            // Stored rows saved before the rename may still carry the old name.
+            ("opencode" in n && "free" in n) || n == FREE_PROVIDER_NAME.lowercase() || "opencode.ai/inference" in u -> KIND_ZEN_FREE
             "nvidia" in n || "integrate.api.nvidia.com" in u -> KIND_NVIDIA_NIM
             "anthropic" in n || "anthropic" in u -> KIND_ANTHROPIC
             "google" in n || "gemini" in n || "generativelanguage" in u -> KIND_GEMINI

@@ -8,6 +8,9 @@ import com.example.shiina.files.SandboxPortImpl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -16,7 +19,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedReader
 import java.io.InputStreamReader
 
-/** Zen free-tier requests failed before they started: no sandbox, no opencode, no forwarder. */
+/** Free-tier requests failed before they started: no sandbox, no CLI, no forwarder. */
 class ZenFreeUnavailable(message: String) : Exception(message)
 
 /**
@@ -69,6 +72,21 @@ object ZenFreeTransport {
     @Volatile
     private var gitRepo: Boolean = false
 
+    /**
+     * User-visible download state for the Free provider: null when nothing is
+     * downloading, otherwise the plain line to show ("Downloading sandbox…").
+     * Set while the sandbox runtime prepares and while the CLI installs;
+     * cleared once the forwarder is up or startup fails. Never carries the
+     * CLI binary name (visuals say "sandbox" only).
+     */
+    private val _downloadState = MutableStateFlow<String?>(null)
+    val downloadState: StateFlow<String?> = _downloadState.asStateFlow()
+
+    /** Whether the sandbox CLI is already present (checked on the last transport start). */
+    @Volatile
+    var cliPresent: Boolean = false
+        private set
+
     /** Whether `/workspace` inside the sandbox is a git checkout (detected at start). */
     fun isGitRepo(): Boolean = gitRepo
 
@@ -82,32 +100,39 @@ object ZenFreeTransport {
     /**
      * The forwarder's loopback base URL, starting (or restarting) the sidecar when needed.
      * Throws [ZenFreeUnavailable] with a plain reason when the sandbox is not ready,
-     * networking is off, or no opencode binary exists inside it.
+     * networking is off, or the sandbox CLI cannot be installed.
+     *
+     * First use downloads automatically: a missing Linux runtime is prepared and a
+     * missing CLI binary is installed in the sandbox (progress in [downloadState]),
+     * so the caller never shows install instructions.
      */
     suspend fun ensureStarted(): String = lock.withLock {
         val ctx = appContext
-            ?: throw ZenFreeUnavailable("OpenCode free transport is not initialized yet.")
+            ?: throw ZenFreeUnavailable("Free is not ready yet. Open Settings › Model › Providers and tap Free again.")
         val box = sandbox ?: SandboxPortImpl(ctx).also { sandbox = it }
 
-        val ready = box.awaitReady(ENDPOINT_TIMEOUT_MS) as? SandboxStatus.Ready
-            ?: throw ZenFreeUnavailable("The Linux sandbox is not ready yet; open Files/Terminal once, then try again.")
-        if (!ready.network) {
-            throw ZenFreeUnavailable("Sandbox networking is off, so OpenCode free models cannot be reached. Turn it on in Settings > Sandbox networking.")
+        _downloadState.value = "Downloading sandbox…"
+        try {
+            ensureReadyAndCli(box)
+        } catch (e: ZenFreeUnavailable) {
+            _downloadState.value = null
+            throw e
+        } catch (e: Exception) {
+            _downloadState.value = null
+            throw ZenFreeUnavailable("Could not set up the sandbox for Free: ${e.message ?: e.javaClass.simpleName}")
         }
 
         val live = process
         if (live != null && port != null && live.awaitExit(0L) == null) {
+            _downloadState.value = null
             return loopbackBaseUrl(port!!)
         }
         runCatching { live?.close() }
         process = null
         port = null
 
-        val binary = opencodePath ?: detectOpencode(box)?.also { opencodePath = it }
-            ?: throw ZenFreeUnavailable(
-                "opencode was not found in the Linux sandbox. Install it there (for example: " +
-                    "curl -fsSL https://opencode.ai/install | bash inside the sandbox terminal), then try again."
-            )
+        val binary = opencodePath
+            ?: throw ZenFreeUnavailable("Free could not start in the sandbox. Try again in a moment.")
 
         val started = try {
             box.openProcess(
@@ -117,7 +142,8 @@ object ZenFreeTransport {
                 environment = mapOf("BUN_BE_BUN" to "1"),
             )
         } catch (e: Exception) {
-            throw ZenFreeUnavailable("Could not start the OpenCode free transport in the sandbox: ${e.message ?: e.javaClass.simpleName}")
+            _downloadState.value = null
+            throw ZenFreeUnavailable("Could not start Free in the sandbox: ${e.message ?: e.javaClass.simpleName}")
         }
 
         val boundPort = withTimeoutOrNull(STARTUP_TIMEOUT_MS) {
@@ -138,12 +164,54 @@ object ZenFreeTransport {
             }
         } ?: run {
             runCatching { started.close() }
-            throw ZenFreeUnavailable("The OpenCode free transport did not report a port in time.")
+            _downloadState.value = null
+            throw ZenFreeUnavailable("Free did not start in the sandbox in time. Try again in a moment.")
         }
 
         process = started
         port = boundPort
+        _downloadState.value = null
         loopbackBaseUrl(boundPort)
+    }
+
+    /** First-use setup: sandbox runtime ready (network on) and the CLI binary installed. */
+    private suspend fun ensureReadyAndCli(box: SandboxPort) {
+        val ready = box.awaitReady(ENDPOINT_TIMEOUT_MS) as? SandboxStatus.Ready
+            ?: throw ZenFreeUnavailable("The sandbox is still being set up. Wait a moment, then try Free again.")
+        if (!ready.network) {
+            throw ZenFreeUnavailable("Sandbox networking is off, so Free cannot be reached. Turn it on in Settings › Sandbox.")
+        }
+        val found = detectOpencode(box)
+        if (found == null) {
+            installCli(box)
+        } else {
+            opencodePath = found
+            cliPresent = true
+        }
+    }
+
+    /** Install the sandbox CLI the forwarder borrows its runtime from; throws a plain reason on failure. */
+    private suspend fun installCli(box: SandboxPort) {
+        val result = runCatching {
+            box.run(
+                workspace = WORKSPACE,
+                argv = listOf("sh", "-c", "curl -fsSL https://opencode.ai/install | bash"),
+                cwd = null,
+                timeoutMs = INSTALL_TIMEOUT_MS,
+                onProgress = {},
+            )
+        }.getOrNull() ?: throw ZenFreeUnavailable("Could not download the sandbox for Free. Check your connection and try again.")
+        val found = if (result.exitCode == 0) {
+            detectOpencode(box)
+        } else {
+            null
+        }
+        if (found == null) {
+            opencodePath = null
+            throw ZenFreeUnavailable("Could not download the sandbox for Free. Check your connection and try again.")
+        }
+        opencodePath = found
+        cliPresent = true
     }
 
     /**
@@ -174,6 +242,7 @@ object ZenFreeTransport {
 
     private const val ENDPOINT_TIMEOUT_MS = 60_000L
     private const val DETECT_TIMEOUT_MS = 20_000L
+    private const val INSTALL_TIMEOUT_MS = 300_000L
     private const val STARTUP_TIMEOUT_MS = 20_000L
     private const val MAX_STARTUP_LINES = 50
 

@@ -178,12 +178,12 @@ object Vendors {
             "nvidia-nim", "NVIDIA NIM", listOf(ProviderModelFactory.NVIDIA_NIM_BASE_URL), ProviderModelFactory.KIND_NVIDIA_NIM,
             keyUrl = "https://build.nvidia.com/",
         ),
-        // Zen's anonymous free tier: calls ride the in-sandbox Bun forwarder with the
+        // Free tier in the Linux sandbox: calls ride the in-sandbox Bun forwarder with the
         // keyless `public` token, so there is no key to issue and no keyUrl. The chat URL
         // below is the form preset / kind-inference signal only; calls never go there
-        // directly (see ZenFreeModel). Requires opencode installed in the Linux sandbox.
+        // directly (see ZenFreeModel). Named "Free" in visuals (see FreeProvider).
         Vendor(
-            "opencode-free", "OpenCode Free (in sandbox)",
+            "free", "Free",
             listOf(ProviderModelFactory.ZEN_FREE_BASE_URL), ProviderModelFactory.KIND_ZEN_FREE,
         ),
         Vendor(

@@ -464,6 +464,8 @@ class ChatState(
         val stateFlow = MutableStateFlow<TaskState>(TaskState.Idle)
         var cardId: String? = null
         var streamId: String? = null
+        /** True while [streamId] is a live preview bubble (not yet the terminal answer). */
+        var streamLive: Boolean = false
         var runId: String? = null
         var resultMsgId: String? = null
         /**
@@ -1778,8 +1780,12 @@ class ChatState(
             evidenceTaskId = taskId,
         )
         if (live) {
-            items += ChatItem.Msg(bubble)
-            session?.resultMsgId = bubble.id
+            // Reuse the live preview bubble in place when there is one (same
+            // position, message just becomes the final answer); otherwise append.
+            if (session == null || !promoteTaskStream(session, bubble)) {
+                items += ChatItem.Msg(bubble)
+                session?.resultMsgId = bubble.id
+            }
             speakReply(text)
         }
         persist(
@@ -2453,14 +2459,11 @@ class ChatState(
                 if (shownPreview != null) {
                     session.thinkingNow = false
                     upsertTaskStream(session, shownPreview)
-                } else if (preview != null || s.tool != null) {
-                    // A tool-call step's streamed text is only that step's
-                    // progress note, not an answer (and a whitespace-only
-                    // preview is no answer either). Drop the live bubble here so
-                    // notes are replaced at the next step and never linger
-                    // beside the final answer.
-                    removeTaskStream(session)
                 }
+                // preview == null (waiting for the model) or a tool step with no
+                // streamed text keeps whatever bubble is already up: it is the
+                // same live line, text swapped in place on the next preview,
+                // dropped only at finishTaskCard / promoted at the terminal.
                 if (session.cardId != null) {
                     updateTaskCard(session) { it.copy(phase = TaskPhase.Running, steps = liveSteps(session, TaskPhase.Running)) }
                 } else if (s.tool != null) {
@@ -2609,9 +2612,15 @@ class ChatState(
         }
         finishTaskCard(session, TaskPhase.Done)
         // The answer itself arrives as a FrontDesk report (deliverReport ->
-        // resultReport, verbatim under the turns lock). Only a task the desk
-        // is not tracking has no report coming; speak it here instead.
-        if (frontDesk?.tracks(session.taskId) != true) resultReport(session.taskId, answer, session.conversationId, session.generation, systemType = "succeeded")
+        // resultReport, verbatim under the turns lock), which promotes the live
+        // bubble in place. Only a task the desk is not tracking has no report
+        // coming; speak it here instead. If the front desk tracks it but never
+        // reports (blank answer), drop the stale preview rather than leaving it.
+        if (frontDesk?.tracks(session.taskId) != true) {
+            resultReport(session.taskId, answer, session.conversationId, session.generation, systemType = "succeeded")
+        } else if (answer.isBlank()) {
+            removeTaskStream(session)
+        }
         refreshBusy()
     }
 
@@ -2622,8 +2631,10 @@ class ChatState(
         finishTaskCard(session, TaskPhase.Failed)
         if (frontDesk?.tracks(session.taskId) != true) {
             val text = if (reason.isBlank()) "Not finished" else "Not finished\n$reason"
-            val bubble = ChatMsg(role = Role.Assistant, text = text, timeMs = System.currentTimeMillis())
             if (session.isLiveHere()) {
+                // finishTaskCard(Failed) already dropped the live preview, so
+                // this appends a fresh result bubble (previous behaviour).
+                val bubble = ChatMsg(role = Role.Assistant, text = text, timeMs = System.currentTimeMillis())
                 items += ChatItem.Msg(bubble)
                 session.resultMsgId = bubble.id
             }
@@ -2736,7 +2747,11 @@ class ChatState(
         } else {
             val m = ChatMsg(role = Role.Assistant, text = text, timeMs = System.currentTimeMillis())
             session.streamId = m.id
-            items += ChatItem.Msg(m)
+            session.streamLive = true
+            // Put the live line before the task card (which is appended below), so its
+            // place is stable across steps and matches restored order (answer, then card).
+            val cardIdx = session.cardId?.let { cid -> items.indexOfFirst { it is ChatItem.Task && it.card.id == cid } } ?: -1
+            if (cardIdx >= 0) items.add(cardIdx, ChatItem.Msg(m)) else items += ChatItem.Msg(m)
         }
     }
 
@@ -2745,6 +2760,26 @@ class ChatState(
         val idx = items.indexOfFirst { it is ChatItem.Msg && it.msg.id == id }
         if (idx >= 0) items.removeAt(idx)
         session.streamId = null
+        session.streamLive = false
+    }
+
+    /** The live preview bubble's index, or -1. */
+    private fun streamIndex(session: TaskSession): Int =
+        session.streamId?.let { id -> items.indexOfFirst { it is ChatItem.Msg && it.msg.id == id } } ?: -1
+
+    /**
+     * Terminal text replaces the live preview in place (same bubble/id/position,
+     * with the result metadata), so the final answer never spawns a second box
+     * below the card. Returns true when a live bubble was reused.
+     */
+    private fun promoteTaskStream(session: TaskSession, msg: ChatMsg): Boolean {
+        if (!session.streamLive) return false
+        val idx = streamIndex(session)
+        if (idx < 0) return false
+        items[idx] = ChatItem.Msg(msg.copy(id = (items[idx] as ChatItem.Msg).msg.id))
+        session.streamLive = false
+        session.resultMsgId = items[idx].let { (it as ChatItem.Msg).msg.id }
+        return true
     }
 
     private fun liveSteps(session: TaskSession, phase: TaskPhase): List<TaskStep> {
@@ -2848,10 +2883,11 @@ class ChatState(
 
     private fun finishTaskCard(session: TaskSession, phase: TaskPhase) {
         removeWork(session)
-        // The streamed preview bubble is a live view of the running task, not
-        // the final answer: drop it here so the result/failure bubble appended
-        // by the finish paths is the only copy of the terminal text.
-        removeTaskStream(session)
+        // Drop the live preview bubble on cancelled/tracked-failed finishes
+        // (no terminal text will reuse it: cancelled says nothing in chat,
+        // a tracked failure is explained by the desk notice bubble). A Done
+        // finish keeps it live until resultReport promotes it in place.
+        if (session.streamLive && phase != TaskPhase.Done) removeTaskStream(session)
         val idx = taskCardIndex(session)
         if (idx >= 0) {
             val card = (items[idx] as ChatItem.Task).card

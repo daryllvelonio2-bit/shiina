@@ -38,6 +38,7 @@ val VENDOR_CATALOG: List<VendorCatalogEntry> = listOf(
     VendorCatalogEntry("Anthropic", ProviderModelFactory.KIND_ANTHROPIC, "Chat"),
     VendorCatalogEntry("Google", ProviderModelFactory.KIND_GEMINI, "Chat"),
     VendorCatalogEntry("NVIDIA NIM", ProviderModelFactory.KIND_NVIDIA_NIM, "Chat"),
+    VendorCatalogEntry(ProviderModelFactory.FREE_PROVIDER_NAME, ProviderModelFactory.KIND_ZEN_FREE, "Chat"),
     VendorCatalogEntry("Custom endpoint", ProviderModelFactory.KIND_OPENAI_COMPAT, "Chat"),
 )
 

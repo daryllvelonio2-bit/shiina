@@ -616,7 +616,9 @@ fun ChatScreen(
         MainModelSheet(
             state = state,
             defaultModel = ProviderStore.loadMainModel(context),
-            options = providers.flatMap { p -> p.models.map { ModelOption(model = it, provider = p.name) } },
+            options = providers.flatMap { p ->
+                p.models.map { ModelOption(model = it, provider = com.example.shiina.settings.FreeProvider.tag(p)) }
+            },
             onDismiss = { showModel = false },
             onPick = { model ->
                 state.chatModel = model

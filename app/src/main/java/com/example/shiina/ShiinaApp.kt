@@ -125,6 +125,7 @@ import com.example.shiina.settings.SettingsRoute
 import com.example.shiina.settings.SettingsState
 import com.example.shiina.settings.VendorDetailPage
 import com.example.shiina.settings.VendorDirectoryPage
+import com.example.shiina.settings.FreeDownloadPage
 import com.example.shiina.settings.VendorFormPage
 import com.example.shiina.setup.ModelSetupPage
 import com.example.shiina.setup.phoneReadyNow
@@ -150,7 +151,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog }
+enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog }
 
 /** Intents MainActivity hands to the root (share-in, self-screen): offered in onCreate/onNewIntent, consumed once each by the root's collector. A channel (not a polled slot) so the root never busy-polls and no intent arriving mid-handling is overwritten. */
 object PendingIntents {
@@ -160,7 +161,7 @@ object PendingIntents {
 data class NavEntry(val route: Route, val param: String = "")
 
 private val PLAIN_ROUTES = setOf(
-    Route.Settings, Route.Advanced, Route.Models, Route.Providers, Route.AddProvider, Route.VendorDetail, Route.VendorForm,
+    Route.Settings, Route.Advanced, Route.Models, Route.Providers, Route.AddProvider, Route.VendorDetail, Route.VendorForm, Route.FreeDownload,
     Route.RolePicker, Route.Permissions, Route.PhoneControl, Route.PhoneOps, Route.AppAccess, Route.AppPace,
     Route.SelfCheck, Route.Appearance, Route.About, Route.Licenses,
     Route.PhoneSetup, Route.PermissionsSetup, Route.Feature,
@@ -1070,9 +1071,37 @@ fun ShiinaRoot() {
                     Route.AddProvider -> VendorDirectoryPage(
                         settings,
                         onBack = { pop() },
-                        onPickVendor = { push(Route.VendorDetail, it) },
+                        // Free needs no form: tapping it goes straight to the download page.
+                        onPickVendor = { name ->
+                            if (name == com.example.shiina.settings.ProviderModelFactory.FREE_PROVIDER_NAME) {
+                                push(Route.FreeDownload)
+                            } else {
+                                push(Route.VendorDetail, name)
+                            }
+                        },
                         onPlaceholder = { push(Route.Feature, it) },
                         onPickWay = { push(Route.VendorForm, it) },
+                    )
+                    Route.FreeDownload -> FreeDownloadPage(
+                        onBack = { pop() },
+                        onSaved = { p: ProviderInfo ->
+                            val at = settings.providers.indexOfFirst { it.name == p.name }
+                            if (at >= 0) settings.providers[at] = p else settings.providers += p
+                            ProviderStore.save(
+                                context,
+                                StoredProvider(
+                                    name = p.name,
+                                    baseUrl = p.baseUrl,
+                                    apiKey = p.apiKey,
+                                    models = p.models,
+                                    kind = p.kind,
+                                ),
+                            )
+                        },
+                        onDone = {
+                            val idx = stack.indexOfLast { it.route == Route.Models }
+                            if (idx >= 0) { while (stack.size > idx + 1) stack.removeAt(stack.lastIndex) } else pop()
+                        },
                     )
                     Route.VendorDetail -> VendorDetailPage(
                         vendorName = entry.param,

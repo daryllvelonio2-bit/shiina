@@ -62,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -110,6 +111,8 @@ import com.example.shiina.setup.rememberAccessRows
 import com.example.shiina.setup.runtimeFor
 import com.example.shiina.setup.settingsIntentFor
 import com.example.shiina.setup.unwrapActivity
+import com.example.shiina.files.SandboxPortImpl
+import com.example.shiina.files.sandbox.ZenFreeTransport
 import com.example.shiina.core.model.ListFailure
 import com.example.shiina.core.model.ModelListResult
 import com.example.shiina.memory.MemoryRuntime
@@ -161,7 +164,13 @@ val CATALOG = listOf(
 fun rolePickerChoices(providers: List<ProviderInfo>, catalog: List<CatalogModel> = CATALOG): List<CatalogModel> {
     val catalogById = catalog.associateBy { it.id }
     return (providers.flatMap { p ->
-        p.models.map { id -> CatalogModel(id, p.name, catalogById[id]?.tags ?: "From ${p.name}") }
+        p.models.map { id ->
+            CatalogModel(
+                id,
+                FreeProvider.displayName(p.name),
+                catalogById[id]?.tags ?: FreeProvider.tag(p),
+            )
+        }
     } + catalog)
         .filter { it.id.isNotBlank() }
         .distinctBy { it.id }
@@ -464,10 +473,12 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
         GroupCard {
             if (state.mainModel != null) {
                 val m = CATALOG.firstOrNull { it.id == state.mainModel }
+                val owner = state.providers.firstOrNull { state.mainModel in it.models }
                 val providerName = m?.provider
-                    ?: state.providers.firstOrNull { state.mainModel in it.models }?.name
+                    ?: owner?.let { FreeProvider.displayName(it.name) }
                     ?: ""
-                ListRow("Main model", subtitle = "${state.mainModel} · $providerName", icon = Icons.Filled.AutoAwesome, first = true, chevron = true) { onOpenRole("Main model") }
+                val tag = owner?.let { FreeProvider.tag(it) }
+                ListRow("Main model", subtitle = "${state.mainModel} · ${tag ?: providerName}", icon = Icons.Filled.AutoAwesome, first = true, chevron = true) { onOpenRole("Main model") }
             } else {
                 ListRow("Main model", icon = Icons.Filled.AutoAwesome, value = "Not set", first = true) { onOpenRole("Main model") }
             }
@@ -678,14 +689,18 @@ fun ProvidersPage(state: SettingsState, onBack: () -> Unit, onAddProvider: () ->
         GroupCard {
             ListRow("This phone · free", subtitle = "Can do: $listenLabel · $speakLabel", icon = Icons.Filled.PhoneAndroid, first = true) { onPlaceholder(Feature.VOICE) }
             state.providers.forEachIndexed { idx, p ->
+                val free = FreeProvider.isFree(p)
                 ListRow(
-                    title = p.name,
+                    title = FreeProvider.displayName(p.name),
                     subtitle = "Can do: ${p.canDo}\nConnected · ${p.models.size} models" + if (state.mainModel in p.models) " · used as Main model" else "",
                     icon = null, first = false,
                     onClick = { pendingDelete = p },
                     trailing = {
                         Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(c.fetchFill()), contentAlignment = Alignment.Center) {
-                            Text(p.name.take(1), style = ShiinaType.Caption.copy(fontWeight = FontWeight.Bold), color = c.ink)
+                            Text(
+                                (if (free) ProviderModelFactory.FREE_PROVIDER_NAME else p.name).take(1),
+                                style = ShiinaType.Caption.copy(fontWeight = FontWeight.Bold), color = c.ink,
+                            )
                         }
                     },
                 )
@@ -707,7 +722,7 @@ fun ProvidersPage(state: SettingsState, onBack: () -> Unit, onAddProvider: () ->
     if (target != null) {
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            title = { Text(target.name, style = ShiinaType.BodyStrong, color = c.ink) },
+            title = { Text(FreeProvider.displayName(target.name), style = ShiinaType.BodyStrong, color = c.ink) },
             text = {
                 Column {
                     Text("Can do: ${target.canDo}", style = ShiinaType.Caption, color = c.ink3)
@@ -835,6 +850,9 @@ private fun Vendor.owns(p: ProviderInfo): Boolean =
  * those need a second account, its official address (a capsule per address,
  * plus "enter your own"), and where a key is issued. Continuing opens the same
  * key form as before, preset to the address picked here.
+ *
+ * The free (in-sandbox) vendor never reaches this page: the directory routes
+ * it straight to [FreeDownloadPage] (no key, no form).
  */
 @Composable
 fun VendorDetailPage(vendorName: String, onBack: () -> Unit, onContinue: (String, String) -> Unit) {
@@ -939,6 +957,103 @@ private fun listFailureText(reason: ListFailure): String = when (reason) {
 private fun vendorKind(vendor: String, preset: String): String {
     if (preset == "Custom") return ProviderModelFactory.KIND_OPENAI_COMPAT
     return vendorKindFor(vendor)
+}
+
+/**
+ * The Free provider's whole add flow: no name or key form. Tapping Free in the
+ * catalogue lands here, saves the provider with its catalogued models, and
+ * shows "Downloading sandbox…" while the sandbox runtime and CLI install in
+ * the background (the transport does the work; this page only watches its
+ * state). When the download finishes the page becomes the saved summary;
+ * a failure shows the plain reason and a retry.
+ */
+@Composable
+fun FreeDownloadPage(onBack: () -> Unit, onSaved: (ProviderInfo) -> Unit, onDone: () -> Unit) {
+    val c = LocalShiinaColors.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var phase by remember { mutableStateOf("downloading") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var savedModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    // Live download line from the transport ("Downloading sandbox…" … null).
+    val download by ZenFreeTransport.downloadState.collectAsState()
+
+    fun run() {
+        if (phase == "downloading") return
+        phase = "downloading"
+        error = null
+        scope.launch(Dispatchers.IO) {
+            try {
+                ZenFreeTransport.bind(context)
+                val sandbox = SandboxPortImpl(context.applicationContext)
+                if (!sandbox.networkAllowed()) sandbox.setNetworkAllowed(true)
+                // ensureStarted prepares the runtime and installs the CLI when
+                // missing; it returns the loopback base once the forwarder is up.
+                ZenFreeTransport.ensureStarted()
+                val models = com.example.shiina.core.model.ZenFreeCatalog.ids
+                withContext(Dispatchers.Main) {
+                    savedModels = models
+                    phase = "saved"
+                    onSaved(
+                        ProviderInfo(
+                            name = ProviderModelFactory.FREE_PROVIDER_NAME,
+                            models = models,
+                            baseUrl = ProviderModelFactory.ZEN_FREE_BASE_URL,
+                            apiKey = "",
+                            kind = ProviderModelFactory.KIND_ZEN_FREE,
+                        ),
+                    )
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    phase = "failed"
+                    error = "Could not set up the sandbox for Free. Check your connection, then try again."
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { run() }
+
+    PlainPage(title = ProviderModelFactory.FREE_PROVIDER_NAME, onBack = onBack) {
+        if (phase == "downloading") {
+            GroupCard {
+                ListRow(
+                    download ?: "Downloading sandbox…",
+                    subtitle = "Free runs in your Linux sandbox. Nothing to type — this finishes on its own.",
+                    first = true, chevron = false,
+                )
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = c.accent,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+            FooterNote("Leave this page any time — the download keeps going in the background.")
+        } else if (phase == "saved") {
+            GroupCard {
+                ListRow("Saved · models read: ${savedModels.size}", first = true, chevron = false)
+                ListRow(
+                    "First model",
+                    subtitle = savedModels.firstOrNull() ?: "",
+                    value = "From sandbox",
+                    chevron = false,
+                )
+                ListRow("${ProviderModelFactory.canDoFor()} · ${savedModels.size}", chevron = false)
+            }
+            Spacer(Modifier.height(12.dp))
+            ShiinaButton("Done", onDone)
+        } else {
+            GroupCard {
+                ListRow("Couldn't set up Free", subtitle = error ?: "", first = true, chevron = false)
+            }
+            Spacer(Modifier.height(12.dp))
+            ShiinaButton("Try again", { run() })
+        }
+    }
 }
 
 @Composable

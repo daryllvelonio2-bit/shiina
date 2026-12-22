@@ -184,7 +184,7 @@ fun ModelsParityRoot(
                 providers.forEachIndexed { idx, provider ->
                     val isMain = mainModel != null && mainModel in provider.models
                     ListRow(
-                        title = provider.name,
+                        title = com.example.shiina.settings.FreeProvider.displayName(provider.name),
                         subtitle = listOfNotNull(
                             ProviderModelFactory.kindOf(provider).takeIf { it.isNotBlank() },
                             provider.baseUrl.takeIf { it.isNotBlank() },
@@ -312,7 +312,7 @@ fun ModelsParityRoot(
                         ).joinToString(" · ").ifBlank { "—" }
                         ListRow("Roles", value = rolesHeld, chevron = false)
                         provider.models.forEach { model ->
-                            ListRow(model, subtitle = provider.name, chevron = false)
+                            ListRow(model, subtitle = com.example.shiina.settings.FreeProvider.tag(provider), chevron = false)
                         }
                         LabeledField("Rename provider", renameText, provider.name) { renameText = it }
                         ShiinaButton(
@@ -361,7 +361,7 @@ fun ModelsParityRoot(
         }
         ParitySection("All models", "AllModels" in expanded, { toggle("AllModels") }) {
             val allModels = providers.flatMap { provider ->
-                provider.models.map { model -> model to provider.name }
+                provider.models.map { model -> model to com.example.shiina.settings.FreeProvider.tag(provider) }
             }
             if (allModels.isEmpty()) {
                 ListRow(
@@ -420,7 +420,7 @@ fun ModelsParityRoot(
                 SettingsPrefs.setTtsModel(context, null)
             }
             providers.flatMap { provider ->
-                provider.models.filter { it.isNotBlank() }.map { model -> model to provider.name }
+                provider.models.filter { it.isNotBlank() }.map { model -> model to com.example.shiina.settings.FreeProvider.tag(provider) }
             }.forEach { (model, owner) ->
                 RadioRow(
                     title = model,
@@ -441,7 +441,7 @@ fun ModelsParityRoot(
                 )
             } else {
                 fallbackChain.forEachIndexed { idx, (provider, model) ->
-                    ListRow(model, subtitle = provider.name, first = idx == 0, chevron = false)
+                    ListRow(model, subtitle = com.example.shiina.settings.FreeProvider.tag(provider), first = idx == 0, chevron = false)
                 }
             }
         }
