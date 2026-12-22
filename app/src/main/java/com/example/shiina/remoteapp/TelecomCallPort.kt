@@ -2,8 +2,10 @@ package com.example.shiina.remoteapp
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.telecom.TelecomManager
 import android.telecom.VideoProfile
+import android.telephony.TelephonyManager
 import com.example.shiina.calls.CallStateHolder
 import com.example.shiina.calls.realSimList
 import com.example.shiina.core.calls.PhoneCallPort
@@ -48,6 +50,12 @@ class TelecomCallPort(context: Context) : PhoneCallPort {
         task: PhoneCallTask?,
         ownerConversationId: String?,
     ): JsonObject {
+        // IMP-143: system emergency-number check (region-aware) in front
+        // of the pure shape blocker — 911/112/999 literals miss regional
+        // codes (e.g. 117/110/000) and formatted variants.
+        if (isEmergencyNumber(app, number)) {
+            return result(false, "Emergency numbers cannot be dialled from this tool")
+        }
         dialBlocker(number)?.let { blocker ->
             return result(false, blocker)
         }
@@ -181,6 +189,19 @@ class TelecomCallPort(context: Context) : PhoneCallPort {
                 return "Emergency numbers cannot be dialled from this tool"
             }
             return null
+        }
+
+        /** Region-aware emergency check (IMP-143): TelephonyManager on
+         *  API 26+, literal fallbacks below. Service/context problems
+         *  fall through to [dialBlocker]'s literal check, never crash. */
+        internal fun isEmergencyNumber(context: Context, number: String): Boolean {
+            val digits = number.filter { it.isDigit() }
+            if (digits.isEmpty()) return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+                if (tm != null && runCatching { tm.isEmergencyNumber(digits) }.getOrDefault(false)) return true
+            }
+            return digits == "911" || digits == "112" || digits == "999"
         }
     }
 }

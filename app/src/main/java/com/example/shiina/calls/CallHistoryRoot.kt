@@ -136,13 +136,22 @@ fun CallHistoryRoot(
                             onClick = {
                                 val f = File(record.audioPath)
                                 if (f.isFile) {
-                                    runCatching {
-                                        appContext.startActivity(
-                                            Intent(Intent.ACTION_VIEW).apply {
-                                                setDataAndType(Uri.fromFile(f), "audio/*")
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
+                                    // IMP-143: FileProvider URI — Uri.fromFile
+                                    // throws FileUriExposedException on API 24+.
+                                    val uri = runCatching {
+                                        androidx.core.content.FileProvider.getUriForFile(
+                                            appContext, appContext.packageName + ".fileprovider", f,
                                         )
+                                    }.getOrNull()
+                                    if (uri != null) {
+                                        runCatching {
+                                            appContext.startActivity(
+                                                Intent(Intent.ACTION_VIEW).apply {
+                                                    setDataAndType(uri, "audio/*")
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             },
