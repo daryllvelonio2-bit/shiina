@@ -201,7 +201,7 @@ class MemoryStoreDb(
                 if (existing == null) {
                     db.update(INSERT_RECORD, bind(clean))
                 } else {
-                    db.update(UPDATE_RECORD, bind(clean) + listOf(clean.id))
+                    db.update(UPDATE_RECORD, bind(clean).drop(1) + listOf(clean.id))
                 }
             }
             reloadIndex()

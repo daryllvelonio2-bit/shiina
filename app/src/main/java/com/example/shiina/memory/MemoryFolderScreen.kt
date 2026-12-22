@@ -110,10 +110,13 @@ fun MemoryFolderRoot(
         },
         onBack = onBack,
         right = {
-            Text(
-                "⋯", style = ShiinaType.Body, color = c.ink,
-                modifier = Modifier.clickable { menuFor = "root" }.padding(horizontal = 12.dp, vertical = 8.dp),
-            )
+            Box(
+                Modifier.size(40.dp)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) { menuFor = "root" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("⋯", style = ShiinaType.Body, color = c.ink)
+            }
             Box {
                 DropdownMenu(expanded = menuFor == "root", onDismissRequest = { menuFor = null }) {
                     DropdownMenuItem(text = { Text("New folder") }, onClick = { menuFor = null; creatingFolder = true })
@@ -189,10 +192,13 @@ fun MemoryFolderRoot(
                                 icon = ShiinaIcons.Folder,
                                 onClick = { folder = path },
                                 trailing = {
-                                    Text(
-                                        "⋯", style = ShiinaType.Body, color = c.ink3,
-                                        modifier = Modifier.clickable { menuFor = "folder:$path" }.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    )
+                                    Box(
+                                        Modifier.size(40.dp)
+                                            .clickable(role = androidx.compose.ui.semantics.Role.Button) { menuFor = "folder:$path" },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("⋯", style = ShiinaType.Body, color = c.ink3)
+                                    }
                                 },
                             )
                             DropdownMenu(expanded = menuFor == "folder:$path", onDismissRequest = { menuFor = null }) {
@@ -215,10 +221,13 @@ fun MemoryFolderRoot(
                                 icon = ShiinaIcons.Doc,
                                 onClick = { editingRecord = rec },
                                 trailing = {
-                                    Text(
-                                        "⋯", style = ShiinaType.Body, color = c.ink3,
-                                        modifier = Modifier.clickable { menuFor = rec.id }.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    )
+                                    Box(
+                                        Modifier.size(40.dp)
+                                            .clickable(role = androidx.compose.ui.semantics.Role.Button) { menuFor = rec.id },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("⋯", style = ShiinaType.Body, color = c.ink3)
+                                    }
                                 },
                             )
                             DropdownMenu(expanded = menuFor == rec.id, onDismissRequest = { menuFor = null }) {
