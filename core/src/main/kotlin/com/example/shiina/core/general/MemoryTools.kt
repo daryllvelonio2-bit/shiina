@@ -3,6 +3,8 @@ package com.example.shiina.core.general
 import com.example.shiina.core.screen.observation.ObsKind
 import com.example.shiina.core.screen.observation.Observation
 import com.example.shiina.core.learn.memory.Change
+import com.example.shiina.core.learn.memory.MemoryRecord
+import com.example.shiina.core.learn.memory.RecordScope
 import com.example.shiina.core.learn.memory.MemoryContext
 import com.example.shiina.core.learn.memory.MemoryIndex
 import com.example.shiina.core.learn.memory.MemoryKind
