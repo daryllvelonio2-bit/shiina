@@ -201,8 +201,8 @@ class RemoteHostHolder(context: Context, chat: ChatState) {
         desk = false,
         files = true,
         records = true,
-        companion = false,
-        history = false,
+        companion = true,
+        history = true,
     )
 
     /** The one bridge registry the socket, MCP and relay handle all serve. */
@@ -233,10 +233,16 @@ class RemoteHostHolder(context: Context, chat: ChatState) {
             tasks = bridge,
             serverVersion = "shiina-${BuildConfig.VERSION_NAME}",
             device = RemoteDeviceAccessFactory.create(app),
-            history = null,
+            history = com.example.shiina.companion.PhoneHistory(
+                app,
+                com.example.shiina.chat.ConversationStore.of(app),
+                enabledPref = { CompanionPrefs.load(app).historyEnabled },
+            ),
             records = ChatRunExportSource(app, bridge),
             calls = TelecomCallPort(app),
-            companion = null,
+            companion = com.example.shiina.companion.RemoteConversationReader(
+                com.example.shiina.chat.ConversationStore.of(app),
+            ),
             log = taskLog,
             miniapps = { MiniAppsRuntime.get(app).port },
             miniappInstall = { content -> MiniAppTransfer.install(app, content, AppOrigin.Imported) },

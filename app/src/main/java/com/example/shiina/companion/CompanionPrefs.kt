@@ -39,6 +39,8 @@ import java.security.SecureRandom
 data class CompanionConfig(
     val lanEnabled: Boolean = false,
     val port: Int = DEFAULT_PORT,
+    /** `/history/*` + companion console serving switch (phone-side); default on. */
+    val historyEnabled: Boolean = true,
     /** Access token, in memory only after load; persisted sealed (`tokenSealed`, P236) — legacy plaintext migrates on first load. */
     val token: String? = null,
     val lastProbeAtMs: Long? = null,
@@ -76,6 +78,7 @@ object CompanionPrefs {
             }
             CompanionConfig(
                 lanEnabled = o.optBoolean("lanEnabled", false),
+                historyEnabled = o.optBoolean("historyEnabled", true),
                 port = o.optInt("port", CompanionConfig.DEFAULT_PORT)
                     .takeIf { it in 1024..65535 } ?: CompanionConfig.DEFAULT_PORT,
                 token = token,
@@ -102,6 +105,7 @@ object CompanionPrefs {
             f.parentFile?.mkdirs()
             val o = JSONObject()
                 .put("lanEnabled", config.lanEnabled)
+                .put("historyEnabled", config.historyEnabled)
                 .put("port", config.port)
             sealed?.let { o.put("tokenSealed", it) }
             config.lastProbeAtMs?.let { o.put("lastProbeAtMs", it) }
