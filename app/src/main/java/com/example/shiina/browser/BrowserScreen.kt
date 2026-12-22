@@ -35,6 +35,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -530,7 +531,7 @@ private fun Pendingprompts(store: BrowserStore) {
 private fun FindBar(tab: BrowserTab, onClose: () -> Unit) {
     val colors = LocalShiinaColors.current
     var query by remember { mutableStateOf("") }
-    var matchInfo by remember { mutableStateOf("" to "") }
+    var matchInfo by remember { mutableStateOf("") }
     DisposableEffect(tab.webView) {
         tab.webView?.setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
             matchInfo = if (numberOfMatches == 0 && isDoneCounting) "0/0"
@@ -559,8 +560,8 @@ private fun FindBar(tab: BrowserTab, onClose: () -> Unit) {
                 inner()
             },
         )
-        if (matchInfo.first.isNotEmpty()) {
-            Text(matchInfo.first, style = ShiinaType.Caption, color = colors.ink3)
+        if (matchInfo.isNotEmpty()) {
+            Text(matchInfo, style = ShiinaType.Caption, color = colors.ink3)
             Spacer(Modifier.width(4.dp))
         }
         TextButton(onClick = { tab.webView?.findNext(true) }) {

@@ -1375,16 +1375,11 @@ class WebPortImpl(private val store: BrowserStore) :
      *  polling, no busy-wait on the main dispatcher). */
     private suspend fun evalJsBlocking(wv: WebView, js: String, timeoutMs: Long): String? {
         return withTimeoutOrNull(timeoutMs) {
-            kotlinx.coroutines.suspendCancellableCoroutine { cont ->
-                withContext(Dispatchers.Main.immediate) {
+            withContext(Dispatchers.Main.immediate) {
+                kotlinx.coroutines.suspendCancellableCoroutine { cont ->
                     wv.evaluateJavascript(js) { v ->
                         if (cont.isActive) cont.resume(v)
                     }
-                }
-                cont.invokeOnCancellation {
-                    // evaluateJavascript has no cancel; the timeout simply
-                    // abandons the result — the page-side script may still
-                    // complete, but nothing reads it.
                 }
             }
         }
