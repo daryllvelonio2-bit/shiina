@@ -6,6 +6,7 @@ import com.example.shiina.core.learn.memory.MemoryKind
 import com.example.shiina.core.learn.memory.MemoryNote
 import com.example.shiina.core.learn.memory.MemoryStatus
 import com.example.shiina.core.learn.memory.MemoryStore
+import com.example.shiina.core.learn.memory.MemoryStoreDb
 import com.example.shiina.core.learn.memory.ProfileStore
 import com.example.shiina.core.learn.memory.TaskMemoryStore
 import com.example.shiina.core.learn.skills.SkillNote
@@ -67,6 +68,8 @@ class MemoryRuntime(context: Context) {
     private val app = context.applicationContext
 
     private var file: EncryptedMemoryFile? = null
+    private var storeDb: MemoryStoreDb? = null
+    private var persistence: SqliteMemoryPersistence? = null
     private var store: MemoryStore? = null
     private var profile: ProfileStore? = null
     private var taskMemoryFile: TaskMemoryFile? = null
@@ -103,7 +106,7 @@ class MemoryRuntime(context: Context) {
                 if (!itemsStarted) {
                     itemsStarted = true
                     scope.launch(Dispatchers.IO) {
-                        runCatching { store() }.getOrNull()?.items?.collect { _items.value = it }
+                        runCatching { store().items.collect { _items.value = it } }
                     }
                 }
             }
@@ -114,9 +117,21 @@ class MemoryRuntime(context: Context) {
     @Synchronized fun file(): EncryptedMemoryFile =
         file ?: EncryptedMemoryFile(app.filesDir, KeystoreKeyCipher(KEY_ALIAS), System::currentTimeMillis).also { file = it }
 
+    /** The SQLite store (P2): disk truth, metadata index in RAM. */
+    @Synchronized fun storeDb(): MemoryStoreDb =
+        storeDb ?: MemoryStoreDb(AndroidMemoryDb(app), System::currentTimeMillis).also { storeDb = it }
+
+    /** The SQLite persistence backend (P2: legacy blob -> SQLite migration on first load). */
+    @Synchronized fun persistence(): SqliteMemoryPersistence = persistence ?: SqliteMemoryPersistence(storeDb(), System::currentTimeMillis).also {
+        it.legacyMemoryItems = { runCatching { file().load() }.getOrDefault(emptyList()) }
+        it.legacyProfileLines = { profileLinesOf(runCatching { profile()?.snapshot().orEmpty() }.getOrDefault(emptyList())) }
+        persistence = it
+    }
+
+    /** The store every caller uses: same API as before P2, disk truth now SQLite. */
     @Synchronized fun store(): MemoryStore =
         store ?: MemoryStore(
-            file(), System::currentTimeMillis, { UUID.randomUUID().toString() },
+            persistence(), System::currentTimeMillis, { UUID.randomUUID().toString() },
         ).also { store = it }
 
     @Synchronized fun profile(): ProfileStore =
@@ -133,11 +148,15 @@ class MemoryRuntime(context: Context) {
      * The caller runs this on a background thread (first access reads from disk).
      */
     @Synchronized fun wipeAll() {
-        store().clearAll()
+        storeDb().clearAll()
         file().wipe()
         taskMemory().clearAll()
         taskMemoryFile().wipe()
         stripMemory(null)
+        // Rebuild the in-RAM store view over the now-empty DB (migration
+        // already marked done; the legacy blob is wiped above).
+        store = null
+        runCatching { store() }
     }
 
     /** These memories were deleted ([ids] null = all): result cards no longer mention them. */

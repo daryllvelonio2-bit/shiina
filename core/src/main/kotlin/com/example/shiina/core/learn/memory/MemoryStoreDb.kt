@@ -443,6 +443,20 @@ class MemoryStoreDb internal constructor(
 
     // ---- identity (L0) ----
 
+    /** Schema/marker metadata (`meta` table). */
+    fun metaValue(key: String): String? = synchronized(lock) {
+        db.queryOne("SELECT value FROM meta WHERE key = ?", listOf(key))?.get("value") as? String
+    }
+
+    fun setMeta(key: String, value: String) {
+        synchronized(lock) {
+            db.update(
+                "INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                listOf(key, value),
+            )
+        }
+    }
+
     fun identityBody(): String = synchronized(lock) {
         (db.queryOne("SELECT body FROM identity WHERE id = 1")?.get("body") as? String).orEmpty()
     }
@@ -487,6 +501,18 @@ class MemoryStoreDb internal constructor(
             if (integrity.any { it != "ok" }) out += "integrity_check: $integrity"
         }.onFailure { out += "integrity_check failed: ${it.message}" }
         return out
+    }
+
+    /** "Clear all memory": every record, denied fingerprint, and trash row gone. */
+    fun clearAll() {
+        synchronized(lock) {
+            db.transaction {
+                db.update("DELETE FROM records")
+                db.update("DELETE FROM denied")
+                db.update("DELETE FROM trash")
+            }
+        }
+        reloadIndex()
     }
 
     fun close() { db.close() }

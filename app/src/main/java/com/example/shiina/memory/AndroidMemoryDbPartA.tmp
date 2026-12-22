@@ -1,0 +1,18 @@
+package com.example.shiina.memory
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import com.example.shiina.core.learn.memory.MemoryDb
+
+/**
+
+[tool argument clipped when replayed: middle omitted]
+
+                    )
+                }
+                out += row
+            }
+        }
+        return out
+    }

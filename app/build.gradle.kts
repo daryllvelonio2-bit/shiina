@@ -126,4 +126,7 @@ dependencies {
     // Pure JSON helpers in settings stores (Provider/Memory/MCP/Skills) round-trip
     // through org.json on the JVM: android.jar's stub throws "not mocked" there.
     testImplementation(libs.org.json)
+    // P2 memory tests run the SQLite store over JDBC on the JVM (the shipped
+    // app uses Android's framework SQLite through the same seam).
+    testImplementation(libs.sqlite.jdbc)
 }
