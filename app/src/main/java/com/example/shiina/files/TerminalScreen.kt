@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -564,10 +565,10 @@ fun TerminalRoot(
             Box(
                 // Opaque: the glass-theme surface is translucent (0.88) and
                 // lets the wallpaper wash through the cell grid.
-                // Fixed size, never panned: the PTY is sized to this surface
-                // (measuredCols/measuredRows) and clipToBounds pins the frame
-                // to it, so neither sideways nor upwards scrolling can pull
-                // the view away from a full-screen TUI's frame.
+                // Frame sized to the PTY grid (measuredCols/measuredRows)
+                // and clipToBounds pins it to this surface, so neither
+                // sideways nor upwards scrolling can pull the view away
+                // from a full-screen TUI's frame.
                 modifier = Modifier.weight(1f).fillMaxWidth().background(c.surface.copy(alpha = 1f))
                     .clipToBounds()
                     .onSizeChanged { surfaceWidthPx = it.width; surfaceHeightPx = it.height },
@@ -592,7 +593,22 @@ fun TerminalRoot(
                                 onLongPress = { offset -> onTerminalTap(offset, 2) },
                             )
                         }
-                        .padding(12.dp),
+                        .padding(12.dp)
+                        // Alt-screen frames are pinned: the column's minimum
+                        // height is the full PTY grid height, so the clip box
+                        // below shows all of it. (A shorter minimum sized the
+                        // column to the surface, and its last rows — a TUI's
+                        // status line — were aligned by Text's first-baseline
+                        // layout, falling below the clip bottom.)
+                        .then(
+                            if (termSnapshot.altScreen) {
+                                Modifier.heightIn(
+                                    min = with(density) {
+                                        (measuredRows * cellHeightPx + padPx * 2).toDp()
+                                    },
+                                )
+                            } else Modifier,
+                        ),
                 ) {
                     Text(
                         termAnnotated,
@@ -808,7 +824,11 @@ fun TerminalRoot(
             }
             if (supported) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 20.dp),
+                    // Same height as the live terminal's extra-keys bar, so
+                    // the pre-shell log surface measures as tall as the
+                    // live surface and the shell opens at the live grid.
+                    modifier = Modifier.heightIn(min = TERM_BOTTOM_BAR_HEIGHT).fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -834,6 +854,17 @@ fun TerminalRoot(
 }
 
 private val ESC_B = byteArrayOf(27)
+
+/**
+ * Height of the terminal's bottom bar: two 40dp extra-key rows plus 20dp
+ * clearance. The pre-shell log branch gives its bottom row this same
+ * height, so the surface measured before the shell opens is exactly as
+ * tall as the live surface it then fills. With the shorter log bar the
+ * shell opened ~2 rows taller than the live surface, and a full-screen
+ * TUI's last rows (opencode's status line) painted below the surface
+ * and clipped — the grid the shell opens at must be the live grid.
+ */
+private val TERM_BOTTOM_BAR_HEIGHT = 100.dp
 
 /** Per-cell rendition from SGR: ARGB colours (null = theme default) plus text attributes. */
 internal data class TermCellStyle(
