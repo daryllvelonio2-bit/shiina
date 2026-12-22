@@ -35,6 +35,11 @@ class DeskToolExecutor(
     private val clock: () -> Long,
     private val conversationId: String,
     private val onDispatched: (DeskTaskEntry) -> Unit = {},
+    /**
+     * P3 talker gate: show one pending-save card and suspend for the user's
+     * scope choice; null = unavailable/no answer. Null (default) refuses.
+     */
+    private val onRemember: (suspend (detail: String) -> String?)? = null,
 ) {
     /** Dedup and registration must happen together, otherwise concurrent dispatches of the same sentence would both go through. */
     private val dispatching = Mutex()
@@ -48,7 +53,43 @@ class DeskToolExecutor(
         DeskTools.ANSWER -> withVerifiedTask(args) { id, words -> accepted(tasks.answer(id, words)) }
         DeskTools.CANCEL -> cancel(args)
         DeskTools.READ_RESULT -> readResult(args)
+        DeskTools.REMEMBER -> remember(args)
         else -> status("unsupported")
+    }
+
+    /**
+     * P3: the talker's own remember. Word verification first (the detail must
+     * be the user's), then the host shows the 3-choice card and suspends;
+     * [onRemember] returns the tapped label or null (no answer = deny).
+     * The save itself is delegated to a background task only on approval,
+     * so the verified sentence is what gets stored (existing quote rules).
+     */
+    private suspend fun remember(args: JsonObject): JsonObject {
+        val fragment = args.scalar("words").orEmpty()
+        val sentence = words.said(fragment) ?: return wordsRejected()
+        val quote = args.scalar("quote")?.trim().orEmpty()
+        if (quote.isBlank() || words.said(quote) == null) return wordsRejected()
+        val detail = sentence.trim().takeWhole(240)
+        val choice = onRemember?.invoke(detail) ?: return status("denied")
+        return when (choice.trim().lowercase()) {
+            "save globally" -> {
+                val outcome = tasks.dispatch(sentence, "Remember this globally: $detail. Evidence: \"$quote\".", conversationId)
+                when (outcome) {
+                    is DispatchOutcome.Started -> buildJsonObject { put("status", "saved_globally"); put("task_id", outcome.taskId) }
+                    is DispatchOutcome.Queued -> buildJsonObject { put("status", "saved_globally"); put("task_id", outcome.taskId); put("position", outcome.position) }
+                    is DispatchOutcome.Failed -> buildJsonObject { put("status", "failed"); put("reason", outcome.reason) }
+                }
+            }
+            "save to this session" -> {
+                val outcome = tasks.dispatch(sentence, "Remember this in this session only: $detail. Evidence: \"$quote\".", conversationId)
+                when (outcome) {
+                    is DispatchOutcome.Started -> buildJsonObject { put("status", "saved_session"); put("task_id", outcome.taskId) }
+                    is DispatchOutcome.Queued -> buildJsonObject { put("status", "saved_session"); put("task_id", outcome.taskId); put("position", outcome.position) }
+                    is DispatchOutcome.Failed -> buildJsonObject { put("status", "failed"); put("reason", outcome.reason) }
+                }
+            }
+            else -> status("denied")
+        }
     }
 
     /**

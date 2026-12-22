@@ -225,7 +225,12 @@ sealed interface ChatItem {
     data class Task(val card: TaskCard) : ChatItem
     /** Live run progress line from the reducer (A16); [taskId] keys it to its session. */
     data class Work(val progress: String, val steps: List<TaskStep>, val elapsedSeconds: Int, val taskId: String = "") : ChatItem
+    /** A talker-requested memory save awaiting the user's scope choice (P3 gate). */
+    data class PendingSave(val id: String, val detail: String, val decided: String? = null) : ChatItem
 }
+
+/** What the user chose for one pending memory save (P3 gate). */
+enum class SaveDecision { Session, Global, Deny }
 
 data class QueuedSteer(val id: String = UUID.randomUUID().toString(), val text: String, val taskId: String? = null)
 
@@ -269,6 +274,9 @@ class ChatState(
     }
 
     val items = mutableStateListOf<ChatItem>()
+
+    /** Waiting P3 save-gate decisions by card id; completed by [resolvePendingSave]. */
+    private val pendingSaves = mutableMapOf<String, kotlinx.coroutines.CompletableDeferred<SaveDecision>>()
     var draft by mutableStateOf("")
     var focused by mutableStateOf(false)
     var working by mutableStateOf(false)
@@ -1458,7 +1466,19 @@ class ChatState(
         synchronized(this) { cache[conversationId]?.let { return it } }
         val made = DeskToolExecutor(
             deskTaskPort, deskLedger, check, { System.currentTimeMillis() }, conversationId,
-        ) { entry -> ensureFrontDesk().track(entry.taskId, entry.title) }
+            onDispatched = { entry -> ensureFrontDesk().track(entry.taskId, entry.title) },
+            onRemember = { detail ->
+                // P3 talker gate (user turns only; report turns never save).
+                if (report) null
+                else askMemorySave(detail)?.let {
+                    when (it) {
+                        SaveDecision.Session -> "Save to this session"
+                        SaveDecision.Global -> "Save globally"
+                        SaveDecision.Deny -> "Deny"
+                    }
+                }
+            },
+        )
         return synchronized(this) { cache[conversationId] ?: made.also { cache[conversationId] = it } }
     }
 
@@ -1493,6 +1513,55 @@ class ChatState(
             if (w !in saidWords) saidWords += w
         }
         brain.seed(prior)
+    }
+
+    /**
+     * P3 talker gate: suspends until the user taps a pending-save card
+     * choice (or the turn is cancelled). [detail] is shown on the card.
+     * Null when no card could be shown / nobody answered in time.
+     */
+    suspend fun askMemorySave(detail: String): SaveDecision? {
+        val id = UUID.randomUUID().toString()
+        val deferred = kotlinx.coroutines.CompletableDeferred<SaveDecision>()
+        pendingSaves[id] = deferred
+        val idx = items.size
+        items += ChatItem.PendingSave(id, detail)
+        return try {
+            kotlinx.coroutines.withTimeoutOrNull(DESK_TURN_TIMEOUT_MS) { deferred.await() }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            pendingSaves.remove(id)
+            val i = items.indexOfFirst { it is ChatItem.PendingSave && it.id == id }
+            if (i >= 0) items.removeAt(i)
+            throw e
+        } finally {
+            pendingSaves.remove(id)
+            val i = items.indexOfFirst { it is ChatItem.PendingSave && it.id == id }
+            if (i >= 0) {
+                val p = (items[i] as ChatItem.PendingSave)
+                items[i] = p.copy(decided = if (p.decided != null) p.decided else "No answer — nothing saved")
+            }
+        }
+    }
+
+    /** Card tap: complete the waiting save with the tapped choice. */
+    fun resolvePendingSave(id: String, choice: String) {
+        val decision = when (choice) {
+            "Save globally" -> SaveDecision.Global
+            "Deny" -> SaveDecision.Deny
+            else -> SaveDecision.Session
+        }
+        val i = items.indexOfFirst { it is ChatItem.PendingSave && it.id == id }
+        if (i >= 0) {
+            val p = (items[i] as ChatItem.PendingSave)
+            items[i] = p.copy(
+                decided = when (decision) {
+                    SaveDecision.Session -> "Saved to this session"
+                    SaveDecision.Global -> "Saved globally"
+                    SaveDecision.Deny -> "Denied — nothing saved"
+                },
+            )
+        }
+        pendingSaves.remove(id)?.complete(decision)
     }
 
     /** One in-flight spoken bubble (a desk answer or a failure notice), owned by the conversation+generation captured at send. */

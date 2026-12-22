@@ -174,6 +174,7 @@ fun taskSourceLabel(items: List<ChatItem>, index: Int): String? {
             // The next user turn begins a new exchange: nothing left to attribute.
             is ChatItem.Msg -> if (item.msg.role == Role.User) break
             is ChatItem.Work -> Unit
+            is ChatItem.PendingSave -> Unit
         }
     }
     return sourceLabel((items.getOrNull(index) as? ChatItem.Msg)?.msg?.source)
@@ -397,6 +398,50 @@ fun WorkBlock(progress: String, elapsedSeconds: Int, paused: Boolean = false) {
         Spacer(Modifier.size(8.dp))
         Text(if (paused) "Paused" else progress, style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp)), color = c.ink, modifier = Modifier.weight(1f), maxLines = 1)
         Text(ChatLogic.formatClock(elapsedSeconds), style = ShiinaType.Hint, color = c.ink3)
+    }
+}
+
+/**
+ * P3 gate: a talker-requested memory save waiting for the user's choice.
+ * Three choices — this session, globally, deny. Once [ChatItem.PendingSave.decided]
+ * is set the card shows the outcome and the buttons are gone.
+ */
+@Composable
+fun PendingSaveCard(item: ChatItem.PendingSave, onChoose: (String) -> Unit) {
+    val c = LocalShiinaColors.current
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp)
+            .clip(RoundedCornerShape(16.dp)).background(c.fill)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Text("Shiina wants to remember", style = ShiinaType.Label, color = c.ink3)
+        Spacer(Modifier.size(4.dp))
+        Text(item.detail, style = ShiinaType.Body, color = c.ink)
+        if (item.decided == null) {
+            Spacer(Modifier.size(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChoiceButton("This session", Modifier.weight(1f), primary = true) { onChoose("Save to this session") }
+                ChoiceButton("Globally", Modifier.weight(1f)) { onChoose("Save globally") }
+                ChoiceButton("Deny", Modifier.weight(1f)) { onChoose("Deny") }
+            }
+        } else {
+            Spacer(Modifier.size(6.dp))
+            Text(item.decided, style = ShiinaType.Hint, color = c.ink3)
+        }
+    }
+}
+
+@Composable
+private fun ChoiceButton(label: String, modifier: Modifier = Modifier, primary: Boolean = false, onClick: () -> Unit) {
+    val c = LocalShiinaColors.current
+    Box(
+        modifier.height(42.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (primary) c.accent else c.surface)
+            .border(0.5.dp, c.fill, RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = ShiinaType.BodyStrong, color = if (primary) c.onAccent else c.ink, maxLines = 1)
     }
 }
 

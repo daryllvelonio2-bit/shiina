@@ -36,7 +36,7 @@ internal class RunAssembler(private val providers: List<CapabilityProvider>) {
         val hasSurfaces = capabilities.any { it.surface != null }
         val general = GeneralGroup.tools
             .filterNot { !hasSurfaces && (it.withScreens || it is SurfaceAware) }
-            .filterNot { (spec.readOnly || child) && it.verb == Verb.MemoryEdit }
+            .filterNot { (spec.readOnly || child) && it.verb in setOf(Verb.MemoryEdit, Verb.MemorySave) }
             .filterNot { spec.provenance.attendance == Attendance.Unattended &&
             it.verb in setOf(Verb.AskUser, Verb.RequestConfirmation, Verb.HandToUser, Verb.ScheduleTask, Verb.ProfileEdit, Verb.SkillSave, Verb.SkillImport, Verb.MemoryEdit) }
             .filterNot { spec.provenance.origin == RunOrigin.Child && it.verb in setOf(Verb.SpawnAgent, Verb.MemorySave, Verb.MemoryEdit, Verb.ProfileEdit, Verb.ScheduleTask, Verb.SkillSave, Verb.SkillImport,

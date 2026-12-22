@@ -98,6 +98,8 @@ fun toolDispatcher(
     deepLinks: Boolean = false,
     /** Memory; memory_search / memory_save / memory_edit are provided only when both this and [utterances] are given. */
     memory: MemoryStore? = null,
+    /** The SQLite store behind [memory] (P3): scoped, gated writes. */
+    memoryDb: com.example.shiina.core.learn.memory.MemoryStoreDb? = null,
     profile: ProfileStore? = null,
     /** What the user has said this time; quotes for memory_save / memory_edit are checked against it; AgentLoop adds to it. */
     utterances: UserUtterances? = null,
@@ -213,7 +215,7 @@ fun toolDispatcher(
     }?.let { com.example.shiina.core.cap.sandbox.WorkspaceScreenshots(it, workspace) }
     val config = ToolConfig(skills, recordFrames, vision, inlineScreen, adaptiveVision, memory, profile, utterances, conversationId,
         imageOps, scheduleTrigger, scheduleAdmin, runSpec, childHost, workers = workers, userScreens = userScreens, personalSkills = personalSkills, selfConfig = selfConfig, runRecords = runRecords, webSearch = webSearch, self = self, selfOperate = selfOperate,
-        screenshotStore?.let { store -> { path, png -> store.save(path, png) } }, taskMemory = taskMemory, notices = notices, skillFetch = skillFetch, webFetch = webFetch)
+        screenshotStore?.let { store -> { path, png -> store.save(path, png) } }, taskMemory = taskMemory, notices = notices, skillFetch = skillFetch, webFetch = webFetch, memoryDb = memoryDb)
     val providers: List<CapabilityProvider> = listOf(
         object : CapabilityProvider {
             override val id = PHONE

@@ -342,6 +342,8 @@ class ChatLoopRunner(
             // P194: a guest turn gets no owner memory/profile at all (Shiina:
             // useMemory off — no retrieval, no injection, no profile snapshot).
             val memory = if (guest) null else runtime.store()
+            // P3 gate path: scoped writes need the DB (null for guest).
+            val memoryDb = if (guest) null else runtime.storeDb()
             val profileSnapshot = if (guest) emptyList()
                 else runCatching { runtime.profile().snapshot() }.getOrDefault(emptyList())
             val utterances = UserUtterances()
@@ -836,6 +838,7 @@ class ChatLoopRunner(
                 runSpec = spec,
                 userScreens = userScreens,
                 memory = memory,
+                memoryDb = memoryDb,
                 // P194: no owner profile/task-memory for guest runs (Shiina keys
                 // both off the memory switch); the assembler drops their
                 // tools for guest anyway, but the config must not carry them.

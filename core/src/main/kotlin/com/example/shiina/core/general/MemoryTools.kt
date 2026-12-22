@@ -52,6 +52,38 @@ private fun refused(ctx: ToolContext, a: Args, error: String, message: String): 
 /** Provided only when memory and what the user said this time are both available. */
 private fun memoryOn(ctx: ToolContext) = ctx.config.memory != null && ctx.config.utterances != null
 
+/**
+ * The P3 three-choice save gate (tasks): ask with 3 buttons; no answer =
+ * deny. Exact-label match on the washed answer; free text containing
+ * `global` → global, `session|folder` → session, `no|deny|don't` → deny;
+ * anything else → deny (never auto-approve).
+ */
+internal enum class SaveScope { Session, Global, Denied }
+
+internal object MemorySaveGate {
+    internal val CHOICES = listOf("Save to this session", "Save globally", "Deny")
+
+    internal suspend fun ask(ctx: ToolContext, subject: String, predicate: String, obj: String): SaveScope {
+        val ask = ctx.ask ?: return SaveScope.Denied
+        val answer = ask.awaitAnswer(
+            "Shiina wants to remember: $subject.$predicate = $obj",
+            CHOICES,
+        ) ?: return SaveScope.Denied
+        val a = answer.trim().lowercase()
+        return when {
+            a in CHOICES.map { it.lowercase() } -> when (a) {
+                "save globally" -> SaveScope.Global
+                "deny" -> SaveScope.Denied
+                else -> SaveScope.Session
+            }
+            "global" in a -> SaveScope.Global
+            "session" in a || "folder" in a -> SaveScope.Session
+            "deny" in a || "don't" in a || a == "no" || a.startsWith("not ") -> SaveScope.Denied
+            else -> SaveScope.Denied
+        }
+    }
+}
+
 internal object MemorySearch : AgentTool {
     override val verb = Verb.MemorySearch
     override val label = "Search memory"
@@ -137,6 +169,79 @@ internal object MemorySave : AgentTool {
         }
         // When the user asked to remember and the content comes from their own words: store it as is, passwords and numbers included ("remember my home wifi password is ..."); the user's request is the basis.
         // Shiina-summarized content (whose concrete values were not said by the user) still goes through the sensitive-information check
+        val db = ctx.config.memoryDb
+        if (db != null) {
+            val subject = when (kind) {
+                MemoryKind.procedure -> "workflow"
+                else -> "user"
+            }
+            val predicate = when (kind) {
+                MemoryKind.preference -> "preference"
+                MemoryKind.procedure -> "procedure"
+                else -> "fact"
+            }
+            val obj = content.trim().take(240)
+            // P3: gated scoped write. Deny (or no answer) writes the
+            // fingerprint so the same proposal is not re-asked for 30 days.
+            val thread = ctx.config.conversationId
+            when (MemorySaveGate.ask(ctx, subject, predicate, obj)) {
+                SaveScope.Denied -> {
+                    if (thread != null) {
+                        db.deny(RecordScope.Session(thread), subject, predicate, obj)
+                    }
+                    return refused(ctx, a, "save_denied", "The user declined this memory save; nothing was written.")
+                }
+                SaveScope.Session -> {
+                    if (thread == null) return fail("no_session", "This task has no session to save into; save globally instead.", recoverable = true)
+                    if (db.isDenied(RecordScope.Session(thread), subject, predicate, obj)) {
+                        return refused(ctx, a, "denied_memory", "This was denied before; nothing was written.")
+                    }
+                    val stored = db.put(
+                        RecordScope.Session(thread),
+                        MemoryRecord(
+                            id = "", subject = subject, predicate = predicate, obj = obj,
+                            category = when (kind) {
+                                MemoryKind.preference -> "user_profile"
+                                MemoryKind.procedure -> "procedure"
+                                else -> "fact"
+                            },
+                            sourceType = if (inferred) MemoryContext.INFERRED else "user_said",
+                            quote = quote.trim(), conversationId = thread, body = content.trim(),
+                            tags = keywords,
+                        ),
+                    )
+                    return ok {
+                        put("id", stored.id); put("kind", kind.name); put("status", "active")
+                        put("scope", "session")
+                        if (inferred) { put("inferred", true); put("note", Feedback["memory.saved_as_inferred"]) }
+                    }.committing()
+                }
+                SaveScope.Global -> {
+                    if (db.isDenied(RecordScope.Global, subject, predicate, obj)) {
+                        return refused(ctx, a, "denied_memory", "This was denied before; nothing was written.")
+                    }
+                    val stored = db.put(
+                        RecordScope.Global,
+                        MemoryRecord(
+                            id = "", subject = subject, predicate = predicate, obj = obj,
+                            category = when (kind) {
+                                MemoryKind.preference -> "user_profile"
+                                MemoryKind.procedure -> "procedure"
+                                else -> "fact"
+                            },
+                            sourceType = if (inferred) MemoryContext.INFERRED else "user_said",
+                            quote = quote.trim(), conversationId = thread, body = content.trim(),
+                            tags = keywords,
+                        ),
+                    )
+                    return ok {
+                        put("id", stored.id); put("kind", kind.name); put("status", "active")
+                        put("scope", "global")
+                        if (inferred) { put("inferred", true); put("note", Feedback["memory.saved_as_inferred"]) }
+                    }.committing()
+                }
+            }
+        }
         val added = store.add(kind, content, keywords, MemorySource(if (inferred) MemoryContext.INFERRED else "user_said", quote.trim(),
             ctx.config.conversationId, store.clock(), ctx.config.runSpec?.provenance?.origin?.name), userAsked = !inferred)
         added.getOrNull()?.let(ctx::noteSaved)

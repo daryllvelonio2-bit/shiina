@@ -21,6 +21,7 @@ object DeskTools {
     const val ANSWER = "answer_task"
     const val CANCEL = "cancel_task"
     const val READ_RESULT = "read_task_result"
+    const val REMEMBER = "remember_memory"
     const val ASK_OWNER = "ask_owner"
 
     /** The user's own words, used verbatim. */
@@ -40,7 +41,7 @@ object DeskTools {
         "a Linux environment (shell, curl, Python, Node), reads, converts and writes files, and writes, runs and tests code."
 
     fun specs(set: DeskToolSet): List<JsonObject> = when (set) {
-        DeskToolSet.User -> listOf(dispatch(), add(), answer(), cancel(), readResult())
+        DeskToolSet.User -> listOf(dispatch(), add(), answer(), cancel(), readResult(), remember())
         DeskToolSet.Phone -> listOf(askOwner())
     }
 
@@ -95,6 +96,18 @@ object DeskTools {
     ) {
         string("task_id", "The task id of the finished task.")
         string("offset", "Where to start reading, as a number of characters from the start; 0 or empty reads from the beginning.")
+    }
+
+    private fun remember() = tool(
+        REMEMBER,
+        "Remember one durable detail the user just stated (a preference, a fact about them, or a standing instruction). " +
+            "Call it with the user's exact words this is based on; the user is shown the detail and chooses where it goes — " +
+            "this conversation, globally, or deny — and nothing is saved without that choice. " +
+            "Use it directly instead of dispatch_task when the user asks you to remember something or states a lasting preference.",
+        required = listOf("words", "quote"),
+    ) {
+        string("words", WORDS_DESCRIPTION)
+        string("quote", "the user's exact words this detail is based on, copied verbatim")
     }
 
     private fun askOwner() = tool(

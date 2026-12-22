@@ -4,6 +4,7 @@ import com.example.shiina.core.safety.gate.ConfirmationRequest
 import com.example.shiina.core.learn.knowledge.GuideCatalog
 import com.example.shiina.core.learn.memory.Change
 import com.example.shiina.core.learn.memory.MemoryStore
+import com.example.shiina.core.learn.memory.MemoryStoreDb
 import com.example.shiina.core.learn.memory.ProfileStore
 import com.example.shiina.core.learn.memory.UserUtterances
 import com.example.shiina.core.screen.vision.ImageOps
@@ -63,6 +64,8 @@ internal class ToolConfig(
     val skillFetch: com.example.shiina.core.learn.skills.SkillFetch? = null,
     /** Fetches a page as text without opening the browser; when empty, web_fetch is not offered and pages can only be read in the browser. */
     val webFetch: com.example.shiina.core.search.WebFetch? = null,
+    /** The SQLite store behind [memory] (P3): scoped, gated writes go here. Null = legacy global-only path. */
+    val memoryDb: MemoryStoreDb? = null,
 )
 
 /** Memory writes a task declined per the rules; up to this many do not count as consecutive failures, beyond that they do (see [ToolContext.noteMemoryRefusal]). */
