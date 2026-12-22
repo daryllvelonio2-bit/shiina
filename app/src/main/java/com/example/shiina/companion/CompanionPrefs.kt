@@ -39,7 +39,7 @@ import java.security.SecureRandom
 data class CompanionConfig(
     val lanEnabled: Boolean = false,
     val port: Int = DEFAULT_PORT,
-    /** `/history/*` + companion console serving switch (phone-side); default on. */
+    /** History + companion console serving switch (phone-side); default on. */
     val historyEnabled: Boolean = true,
     /** Access token, in memory only after load; persisted sealed (`tokenSealed`, P236) — legacy plaintext migrates on first load. */
     val token: String? = null,
