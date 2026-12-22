@@ -102,6 +102,7 @@ open_mcp-servers-tools-endpoints
 open_mcpservers
 open_mcptasklog
 open_memory
+open_memoryfolder
 open_messaging-channels
 open_messagingchannels
 open_mini-app

@@ -143,7 +143,7 @@ val RAISED_DRAWER_NAV_KEYS: List<String> = listOf("connect", "channels", "browse
 // ------------------------------------------------------- conversation menu
 
 /** What can be done to one conversation row (long-press menu / batch bar). */
-enum class ConversationAction { Pin, Unpin, Rename, Archive, Unarchive, Delete, Branch, ResendLast, Terminal }
+enum class ConversationAction { Pin, Unpin, Rename, Archive, Unarchive, Delete, Branch, ResendLast, Terminal, MemoryOpen, MemoryNew }
 
 /**
  * The long-press menu for one conversation: pin/unpin, rename, archive/
@@ -181,6 +181,10 @@ fun ConversationMenu(
         MenuItem(Icons.Filled.Refresh, "Resend last message") { onDismiss(); onAction(ConversationAction.ResendLast) }
         MenuItem(ShiinaIcons.Terminal, "Terminal") { onDismiss(); onAction(ConversationAction.Terminal) }
         MenuItem(Icons.Filled.Delete, "Delete") { onDismiss(); onAction(ConversationAction.Delete) }
+        // P5 memory section: this session's folder follows the chat.
+        DrawerMenuDivider()
+        MenuItem(ShiinaIcons.Doc, "Memories") { onDismiss(); onAction(ConversationAction.MemoryOpen) }
+        MenuItem(ShiinaIcons.Doc, "New memory") { onDismiss(); onAction(ConversationAction.MemoryNew) }
         if (projects.isNotEmpty()) {
             DrawerMenuDivider()
             if (row.projectId != null) {

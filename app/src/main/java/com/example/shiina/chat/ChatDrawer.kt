@@ -196,6 +196,8 @@ data class SessionRow(
     val pinned: Boolean = false,
     val archived: Boolean = false,
     val projectId: String? = null,
+    /** P5: active memories in this session's scope (drawer strip). */
+    val memoryCount: Int = 0,
 )
 
 data class DrawerNavItem(val key: String, val label: String, val icon: ImageVector)
@@ -248,6 +250,8 @@ fun DrawerContent(
     onResendLast: (SessionRow, String) -> Unit,
     onConversationDeleted: (String) -> Unit,
     onOpenTerminal: (String) -> Unit = {},
+    /** P5: open this conversation's memory folder (strip tap + long-press Memory). */
+    onOpenSessionMemory: (String) -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
@@ -389,6 +393,7 @@ fun DrawerContent(
                     onResendLast(row, last)
                 }
             }
+            ConversationAction.MemoryOpen, ConversationAction.MemoryNew -> onOpenSessionMemory(row.id)
         }
     }
 
@@ -417,6 +422,7 @@ fun DrawerContent(
                 selected = row.id in selectedIds,
                 onClick = { onRowClick(row) },
                 onLongClick = { onRowLongPress(row) },
+                onMemoryClick = { onOpenSessionMemory(row.id) },
             )
             if (menuForId == row.id) {
                 ConversationMenu(
@@ -1067,6 +1073,7 @@ fun ChatSearch(
                 selected = row.id in selectedIds,
                 onClick = { onRowClick(row) },
                 onLongClick = { onRowLongPress(row) },
+                onMemoryClick = { onOpenSessionMemory(row.id) },
             )
             // Long-press in search must show the same menu as elsewhere;
             // anchoring it here is what onRowLongPress's menuForId drives.
@@ -1101,6 +1108,7 @@ fun ConversationEntry(
     selected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onMemoryClick: (() -> Unit)? = null,
 ) {
     val c = LocalShiinaColors.current
     val isCurrent = row.id == currentId
@@ -1151,6 +1159,21 @@ fun ConversationEntry(
                 Modifier.clip(RoundedCornerShape(6.dp)).background(c.fill).padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
                 Text(row.chip, style = ShiinaType.Micro, color = c.ink2, maxLines = 1)
+            }
+            Spacer(Modifier.width(8.dp))
+        }
+        // P5 memory strip: tap opens this session's memory folder.
+        if (row.memoryCount > 0) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                    .background(if (isCurrent) c.surface else c.fill)
+                    .then(if (onMemoryClick != null) Modifier.clickable { onMemoryClick() } else Modifier)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Icon(ShiinaIcons.Doc, contentDescription = "Memories in this session", tint = c.ink2, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("${row.memoryCount}", style = ShiinaType.Micro, color = c.ink2, maxLines = 1)
             }
             Spacer(Modifier.width(8.dp))
         }

@@ -285,6 +285,28 @@ class MemoryStoreDb(
         }
     }
 
+    /** Rename a folder path (and everything under it) inside one scope. */
+    fun renameFolder(scope: RecordScope, fromFolder: String, toFolder: String) {
+        val src = fromFolder.trim().trim('/')
+        val dst = toFolder.trim().trim('/')
+        synchronized(lock) {
+            db.transaction {
+                val rows = db.queryAll(
+                    "SELECT id, folder FROM records WHERE scope = ? AND (folder = ? OR folder LIKE ? || '/%')",
+                    listOf(scope.wire, src, src),
+                )
+                rows.forEach { row ->
+                    val rid = row["id"] as String
+                    val cur = (row["folder"] as? String).orEmpty()
+                    val sub = cur.removePrefix(src).removePrefix("/")
+                    val nf = if (sub.isEmpty()) dst else "$dst/$sub"
+                    db.update("UPDATE records SET folder = ?, updated_at = ? WHERE id = ?", listOf(nf, clock(), rid))
+                }
+            }
+        }
+        reloadIndex()
+    }
+
     /** Folder delete: soft-delete every record under folder (cascade). */
     fun deleteFolder(scope: RecordScope, folder: String) {
         val f = folder.trim().trim('/')

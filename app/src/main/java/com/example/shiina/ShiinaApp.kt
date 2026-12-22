@@ -154,7 +154,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail }
+enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder }
 
 /** Intents MainActivity hands to the root (share-in, self-screen): offered in onCreate/onNewIntent, consumed once each by the root's collector. A channel (not a polled slot) so the root never busy-polls and no intent arriving mid-handling is overwritten. */
 object PendingIntents {
@@ -171,7 +171,7 @@ private val PLAIN_ROUTES = setOf(
     Route.SavedTasks, Route.Plans, Route.Files, Route.Browser, Route.MiniApps, Route.Calls, Route.Teach,
     Route.Terminal, Route.RunDetail, Route.HowItWent,
     Route.MiniAppRun, Route.FileViewer, Route.CallHistory, Route.CallSettings, Route.CallPersona,
-    Route.CallTemplates, Route.CallAudioCheck, Route.VoiceCall, Route.PermissionExplainer, Route.SettingsShell, Route.DeviceDirectories, Route.Companion, Route.Relay, Route.Computer, Route.McpTaskLog, Route.Workers, Route.WorkerDetail,
+    Route.CallTemplates, Route.CallAudioCheck, Route.VoiceCall, Route.PermissionExplainer, Route.SettingsShell, Route.DeviceDirectories, Route.Companion, Route.Relay, Route.Computer, Route.McpTaskLog, Route.Workers, Route.WorkerDetail, Route.MemoryFolder,
 )
 
 @Composable
@@ -930,6 +930,7 @@ fun ShiinaRoot() {
                             val rows = remember(drawerOpen, sessionsTick, openId, working, workingIds) {
                                 // Worker conversations live under Workers, not the chat list.
                                 val workerIds = WorkerStore.load(context).map { it.id }.toSet()
+                                val memoryDb = remember(context) { com.example.shiina.memory.MemoryRuntime.of(context).storeDb() }
                                 conversations.list().filterNot { it.id in workerIds }.map { record ->
                                     val running = record.id in workingIds || (working && record.id == openId)
                                     SessionRow(
@@ -949,6 +950,9 @@ fun ShiinaRoot() {
                                         pinned = record.pinned,
                                         archived = record.archived,
                                         projectId = projectStore.projectOf(record.id),
+                                        memoryCount = runCatching {
+                                            memoryDb.forScope(com.example.shiina.core.learn.memory.RecordScope.Session(record.id)).size
+                                        }.getOrDefault(0),
                                     )
                                 }
                             }
@@ -996,6 +1000,7 @@ fun ShiinaRoot() {
                                     drawerOpen = false
                                 },
                                 onOpenTerminal = { id -> pushFromDrawer(Route.Terminal, id) },
+                                onOpenSessionMemory = { id -> pushFromDrawer(Route.MemoryFolder, "session:$id") },
                                 onConversationDeleted = { id ->
                                     // The open chat was deleted: leave the page on a
                                     // fresh chat instead of writing its next turn to a
@@ -1236,6 +1241,13 @@ fun ShiinaRoot() {
                         workerId = entry.param,
                         onBack = { pop() },
                         onOpenRunDetail = { taskId -> push(Route.RunDetail, taskId) },
+                    )
+                    // Memory folder browser (P5): param = "global" or "session:<id>".
+                    Route.MemoryFolder -> com.example.shiina.memory.MemoryFolderRoot(
+                        scopeWire = entry.param.ifBlank { "global" },
+                        onBack = { pop() },
+                        onOpenFolder = { wire -> push(Route.MemoryFolder, wire) },
+                        onOpenSessionMemory = { id -> push(Route.MemoryFolder, "session:$id") },
                     )
                     Route.Plans -> PlansRoot(
                         onBack = { pop() },
