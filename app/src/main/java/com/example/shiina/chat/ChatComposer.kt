@@ -509,10 +509,7 @@ private fun MicButton(state: ChatState, voice: VoiceInputController, onRequestMi
                         if (started) {
                             val session = routedSession
                             val heard = (routedFinal.ifBlank { v.state.value.finalText.ifBlank { v.state.value.partialText } }).trim()
-               
-
-[tool argument clipped when replayed: middle omitted]
-
+                            when {
 dragY <= -sendThresholdPx && heard.isNotBlank() -> {
                                     session?.stop()
                                     s.draft = heard
