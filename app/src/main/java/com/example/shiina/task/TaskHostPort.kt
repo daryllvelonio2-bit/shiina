@@ -101,6 +101,8 @@ class ChatRunSpec(
     val workers: com.example.shiina.core.run.WorkerPort? = null,
     val guest: Boolean = false,
     val guestMemberId: String? = null,
+    /** Attendance at dispatch; default Present keeps scheduled/service claims unchanged. */
+    val attendance: com.example.shiina.core.run.Attendance = com.example.shiina.core.run.Attendance.Present,
     /** Inbox copies of this send's image attachments, sent to the model as real images (see ChatLoopRunner). */
     val goalImageFiles: List<java.io.File> = emptyList(),
     /** P117 media stamping onto the originating chat session, as the direct path wires them. */

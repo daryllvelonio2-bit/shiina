@@ -9,6 +9,9 @@ package com.example.shiina.core.agent
 object DeskTurn {
     const val STATUS = "desk"
     const val REPORT_STATUS = "desk_report"
+    /** Cross-workspace branch notice (owner card record); UI-only, never model context. */
+    const val BRANCH_STATUS = "branch_notice"
+    const val BRANCH_PREFIX = "branch:"
 
     /** Prefix of [Turn.runId] for a foreground turn on the chat page: only used to recognise this turn (matching UI and stored copies), with no corresponding run record. */
     const val RUN_PREFIX = "desk:"

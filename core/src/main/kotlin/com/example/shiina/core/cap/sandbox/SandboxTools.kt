@@ -131,16 +131,70 @@ internal class SandboxTools(
     private val search: SearchLimits = SearchLimits(),
     private val onCommand: (String) -> Unit = {},
     private val onProgress: (String) -> Unit = {},
-    /** While the runtime is not ready and tools wait for it (the task card shows "Preparing"). */
-    private val onPreparing: () -> Unit = {},
-    /** When a skill script starts (arguments: skill dir/script and args); without it, report as a plain command. */
-    private val onScript: ((String) -> Unit)? = null,
-    private val prepareWaitMs: Long = PREPARE_WAIT_MS,
-    private val folderAccess: Boolean = false,
-    private val folderFileImporter: FolderFileImporter? = null,
-) {
+    /** While the runtime
+
+[tool argument clipped when replayed: middle omitted]
+
+iler = folderFileImporter?, folderTools) — see TaskTools.
+ */
+interface WorkspaceGate {
+    /** This visitor session's identity (conversation id). */
+    val visitor: String
+
+    /**
+     * Resolve [targetWire] for this visitor: [WorkspaceResolution.Allowed]
+     * carries the effective wire (own, live target for reads, or the branch
+     * wire for mutations); [WorkspaceResolution.Refused] carries the exact
+     * refusal text for the tool result.
+     */
+    suspend fun resolve(targetWire: String, mutating: Boolean, ask: AskPort?): WorkspaceResolution
+
+    /** A mutation just committed in a branch (audit journaling; default no-op). */
+    fun onBranchMutation(targetWire: String, event: String) {}
+}
+
+sealed interface WorkspaceResolution {
+    data class Allowed(val wire: String) : WorkspaceResolution
+    data class Refused(val message: String) : WorkspaceResolution
+}
     /** Tools are offered when the device supports them: the runtime prepares in the background at first launch, and calls wait for it. */
     fun available(): Boolean = sandbox.status() !is SandboxStatus.Unsupported
+
+    /**
+     * Resolve the effective workspace wire for one tool call: the optional
+     * `workspace` arg (wire or friendly name — the app gate resolves names)
+     * through [gate]; absent arg = this task's own workspace. Null = refused
+     * (the refusal ToolExecution is [gateRefusal]).
+     */
+    suspend fun resolveFor(a: Args, ctx: ToolContext, mutating: Boolean): String? {
+        val target = a.str("workspace", max = 200)
+        if (target.isNullOrBlank()) return workspace()
+        val g = gate ?: return workspace()
+        return when (val r = g.resolve(target.trim(), mutating, ctx.ask)) {
+            is WorkspaceResolution.Allowed -> r.wire
+            is WorkspaceResolution.Refused -> {
+                lastGateRefusal = r.message
+                null
+            }
+        }
+    }
+
+    /** Refusal execution for the last [resolveFor] refusal. */
+    fun gateRefusal(): ToolExecution = fail(
+        "workspace_access_denied",
+        lastGateRefusal ?: "Access to that workspace was refused.",
+        recoverable = true,
+    )
+
+    private var lastGateRefusal: String? = null
+
+    /** Journal a committed branch mutation (no-op outside branch wires). */
+    internal fun journalBranchMutation(ws: String, event: String) {
+        if (!ws.startsWith("br:")) return
+        val rest = ws.removePrefix("br:")
+        val target = rest.substringBeforeLast(":")
+        gate?.onBranchMutation(target, event)
+    }
 
     /** The sandbox directory's tree lock. */
     val tree get() = sandbox.tree
@@ -246,6 +300,7 @@ internal class SandboxTools(
         storageLow()?.let { return it }
         if (a.bool("background", false)) return startJob(command, ws, cwd)
         onCommand(command)
+        journalBranchMutation(ws, "run_command ${command.take(120)}")
         return commandResult(sandbox.runWithPhone(ws, listOf("/bin/sh", "-lc", command), cwd, timeout * 1000L, onProgress,
             phoneHandler(callId, sub, tools)), ws)
     }
@@ -590,6 +645,7 @@ internal class SandboxTools(
         val hint = workspaceHint(ws)
         val sha = if (!append) FolderFiles.hash(content)
         else if (size <= HASH_MAX) runCatching { sandbox.files.openRead(t.root, t.rel).use(::hashOf) }.getOrNull() else null
+        journalBranchMutation(ws, "write_file $path (${content.size} bytes)")
         return ToolExecution(okObj {
             put("path", path); put("bytesWritten", content.size); put("size", size)
             sha?.let { put("sha256", it) }
@@ -666,6 +722,7 @@ internal class SandboxTools(
             bytes.size.toLong()
         } catch (e: SandboxError) { return refused(t.path, e) }
         val hint = workspaceHint(ws)
+        journalBranchMutation(ws, "edit_file ${t.path} ($count replacements)")
         return ToolExecution(okObj {
             put("path", t.path); put("replacements", count); put("size", size); put("sha256", FolderFiles.hash(bytes))
             hint?.let { put("hint", it) }

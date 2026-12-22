@@ -195,6 +195,9 @@ object SandboxWorkspaceDirs {
 
     fun dirNameFor(workspace: String): String = when {
         workspace.startsWith("p:") -> "p-" + sanitize(workspace.removePrefix("p:"))
+        // Branch copies (cross-workspace gate): one isolated dir per
+        // (target workspace, visitor session). Wire "br:<targetWire>:<srcSlug>".
+        workspace.startsWith("br:") -> "br-" + sanitize(workspace.removePrefix("br:").replace(":", "-"))
         SAFE_ID.matches(workspace) -> "c-$workspace"
         else -> "h-" + sha256Hex(workspace.toByteArray(Charsets.UTF_8)).take(32)
     }
@@ -203,6 +206,7 @@ object SandboxWorkspaceDirs {
     fun workspaceForDirName(dirName: String): String? = when {
         dirName.startsWith("c-") -> dirName.removePrefix("c-")
         dirName.startsWith("p-") -> "p:" + dirName.removePrefix("p-")
+        dirName.startsWith("br-") -> "br:" + dirName.removePrefix("br-").replaceFirst("-", ":")
         else -> null
     }
 

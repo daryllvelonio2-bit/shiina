@@ -329,7 +329,7 @@ fun ChatScreen(
                 modifier = Modifier.fillMaxSize().alpha(if (state.holding) 0.45f else 1f),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 76.dp, bottom = 150.dp),
             ) {
-                itemsIndexed(state.items, key = { _, it -> when (it) { is ChatItem.Msg -> it.msg.id; is ChatItem.Task -> it.card.id; is ChatItem.Work -> "work:" + it.taskId; is ChatItem.PendingSave -> "save:" + it.id } }) { index, item ->
+                itemsIndexed(state.items, key = { _, it -> when (it) { is ChatItem.Msg -> it.msg.id; is ChatItem.Task -> it.card.id; is ChatItem.Work -> "work:" + it.taskId; is ChatItem.PendingSave -> "save:" + it.id; is ChatItem.PendingBranch -> "branch:" + it.id } }) { index, item ->
                     // Centered time mark before the first exchange, and again after a gap of 5+ minutes.
                     if (item is ChatItem.Msg && item.msg.role == Role.User && item.msg.timeMs != null) {
                         val prevTime = state.items.take(index)
@@ -366,6 +366,10 @@ fun ChatScreen(
                         is ChatItem.PendingSave -> PendingSaveCard(
                             item = item,
                             onChoose = { choice -> state.resolvePendingSave(item.id, choice) },
+                        )
+                        is ChatItem.PendingBranch -> PendingBranchCard(
+                            item = item,
+                            onChoose = { choice -> state.resolvePendingBranch(item.id, choice) },
                         )
                     }
                 }

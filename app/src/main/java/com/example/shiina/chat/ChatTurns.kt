@@ -176,6 +176,7 @@ fun taskSourceLabel(items: List<ChatItem>, index: Int): String? {
             is ChatItem.Msg -> if (item.msg.role == com.example.shiina.chat.Role.User) break
             is ChatItem.Work -> Unit
             is ChatItem.PendingSave -> Unit
+            is ChatItem.PendingBranch -> Unit
         }
     }
     return sourceLabel((items.getOrNull(index) as? ChatItem.Msg)?.msg?.source)
@@ -424,6 +425,38 @@ fun PendingSaveCard(item: ChatItem.PendingSave, onChoose: (String) -> Unit) {
                 ChoiceButton("This session", Modifier.weight(1f), primary = true) { onChoose("Save to this session") }
                 ChoiceButton("Globally", Modifier.weight(1f)) { onChoose("Save globally") }
                 ChoiceButton("Deny", Modifier.weight(1f)) { onChoose("Deny") }
+            }
+        } else {
+            Spacer(Modifier.size(6.dp))
+            Text(item.decided, style = ShiinaType.Hint, color = c.ink3)
+        }
+    }
+}
+
+/** Cross-workspace branch ahead: owner reviews, merges, or discards by session. */
+@Composable
+fun PendingBranchCard(item: ChatItem.PendingBranch, onChoose: (String) -> Unit) {
+    val c = LocalShiinaColors.current
+    val counts = listOf(
+        if (item.added > 0) "${item.added} added" else null,
+        if (item.modified > 0) "${item.modified} changed" else null,
+        if (item.deleted > 0) "${item.deleted} deleted" else null,
+        if (item.conflicts > 0) "${item.conflicts} conflict(s)" else null,
+    ).filterNotNull().joinToString(" · ")
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp)
+            .clip(RoundedCornerShape(16.dp)).background(c.fill)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Text("Branch from ${item.visitorTitle}", style = ShiinaType.Label, color = c.ink3)
+        Spacer(Modifier.size(4.dp))
+        Text(if (counts.isBlank()) "A branch is waiting for review." else counts, style = ShiinaType.Body, color = c.ink)
+        if (item.decided == null) {
+            Spacer(Modifier.size(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChoiceButton("Review", Modifier.weight(1f)) { onChoose("Review") }
+                ChoiceButton("Merge", Modifier.weight(1f), primary = true) { onChoose("Merge") }
+                ChoiceButton("Discard", Modifier.weight(1f)) { onChoose("Discard") }
             }
         } else {
             Spacer(Modifier.size(6.dp))

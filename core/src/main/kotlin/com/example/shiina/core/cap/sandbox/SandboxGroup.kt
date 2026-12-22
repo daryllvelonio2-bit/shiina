@@ -34,6 +34,9 @@ internal const val SANDBOX = "sandbox"
 
 private const val TIMEOUT = "Time limit in seconds, 1-600 (default 60). The command is stopped when it runs out."
 
+/** Optional cross-workspace target (branch gate): a workspace wire or the session/project name shown in the sandbox section. */
+private const val WORKSPACE_ARG = "Optional target workspace: a conversation id/title or p:<projectId> from the sandbox section's workspace list. Omit for this conversation's own workspace. Working in another workspace needs the user's permission (first ask); changes there go to a branch you share for review."
+
 /**
  * Sandbox group: offered when the device supports it (calls wait while the runtime prepares). All paths are sandbox paths;
  * not screen operations: no lock-screen gate and no screen guard (the sandbox guard governs separately). Execution lives in [com.example.shiina.core.cap.sandbox.SandboxTools].
@@ -63,10 +66,15 @@ internal object RunCommand : SandboxTool {
             "command" to buildJsonObject { put("type", "string"); put("description", "The shell command, 1-20000 characters."); put("minLength", 1); put("maxLength", 20000) },
             "timeoutSec" to int(TIMEOUT, 1, 600),
             "cwd" to str("Optional working directory, a relative path under /workspace."),
+            "workspace" to str(WORKSPACE_ARG),
             "background" to bool("Start it in the background and return a jobId at once (default false); timeoutSec does not apply. Use for servers and long builds."),
         ), listOf("command"))
 
-    override suspend fun execute(a: Args, ctx: ToolContext) = ctx.sandboxRunner!!.run { ws, _ -> runCommand(a, ws, ctx.callId, ctx.sub, ctx.tools) }
+    override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
+        val runner = ctx.sandboxRunner!!
+        val eff = runner.resolveFor(a, ctx, mutating = true) ?: return runner.gateRefusal()
+        return runner.run { runCommand(a, eff, ctx.callId, ctx.sub, ctx.tools) }
+    }
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext) = o.argStr("command")
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog) =
         // Commands are written by the assistant itself: kept in provenance, never evidence; lines in output echoing the command verbatim (echo) do not count either.
@@ -87,9 +95,14 @@ internal object RunBundledScript : SandboxTool {
             "script" to str("Path of the script inside that directory, e.g. scripts/extract_pdf.py."),
             "args" to strArray("Arguments, at most 50, each passed unchanged.", 50),
             "timeoutSec" to int(TIMEOUT, 1, 600),
+            "workspace" to str(WORKSPACE_ARG),
         ), listOf("source", "script"))
 
-    override suspend fun execute(a: Args, ctx: ToolContext) = ctx.sandboxRunner!!.run { ws, ready -> runScript(a, ws, ready.network, ctx.callId, ctx.sub, ctx.tools) }
+    override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
+        val runner = ctx.sandboxRunner!!
+        val eff = runner.resolveFor(a, ctx, mutating = true) ?: return runner.gateRefusal()
+        return runner.run { ws, ready -> runScript(a, eff, ready.network, ctx.callId, ctx.sub, ctx.tools) }
+    }
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext) = listOfNotNull(o.argStr("source"), o.argStr("script")).joinToString("/")
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog) =
         listOfNotNull(res(r, "output")?.let { output("Exit code ${res(r, "exitCode")}:\n$it", Place.command("run_bundled_script ${o.argStr("source")}/${o.argStr("script")}"), o["args"]?.toString()) })
@@ -103,6 +116,7 @@ internal object ReadFile : SandboxTool {
     override val def = ToolDef("read_file",
         Prompts.tool("read_file"),
         mapOf(
+            "workspace" to str(WORKSPACE_ARG),
             "path" to str("Workspace/skill path, or a /folders file returned by list_folder_files."),
             "offset" to int("Byte offset to start at (default 0).", 0),
             "limit" to int("Bytes to read, 1-262144 (default 65536).", 1, MAX_READ_BYTES),
@@ -110,7 +124,11 @@ internal object ReadFile : SandboxTool {
             "lineCount" to int("With startLine: lines to return, 1-$MAX_LINES (default 200).", 1, MAX_LINES),
         ), listOf("path"))
 
-    override suspend fun execute(a: Args, ctx: ToolContext) = ctx.sandboxRunner!!.run { ws, _ -> withContext(Dispatchers.IO) { readFile(a, ws) } }
+    override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
+        val runner = ctx.sandboxRunner!!
+        val eff = runner.resolveFor(a, ctx, mutating = false) ?: return runner.gateRefusal()
+        return runner.run { withContext(Dispatchers.IO) { readFile(a, eff) } }
+    }
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog) =
         // Reading back a file the assistant itself wrote with write_file yields its own words, not evidence.
         listOfNotNull(if (ok(r) && res(r, "path") !in log.writtenPaths) res(r, "content")?.let { output(it, Place.file("read_file ${res(r, "path")}")) } else null)
@@ -125,13 +143,18 @@ internal object WriteFile : SandboxTool {
     override val def = ToolDef("write_file",
         Prompts.tool("write_file"),
         mapOf(
+            "workspace" to str(WORKSPACE_ARG),
             "path" to str("Workspace path, or a file in a granted /folders directory returned by list_folder_files."),
             "content" to str("The text to write, at most 1 MB."),
             "append" to bool("Append instead of replacing (default false)."),
             "expectedSha256" to str("sha256 from the file's latest read_file result; the write is refused if the file changed since. Required for an existing /folders file; omit only to create a new file there."),
         ), listOf("path", "content"))
 
-    override suspend fun execute(a: Args, ctx: ToolContext) = ctx.sandboxRunner!!.run { ws, _ -> tree.shared { withContext(Dispatchers.IO) { writeFile(a, ws) } } }
+    override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
+        val runner = ctx.sandboxRunner!!
+        val eff = runner.resolveFor(a, ctx, mutating = true) ?: return runner.gateRefusal()
+        return runner.run { runner.tree.shared { withContext(Dispatchers.IO) { writeFile(a, eff) } } }
+    }
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext) = o.argStr("path")
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog): List<Observation> {
         if (!ok(r)) return emptyList()
@@ -149,6 +172,7 @@ internal object EditFile : SandboxTool {
     override val def = ToolDef("edit_file",
         Prompts.tool("edit_file"),
         mapOf(
+            "workspace" to str(WORKSPACE_ARG),
             "path" to str("Workspace path, or a file in a granted /folders directory returned by list_folder_files."),
             "old" to str("The exact text to replace, including whitespace and line breaks."),
             "new" to str("The replacement text (may be empty to delete)."),
@@ -156,7 +180,11 @@ internal object EditFile : SandboxTool {
             "expectedSha256" to str("Optional sha256 from the latest read_file; the edit is refused if the file changed since."),
         ), listOf("path", "old", "new"))
 
-    override suspend fun execute(a: Args, ctx: ToolContext) = ctx.sandboxRunner!!.run { ws, _ -> tree.shared { withContext(Dispatchers.IO) { editFile(a, ws) } } }
+    override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
+        val runner = ctx.sandboxRunner!!
+        val eff = runner.resolveFor(a, ctx, mutating = true) ?: return runner.gateRefusal()
+        return runner.run { runner.tree.shared { withContext(Dispatchers.IO) { editFile(a, eff) } } }
+    }
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext) = o.argStr("path")
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog): List<Observation> {
         if (!ok(r)) return emptyList()
@@ -173,13 +201,18 @@ internal object ListFiles : SandboxTool {
     override val def = ToolDef("list_files",
         Prompts.tool("list_files"),
         mapOf(
+            "workspace" to str(WORKSPACE_ARG),
             "path" to str("Directory to list (default /workspace), under /workspace or /opt/shiina/skills."),
             "glob" to str("Optional name filter, e.g. *.csv; with a slash it matches the path relative to path, e.g. **/*.py."),
             "recursive" to bool("Include subdirectories (default false)."),
             "maxEntries" to int("At most this many entries, 1-$MAX_LIST (default 200).", 1, MAX_LIST),
         ), emptyList())
 
-    override suspend fun execute(a: Args, ctx: ToolContext) = ctx.sandboxRunner!!.run { ws, _ -> withContext(Dispatchers.IO) { listFiles(a, ws) } }
+    override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
+        val runner = ctx.sandboxRunner!!
+        val eff = runner.resolveFor(a, ctx, mutating = false) ?: return runner.gateRefusal()
+        return runner.run { withContext(Dispatchers.IO) { listFiles(a, eff) } }
+    }
 }
 
 private const val JOB_ID = "jobId returned by run_command with background true."
@@ -233,12 +266,17 @@ internal object SearchFiles : SandboxTool {
     override val def = ToolDef("search_files",
         Prompts.tool("search_files"),
         mapOf(
+            "workspace" to str(WORKSPACE_ARG),
             "pattern" to str("Regular expression to search for."),
             "path" to str("Directory or file to search (default /workspace)."),
             "glob" to str("Optional file name filter, e.g. *.csv or **/*.py."),
         ), listOf("pattern"))
 
-    override suspend fun execute(a: Args, ctx: ToolContext) = ctx.sandboxRunner!!.run { ws, _ -> withContext(Dispatchers.IO) { searchFiles(a, ws) } }
+    override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
+        val runner = ctx.sandboxRunner!!
+        val eff = runner.resolveFor(a, ctx, mutating = false) ?: return runner.gateRefusal()
+        return runner.run { withContext(Dispatchers.IO) { searchFiles(a, eff) } }
+    }
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog): List<Observation> {
         if (!ok(r)) return emptyList()
         return listOfNotNull((r.content["matches"] as? JsonArray)?.joinToString("\n") { m ->
@@ -257,13 +295,18 @@ internal object ShareFile : SandboxTool {
     override val def = ToolDef("share_file",
         Prompts.tool("share_file"),
         mapOf(
+            "workspace" to str(WORKSPACE_ARG),
             "path" to str("Sandbox path of the file under /workspace."),
             "name" to str("Optional file name to save as (default: the file's own name)."),
             "folderPath" to str("Optional destination /folders path for a UTF-8 text file up to 1 MiB; otherwise saves to Downloads."),
             "expectedSha256" to str("Required when folderPath already exists; use sha256 from its latest read_file result."),
         ), listOf("path"))
 
-    override suspend fun execute(a: Args, ctx: ToolContext) = ctx.sandboxRunner!!.run { ws, _ -> shareFile(a, ws) }
+    override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
+        val runner = ctx.sandboxRunner!!
+        val eff = runner.resolveFor(a, ctx, mutating = true) ?: return runner.gateRefusal()
+        return runner.run { shareFile(a, eff) }
+    }
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext) = o.argStr("path")
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog) =
         listOfNotNull(if (ok(r)) output("share_file saved to ${res(r, "savedAs")}") else null)
@@ -285,6 +328,7 @@ internal object ViewImage : SandboxTool {
     override val def = ToolDef("view_image",
         Prompts.tool("view_image"),
         mapOf(
+            "workspace" to str(WORKSPACE_ARG),
             "path" to str("Sandbox path of the image, absolute or relative to /workspace."),
             "question" to str("What to look for in the image, 1-300 characters."),
         ), listOf("path"))
@@ -292,7 +336,9 @@ internal object ViewImage : SandboxTool {
     override fun offered(ctx: ToolContext) = ctx.sandboxAvailable()
 
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
-        val read = ctx.sandboxRunner!!.run { ws, _ -> withContext(Dispatchers.IO) { readImage(a, ws) } }
+        val runner = ctx.sandboxRunner!!
+        val eff = runner.resolveFor(a, ctx, mutating = false) ?: return runner.gateRefusal()
+        val read = runner.run { withContext(Dispatchers.IO) { readImage(a, eff) } }
         val bytes = read.image ?: return read
         val vision = ctx.config.vision
         if (vision != null) {

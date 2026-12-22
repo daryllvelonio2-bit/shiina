@@ -21,6 +21,10 @@ internal class SandboxCapability(
     private val port: SandboxPort?,
     /** This task's workspace (conversation id or `p:<projectId>`). */
     private val workspace: () -> String,
+    /** Branch-gate resolver (cross-workspace consent + branch wires); null = own workspace only. */
+    private val gate: WorkspaceGate? = null,
+    /** Sibling workspace labels for the prompt discovery line (wire + title). */
+    private val siblings: () -> List<String> = { emptyList() },
     onCommand: (String) -> Unit,
     onProgress: (String) -> Unit,
     onPreparing: () -> Unit,
@@ -33,7 +37,7 @@ internal class SandboxCapability(
 ) : Capability {
     override val id = SANDBOX
 
-    val runner = port?.let { SandboxTools(it, workspace, onCommand = onCommand, onProgress = onProgress, onPreparing = onPreparing, onScript = onScript, folderAccess = folderAccess, folderFileImporter = folderFileImporter) }
+    val runner = port?.let { SandboxTools(it, workspace, gate = gate, onCommand = onCommand, onProgress = onProgress, onPreparing = onPreparing, onScript = onScript, folderAccess = folderAccess, folderFileImporter = folderFileImporter) }
 
     /** The device supports the sandbox (tools offered, possibly still preparing). */
     fun available(): Boolean = runner?.available() == true
@@ -59,7 +63,7 @@ internal class SandboxCapability(
         if (!env.isOpen(id) || SandboxGroup.tools.none { it.name in env.offered }) return emptyList()
         val p = port?.takeIf { available() }
         val shared = workspace().startsWith(PROJECT_WORKSPACE_PREFIX)
-        return listOf(env.gate(section(p?.status() ?: SandboxStatus.NotInstalled, p?.networkAllowed() == true, sharedWorkspace = shared)))
+        return listOf(env.gate(section(p?.status() ?: SandboxStatus.NotInstalled, p?.networkAllowed() == true, sharedWorkspace = shared, siblings = siblings())))
     }
 
     override val scripts = object : BundledScripts {
@@ -96,9 +100,13 @@ internal class SandboxCapability(
         val KEY = CapabilityKey<SandboxCapability>(SANDBOX)
 
         /** Sandbox paragraph: states current networking ([network]: the user's networking setting); adds one line each when the shared project workspace or runtime is not ready. */
-        fun section(status: SandboxStatus, network: Boolean, sharedWorkspace: Boolean = false): String = buildString {
+        fun section(status: SandboxStatus, network: Boolean, sharedWorkspace: Boolean = false, siblings: List<String> = emptyList()): String = buildString {
             append(Prompts.capability(SANDBOX).replace("{{network}}", if (network) NETWORK_ON else NETWORK_OFF))
             if (sharedWorkspace) append("\n- ").append(SHARED_WORKSPACE)
+            if (siblings.isNotEmpty()) {
+                append("\n- Other workspaces on this phone (pass one as the `workspace` argument to look inside; working inside needs the user's permission, changes go to a branch for review): ")
+                append(siblings.joinToString("; "))
+            }
             if (status !is SandboxStatus.Ready) append("\n- ").append(PREPARING)
         }
 

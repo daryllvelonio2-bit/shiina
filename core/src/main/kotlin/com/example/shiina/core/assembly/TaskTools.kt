@@ -109,6 +109,10 @@ fun toolDispatcher(
     sandbox: SandboxPort? = null,
     /** This task's workspace (conversation ID). */
     workspace: () -> String = { "default" },
+    /** Cross-workspace branch gate (consent + branch wires); null = own workspace only. */
+    workspaceGate: com.example.shiina.core.cap.sandbox.WorkspaceGate? = null,
+    /** Sibling workspace labels for the sandbox prompt discovery line. */
+    workspaceSiblings: () -> List<String> = { emptyList() },
     /** When the sandbox starts running a command or script (the task card shows the sandbox command). */
     onSandboxCommand: (String) -> Unit = {},
     /** Progress reported by `shiina progress` in the sandbox. */
@@ -228,6 +232,7 @@ fun toolDispatcher(
         object : CapabilityProvider {
             override val id = SANDBOX
             override fun open(spec: RunSpec) = SandboxCapability(sandbox, workspace,
+                gate = workspaceGate, siblings = workspaceSiblings,
                 onSandboxCommand, onSandboxProgress, onSandboxPreparing, onSandboxScript,
                 folderAccess = ownerTask && !spec.readOnly,
                 folderFileImporter = folderFileImporter,

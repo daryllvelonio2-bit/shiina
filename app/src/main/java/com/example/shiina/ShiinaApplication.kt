@@ -138,6 +138,7 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
                             onGeneratedVideo = spec.onGeneratedVideo,
                             guest = spec.guest,
                             guestMemberId = spec.guestMemberId,
+                            attendance = spec.attendance,
                             goalImageFiles = spec.goalImageFiles,
                             conversationMeter = spec.conversationMeter,
                             workers = spec.workers,

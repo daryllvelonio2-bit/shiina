@@ -10,7 +10,9 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.example.shiina.core.action.ConfirmChoice
+import com.example.shiina.files.BranchStore
 import com.example.shiina.files.SandboxPortImpl
+import com.example.shiina.files.SandboxWorkspaceDirs
 import com.example.shiina.core.agent.DeskTurn
 import com.example.shiina.core.agent.FailureCode
 import com.example.shiina.core.agent.FailureTexts
@@ -227,6 +229,18 @@ sealed interface ChatItem {
     data class Work(val progress: String, val steps: List<TaskStep>, val elapsedSeconds: Int, val taskId: String = "") : ChatItem
     /** A talker-requested memory save awaiting the user's scope choice (P3 gate). */
     data class PendingSave(val id: String, val detail: String, val decided: String? = null) : ChatItem
+    /** A branch ahead of this conversation's workspace (cross-workspace gate): review / merge / discard. */
+    data class PendingBranch(
+        val id: String,
+        val targetWire: String,
+        val visitorConv: String,
+        val visitorTitle: String,
+        val added: Int,
+        val modified: Int,
+        val deleted: Int,
+        val conflicts: Int = 0,
+        val decided: String? = null,
+    ) : ChatItem
 }
 
 /**
@@ -538,6 +552,8 @@ class ChatState(
          * with the whole transcript (see sendToWorker/startWorkerJob).
          */
         val workerId: String? = null,
+        /** Attendance captured at dispatch (Present = foreground send, Unattended = background). */
+        val attendance: com.example.shiina.core.run.Attendance = com.example.shiina.core.run.Attendance.Present,
     ) {
         var runner: ChatLoopRunner? = null
         /**
@@ -1058,6 +1074,7 @@ class ChatState(
 
     fun send() {
         if (!canSend) return
+        showBranchCards(activeConversationId())
         val text = draft.trim()
         val atts = attachments.toList()
         if (text.isEmpty() && atts.isEmpty()) return
@@ -1363,6 +1380,7 @@ class ChatState(
     fun sendInBackground(rawText: String, conversationId: String): Boolean {
         val text = rawText.trim()
         if (text.isEmpty()) return false
+        showBranchCards(conversationId, appendLive = conversationId == activeId)
         val atMs = System.currentTimeMillis()
         if (conversationId == activeId) {
             items += ChatItem.Msg(ChatMsg(role = Role.User, text = text, timeMs = atMs))
@@ -1421,6 +1439,9 @@ class ChatState(
                 UUID.randomUUID().toString(), title = words.take(60), words = words,
                 conversationId = parentConversation.takeIf { it.isNotBlank() } ?: activeId,
                 generation = turnGeneration,
+                attendance = if ((parentConversation.takeIf { it.isNotBlank() } ?: activeId) == activeId)
+                    com.example.shiina.core.run.Attendance.Present
+                else com.example.shiina.core.run.Attendance.Unattended,
             )
             tasksById[session.taskId] = session
             val goal = if (note.isBlank()) words else "$words\n\n${note.trim()}"
@@ -1717,6 +1738,113 @@ class ChatState(
             )
         }
         pendingSaves.remove(id)?.complete(decision)
+    }
+
+    // --- Cross-workspace branch gate: owner notification cards ---
+
+    private fun ownWireFor(conversationId: String): String {
+        val pid = runCatching { ProjectStore.of(appContext).projectOf(conversationId) }.getOrNull()
+        return if (pid != null) "p:$pid" else conversationId
+    }
+
+    /** Persisted marker turns are the durable record of a branch notice. */
+    private fun branchCardsFrom(prior: List<Turn>): List<ChatItem.PendingBranch> =
+        prior.filter { it.status == DeskTurn.BRANCH_STATUS && it.stdId() != null }
+            .mapNotNull { t -> parseBranchMarker(t) }
+
+    private fun Turn.stdId(): String? = runId?.takeIf { it.startsWith(DeskTurn.BRANCH_PREFIX) }?.removePrefix(DeskTurn.BRANCH_PREFIX)?.takeIf { it.isNotBlank() }
+
+    private fun parseBranchMarker(t: Turn): ChatItem.PendingBranch? {
+        val parts = t.userText.split("|")
+        if (parts.size < 7) return null
+        val id = t.stdId() ?: return null
+        return ChatItem.PendingBranch(
+            id = id,
+            visitorConv = parts[0],
+            targetWire = parts[1],
+            visitorTitle = parts[2],
+            added = parts[3].toIntOrNull() ?: 0,
+            modified = parts[4].toIntOrNull() ?: 0,
+            deleted = parts[5].toIntOrNull() ?: 0,
+            conflicts = parts[6].toIntOrNull() ?: 0,
+            decided = t.outcome.takeIf { it.isNotBlank() },
+        )
+    }
+
+    /** Discover branches ahead of this conversation's workspace (owner + same-project peers). */
+    private fun gatherBranchCards(conversationId: String): List<ChatItem.PendingBranch> {
+        val wire = ownWireFor(conversationId)
+        val decided = store.turns(conversationId)
+            .filter { it.status == DeskTurn.BRANCH_STATUS }
+            .mapNotNull { it.stdId() }.toSet()
+        val cards = mutableListOf<ChatItem.PendingBranch>()
+        for (visitor in BranchStore.branchesAhead(appContext, wire)) {
+            val dir = BranchStore.branchDir(appContext, wire, visitor).takeIf { it.isDirectory } ?: continue
+            val diff = BranchStore.diffBranch(dir) ?: continue
+            if (diff.isEmpty) continue
+            val title = runCatching { store.find(visitor)?.title }.getOrNull()?.takeIf { it.isNotBlank() } ?: visitor.take(8)
+            val id = "$visitor:${diff.added.size}:${diff.modified.size}:${diff.deleted.size}:${diff.conflicts.size}"
+            if (id in decided) continue
+            cards += ChatItem.PendingBranch(
+                id = id, targetWire = wire, visitorConv = visitor, visitorTitle = title,
+                added = diff.added.size, modified = diff.modified.size, deleted = diff.deleted.size,
+                conflicts = diff.conflicts.size,
+            )
+        }
+        return cards
+    }
+
+    private fun markerTurn(c: ChatItem.PendingBranch, action: String?): Turn {
+        val user = listOf(c.visitorConv, c.targetWire, c.visitorTitle, c.added, c.modified, c.deleted, c.conflicts).joinToString("|")
+        return Turn(user, action ?: "", DeskTurn.BRANCH_STATUS, runId = DeskTurn.BRANCH_PREFIX + c.id, atMs = System.currentTimeMillis())
+    }
+
+    private fun showBranchCards(conversationId: String, appendLive: Boolean = true) {
+        val cards = gatherBranchCards(conversationId)
+        if (cards.isEmpty()) return
+        // Mark as seen so later sends/views do not re-announce the same counts.
+        cards.forEach { c -> persist(markerTurn(c, null), conversationId) }
+        if (appendLive && conversationId == activeId) items.addAll(cards)
+    }
+
+    /** Review (hold/move to top) / Merge / Discard for one owner branch card. */
+    fun resolvePendingBranch(id: String, action: String) {
+        val idx = items.indexOfFirst { it is ChatItem.PendingBranch && it.id == id }
+        val card = (items.getOrNull(idx) as? ChatItem.PendingBranch) ?: return
+        val convId = activeId ?: return
+        fun settle(text: String) {
+            val i = items.indexOfFirst { it is ChatItem.PendingBranch && it.id == id }
+            if (i >= 0) items[i] = (items[i] as ChatItem.PendingBranch).copy(decided = text)
+            persist(markerTurn(card, text), convId)
+        }
+        when (action) {
+            "Review" -> {
+                items.removeAt(idx)
+                items.add(0, card)
+                persist(markerTurn(card, "Reviewing"), convId)
+            }
+            "Merge" -> {
+                settle("Merging…")
+                scope.launch(Dispatchers.IO) {
+                    val wire = ownWireFor(convId)
+                    val out = runCatching {
+                        BranchStore.mergeBranch(appContext, wire, SandboxWorkspaceDirs.dirFor(appContext, wire), card.visitorConv)
+                    }.getOrNull()
+                    val text = if (out == null) "Merge failed — branch kept"
+                        else if (out.conflicts.isNotEmpty()) "Merged with ${out.conflicts.size} conflict(s) — kept for review"
+                        else "Merged ${out.changedCount} file(s)"
+                    withContext(Dispatchers.Main) { settle(text) }
+                }
+            }
+            "Discard" -> {
+                settle("Discarding…")
+                scope.launch(Dispatchers.IO) {
+                    runCatching { BranchStore.discardBranch(appContext, ownWireFor(convId), card.visitorConv) }
+                    withContext(Dispatchers.Main) { settle("Discarded") }
+                }
+            }
+            else -> settle(action)
+        }
     }
 
     /** One in-flight spoken bubble (a desk answer or a failure notice), owned by the conversation+generation captured at send. */
@@ -2212,6 +2340,7 @@ class ChatState(
             loadConversationContext(id)
             store.rememberOpened(id)
             renderTurns(withContext(Dispatchers.IO) { store.turns(id) }, id)
+            showBranchCards(id)
             refreshBusy()
         }
     }
@@ -2247,6 +2376,10 @@ class ChatState(
             .flatMap { it.deskTasks }.toSet()
         val synthesizedTaskIds = mutableSetOf<String>()
         for (t in prior) {
+            if (t.status == DeskTurn.BRANCH_STATUS) {
+                parseBranchMarker(t)?.let { items += it }
+                continue
+            }
             if (t.userText.isNotBlank()) {
                 // P67: screen lines keep their ids; words stay visible as stored.
                 // A turn a computer dispatched (Turn.remoteTaskId) is attributed to it,
@@ -2478,6 +2611,9 @@ class ChatState(
         val session = TaskSession(
             UUID.randomUUID().toString(), title = text.take(60), words = text,
             conversationId = conversationId, generation = turnGeneration,
+            attendance = if (conversationId == activeId)
+                com.example.shiina.core.run.Attendance.Present
+            else com.example.shiina.core.run.Attendance.Unattended,
         )
         tasksById[session.taskId] = session
         startTaskRunner(session, resolved.chatModel, text, buildPriorTurns(session.conversationId))
@@ -2527,6 +2663,7 @@ class ChatState(
             // (fixed at runner construction, like Shiina's execute start).
             guest = isGuestConversation(session.conversationId),
             guestMemberId = session.conversationId?.let { guestMemberIds[it] },
+            attendance = session.attendance,
             // P117: generated media lands on this session (stamped at finish).
             onGeneratedAudio = { a -> session.audios = session.audios + a },
             onGeneratedPhoto = { p -> session.photos = session.photos + p },
@@ -2562,6 +2699,7 @@ class ChatState(
             // (fixed here, at construction, like Shiina's execute start).
             guest = isGuestConversation(session.conversationId),
             guestMemberId = session.conversationId?.let { guestMemberIds[it] },
+            attendance = session.attendance,
             conversationMeter = meterFor(session.conversationId),
             // Persistent workers for the send/create tools (phone-owner main tasks only).
             workers = if (isGuestConversation(session.conversationId)) null else workerPort,
@@ -3620,6 +3758,7 @@ class ChatState(
             onGeneratedPhoto = { p -> session.photos = session.photos + p },
             onGeneratedVideo = { v -> session.videos = session.videos + v },
             conversationMeter = meterFor(workerId),
+            attendance = com.example.shiina.core.run.Attendance.Unattended,
             fullHistory = true,
         )
         session.runner = r
@@ -3861,6 +4000,7 @@ class ChatState(
             val prior = withContext(Dispatchers.IO) { store.turns(id) }
             if (activeId != id) return@launch
             renderTurns(prior, id)
+            showBranchCards(id)
             reattachLiveTasks(id)
             refreshBusy()
         }
