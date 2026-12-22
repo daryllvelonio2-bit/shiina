@@ -2300,6 +2300,32 @@ class PhoneScreenPort(
 
     private val appContext = context.applicationContext
 
+    // P32 periodic mute verification (Shiina PhoneRuntime PLAYBACK_CHECK_MS):
+    // while this port serves a run with a muter, one check pass every 3 s on
+    // the main display (-1 = unknown display, check() reads system state).
+    // Started lazily on the first snapshot feed; stopped by the runner before
+    // restoreAll so no pass races the unmute.
+    private val muterScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
+    )
+    @Volatile private var muterFeedStarted = false
+
+    fun startMuterFeed() {
+        if (muter == null || muterFeedStarted) return
+        muterFeedStarted = true
+        muterScope.launch {
+            while (kotlinx.coroutines.isActive) {
+                kotlinx.coroutines.delay(PLAYBACK_CHECK_MS)
+                if (!kotlinx.coroutines.isActive) break
+                runCatching { muter.check(-1) }
+            }
+        }
+    }
+
+    fun stopMuterFeed() {
+        muterScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
     /** P104: fresh block/allow state on every read (never frozen at task start). */
     override val appAccess: com.example.shiina.core.device.access.AppAccessPolicy
         get() = com.example.shiina.settings.AppAccessStore.policy(appContext)
@@ -2541,5 +2567,7 @@ class PhoneScreenPort(
     private companion object {
         /** How long the installed-apps list stays reusable for the hallucination guard. */
         const val LIST_TTL_MS = 5 * 60_000L
+        /** Shiina PhoneRuntime PLAYBACK_CHECK_MS: mute verification cadence. */
+        const val PLAYBACK_CHECK_MS = 3_000L
     }
 }

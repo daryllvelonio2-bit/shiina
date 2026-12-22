@@ -224,6 +224,9 @@ class ChatLoopRunner(
     private val guestMemberId: String? = null,
     /** Attendance at dispatch; Present = foreground chat send. */
     private val attendance: com.example.shiina.core.run.Attendance = com.example.shiina.core.run.Attendance.Present,
+    /** P32: fired after this run's gate performs a real task-driven unlock, arming
+     *  the service's relock obligation. No-op for direct/non-service runs. */
+    private val onTaskUnlocked: () -> Unit = {},
     /**
      * Inbox copies of this send's image attachments: encoded as real model
      * images in [start] (on IO, through ModelImage like every other picture
@@ -370,6 +373,9 @@ class ChatLoopRunner(
         // P32: this run's own virtual-screen port (children get separate ones;
         // only the run's finishes the display at terminal, below).
         var runVport: com.example.shiina.cap.phone.vdisplay.VirtualScreenPort? = null
+        // P32: the main run's wrapped screen port, kept so teardown can stop
+        // the muter's periodic verification feed before restoreAll.
+        var runScreenPort: PhoneScreenPort? = null
         var capsuleThreadPublished = false
         val spec = RunSpec(
             id = RunId("shiina-${UUID.randomUUID()}"),
@@ -880,7 +886,7 @@ class ChatLoopRunner(
                 // list/launch/open-link/share/systems/wheel/diagnose/event;
                 // PhoneScreenPort adds honest single-display take/present and
                 // other-user app copies. deepLinks=true opens phone_open_link.
-                PhoneScreenPort(vport, context, muter = runMuter),
+                PhoneScreenPort(vport, context, muter = runMuter).also { it.startMuterFeed(); runScreenPort = it },
                 // P4 vision: the service is the persisted vision pick + its
                 // fallback chain, or null when no vision model is configured.
                 vision = visionService,
@@ -1149,11 +1155,43 @@ class ChatLoopRunner(
                 // write; while waiting, publish the Held seat state (the
                 // holder id/title is not resolved here, so the copy stays
                 // generic and carries no jump ref). Released at teardown.
+                // P32 unlock-drive gate (Shiina TaskGate LOCKED): while the
+                // device is locked, park at Held(GateReason.locked()); an
+                // unattended/authorized run first attempts the credential
+                // unlock through core DeviceAccess gated by
+                // TaskUnlockPolicy.authorization(origin), then waits for the
+                // real keyguard state to clear. A performed unlock arms the
+                // relock obligation via onTaskUnlocked.
                 gate = { setWaiting ->
                     val owner = spec.id.value
                     if (!phoneSeats.holds(owner)) {
                         phoneSeats.take(owner) {
                             setWaiting(TaskState.Held(GateReason.waitingSeat(seatWaitCopy(null), null)))
+                        }
+                    }
+                    val keyguard = context.getSystemService(android.content.Context.KEYGUARD_SERVICE)
+                        as? android.app.KeyguardManager
+                    fun deviceLocked(): Boolean =
+                        keyguard?.isKeyguardLocked == true && keyguard.isDeviceLocked
+                    if (deviceLocked()) {
+                        setWaiting(TaskState.Held(GateReason.locked()))
+                        val origin = spec.provenance.origin
+                        val authorized = com.example.shiina.keepalive.TaskUnlockPolicy
+                            .authorization(context, origin)
+                        if (authorized != null && attendance == com.example.shiina.core.run.Attendance.Unattended) {
+                            val local = origin == com.example.shiina.core.run.RunOrigin.Ui ||
+                                origin == com.example.shiina.core.run.RunOrigin.Trigger
+                            val access = com.example.shiina.remoteapp.RemoteDeviceAccessFactory.create(context)
+                            val result = if (local) access.unlockLocal(authorized) else access.unlock(authorized)
+                            if (result.performedUnlock) onTaskUnlocked()
+                        }
+                        if (deviceLocked()) {
+                            // Still locked (no credential, refused, or nobody
+                            // present): wait for the real state to clear.
+                            while (deviceLocked()) {
+                                kotlinx.coroutines.delay(500L)
+                                if (!kotlinx.coroutines.isActive) break
+                            }
                         }
                     }
                     setWaiting(null)
@@ -1529,6 +1567,7 @@ class ChatLoopRunner(
                         cfg.discardAfterTaskMarks()
                     }
                 }
+                runCatching { runScreenPort?.stopMuterFeed() }
                 runCatching { runMuter.restoreAll() }
                 runCatching { runManualControl.close() }
                 // P238: close the trace archive on every terminal path

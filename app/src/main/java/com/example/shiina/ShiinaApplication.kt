@@ -139,6 +139,7 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
                             guest = spec.guest,
                             guestMemberId = spec.guestMemberId,
                             attendance = spec.attendance,
+                            onTaskUnlocked = spec.onTaskUnlocked,
                             goalImageFiles = spec.goalImageFiles,
                             conversationMeter = spec.conversationMeter,
                             workers = spec.workers,

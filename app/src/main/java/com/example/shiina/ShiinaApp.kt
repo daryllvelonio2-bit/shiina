@@ -1245,6 +1245,7 @@ fun ShiinaRoot() {
                             // add-provider catalogue and the generation roots.
                             onOpenAddProvider = { push(Route.AddProvider) },
                             onOpenFeature = { key -> push(Route.Feature, key) },
+                            onOpenDirectory = { push(Route.Files, it) },
                         )
                     }
                     // Drawer destinations whose screens are built by other

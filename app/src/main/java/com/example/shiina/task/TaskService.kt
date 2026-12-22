@@ -253,6 +253,7 @@ class TaskService : Service() {
     override fun onCreate() {
         super.onCreate()
         notifications = TaskNotifications(applicationContext).also { it.ensureChannels() }
+        onTaskUnlocked = { relockHost.onUnlocked() }
         // Process-start recovery (Shiina TaskService.onCreate): runs a dead
         // process left unfinished in the file ledger are marked
         // interrupted and settled once; runs this process already drives
@@ -741,6 +742,14 @@ class TaskService : Service() {
 
         /** Live [TaskCenterState] snapshot, or null when no service center exists yet. */
         fun liveSnapshot(): TaskCenterState? = liveCenter?.let { TaskCenterState.snapshot(it) }
+
+        /**
+         * P32: process-level relock arming for a task-driven unlock performed
+         * by a runner (gate unlock-drive). Set by the running service to its
+         * [TaskRelockHost.onUnlocked]; runners call it only after a real
+         * performed unlock, never when the user unlocked themselves.
+         */
+        @Volatile var onTaskUnlocked: (() -> Unit)? = null
 
         const val ACTION_START = "com.example.shiina.task.START"
         const val ACTION_START_CHANNEL = "com.example.shiina.task.START_CHANNEL"

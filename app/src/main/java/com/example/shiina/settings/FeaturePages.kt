@@ -179,6 +179,8 @@ fun FeaturePage(
     onOpenAddProvider: (() -> Unit)? = null,
     /** D3/M16: "open the generate page" from a media model page. */
     onOpenFeature: ((String) -> Unit)? = null,
+    /** DeviceDirectories rows open in Files (SAF tree URI / absolute path); null = rows inert. */
+    onOpenDirectory: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     when (feature) {
@@ -255,8 +257,8 @@ fun FeaturePage(
         Feature.RUNTIME -> RuntimePage(context, onBack)
         // One folder-grant owner: "Folder access" and "Device directories"
         // both open the same page (grant a whole folder, remove access).
-        Feature.FOLDER -> com.example.shiina.settings2.DeviceDirectoriesRoot(onBack = onBack, title = Feature.FOLDER)
-        Feature.DEVICE_DIRECTORIES -> com.example.shiina.settings2.DeviceDirectoriesRoot(onBack = onBack)
+        Feature.FOLDER -> com.example.shiina.settings2.DeviceDirectoriesRoot(onBack = onBack, title = Feature.FOLDER, onOpenDirectory = onOpenDirectory)
+        Feature.DEVICE_DIRECTORIES -> com.example.shiina.settings2.DeviceDirectoriesRoot(onBack = onBack, onOpenDirectory = onOpenDirectory)
         Feature.BACKUP -> BackupPage(context, onBack)
         Feature.COMPUTER -> ConnectComputerPage(context, state, onBack)
         Feature.SHIZUKU -> ShizukuPage(context, onBack)

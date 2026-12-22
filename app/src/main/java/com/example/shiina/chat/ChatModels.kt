@@ -2681,6 +2681,7 @@ class ChatState(
             guest = isGuestConversation(session.conversationId),
             guestMemberId = session.conversationId?.let { guestMemberIds[it] },
             attendance = session.attendance,
+            onTaskUnlocked = { com.example.shiina.task.TaskService.onTaskUnlocked?.invoke() },
             // P117: generated media lands on this session (stamped at finish).
             onGeneratedAudio = { a -> session.audios = session.audios + a },
             onGeneratedPhoto = { p -> session.photos = session.photos + p },
@@ -2717,6 +2718,7 @@ class ChatState(
             guest = isGuestConversation(session.conversationId),
             guestMemberId = session.conversationId?.let { guestMemberIds[it] },
             attendance = session.attendance,
+            onTaskUnlocked = { com.example.shiina.task.TaskService.onTaskUnlocked?.invoke() },
             conversationMeter = meterFor(session.conversationId),
             // Persistent workers for the send/create tools (phone-owner main tasks only).
             workers = if (isGuestConversation(session.conversationId)) null else workerPort,

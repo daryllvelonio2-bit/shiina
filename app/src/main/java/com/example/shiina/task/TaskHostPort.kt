@@ -103,6 +103,9 @@ class ChatRunSpec(
     val guestMemberId: String? = null,
     /** Attendance at dispatch; default Present keeps scheduled/service claims unchanged. */
     val attendance: com.example.shiina.core.run.Attendance = com.example.shiina.core.run.Attendance.Present,
+    /** P32: fired when this run's gate performed a real task-driven unlock, so the
+     *  service arms the relock obligation ([com.example.shiina.keepalive.TaskRelockHost.onUnlocked]). */
+    val onTaskUnlocked: () -> Unit = {},
     /** Inbox copies of this send's image attachments, sent to the model as real images (see ChatLoopRunner). */
     val goalImageFiles: List<java.io.File> = emptyList(),
     /** P117 media stamping onto the originating chat session, as the direct path wires them. */
