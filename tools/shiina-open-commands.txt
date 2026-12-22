@@ -89,6 +89,7 @@ open_files
 open_fileviewer
 open_floating-capsule
 open_folder-access
+open_freedownload
 open_guide
 open_home
 open_howitwent
