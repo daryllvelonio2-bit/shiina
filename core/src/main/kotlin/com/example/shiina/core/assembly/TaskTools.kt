@@ -127,6 +127,8 @@ fun toolDispatcher(
     scheduleTrigger: ((TriggerDefinition) -> Scheduled)? = null,
     scheduleAdmin: ScheduleAdmin? = null,
     childHost: ChildRunHost? = null,
+    /** Persistent workers (send_to_worker / create_worker), offered only on main UI tasks; absent everywhere else. */
+    workers: com.example.shiina.core.run.WorkerPort? = null,
     /** Screens the user sent in this conversation; view_user_screen is provided when given and this message or an earlier turn carries a screen. */
     userScreens: UserScreenSource? = null,
     /** The user's personal skills; skill_save (write down or edit a personal skill at the user's request) is provided only when this, [skills], and [utterances] are all given. */
