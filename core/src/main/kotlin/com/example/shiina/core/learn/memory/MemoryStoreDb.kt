@@ -185,7 +185,9 @@ class MemoryStoreDb(
         )
         return synchronized(lock) {
             db.transaction {
-                val old = db.queryOne(
+                // Pending inserts never supersede the active incumbent —
+                // approval does that later (approvePending).
+                val old = if (clean.pending) null else db.queryOne(
                     "SELECT id FROM records WHERE scope = ? AND subject = ? AND predicate = ? AND is_active = 1 AND pending = 0",
                     listOf(scope.wire, clean.subject, clean.predicate),
                 )

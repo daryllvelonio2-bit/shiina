@@ -553,7 +553,8 @@ private fun PendingInboxSection(runtime: MemoryRuntime) {
                     Text("${meta.subject}.${meta.predicate} = ${meta.obj}", style = ShiinaType.Body, color = colors.ink)
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        "From: ${meta.scope.wire}",
+                        if ("auto-parked" in meta.tags) "Auto-parked · ${meta.scope.wire}"
+                        else "From: ${meta.scope.wire}",
                         style = ShiinaType.Caption, color = colors.ink3,
                     )
                     Spacer(Modifier.height(8.dp))

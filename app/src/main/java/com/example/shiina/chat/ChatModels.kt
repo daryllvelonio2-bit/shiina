@@ -1593,6 +1593,11 @@ class ChatState(
                         com.example.shiina.core.learn.memory.RecordScope.Global,
                         com.example.shiina.core.learn.memory.RecordScope.Session(conversationId),
                     )
+                    // Denied or secret-shaped: never park (explicit deny wins).
+                    if (db.isDeniedAny(scopes, "user", "preference", obj)) return@runCatching null
+                    if (com.example.shiina.core.learn.memory.SecretScan.isSecret(detail) ||
+                        com.example.shiina.core.learn.memory.SecretScan.isSecret(quote)
+                    ) return@runCatching null
                     // Already stored or already parked? Return the existing
                     // row/value — never a second pending copy.
                     db.findDuplicate(scopes, "user", "preference", obj)
@@ -1606,10 +1611,12 @@ class ChatState(
                         ?: db.put(
                             com.example.shiina.core.learn.memory.RecordScope.Session(conversationId),
                             com.example.shiina.core.learn.memory.MemoryRecord(
-                                id = "", subject = "user", predicate = "preference", obj = obj,
-                                category = "user_profile", sourceType = "user_said",
+                                id = java.util.UUID.randomUUID().toString(),
+                                subject = "user", predicate = "preference", obj = obj,
+                                category = "user_profile", sourceType = "auto_parked",
                                 quote = quote.trim(), conversationId = conversationId,
                                 body = detail.trim(), pending = true,
+                                tags = listOf("auto-parked"),
                             ),
                         )
                 }.also { result ->
