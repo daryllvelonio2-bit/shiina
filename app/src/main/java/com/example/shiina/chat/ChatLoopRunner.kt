@@ -573,17 +573,18 @@ class ChatLoopRunner(
             // P4 light role: the persisted light pick (SettingsPrefs.lightModel,
             // RolePicker) resolved through the same provider store the main
             // model came from. Null = no separate light pick saved.
+            // Consumed from the run snapshot (RunModels.fromSnapshot parity):
+            // the light pick carries its per-role reasoning effort.
             // (model, provider name): the routed-light identity check below
             // compares the pair, not the bare model id (P4).
+            val runSnapshot = RoleChoices.taskSnapshot(appCtx)
             val lightBuilt: Pair<com.example.shiina.core.model.ChatModel, String>? = runCatching {
-                val app = context.applicationContext
-                val lightId = SettingsPrefs.getLightModel(app)
-                val provider = lightId?.let { id ->
-                    ProviderStore.load(app).firstOrNull { id in it.models }
-                }
-                if (provider != null && lightId != null) {
-                    val lightEffort = ThinkingChoice.effortFor(app, com.example.shiina.core.model.ModelRole.Light)
-                    ProviderModelFactory.build(provider, lightId, lightEffort, sessionHeaders) to provider.name
+                val lightPick = runSnapshot.light
+                if (lightPick != null) {
+                    meterRaw(
+                        ProviderModelFactory.build(lightPick.provider, lightPick.model, lightPick.reasoningEffort, sessionHeaders),
+                        lightPick.provider.name, lightPick.model,
+                    ) to lightPick.provider.name
                 } else {
                     null
                 }
@@ -727,8 +728,17 @@ class ChatLoopRunner(
             // fallback chain, built exactly like the main direct chain
             // (ProviderStore.fallbackChain excluding the light model itself),
             // gated to tools-capable models and never the running main model.
+            // Consumed from the run snapshot's proven light fallbacks when
+            // present (built with the same factory/metering), else the direct
+            // chain as before.
             val lightFallbacks = lightModel?.let { lm ->
-                directChain(lm.name)
+                val fromSnapshot = runSnapshot.lightFallbacks.mapNotNull { pick ->
+                    runCatching {
+                        meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model)
+                    }.getOrNull()
+                }.filter { it.name != lm.name && it.name != effectiveMainModelId && it.capabilities.toolCalls }
+                    .distinctBy { it.name }
+                if (fromSnapshot.isNotEmpty()) fromSnapshot else directChain(lm.name)
                     .distinctBy { it.second to it.first.name }
                     .map { it.first }
                     .filter { it.name != lm.name && it.name != effectiveMainModelId && it.capabilities.toolCalls }
@@ -779,15 +789,13 @@ class ChatLoopRunner(
                 visionModel?.let { vm ->
                     // Only facts-proven vision models back up the Vision pick, at most two:
                     // every saved model is not a vision backup, and each extra member can
-                    // burn a full read timeout before failing over.
-                    val visionFallbacks = ProviderStore.fallbackChain(appCtx, excludeModelId = visionPick.model)
-                        .filter { (provider, modelId) -> ProviderModelFactory.visionProven(provider, modelId) }
-                        .take(2)
-                        .mapNotNull { (provider, modelId) ->
-                            runCatching {
-                                meterRaw(ProviderModelFactory.build(provider, modelId, null, sessionHeaders), provider.name, modelId)
-                            }.getOrNull()
-                        }
+                    // burn a full read timeout before failing over. Consumed from the run
+                    // snapshot's proven vision fallbacks (same cap/filter at capture).
+                    val visionFallbacks = runSnapshot.visionFallbacks.mapNotNull { pick ->
+                        runCatching {
+                            meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model)
+                        }.getOrNull()
+                    }.take(2)
                     com.example.shiina.core.screen.vision.VisionService(
                         vm, com.example.shiina.media.BitmapImageOps,
                         fallbacks = visionFallbacks,
@@ -833,6 +841,18 @@ class ChatLoopRunner(
                     }
                 }
             }
+            // Child-parity captures, computed before childHost (the create
+            // lambda runs later, at spawn time, but Kotlin requires the
+            // declarations in scope here): the same speed flags, persona
+            // label, planner and fallback chain the main loop uses below.
+            val childSpeedFlags = com.example.shiina.settings.FeatureFlags.speedFlags(context)
+                .copy(lightSteps = routedLight != null)
+            val childPersonaLabel = runCatching {
+                val personaName = SettingsPrefs.load(appCtx).personaName.trim()
+                if (!guest && personaName.isNotBlank() && personaName != "Default") {
+                    Redactor.text(personaName)
+                } else null
+            }.getOrNull()
             val childHost = ChildAgentRunner(
                 create = { childSpec, _ ->
                     val childVport = com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context) as com.example.shiina.cap.phone.vdisplay.VirtualScreenPort
@@ -864,6 +884,44 @@ class ChatLoopRunner(
                         selfPackage = context.packageName,
                         reviewFinalAnswer = false,
                         storeDb = memoryDb,
+                        // Child parity (Shiina RunToolStage + main-run mirror):
+                        // same speed flags, plugin prompt hook, phone-seat
+                        // gate, outward pacing and persona label as the main
+                        // loop, plus the light router/routes/fallbacks so a
+                        // child fails over and routes light steps exactly
+                        // like its parent instead of a single bare model.
+                        flags = childSpeedFlags,
+                        promptTransform = promptHook?.let { hook ->
+                            val transform: suspend (String) -> String = { prompt -> hook.transform(prompt) }
+                            transform
+                        },
+                        gate = { setWaiting ->
+                            val owner = spec.id.value
+                            if (!phoneSeats.holds(owner)) {
+                                phoneSeats.take(owner) {
+                                    setWaiting(TaskState.Held(GateReason.waitingSeat(seatWaitCopy(null), null)))
+                                }
+                            }
+                            setWaiting(null)
+                        },
+                        outwardPacing = AppPaceStore
+                            .plan(context, SettingsPrefs.getOperatingPace(context))
+                            .outwardPacing(),
+                        personaLabel = childPersonaLabel,
+                        // Child planner/fallbacks mirror the main loop's
+                        // attachment rule, computed from in-scope values:
+                        // an explicit-vision attachment run puts Vision first
+                        // (images ride every call), else Main + the direct
+                        // fallback chain. goalImages is not yet in scope at
+                        // this definition site, so presence is read from files.
+                        router = if (goalImageFiles.any { it.isFile } && visionExplicit) null else routedLight?.let { ModelRouter(effectiveModel, it, fallbacks = lightFallbacks) },
+                        routes = if (!guest && childSpeedFlags.replay && routeStore != null) {
+                            RouteMatcher(lightModel ?: effectiveModel, routeStore, knowledgeStore, decisionBuilt) { detail ->
+                                if (devOptions.verboseLoopLog) DiagLog.record("route_decision", detail)
+                            }
+                        } else null,
+                        stagePlanner = lightModel ?: effectiveModel,
+                        modelFallbacks = fallbackModels,
                         // P13: same ToolLabels table as the main loop.
                         stopLabel = com.example.shiina.ui.ToolLabels()::label,
                         contextWindowOverride = sessionContextWindow,

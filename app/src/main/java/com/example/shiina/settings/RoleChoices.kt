@@ -56,6 +56,10 @@ data class TaskModelSnapshot(
     val light: RolePick?,
     val fallbacks: List<RolePick> = emptyList(),
     val decision: StoredDecisionConfig? = null,
+    /** Ordered vision fallback picks (facts-proven, capped at capture; Shiina parity). */
+    val visionFallbacks: List<RolePick> = emptyList(),
+    /** Ordered light fallback picks (tools-capable chain members; Shiina parity). */
+    val lightFallbacks: List<RolePick> = emptyList(),
 )
 
 /**
@@ -74,6 +78,8 @@ data class RunModels(
     val light: ChatModel? = null,
     val lightFallbacks: List<ChatModel> = emptyList(),
     val vision: ChatModel? = null,
+    /** Built vision fallbacks (Shiina parity: vision role waterfall). */
+    val visionFallbacks: List<ChatModel> = emptyList(),
     val chainProviderIds: List<String?> = listOf(null),
     val snapshot: TaskModelSnapshot,
     val session: ModelSession? = null,
@@ -132,8 +138,15 @@ data class RunModels(
             val light = snapshot.light?.let { build(it) }
             val vision = snapshot.vision?.let { build(it) }
             val fallbacks = fallbackPairs.map { it.second }
-            val lightFallbacks = fallbacks
-                .filter { m -> m.name != main.name && m.name != light?.name && m.capabilities.toolCalls }
+            val lightFallbacks = snapshot.lightFallbacks.mapNotNull { build(it) }
+                .filter { m -> m.capabilities.toolCalls }
+                .distinctBy { it.name }
+                .ifEmpty {
+                    fallbacks
+                        .filter { m -> m.name != main.name && m.name != light?.name && m.capabilities.toolCalls }
+                        .distinctBy { it.name }
+                }
+            val visionFallbacks = snapshot.visionFallbacks.mapNotNull { build(it) }
                 .distinctBy { it.name }
             return RunModels(
                 main = main,
@@ -141,6 +154,7 @@ data class RunModels(
                 light = light,
                 lightFallbacks = lightFallbacks,
                 vision = vision,
+                visionFallbacks = visionFallbacks,
                 chainProviderIds = listOf(mainPick.provider.name) + fallbackPairs.map { it.first.provider.name },
                 snapshot = snapshot,
                 session = session,
@@ -212,6 +226,9 @@ object RoleChoices {
             visionChoice = snapshot.visionChoice,
             lightModelId = snapshot.lightModel,
             decision = DecisionModelStore.load(context),
+            reasoningEffortByRole = com.example.shiina.chat.ThinkingChoice.effortsByRole(context),
+            visionProven = { p, m -> ProviderModelFactory.visionProven(p, m) },
+            toolsProven = { p, m -> ProviderModelFactory.toolsProven(p, m) },
         )
     }
 
@@ -223,16 +240,34 @@ object RoleChoices {
         lightModelId: String?,
         decision: StoredDecisionConfig? = null,
         reasoningEffortByRole: Map<ModelRole, String?> = emptyMap(),
+        visionProven: (StoredProvider, String) -> Boolean = { _, _ -> false },
+        toolsProven: (StoredProvider, String) -> Boolean = { _, _ -> false },
     ): TaskModelSnapshot {
         val roles = effectiveRoles(providers, mainModelId, visionChoice, lightModelId, reasoningEffortByRole)
         val fallbacks = fallbackChain(providers, mainModelId)
             .map { (provider, model) -> RolePick(provider, model) }
+        // Shiina parity: vision fallbacks are facts-proven members of the chain
+        // (capped at two — each extra member can burn a full read timeout);
+        // light fallbacks are the tools-proven members of the same chain.
+        val visionFallbacks = roles[ModelRole.Vision]?.let { vision ->
+            fallbacks.filter { p ->
+                p.model != vision.model && visionProven(p.provider, p.model)
+            }.take(2)
+        }.orEmpty()
+        val lightFallbacks = roles[ModelRole.Light]?.let { light ->
+            fallbacks.filter { p ->
+                p.model != light.model && p.model != roles[ModelRole.Main]?.model &&
+                    toolsProven(p.provider, p.model)
+            }
+        }.orEmpty()
         return TaskModelSnapshot(
             main = roles[ModelRole.Main],
             vision = roles[ModelRole.Vision],
             light = roles[ModelRole.Light],
             fallbacks = fallbacks,
             decision = decision,
+            visionFallbacks = visionFallbacks,
+            lightFallbacks = lightFallbacks,
         )
     }
 
