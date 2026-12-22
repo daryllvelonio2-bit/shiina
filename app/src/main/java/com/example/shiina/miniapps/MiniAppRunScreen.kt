@@ -332,16 +332,18 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 WebView(ctx).apply {
-                    // Mini apps are unrestricted web sandboxes: grant camera/mic/location
-                    // prompts the page asks for (the OS permission still gates them).
+                    // IMP-123: mini apps no longer auto-grant camera/mic/
+                    // location. Deny by default; the OS permission still
+                    // gates anything granted, and a future per-app grant
+                    // store can allowlist specific resources here.
                     webChromeClient = object : WebChromeClient() {
                         override fun onPermissionRequest(request: PermissionRequest) {
-                            request.grant(request.resources)
+                            request.deny()
                         }
                         override fun onGeolocationPermissionsShowPrompt(
                             origin: String?, callback: GeolocationPermissions.Callback?,
                         ) {
-                            callback?.invoke(origin, true, false)
+                            callback?.invoke(origin, false, false)
                         }
                     }
                     setOnTouchListener { _, event ->

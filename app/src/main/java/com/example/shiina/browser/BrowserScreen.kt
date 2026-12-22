@@ -595,17 +595,27 @@ private fun LoginBanner(
     val url by tab.url.collectAsState()
     val host = remember(url) { browserHostOf(url) }
     var signedIn by remember(tab.id, host) { mutableStateOf<Boolean?>(null) }
+    var hasPasswordField by remember(tab.id, host) { mutableStateOf(false) }
     var dismissed by remember(tab.id, host) { mutableStateOf(false) }
     var checking by remember(tab.id, host) { mutableStateOf(false) }
 
     LaunchedEffect(tab.id, host, url) {
         if (host.isBlank() || signedIn != null) return@LaunchedEffect
         checking = true
-        signedIn = withContext(kotlinx.coroutines.Dispatchers.IO) { browserLooksSignedIn(context, url) }
+        val looksSignedIn = withContext(kotlinx.coroutines.Dispatchers.IO) { browserLooksSignedIn(context, url) }
+        val wv = tab.webView
+        val field = if (wv != null) kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
+            pageHasPasswordField(wv) { cont.resume(it) }
+        } else false
+        hasPasswordField = field
+        // IMP-116: without a sign-in form there is nothing to nag about —
+        // treat cookie-less pages with no password field as signed-in for
+        // banner purposes (banner hidden), never the reverse.
+        signedIn = looksSignedIn || !field
         checking = false
     }
 
-    if (host.isBlank() || dismissed || signedIn == true) return
+    if (host.isBlank() || dismissed || signedIn == true || !hasPasswordField) return
     Row(
         modifier = Modifier.fillMaxWidth().background(colors.accentSoft)
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -624,8 +634,14 @@ private fun LoginBanner(
             "Sign in", style = ShiinaType.Caption, color = colors.accent,
             modifier = Modifier.clickable {
                 val wv = tab.webView
-                val scrolled = wv?.let { scrollPageToLogin(it) } == true
-                if (!scrolled) onOpenUrl(url)
+                if (wv != null) {
+                    wv.evaluateJavascript(
+                        "(function(){var el=document.querySelector('input[type=password]');if(el)el.scrollIntoView({block:'center'});})()",
+                        null,
+                    )
+                } else {
+                    onOpenUrl(url)
+                }
             }.padding(horizontal = 8.dp, vertical = 6.dp),
         )
         Text(
@@ -644,21 +660,28 @@ internal fun browserHostOf(url: String): String =
     runCatching { android.net.Uri.parse(url).host }.getOrNull().orEmpty()
 
 /**
- * True when this host already has login cookies (P132 shared session).
- * Cookie presence alone never claims a session — the banner only hides
- * when cookies exist AND the page shows no sign-in form.
+ * True only when this host has evidence of a saved login worth nagging
+ * about (IMP-116): login cookies present AND the page actually shows a
+ * sign-in form is handled by the caller via [pageHasPasswordField];
+ * cookie presence alone never claims a session, and its absence alone
+ * never raises the banner on every cookie-less site.
  */
 internal fun browserLooksSignedIn(context: android.content.Context, url: String): Boolean {
     val cookies = runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull()
     return !cookies.isNullOrBlank()
 }
 
-/** Best-effort: scroll the page so its first password field is visible. False when none exists. */
-internal fun scrollPageToLogin(webView: android.webkit.WebView): Boolean {
-    var found = false
+/** True when the page shows a password field (a real sign-in form). Async:
+ *  invokes [onResult] from the evaluateJavascript callback (IMP-116 — the
+ *  old synchronous read always saw `false` before the callback ran). */
+internal fun pageHasPasswordField(
+    webView: android.webkit.WebView,
+    onResult: (Boolean) -> Unit,
+) {
     webView.evaluateJavascript(
-        "(function(){var el=document.querySelector('input[type=password]');if(!el)return '0';" +
-            "el.scrollIntoView({block:'center'});return '1';})()",
-    ) { result -> found = result?.trim('"') == "1" }
-    return found
+        "(function(){return document.querySelector('input[type=password]')?'1':'0';})()",
+    ) { result -> onResult(result?.trim('"') == "1") }
 }
+
+/** Best-effort scroll is inline at the call site (async evaluateJavascript);
+ *  the old synchronous helper always returned false before its callback. */
