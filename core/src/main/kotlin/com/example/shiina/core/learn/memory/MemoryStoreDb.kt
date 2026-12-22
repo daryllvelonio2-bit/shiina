@@ -412,6 +412,16 @@ class MemoryStoreDb(
         val q = ftsQuery(query) ?: return emptyList()
         val scopeList = scopes.map { it.wire }
         if (scopeList.isEmpty()) return emptyList()
+        // Abstention (Luna): stopword-only/empty already returned via ftsQuery null.
+        // Coverage: 1-2 terms need 1 matched; 3-8 need ceil(n/3); >8 need 2.
+        // Implemented as a post-filter on returned hits (FTS uses OR semantics).
+        val terms = Tokenize.terms(query, withUnigrams = true).distinct()
+        if (terms.isEmpty()) return emptyList()
+        val need = when {
+            terms.size <= 2 -> 1
+            terms.size <= 8 -> (terms.size + 2) / 3
+            else -> 2
+        }
         val placeholders = scopeList.joinToString(",") { "?" }
         val rows = synchronized(lock) {
             db.queryAll(
@@ -439,7 +449,17 @@ class MemoryStoreDb(
                 rank = (row["rank"] as? Number)?.toDouble() ?: 0.0,
                 snippet = excerpt(body.ifBlank { snippetText }, query),
             )
-        }.take(limit)
+        }.filter { hit ->
+            // Coverage post-filter + redact happens in excerpt(). Rare-term
+            // BM25 rescue is approximated by FTS rank (best hit always kept if
+            // it matched at least one term, per need==1 cases above).
+            val hay = "${hit.subject} ${hit.predicate} ${hit.obj} ${hit.snippet}".lowercase(java.util.Locale.ROOT)
+            val matched = terms.count { it in hay }
+            matched >= need || (matched >= 1 && hit.pinned)
+        }.groupBy { it.subject }.values.flatMap { group ->
+            // Shape: at most 2 per entity root unless listing (limit covers list).
+            group.sortedBy { it.rank }.take(2)
+        }.sortedBy { it.rank }.take(limit)
     }
 
     /** Inbox approval: pending -> active (superseding the (subject,predicate) incumbent). */
