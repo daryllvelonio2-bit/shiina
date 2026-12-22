@@ -49,6 +49,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -206,7 +207,7 @@ fun ListRow(
         RowSlots(
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 .testTag("settings/row/${title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
-                .then(if (onClick != null && enabled) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { onClick() } else Modifier)
+                .then(if (onClick != null && enabled) Modifier.clickable(role = Role.Button) { onClick() } else Modifier)
                 .semantics(mergeDescendants = true) { stateDescription = if (onClick == null) "Not clickable" else if (enabled) "Button" else "Button, disabled" }
                 .padding(horizontal = 16.dp, vertical = 11.dp),
             icon = {
@@ -280,13 +281,13 @@ fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: 
         modifier = Modifier.size(width = 44.dp, height = 26.dp)
             .testTag("settings/switch")
             .semantics(mergeDescendants = true) {
-                role = androidx.compose.ui.semantics.Role.Switch
+                role = Role.Switch
                 stateDescription = if (checked) "On" else "Off"
             }
             .clip(RoundedCornerShape(13.dp))
             .background(if (checked) c.ink else c.fill.copy(alpha = 0.9f))
             .border(0.5.dp, c.hair, RoundedCornerShape(13.dp))
-            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch) { onCheckedChange(!checked) }
+            .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }
             .padding(3.dp),
     ) {
         Box(
@@ -309,10 +310,10 @@ fun ShiinaButton(
     Box(
         modifier = modifier.height(if (large) 52.dp else 42.dp)
             .testTag("settings/button/${text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
-            .semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }
+            .semantics(mergeDescendants = true) { role = Role.Button }
             .clip(RoundedCornerShape(if (large) 14.dp else 12.dp))
             .background(if (enabled) c.ink else c.ink.copy(alpha = 0.45f))
-            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button) { onClick() },
+            .clickable(enabled = enabled, role = Role.Button) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -343,11 +344,11 @@ fun RadioRow(title: String, subtitle: String? = null, selected: Boolean, enabled
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
             .testTag("settings/radio/${title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
             .semantics(mergeDescendants = true) {
-                role = androidx.compose.ui.semantics.Role.RadioButton
+                role = Role.RadioButton
                 this.selected = selected
                 stateDescription = if (selected) "Selected" else "Not selected"
             }
-            .then(if (enabled) Modifier.clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { onClick() } else Modifier)
+            .then(if (enabled) Modifier.clickable(role = Role.RadioButton) { onClick() } else Modifier)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -367,12 +368,12 @@ fun SelectChip(text: String, selected: Boolean, onClick: () -> Unit) {
         modifier = Modifier.height(34.dp).clip(RoundedCornerShape(17.dp))
             .testTag("settings/chip/${text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
             .semantics(mergeDescendants = true) {
-                role = androidx.compose.ui.semantics.Role.RadioButton
+                role = Role.RadioButton
                 this.selected = selected
                 stateDescription = if (selected) "Selected" else "Not selected"
             }
             .background(if (selected) c.ink else c.fill)
-            .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { onClick() }.padding(horizontal = 14.dp),
+            .clickable(role = Role.RadioButton) { onClick() }.padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, style = ShiinaType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = if (selected) c.surface else c.ink)
