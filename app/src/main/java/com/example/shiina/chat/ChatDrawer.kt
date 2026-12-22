@@ -933,6 +933,7 @@ private fun ProjectsSection(
     onMenuDismiss: () -> Unit,
     onMenuAction: (SessionRow, ConversationAction) -> Unit,
     onAssignProject: (SessionRow, String?) -> Unit,
+    onOpenSessionMemory: (String) -> Unit = {},
     currentSessionId: String = "",
 ) {
     val c = LocalShiinaColors.current
@@ -1051,6 +1052,7 @@ fun ChatSearch(
     onMenuDismiss: () -> Unit = {},
     onMenuAction: (SessionRow, ConversationAction) -> Unit = { _, _ -> },
     onAssignProject: (SessionRow, String?) -> Unit = { _, _ -> },
+    onOpenSessionMemory: (String) -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     Text(

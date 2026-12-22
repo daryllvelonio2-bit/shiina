@@ -927,10 +927,10 @@ fun ShiinaRoot() {
                             // Chats still working in the background keep their
                             // "Working" marker: leaving one no longer stops it.
                             val workingIds = chat.workingConversationIds
+                            val memoryDb = remember(context) { com.example.shiina.memory.MemoryRuntime.of(context).storeDb() }
                             val rows = remember(drawerOpen, sessionsTick, openId, working, workingIds) {
                                 // Worker conversations live under Workers, not the chat list.
                                 val workerIds = WorkerStore.load(context).map { it.id }.toSet()
-                                val memoryDb = remember(context) { com.example.shiina.memory.MemoryRuntime.of(context).storeDb() }
                                 conversations.list().filterNot { it.id in workerIds }.map { record ->
                                     val running = record.id in workingIds || (working && record.id == openId)
                                     SessionRow(

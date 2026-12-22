@@ -116,10 +116,10 @@ fun MemoryFolderRoot(
             )
             Box {
                 DropdownMenu(expanded = menuFor == "root", onDismissRequest = { menuFor = null }) {
-                    DropdownMenuItem(onClick = { menuFor = null; creatingFolder = true }) { Text("New folder") }
-                    DropdownMenuItem(onClick = { menuFor = null; creatingRecord = true }) { Text("New memory") }
+                    DropdownMenuItem(text = { Text("New folder") }, onClick = { menuFor = null; creatingFolder = true })
+                    DropdownMenuItem(text = { Text("New memory") }, onClick = { menuFor = null; creatingRecord = true })
                     if (MemoryClipboard.cut != null) {
-                        DropdownMenuItem(onClick = {
+                        DropdownMenuItem(text = { Text("Paste here") }, onClick = {
                             menuFor = null
                             val cut = MemoryClipboard.cut
                             if (cut != null) {
@@ -131,9 +131,9 @@ fun MemoryFolderRoot(
                                 MemoryClipboard.cut = null
                                 refresh()
                             }
-                        }) { Text("Paste here") }
+                        })
                     }
-                    DropdownMenuItem(onClick = { menuFor = null; sessionPicker = true }) { Text("Paste to session…") }
+                    DropdownMenuItem(text = { Text("Paste to session…") }, onClick = { menuFor = null; sessionPicker = true })
                 }
             }
         },
@@ -193,14 +193,14 @@ fun MemoryFolderRoot(
                                 },
                             )
                             DropdownMenu(expanded = menuFor == "folder:$path", onDismissRequest = { menuFor = null }) {
-                                DropdownMenuItem(onClick = { menuFor = null; folder = path }) { Text("Open") }
-                                DropdownMenuItem(onClick = {
+                                DropdownMenuItem(text = { Text("Open") }, onClick = { menuFor = null; folder = path })
+                                DropdownMenuItem(text = { Text("Move") }, onClick = {
                                     menuFor = null
                                     MemoryClipboard.cut = MemoryClipboard.Cut.FolderCut(scope, path)
                                     refresh()
-                                }) { Text("Move") }
-                                DropdownMenuItem(onClick = { menuFor = null; renamingFolder = path }) { Text("Rename") }
-                                DropdownMenuItem(onClick = { menuFor = null; deletingFolder = path }) { Text("Delete") }
+                                })
+                                DropdownMenuItem(text = { Text("Rename") }, onClick = { menuFor = null; renamingFolder = path })
+                                DropdownMenuItem(text = { Text("Delete") }, onClick = { menuFor = null; deletingFolder = path })
                             }
                         }
                     }
@@ -219,18 +219,18 @@ fun MemoryFolderRoot(
                                 },
                             )
                             DropdownMenu(expanded = menuFor == rec.id, onDismissRequest = { menuFor = null }) {
-                                DropdownMenuItem(onClick = {
+                                DropdownMenuItem(text = { Text(if (rec.pinned) "Unpin" else "Pin") }, onClick = {
                                     menuFor = null
                                     db().setPinned(scope, rec.id, !rec.pinned)
                                     refresh()
-                                }) { Text(if (rec.pinned) "Unpin" else "Pin") }
-                                DropdownMenuItem(onClick = { menuFor = null; editingRecord = rec }) { Text("Edit") }
-                                DropdownMenuItem(onClick = {
+                                })
+                                DropdownMenuItem(text = { Text("Edit") }, onClick = { menuFor = null; editingRecord = rec })
+                                DropdownMenuItem(text = { Text("Move") }, onClick = {
                                     menuFor = null
                                     MemoryClipboard.cut = MemoryClipboard.Cut.Record(scope, rec.folder, rec.id)
                                     refresh()
-                                }) { Text("Move") }
-                                DropdownMenuItem(onClick = { menuFor = null; deletingRecord = rec }) { Text("Delete") }
+                                })
+                                DropdownMenuItem(text = { Text("Delete") }, onClick = { menuFor = null; deletingRecord = rec })
                             }
                         }
                     }
