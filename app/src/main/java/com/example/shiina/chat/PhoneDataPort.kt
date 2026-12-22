@@ -443,9 +443,11 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
                 while (c.moveToNext() && items.size < limit) {
                     val id = c.getLong(0).toString()
                     val name = c.getString(1).orEmpty()
-                    if (query != null && !name.contains(query, true)) continue
                     val phones = contactPhones(id)
-                    if (query != null && phones.none { it.first.contains(query, true) }) continue
+                    // IMP-144: name OR phone match (was AND — a number-only
+                    // or name-only query returned zero results).
+                    if (query != null && !name.contains(query, true) &&
+                        phones.none { it.first.contains(query, true) }) continue
                     items += buildJsonObject {
                         put("id", id)
                         put("name", name)
@@ -740,13 +742,27 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
         if (!fine && !coarse) return permissionMissing(if (fine) Manifest.permission.ACCESS_FINE_LOCATION else Manifest.permission.ACCESS_COARSE_LOCATION)
         val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
             ?: return failJson("location_unavailable", "No location service.")
-        val provider = when {
-            lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) -> android.location.LocationManager.GPS_PROVIDER
-            lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) -> android.location.LocationManager.NETWORK_PROVIDER
-            else -> android.location.LocationManager.PASSIVE_PROVIDER
+        // IMP-144: best-of sweep across providers (in
+
+[tool argument clipped when replayed: middle omitted]
+
+stale/fallback fixes are labelled by their provider; null only when no
+        // provider has any fix.
+        val providerOrder = listOf(
+            android.location.LocationManager.GPS_PROVIDER,
+            android.location.LocationManager.NETWORK_PROVIDER,
+            android.location.LocationManager.PASSIVE_PROVIDER,
+            android.location.LocationManager.FUSED_PROVIDER,
+        )
+        val candidates = providerOrder.mapNotNull { p ->
+            runCatching { @Suppress("MissingPermission") lm.getLastKnownLocation(p) }
+                .getOrNull()?.let { p to it }
         }
-        val loc = runCatching { @Suppress("MissingPermission") lm.getLastKnownLocation(provider) }.getOrNull()
-            ?: return failJson("location_unavailable", "No last-known location.")
+        if (candidates.isEmpty()) return failJson("location_unavailable", "No last-known location.")
+        val (provider, loc) = candidates.maxByOrNull { (_, l) ->
+            // Freshest wins; accuracy breaks ties (lower is better).
+            l.time * 1_000_000L - l.accuracy.toLong()
+        } ?: return failJson("location_unavailable", "No last-known location.")
         return ok {
             put("lat", loc.latitude)
             put("lng", loc.longitude)
@@ -1094,11 +1110,11 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
             .withSelection("${ContactsContract.CommonDataKinds.StructuredName.CONTACT_ID} = ?", arrayOf(id))
             .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, name)
             .build()
-        // Delete existing phones/emails then re-insert.
+        // IMP-144: delete existing phone/email rows for this contact.
+        // (The old delete URI appended the content-uri string as a query
+        // parameter, which never matched anything.)
         ops += android.content.ContentProviderOperation.newDelete(
-            ContactsContract.Data.CONTENT_URI.buildUpon()
-                .appendQueryParameter(ContactsContract.Data.CONTENT_URI.toString(), id)
-                .build()
+            ContactsContract.Data.CONTENT_URI,
         )
             .withSelection(
                 "${ContactsContract.Data.RAW_CONTACT_ID} IN (SELECT ${ContactsContract.RawContacts._ID} FROM ${ContactsContract.RawContacts.CONTENT_URI} WHERE ${ContactsContract.RawContacts.CONTACT_ID} = ?) AND ${ContactsContract.Data.MIMETYPE} IN (?,?)",

@@ -322,7 +322,9 @@ class TaskService : Service() {
             // Settle now while the process lives (recoveryScope outlives
             // this service); the next onCreate recover() sweeps whatever
             // died with the process before finishing.
-            runCatching { recovery.settleInterrupted() }
+            // IMP-134: settle BEFORE cancelling the scope, so channel
+            // delivery launched on serviceScope is not cancelled mid-flight.
+            runCatching { kotlinx.coroutines.runBlocking { recovery.settleInterrupted() } }
                 .onFailure { Log.w(TAG, "settleInterrupted failed", it) }
             handlers.values.forEach { notifications?.cancelRunNotifications(it) }
         }
