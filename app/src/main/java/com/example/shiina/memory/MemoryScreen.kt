@@ -511,11 +511,10 @@ private fun EditMemoryDialog(
 }
 
 /**
- * P6 pending inbox, surfaced as "Auto-saved later": facts Shiina noticed
- * (background saver proposals) and explicit remembers nobody answered
- * within 15 s (parked pending rows). Nothing here is active memory until
- * the user moves it to this session or globally; deny writes the 30-day
- * fingerprint.
+ * Auto-saved: facts saved as ACTIVE memory without a tap (15 s timeout),
+ * tagged `auto-parked` — listed here until the user moves them to
+ * Global/Session, keeps them (untag), or denies them (30-day
+ * fingerprint). Below: saver proposals still awaiting approval.
  */
 @Composable
 private fun PendingInboxSection(runtime: MemoryRuntime) {
@@ -523,6 +522,8 @@ private fun PendingInboxSection(runtime: MemoryRuntime) {
     val colors = LocalShiinaColors.current
     var tick by remember { mutableStateOf(0) }
     var pending by remember(tick) { mutableStateOf<List<com.example.shiina.core.learn.memory.MetaView>>(emptyList()) }
+    var autoSaved by remember(tick) { mutableStateOf<List<com.example.shiina.core.learn.memory.MetaView>>(emptyList()) }
+    var sessionPickerFor by remember { mutableStateOf<com.example.shiina.core.learn.memory.MetaView?>(null) }
     LaunchedEffect(tick) {
         withContext(Dispatchers.IO) {
             val db = runtime.storeDb()
@@ -538,15 +539,89 @@ private fun PendingInboxSection(runtime: MemoryRuntime) {
                     .flatMap { db.pendingFor(com.example.shiina.core.learn.memory.RecordScope.Session(it.id)) }
             }.getOrDefault(emptyList())
             pending = (pending + extra).distinctBy { it.id }
+            // Auto-saved = ACTIVE rows tagged auto-parked, across all scopes.
+            val allScopes = mutableListOf(com.example.shiina.core.learn.memory.RecordScope.Global)
+            runCatching {
+                com.example.shiina.chat.ConversationStore.of(context).list()
+                    .forEach { allScopes += com.example.shiina.core.learn.memory.RecordScope.Session(it.id) }
+            }
+            autoSaved = db.activeTagged(allScopes, "auto-parked")
         }
     }
+    if (autoSaved.isNotEmpty()) {
+        GroupCard(note = "Auto-saved") {
+            Column(Modifier.padding(16.dp)) {
+                Text(
+                    "Saved automatically when nobody answered in time. Active memory — move it to Global or a session, keep it, or deny it.",
+                    style = ShiinaType.Body, color = colors.ink,
+                )
+                Spacer(Modifier.height(10.dp))
+                autoSaved.forEach { meta ->
+                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                        Text("${meta.subject}.${meta.predicate} = ${meta.obj}", style = ShiinaType.Body, color = colors.ink)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "Auto-saved · ${meta.scope.wire}",
+                            style = ShiinaType.Caption, color = colors.ink3,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = {
+                                val db = runtime.storeDb()
+                                db.moveRecord(meta.scope, meta.id, com.example.shiina.core.learn.memory.RecordScope.Global, meta.folder)
+                                tick++
+                            }) { Text("Move to Global") }
+                            TextButton(onClick = { sessionPickerFor = meta }) { Text("Move to Session…") }
+                            TextButton(onClick = {
+                                val db = runtime.storeDb()
+                                db.setTags(meta.scope, meta.id, meta.tags.filter { it != "auto-parked" })
+                                tick++
+                            }) { Text("Keep") }
+                            TextButton(onClick = {
+                                val db = runtime.storeDb()
+                                db.deny(meta.scope, meta.subject, meta.predicate, meta.obj)
+                                db.deleteRecord(meta.scope, meta.id)
+                                tick++
+                            }) { Text("Deny", color = colors.bad) }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+    sessionPickerFor?.let { meta ->
+        AlertDialog(
+            onDismissRequest = { sessionPickerFor = null },
+            title = { Text("Move to session") },
+            text = {
+                Column {
+                    val sessions = runCatching { com.example.shiina.chat.ConversationStore.of(context).list() }.getOrDefault(emptyList())
+                    if (sessions.isEmpty()) {
+                        Text("No sessions yet.", style = ShiinaType.Body, color = colors.ink2)
+                    }
+                    sessions.forEach { conv ->
+                        TextButton(onClick = {
+                            val db = runtime.storeDb()
+                            db.moveRecord(
+                                meta.scope, meta.id,
+                                com.example.shiina.core.learn.memory.RecordScope.Session(conv.id),
+                                meta.folder,
+                            )
+                            sessionPickerFor = null
+                            tick++
+                        }) { Text(conv.title.ifBlank { "New chat" }) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { sessionPickerFor = null }) { Text("Cancel") } },
+        )
+    }
     if (pending.isEmpty()) return
-    GroupCard(note = "Auto-saved later") {
+    GroupCard(note = "Waiting for you") {
         Column(Modifier.padding(16.dp)) {
-            Text(
-                "Parked facts keep here until you decide. Nothing below is active memory yet.",
-                style = ShiinaType.Body, color = colors.ink,
-            )
+            Text("Shiina noticed a few things worth remembering.", style = ShiinaType.Body, color = colors.ink)
             Spacer(Modifier.height(10.dp))
             pending.forEach { meta ->
                 Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {

@@ -218,6 +218,26 @@ class MemoryStoreDb(
         db.queryOne("SELECT * FROM records WHERE id = ?", listOf(id))?.toRecord()
     }
 
+    /** Replace a record's tags (e.g. clearing `auto-parked` once the user keeps/moves it). */
+    fun setTags(scope: RecordScope, id: String, tags: List<String>) {
+        synchronized(lock) {
+            db.update(
+                "UPDATE records SET tags = ?, updated_at = ? WHERE scope = ? AND id = ?",
+                listOf(tags.joinToString(","), clock(), scope.wire, id),
+            )
+        }
+        reloadIndex()
+    }
+
+    /** Active rows carrying [tag] across [scopes] (e.g. `auto-parked`). */
+    fun activeTagged(scopes: List<RecordScope>, tag: String): List<MetaView> {
+        val wires = scopes.map { it.wire }.toSet()
+        return synchronized(lock) {
+            index.filter { it.scope in wires && it.isActive && !it.pending && tag in it.tags }
+                .map { it.toView() }
+        }
+    }
+
     /** Soft-delete (supersede without successor): tubb stays for audit, out of every view. */
     fun deleteRecord(scope: RecordScope, id: String): Boolean = synchronized(lock) {
         val n = db.update(

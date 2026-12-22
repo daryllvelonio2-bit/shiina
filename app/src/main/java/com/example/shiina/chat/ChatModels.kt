@@ -1582,9 +1582,11 @@ class ChatState(
                     )
                 }
             },
-            // 15s timeout (no tap): park as a *pending* row in this
-            // conversation's scope. Not active memory, not denied — the
-            // user later moves it to Session/Global from Auto-saved later.
+            // 15s timeout (no tap): save as ACTIVE memory in this
+            // conversation's scope, tagged auto-parked. It recalls like
+            // any active memory and is listed in Memory → Auto-saved,
+            // where the user can move it to Global/Session, keep it
+            // (untag), or deny it.
             rememberPark = { detail, quote ->
                 if (report) null else runCatching {
                     val db = MemoryRuntime.of(appContext).storeDb()
@@ -1615,7 +1617,7 @@ class ChatState(
                                 subject = "user", predicate = "preference", obj = obj,
                                 category = "user_profile", sourceType = "auto_parked",
                                 quote = quote.trim(), conversationId = conversationId,
-                                body = detail.trim(), pending = true,
+                                body = detail.trim(), pending = false,
                                 tags = listOf("auto-parked"),
                             ),
                         )

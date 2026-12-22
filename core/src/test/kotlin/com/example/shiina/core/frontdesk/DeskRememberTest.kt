@@ -75,9 +75,10 @@ class DeskRememberTest {
             else store.put(
                 RecordScope.Session("conv-1"),
                 MemoryRecord(
-                    id = "", subject = "user", predicate = "preference", obj = detail.trim().take(240),
-                    category = "user_profile", sourceType = "user_said", quote = quote.trim(),
-                    conversationId = "conv-1", body = detail.trim(), pending = true,
+                    id = "park-${detail.hashCode()}", subject = "user", predicate = "preference", obj = detail.trim().take(240),
+                    category = "user_profile", sourceType = "auto_parked", quote = quote.trim(),
+                    conversationId = "conv-1", body = detail.trim(), pending = false,
+                    tags = listOf("auto-parked"),
                 ),
             )
         },
@@ -133,15 +134,18 @@ class DeskRememberTest {
         store.close()
     }
 
-    @Test fun noAnswerParksPendingRowNeverDenied() = runBlocking {
+    @Test fun noAnswerParksActiveTaggedRowNeverDenied() = runBlocking {
         val port = FakePort(); val store = db()
         val out = executor(port, "parked", store).execute(DeskTools.REMEMBER, args())
         assertEquals("parked", status(out))
         assertNotNull(field(out, "id"))
         assertTrue(port.dispatched.isEmpty())
-        // Pending only: not active, not denied.
-        assertEquals(1, store.pendingFor(RecordScope.Session("conv-1")).size)
-        assertTrue(store.forScope(RecordScope.Session("conv-1")).isEmpty())
+        // Auto-park = ACTIVE tagged row in the session scope (listed under
+        // Memory → Auto-saved), never pending, never denied.
+        val rows = store.forScope(RecordScope.Session("conv-1"))
+        assertEquals(1, rows.size)
+        assertTrue("auto-parked" in rows.single().tags)
+        assertTrue(store.pendingFor(RecordScope.Session("conv-1")).isEmpty())
         assertFalse(store.isDenied(RecordScope.Session("conv-1"), "user", "preference", "please remember I like tea"))
         store.close()
     }

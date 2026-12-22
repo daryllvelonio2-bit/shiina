@@ -53,7 +53,12 @@ class DeskToolExecutor(
     /** Records the 30-day deny fingerprint for a talker-denied fact. */
     private val onRememberDeny: ((detail: String, quote: String) -> Unit)? = null,
     /**
-     * Parks a timed-out remember (no tap within 15 s) as a *pending* row
+     * Parks a timed-out remember (no tap within 15 s) as an *active* row
+     * tagged `auto-parked` in this conversation's scope (via the host's
+     * park callback): it recalls immediately and is listed in Memory →
+     * Auto-saved, where the user can move it to Global/Session, keep it
+     * (untag), or deny it. Returns the stored record.
+     */nding* row
      * in this conversation's scope: not active memory, not denied. The
      * user later moves it to Session/Global (or denies) in
      * Memory → Auto-saved later. Returns the stored pending record.
@@ -116,7 +121,7 @@ class DeskToolExecutor(
         return buildJsonObject {
             put("status", "parked"); put("id", stored.id)
             put("scope", RecordScope.Session(conversationId).wire)
-            put("note", "Parked in Auto-saved later; not active memory yet.")
+            put("note", "Auto-saved as active memory (session scope), listed in Auto-saved until you move or deny it.")
         }
     }
 
