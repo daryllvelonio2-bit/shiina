@@ -21,7 +21,7 @@ class MemoryStoreDbTest {
         scope: String = RecordScope.Global.wire,
         pending: Boolean = false,
     ) = MemoryRecord(
-        id = id, subject = subject, predicate = predicate, `object` = obj,
+        id = id, subject = subject, predicate = predicate, obj = obj,
         category = "user_profile", sourceType = "user_said", quote = "my name is Original",
         body = body, scope = scope, pending = pending,
     )
@@ -31,7 +31,7 @@ class MemoryStoreDbTest {
         s.put(RecordScope.Global, card("user.name"))
         val got = s.readRecord(RecordScope.Global, "user.name")
         assertNotNull(got)
-        assertEquals("Original", got!!.`object`)
+        assertEquals("Original", got!!.obj)
         assertEquals("The user's name is Original.", got.body)
         assertEquals(1, s.forScope(RecordScope.Global).size)
         assertEquals("user", s.forScope(RecordScope.Global).single().subject)
@@ -43,7 +43,7 @@ class MemoryStoreDbTest {
         s.put(RecordScope.Global, card("user.name", obj = "New", body = "The user's name is New."))
         val active = s.forScope(RecordScope.Global)
         assertEquals(1, active.size)
-        assertEquals("New", active.single().`object`)
+        assertEquals("New", active.single().obj)
         // The old row is superseded, not deleted (audit trail).
         val old = s.readRecord(RecordScope.Global, "user.name")
         assertNotNull(old)
@@ -55,8 +55,8 @@ class MemoryStoreDbTest {
         val s = store()
         s.put(RecordScope.Global, card("user.name", obj = "Global"))
         s.put(RecordScope.Session("s1"), card("user.name", obj = "Session"))
-        assertEquals("Global", s.readRecord(RecordScope.Global, "user.name")!!.`object`)
-        assertEquals("Session", s.readRecord(RecordScope.Session("s1"), "user.name")!!.`object`)
+        assertEquals("Global", s.readRecord(RecordScope.Global, "user.name")!!.obj)
+        assertEquals("Session", s.readRecord(RecordScope.Session("s1"), "user.name")!!.obj)
         assertEquals(1, s.forScope(RecordScope.Global).size)
         assertEquals(1, s.forScope(RecordScope.Session("s1")).size)
         assertEquals(0, s.forScope(RecordScope.Session("s2")).size)
@@ -117,8 +117,8 @@ class MemoryStoreDbTest {
         s.put(RecordScope.Global, card("user.name", obj = "Global"))
         val newId = s.moveRecord(RecordScope.Session("s1"), "user.name", RecordScope.Global, "user")
         assertEquals("user.name-copy-1", newId)
-        assertEquals("Original", s.readRecord(RecordScope.Global, "user.name-copy-1")!!.`object`)
-        assertEquals("Global", s.readRecord(RecordScope.Global, "user.name")!!.`object`)
+        assertEquals("Original", s.readRecord(RecordScope.Global, "user.name-copy-1")!!.obj)
+        assertEquals("Global", s.readRecord(RecordScope.Global, "user.name")!!.obj)
         assertNull(s.readRecord(RecordScope.Session("s1"), "user.name"))
     }
 
@@ -207,7 +207,7 @@ class MemoryStoreDbTest {
         a.put(RecordScope.Global, card("user.name"))
         a.close()
         val b = memoryStoreDb(root)
-        assertEquals("Original", b.readRecord(RecordScope.Global, "user.name")!!.`object`)
+        assertEquals("Original", b.readRecord(RecordScope.Global, "user.name")!!.obj)
         b.close()
     }
 }

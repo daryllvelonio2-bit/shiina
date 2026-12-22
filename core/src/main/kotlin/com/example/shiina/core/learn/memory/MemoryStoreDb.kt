@@ -17,7 +17,7 @@ data class MemoryRecord(
     val id: String,
     val subject: String,
     val predicate: String,
-    val object: String,
+    val obj: String,
     val category: String = "fact",
     val confidence: Double = 1.0,
     val pinned: Boolean = false,
@@ -110,7 +110,7 @@ class MemoryStoreDb internal constructor(
 
     private data class Meta(
         val id: String, val scope: String, val folder: String, val subject: String,
-        val predicate: String, val object: String, val category: String, val confidence: Double,
+        val predicate: String, val obj: String, val category: String, val confidence: Double,
         val pinned: Boolean, val updatedAt: Long, val isActive: Boolean, val pending: Boolean,
         val tags: List<String>,
     )
@@ -163,7 +163,7 @@ class MemoryStoreDb internal constructor(
             id = id,
             scope = scope.wire,
             folder = rec.folder.trim().trim('/'),
-            object = rec.`object`.trim().take(240),
+            obj = rec.obj.trim().take(240),
             confidence = rec.confidence.coerceIn(0.0, 1.0),
             createdAt = if (rec.createdAt > 0) rec.createdAt else now,
             updatedAt = now,
@@ -400,13 +400,13 @@ class MemoryStoreDb internal constructor(
         }
         return rows.mapNotNull { row ->
             val body = (row["body"] as? String).orEmpty()
-            val snippetText = (row["object"] as? String).orEmpty().ifBlank { body }
+            val snippetText = (row["obj"] as? String).orEmpty().ifBlank { body }
             SearchHit(
                 id = row["id"] as String,
                 scope = RecordScope.parse(row["scope"] as String),
                 subject = row["subject"] as String,
                 predicate = row["predicate"] as String,
-                object = row["object"] as String,
+                obj = row["obj"] as String,
                 category = row["category"] as String,
                 confidence = (row["confidence"] as? Number)?.toDouble() ?: 1.0,
                 pinned = ((row["pinned"] as? Number)?.toLong() ?: 0L) == 1L,
@@ -468,7 +468,7 @@ class MemoryStoreDb internal constructor(
         return until != null && until > clock()
     }
 
-    fun deny(scope: RecordScope, subject: String, predicate: String, object: String, days: Long = 30) {
+    fun deny(scope: RecordScope, subject: String, predicate: String, obj: String, days: Long = 30) {
         synchronized(lock) {
             db.update(
                 "INSERT INTO denied(scope, subject, predicate, object_hash, until_ms) VALUES(?, ?, ?, ?, ?) ON CONFLICT(scope, subject, predicate, object_hash) DO UPDATE SET until_ms = excluded.until_ms",
@@ -497,7 +497,7 @@ class MemoryStoreDb internal constructor(
         id = this["id"] as String,
         subject = this["subject"] as String,
         predicate = this["predicate"] as String,
-        object = this["object"] as String,
+        obj = this["obj"] as String,
         category = this["category"] as String,
         confidence = (this["confidence"] as? Number)?.toDouble() ?: 1.0,
         pinned = ((this["pinned"] as? Number)?.toLong() ?: 0L) == 1L,
@@ -522,7 +522,7 @@ class MemoryStoreDb internal constructor(
         folder = this["folder"] as String,
         subject = this["subject"] as String,
         predicate = this["predicate"] as String,
-        object = this["object"] as String,
+        obj = this["obj"] as String,
         category = this["category"] as String,
         confidence = (this["confidence"] as? Number)?.toDouble() ?: 1.0,
         pinned = ((this["pinned"] as? Number)?.toLong() ?: 0L) == 1L,
@@ -534,12 +534,12 @@ class MemoryStoreDb internal constructor(
 
     private fun Meta.toView() = MetaView(
         id = id, scope = RecordScope.parse(scope), folder = folder, subject = subject,
-        predicate = predicate, object = object, category = category, confidence = confidence,
+        predicate = predicate, obj = obj, category = category, confidence = confidence,
         pinned = pinned, updatedAt = updatedAt, pending = pending, tags = tags,
     )
 
     private fun bind(r: MemoryRecord): List<Any?> = listOf(
-        r.id, r.scope, r.folder, r.subject, r.predicate, r.`object`, r.category, r.confidence,
+        r.id, r.scope, r.folder, r.subject, r.predicate, r.obj, r.category, r.confidence,
         if (r.pinned) 1 else 0, r.sourceType, r.quote, r.conversationId, r.body,
         r.createdAt, r.updatedAt, if (r.isActive) 1 else 0, if (r.pending) 1 else 0,
         r.supersededBy, r.replaces, r.tags.joinToString(","),
@@ -572,14 +572,14 @@ class MemoryStoreDb internal constructor(
 /** Metadata-only view of a record (no body) — what lists and L1 use. */
 data class MetaView(
     val id: String, val scope: RecordScope, val folder: String, val subject: String,
-    val predicate: String, val object: String, val category: String, val confidence: Double,
+    val predicate: String, val obj: String, val category: String, val confidence: Double,
     val pinned: Boolean, val updatedAt: Long, val pending: Boolean, val tags: List<String>,
 )
 
 /** One BM25 search hit with a redacted excerpt. */
 data class SearchHit(
     val id: String, val scope: RecordScope, val subject: String, val predicate: String,
-    val object: String, val category: String, val confidence: Double, val pinned: Boolean,
+    val obj: String, val category: String, val confidence: Double, val pinned: Boolean,
     val updatedAt: Long, val rank: Double, val snippet: String,
 )
 
@@ -701,7 +701,7 @@ object MemoryContextLayers {
         for ((topic, items) in byTopic) {
             sb.append("\n### $topic\n")
             for (m in items) {
-                val line = "- ${m.subject}.${m.predicate} = ${m.`object`}"
+                val line = "- ${m.subject}.${m.predicate} = ${m.obj}"
                 val take = line.takeWhole(L1_MAX_SNIPPET)
                 if (sb.length + take.length > maxChars) { more++; continue }
                 sb.append(take).append("\n")
@@ -715,7 +715,7 @@ object MemoryContextLayers {
     /** L2: on-demand recall lines for [records], ≤[maxSnippet] chars each. */
     fun layer2(records: List<Pair<MetaView, String>>, maxSnippet: Int = L2_MAX_SNIPPET): String =
         records.joinToString("\n") { (m, body) ->
-            "- ${m.subject}.${m.predicate} = ${m.`object`} — ${SecretScan.redact(body).takeWhole(maxSnippet)}"
+            "- ${m.subject}.${m.predicate} = ${m.obj} — ${SecretScan.redact(body).takeWhole(maxSnippet)}"
         }
 
     private fun categoryBonus(category: String): Int = when (category) {
