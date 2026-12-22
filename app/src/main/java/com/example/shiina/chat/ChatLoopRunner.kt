@@ -1720,7 +1720,11 @@ class ChatLoopRunner(
         // Tool-saved changes above still publish their result-card notes.
         if (said.isNotEmpty()) {
             runCatching {
-                val tail = said.map { "user" to it } + listOf("assistant" to goal)
+                // IMP-137: the goal is the user's instruction — label it
+                // "user", never "assistant" (the saver treats roles as
+                // provenance for what may become durable memory).
+                val tail = said.map { "user" to it } +
+                    goal.takeIf { it.isNotBlank() && it !in said }?.let { listOf("user" to it) }.orEmpty()
                 MemorySaver(model).run(runtime.storeDb(), spec.threadId, tail)
             }
         }

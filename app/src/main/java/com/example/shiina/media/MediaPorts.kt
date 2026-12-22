@@ -407,10 +407,16 @@ object MediaHistoryStore {
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeText(arr.toString())
-        if (!tmp.renameTo(file)) {
-            file.writeText(arr.toString())
-            runCatching { tmp.delete() }
-        }
+        // IMP-133: never fall back to a direct write over the live file —
+        // a crash mid-write would corrupt it. Atomic move or keep old.
+        val moved = runCatching {
+            java.nio.file.Files.move(
+                tmp.toPath(), file.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+        }.isSuccess || tmp.renameTo(file)
+        if (!moved) runCatching { tmp.delete() }
     }
 }
 
