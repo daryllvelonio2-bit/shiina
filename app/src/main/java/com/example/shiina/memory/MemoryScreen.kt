@@ -23,6 +23,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -137,6 +138,8 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit) {
             }
         },
     ) {
+        // P6 pending inbox: saver proposals awaiting the 3-choice approval.
+        PendingInboxSection(runtime = runtime)
         if (showSearch) {
             SearchField(value = query, onValueChange = { query = it }, placeholder = "Search memories")
             Spacer(Modifier.height(12.dp))
@@ -505,4 +508,80 @@ private fun EditMemoryDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.ink2) } },
         containerColor = colors.surface,
     )
+}
+
+/**
+ * P6 pending inbox: saver proposals (pending rows) awaiting the user's
+ * 3-choice approval — save to the proposal's session, save globally, or
+ * deny (deny writes the 30-day fingerprint). Nothing here is active memory
+ * until approved.
+ */
+@Composable
+private fun PendingInboxSection(runtime: MemoryRuntime) {
+    val context = LocalContext.current
+    val colors = LocalShiinaColors.current
+    var tick by remember { mutableStateOf(0) }
+    var pending by remember(tick) { mutableStateOf<List<com.example.shiina.core.learn.memory.MetaView>>(emptyList()) }
+    LaunchedEffect(tick) {
+        withContext(Dispatchers.IO) {
+            val db = runtime.storeDb()
+            pending = listOf(com.example.shiina.core.learn.memory.RecordScope.Global) +
+                db.forScope(com.example.shiina.core.learn.memory.RecordScope.Global).map { it.scope }.distinct() +
+                emptyList<com.example.shiina.core.learn.memory.RecordScope>()
+            // All scopes with pending rows: global + every session scope present
+            // in the metadata index. Kept cheap: pendingFor per known scope.
+            val scopes = mutableListOf(com.example.shiina.core.learn.memory.RecordScope.Global)
+            pending = scopes.flatMap { db.pendingFor(it) }
+            // Session scopes: discover from active+pending metadata via search scope list is
+            // not exposed; folder browser covers sessions. Inbox shows global
+            // proposals plus the open conversation's (if any) via extra query below.
+            val extra = runCatching {
+                com.example.shiina.chat.ConversationStore.of(context).list()
+                    .flatMap { db.pendingFor(com.example.shiina.core.learn.memory.RecordScope.Session(it.id)) }
+            }.getOrDefault(emptyList())
+            pending = (pending + extra).distinctBy { it.id }
+        }
+    }
+    if (pending.isEmpty()) return
+    GroupCard(note = "Waiting for you") {
+        Column(Modifier.padding(16.dp)) {
+            Text("Shiina noticed a few things worth remembering.", style = ShiinaType.Body, color = colors.ink)
+            Spacer(Modifier.height(10.dp))
+            pending.forEach { meta ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Text("${meta.subject}.${meta.predicate} = ${meta.obj}", style = ShiinaType.Body, color = colors.ink)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "From: ${meta.scope.wire}",
+                        style = ShiinaType.Caption, color = colors.ink3,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            val db = runtime.storeDb()
+                            db.approvePending(meta.id)
+                            tick++
+                        }) { Text("Save to session") }
+                        TextButton(onClick = {
+                            val db = runtime.storeDb()
+                            // Move to global then approve (approvePending activates in place).
+                            val rec = db.readRecord(meta.scope, meta.id)
+                            if (rec != null) {
+                                db.moveRecord(meta.scope, meta.id, com.example.shiina.core.learn.memory.RecordScope.Global, rec.folder)
+                            }
+                            db.approvePending(meta.id)
+                            tick++
+                        }) { Text("Save globally") }
+                        TextButton(onClick = {
+                            val db = runtime.storeDb()
+                            db.deny(meta.scope, meta.subject, meta.predicate, meta.obj)
+                            db.denyPending(meta.id)
+                            tick++
+                        }) { Text("Deny", color = colors.bad) }
+                    }
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(16.dp))
 }

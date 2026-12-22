@@ -1291,6 +1291,42 @@ class ChatState(
         }
         trackedBg(job, conversationId)
         refreshBusy()
+        // P6 debounced saver: every 3rd desk turn files proposals into the
+        // pending inbox (never direct writes). One pass in flight at a time.
+        noteSaverTurn(text, conversationId)
+    }
+
+    private val saverState = com.example.shiina.core.learn.memory.SaverState()
+
+    private fun noteSaverTurn(text: String, conversationId: String) {
+        if (isGuestConversation(conversationId)) return
+        val due = saverState.noteTurn()
+        if (!due && !saverState.idleDue(System.currentTimeMillis())) return
+        val now = System.currentTimeMillis()
+        if (!saverState.tryBegin(now)) return
+        val job = scope.launch(Dispatchers.IO) {
+            try {
+                val resolved = resolveForSend(conversationId) ?: return@launch
+                val turns = store.turns(conversationId).takeLast(12)
+                val tail = turns.flatMap { t ->
+                    listOfNotNull(
+                        t.userText.takeIf { it.isNotBlank() }?.let { "user" to it },
+                        t.outcome.takeIf { it.isNotBlank() }?.let { "assistant" to it },
+                    )
+                }
+                if (tail.isNotEmpty()) {
+                    com.example.shiina.core.learn.memory.MemorySaver(meteredModel(resolved))
+                        .run(MemoryRuntime.of(appContext).storeDb(), conversationId, tail)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Saver failures never affect the conversation.
+            } finally {
+                saverState.end()
+            }
+        }
+        trackedBg(job, conversationId)
     }
 
     /**

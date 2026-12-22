@@ -36,6 +36,7 @@ import com.example.shiina.core.search.DirectFetch
 import com.example.shiina.core.assembly.legacyNames
 import com.example.shiina.core.assembly.toolDispatcher
 import com.example.shiina.core.learn.memory.MemoryExtractor
+import com.example.shiina.core.learn.memory.MemorySaver
 import com.example.shiina.core.learn.memory.MemorySource
 import com.example.shiina.core.learn.memory.UserUtterances
 import com.example.shiina.core.learn.skills.PersonalSkills
@@ -1518,15 +1519,14 @@ class ChatLoopRunner(
         // MemorySwitches defaults, no user switch).
         val changes = saved.toMutableList()
         val said = utterances.all
-        if (said.isNotEmpty() && memory.available) {
-            val now = memory.clock()
-            changes += runCatching {
-                MemoryExtractor(model).extract(
-                    said,
-                    MemoryExtractor.related(said, memory.items.value),
-                    memory,
-                ) { q -> MemorySource("user_said", q, spec.threadId, now, "Ui") }
-            }.getOrDefault(emptyList())
+        // P6: the background saver proposes into the pending inbox; it never
+        // writes active memory directly (extractor direct-writes retired).
+        // Tool-saved changes above still publish their result-card notes.
+        if (said.isNotEmpty()) {
+            runCatching {
+                val tail = said.map { "user" to it } + listOf("assistant" to goal)
+                MemorySaver(model).run(runtime.storeDb(), spec.threadId, tail)
+            }
         }
         if (changes.isNotEmpty() || usedMemory.isNotEmpty()) {
             runtime.publish(
