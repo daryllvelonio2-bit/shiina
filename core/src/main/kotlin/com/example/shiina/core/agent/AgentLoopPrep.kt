@@ -8,8 +8,13 @@ import com.example.shiina.core.model.Author
 import com.example.shiina.core.learn.knowledge.AppCandidates
 import com.example.shiina.core.learn.knowledge.ChannelAdvisor
 import com.example.shiina.core.learn.knowledge.KnowledgeEntry
-import com.example.shiina.core.learn.memory.MemoryContext
-import com.example.shiina.core.learn.memory.ProfileContext
+import com.example.shiina.core.learn.memory.MemoryContextLayers
+import com.example.shiina.core.learn.memory.MemoryContextLayers.layer0
+import com.example.shiina.core.learn.memory.MemoryContextLayers.layer1
+import com.example.shiina.core.learn.memory.MemoryContextLayers.layer2
+import com.example.shiina.core.learn.memory.MemoryStoreDb
+import com.example.shiina.core.learn.memory.MetaView
+import com.example.shiina.core.learn.memory.RecordScope
 import com.example.shiina.core.miniapp.PageValues
 import com.example.shiina.core.learn.knowledge.toolsNote
 import com.example.shiina.core.model.Message
@@ -31,6 +36,37 @@ import com.example.shiina.core.agent.AgentLoop.Companion.STEER_MARKER
 
 // Agent loop: opening and history preparation, knowledge injection, runtime state, and steer assembly
 internal suspend fun AgentLoop.prepareOpening(raw: String, rawPrior: List<Turn>): LoopOpening {
+    // P4 scoped memory: L0 identity + L1 essential (global + this thread's
+    // session) + L2 relevant (≤8 hits), deduped. Null storeDb (guest/tests)
+    // falls back to no injection; legacy MemoryStore path is gone from here.
+    val scopedBlock: Pair<String, List<String>>? = storeDb?.let { db ->
+        val scopes = listOf(RecordScope.Global, RecordScope.Session(activeThreadId))
+        val query = (PageValues.plain(raw) + " " + (rawPrior.lastOrNull()?.userText?.let(PageValues::plain).orEmpty())).trim()
+        val (l1, l1Ids) = MemoryContextLayers.layer1WithIds(scopes.flatMap { db.forScope(it) })
+        val hits = if (query.isBlank()) emptyList() else db.search(query, scopes, limit = 8)
+        val l2Pairs = hits.mapNotNull { hit ->
+            val rec = db.readRecord(hit.scope, hit.id) ?: return@mapNotNull null
+            val meta = MetaView(
+                id = rec.id, scope = hit.scope, folder = rec.folder, subject = rec.subject,
+                predicate = rec.predicate, obj = rec.obj, category = rec.category,
+                confidence = rec.confidence, pinned = rec.pinned, updatedAt = rec.updatedAt,
+                pending = rec.pending, tags = rec.tags,
+            )
+            meta to rec.body.ifBlank { hit.snippet }
+        }
+        val l2 = if (l2Pairs.isEmpty()) null else MemoryContextLayers.layer2(l2Pairs)
+        val message = listOfNotNull(
+            MemoryContextLayers.layer0(db.identityBody()),
+            l1.takeIf { l1Ids.isNotEmpty() },
+            l2,
+        ).joinToString("\n\n").takeIf { it.isNotBlank() }
+        val usedIds = (l1Ids + hits.map { it.id }).distinct()
+        message?.let { it to usedIds }
+    }
+    if (scopedBlock != null) {
+        usedMemory = scopedBlock.second
+        emit(RunEvent.MemoryUsed(now(), scopedBlock.second))
+    }
     // Screens the user sent: this sentence is given in full (the words, screenshot, details), earlier turns are collapsed to one line; everything below uses this rewritten sentence
     val shots = UserScreenTurns(userScreens, zone,
         image = { tools.modelImage(it, null) }, seen = tools::noteUserScreen).also { screens = it }
@@ -58,20 +94,9 @@ internal suspend fun AgentLoop.prepareOpening(raw: String, rawPrior: List<Turn>)
         utterances?.addPreviousConfirmation(UserWords.said(confirmation.userText, tools), proposal.outcome, proposal.status)
     }
     utterances?.add(UserWords.said(opening?.words ?: raw, tools))
-    // Memory block: after the conversation above, before the task's original words; entries used are recorded by code
-    usedMemory = emptyList()
-    // If the memory file could not be read last time (keystore temporarily unavailable), try again; if still unreadable, this task carries no memory
-    // The product path uses Auto: inject all memory when it fits (no retrieval misses), fall back to retrieval only when it does not fit
-    val block = memory?.takeIf { it.reloadIfNeeded() }?.let {
-        MemoryContext.build(it.items.value, PageValues.plain(task), priorTurns.lastOrNull()?.userText?.let(PageValues::plain), tools.legacy::rewrite,
-            mode = MemoryContext.Mode.Auto, contextTokens = effectiveContextTokens)
-    }
-    if (block?.message != null) {
-        usedMemory = block.usedIds
-        memory?.markUsed(block.usedIds)
-        emit(RunEvent.MemoryUsed(now(), block.usedIds))
-    }
-    return LoopOpening(task, priorTurns, opening, context, block?.message)
+    // Memory block: the P4 scoped block built above (L0+L1+L2); used ids
+    // were already emitted. Null = no memory block this run.
+    return LoopOpening(task, priorTurns, opening, context, scopedBlock?.first)
 }
 
 internal suspend fun AgentLoop.prepareHistory(opening: LoopOpening): LoopHistory {
@@ -97,7 +122,7 @@ internal suspend fun AgentLoop.prepareHistory(opening: LoopOpening): LoopHistory
             // Mention it when earlier turns' reads can be looked up (only for turns with recorded runs when history_read is provided)
             if (tools.definitions().any { it.name == HISTORY_READ }) Feedback.format("history_hint", "turns" to prior) else prior
         },
-        memory = listOfNotNull(ProfileContext.render(profileSnapshot), opening.memoryMessage).takeIf { it.isNotEmpty() }?.joinToString("\n\n"),
+        memory = opening.memoryMessage,
         observed = observed,
         deskNote = deskNote,
         taskSource = taskSourceNote(provenance.origin),

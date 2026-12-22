@@ -167,6 +167,8 @@ class AgentLoop(
     internal val recommendSkills: Boolean = true,
     /** Memory; when null (or the master switch is off) there is no retrieval, injection, or memory_* tools. */
     internal val memory: MemoryStore? = null,
+    /** The SQLite store (P4): scoped L0+L1+L2 injection for this run's thread. Null = legacy path. */
+    internal val storeDb: com.example.shiina.core.learn.memory.MemoryStoreDb? = null,
     /** Local time in runtime state is written in this time zone. */
     internal val zone: ZoneId = ZoneId.systemDefault(),
     /** Retry when a model call hits a transient failure (rate limit, 5xx, network). */
@@ -305,6 +307,8 @@ class AgentLoop(
     internal var provenance = RunProvenance()
     /** This run's id ([RunSpec.id.value]); carried when images are delivered via the media channel; null for the old entry (run(task)) which has no opening info. */
     @Volatile internal var activeRunId: String? = null
+    /** [RunSpec.threadId] of the live run (session scope for scoped memory); set in [run], cleared when it returns. */
+    @Volatile internal var activeThreadId: String = "local"
     /** [RunSpec.fullHistory] of the live run (persistent worker sessions); false for the old entry. Set in [run], cleared when it returns. */
     @Volatile internal var fullHistory = false
     val activeAsk: Delivery.Ask? get() = user.activeAsk
@@ -312,6 +316,7 @@ class AgentLoop(
     /** New entry: steers and controls in the same conversation enter via [inbox]; the old entry keeps using the same execution path. */
     suspend fun run(spec: RunSpec, inbox: RunInbox): TaskState {
         activeRunId = spec.id.value
+        activeThreadId = spec.threadId
         fullHistory = spec.fullHistory
         try {
             suspend fun start() = runInternal(spec.goal, spec.priorTurns, inbox, spec.provenance, spec.threadId, spec.tokenBudget)
@@ -321,6 +326,7 @@ class AgentLoop(
         } finally {
             fullHistory = false
             activeRunId = null
+            activeThreadId = "local"
         }
     }
 

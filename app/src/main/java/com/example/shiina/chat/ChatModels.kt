@@ -1483,7 +1483,7 @@ class ChatState(
     }
 
     /** A fresh brain per turn (Shiina deps.brain), persona re-read from settings each time. */
-    private fun makeBrain(resolved: ProviderModelFactory.Resolved): LlmBrain {
+    private fun makeBrain(resolved: ProviderModelFactory.Resolved, conversationId: String? = null): LlmBrain {
         val prefs = SettingsPrefs.load(appContext)
         // The core nickname default is Shiina's (verbatim copy); Shiina's desk speaks as Shiina.
         val assistant = PersonaPrompt.nickname(prefs.personaName.takeIf { it.isNotBlank() && it != "Default" })
@@ -1499,7 +1499,7 @@ class ChatState(
             DeskTools.specs(DeskToolSet.User).map(LlmBrain::toolSpec),
             background = deskBackground(
                 tasks = { ensureFrontDesk().active.value },
-                memory = { text -> recallMemory(text) },
+                memory = { text -> recallMemory(text, conversationId) },
             ),
             log = { Log.w("ShiinaDesk", it) },
             judge = resolved.chatModel,
@@ -1671,25 +1671,24 @@ class ChatState(
 
 
     /**
-     * Shiina's AppDeskMemory recall: relevant memories for this user sentence,
-     * one per line, capped; null when nothing found or reading takes >3s.
+     * P4 talker recall: scoped L0 identity + L1 essential story (global +
+     * this conversation's session), fenced and capped by the layer builders.
+     * Blank user text still gets L0/L1 (identity must always ride); small-talk
+     * suppression in DeskBackground only affects the task board, not this.
+     * Null when nothing found or reading takes >3s.
      */
-    private suspend fun recallMemory(text: String): String? = withTimeoutOrNull(3_000L) {
+    private suspend fun recallMemory(text: String, conversationId: String? = null): String? = withTimeoutOrNull(3_000L) {
         runInterruptible(Dispatchers.IO) {
-            val store = runCatching { MemoryRuntime.of(appContext).store() }.getOrNull() ?: return@runInterruptible null
-            store.reloadIfNeeded()
-            val found = MemoryIndex(store.items.value).search(text, 5).map { it.first }
-            val out = StringBuilder()
-            for (item in found) {
-                val line = "- " + item.content
-                val next = if (out.isEmpty()) line else "\n$line"
-                if (out.length + next.length > 1_500) {
-                    if (out.isEmpty()) out.append(line.takeWhole(1_500))
-                    break
-                }
-                out.append(next)
-            }
-            out.toString().ifBlank { null }
+            val db = runCatching { MemoryRuntime.of(appContext).storeDb() }.getOrNull() ?: return@runInterruptible null
+            val scopes = listOfNotNull(
+                com.example.shiina.core.learn.memory.RecordScope.Global,
+                conversationId?.let { com.example.shiina.core.learn.memory.RecordScope.Session(it) },
+            )
+            val records = scopes.flatMap { db.forScope(it) }
+            val l0 = com.example.shiina.core.learn.memory.MemoryContextLayers.layer0(db.identityBody())
+            val (l1, _) = com.example.shiina.core.learn.memory.MemoryContextLayers.layer1WithIds(records)
+            listOfNotNull(l0.takeIf { !db.identityBody().isBlank() }, l1.takeIf { records.isNotEmpty() })
+                .joinToString("\n\n").takeIf { it.isNotBlank() }
         }
     }
 
@@ -1819,7 +1818,7 @@ class ChatState(
             )
             return
         }
-        val brain = makeBrain(resolved)
+        val brain = makeBrain(resolved, conversationId)
         prepare(brain, conversationId)
         val reply = StringBuilder()
         val tasks = mutableListOf<String>()
@@ -1945,7 +1944,7 @@ class ChatState(
         val resolved = resolveForSend(convId) ?: return@withLock false
         val startedAt = System.currentTimeMillis()
         val runId = newDeskRunId()
-        val brain = makeBrain(resolved)
+        val brain = makeBrain(resolved, convId)
         prepare(brain, convId)
         val reply = StringBuilder()
         val tasks = mutableListOf(taskId)

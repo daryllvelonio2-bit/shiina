@@ -803,6 +803,7 @@ class ChatLoopRunner(
                         autoConfirm = autoConfirm,
                         selfPackage = context.packageName,
                         reviewFinalAnswer = false,
+                        storeDb = memoryDb,
                         // P13: same ToolLabels table as the main loop.
                         stopLabel = com.example.shiina.ui.ToolLabels()::label,
                         contextWindowOverride = sessionContextWindow,
@@ -1073,7 +1074,7 @@ class ChatLoopRunner(
                 streamReplies = true,
                 reviewFinalAnswer = false,
                 memory = memory,
-                // P14: user-sent screens for UserScreenTurns expansion.
+                storeDb = memoryDb,
                 userScreens = userScreens,
                 // Picked image attachments ride the opening words as real images.
                 goalImages = goalImages,

@@ -714,7 +714,11 @@ object MemoryContextLayers {
     }
 
     /** L1: top records grouped by topic (A–Z), scored by pinned/category bonus then recency. */
-    fun layer1(records: List<MetaView>, maxRecords: Int = L1_MAX_RECORDS, maxChars: Int = L1_MAX_CHARS): String {
+    fun layer1(records: List<MetaView>, maxRecords: Int = L1_MAX_RECORDS, maxChars: Int = L1_MAX_CHARS): String =
+        layer1WithIds(records, maxRecords, maxChars).first
+
+    /** L1 plus the ids actually rendered (used-memory reporting must match the emitted lines). */
+    fun layer1WithIds(records: List<MetaView>, maxRecords: Int = L1_MAX_RECORDS, maxChars: Int = L1_MAX_CHARS): Pair<String, List<String>> {
         val ranked = records
             .sortedWith(
                 compareByDescending<MetaView> { it.pinned }
@@ -723,9 +727,10 @@ object MemoryContextLayers {
                     .thenByDescending { it.updatedAt },
             )
             .take(maxRecords)
-        if (ranked.isEmpty()) return "## L1 — ESSENTIAL STORY\nNo memories yet."
+        if (ranked.isEmpty()) return "## L1 — ESSENTIAL STORY\nNo memories yet." to emptyList()
         val byTopic = ranked.groupBy { topicOf(it) }.toSortedMap()
         val sb = StringBuilder()
+        val renderedIds = mutableListOf<String>()
         var more = 0
         for ((topic, items) in byTopic) {
             sb.append("\n### $topic\n")
@@ -734,11 +739,12 @@ object MemoryContextLayers {
                 val take = line.takeWhole(L1_MAX_SNIPPET)
                 if (sb.length + take.length > maxChars) { more++; continue }
                 sb.append(take).append("\n")
+                renderedIds += m.id
             }
             if (sb.length > maxChars) break
         }
         if (more > 0) sb.append("  ... ($more more in search)\n")
-        return fence("## L1 — ESSENTIAL STORY", sb.toString().trim())
+        return fence("## L1 — ESSENTIAL STORY", sb.toString().trim()) to renderedIds
     }
 
     /** L2: on-demand recall lines for [records], ≤[maxSnippet] chars each. */

@@ -41,44 +41,79 @@ class AgentLoopMemoryTest {
         add(MemoryKind.fact, "The user's office is in Zhangjiang", listOf("office"), manual).getOrThrow()
     }
 
+    private fun scopedDb(): com.example.shiina.core.learn.memory.MemoryStoreDb {
+        val db = com.example.shiina.core.learn.memory.MemoryStoreDb(com.example.shiina.core.learn.memory.JdbcMemoryDb())
+        db.put(com.example.shiina.core.learn.memory.RecordScope.Global, com.example.shiina.core.learn.memory.MemoryRecord(
+            id = "user.cilantro", subject = "user", predicate = "cilantro",
+            obj = "orders takeout without cilantro", category = "preference",
+            body = "The user orders takeout without cilantro", sourceType = "manual",
+        ))
+        db.put(com.example.shiina.core.learn.memory.RecordScope.Global, com.example.shiina.core.learn.memory.MemoryRecord(
+            id = "user.office", subject = "user", predicate = "office",
+            obj = "office is in Zhangjiang", category = "fact",
+            body = "The user's office is in Zhangjiang", sourceType = "manual",
+        ))
+        db.put(com.example.shiina.core.learn.memory.RecordScope.Session("thread-a"), com.example.shiina.core.learn.memory.MemoryRecord(
+            id = "user.session_secret", subject = "user", predicate = "session_secret",
+            obj = "only in thread A", category = "fact",
+            body = "Only in thread A", sourceType = "manual",
+        ))
+        db.setIdentity("Shiina is the user's long-running assistant.")
+        return db
+    }
+
     @Test fun blockInsertedBeforeTaskAfterContext() {
-        val s = store()
+        val db = scopedDb()
         val model = FakeModel(finishReply)
         runBlocking {
-            AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s)
-                .run("Order takeout for me", listOf(Turn("Check the weather", "Sunny", "succeeded")))
+            AgentLoop(model, toolDispatcher(FakeScreen(), memory = store(), memoryDb = db, utterances = UserUtterances()), "B", storeDb = db)
+                .run(RunSpec(RunId("r1"), "Order takeout for me", "thread-a", priorTurns = listOf(Turn("Check the weather", "Sunny", "succeeded"))), RunInbox())
         }
         val msgs = model.requests.first().withoutRuntime().map { it.text() }
         assertTrue(msgs[0].startsWith(Conversation.HEADER))
-        assertTrue(msgs[1].startsWith("Memories about the user"))
-        // When the whole memory fits, it is injected in full: "The user's office is in Zhangjiang" is lexically
-        // unrelated to this task but must still be there (BM25 retrieval used to drop it).
-        assertTrue(msgs[1].contains("The user orders takeout without cilantro"))
+        assertTrue(msgs[1].contains("## L0 — IDENTITY"))
+        assertTrue(msgs[1].contains("stored-memory-"))
+        assertTrue(msgs[1].contains("cilantro"))
         assertTrue(msgs[1].contains("Zhangjiang"))
+        assertTrue(msgs[1].contains("only in thread A"))
         assertEquals("Order takeout for me", msgs[2])
+        db.close()
     }
 
     @Test fun unrelatedMemoryStillInjectedInFullMode() {
-        val s = store()
+        val db = scopedDb()
         val model = FakeModel(finishReply)
-        val loop = AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", memory = s)
-        runBlocking { loop.run("Check tomorrow's weather") }
+        val loop = AgentLoop(model, toolDispatcher(FakeScreen(), memory = store(), memoryDb = db, utterances = UserUtterances()), "B", storeDb = db)
+        runBlocking { loop.run(RunSpec(RunId("r2"), "Check tomorrow's weather", "thread-a"), RunInbox()) }
         val msgs = model.requests.first().withoutRuntime().map { it.text() }
-        assertTrue(msgs[0].startsWith("Memories about the user"))
+        assertTrue(msgs[0].contains("## L1 — ESSENTIAL STORY"))
         assertEquals("Check tomorrow's weather", msgs[1])
-        assertEquals(s.items.value.map { it.id }, loop.usedMemoryIds)
-        assertTrue(s.items.value.all { it.useCount == 1 })
+        assertTrue(loop.usedMemoryIds.containsAll(listOf("user.cilantro", "user.office", "user.session_secret")))
+        db.close()
+    }
+
+    @Test fun sessionScopeIsIsolatedFromOtherThreads() {
+        val db = scopedDb()
+        val model = FakeModel(finishReply)
+        val loop = AgentLoop(model, toolDispatcher(FakeScreen(), memory = store(), memoryDb = db, utterances = UserUtterances()), "B", storeDb = db)
+        runBlocking { loop.run(RunSpec(RunId("r3"), "Check tomorrow's weather", "thread-b"), RunInbox()) }
+        val msgs = model.requests.first().withoutRuntime().map { it.text() }
+        assertFalse(msgs.joinToString("\n").contains("only in thread A"))
+        assertTrue(msgs.joinToString("\n").contains("Zhangjiang"))
+        assertFalse(loop.usedMemoryIds.contains("user.session_secret"))
+        db.close()
     }
 
     @Test fun usedIdsRecordedAndMarked() {
-        val s = store()
+        val db = scopedDb()
         val events = mutableListOf<RunEvent>()
-        val loop = AgentLoop(FakeModel(finishReply), toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B", sink = object : RunSink { override fun event(e: RunEvent) { events += e } }, memory = s)
-        runBlocking { loop.run("Order takeout for me") }
-        val ids = s.items.value.map { it.id }
-        assertEquals(ids, loop.usedMemoryIds)
-        assertTrue(s.items.value.all { it.useCount == 1 })
+        val loop = AgentLoop(FakeModel(finishReply), toolDispatcher(FakeScreen(), memory = store(), memoryDb = db, utterances = UserUtterances()), "B", sink = object : RunSink { override fun event(e: RunEvent) { events += e } }, storeDb = db)
+        runBlocking { loop.run(RunSpec(RunId("r4"), "Order takeout for me", "thread-a"), RunInbox()) }
+        val ids = loop.usedMemoryIds
+        assertTrue(ids.containsAll(listOf("user.cilantro", "user.office", "user.session_secret")))
+        assertEquals(ids.distinct(), ids)
         assertEquals(listOf(ids), events.filterIsInstance<RunEvent.MemoryUsed>().map { it.ids })
+        db.close()
     }
 
     // The user asks to remember something: it runs as usual and the memory is saved.
