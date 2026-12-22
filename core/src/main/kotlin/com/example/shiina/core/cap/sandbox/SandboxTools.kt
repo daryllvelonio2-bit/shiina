@@ -864,7 +864,7 @@ internal class SandboxTools(
 }
 
 /** Cross-workspace branch gate: consent + branch wires for foreign workspaces. */
-internal interface WorkspaceGate {
+interface WorkspaceGate {
     val visitor: String
     suspend fun resolve(targetWire: String, mutating: Boolean, ask: com.example.shiina.core.tool.AskPort?): WorkspaceResolution
     fun onBranchMutation(targetWire: String, event: String) {}
