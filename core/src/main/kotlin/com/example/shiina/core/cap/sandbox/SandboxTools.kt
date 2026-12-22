@@ -131,32 +131,16 @@ internal class SandboxTools(
     private val search: SearchLimits = SearchLimits(),
     private val onCommand: (String) -> Unit = {},
     private val onProgress: (String) -> Unit = {},
-    /** While the runtime
-
-[tool argument clipped when replayed: middle omitted]
-
-iler = folderFileImporter?, folderTools) — see TaskTools.
- */
-interface WorkspaceGate {
-    /** This visitor session's identity (conversation id). */
-    val visitor: String
-
-    /**
-     * Resolve [targetWire] for this visitor: [WorkspaceResolution.Allowed]
-     * carries the effective wire (own, live target for reads, or the branch
-     * wire for mutations); [WorkspaceResolution.Refused] carries the exact
-     * refusal text for the tool result.
-     */
-    suspend fun resolve(targetWire: String, mutating: Boolean, ask: AskPort?): WorkspaceResolution
-
-    /** A mutation just committed in a branch (audit journaling; default no-op). */
-    fun onBranchMutation(targetWire: String, event: String) {}
-}
-
-sealed interface WorkspaceResolution {
-    data class Allowed(val wire: String) : WorkspaceResolution
-    data class Refused(val message: String) : WorkspaceResolution
-}
+    /** While the runtime is not ready and tools wait for it (the task card shows "Preparing"). */
+    private val onPreparing: () -> Unit = {},
+    /** When a skill script starts (arguments: skill dir/script and args); without it, report as a plain command. */
+    private val onScript: ((String) -> Unit)? = null,
+    private val prepareWaitMs: Long = PREPARE_WAIT_MS,
+    private val folderAccess: Boolean = false,
+    private val folderFileImporter: FolderFileImporter? = null,
+    /** Cross-workspace branch gate (consent + branch wires); null = own workspace only. */
+    private val gate: WorkspaceGate? = null,
+) {
     /** Tools are offered when the device supports them: the runtime prepares in the background at first launch, and calls wait for it. */
     fun available(): Boolean = sandbox.status() !is SandboxStatus.Unsupported
 
@@ -876,4 +860,16 @@ sealed interface WorkspaceResolution {
 
     private fun unavailable(why: String) = fail("script_unavailable", why, recoverable = false)
     private fun outside() = fail("path_outside_workspace", OUTSIDE)
+}
+
+/** Cross-workspace branch gate: consent + branch wires for foreign workspaces. */
+interface WorkspaceGate {
+    val visitor: String
+    suspend fun resolve(targetWire: String, mutating: Boolean, ask: com.example.shiina.core.tool.AskPort?): WorkspaceResolution
+    fun onBranchMutation(targetWire: String, event: String) {}
+}
+
+sealed interface WorkspaceResolution {
+    data class Allowed(val wire: String) : WorkspaceResolution
+    data class Refused(val message: String) : WorkspaceResolution
 }
