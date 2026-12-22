@@ -452,13 +452,13 @@ class MemoryStoreDb(
         }
         return rows.mapNotNull { row ->
             val body = (row["body"] as? String).orEmpty()
-            val snippetText = (row["obj"] as? String).orEmpty().ifBlank { body }
+            val snippetText = (row["object"] as? String).orEmpty().ifBlank { body }
             SearchHit(
                 id = row["id"] as String,
                 scope = RecordScope.parse(row["scope"] as String),
                 subject = row["subject"] as String,
                 predicate = row["predicate"] as String,
-                obj = row["obj"] as String,
+                obj = row["object"] as String,
                 category = row["category"] as String,
                 confidence = (row["confidence"] as? Number)?.toDouble() ?: 1.0,
                 pinned = ((row["pinned"] as? Number)?.toLong() ?: 0L) == 1L,
@@ -585,7 +585,7 @@ class MemoryStoreDb(
         id = this["id"] as String,
         subject = this["subject"] as String,
         predicate = this["predicate"] as String,
-        obj = this["obj"] as String,
+        obj = this["object"] as String,
         category = this["category"] as String,
         confidence = (this["confidence"] as? Number)?.toDouble() ?: 1.0,
         pinned = ((this["pinned"] as? Number)?.toLong() ?: 0L) == 1L,
@@ -610,7 +610,7 @@ class MemoryStoreDb(
         folder = this["folder"] as String,
         subject = this["subject"] as String,
         predicate = this["predicate"] as String,
-        obj = this["obj"] as String,
+        obj = this["object"] as String,
         category = this["category"] as String,
         confidence = (this["confidence"] as? Number)?.toDouble() ?: 1.0,
         pinned = ((this["pinned"] as? Number)?.toLong() ?: 0L) == 1L,
