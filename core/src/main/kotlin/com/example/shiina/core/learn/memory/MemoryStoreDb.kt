@@ -130,22 +130,25 @@ class MemoryStoreDb(
                 // not roll back the whole schema.
                 db.transaction {
                     db.update("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-                    db.update(CREATE_RECORDS)
+                    db.update(CREATE_RECORDS_V2)
                     db.update(CREATE_DENIED)
                     db.update(CREATE_TRASH)
                     db.update(CREATE_IDENTITY)
                     val v = db.queryOne("SELECT value FROM meta WHERE key = 'schema'")?.get("value") as? String
                     if (v == null) {
-                        db.update("INSERT INTO meta(key, value) VALUES('schema', '1')")
+                        db.update("INSERT INTO meta(key, value) VALUES('schema', '2')")
                         db.update("INSERT INTO meta(key, value) VALUES('embedder', 'fts5-bm25-v1')")
                         db.update("INSERT INTO identity(id, body, updated_at) VALUES(1, '', ?)", listOf(clock()))
+                    } else if (v == "1") {
+                        migrateV1toV2()
                     }
-                    if (v != null && v != "1") problems += "unsupported schema $v"
+                    if (v != null && v != "1" && v != "2") problems += "unsupported schema $v"
                 }
                 try {
                     db.transaction {
                         db.update(CREATE_FTS)
                         db.update(CREATE_TRIGGERS)
+                        db.update("INSERT INTO records_fts(records_fts) VALUES('rebuild')")
                     }
                 } catch (t: Throwable) {
                     problems += "fts unavailable: ${t.message}"
@@ -193,15 +196,18 @@ class MemoryStoreDb(
                 )
                 if (old != null && old["id"] != clean.id) {
                     db.update(
-                        "UPDATE records SET is_active = 0, superseded_by = ?, updated_at = ? WHERE id = ?",
-                        listOf(clean.id, now, old["id"]),
+                        "UPDATE records SET is_active = 0, superseded_by = ?, updated_at = ? WHERE scope = ? AND id = ?",
+                        listOf(clean.id, now, scope.wire, old["id"]),
                     )
                 }
-                val existing = db.queryOne("SELECT 1 AS x FROM records WHERE id = ?", listOf(clean.id))
+                val existing = db.queryOne(
+                    "SELECT 1 AS x FROM records WHERE scope = ? AND id = ?",
+                    listOf(scope.wire, clean.id),
+                )
                 if (existing == null) {
                     db.update(INSERT_RECORD, bind(clean))
                 } else {
-                    db.update(UPDATE_RECORD, bind(clean).drop(1) + listOf(clean.id))
+                    db.update(UPDATE_RECORD, bind(clean).drop(1) + listOf(scope.wire, clean.id))
                 }
             }
             reloadIndex()
@@ -271,8 +277,8 @@ class MemoryStoreDb(
         synchronized(lock) {
             db.transaction {
                 db.update(
-                    "UPDATE records SET scope = ?, folder = ?, id = ?, updated_at = ? WHERE id = ?",
-                    listOf(to.wire, targetFolder, newId, clock(), rec.id),
+                    "UPDATE records SET scope = ?, folder = ?, id = ?, updated_at = ? WHERE scope = ? AND id = ?",
+                    listOf(to.wire, targetFolder, newId, clock(), from.wire, rec.id),
                 )
             }
         }
@@ -292,12 +298,15 @@ class MemoryStoreDb(
                 rows.forEach { row ->
                     val rid = row["id"] as String
                     val newId = uniqueIdAtLocked(to, rid)
-                    val r = db.queryOne("SELECT folder FROM records WHERE id = ?", listOf(rid))
+                    val r = db.queryOne(
+                        "SELECT folder FROM records WHERE scope = ? AND id = ?",
+                        listOf(from.wire, rid),
+                    )
                     val sub = (r?.get("folder") as? String).orEmpty().removePrefix(src).removePrefix("/")
                     val nf = if (sub.isEmpty()) dst else "$dst/$sub"
                     db.update(
-                        "UPDATE records SET scope = ?, folder = ?, id = ?, updated_at = ? WHERE id = ?",
-                        listOf(to.wire, nf, newId, clock(), rid),
+                        "UPDATE records SET scope = ?, folder = ?, id = ?, updated_at = ? WHERE scope = ? AND id = ?",
+                        listOf(to.wire, nf, newId, clock(), from.wire, rid),
                     )
                 }
             }
@@ -333,7 +342,10 @@ class MemoryStoreDb(
                     val cur = (row["folder"] as? String).orEmpty()
                     val sub = cur.removePrefix(src).removePrefix("/")
                     val nf = if (sub.isEmpty()) dst else "$dst/$sub"
-                    db.update("UPDATE records SET folder = ?, updated_at = ? WHERE id = ?", listOf(nf, clock(), rid))
+                    db.update(
+                        "UPDATE records SET folder = ?, updated_at = ? WHERE scope = ? AND id = ?",
+                        listOf(nf, clock(), scope.wire, rid),
+                    )
                 }
             }
         }
@@ -534,7 +546,10 @@ class MemoryStoreDb(
                     "UPDATE records SET is_active = 0, superseded_by = ?, updated_at = ? WHERE scope = ? AND subject = ? AND predicate = ? AND is_active = 1 AND pending = 0 AND id != ?",
                     listOf(id, clock(), scope, subject, predicate, id),
                 )
-                db.update("UPDATE records SET pending = 0, updated_at = ? WHERE id = ?", listOf(clock(), id))
+                db.update(
+                    "UPDATE records SET pending = 0, updated_at = ? WHERE scope = ? AND id = ?",
+                    listOf(clock(), scope, id),
+                )
             }
         }
         reloadIndex()
@@ -542,7 +557,9 @@ class MemoryStoreDb(
 
     /** Inbox deny: pending row hard-deleted (the proposal never existed). */
     fun denyPending(id: String) {
-        synchronized(lock) { db.update("DELETE FROM records WHERE id = ? AND pending = 1", listOf(id)) }
+        synchronized(lock) {
+            db.update("DELETE FROM records WHERE id = ? AND pending = 1", listOf(id))
+        }
         reloadIndex()
     }
 
@@ -608,13 +625,14 @@ class MemoryStoreDb(
         return out
     }
 
-    /** "Clear all memory": every record, denied fingerprint, and trash row gone. */
+    /** "Clear all memory": every record, denied fingerprint, trash row, and the identity body gone. */
     fun clearAll() {
         synchronized(lock) {
             db.transaction {
                 db.update("DELETE FROM records")
                 db.update("DELETE FROM denied")
                 db.update("DELETE FROM trash")
+                db.update("UPDATE identity SET body = '', updated_at = ? WHERE id = 1", listOf(clock()))
             }
         }
         reloadIndex()
@@ -718,9 +736,9 @@ data class SearchHit(
 // Schema (v1). Timestamps: epoch-ms integers.
 // ---------------------------------------------------------------------------
 
-private const val CREATE_RECORDS = """
+private const val CREATE_RECORDS_V2 = """
     CREATE TABLE IF NOT EXISTS records (
-        id TEXT PRIMARY KEY,
+        id TEXT NOT NULL,
         scope TEXT NOT NULL,
         folder TEXT NOT NULL DEFAULT '',
         subject TEXT NOT NULL,
@@ -739,8 +757,32 @@ private const val CREATE_RECORDS = """
         pending INTEGER NOT NULL DEFAULT 0,
         superseded_by TEXT,
         replaces TEXT,
-        tags TEXT NOT NULL DEFAULT ''
+        tags TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (scope, id)
     )"""
+
+/**
+ * v1 → v2: rebuild `records` with a composite (scope, id) primary key so the
+ * same fact id can exist in Global and in a session scope (previously a
+ * global PK silently collided across scopes). Rows are copied verbatim;
+ * the FTS index rebuilds from the new table on open.
+ */
+private fun MemoryStoreDb.migrateV1toV2() {
+    db.transaction {
+        db.update("ALTER TABLE records RENAME TO records_v1")
+        db.update(CREATE_RECORDS_V2)
+        db.update(
+            """INSERT INTO records (id, scope, folder, subject, predicate, object, category,
+               confidence, pinned, source_type, quote, conversation_id, body, created_at,
+               updated_at, is_active, pending, superseded_by, replaces, tags)
+               SELECT id, scope, folder, subject, predicate, object, category, confidence,
+               pinned, source_type, quote, conversation_id, body, created_at, updated_at,
+               is_active, pending, superseded_by, replaces, tags FROM records_v1""",
+        )
+        db.update("DROP TABLE records_v1")
+        db.update("UPDATE meta SET value = '2' WHERE key = 'schema'")
+    }
+}
 
 private const val CREATE_FTS = """
     CREATE VIRTUAL TABLE IF NOT EXISTS records_fts USING fts5(
@@ -750,6 +792,16 @@ private const val CREATE_FTS = """
 
 private const val CREATE_TRIGGERS = """
     CREATE TRIGGER IF NOT EXISTS records_ai AFTER INSERT ON records BEGIN
+        INSERT INTO records_fts(rowid, object, body, subject, predicate, tags)
+        VALUES (new.rowid, new.object, new.body, new.subject, new.predicate, new.tags);
+    END;
+    CREATE TRIGGER IF NOT EXISTS records_ad AFTER DELETE ON records BEGIN
+        INSERT INTO records_fts(records_fts, rowid, object, body, subject, predicate, tags)
+        VALUES ('delete', old.rowid, old.object, old.body, old.subject, old.predicate, old.tags);
+    END;
+    CREATE TRIGGER IF NOT EXISTS records_au AFTER UPDATE ON records BEGIN
+        INSERT INTO records_fts(records_fts, rowid, object, body, subject, predicate, tags)
+        VALUES ('delete', old.rowid, old.object, old.body, old.subject, old.predicate, old.tags);
         INSERT INTO records_fts(rowid, object, body, subject, predicate, tags)
         VALUES (new.rowid, new.object, new.body, new.subject, new.predicate, new.tags);
     END"""
@@ -779,11 +831,11 @@ private const val INSERT_RECORD = """
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
 
 private const val UPDATE_RECORD = """
-    UPDATE records SET scope = ?, folder = ?, subject = ?, predicate = ?, object = ?,
+    UPDATE records SET folder = ?, subject = ?, predicate = ?, object = ?,
         category = ?, confidence = ?, pinned = ?, source_type = ?, quote = ?,
         conversation_id = ?, body = ?, created_at = ?, updated_at = ?, is_active = ?,
         pending = ?, superseded_by = ?, replaces = ?, tags = ?
-    WHERE id = ?"""
+    WHERE scope = ? AND id = ?"""
 
 // ---------------------------------------------------------------------------
 // L0 / L1 context builders (Luna store/context.rs, trimmed).

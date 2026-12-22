@@ -84,8 +84,11 @@ private fun categoryOf(item: MemoryItem): MemoryCategory =
  * Mount contract for the host (agent 1): call [MemoryRoot]`(onBack)` —
  * e.g. replace the `Feature.MEMORY` branch's placeholder with
  * `MemoryRoot(onBack = { pop() })`, or mount it from any route that
- * should show memories. It reads through [MemoryRuntime] only (the
- * encrypted store); nothing here touches the memory files directly.
+ * should show memories. It reads through [MemoryRuntime] only (live
+ * records in the SQLite store under `memory/memory.db` — plaintext
+ * SQLite, but inside the backup-excluded `memory/` directory; the
+ * legacy sealed blobs beside it are AES-GCM encrypted); nothing here
+ * touches the memory files directly.
  *
  * With no memories the page is a single empty state — "Shiina doesn't
  * have any memories yet" plus a "Write one yourself" button — with a
