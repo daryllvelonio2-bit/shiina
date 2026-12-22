@@ -140,7 +140,7 @@ class MemoryStoreDb(
                         db.update("INSERT INTO meta(key, value) VALUES('embedder', 'fts5-bm25-v1')")
                         db.update("INSERT INTO identity(id, body, updated_at) VALUES(1, '', ?)", listOf(clock()))
                     } else if (v == "1") {
-                        migrateV1toV2()
+                        migrateV1toV2Table(db)
                     }
                     if (v != null && v != "1" && v != "2") problems += "unsupported schema $v"
                 }
@@ -765,23 +765,22 @@ private const val CREATE_RECORDS_V2 = """
  * v1 → v2: rebuild `records` with a composite (scope, id) primary key so the
  * same fact id can exist in Global and in a session scope (previously a
  * global PK silently collided across scopes). Rows are copied verbatim;
- * the FTS index rebuilds from the new table on open.
+ * the FTS index rebuilds from the new table on open. Runs inside open()'s
+ * transaction, so no nested transaction here.
  */
-private fun MemoryStoreDb.migrateV1toV2() {
-    db.transaction {
-        db.update("ALTER TABLE records RENAME TO records_v1")
-        db.update(CREATE_RECORDS_V2)
-        db.update(
-            """INSERT INTO records (id, scope, folder, subject, predicate, object, category,
-               confidence, pinned, source_type, quote, conversation_id, body, created_at,
-               updated_at, is_active, pending, superseded_by, replaces, tags)
-               SELECT id, scope, folder, subject, predicate, object, category, confidence,
-               pinned, source_type, quote, conversation_id, body, created_at, updated_at,
-               is_active, pending, superseded_by, replaces, tags FROM records_v1""",
-        )
-        db.update("DROP TABLE records_v1")
-        db.update("UPDATE meta SET value = '2' WHERE key = 'schema'")
-    }
+private fun migrateV1toV2Table(db: MemoryDb) {
+    db.update("ALTER TABLE records RENAME TO records_v1")
+    db.update(CREATE_RECORDS_V2)
+    db.update(
+        """INSERT INTO records (id, scope, folder, subject, predicate, object, category,
+           confidence, pinned, source_type, quote, conversation_id, body, created_at,
+           updated_at, is_active, pending, superseded_by, replaces, tags)
+           SELECT id, scope, folder, subject, predicate, object, category, confidence,
+           pinned, source_type, quote, conversation_id, body, created_at, updated_at,
+           is_active, pending, superseded_by, replaces, tags FROM records_v1""",
+    )
+    db.update("DROP TABLE records_v1")
+    db.update("UPDATE meta SET value = '2' WHERE key = 'schema'")
 }
 
 private const val CREATE_FTS = """
