@@ -67,7 +67,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -727,8 +726,8 @@ private fun HeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, la
     Box(
         modifier = Modifier.size(44.dp)
             .testTag(tag)
-            .semantics(mergeDescendants = true) { role = Role.Button }
-            .clickable(role = Role.Button) { onClick() },
+            .semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }
+            .clickable(role = androidx.compose.ui.semantics.Role.Button) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label, tint = c.ink, modifier = Modifier.size(22.dp))

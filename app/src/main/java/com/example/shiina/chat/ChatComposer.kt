@@ -540,8 +540,8 @@ private fun SendOrStop(state: ChatState) {
         Box(
             modifier = Modifier.size(40.dp).clip(CircleShape)
                 .testTag("chat/stop")
-                .semantics(mergeDescendants = true) { role = Role.Button }
-                .clickable(role = Role.Button) { state.stop() },
+                .semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }
+                .clickable(role = androidx.compose.ui.semantics.Role.Button) { state.stop() },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Filled.Stop, contentDescription = "Stop", tint = c.ink, modifier = Modifier.size(26.dp)) }
     } else {
@@ -549,7 +549,7 @@ private fun SendOrStop(state: ChatState) {
         Box(
             modifier = Modifier.size(40.dp).clip(CircleShape)
                 .testTag("chat/send")
-                .semantics(mergeDescendants = true) { role = Role.Button }
+                .semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }
                 .background(if (enabled) c.ink else c.neutralSoft)
                 .clickable(enabled = enabled, role = Role.Button) { state.send() },
             contentAlignment = Alignment.Center,

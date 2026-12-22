@@ -43,7 +43,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.ChatLogic
 import com.example.shiina.core.chat.AttachmentNames
@@ -417,7 +416,7 @@ fun PendingSaveCard(item: ChatItem.PendingSave, onChoose: (String) -> Unit) {
     Column(
         Modifier.fillMaxWidth().padding(vertical = 6.dp)
             .testTag("chat/pending-save/${item.id}")
-            .semantics(mergeDescendants = true) { role = Role.Button }
+            .semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }
             .clip(RoundedCornerShape(16.dp)).background(c.fill)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -451,7 +450,7 @@ fun PendingBranchCard(item: ChatItem.PendingBranch, onChoose: (String) -> Unit) 
     Column(
         Modifier.fillMaxWidth().padding(vertical = 6.dp)
             .testTag("chat/pending-branch/${item.id}")
-            .semantics(mergeDescendants = true) { role = Role.Button }
+            .semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }
             .clip(RoundedCornerShape(16.dp)).background(c.fill)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -478,11 +477,11 @@ private fun ChoiceButton(label: String, modifier: Modifier = Modifier, primary: 
     Box(
         modifier.height(42.dp)
             .testTag("chat/choice/${label.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
-            .semantics(mergeDescendants = true) { role = Role.Button }
+            .semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }
             .clip(RoundedCornerShape(12.dp))
             .background(if (primary) c.accent else c.surface)
             .border(0.5.dp, c.fill, RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button) { onClick() },
+            .clickable(role = androidx.compose.ui.semantics.Role.Button) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Text(label, style = ShiinaType.BodyStrong, color = if (primary) c.onAccent else c.ink, maxLines = 1)
