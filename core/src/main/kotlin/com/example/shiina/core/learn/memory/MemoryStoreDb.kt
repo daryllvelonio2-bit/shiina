@@ -149,12 +149,10 @@ class MemoryStoreDb(
                     }
                 } catch (t: Throwable) {
                     problems += "fts unavailable: ${t.message}"
-                    android.util.Log.w("ShiinaMemory", "FTS schema failed; search will abstain", t)
                 }
                 reloadIndex()
             } catch (t: Throwable) {
                 problems += "open failed: ${t.message}"
-                android.util.Log.w("ShiinaMemory", "Memory DB open failed", t)
             }
         }
     }
@@ -447,7 +445,7 @@ class MemoryStoreDb(
                 )
             } catch (t: Throwable) {
                 // FTS unavailable on this device build: abstain, never throw.
-                android.util.Log.w("ShiinaMemory", "search failed; abstaining", t)
+                problems += "search failed: ${t.message}"
                 emptyList()
             }
         }
