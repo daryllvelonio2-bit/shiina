@@ -16,6 +16,7 @@ import com.example.shiina.core.trigger.Scheduled
 import com.example.shiina.core.trigger.TriggerDefinition
 import com.example.shiina.core.trigger.ScheduleAdmin
 import com.example.shiina.core.run.ChildRunHost
+import com.example.shiina.core.run.WorkerPort
 import com.example.shiina.core.run.RunSpec
 
 /** This task's configuration (model, skills, memory, switches); each capability's own ports and switches live in the capability. */
@@ -36,6 +37,8 @@ internal class ToolConfig(
     val scheduleAdmin: ScheduleAdmin? = null,
     val runSpec: RunSpec? = null,
     val childHost: ChildRunHost? = null,
+    /** Persistent workers (send_to_worker / create_worker); absent = those tools are not offered at all. */
+    val workers: WorkerPort? = null,
     /** Screens the user sent in this conversation; without it view_user_screen is not offered. */
     val userScreens: com.example.shiina.core.screen.user.UserScreenSource? = null,
     /** The user's personal skills; skill_save is offered only when this is given (and there is a skill catalog and something the user said this time). */

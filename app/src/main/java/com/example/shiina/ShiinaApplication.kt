@@ -140,6 +140,7 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
                             guestMemberId = spec.guestMemberId,
                             goalImageFiles = spec.goalImageFiles,
                             conversationMeter = spec.conversationMeter,
+                            workers = spec.workers,
                         )
                     } else {
                         com.example.shiina.chat.ChatLoopRunner(

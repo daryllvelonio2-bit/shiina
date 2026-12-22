@@ -72,6 +72,7 @@ import com.example.shiina.core.model.ModelError
 import com.example.shiina.debug.ChatDebugRecorder // CHAT-DEBUG
 import com.example.shiina.core.prompt.PersonaPrompt
 import com.example.shiina.core.run.InputReceipt
+import com.example.shiina.core.run.WorkerPort
 import com.example.shiina.core.run.FollowUpQueue
 import com.example.shiina.core.run.FileFollowUpQueueStore
 import com.example.shiina.core.run.QueuedFollowUp
@@ -352,6 +353,37 @@ class ChatState(
         private set
 
     private fun bumpWorkerRevision() { workerRevision++ }
+
+    /** Page-side store edits (description, allow-switch) live outside ChatState; bump so the pages recompose. */
+    fun bumpWorkersForUi() = bumpWorkerRevision()
+
+    /**
+     * The worker port the background-task tools use (send_to_worker /
+     * create_worker): the registry + this router, on the main UI task only.
+     * Permission ("allow until I turn it off") is read from the registry by
+     * the tool itself; this port only reports and flips it.
+     */
+    val workerPort: WorkerPort = object : WorkerPort {
+        override fun list(): List<WorkerPort.Info> =
+            WorkerStore.load(appContext).map { WorkerPort.Info(it.id, it.name, it.description, it.allowAuto) }
+
+        override fun create(name: String, description: String): WorkerPort.Info =
+            WorkerStore.create(appContext, name, description).let { WorkerPort.Info(it.id, it.name, it.description, it.allowAuto) }
+
+        override fun setAllow(workerId: String, allow: Boolean) {
+            WorkerStore.setAllowAuto(appContext, workerId, allow)
+            bumpWorkerRevision()
+        }
+
+        override fun send(workerId: String, words: String): String = when (sendToWorker(workerId, words)) {
+            WorkerSend.Started -> "started"
+            WorkerSend.Answered -> "answered"
+            WorkerSend.Steered -> "steered"
+            WorkerSend.Queued -> "queued"
+            WorkerSend.NoModel -> "no_model"
+            WorkerSend.Blank -> "blank"
+        }
+    }
 
     // P57 usage: real deltas counted here from metered model replies (see
     // noteModelUsage). [usageCalls]/[usageTokens] mirror what SettingsPrefs
@@ -2264,6 +2296,9 @@ class ChatState(
             priorTurns = priorTurns,
             sandbox = sandbox,
             conversationMeter = meterFor(conversationId),
+            // Persistent workers for the send/create tools (phone-owner main
+            // tasks only; a guest conversation keeps none).
+            workers = if (isGuestConversation(session.conversationId)) null else workerPort,
             goalImageFiles = goalImageFiles,
             // P194: a marked guest conversation's runs are guest runs
             // (fixed at runner construction, like Shiina's execute start).
@@ -2305,6 +2340,8 @@ class ChatState(
             guest = isGuestConversation(session.conversationId),
             guestMemberId = session.conversationId?.let { guestMemberIds[it] },
             conversationMeter = meterFor(session.conversationId),
+            // Persistent workers for the send/create tools (phone-owner main tasks only).
+            workers = if (isGuestConversation(session.conversationId)) null else workerPort,
         )
         session.runner = r
         refreshBusy()

@@ -42,6 +42,7 @@ import com.example.shiina.core.agent.Turn
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ShiinaButton
+import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
@@ -116,6 +117,9 @@ fun WorkersRoot(
                                 Modifier.weight(1f).clickable { onOpenWorker(worker.id) },
                             ) {
                                 Text(worker.name.ifBlank { "Worker" }, style = ShiinaType.Body, color = c.ink, maxLines = 1)
+                                if (worker.description.isNotBlank()) {
+                                    Text(worker.description, style = ShiinaType.Caption, color = c.ink2, maxLines = 2)
+                                }
                                 Text(
                                     when (status) {
                                         is ChatState.WorkerStatus.Running -> status.label
@@ -147,13 +151,11 @@ fun WorkersRoot(
     }
 
     if (creating) {
-        WorkerNameDialog(
-            title = "New worker",
-            confirmLabel = "Create",
+        WorkerCreateDialog(
             onDismiss = { creating = false },
-            onConfirm = { name ->
+            onConfirm = { name, description ->
                 creating = false
-                WorkerStore.create(context, name)
+                WorkerStore.create(context, name, description)
                 refresh()
             },
         )
@@ -210,13 +212,14 @@ fun WorkerDetailPage(
 ) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
-    val worker = remember(workerId) { WorkerStore.load(context).firstOrNull { it.id == workerId } }
+    val worker = remember(workerId, revision) { WorkerStore.load(context).firstOrNull { it.id == workerId } }
     val revision = state.workerRevision
     val turns = remember(workerId, revision) { ConversationStore.of(context).turns(workerId) }
     val live = state.hasLiveWorkerJob(workerId)
     val queued = state.queuedWorkerJobs(workerId)
     var draft by remember(workerId) { mutableStateOf(TextFieldValue("")) }
     var notice by remember(workerId) { mutableStateOf<String?>(null) }
+    var editingInfo by remember(workerId) { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
         com.example.shiina.ui.components.TopBar(title = worker?.name?.ifBlank { "Worker" } ?: "Worker", onBack = onBack)
@@ -225,6 +228,36 @@ fun WorkerDetailPage(
                 .navigationBarsPadding().padding(horizontal = 16.dp),
         ) {
             Spacer(Modifier.height(4.dp))
+            worker?.let { w ->
+                GroupCard {
+                    Column(Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    w.description.ifBlank { "No description yet — Shiina won't know when to use this worker." },
+                                    style = ShiinaType.Body, color = if (w.description.isBlank()) c.ink3 else c.ink,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    if (w.allowAuto) "Shiina may use this worker without asking (you can turn it off here)."
+                                    else "Shiina asks before using this worker.",
+                                    style = ShiinaType.Caption, color = c.ink3,
+                                )
+                            }
+                            ShiinaSwitch(
+                                checked = w.allowAuto,
+                                onCheckedChange = { on ->
+                                    WorkerStore.setAllowAuto(context, w.id, on)
+                                    state.bumpWorkersForUi()
+                                },
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(onClick = { editingInfo = true }) { Text("Edit description", color = c.ink2) }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
             if (turns.isEmpty() && !live) {
                 GroupCard {
                     Column(Modifier.padding(16.dp)) {
@@ -291,6 +324,20 @@ fun WorkerDetailPage(
             },
             stopEnabled = live,
             onStop = { state.stopWorker(workerId) },
+        )
+    }
+    if (editingInfo) {
+        val w = worker
+        WorkerDescriptionDialog(
+            initial = w?.description.orEmpty(),
+            onDismiss = { editingInfo = false },
+            onConfirm = { desc ->
+                editingInfo = false
+                if (w != null) {
+                    WorkerStore.setDescription(context, w.id, desc)
+                    state.bumpWorkersForUi()
+                }
+            },
         )
     }
 }
@@ -426,6 +473,95 @@ private fun WorkerNameDialog(
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(value.text) }) { Text(confirmLabel) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Names and describes a new worker: name + when Shiina should use it. */
+@Composable
+private fun WorkerCreateDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit,
+) {
+    var name by remember { mutableStateOf(TextFieldValue("")) }
+    var description by remember { mutableStateOf(TextFieldValue("")) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New worker") },
+        text = {
+            Column {
+                BasicTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    textStyle = ShiinaType.Body.copy(color = LocalShiinaColors.current.ink),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    decorationBox = { inner ->
+                        Box {
+                            if (name.text.isEmpty()) Text("Worker name", style = ShiinaType.Body, color = LocalShiinaColors.current.ink3)
+                            inner()
+                        }
+                    },
+                )
+                Spacer(Modifier.height(12.dp))
+                BasicTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    textStyle = ShiinaType.Body.copy(color = LocalShiinaColors.current.ink),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    decorationBox = { inner ->
+                        Box {
+                            if (description.text.isEmpty()) {
+                                Text(
+                                    "When should Shiina use this worker? e.g. Use when coding the Shiina Kotlin app",
+                                    style = ShiinaType.Body, color = LocalShiinaColors.current.ink3,
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name.text, description.text) }) { Text("Create") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Edits a worker's description (when Shiina should use it); blank clears it. */
+@Composable
+private fun WorkerDescriptionDialog(
+    initial: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var value by remember { mutableStateOf(TextFieldValue(initial)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Worker description") },
+        text = {
+            BasicTextField(
+                value = value,
+                onValueChange = { value = it },
+                textStyle = ShiinaType.Body.copy(color = LocalShiinaColors.current.ink),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                decorationBox = { inner ->
+                    Box {
+                        if (value.text.isEmpty()) {
+                            Text(
+                                "When should Shiina use this worker? e.g. Use when coding the Shiina Kotlin app",
+                                style = ShiinaType.Body, color = LocalShiinaColors.current.ink3,
+                            )
+                        }
+                        inner()
+                    }
+                },
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(value.text) }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

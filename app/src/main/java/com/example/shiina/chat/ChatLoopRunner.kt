@@ -241,6 +241,13 @@ class ChatLoopRunner(
      * Set only for worker jobs (see ChatState.sendToWorker).
      */
     private val fullHistory: Boolean = false,
+    /**
+     * Persistent workers for the send_to_worker / create_worker tools:
+     * a ChatState's [com.example.shiina.chat.ChatState.workerPort]. Only a
+     * main UI task gets one (never guest, service, or child runs), so the
+     * tools are offered only there — workers are a phone-owner concept.
+     */
+    private val workers: com.example.shiina.core.run.WorkerPort? = null,
 ) {
     var loop: AgentLoop? = null
         private set
@@ -880,6 +887,8 @@ class ChatLoopRunner(
                 runRecords = runRecords,
                 // P28: spawn_agent (children run through the host above).
                 childHost = childHost,
+                // Persistent workers (send_to_worker / create_worker): phone-owner main tasks only.
+                workers = if (guest) null else workers,
                 // P116 self-config: settings_list/settings_set over the real
                 // preference stores (reversible settings only).
                 selfConfig = AndroidSelfConfig(context.applicationContext),

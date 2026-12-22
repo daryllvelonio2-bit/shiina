@@ -97,6 +97,8 @@ class ChatRunSpec(
     val sandbox: SandboxPortImpl?,
     /** ChatState's per-conversation meter for the real conversation-context reading; null = none. */
     val conversationMeter: ConversationMeter? = null,
+    /** Persistent workers for send_to_worker/create_worker (main UI tasks only; null elsewhere). */
+    val workers: com.example.shiina.core.run.WorkerPort? = null,
     val guest: Boolean = false,
     val guestMemberId: String? = null,
     /** Inbox copies of this send's image attachments, sent to the model as real images (see ChatLoopRunner). */

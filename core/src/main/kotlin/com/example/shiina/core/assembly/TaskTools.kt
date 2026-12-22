@@ -210,7 +210,7 @@ fun toolDispatcher(
             (runSpec.capabilities == null || "sandbox" in runSpec.capabilities)
     }?.let { com.example.shiina.core.cap.sandbox.WorkspaceScreenshots(it, workspace) }
     val config = ToolConfig(skills, recordFrames, vision, inlineScreen, adaptiveVision, memory, profile, utterances, conversationId,
-        imageOps, scheduleTrigger, scheduleAdmin, runSpec, childHost, userScreens, personalSkills, selfConfig, runRecords, webSearch, self, selfOperate,
+        imageOps, scheduleTrigger, scheduleAdmin, runSpec, childHost, workers = workers, userScreens = userScreens, personalSkills = personalSkills, selfConfig = selfConfig, runRecords = runRecords, webSearch = webSearch, self = self, selfOperate = selfOperate,
         screenshotStore?.let { store -> { path, png -> store.save(path, png) } }, taskMemory = taskMemory, notices = notices, skillFetch = skillFetch, webFetch = webFetch)
     val providers: List<CapabilityProvider> = listOf(
         object : CapabilityProvider {

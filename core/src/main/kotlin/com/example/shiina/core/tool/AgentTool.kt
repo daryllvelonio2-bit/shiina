@@ -44,6 +44,7 @@ enum class Verb {
     ScheduleTask,
     PhoneDataRead, PhoneDataWrite, SmsSend,
     SpawnAgent, SettingsList, SettingsSet,
+    SendWorker, CreateWorker,
     SelfStatus, SelfOpenScreen, SelfOpenFile, SelfNotify, SelfCopy,
     SelfOpenBrowser, SelfSearch, SelfSites, SelfLogin, SelfConfirmLogin, SelfFavorites, SelfUserPage,
 }
