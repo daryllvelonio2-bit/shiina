@@ -869,10 +869,10 @@ private val ESC_B = byteArrayOf(27)
  * cell-for-cell on the measured grid.
  */
 private val TerminalMono = FontFamily(
-    Font(R.font.jetbrainsmono_regular, FontWeight.Normal),
+    Font(R.font.jetbrainsmono_regular, FontWeight.Normal, FontStyle.Normal),
     Font(R.font.jetbrainsmono_bold, FontWeight.Bold),
-    Font(R.font.jetbrainsmono_italic, FontWeight.Italic),
-    Font(R.font.jetbrainsmono_bolditalic, FontWeight.BoldItalic),
+    Font(R.font.jetbrainsmono_italic, FontWeight.Normal, FontStyle.Italic),
+    Font(R.font.jetbrainsmono_bolditalic, FontWeight.Bold, FontStyle.Italic),
 )
 
 /**
