@@ -28,11 +28,20 @@ import java.util.UUID
 /** Shared seal/open helpers, copied in shape from VoicePrefs (not imported: VoicePrefs' are private). */
 internal object CallSealer {
     fun cipher(): KeyCipher = KeystoreKeyCipher(DEFAULT_KEY_ALIAS)
-    fun seal(value: String): String =
-        if (value.isBlank()) "" else runCatching { SecretEnvelope.sealText(cipher(), value) }.getOrDefault("")
+    fun seal(value: String): String? =
+        if (value.isBlank()) "" else runCatching { SecretEnvelope.sealText(cipher(), value) }.getOrNull()
     fun open(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
+        // IMP-148: null = seal/open failure (keystore busy/auth). Callers
+        // must distinguish "no value" from "could not open" — openOrNull
+        // below does; this lenient form is only for display fallbacks.
         return runCatching { SecretEnvelope.openText(cipher(), raw) }.getOrNull().orEmpty()
+    }
+    /** Strict open: null on any failure so savers can abort instead of
+     *  overwriting the stored secret with "". */
+    fun openOrNull(raw: String?): String? {
+        if (raw.isNullOrBlank()) return ""
+        return runCatching { SecretEnvelope.openText(cipher(), raw) }.getOrNull()
     }
 }
 
@@ -103,18 +112,21 @@ object CallPersonaStore {
     }
 
     private fun write(context: Context, list: List<CallPersona>) {
-        val arr = JSONArray()
+        // IMP-148: abort if sealing fails — never overwrite with "".
+        val rows = mutableListOf<JSONObject>()
         for (p in list) {
-            arr.put(
-                JSONObject()
-                    .put("id", p.id)
-                    .put("name", p.name)
-                    .put("voiceProfileId", p.voiceProfileId)
-                    .put("callNameSealed", CallSealer.seal(p.callName))
-                    .put("detailsSealed", CallSealer.seal(p.details))
-                    .put("enabled", p.enabled)
-            )
+            val callNameSealed = CallSealer.seal(p.callName) ?: return
+            val detailsSealed = CallSealer.seal(p.details) ?: return
+            rows += JSONObject()
+                .put("id", p.id)
+                .put("name", p.name)
+                .put("voiceProfileId", p.voiceProfileId)
+                .put("callNameSealed", callNameSealed)
+                .put("detailsSealed", detailsSealed)
+                .put("enabled", p.enabled)
         }
+        val arr = JSONArray()
+        rows.forEach { arr.put(it) }
         runCatching { file(context).writeText(arr.toString()) }
     }
 }
@@ -316,24 +328,29 @@ object CallSummariesStore {
     fun clear(context: Context) = write(context, emptyList())
 
     private fun write(context: Context, list: List<CallSummaryRecord>) {
-        val arr = JSONArray()
+        // IMP-148: abort the whole write if any secret cannot be sealed —
+        // never persist "" over a stored secret on a transient keystore
+        // failure.
+        val sealedRows = mutableListOf<JSONObject>()
         for (r in list) {
-            arr.put(
-                JSONObject()
-                    .put("id", r.id)
-                    .put("callId", r.callId)
-                    .put("number", r.number)
-                    .put("contactName", r.contactName)
-                    .put("direction", r.direction)
-                    .put("startedAtMillis", r.startedAtMillis)
-                    .put("endedAtMillis", r.endedAtMillis)
-                    .put("durationSeconds", r.durationSeconds)
-                    .put("outcome", r.outcome)
-                    .put("summarySealed", CallSealer.seal(r.summary))
-                    .put("transcriptSealed", CallSealer.seal(r.transcript))
-                    .put("audioPath", r.audioPath)
-            )
+            val summarySealed = CallSealer.seal(r.summary) ?: return
+            val transcriptSealed = CallSealer.seal(r.transcript) ?: return
+            sealedRows += JSONObject()
+                .put("id", r.id)
+                .put("callId", r.callId)
+                .put("number", r.number)
+                .put("contactName", r.contactName)
+                .put("direction", r.direction)
+                .put("startedAtMillis", r.startedAtMillis)
+                .put("endedAtMillis", r.endedAtMillis)
+                .put("durationSeconds", r.durationSeconds)
+                .put("outcome", r.outcome)
+                .put("summarySealed", summarySealed)
+                .put("transcriptSealed", transcriptSealed)
+                .put("audioPath", r.audioPath)
         }
+        val arr = JSONArray()
+        sealedRows.forEach { arr.put(it) }
         runCatching { file(context).writeText(arr.toString()) }
     }
 }

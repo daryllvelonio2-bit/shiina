@@ -28,9 +28,11 @@ object VoicePrefs {
 
     private fun cipher(): KeyCipher = KeystoreKeyCipher(DEFAULT_KEY_ALIAS)
 
-    private fun seal(value: String): String {
+    private fun seal(value: String): String? {
         if (value.isBlank()) return ""
-        return runCatching { SecretEnvelope.sealText(cipher(), value) }.getOrDefault("")
+        // IMP-148: null on failure — callers must abort the save instead
+        // of persisting "" over a stored secret.
+        return runCatching { SecretEnvelope.sealText(cipher(), value) }.getOrNull()
     }
 
     private fun open(raw: String): String {
@@ -182,19 +184,21 @@ object VoicePrefs {
     }
 
     private fun writeVendorStt(context: Context, list: List<VendorSttConfig>) {
-        val arr = JSONArray()
+        // IMP-148: abort the save if any key cannot be sealed.
+        val rows = mutableListOf<JSONObject>()
         for (c in list) {
-            arr.put(
-                JSONObject()
-                    .put("id", c.id)
-                    .put("kind", c.kind)
-                    .put("name", c.name)
-                    .put("endpoint", c.endpoint)
-                    .put("model", c.model)
-                    .put("language", c.language)
-                    .put("apiKeySealed", seal(c.apiKey))
-            )
+            val sealed = seal(c.apiKey) ?: return
+            rows += JSONObject()
+                .put("id", c.id)
+                .put("kind", c.kind)
+                .put("name", c.name)
+                .put("endpoint", c.endpoint)
+                .put("model", c.model)
+                .put("language", c.language)
+                .put("apiKeySealed", sealed)
         }
+        val arr = JSONArray()
+        rows.forEach { arr.put(it) }
         prefs(context).edit().putString("vendor_stt_json", arr.toString()).apply()
     }
 
@@ -259,19 +263,21 @@ object VoicePrefs {
     }
 
     private fun writeCustomServices(context: Context, list: List<CustomVoiceService>) {
-        val arr = JSONArray()
+        // IMP-148: abort the save if any key cannot be sealed.
+        val rows = mutableListOf<JSONObject>()
         for (s in list) {
-            arr.put(
-                JSONObject()
-                    .put("id", s.id)
-                    .put("name", s.name)
-                    .put("kind", s.kind)
-                    .put("endpoint", s.endpoint)
-                    .put("model", s.model)
-                    .put("apiKeySealed", seal(s.apiKey))
-                    .put("enabled", s.enabled)
-            )
+            val sealedKey = seal(s.apiKey) ?: return
+            rows += JSONObject()
+                .put("id", s.id)
+                .put("name", s.name)
+                .put("kind", s.kind)
+                .put("endpoint", s.endpoint)
+                .put("model", s.model)
+                .put("apiKeySealed", sealedKey)
+                .put("enabled", s.enabled)
         }
+        val arr = JSONArray()
+        rows.forEach { arr.put(it) }
         prefs(context).edit().putString("custom_services_json", arr.toString()).apply()
     }
 
@@ -335,18 +341,20 @@ object VoicePrefs {
     }
 
     private fun writeRealtime(context: Context, list: List<RealtimeConfig>) {
-        val arr = JSONArray()
+        // IMP-148: abort the save if any key cannot be sealed.
+        val rows = mutableListOf<JSONObject>()
         for (c in list) {
-            arr.put(
-                JSONObject()
-                    .put("id", c.id)
-                    .put("name", c.name)
-                    .put("endpoint", c.endpoint)
-                    .put("model", c.model)
-                    .put("voice", c.voice)
-                    .put("apiKeySealed", seal(c.apiKey))
-            )
+            val sealedKey = seal(c.apiKey) ?: return
+            rows += JSONObject()
+                .put("id", c.id)
+                .put("name", c.name)
+                .put("endpoint", c.endpoint)
+                .put("model", c.model)
+                .put("voice", c.voice)
+                .put("apiKeySealed", sealedKey)
         }
+        val arr = JSONArray()
+        rows.forEach { arr.put(it) }
         prefs(context).edit().putString("realtime_json", arr.toString()).apply()
     }
 }

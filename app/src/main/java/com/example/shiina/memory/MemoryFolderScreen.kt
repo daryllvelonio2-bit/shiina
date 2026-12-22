@@ -255,8 +255,10 @@ fun MemoryFolderRoot(
         NamePromptDialog("New folder", hint = "Folder name") { name ->
             creatingFolder = false
             if (name.isNotBlank()) {
-                val path = if (folder.isBlank()) name.trim('/') else "$folder/${name.trim('/')}"
-                db().renameFolder(scope, "", path) // creates the folder path via a no-op rename; records carry it
+                // IMP-152: creating a folder must NOT rename anything — the
+                // old renameFolder(scope, "", path) moved every root record
+                // into the new folder. Folders are paths; an empty folder
+                // exists simply by being navigable-to.
                 refresh()
             }
         }

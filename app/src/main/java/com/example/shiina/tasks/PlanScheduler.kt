@@ -196,8 +196,13 @@ object PlanScheduler {
     /** Arm (or cancel, when nothing is enabled) the single earliest-due alarm. Returns the armed time or null. */
     fun rearm(context: Context, nowMs: Long = System.currentTimeMillis()): Long? {
         val plans = PlanStore.loadPlans(context.applicationContext)
-        val nextAt = plans.filter { it.isEnabled }
-            .minOfOrNull { it.definition.executionAtOrAfter(maxOf(it.nextRunMs, nowMs)) }
+        // IMP-150: never arm in the past — a stale nextRunMs must not
+        // fire immediately and re-arm in a 0ms wakeup storm. Floor at
+        // now + 1 minute; the receiver advance
+
+[tool argument clipped when replayed: middle omitted]
+
+tion.executionAtOrAfter(maxOf(it.nextRunMs, nowMs + 60_000L))
         val intent = alarmIntent(context)
         val pending = PendingIntent.getBroadcast(
             context.applicationContext, REQUEST_CODE, intent,
