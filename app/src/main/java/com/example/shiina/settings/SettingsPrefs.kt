@@ -107,6 +107,11 @@ data class SettingsSnapshot(
     val visionChoice: String = DEFAULT_VISION_CHOICE,
     /** Picked light/fast model id for cheap background triage (P191); null = fall back to the main pick. */
     val lightModel: String? = null,
+    /** Role→group binding (Shiina RoleChoice.Group parity): a usable group id
+     *  bound to a role wins over that role's model pick. Null = model pick. */
+    val mainGroup: String? = null,
+    val visionGroup: String? = null,
+    val lightGroup: String? = null,
     /**
      * Provider-backed decision-model pick (the Models › Decision model row,
      * same provider picker as main/vision): a saved model id judged through
@@ -276,6 +281,24 @@ object SettingsPrefs {
     fun setLightModel(context: Context, value: String?) =
         update(context) { it.copy(lightModel = value?.takeIf { v -> v.isNotBlank() }) }
 
+    /** Role→group bindings (Shiina RoleChoice.Group parity); null = model pick for that role. */
+    fun getRoleGroup(context: Context, role: ModelRole): String? = when (role) {
+        ModelRole.Main -> load(context).mainGroup
+        ModelRole.Vision -> load(context).visionGroup
+        ModelRole.Light -> load(context).lightGroup
+    }?.takeIf { it.isNotBlank() }
+
+    fun setRoleGroup(context: Context, role: ModelRole, groupId: String?) {
+        val v = groupId?.takeIf { it.isNotBlank() }
+        update(context) {
+            when (role) {
+                ModelRole.Main -> it.copy(mainGroup = v)
+                ModelRole.Vision -> it.copy(visionGroup = v)
+                ModelRole.Light -> it.copy(lightGroup = v)
+            }
+        }
+    }
+
     fun getImageModel(context: Context): String? = load(context).imageModel
     fun setImageModel(context: Context, value: String?) =
         update(context) { it.copy(imageModel = value?.takeIf { v -> v.isNotBlank() }) }
@@ -385,6 +408,9 @@ fun toJson(s: SettingsSnapshot, cipher: KeyCipher?): String {
     }
     o.put("visionChoice", s.visionChoice)
     s.lightModel?.let { o.put("lightModel", it) }
+    s.mainGroup?.let { o.put("mainGroup", it) }
+    s.visionGroup?.let { o.put("visionGroup", it) }
+    s.lightGroup?.let { o.put("lightGroup", it) }
     s.decisionModel?.let { o.put("decisionModel", it) }
     o.put("approvalMode", s.approvalMode)
     s.imageModel?.let { o.put("imageModel", it) }
@@ -496,6 +522,9 @@ fun fromJson(raw: String?, cipher: KeyCipher?): SettingsSnapshot {
             personaText = sealedOrLegacy("personaTextSealed", "personaText") ?: "",
             visionChoice = str("visionChoice", DEFAULT_VISION_CHOICE),
             lightModel = nullableStr("lightModel"),
+            mainGroup = nullableStr("mainGroup"),
+            visionGroup = nullableStr("visionGroup"),
+            lightGroup = nullableStr("lightGroup"),
             decisionModel = nullableStr("decisionModel"),
             approvalMode = normalizeApprovalMode(str("approvalMode", DEFAULT_APPROVAL_MODE)),
             imageModel = nullableStr("imageModel"),

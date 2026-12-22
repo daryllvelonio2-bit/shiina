@@ -308,6 +308,7 @@ class ChatLoopRunner(
         onEvent: (RunEvent) -> Unit = {},
         onRunId: (String) -> Unit = {},
     ): Job {
+        val appCtx = context.applicationContext
         val effectiveConversationId = conversationId ?: "shiina-chat"
         // Cross-workspace branch gate wiring: this conversation's effective
         // workspace (project-shared `p:<id>` when in a project, else its own
@@ -570,6 +571,16 @@ class ChatLoopRunner(
                 } else {
                     null
                 }
+            // Raw pool/fallback/account/light/vision models bypass
+            // ChatState's metered wrapper, so their real usage would never
+            // reach the conversation meter. Wrap just those with a no-op
+            // sink (cumulative counters unchanged); the meter itself records
+            // main-loop input only. Declared here (before every build below).
+            fun meterRaw(m: ChatModel, providerName: String, modelId: String): ChatModel =
+                if (conversationMeter == null) m else m.metered(
+                    UsageSource(providerName, providerName, modelId, UsagePurpose.Main),
+                    UsageSink { _, _ -> },
+                )
             // P4 light role: the persisted light pick (SettingsPrefs.lightModel,
             // RolePicker) resolved through the same provider store the main
             // model came from. Null = no separate light pick saved.
@@ -579,14 +590,34 @@ class ChatLoopRunner(
             // compares the pair, not the bare model id (P4).
             val runSnapshot = RoleChoices.taskSnapshot(appCtx)
             val lightBuilt: Pair<com.example.shiina.core.model.ChatModel, String>? = runCatching {
-                val lightPick = runSnapshot.light
-                if (lightPick != null) {
-                    meterRaw(
-                        ProviderModelFactory.build(lightPick.provider, lightPick.model, lightPick.reasoningEffort, sessionHeaders),
-                        lightPick.provider.name, lightPick.model,
-                    ) to lightPick.provider.name
+                // Role→group binding: a bound usable Light group pools its
+                // members (sticky per conversation) instead of the single pick.
+                val lightGroupId = SettingsPrefs.getRoleGroup(context, com.example.shiina.core.model.ModelRole.Light)
+                val lightGroupPool = lightGroupId?.let { gid ->
+                    ModelGroupStore.load(context).firstOrNull { it.id == gid }
+                        ?.takeIf { ModelGroupStore.usable(it, com.example.shiina.core.model.ModelRole.Light, ProviderStore.load(appCtx)) }
+                        ?.let { group ->
+                            ProviderModelFactory.buildGroupPool(
+                                group,
+                                ProviderStore.load(appCtx),
+                                stickyKey = "${group.id}/$effectiveConversationId",
+                                roleEffort = ThinkingChoice.effortFor(appCtx, com.example.shiina.core.model.ModelRole.Light),
+                                buildModel = { pick -> meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model) },
+                            )
+                        }
+                }
+                if (lightGroupPool != null) {
+                    lightGroupPool to lightGroupId!!
                 } else {
-                    null
+                    val lightPick = runSnapshot.light
+                    if (lightPick != null) {
+                        meterRaw(
+                            ProviderModelFactory.build(lightPick.provider, lightPick.model, lightPick.reasoningEffort, sessionHeaders),
+                            lightPick.provider.name, lightPick.model,
+                        ) to lightPick.provider.name
+                    } else {
+                        null
+                    }
                 }
             }.getOrNull()
             val lightModel = lightBuilt?.first
@@ -607,7 +638,6 @@ class ChatLoopRunner(
             // takeover only replaces [model] when it is the implicit build
             // (first saved model, kind default, or the stale wanted id),
             // never an explicitly supplied foreign model.
-            val appCtx = context.applicationContext
             val savedProviders = ProviderStore.load(appCtx)
             // Per-session manual context window for this chat (null = Auto);
             // clamped to 500k and applied to both loops built below.
@@ -617,8 +647,13 @@ class ChatLoopRunner(
                 ?: ProviderStore.loadMainModel(appCtx)
             val concreteMain = ProviderStore.modelFor(appCtx, wantedMainId)
             val mainGroup = runCatching {
-                ModelGroupStore.load(appCtx)
-                    .firstOrNull { ModelGroupStore.usable(it, ModelRole.Main, savedProviders) }
+                val groups = ModelGroupStore.load(appCtx)
+                // Role→group binding: an explicitly bound usable Main group
+                // wins; the implicit first-usable group remains the fallback
+                // when nothing is bound (existing behavior preserved).
+                val boundId = SettingsPrefs.getRoleGroup(appCtx, ModelRole.Main)
+                groups.firstOrNull { it.id == boundId && ModelGroupStore.usable(it, ModelRole.Main, savedProviders) }
+                    ?: groups.firstOrNull { ModelGroupStore.usable(it, ModelRole.Main, savedProviders) }
             }.getOrNull()
             val groupPicks = runCatching {
                 mainGroup?.let { RoleChoices.resolveGroup(it, savedProviders) }
@@ -650,15 +685,6 @@ class ChatLoopRunner(
             // core GroupPool (a ChatModel) over all resolved members instead
             // of a flattened first-model + fallback chain. Slot-0 provider
             // id stays the first member's provider for budget grouping.
-            // Raw pool/fallback/account models bypass ChatState's metered
-            // wrapper, so their real usage would never reach the conversation
-            // meter. Wrap just those with a no-op sink (cumulative counters
-            // unchanged); the meter itself records main-loop input only.
-            fun meterRaw(m: ChatModel, providerName: String, modelId: String): ChatModel =
-                if (conversationMeter == null) m else m.metered(
-                    UsageSource(providerName, providerName, modelId, UsagePurpose.Main),
-                    UsageSink { _, _ -> },
-                )
             val groupPoolBuilt: Pair<ChatModel, String>? =
                 if (mainGroup != null && groupFirst != null && callerModelIsImplicit) {
                     runCatching {
@@ -782,8 +808,23 @@ class ChatLoopRunner(
             // like Shiina's snapshot.vision, plus its fallback chain.
             // Shiina's RunToolStage shares one service with children.
             val visionService = runCatching {
+                // Role→group binding: a bound usable Vision group pools its
+                // members as the vision service's chain head.
+                val visionGroupPool = SettingsPrefs.getRoleGroup(context, com.example.shiina.core.model.ModelRole.Vision)?.let { gid ->
+                    ModelGroupStore.load(context).firstOrNull { it.id == gid }
+                        ?.takeIf { ModelGroupStore.usable(it, com.example.shiina.core.model.ModelRole.Vision, ProviderStore.load(appCtx)) }
+                        ?.let { group ->
+                            ProviderModelFactory.buildGroupPool(
+                                group,
+                                ProviderStore.load(appCtx),
+                                stickyKey = "${group.id}/$effectiveConversationId",
+                                roleEffort = ThinkingChoice.effortFor(appCtx, com.example.shiina.core.model.ModelRole.Vision),
+                                buildModel = { pick -> meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model) },
+                            )
+                        }
+                }
                 val visionPick = RoleChoices.effectiveRoles(appCtx, ThinkingChoice.effortsByRole(appCtx))[ModelRole.Vision]
-                val visionModel = visionPick?.let { pick ->
+                val visionModel = visionGroupPool ?: visionPick?.let { pick ->
                     meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model)
                 }
                 visionModel?.let { vm ->
@@ -897,8 +938,11 @@ class ChatLoopRunner(
                         },
                         gate = { setWaiting ->
                             val owner = spec.id.value
-                            if (!phoneSeats.holds(owner)) {
-                                phoneSeats.take(owner) {
+                            // sharedPhoneSeats is process-wide; resolve here
+                            // (the main run's val is declared below childHost).
+                            val seats = sharedPhoneSeats(context)
+                            if (!seats.holds(owner)) {
+                                seats.take(owner) {
                                     setWaiting(TaskState.Held(GateReason.waitingSeat(seatWaitCopy(null), null)))
                                 }
                             }
@@ -1250,7 +1294,7 @@ class ChatLoopRunner(
                             // present): wait for the real state to clear.
                             while (deviceLocked()) {
                                 kotlinx.coroutines.delay(500L)
-                                if (!kotlinx.coroutines.isActive) break
+                                if (!kotlinx.coroutines.currentCoroutineContext().isActive) break
                             }
                         }
                     }

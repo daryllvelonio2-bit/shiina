@@ -65,6 +65,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -634,6 +635,33 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
                 }
             }
             Spacer(Modifier.height(12.dp))
+        }
+        // Role→group binding (Shiina RoleChoice.Group parity): usable groups
+        // for this role bind as a pool at build time (Main/Light/Vision).
+        val pickerRole = when (role) {
+            "Vision model" -> com.example.shiina.core.model.ModelRole.Vision
+            "Light model" -> com.example.shiina.core.model.ModelRole.Light
+            "Main model" -> com.example.shiina.core.model.ModelRole.Main
+            else -> null
+        }
+        if (pickerRole != null) {
+            val usableGroups = ModelGroupStore.load(context)
+                .filter { ModelGroupStore.usable(it, pickerRole, state.providers) }
+            if (usableGroups.isNotEmpty()) {
+                GroupLabel("Model groups")
+                GroupCard {
+                    usableGroups.forEach { group ->
+                        RadioRow(
+                            group.name,
+                            "Group pool for ${role.lowercase()}",
+                            selected = SettingsPrefs.getRoleGroup(context, pickerRole) == group.id,
+                        ) {
+                            if (RoleChoice.choose(context, pickerRole, RoleChoice.Group(group.id))) onBack()
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
         }
         // A30: the search field is for a list long enough to need it, so it is keyed on the
         // real choice count (provider models first, then the catalog) — no always-true condition.

@@ -2315,9 +2315,9 @@ class PhoneScreenPort(
         if (muter == null || muterFeedStarted) return
         muterFeedStarted = true
         muterScope.launch {
-            while (kotlinx.coroutines.isActive) {
+            while (isActive) {
                 kotlinx.coroutines.delay(PLAYBACK_CHECK_MS)
-                if (!kotlinx.coroutines.isActive) break
+                if (!isActive) break
                 runCatching { muter.check(-1) }
             }
         }

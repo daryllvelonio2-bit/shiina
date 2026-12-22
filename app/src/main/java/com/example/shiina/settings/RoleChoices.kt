@@ -27,6 +27,64 @@ import com.example.shiina.core.model.ModelSession
  * `ProviderModelFactory.buildGroupPool` can build the core pool without
  * losing the group's strategy.
  */
+/**
+ * What one role picked (Shiina RoleChoice parity): a concrete model
+ * ([Model]), a model group ([Group] — resolved to a pool at build time),
+ * the main model ([SameAsMain]), or nothing ([Off], Vision only).
+ * Persisted per role: Main's model id lives in [ProviderStore] (its group
+ * binds in `SettingsPrefs.mainGroup`); Vision/Light model picks live in
+ * `SettingsPrefs.visionChoice`/`lightModel` (their groups in
+ * `visionGroup`/`lightGroup`). A bound group wins over the model pick.
+ */
+sealed interface RoleChoice {
+    data class Model(val configId: String) : RoleChoice
+    data class Group(val groupId: String) : RoleChoice
+    data object SameAsMain : RoleChoice
+    data object Off : RoleChoice
+
+    companion object {
+        /** The choice [role] currently persists (group binding wins over model pick). */
+        fun of(context: Context, role: ModelRole): RoleChoice = when (role) {
+            ModelRole.Main -> SettingsPrefs.getRoleGroup(context, role)?.let(::Group)
+                ?: ProviderStore.loadMainModel(context)?.let(::Model)
+                ?: SameAsMain
+            ModelRole.Vision -> SettingsPrefs.getRoleGroup(context, role)?.let(::Group)
+                ?: SettingsPrefs.getVisionChoice(context).takeUnless {
+                    it.isBlank() || it.equals("Use main model", ignoreCase = true)
+                }?.let { if (it.equals("None", ignoreCase = true)) Off else Model(it) }
+                ?: SameAsMain
+            ModelRole.Light -> SettingsPrefs.getRoleGroup(context, role)?.let(::Group)
+                ?: SettingsPrefs.getLightModel(context)?.let(::Model)
+                ?: SameAsMain
+        }
+
+        /** Persist [choice] for [role]; returns false when the choice is invalid for the role
+         *  (Main rejects SameAsMain/Off, Light rejects Off — Shiina `with` validation). */
+        fun choose(context: Context, role: ModelRole, choice: RoleChoice): Boolean {
+            when (role) {
+                ModelRole.Main -> when (choice) {
+                    is Model -> { ProviderStore.saveMainModel(context, choice.configId); SettingsPrefs.setRoleGroup(context, role, null) }
+                    is Group -> SettingsPrefs.setRoleGroup(context, role, choice.groupId)
+                    SameAsMain, Off -> return false
+                }
+                ModelRole.Vision -> when (choice) {
+                    is Model -> { SettingsPrefs.setVisionChoice(context, choice.configId); SettingsPrefs.setRoleGroup(context, role, null) }
+                    is Group -> SettingsPrefs.setRoleGroup(context, role, choice.groupId)
+                    SameAsMain -> { SettingsPrefs.setVisionChoice(context, "Use main model"); SettingsPrefs.setRoleGroup(context, role, null) }
+                    Off -> { SettingsPrefs.setVisionChoice(context, "None"); SettingsPrefs.setRoleGroup(context, role, null) }
+                }
+                ModelRole.Light -> when (choice) {
+                    is Model -> { SettingsPrefs.setLightModel(context, choice.configId); SettingsPrefs.setRoleGroup(context, role, null) }
+                    is Group -> SettingsPrefs.setRoleGroup(context, role, choice.groupId)
+                    SameAsMain -> { SettingsPrefs.setLightModel(context, null); SettingsPrefs.setRoleGroup(context, role, null) }
+                    Off -> return false
+                }
+            }
+            return true
+        }
+    }
+}
+
 data class RolePick(
     val provider: StoredProvider,
     val model: String,
