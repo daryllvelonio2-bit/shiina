@@ -212,8 +212,8 @@ fun WorkerDetailPage(
 ) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
-    val worker = remember(workerId, revision) { WorkerStore.load(context).firstOrNull { it.id == workerId } }
     val revision = state.workerRevision
+    val worker = remember(workerId, revision) { WorkerStore.load(context).firstOrNull { it.id == workerId } }
     val turns = remember(workerId, revision) { ConversationStore.of(context).turns(workerId) }
     val live = state.hasLiveWorkerJob(workerId)
     val queued = state.queuedWorkerJobs(workerId)
