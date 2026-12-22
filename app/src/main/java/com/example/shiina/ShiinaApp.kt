@@ -873,16 +873,16 @@ fun ShiinaRoot() {
                     )
                     Route.PhoneSetup -> {
                         val fromOnboarding = entry.param == "onboarding"
-                        PhoneSetupPage(
-                            state = settings,
-                            onBack = { pop() },
-                            onNotNow = {
-                                // Onboarding continues to the App access step; skipping
-                                // phone control does not skip the access checklist.
+                        // Wired screen (pairing coordinator, assisted setup,
+                        // live polls) — PhoneSetupPage was a stub whose
+                        // onPair/onConnect defaulted to null, so pairing
+                        // could never run from this route.
+                        com.example.shiina.settings.ui.PhoneSetupScreen(
+                            onClose = {
                                 if (fromOnboarding) push(Route.PermissionsSetup, "onboarding") else pop()
                             },
-                            onDone = {
-                                if (fromOnboarding) push(Route.PermissionsSetup, "onboarding") else pop()
+                            onOpenSettingsPage = { intent ->
+                                runCatching { context.startActivity(intent) }
                             },
                         )
                     }

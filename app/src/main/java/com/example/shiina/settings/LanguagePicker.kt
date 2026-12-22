@@ -99,9 +99,11 @@ fun applyLanguage(context: Context, tag: String): Boolean {
     SettingsPrefs.setLanguageTag(context, clean)
     Locale.setDefault(locale)
     var activity: Activity? = context as? Activity
-    while (activity == null) {
-        val parent = (context as? android.content.ContextWrapper)?.baseContext ?: break
-        activity = parent as? Activity
+    var cursor: Context = context
+    var hops = 0
+    while (activity == null && cursor is android.content.ContextWrapper && hops++ < 8) {
+        cursor = (cursor as android.content.ContextWrapper).baseContext
+        activity = cursor as? Activity
     }
     return if (activity != null) {
         activity.recreate()
