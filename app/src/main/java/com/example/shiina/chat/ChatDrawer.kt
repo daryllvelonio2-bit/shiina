@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1165,19 +1166,24 @@ fun ConversationEntry(
             Spacer(Modifier.width(8.dp))
         }
         // P5 memory strip: tap opens this session's memory folder.
+        // 40dp minimum touch target (was ~20dp, competing with the row's
+        // combinedClickable); the inner clickable consumes the tap.
         if (row.memoryCount > 0) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(if (isCurrent) c.surface else c.fill)
-                    .then(if (onMemoryClick != null) Modifier.clickable { onMemoryClick() } else Modifier)
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                    .then(if (onMemoryClick != null) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { onMemoryClick() } else Modifier)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
-                Icon(ShiinaIcons.Doc, contentDescription = "Memories in this session", tint = c.ink2, modifier = Modifier.size(12.dp))
-                Spacer(Modifier.width(3.dp))
+                Icon(ShiinaIcons.Doc, contentDescription = "Memories in this session", tint = c.ink2, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
                 Text("${row.memoryCount}", style = ShiinaType.Micro, color = c.ink2, maxLines = 1)
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(4.dp))
         }
         Text(row.time, style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(top = 2.dp))
     }

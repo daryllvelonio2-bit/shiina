@@ -540,7 +540,7 @@ private fun PendingInboxSection(runtime: MemoryRuntime) {
             }.getOrDefault(emptyList())
             pending = (pending + extra).distinctBy { it.id }
             // Auto-saved = ACTIVE rows tagged auto-parked, across all scopes.
-            val allScopes = mutableListOf(com.example.shiina.core.learn.memory.RecordScope.Global)
+            val allScopes = mutableListOf<com.example.shiina.core.learn.memory.RecordScope>(com.example.shiina.core.learn.memory.RecordScope.Global)
             runCatching {
                 com.example.shiina.chat.ConversationStore.of(context).list()
                     .forEach { allScopes += com.example.shiina.core.learn.memory.RecordScope.Session(it.id) }

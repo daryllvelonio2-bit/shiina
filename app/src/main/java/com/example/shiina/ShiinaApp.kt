@@ -392,6 +392,8 @@ fun ShiinaRoot() {
         chat.newChat()
     }
     fun pushFromDrawer(route: Route, param: String) {
+        // Guard: a blank session id would open a bogus scope; never push it.
+        if (route == Route.MemoryFolder && param.removePrefix("session:").isBlank()) return
         drawerOpen = false
         reopenDrawerOnBack = true
         push(route, param)
