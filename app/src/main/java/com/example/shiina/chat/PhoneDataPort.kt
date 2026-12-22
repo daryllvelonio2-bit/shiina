@@ -742,12 +742,9 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
         if (!fine && !coarse) return permissionMissing(if (fine) Manifest.permission.ACCESS_FINE_LOCATION else Manifest.permission.ACCESS_COARSE_LOCATION)
         val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
             ?: return failJson("location_unavailable", "No location service.")
-        // IMP-144: best-of sweep across providers (in
-
-[tool argument clipped when replayed: middle omitted]
-
-stale/fallback fixes are labelled by their provider; null only when no
-        // provider has any fix.
+        // IMP-144: best-of sweep across providers (indoor GPS often
+        // stale; fallback fixes are labelled by their provider; null
+        // only when no provider has any fix).
         val providerOrder = listOf(
             android.location.LocationManager.GPS_PROVIDER,
             android.location.LocationManager.NETWORK_PROVIDER,
