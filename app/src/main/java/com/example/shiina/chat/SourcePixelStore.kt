@@ -82,6 +82,11 @@ object SourcePixelStore : RunSink {
     @Volatile
     private var diskDir: File? = null
 
+    /** Disk-write generation (IMP-136): queued persists stamped with an old
+     *  generation (queued before a [clear]) must not resurrect cleared
+     *  frames when they run after the wipe. */
+    @Volatile private var diskGeneration = 0L
+
     private val _version = MutableStateFlow(0L)
 
     /** Ticks whenever a frame is stored, the store is cleared, or the disk dir changes. */
@@ -134,8 +139,9 @@ object SourcePixelStore : RunSink {
         // Persist asynchronously so disk IO never stalls the agent loop thread.
         val dir = diskDir
         if (dir != null) {
+            val generation = diskGeneration
             runCatching {
-                diskWriter.execute { persistToDisk(dir, runId, mediaId, stored) }
+                diskWriter.execute { persistToDisk(dir, runId, mediaId, stored, generation) }
             }
         }
         _version.update { it + 1 }
@@ -181,12 +187,14 @@ object SourcePixelStore : RunSink {
     /** Frames currently held in memory (disk-only frames are not counted). */
     fun size(): Int = synchronized(lock) { pixels.size }
 
-    /** Wipes memory and, when bound, every persisted frame on disk. */
+    /** Wipes memory and, when bound, every persisted frame on disk. Queued
+     *  async persists from before the wipe are dropped (generation guard). */
     fun clear() {
         synchronized(lock) {
             pixels.clear()
             totalBytes = 0
         }
+        diskGeneration++
         clearDisk()
         _version.update { it + 1 }
     }
@@ -223,8 +231,10 @@ object SourcePixelStore : RunSink {
         }.getOrNull()
     }
 
-    /** Runs on [diskWriter]; soft-fails (memory copy already landed). */
-    private fun persistToDisk(dir: File, runId: String?, mediaId: Int, png: ByteArray) {
+    /** Runs on [diskWriter]; soft-fails (memory copy already landed). A
+     *  stale [generation] (queued before a [clear]) drops silently. */
+    private fun persistToDisk(dir: File, runId: String?, mediaId: Int, png: ByteArray, generation: Long) {
+        if (generation != diskGeneration) return
         runCatching {
             synchronized(diskLock) {
                 if (diskIndexedDir != dir.absolutePath) evictDiskLocked(dir)
