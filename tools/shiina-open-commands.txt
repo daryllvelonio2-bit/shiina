@@ -3,6 +3,7 @@ fill_draft <text>
 new_chat
 open_about
 open_access-notifications-accessibility-overlay-battery-grants-microphone-sms-call-contacts-calendar-location-media-photos-exact-alarms-usage-install-shizuku-root-folder-app-access-read-notifications-default-assistant-keep-alive-keepalive
+open_activecall
 open_addprovider
 open_advanced
 open_advanced-model-settings
@@ -57,6 +58,7 @@ open_feature_download-sources
 open_feature_environment-variables
 open_feature_floating-capsule
 open_feature_folder-access
+open_feature_getting-started-tour
 open_feature_guide
 open_feature_image-model
 open_feature_language
@@ -79,6 +81,7 @@ open_feature_skip-splash-ads
 open_feature_source-code
 open_feature_speech-models
 open_feature_start-from-a-computer
+open_feature_storage-cleanup
 open_feature_token-usage
 open_feature_update
 open_feature_video-model
@@ -94,6 +97,7 @@ open_fileviewer
 open_floating-capsule
 open_folder-access
 open_freedownload
+open_getting-started-tour
 open_guide
 open_home
 open_howitwent
@@ -225,6 +229,7 @@ open_slack-channel-messaging-bot
 open_source-code
 open_speech-models
 open_start-from-a-computer
+open_storage-cleanup
 open_teach
 open_telegram
 open_telegram-channel-messaging-bot
