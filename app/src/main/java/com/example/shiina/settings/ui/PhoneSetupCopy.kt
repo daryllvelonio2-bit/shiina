@@ -289,8 +289,6 @@ object PhoneSetupCopy {
     // ---------- root ----------
 
     const val ROOT_GROUP = "Root"
-    const val ROOT_STATUS_TITLE = "Root status"
-    const val ROOT_AVAILABLE = "Available"
     const val ROOT_AUTO = "Automatic"
     const val ROOT_START = "Start the phone helper with root"
     const val ROOT_COMMANDS_GROUP = "Root commands"
@@ -304,10 +302,6 @@ object PhoneSetupCopy {
 
     fun rootEntryLine(commands: Boolean): String =
         if (commands) "Automatic helper start; root commands on" else "Automatic helper start; root commands off"
-
-    fun rootStatusLine(grant: RootGrant): String =
-        if (grant == RootGrant.Granted) "Authorized. Shiina can use root to start the helper."
-        else "su was found. Helper startup and root commands each need your explicit authorization."
 
     fun rootStartLine(grant: RootGrant): String = when (grant) {
         RootGrant.Pending -> ROOT_PENDING

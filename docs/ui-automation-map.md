@@ -193,12 +193,12 @@ somewhere testable.
 | `Shizuku` | shizuku setup page |
 | `Root` | `settings/ui/RootScreen` |
 | `Messaging channels` | channels page (Telegram/Discord/Slack/WeChat) |
-| `Source code` | `LinkPage` (upstream URL) |
+| `Source code` | external via `SettingsLinks.open` (About row; `Feature.SOURCE` alias re-opens + pops, #98) |
 | `Guide` | `skills/KnowledgeRoot` |
 | `Release notes` | `ReleasesPage` |
 | `Update` | `update/UpdateAppPage` (check → download → installer hand-off) |
-| `Download sources` | download-sources page |
-| `Send feedback` | feedback page |
+| `Download sources` | external via `SettingsLinks.open` (About row; `Feature.DOWNLOAD` alias re-opens + pops, #99) |
+| `Send feedback` | external via `SettingsLinks.open` (About row; `Feature.FEEDBACK` alias re-opens + pops, #102) |
 
 ### 3.6 Drawer / task / file / media pages
 

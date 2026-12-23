@@ -1,14 +1,9 @@
 package com.example.shiina.ui.components
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 
@@ -31,17 +26,14 @@ fun QuitPrompt(
         onDismissRequest = onDismiss,
         title = { Text("Leave Shiina?", style = ShiinaType.Title, color = c.ink) },
         text = {
-            Column {
-                Text(
-                    if (stopsWork) {
-                        "A task is running now. Moving to the background keeps it working; closing stops it."
-                    } else {
-                        "Moving to the background leaves Shiina ready to answer; closing ends it until you open it again."
-                    },
-                    style = ShiinaType.Body, color = c.ink2,
-                )
-                Spacer(Modifier.height(6.dp))
-            }
+            Text(
+                if (stopsWork) {
+                    "A task is running now. Moving to the background keeps it working; closing stops it."
+                } else {
+                    "Moving to the background leaves Shiina ready to answer; closing ends it until you open it again."
+                },
+                style = ShiinaType.Body, color = c.ink2,
+            )
         },
         confirmButton = {
             TextButton(onClick = onMoveToBackground) {

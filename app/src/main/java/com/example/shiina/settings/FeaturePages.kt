@@ -52,7 +52,6 @@ import com.example.shiina.skills.KnowledgeRoot
 import com.example.shiina.skills.SkillsRoot
 import com.example.shiina.update.UpdateMirrorsRoot
 import com.example.shiina.update.UpdateAppPage
-import com.example.shiina.update.UpdateRootSection
 import com.example.shiina.setup.developerOptionsOn
 import com.example.shiina.setup.wirelessDebuggingState
 import androidx.compose.runtime.collectAsState
@@ -177,6 +176,10 @@ fun FeaturePage(
      *  navigation + ChatState, same as the capsule's onOpenHints). Null keeps
      *  the rows inert (honest no-host state). */
     onOpenHints: (() -> Unit)? = null,
+    /** Checklist #98/#99/#102: host override for the external-link Feature
+     *  keys (SOURCE/DOWNLOAD/FEEDBACK). Null keeps the fallback in
+     *  [ExternalLinkRedirect]: SettingsLinks.open once, then onBack. */
+    onOpenExternalLink: ((LinkResult) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     when (feature) {
@@ -292,12 +295,28 @@ fun FeaturePage(
         Feature.VOICE_PACKS -> com.example.shiina.voice.VoicePacksScreen(onBack)
         Feature.REALTIME_VOICE -> com.example.shiina.voice.RealtimeVoiceScreen(onBack)
         Feature.APP_ACCESS -> AppAccessPage(context, onBack)
-        Feature.SOURCE -> LinkPage(Feature.SOURCE, SettingsLinks.sourceCode(), onBack)
+        // Checklist #98/#99/#102: SOURCE/DOWNLOAD/FEEDBACK are external
+        // links, not pages. The About "Project" rows now open them
+        // directly via SettingsLinks.open (SettingsScreens AboutPage);
+        // these keys stay in Feature.all so saved stacks / UiCommands
+        // `open_*` / open_feature_* keep resolving, and landing here
+        // re-opens the target once and pops straight back (no LinkPage
+        // hop: no auto-open page, no "Open again" button). A host that
+        // does not want the pop supplies onOpenExternalLink to own it.
+        Feature.SOURCE -> ExternalLinkRedirect(SettingsLinks.sourceCode(), onOpenExternalLink, onBack)
         Feature.GUIDE -> KnowledgeRoot(onBack)
+        // Checklist #101: one update pipeline. UPDATE and RELEASES both
+        // mount UpdateAppPage (the one-tap, service-download page that
+        // verifies the APK signature before handing to the installer);
+        // the former Releases-only section (in-page download, no
+        // signature gate, manual asset picker) is gone. Both keys stay
+        // as resolvable aliases so saved stacks / deep links / open_*
+        // commands keep landing on the same page. The mirrors entry is
+        // opened in-page from the Update page's row (see ReleasesPage).
         Feature.RELEASES -> ReleasesPage(onBack)
         Feature.UPDATE -> UpdateAppPage(onBack)
-        Feature.DOWNLOAD -> LinkPage(Feature.DOWNLOAD, SettingsLinks.downloadSources(), onBack)
-        Feature.FEEDBACK -> LinkPage(Feature.FEEDBACK, SettingsLinks.sendFeedback(), onBack)
+        Feature.DOWNLOAD -> ExternalLinkRedirect(SettingsLinks.downloadSources(), onOpenExternalLink, onBack)
+        Feature.FEEDBACK -> ExternalLinkRedirect(SettingsLinks.sendFeedback(), onOpenExternalLink, onBack)
         Feature.PLUGINS -> PluginsPage(context, onBack)
         Feature.RUNTIME -> RuntimePage(context, onBack)
         // Checklist #74: one folder-grant owner, one canonical title.
@@ -381,14 +400,17 @@ private fun McpServersPage(context: Context, onBack: () -> Unit) {
 
 @Composable
 private fun ReleasesPage(onBack: () -> Unit) {
+    // Checklist #101: Releases is no longer a second update pipeline.
+    // It mounts the one Update page (UpdateAppPage) under the Releases
+    // title key, with the mirrors editor swapped in-page when its row
+    // is tapped - same swap the former section did, now over the
+    // canonical page. Deep links / saved stacks land here unchanged.
     var showMirrors by remember { mutableStateOf(false) }
     if (showMirrors) {
         UpdateMirrorsRoot(onBack = { showMirrors = false })
         return
     }
-    PlainPage(title = Feature.RELEASES, onBack = onBack) {
-        UpdateRootSection(onOpenMirrors = { showMirrors = true })
-    }
+    UpdateAppPage(onBack = onBack, onOpenMirrors = { showMirrors = true })
 }
 
 /**
@@ -825,33 +847,35 @@ private fun AppAccessPage(context: Context, onBack: () -> Unit) {
     }
 }
 
+/**
+ * Checklist #98/#99/#102 — the LinkPage family is dead; this is what
+ * replaces it. SOURCE/DOWNLOAD/FEEDBACK have no in-app page: landing on
+ * one (saved stack, `open_*` / `open_feature_*` UiCommand, deep link)
+ * opens the target exactly once through the single [SettingsLinks.open]
+ * door (or the host's [FeaturePage] `onOpenExternalLink` override) and
+ * pops straight back via [onBack] — the old hop (auto-open + "Opens in"
+ * row + "Open again" button) is gone. If the host override handles the
+ * link itself it owns popping too; otherwise we pop after opening so a
+ * stale alias entry never strands the user on a blank page.
+ */
 @Composable
-private fun LinkPage(title: String, result: LinkResult, onBack: () -> Unit) {
+private fun ExternalLinkRedirect(
+    result: LinkResult,
+    onOpenExternalLink: ((LinkResult) -> Unit)?,
+    onBack: () -> Unit,
+) {
     val context = LocalContext.current
-    LaunchedEffect(result) { openLink(context, result) }
-    PlainPage(title = title, onBack = onBack) {
-        GroupCard {
-            ListRow("Opens in", subtitle = SettingsLinks.label(result), chevron = false, first = true)
-        }
-        Spacer(Modifier.height(12.dp))
-        ShiinaButton("Open again", { openLink(context, result) }, large = false)
-        FooterNote("Shiina opens this in your browser or mail app; nothing is sent to a Shiina server.")
-    }
-}
-
-private fun openLink(context: Context, result: LinkResult) {
-    runCatching {
-        when (result) {
-            is LinkResult.OpenUrl -> context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(result.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-            is LinkResult.SendEmail -> context.startActivity(
-                Intent(Intent.ACTION_SENDTO, Uri.parse(SettingsLinks.mailto(result.address, result.subject)))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-            LinkResult.Unavailable -> Unit
+    LaunchedEffect(result, onOpenExternalLink) {
+        if (onOpenExternalLink != null) {
+            onOpenExternalLink(result)
+        } else {
+            SettingsLinks.open(context, result)
+            onBack()
         }
     }
+    // One frame only: the redirect above pops (or the host handles it).
+    // No placeholder page is mounted — nothing for the user to read,
+    // retry, or get stranded on.
 }
 
 @Composable

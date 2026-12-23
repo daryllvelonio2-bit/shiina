@@ -93,7 +93,6 @@ fun KeepAliveRoot(onBack: () -> Unit) {
             color = c.ink3,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
 
-[tool argument clipped when replayed: middle omitted]
 
         GroupLabel("Live state")
         GroupCard {

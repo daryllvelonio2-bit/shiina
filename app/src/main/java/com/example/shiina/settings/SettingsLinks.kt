@@ -1,5 +1,8 @@
 package com.example.shiina.settings
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import java.net.URLEncoder
 
 /** Shiina's public source repository. */
@@ -37,9 +40,13 @@ sealed interface LinkResult {
 /**
  * Real, honest targets for the About / Settings rows that used to be mocks.
  *
- * Every function is pure: it returns a [LinkResult] describing the action, and the
- * formatting helpers ([isHttpUrl], [mailto], [label]) are plain JVM string work so
- * they can be unit-tested without Android or a device.
+ * Every target function is pure: it returns a [LinkResult] describing the
+ * action, and the formatting helpers ([isHttpUrl], [mailto], [label]) are
+ * plain JVM string work so they can be unit-tested without Android or a
+ * device. The single impure door is [open]: the one place that turns a
+ * [LinkResult] into an ACTION_VIEW / ACTION_SENDTO intent (checklist
+ * #98/#99/#102 — About rows call it directly instead of pushing a
+ * LinkPage hop first).
  */
 object SettingsLinks {
 
@@ -84,5 +91,28 @@ object SettingsLinks {
         is LinkResult.OpenUrl -> result.url
         is LinkResult.SendEmail -> "Email ${result.address}"
         LinkResult.Unavailable -> "Unavailable"
+    }
+
+    /**
+     * The one intent door for every [LinkResult] (checklist #98/#99/#102).
+     * Best-effort like the former LinkPage auto-open: a missing browser/mail
+     * app (or a refused start) is swallowed rather than crashed into, and
+     * [LinkResult.Unavailable] is an honest no-op. This is deliberately the
+     * only impure member; the pure results above stay JVM-testable.
+     */
+    fun open(context: Context, result: LinkResult) {
+        runCatching {
+            when (result) {
+                is LinkResult.OpenUrl -> context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(result.url))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                is LinkResult.SendEmail -> context.startActivity(
+                    Intent(Intent.ACTION_SENDTO, Uri.parse(mailto(result.address, result.subject)))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                LinkResult.Unavailable -> Unit
+            }
+        }
     }
 }

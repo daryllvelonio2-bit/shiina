@@ -45,7 +45,6 @@ class PhoneSetupCopyTest {
             assertTrue(g.name, PhoneSetupCopy.rootStartLine(g).isNotBlank())
             assertTrue(g.name, PhoneSetupCopy.rootCommandsLine(false, g).isNotBlank())
         }
-        assertTrue(PhoneSetupCopy.rootStatusLine(RootGrant.Granted).contains("Authorized"))
     }
 
     @Test

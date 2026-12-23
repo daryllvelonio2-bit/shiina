@@ -92,9 +92,9 @@ templates, #41 Call audio check, #42 Call history, #44 Assist panel,
 #60 Generate video, #64 Advanced hub, #66 Language picker, #68 Permission
 explainer, #73 Self-check, #77 Persona, #78 Network proxy, #79 Operating
 pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
-#93 Skip splash ads, #96 Root, #98 Source code, #99 Download sources,
-#100 Release notes, #102 Send feedback, #106 Computer task log,
-#107 Shared chrome, #108 Quit prompt. (40 sections.)
+#93 Skip splash ads, #96 Root, #101 Update,
+#100 Release notes, #106 Computer task log,
+#107 Shared chrome, #108 Quit prompt. (38 sections.)
 
 ## Onboarding
 
@@ -883,13 +883,13 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: clearing workspace is destructive — keep its confirm in the merged page.
   - Priority: Med — small page, obvious merge.
 
-- [ ] 96. Root — `Feature.ROOT` → `RootScreen` (`settings/ui/RootScreen.kt`)
+- [x] 96. Root — `Feature.ROOT` → `RootScreen` (`settings/ui/RootScreen.kt`)  <!-- done: dedupe #96; ONE helper row owns the start authorization state — the former inert "Root status" card (ROOT_AVAILABLE + rootStatusLine) restated the same startGrant with a subset subtitle ("Authorized…" / "su was found…"), and the helperRow variant had no caller (sole mount FeaturePages always showed it). After: helper row unconditional (ROOT_START + rootStartLine + tap), dead copy/helperRow removed; su-absent branch, commands switch + warning dialog and every RootControl call (refresh/requestStart/setCommands) unchanged. The "su was found" fact survives in ROOT_NOTE on the same card. No route/key/format change: Feature.ROOT, SettingsPage.Root -> Route.Feature:Root and UiCommands open_root / open_feature_root keep resolving to the same page. -->
   - Purpose: show su availability honestly.
-  - Current flow: "su" status row ("No su binary found… root is unavailable" when absent), explanation, Cancel/back; Phone control secondary action.
-  - Friction: none found; a capability probe page is correctly tiny.
-  - 1-step candidate: already minimal — leave alone.
-  - Risk/decision needed: none.
-  - Priority: Low — nothing to collapse.
+  - Current flow: "su" status row ("No su binary found… root is unavailable" when absent), explanation, Cancel/back; Phone control helper row (tap-to-authorize) + separate Root commands switch.
+  - Friction: the inert status card duplicated the helper row's startGrant display — now one display.
+  - 1-step candidate: done — one helper row, one commands switch.
+  - Risk/decision needed: none — no grant is faked or auto-tapped; commands still need the warning dialog + su answer before RootControl.setCommands(true) runs.
+  - Priority: Low — done.
 
 - [x] 97. Messaging channels — `Feature.MESSAGING` → `ChannelSetupRoot`/`ChannelEditorRoot` (`channels/ChannelSetup.kt`)
   - Purpose: connect Telegram/Discord/Slack/WeChat and control owner delivery and groups.
@@ -899,21 +899,21 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: bot tokens are secrets (sealed) and pairing codes are credentials — keep both explicit; do not auto-enable Connect on save.
   - Priority: High — the most gated single form in the app after #51/#14.
 
-- [ ] 98. Source code — `Feature.SOURCE` → `LinkPage` (`settings/FeaturePages.kt`)
+- [x] 98. Source code — `Feature.SOURCE` alias → `ExternalLinkRedirect` (`settings/FeaturePages.kt`); About row opens directly via `SettingsLinks.open` (`settings/SettingsScreens.kt`)  <!-- done: dedupe #98/#99/#102; before: About "Source code" row pushed Route.Feature:Source code, mounting LinkPage which auto-fired ACTION_VIEW then showed an "Opens in" row + Open again button — two steps for one external hop, and the page stayed on the stack behind the browser. After: the row calls SettingsLinks.open(context, SettingsLinks.sourceCode()) directly (one door, one place building the intent); the Feature key stays in Feature.all so saved stacks / UiCommands open_source-code / open_feature_source-code keep resolving — landing on it re-opens once and pops straight back (ExternalLinkRedirect; host onOpenExternalLink override null by default). LinkPage and its private openLink are deleted; SettingsLinks.open is the single intent owner (OpenUrl→ACTION_VIEW, SendEmail→ACTION_SENDTO w/ mailto(), Unavailable→no-op, all runCatching). No new keys/formats, no persistence touched. -->
   - Purpose: open the upstream source in the user's browser.
-  - Current flow: page auto-opens the link, shows "Opens in" row + "Open again" button.
-  - Friction: none found; one external hop, honestly labeled.
-  - 1-step candidate: already minimal — leave alone.
-  - Risk/decision needed: none.
-  - Priority: Low — nothing to collapse.
+  - Current flow: About "Source code" row opens the URL directly; a stale `open_source-code` command / saved stack re-opens once and pops back to About.
+  - Friction: the LinkPage hop (auto-open page + Open again) is gone — no duplicate page for a one-tap external link.
+  - 1-step candidate: done — one tap from About.
+  - Risk/decision needed: none — external open only; Unavailable stays an honest no-op.
+  - Priority: Low — done (rides with #99/#102 as one family fix).
 
-- [ ] 99. Download sources — `Feature.DOWNLOAD` → `LinkPage` (`settings/FeaturePages.kt`)
+- [x] 99. Download sources — `Feature.DOWNLOAD` alias → `ExternalLinkRedirect` (`settings/FeaturePages.kt`); About row opens directly via `SettingsLinks.open` (`settings/SettingsScreens.kt`)  <!-- done: dedupe #98/#99/#102; same family fix as #98 with SettingsLinks.downloadSources() (NIM_URL target unchanged, About subtitle already showed NIM_URL). Placement dedupe already counted in #75. -->
   - Purpose: open where Shiina builds can be downloaded.
-  - Current flow: same LinkPage mount as #98 with the download-sources URL.
-  - Friction: none found in-page (placement dedupe counted in #75).
-  - 1-step candidate: already minimal — leave alone.
+  - Current flow: About "Download sources" row opens directly; `open_download-sources` / saved-stack alias re-opens once and pops back.
+  - Friction: none in-page (placement dedupe counted in #75); the LinkPage hop is gone.
+  - 1-step candidate: done — one tap from About.
   - Risk/decision needed: none.
-  - Priority: Low — nothing to collapse.
+  - Priority: Low — done (rides with #98/#102).
 
 - [ ] 100. Release notes — `Feature.RELEASES` → `ReleasesPage` (`settings/FeaturePages.kt`)
   - Purpose: show what changed in Shiina releases.
@@ -923,21 +923,21 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: confirm during implementation whether content is in-app or external (affects #75 grouping).
   - Priority: Low — provisional.
 
-- [ ] 101. Update — `Feature.UPDATE` → `UpdateAppPage` (`update/Updater.kt`)
+- [x] 101. Update — `Feature.UPDATE` → `UpdateAppPage` (`update/Updater.kt`)  <!-- done: 2026-12-23, local uncommitted, dedupe #101; before: two pipelines for one job — UpdateAppPage (one-tap, UpdateDownloadService foreground download, verifyApk signature gate before install) plus UpdateRootSection on the Releases page (manual check, RadioRow asset picker, in-page downloadAsync leaving the page cancels it, install with no verifyApk gate). After: UpdateRootSection deleted; ReleasesPage mounts UpdateAppPage with the mirrors entry swapped in-page (same UpdateMirrorsRoot swap, now over the canonical page); UpdateAppPage gains only a check-status line (up-to-date via <mirror> / available / failed-on-every-mirror) and an optional "Update mirrors" row — no SignatureGate, copy or flow change; the pipeline itself (mirrors in order -> preferredApk -> service download+verify -> verifyApk -> ACTION_VIEW installer handoff; INSTALL_NOT_ALLOWED_HELP + "Open install permission" deep link; UpdateReadyCapsule + UpdateAvailableDialog unchanged) is untouched. Feature.UPDATE/RELEASES keys, About rows and open_* commands keep resolving. -->
   - Purpose: check, download, verify and install an updated APK in-app.
-  - Current flow: check-for-updates → release info → download (mirrors in order) → verify → hand to Android installer; mirrors page section (`UpdateMirrorsRoot`) and root-section summary exist as sub-surfaces.
-  - Friction: multi-stage pipeline presented linearly — appropriate for installs, but entry exists in three places (About row #75, this page, unwired AboutRoot sheet) with different copy about wiring.
-  - 1-step candidate: one entry (About row) and one pipeline page; retire duplicate entries; keep per-stage status text.
-  - Risk/decision needed: install handoff to Android installer must remain a system step — never silent-install; signature verification copy stays.
-  - Priority: Med — pipeline is sound; entry dedupe is the win.
+  - Current flow: About "Check for updates" row (#75) → `Feature.UPDATE` → `UpdateAppPage`: auto-check on open → one swapping primary button (Checking… / Update to <tag> / Install <tag> / Check updates) → `UpdateDownloadService` foreground download (notification progress + Cancel, wake lock, 3 attempts) → `verifyApk` (same package + same signing key + newer) → system installer (`ACTION_VIEW`, never silent). `Feature.RELEASES` mounts the same page with its "Update mirrors" row enabled (`UpdateMirrorsRoot` swapped in-page). Startup popup (`UpdateAutoPromptHost` → `UpdateAvailableDialog`, suppressed while this page is open) and ready capsule (`UpdateReadyCapsule`) share the same service download.
+  - Friction: none remaining; one pipeline, one download engine, one signature gate.
+  - 1-step candidate: done — one pipeline page; entries deduped (About row + RELEASES alias, both to `UpdateAppPage`).
+  - Risk/decision needed: none — install handoff stays a system step (never silent-install); signature verification (`verifyApk` + SHA-256 digest in `Updater.download`) and its copy stay, now enforced on every entry (the deleted section skipped `verifyApk`).
+  - Priority: Med — done.
 
-- [ ] 102. Send feedback — `Feature.FEEDBACK` → `LinkPage` (`settings/FeaturePages.kt`)
+- [x] 102. Send feedback — `Feature.FEEDBACK` alias → `ExternalLinkRedirect` (`settings/FeaturePages.kt`); About row opens directly via `SettingsLinks.open` (`settings/SettingsScreens.kt`)  <!-- done: dedupe #98/#99/#102; same family fix as #98 with SettingsLinks.sendFeedback() (SendEmail→mailto: ACTION_SENDTO, subject from SettingsLinks.mailto unchanged; nothing is sent to a Shiina server). -->
   - Purpose: mail/report to the upstream project.
-  - Current flow: mailto/external open with "Opens in" row and Open again.
-  - Friction: none found.
-  - 1-step candidate: already minimal — leave alone.
+  - Current flow: About "Send feedback" row opens the mail app directly; `open_send-feedback` / saved-stack alias re-opens once and pops back.
+  - Friction: none found; the LinkPage hop is gone.
+  - 1-step candidate: done — one tap from About.
   - Risk/decision needed: none.
-  - Priority: Low — nothing to collapse.
+  - Priority: Low — done (rides with #98/#99).
 
 ## Companion, relay, connect-AI
 

@@ -39,9 +39,18 @@ import com.example.shiina.ui.theme.ShiinaType
  * Root page (P98): shown only when su is present. Helper auto-start is a
  * tap-to-authorize row (approved once, no switch); root commands are a
  * separate off-by-default switch behind a risk warning.
+ *
+ * Checklist #96: ONE helper row owns the start authorization state. The
+ * former inert "Root status" card restated the same `startGrant` (its
+ * subtitle was a subset of the helper row's per-grant lines; the "su was
+ * found" fact already lives in the helper card's note), and the
+ * `helperRow` variant had no caller (the sole mount always showed it) —
+ * both are gone and the helper row is unconditional. The su-absent
+ * branch, the commands switch + warning dialog, and every
+ * `RootControl` call are unchanged.
  */
 @Composable
-fun RootScreen(helperRow: Boolean = true, onBack: () -> Unit) {
+fun RootScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val root = remember { PhoneServices.of(context).shellManager.root }
     LaunchedEffect(Unit) { root.refresh() }
@@ -55,13 +64,12 @@ fun RootScreen(helperRow: Boolean = true, onBack: () -> Unit) {
         }
         return
     }
-    RootContent(state, helperRow, root::requestStart, root::setCommands, onBack)
+    RootContent(state, root::requestStart, root::setCommands, onBack)
 }
 
 @Composable
 private fun RootContent(
     state: RootControl.State,
-    helperRow: Boolean,
     onRequestStart: () -> Unit,
     onCommands: (Boolean) -> Unit,
     onBack: () -> Unit,
@@ -69,26 +77,18 @@ private fun RootContent(
     var warn by remember { mutableStateOf(false) }
     val commandsTo = { on: Boolean -> if (on) warn = true else onCommands(false) }
     PlainPage(title = PhoneSetupCopy.ROOT_GROUP, onBack = onBack) {
-        GroupCard {
+        // One helper row owns the start authorization: its value, per-grant
+        // subtitle and tap are the single display of `startGrant` (#96).
+        GroupLabel("Phone control")
+        GroupCard(note = PhoneSetupCopy.ROOT_NOTE) {
+            val request = state.startGrant != RootGrant.Granted && state.startGrant != RootGrant.Pending
             ListRow(
-                PhoneSetupCopy.ROOT_STATUS_TITLE, subtitle = PhoneSetupCopy.rootStatusLine(state.startGrant),
-                icon = ShiinaIcons.Shield, first = true, chevron = false,
-                value = PhoneSetupCopy.ROOT_AVAILABLE,
+                PhoneSetupCopy.ROOT_START, subtitle = PhoneSetupCopy.rootStartLine(state.startGrant),
+                icon = ShiinaIcons.Shield, first = true,
+                value = PhoneSetupCopy.ROOT_AUTO,
                 valueTone = if (state.startGrant == RootGrant.Granted) ValueTone.Ok else ValueTone.Plain,
+                onClick = if (request) onRequestStart else null,
             )
-        }
-        if (helperRow) {
-            GroupLabel("Phone control")
-            GroupCard(note = PhoneSetupCopy.ROOT_NOTE) {
-                val request = state.startGrant != RootGrant.Granted && state.startGrant != RootGrant.Pending
-                ListRow(
-                    PhoneSetupCopy.ROOT_START, subtitle = PhoneSetupCopy.rootStartLine(state.startGrant),
-                    icon = ShiinaIcons.Shield, first = true,
-                    value = PhoneSetupCopy.ROOT_AUTO,
-                    valueTone = if (state.startGrant == RootGrant.Granted) ValueTone.Ok else ValueTone.Plain,
-                    onClick = if (request) onRequestStart else null,
-                )
-            }
         }
         GroupLabel(PhoneSetupCopy.ROOT_COMMANDS_GROUP)
         GroupCard(note = PhoneSetupCopy.ROOT_COMMANDS_NOTE) {

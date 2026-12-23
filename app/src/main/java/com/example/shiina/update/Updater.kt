@@ -43,7 +43,6 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
-import com.example.shiina.ui.components.RadioRow
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
@@ -814,193 +813,9 @@ fun UpdateReadyCapsule(modifier: Modifier = Modifier) {
 }
 
 /**
- * Mount contract (agent 1): embed in the About page under "Check for updates"
- * and/or on the RELEASES feature page. [onOpenMirrors] navigates to
- * [UpdateMirrorsRoot]; null hides the mirrors row.
- */
-@Composable
-fun UpdateRootSection(onOpenMirrors: (() -> Unit)? = null, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val c = LocalShiinaColors.current
-    val scope = rememberCoroutineScope()
-    var checking by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<UpdateCheckResult?>(null) }
-    var selectedAsset by remember { mutableStateOf<String?>(null) }
-    var downloading by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf(0f) }
-    var progressText by remember { mutableStateOf("") }
-    var downloadResult by remember { mutableStateOf<DownloadResult?>(null) }
-
-    Column(modifier) {
-        GroupLabel("App update")
-        GroupCard {
-            ListRow(
-                "Current version", subtitle = BuildConfig.VERSION_NAME,
-                chevron = false, first = true,
-            )
-            ListRow(
-                if (checking) "Checking…" else "Check for updates",
-                subtitle = when (val r = result) {
-                    null -> "Checked against the release mirrors in order"
-                    is UpdateCheckResult.UpToDate -> "Up to date (${r.tagName} via ${r.mirror})"
-                    is UpdateCheckResult.Available -> "Version ${r.release.tagName} is available"
-                    is UpdateCheckResult.Failed ->
-                        "Check failed on every mirror — this does not mean you are up to date"
-                },
-                chevron = false,
-            ) {
-                if (!checking) {
-                    checking = true
-                    scope.launch {
-                        val r = Updater.checkForUpdateAsync(context)
-                        checking = false
-                        result = r
-                        selectedAsset = (r as? UpdateCheckResult.Available)
-                            ?.let { Updater.preferredApk(it.release)?.name }
-                        downloadResult = null
-                    }
-                }
-            }
-            if (onOpenMirrors != null) {
-                ListRow("Update mirrors", subtitle = "Release sources, checked in order") { onOpenMirrors() }
-            }
-        }
-
-        when (val r = result) {
-            null, is UpdateCheckResult.UpToDate -> Unit
-            is UpdateCheckResult.Failed -> {
-                GroupCard {
-                    if (r.failures.isEmpty()) {
-                        ListRow("No mirrors configured", subtitle = "Add one in Update mirrors", chevron = false, first = true)
-                    }
-                    r.failures.forEachIndexed { idx, f ->
-                        ListRow(f.mirror, subtitle = f.detail, chevron = false, first = idx == 0)
-                    }
-                }
-            }
-            is UpdateCheckResult.Available -> {
-                val release = r.release
-                if (r.failures.isNotEmpty()) {
-                    GroupLabel("Mirrors that failed first")
-                    GroupCard {
-                        r.failures.forEachIndexed { idx, f ->
-                            ListRow(f.mirror, subtitle = f.detail, chevron = false, first = idx == 0)
-                        }
-                    }
-                }
-                GroupLabel("Version ${release.tagName}")
-                GroupCard {
-                    val apks = release.assets.filter { it.name.endsWith(".apk", ignoreCase = true) }
-                    if (apks.isEmpty()) {
-                        ListRow(
-                            "No APK asset",
-                            subtitle = "This release has no .apk download on its mirror.",
-                            chevron = false, first = true,
-                        )
-                    }
-                    apks.forEachIndexed { idx, asset ->
-                        RadioRow(
-                            title = asset.name,
-                            subtitle = buildString {
-                                if (asset.sizeBytes > 0) append("${asset.sizeBytes / (1024 * 1024)} MB · ")
-                                append(Updater.verificationLabel(false, asset.digest != null))
-                            },
-                            selected = selectedAsset == asset.name,
-                        ) { selectedAsset = asset.name }
-                        if (idx == apks.lastIndex) Spacer(Modifier.height(4.dp))
-                    }
-                }
-                val chosen = release.assets.firstOrNull { it.name == selectedAsset }
-                    ?: Updater.preferredApk(release)
-                if (chosen != null) {
-                    if (downloading) {
-                        Text(
-                            progressText.ifBlank { "Downloading… ${(progress * 100).toInt()}%" },
-                            style = ShiinaType.Caption, color = c.ink3,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                    }
-                    ShiinaButton(
-                        if (downloading) "Downloading…" else "Download ${chosen.name}",
-                        {
-                            if (!downloading) {
-                                downloading = true
-                                downloadResult = null
-                                scope.launch {
-                                    val d = Updater.downloadAsync(
-                                        context, release, chosen,
-                                        onProgress = { done, total ->
-                                            progress = if (total > 0) done.toFloat() / total else 0f
-                                            progressText = if (total > 0) {
-                                                "Downloading… $done / $total bytes"
-                                            } else {
-                                                "Downloading… $done bytes"
-                                            }
-                                        },
-                                    )
-                                    downloading = false
-                                    downloadResult = d
-                                    // Even an unverified download is recorded as ready so the
-                                    // capsule can offer install with the honest warning label.
-                                    if (d is DownloadResult.Done && !d.verified) {
-                                        UpdateReadyStore.markReady(context, release.tagName, d.file, verified = false)
-                                    }
-                                }
-                            }
-                        },
-                        enabled = !downloading, large = false,
-                    )
-                }
-                when (val d = downloadResult) {
-                    null -> Unit
-                    is DownloadResult.Done -> {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            Updater.verificationLabel(d.verified, d.expectedDigest != null),
-                            style = ShiinaType.Caption,
-                            color = if (d.verified) c.ok else c.warn,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        ShiinaButton("Install ${release.tagName}", {
-                            when (val ir = Updater.install(context, d.file)) {
-                                is InstallResult.Opened -> Unit
-                                is InstallResult.Failed -> downloadResult = DownloadResult.Failed(ir.error)
-                            }
-                        }, large = false)
-                    }
-                    is DownloadResult.Failed -> {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            when (val e = d.error) {
-                                is UpdateError.ChecksumMismatch ->
-                                    "Checksum mismatch (expected ${e.expected.take(16)}…, got ${e.actual.take(16)}…). The file was deleted; install nothing."
-                                is UpdateError.SizeMismatch ->
-                                    "Download incomplete: release asset is ${e.expectedBytes} bytes, got ${e.actualBytes}. The file was deleted; install nothing."
-                                is UpdateError.InsufficientSpace ->
-                                    "Not enough free space to download ${sizeLabel(e.neededBytes)} (only ${sizeLabel(e.usableBytes)} free). Free some space, then try again."
-                                is UpdateError.InstallNotAllowed ->
-                                    "Android has not allowed Shiina to install packages yet. Grant it in system Settings → Apps → Shiina → Install unknown apps, then try again."
-                                is UpdateError.Http -> "Download failed: HTTP ${e.code}."
-                                is UpdateError.FileProviderMissing ->
-                                    "Cannot install: no FileProvider is declared in the manifest."
-                                is UpdateError.Network -> "Download failed: ${e.message}"
-                                is UpdateError.Io -> "Download failed: ${e.message}"
-                                else -> "Download failed."
-                            },
-                            style = ShiinaType.Caption, color = c.bad,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Mount contract (agent 1): push route for mirrors, e.g. from the RELEASES
- * page (`Feature.RELEASES`) via [UpdateRootSection]'s `onOpenMirrors`.
+ * Mirror editor, reached from the Update page's "Update mirrors" row
+ * (checklist #101: the Update page is the single update pipeline; the
+ * former Releases-page section that also opened this is gone).
  */
 @Composable
 fun UpdateMirrorsRoot(onBack: () -> Unit) {
@@ -1144,7 +959,7 @@ private fun downloadFailureText(e: UpdateError): String = when (e) {
  * install permission missing) instead of pretending success.
  */
 @Composable
-fun UpdateAppPage(onBack: () -> Unit) {
+fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
@@ -1229,8 +1044,26 @@ fun UpdateAppPage(onBack: () -> Unit) {
     val asset = available?.let { Updater.preferredApk(it.release) }
 
     PlainPage(title = "Update", onBack = onBack) {
+        // Checklist #101: the single update pipeline. The check-status line
+        // and the mirrors entry below carry over the former Releases-page
+        // section's honest reporting (up-to-date via which mirror, and the
+        // first-answer-wins order) without the second pipeline that used to
+        // sit there; the download + install below is unchanged.
         GroupCard {
             ListRow("This build", subtitle = BuildConfig.VERSION_NAME, chevron = false, first = true)
+            ListRow(
+                title = when (val r = result) {
+                    null -> "Checked against the release mirrors in order"
+                    is UpdateCheckResult.UpToDate -> "Up to date (${r.tagName} via ${r.mirror})"
+                    is UpdateCheckResult.Available -> "Version ${r.release.tagName} is available"
+                    is UpdateCheckResult.Failed ->
+                        "Check failed on every mirror - this does not mean you are up to date"
+                },
+                chevron = false,
+            )
+            if (onOpenMirrors != null) {
+                ListRow("Update mirrors", subtitle = "Release sources, checked in order") { onOpenMirrors() }
+            }
         }
         Spacer(Modifier.height(16.dp))
 

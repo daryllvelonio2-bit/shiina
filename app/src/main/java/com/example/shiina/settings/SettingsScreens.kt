@@ -1536,15 +1536,18 @@ fun AboutPage(version: String, build: String, onBack: () -> Unit, onLicenses: ()
         // (external links + the in-app update/release surfaces), instead of
         // the same rows split across two cards. Targets are unchanged:
         // UPDATE/RELEASES mount in-app update pages, SOURCE/DOWNLOAD/FEEDBACK
-        // open external targets via LinkPage, GUIDE mounts the Knowledge
-        // browser. "Download sources" shows its real target (NIM_URL, via
-        // SettingsLinks.downloadSources()) — it previously showed SOURCE_URL.
+        // open external targets directly via SettingsLinks.open (#98/#99/#102
+        // — the former LinkPage hop is gone; the Feature keys stay as
+        // resolvable aliases that re-open + pop, see FeaturePages), GUIDE
+        // mounts the Knowledge browser. "Download sources" shows its real
+        // target (NIM_URL, via SettingsLinks.downloadSources()) — it
+        // previously showed SOURCE_URL.
         GroupLabel("Project")
         GroupCard {
-            ListRow("Download sources", icon = ShiinaIcons.Globe, first = true, subtitle = NIM_URL) { onPlaceholder(Feature.DOWNLOAD) }
+            ListRow("Download sources", icon = ShiinaIcons.Globe, first = true, subtitle = NIM_URL) { SettingsLinks.open(context, SettingsLinks.downloadSources()) }
             ListRow("Release notes", icon = ShiinaIcons.Book, subtitle = RELEASES_URL) { onPlaceholder(Feature.RELEASES) }
-            ListRow("Send feedback", icon = ShiinaIcons.Chats) { onPlaceholder(Feature.FEEDBACK) }
-            ListRow("Source code", icon = ShiinaIcons.Link, subtitle = SOURCE_URL) { onPlaceholder(Feature.SOURCE) }
+            ListRow("Send feedback", icon = ShiinaIcons.Chats) { SettingsLinks.open(context, SettingsLinks.sendFeedback()) }
+            ListRow("Source code", icon = ShiinaIcons.Link, subtitle = SOURCE_URL) { SettingsLinks.open(context, SettingsLinks.sourceCode()) }
             ListRow("Guide", icon = ShiinaIcons.Book, subtitle = GUIDE_URL) { onPlaceholder(Feature.GUIDE) }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {

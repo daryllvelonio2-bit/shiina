@@ -200,7 +200,12 @@ internal fun searchHostTarget(destination: SettingsSearchDestination): String =
         SettingsSearchDestination.About -> "Route.About"
     }
 
-/** Real placeholder titles grepped from SettingsScreens.kt/ShiinaApp.kt today. */
+/** Real placeholder titles grepped from SettingsScreens.kt/ShiinaApp.kt today.
+ * Checklist #98/#99/#102: "Source code" / "Download sources" / "Send feedback"
+ * titles are kept here deliberately — the About rows no longer push them
+ * (they open directly), but the Feature keys stay resolvable aliases
+ * (UiCommands `open_*`, saved stacks) that re-open + pop via
+ * FeaturePages.ExternalLinkRedirect, so the titles are still real keys. */
 private val PLACEHOLDER_TITLES = setOf(
     "Advanced model settings", "App access", "Connect a computer",
     "Developer options", "Download sources", "Floating capsule",
