@@ -169,7 +169,21 @@ class ProjectStore private constructor(context: Context) {
         if (loaded) return
         loaded = true
         val raw = runCatching { file.readText() }.getOrNull() ?: return
-        for (record in decode(raw, KeystoreKeyCipher(DEFAULT_KEY_ALIAS))) projects[record.id] = record
+        val decoded = decode(raw, KeystoreKeyCipher(DEFAULT_KEY_ALIAS))
+        for (record in decoded) projects[record.id] = record
+        // IMP-133: a non-blank file that decoded to nothing is corrupt —
+        // quarantine it before the next persist overwrites it empty.
+        if (decoded.isEmpty() && raw.isNotBlank()) quarantineUnreadable()
+    }
+
+    /** Best-effort copy of an undecodable projects file beside the live
+     *  one. Never throws. */
+    private fun quarantineUnreadable() {
+        runCatching {
+            if (!file.isFile) return
+            val dest = File(file.parentFile, "$FILE.corrupt-${System.currentTimeMillis()}")
+            if (!dest.exists()) file.copyTo(dest, overwrite = false)
+        }
     }
 
     companion object {

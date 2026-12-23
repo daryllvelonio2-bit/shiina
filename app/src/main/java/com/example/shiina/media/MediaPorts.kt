@@ -326,7 +326,7 @@ object MediaHistoryStore {
                     add(ImageHistoryRow(id, o.optString("prompt"), path, o.optLong("createdAtMs", 0L)))
                 }
             }
-        }.getOrDefault(emptyList())
+        }.getOrElse { quarantine(f); emptyList() }
     }
 
     /** Appends a real row (file must exist on disk). Returns the stored row. */
@@ -372,7 +372,7 @@ object MediaHistoryStore {
                     )
                 }
             }
-        }.getOrDefault(emptyList())
+        }.getOrElse { quarantine(f); emptyList() }
     }
 
     fun appendVideo(
@@ -401,6 +401,16 @@ object MediaHistoryStore {
             }
         })
         return row
+    }
+
+    /** IMP-133: copy an undecodable history file aside before the next
+     *  append overwrites it with just the new row. Best-effort. */
+    private fun quarantine(file: File) {
+        runCatching {
+            if (!file.isFile) return
+            val dest = File(file.parentFile, "${file.name}.corrupt-${System.currentTimeMillis()}")
+            if (!dest.exists()) file.copyTo(dest, overwrite = false)
+        }
     }
 
     private fun writeJson(file: File, arr: JSONArray) {
