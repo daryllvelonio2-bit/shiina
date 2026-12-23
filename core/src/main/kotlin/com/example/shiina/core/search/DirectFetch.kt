@@ -17,6 +17,12 @@ class DirectFetch(private val client: OkHttpClient = NetProxy.shared.client()) :
     override suspend fun fetch(url: String): WebFetchResult {
         val target = WebFetch.parseUrl(url)
             ?: return WebFetchResult.Failure("invalid_url", "Enter an HTTP or HTTPS address.")
+        // IMP-160 SSRF guard: model-driven fetches must never reach
+        // loopback, LAN, link-local, or metadata addresses — resolve first
+        // and refuse if every address is local.
+        if (isLocalTarget(target.host)) {
+            return WebFetchResult.Failure("blocked_url", "Local and private addresses cannot be fetched by web_fetch.")
+        }
         val request = Request.Builder().url(target)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5")
@@ -66,6 +72,26 @@ class DirectFetch(private val client: OkHttpClient = NetProxy.shared.client()) :
     }
 
     internal data class ScriptSigns(val noscript: Boolean, val inlineScriptChars: Int)
+
+    /** True when [host] is a local/private/link-local literal or resolves
+     *  *only* to such addresses. Resolution failures count as local
+     *  (fail-closed): a name we cannot resolve must not be fetched. */
+    internal fun isLocalTarget(host: String): Boolean {
+        if (com.example.shiina.core.net.LocalHosts.isLocal(host)) return true
+        val bare = host.trim().trimStart('[').trimEnd(']')
+        // IP literals were judged by LocalHosts above; anything with a
+        // letter is a hostname and must resolve.
+        if (bare.any { it.isLetter() }) {
+            val addrs = runCatching { java.net.InetAddress.getAllByName(bare) }.getOrNull()
+                ?: return true
+            if (addrs.isEmpty()) return true
+            return addrs.all { a ->
+                a.isLoopbackAddress || a.isLinkLocalAddress || a.isSiteLocalAddress ||
+                    com.example.shiina.core.net.LocalHosts.isLocal(a.hostAddress ?: "")
+            }
+        }
+        return false
+    }
 
     companion object {
         /**
