@@ -2,6 +2,7 @@ package com.example.shiina.chat
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,16 +21,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -43,6 +48,8 @@ import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** P62 row title: place · title when either is recorded, else the source kind. */
 fun sourceTitleLine(src: AnswerSource): String =
@@ -71,7 +78,8 @@ fun sourceExcerptText(excerpt: String?): String? {
  */
 private const val SOURCE_THUMB_MAX_DIM_PX = 512
 
-/** Bounded thumbnail decode: bounds pass, then the smallest power-of-two sample fitting [SOURCE_THUMB_MAX_DIM_PX]. */
+/** Bounded thumbnail decode: bounds pass, then the smallest power-of-two sample fitting [SOURCE_THUMB_MAX_DIM_PX].
+ * IO-only helper (see [rememberSourceThumbImage]); never call during composition. */
 private fun decodeSourceThumbnail(png: ByteArray): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
@@ -81,6 +89,140 @@ private fun decodeSourceThumbnail(png: ByteArray): Bitmap? {
     while (longest / sample > SOURCE_THUMB_MAX_DIM_PX && sample < 1024) sample *= 2
     val opts = BitmapFactory.Options().apply { inSampleSize = sample }
     return BitmapFactory.decodeByteArray(png, 0, png.size, opts)
+}
+
+/** Full-res decode for the zoom dialog. Call only off-Main. */
+private fun decodeFullPng(png: ByteArray): Bitmap? =
+    runCatching { BitmapFactory.decodeByteArray(png, 0, png.size) }.getOrNull()
+
+/** Downsampled-to-[targetPx] decode, matching [decodeSampled] semantics elsewhere. Call only off-Main. */
+private fun decodeSampledTo(png: ByteArray, targetPx: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= targetPx && bounds.outHeight / (sample * 2) >= targetPx) {
+        sample *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeByteArray(png, 0, png.size, opts)
+}
+
+// IMP-012: stable decoded-thumbnail cache keyed by (runId, mediaId, targetPx).
+// `runId == null` is the legacy unscoped key (SourcePixelStore's null-run
+// frames / caller-supplied resolvers without a run). Keyed by ids, never by
+// ByteArray identity, so SourcePixelStore.get()'s copyOf() per call (and any
+// resolver returning a fresh array) can no longer bust remember() and force
+// a re-decode on every new frame. Bounded like AttachmentThumbCache:
+// 1/8 heap clamped to 4-16 MB. Process-wide, memory-only (no new persistence).
+internal data class SourceThumbKey(val runId: String?, val mediaId: Int, val targetPx: Int)
+
+internal object SourceThumbCache {
+    private val maxBytes = (Runtime.getRuntime().maxMemory() / 8).toInt()
+        .coerceIn(4 * 1024 * 1024, 16 * 1024 * 1024)
+    // Lazy so JVM unit tests of the pure miss-set logic never touch the
+    // android.util.LruCache stub (not mocked); on-device it inits on first use.
+    private val cache: LruCache<SourceThumbKey, ImageBitmap> by lazy {
+        object : LruCache<SourceThumbKey, ImageBitmap>(maxBytes) {
+            override fun sizeOf(key: SourceThumbKey, value: ImageBitmap): Int =
+                maxOf(1, value.width * value.height * 4)
+        }
+    }
+
+    // Bounded saw-miss set: LruCache cannot hold null values, so a
+    // missing/undecodable frame is remembered here instead of being
+    // re-resolved/re-decoded on every recomposition. A pixelVersion tick
+    // (a frame landed) clears the key — otherwise a frame persisted
+    // out-of-band (runs/<runId>/screens/, no pixelVersion bump) would
+    // stay hidden forever behind the miss. The set never grows past
+    // MAX_MISSES (oldest evicted first).
+    private const val MAX_MISSES = 512
+    private val missLock = Any()
+    private val missOrder = LinkedHashSet<SourceThumbKey>()
+
+    fun get(key: SourceThumbKey): ImageBitmap? = cache.get(key)
+
+    fun put(key: SourceThumbKey, value: ImageBitmap) {
+        cache.put(key, value)
+        synchronized(missLock) { missOrder.remove(key) }
+    }
+
+    /** True when this exact key was already resolved and decoded to nothing. */
+    val misses: Set<SourceThumbKey> get() = synchronized(missLock) { missOrder.toSet() }
+
+    fun recordMiss(key: SourceThumbKey) {
+        synchronized(missLock) {
+            missOrder.remove(key)
+            missOrder.add(key)
+            while (missOrder.size > MAX_MISSES) {
+                missOrder.remove(missOrder.first())
+            }
+        }
+    }
+
+    /** Forget a miss so the next producer run re-resolves (pixelVersion tick). */
+    fun clearMiss(key: SourceThumbKey) {
+        synchronized(missLock) { missOrder.remove(key) }
+    }
+}
+
+internal fun sourceThumbKeyString(runId: String?, mediaId: Int, targetPx: Int): String =
+    "${runId ?: ""}|$mediaId|$targetPx"
+
+/**
+ * Decoded source thumbnail/state for ([runId], [mediaId]) at [targetPx],
+ * resolved + decoded entirely off-Main ([Dispatchers.IO] does the
+ * `SourcePixelStore.get` copy/disk read plus the `BitmapFactory` decode),
+ * cached in [SourceThumbCache] under the stable [SourceThumbKey].
+ *
+ * The cache-hit path returns the cached [ImageBitmap] synchronously as the
+ * `produceState` initial value. A cached *miss* is not stored in the
+ * LruCache (LruCache rejects null values) — it lives in the bounded
+ * [SourceThumbCache.misses] set instead, so a genuinely missing/
+ * undecodable frame is not re-resolved/re-decoded on every recomposition
+ * within one `pixelVersion`, yet still becomes visible as soon as a later
+ * `pixelVersion` tick (or a changed key) re-runs the producer (the miss
+ * is cleared on a tick, so a frame persisted out-of-band after first
+ * resolution is never hidden forever). [resolve] is invoked on IO and may
+ * itself do disk reads (e.g. `RunEventsStore.screenFile(...).readBytes()`).
+ */
+@Composable
+internal fun rememberSourceThumbImage(
+    runId: String?,
+    mediaId: Int,
+    targetPx: Int,
+    pixelVersion: Long,
+    resolve: suspend () -> ByteArray?,
+): ImageBitmap? {
+    val key = SourceThumbKey(runId, mediaId, targetPx)
+    val resolveNow by rememberUpdatedState(resolve)
+    // IMP-012: changing pixelVersion means "a frame landed" — forget any
+    // stale miss so a frame persisted out-of-band (no version bump at
+    // first miss, then a tick from an unrelated put) still resolves.
+    LaunchedEffect(key, pixelVersion) {
+        if (pixelVersion != 0L) SourceThumbCache.clearMiss(key)
+    }
+    val img by produceState<ImageBitmap?>(
+        initialValue = SourceThumbCache.get(key),
+        key, pixelVersion,
+    ) {
+        val cached = SourceThumbCache.get(key)
+        if (cached != null) {
+            value = cached
+        } else if (key in SourceThumbCache.misses) {
+            value = null
+        } else {
+            value = withContext(Dispatchers.IO) {
+                runCatching {
+                    val png = resolveNow() ?: return@runCatching null
+                    val bmp = if (targetPx <= 0) decodeFullPng(png) else decodeSampledTo(png, targetPx)
+                    bmp?.asImageBitmap()
+                }.getOrNull()?.also { SourceThumbCache.put(key, it) }
+            }
+            if (value == null) SourceThumbCache.recordMiss(key)
+        }
+    }
+    return img
 }
 
 /**
@@ -98,7 +240,8 @@ private fun decodeSourceThumbnail(png: ByteArray): Bitmap? {
  * when no stored frame matches that source. A row with media ids but no
  * resolvable pixels and no fallback shows its excerpt and stays
  * untappable rather than silently doing nothing. Thumbnails decode
- * downsampled ([decodeSourceThumbnail]); zoom decodes full-res.
+ * downsampled off-Main (see [rememberSourceThumbImage]); zoom decodes
+ * full-res.
  */
 @Composable
 fun SourceScreen(
@@ -107,25 +250,54 @@ fun SourceScreen(
     modifier: Modifier = Modifier,
     excerpts: Map<Int, String> = emptyMap(),
     resolvePng: (Int) -> ByteArray? = { SourcePixelStore.get(it) },
+    runId: String? = null,
 ) {
     val c = LocalShiinaColors.current
+    // Zoom targets an id (resolved off-Main by SourceZoomDialog), never a
+    // ByteArray captured during composition.
+    var zoomedSourceId by remember { mutableStateOf<Int?>(null) }
     var zoomedPng by remember { mutableStateOf<ByteArray?>(null) }
+    val zoomResolveNow by rememberUpdatedState(resolvePng)
     // Re-read the store when a frame lands while this list is composed.
     val pixelVersion by SourcePixelStore.version.collectAsState()
     if (sources.isEmpty()) return
     Column(modifier) {
         Text("Sources", style = ShiinaType.Label, color = c.ink3)
         sources.forEach { src ->
-            val pixelsById = remember(src.obsId, src.mediaIds, pixelVersion) {
-                src.mediaIds.distinct().mapNotNull { id -> resolvePng(id)?.let { id to it } }
+            // IMP-012: stable per-(runId, mediaId) existence probe. With a
+            // runId the scoped bytes are resolved off-Main (see below); the
+            // unscoped legacy probe is a cheap in-memory/disk contains on
+            // [SourcePixelStore.has] — but `has` can still touch disk
+            // (File.isFile), so it must not run during composition either.
+            // Existence is therefore derived from the decoded thumbs'
+            // resolution below, keyed by a produceState per row, never by
+            // calling resolvePng on Main. `resolvedIds` holds ids whose
+            // bytes resolved (even if undecodable) so the excerpt rule and
+            // tap affordance match the pre-change behaviour.
+            val mediaIds = src.mediaIds.distinct()
+            val resolveNow by rememberUpdatedState(resolvePng)
+            val resolvedIds by produceState<Set<Int>>(
+                initialValue = emptySet(), mediaIds, pixelVersion, runId,
+            ) {
+                // All resolve/decode IO hops to Dispatchers.IO here.
+                value = withContext(Dispatchers.IO) {
+                    mediaIds.filter { id -> runCatching { resolveNow(id) != null }.getOrDefault(false) }.toSet()
+                }
             }
-            val firstPng = pixelsById.firstOrNull()?.second
-            val zoomable = firstPng != null || (onZoomSource != null && src.mediaIds.isNotEmpty())
+            val hasPixels = resolvedIds.isNotEmpty()
+            val zoomable = hasPixels || (onZoomSource != null && src.mediaIds.isNotEmpty())
             Row(
                 Modifier.fillMaxWidth().padding(top = 8.dp)
                     .then(
                         if (zoomable) Modifier.clickable {
-                            if (firstPng != null) zoomedPng = firstPng else onZoomSource?.invoke(src)
+                            val firstId = resolvedIds.firstOrNull()
+                            if (firstId != null) {
+                                // Zoom tap: bytes are fetched off-Main by the
+                                // dialog's own producer; request them async here
+                                // is unnecessary — the dialog re-resolves by id.
+                                zoomedPng = null
+                                zoomedSourceId = firstId
+                            } else onZoomSource?.invoke(src)
                         } else Modifier,
                     ),
                 verticalAlignment = Alignment.CenterVertically,
@@ -139,7 +311,7 @@ fun SourceScreen(
                         sourceStepLine(src),
                         style = ShiinaType.Hint, color = c.ink3,
                     )
-                    if (firstPng == null) {
+                    if (!hasPixels) {
                         // Shiina's rule: no held pixels -> the observed-text (transcript)
                         // excerpt stands in. When the caller recorded neither, say so
                         // instead of leaving a row that looks like it cites nothing.
@@ -157,22 +329,31 @@ fun SourceScreen(
                             )
                         }
                     }
-                    if (pixelsById.isNotEmpty()) {
+                    if (resolvedIds.isNotEmpty()) {
                         Row(
                             Modifier.padding(top = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            pixelsById.forEach { (id, png) ->
-                                // Downsampled: thumbnails never need the full frame.
-                                val bmp = remember(png) { decodeSourceThumbnail(png) }
-                                if (bmp != null) {
+                            resolvedIds.forEach { id ->
+                                // Downsampled: thumbnails never need the full
+                                // frame. Resolved + decoded off-Main, cached
+                                // under the stable (runId, mediaId, targetPx)
+                                // key — recomposition reuses the same bitmap.
+                                val thumb = rememberSourceThumbImage(
+                                    runId = runId,
+                                    mediaId = id,
+                                    targetPx = SOURCE_THUMB_MAX_DIM_PX,
+                                    pixelVersion = pixelVersion,
+                                    resolve = { resolveNow(id) },
+                                )
+                                if (thumb != null) {
                                     Image(
-                                        bitmap = bmp.asImageBitmap(),
+                                        bitmap = thumb,
                                         contentDescription = "Source screenshot $id",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.size(72.dp, 96.dp)
                                             .clip(RoundedCornerShape(8.dp))
-                                            .clickable { zoomedPng = png },
+                                            .clickable { zoomedSourceId = id },
                                     )
                                 }
                             }
@@ -185,18 +366,54 @@ fun SourceScreen(
             }
         }
     }
-    zoomedPng?.let { png -> SourceZoomDialog(png) { zoomedPng = null } }
+    val zoomId = zoomedSourceId
+    if (zoomId != null) {
+        // Bytes are resolved off-Main by the dialog's producer (resolve ->
+        // decode on IO); no ByteArray is held in composition state.
+        SourceZoomDialog(
+            runId = runId,
+            mediaId = zoomId,
+            resolve = { zoomResolveNow(zoomId) },
+            pixelVersion = pixelVersion,
+        ) { zoomedSourceId = null }
+    }
+    // Legacy byte-carrying zoom slot kept for compatibility with any caller
+    // that still sets zoomedPng via the row-tap fallback path.
+    zoomedPng?.let { png -> SourceZoomDialog(png = png) { zoomedPng = null } }
 }
 
+/**
+ * Full-res zoom dialog. Pixels are resolved + decoded off-Main (IO) via
+ * [rememberSourceThumbImage] at [targetPx] <= 0 (full decode) or, when a
+ * raw [png] is supplied directly, decoded in a [produceState] on IO too —
+ * no `BitmapFactory` decode ever runs during composition.
+ */
 @Composable
-private fun SourceZoomDialog(png: ByteArray, onClose: () -> Unit) {
-    val bmp = remember(png) { BitmapFactory.decodeByteArray(png, 0, png.size) }
+private fun SourceZoomDialog(
+    runId: String? = null,
+    mediaId: Int = -1,
+    resolve: (suspend () -> ByteArray?)? = null,
+    pixelVersion: Long = 0L,
+    png: ByteArray? = null,
+    onClose: () -> Unit,
+) {
+    val cacheKey = if (png != null) "png:${png.contentHashCode()}" else mediaId.toString()
+    val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = null, cacheKey,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val bytes = png ?: resolve?.invoke()
+                bytes?.let { decodeFullPng(it)?.asImageBitmap() }
+            }.getOrNull()
+        }
+    }
     // P62 zoom gestures: pinch (and two-finger pan) via the same
     // transformable pattern as the file viewer, double-tap toggles
     // fit <-> 2.5x, and the Close affordance dismisses (back also works
     // through the dialog). Panning is only applied while zoomed in.
-    var scale by remember(png) { mutableStateOf(1f) }
-    var offset by remember(png) { mutableStateOf(Offset.Zero) }
+    var scale by remember(cacheKey) { mutableStateOf(1f) }
+    var offset by remember(cacheKey) { mutableStateOf(Offset.Zero) }
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
         val next = (scale * zoomChange).coerceIn(1f, 6f)
         scale = next
@@ -209,7 +426,7 @@ private fun SourceZoomDialog(png: ByteArray, onClose: () -> Unit) {
         ) {
             if (bmp != null) {
                 Image(
-                    bitmap = bmp.asImageBitmap(), contentDescription = "Screenshot zoom",
+                    bitmap = bmp!!, contentDescription = "Screenshot zoom",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                         .graphicsLayer {
@@ -219,7 +436,7 @@ private fun SourceZoomDialog(png: ByteArray, onClose: () -> Unit) {
                             translationY = offset.y
                         }
                         .transformable(transformState)
-                        .pointerInput(png) {
+                        .pointerInput(cacheKey) {
                             detectTapGestures(
                                 onDoubleTap = {
                                     if (scale > 1f) {
@@ -260,11 +477,12 @@ fun SourceList(
     onZoomSource: ((AnswerSource) -> Unit)? = null,
     excerpts: Map<Int, String> = emptyMap(),
     resolvePng: (Int) -> ByteArray? = { SourcePixelStore.get(it) },
+    runId: String? = null,
 ) {
     GroupLabel("Sources")
     GroupCard {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            SourceScreen(sources, onZoomSource = onZoomSource, excerpts = excerpts, resolvePng = resolvePng)
+            SourceScreen(sources, onZoomSource = onZoomSource, excerpts = excerpts, resolvePng = resolvePng, runId = runId)
         }
     }
 }

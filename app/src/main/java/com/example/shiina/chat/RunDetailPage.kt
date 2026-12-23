@@ -95,6 +95,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -130,6 +131,15 @@ fun RunDetailPage(
     val screenshot by produceState<ByteArray?>(initialValue = null, taskId, mediaCount) {
         value = if (mediaCount > 0) state.liveScreenshotPng() else null
     }
+    // IMP-012: header thumb decodes off-Main (IO); bytes are not decoded
+    // during composition. Keyed by the resolved byte identity so a new
+    // frame re-decodes once.
+    val screenshotBmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = null, screenshot,
+    ) {
+        value = decodeBitmapOffMain(screenshot)
+    }
+    val runIdForSources = remember(taskId) { state.runIdFor(taskId) }
     PlainPage(title = "Run detail", onBack = onBack) {
         GroupCard {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
@@ -153,11 +163,11 @@ fun RunDetailPage(
         // preview buried in the process record.
         if (screenshot != null) {
             GroupLabel("Screenshot")
-            val bmp = remember(screenshot) { screenshot.decodeBitmap() }
+            val bmp = screenshotBmp
             if (bmp != null) {
                 Row(verticalAlignment = Alignment.Top) {
                     Image(
-                        bitmap = bmp.asImageBitmap(), contentDescription = "Run screenshot thumbnail",
+                        bitmap = bmp, contentDescription = "Run screenshot thumbnail",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(72.dp, 96.dp).clip(RoundedCornerShape(12.dp))
                             .clickable { zoomPng = screenshot },
@@ -188,9 +198,15 @@ fun RunDetailPage(
             .associateBy({ it.id }, { it.text })
         // P62: persisted frames back the in-memory pixel store, so frames
         // still resolve after the process (or its pixel cache) is gone.
+        // IMP-012: resolution is a database/disk-touching read — callers
+        // (SourceScreen, StepExpandedDetail) invoke `resolveFrame` only
+        // inside Dispatchers.IO producers, never during composition, and
+        // the decoded thumbnails are cached under the stable
+        // (runId, mediaId, targetPx) key. `runIdForSources` is read once
+        // (memoised) so the lambda captures a stable run id.
         val frameContext = LocalContext.current
         val resolveFrame: (Int) -> ByteArray? = { id ->
-            val rid = state.runIdFor(taskId)
+            val rid = runIdForSources
             SourcePixelStore.get(rid, id)
                 ?: rid?.let { RunEventsStore.screenFile(frameContext, it, id)?.readBytes() }
         }
@@ -200,6 +216,7 @@ fun RunDetailPage(
                 onZoomSource = if (screenshot != null) { { zoomPng = screenshot } } else null,
                 excerpts = excerpts,
                 resolvePng = resolveFrame,
+                runId = runIdForSources,
             )
         }
         if (steps.isNotEmpty()) {
@@ -232,7 +249,7 @@ fun RunDetailPage(
                                 )
                             }
                             if (expanded) {
-                                StepExpandedDetail(s, resolveFrame) { zoomPng = it }
+                                StepExpandedDetail(s, resolveFrame, runIdForSources) { zoomPng = it }
                             }
                         }
                     }
@@ -264,14 +281,36 @@ fun RunDetailPage(
         InteractiveOperationScreen(state = state, onClose = { takeOverVisible = false })
     }
     if (zoomPng != null) {
-        val bmp = remember(zoomPng) { zoomPng.decodeBitmap() }
+        // IMP-012: full-screen zoom payload decodes off-Main.
+        val bmp by produceState<Bitmap?>(initialValue = null, zoomPng) {
+            value = decodeBitmap(zoomPng)
+        }
         AgentFullscreenDialog(bmp = bmp, awaitingUser = false, onClose = { zoomPng = null })
     }
 }
 
-/** Full decode of recorded PNG bytes (thumbnails use [decodeSampled]). */
-private fun ByteArray?.decodeBitmap(): Bitmap? =
-    this?.let { BitmapFactory.decodeByteArray(it, 0, size) }
+/**
+ * IMP-012: off-Main decode for live/byte frames. Decodes on
+ * [Dispatchers.IO] and returns an [androidx.compose.ui.graphics.ImageBitmap];
+ * never called during composition. The recorded-frame path uses the
+ * stable `(runId, mediaId, targetPx)` cache in [SourceThumbCache] via
+ * [rememberSourceThumbImage] instead (see [StepExpandedDetail] /
+ * [SourceList] call sites).
+ */
+private suspend fun decodeBitmapOffMain(bytes: ByteArray?): androidx.compose.ui.graphics.ImageBitmap? =
+    bytes?.let { data ->
+        withContext(Dispatchers.IO) {
+            runCatching { BitmapFactory.decodeByteArray(data, 0, data.size)?.asImageBitmap() }.getOrNull()
+        }
+    }
+
+/** Retained for callers that need raw dimensions off-Main (decode on IO). */
+private suspend fun decodeBitmap(bytes: ByteArray?): Bitmap? =
+    bytes?.let { data ->
+        withContext(Dispatchers.IO) {
+            runCatching { BitmapFactory.decodeByteArray(data, 0, data.size) }.getOrNull()
+        }
+    }
 
 @Composable
 private fun DetailStat(label: String, value: String) {
@@ -300,6 +339,7 @@ private fun DetailLabel(text: String) {
 private fun StepExpandedDetail(
     s: TimelineStep,
     resolveFrame: (Int) -> ByteArray?,
+    runId: String? = null,
     onZoom: (ByteArray) -> Unit,
 ) {
     val c = LocalShiinaColors.current
@@ -307,6 +347,9 @@ private fun StepExpandedDetail(
     // fallback arrives at terminal): remember(id) alone would cache the
     // initial null for the life of this composition.
     val pixelVersion by SourcePixelStore.version.collectAsState()
+    // IMP-012: step-zoom targets an id; bytes resolve off-Main in the
+    // dialog producer below instead of being held in composition state.
+    var zoomStepId by remember(s.step) { mutableStateOf<Int?>(null) }
     SelectionContainer {
         Column {
             s.detail?.line()?.takeIf { it.isNotBlank() }?.let {
@@ -354,16 +397,31 @@ private fun StepExpandedDetail(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     s.mediaIds.forEach { id ->
-                        val png = remember(id, pixelVersion) { resolveFrame(id) }
-                        val thumb = remember(png) { png?.let { decodeSampled(it, 240) } }
-                        if (thumb != null && png != null) {
+                        // IMP-012: resolve + sampled decode entirely off-Main,
+                        // cached under (runId, mediaId, 240) so recomposition
+                        // and scroll-away/back reuse the same ImageBitmap.
+                        // The resolve itself runs on IO (disk read inside
+                        // resolveFrame) — never during composition.
+                        val thumb = rememberSourceThumbImage(
+                            runId = runId,
+                            mediaId = id,
+                            targetPx = 240,
+                            pixelVersion = pixelVersion,
+                            resolve = { resolveFrame(id) },
+                        )
+                        if (thumb != null) {
                             Image(
-                                bitmap = thumb.asImageBitmap(),
+                                bitmap = thumb,
                                 contentDescription = "Step ${s.step} screenshot",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.size(56.dp, 76.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onZoom(png) },
+                                    .clickable {
+                                        // Zoom: fetch bytes off-Main lazily via
+                                        // the dialog producer instead of holding
+                                        // them in composition state.
+                                        zoomStepId = id
+                                    },
                             )
                         }
                     }
@@ -371,9 +429,31 @@ private fun StepExpandedDetail(
             }
         }
     }
+    // IMP-012 step zoom: resolve bytes off-Main, then hand them through
+    // the existing onZoom byte channel (decoded off-Main by RunDetailPage).
+    val zoomId = zoomStepId
+    if (zoomId != null) {
+        val zoomResolveNow by rememberUpdatedState(resolveFrame)
+        val zoomBytes by produceState<ByteArray?>(initialValue = null, zoomId) {
+            value = withContext(Dispatchers.IO) {
+                runCatching { zoomResolveNow(zoomId) }.getOrNull()
+            }
+        }
+        zoomBytes?.let { bytes ->
+            LaunchedEffect(bytes) { onZoom(bytes) }
+        }
+        // Dismiss handled by the parent dialog closing; clear the local
+        // target so a recomposition does not re-fire onZoom with the same
+        // bytes repeatedly (the parent retains the zoom until closed).
+        LaunchedEffect(zoomBytes) {
+            if (zoomBytes != null) zoomStepId = null
+        }
+    }
 }
 
-/** Downsampled decode for step thumbnails (full decode only in the viewer). */
+/** Downsampled decode for step thumbnails (full decode only in the viewer).
+ * Retained as an IO-only helper: callers must invoke it off-Main
+ * ([Dispatchers.IO]); composition uses [rememberSourceThumbImage]. */
 private fun decodeSampled(png: ByteArray, targetPx: Int): Bitmap? {
     val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
     android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
@@ -474,13 +554,21 @@ fun AgentPip(
             delay(2_000L)
         }
     }
-    val bmp = remember(png) { png.decodeBitmap() }
-    LaunchedEffect(bmp?.width, bmp?.height, resized) {
-        if (!resized && bmp != null && bmp.width > 0 && bmp.height > 0) {
+    // IMP-012: live PiP frame decodes off-Main; the previous frame stays
+    // on screen while the next decodes on IO (produceState retains value).
+    val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = null, png,
+    ) {
+        val decoded = decodeBitmapOffMain(png)
+        if (decoded != null) value = decoded
+    }
+    val bmpValue = bmp
+    LaunchedEffect(bmpValue?.width, bmpValue?.height, resized) {
+        if (!resized && bmpValue != null && bmpValue.width > 0 && bmpValue.height > 0) {
             // Desktop view: landscape frames (desktop/web) start wide,
             // phone frames tall; height always follows the frame aspect.
-            widthDp = if (bmp.width > bmp.height) 320f else 260f
-            heightDp = (widthDp * bmp.height / bmp.width).coerceIn(130f, 480f)
+            widthDp = if (bmpValue.width > bmpValue.height) 320f else 260f
+            heightDp = (widthDp * bmpValue.height / bmpValue.width).coerceIn(130f, 480f)
         }
     }
     // Reopening from the collapsed chip always starts windowed.
@@ -540,8 +628,8 @@ fun AgentPip(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            if (bmp != null) {
-                Image(bmp.asImageBitmap(), contentDescription = "Live agent screen", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            if (bmpValue != null) {
+                Image(bmpValue, contentDescription = "Live agent screen", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             }
         }
         if (awaitingUser) {
@@ -591,7 +679,7 @@ fun AgentPip(
     }
     if (fullscreen) {
         AgentFullscreenDialog(
-            bmp = bmp,
+            bitmap = bmpValue,
             awaitingUser = awaitingUser,
             onClose = { fullscreen = false },
         )
@@ -651,6 +739,19 @@ private fun AgentFullscreenDialog(
     awaitingUser: Boolean,
     onClose: () -> Unit,
 ) {
+    // IMP-012: accept the already-decoded ImageBitmap path too (PiP live
+    // frame). Bitmap callers keep the legacy signature; the ImageBitmap
+    // overload below shares the same body via the bmp overload.
+    AgentFullscreenDialog(bitmap = bmp?.asImageBitmap(), awaitingUser = awaitingUser, onClose = onClose)
+}
+
+@Composable
+private fun AgentFullscreenDialog(
+    bitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    awaitingUser: Boolean,
+    onClose: () -> Unit,
+) {
+    val bmp = bitmap
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     DisposableEffect(Unit) {
@@ -697,14 +798,14 @@ private fun AgentFullscreenDialog(
         if (bmp != null) {
             if (rotated) {
                 Image(
-                    bitmap = bmp.asImageBitmap(), contentDescription = "Live agent screen, full screen",
+                    bitmap = bmp, contentDescription = "Live agent screen, full screen",
                     contentScale = ContentScale.FillBounds,
                     modifier = Modifier.fillMaxSize()
                         .rotatedFill(if (contentLandscape) 90f else -90f),
                 )
             } else {
                 Image(
-                    bitmap = bmp.asImageBitmap(), contentDescription = "Live agent screen, full screen",
+                    bitmap = bmp, contentDescription = "Live agent screen, full screen",
                     contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -914,7 +1015,14 @@ fun InteractiveOperationScreen(
                     delay(2_000L)
                 }
             }
-            val touchBmp = remember(touchPng) { touchPng.decodeBitmap() }
+            // IMP-012: live touch preview decodes off-Main (IO); previous
+            // frame retained while the next decodes.
+            val touchBmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+                initialValue = null, touchPng,
+            ) {
+                val decoded = decodeBitmapOffMain(touchPng)
+                if (decoded != null) value = decoded
+            }
             val manualNow by rememberUpdatedState(manual)
             val sessionNow by rememberUpdatedState(session)
             val isManualNow by rememberUpdatedState(isManual)
@@ -989,7 +1097,7 @@ fun InteractiveOperationScreen(
                 val bmp = touchBmp
                 if (bmp != null) {
                     Image(
-                        bmp.asImageBitmap(), contentDescription = "Live agent screen — tap to touch there",
+                        bmp, contentDescription = "Live agent screen — tap to touch there",
                         contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize(),
                     )
                 } else {
