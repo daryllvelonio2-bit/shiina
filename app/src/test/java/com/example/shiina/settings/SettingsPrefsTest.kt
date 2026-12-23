@@ -7,6 +7,12 @@ import org.junit.Test
  * JVM tests for the pure half of [SettingsPrefs]: JSON round-trip, defensive
  * defaults, value normalization and the usage label. The SharedPreferences
  * accessors need Android; everything tested here does not.
+ *
+ * #82 note: [SettingsSnapshot.floatingCapsule] is a mirror of the canonical
+ * capsule prefs (see [SettingsPrefs.getFloatingCapsule]). The JSON field
+ * stays so backup/restore and old documents round-trip; the Context-bound
+ * delegate is Android-bound, so only the pure mirror contract is asserted
+ * here (field round-trips through toJson/fromJson, never dropped).
  */
 class SettingsPrefsTest {
 
@@ -104,6 +110,16 @@ class SettingsPrefsTest {
         assertEquals(null, s.networkProxy)
         assertEquals(0, s.tokenCalls)
         assertEquals(0, s.tokenTotal)
+    }
+
+    @Test
+    fun floatingCapsuleMirrorRoundTripsAndDefaultsOff() {
+        // #82: the JSON mirror field still round-trips (backup compat) and
+        // still defaults off when absent/garbled; the canonical value is
+        // capsule prefs, reached only through the Context delegate.
+        assertEquals(true, fromJson(toJson(SettingsSnapshot(floatingCapsule = true))).floatingCapsule)
+        assertEquals(false, fromJson(toJson(SettingsSnapshot(floatingCapsule = false))).floatingCapsule)
+        assertEquals(false, SettingsSnapshot().floatingCapsule)
     }
 
     @Test

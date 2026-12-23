@@ -543,7 +543,11 @@ class AndroidSelfConfig(private val context: Context) : SelfConfig {
             com.example.shiina.ui.theme.ThemeStore.loadAccent(appContext).name.lowercase(),
             ShiinaAccent.entries.map { it.name.lowercase() }),
         SelfConfig.Option(KEY_CAPSULE, "Floating capsule",
-            if (SettingsPrefs.getFloatingCapsule(appContext)) "on" else "off", listOf("off", "on")),
+            // #82: read the canonical capsule prefs, not the settings
+            // document mirror (getFloatingCapsule delegates to the same
+            // store; spelling it out keeps this narration honest about
+            // which store the capsule actually runs from).
+            if (com.example.shiina.capsule.CapsuleShortcutsPrefs.isCapsuleEnabled(appContext)) "on" else "off", listOf("off", "on")),
         SelfConfig.Option(KEY_HEADER, "Default header",
             if (SettingsPrefs.getDefaultHeader(appContext)) "on" else "off", listOf("off", "on")),
     )
@@ -570,8 +574,8 @@ class AndroidSelfConfig(private val context: Context) : SelfConfig {
             }
             KEY_CAPSULE -> {
                 when (v) {
-                    "on", "true", "1" -> SettingsPrefs.setFloatingCapsule(appContext, true)
-                    "off", "false", "0" -> SettingsPrefs.setFloatingCapsule(appContext, false)
+                    "on", "true", "1" -> { SettingsPrefs.setFloatingCapsule(appContext, true); com.example.shiina.capsule.CapsuleStateHolder.fireSetEnabled(true) }
+                    "off", "false", "0" -> { SettingsPrefs.setFloatingCapsule(appContext, false); com.example.shiina.capsule.CapsuleStateHolder.fireSetEnabled(false) }
                     else -> return "capsule is one of off, on"
                 }
                 null

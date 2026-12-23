@@ -26,6 +26,11 @@ class CapsuleTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val now = !CapsuleShortcutsPrefs.isCapsuleEnabled(this)
+        // #82: the tile writes the canonical capsule prefs only. The
+        // settings-document mirror follows on the next SettingsPrefs.load/save
+        // (reconcileCapsule), so a background tile tap never pays a sealed
+        // document rewrite — and it stays correct because every reader goes
+        // through getFloatingCapsule/isCapsuleEnabled, never the mirror alone.
         CapsuleShortcutsPrefs.setCapsuleEnabled(this, now)
         CapsuleStateHolder.fireSetEnabled(now)
         // Cold-process path: no ShiinaApp registered actions to receive the

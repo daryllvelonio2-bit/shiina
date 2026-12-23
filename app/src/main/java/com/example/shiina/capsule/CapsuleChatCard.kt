@@ -297,15 +297,14 @@ fun CapsuleChatCard(
 
         Spacer(Modifier.height(10.dp))
 
-        // Actions: open-full (handoff), stop, close. All via holder callbacks.
+        // Actions: one open handoff (the former "Open full chat" +
+        // "Open Shiina" chips both resolved to popToChat() in the host;
+        // fireOpenFull still prefers onOpenFull when a host wires one),
+        // stop, close. All via holder callbacks.
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CapsuleActionChip(
-                label = "Open full chat",
-                onClick = { CapsuleStateHolder.fireOpenFull() },
-            )
-            CapsuleActionChip(
                 label = "Open Shiina",
-                onClick = { CapsuleStateHolder.fireOpenApp() },
+                onClick = { CapsuleStateHolder.fireOpenFull() },
             )
             Spacer(Modifier.weight(1f))
             Box(

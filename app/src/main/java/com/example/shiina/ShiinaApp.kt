@@ -241,7 +241,7 @@ fun ShiinaRoot() {
         settings.webSearch = p.webSearch
         settings.readNotifications = p.readNotifications
         settings.connectComputer = p.connectComputer
-        settings.floatingCapsule = if (p.floatingCapsule) "On" else "Off"
+        settings.floatingCapsule = if (SettingsPrefs.getFloatingCapsule(context)) "On" else "Off"
         settings.language = p.language
         settings.personaName = p.personaName
         settings.visionChoice = p.visionChoice

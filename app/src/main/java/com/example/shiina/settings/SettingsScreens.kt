@@ -200,9 +200,27 @@ class SettingsState {
     var connectComputer: Boolean
         get() = _snapshot.connectComputer
         set(value) = update { it.copy(connectComputer = value) }
+    /**
+     * #82: the capsule switch is owned by capsule prefs; this row value
+     * is a display mirror. [State.bind] hydrates it from the live prefs,
+     * and the setter (used only by the hydration in ShiinaApp) routes
+     * through [SettingsPrefs.setFloatingCapsule] when a context is bound,
+     * so the document mirror and the canonical capsule key can never
+     * disagree. Unbound (fresh state, before hydration) it reads the
+     * in-memory snapshot default.
+     */
     var floatingCapsule: String
         get() = if (_snapshot.floatingCapsule) "On" else "Off"
-        set(value) = update { it.copy(floatingCapsule = value.equals("On", ignoreCase = true)) }
+        set(value) {
+            val on = value.equals("On", ignoreCase = true)
+            val ctx = prefsContext
+            if (ctx != null) {
+                val written = SettingsPrefs.setFloatingCapsule(ctx, on)
+                update { it.copy(floatingCapsule = written) }
+            } else {
+                update { it.copy(floatingCapsule = on) }
+            }
+        }
     var language: String
         get() = _snapshot.language
         set(value) = update { it.copy(language = value) }

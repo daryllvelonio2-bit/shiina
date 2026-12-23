@@ -12,6 +12,11 @@ import org.junit.Test
  *
  * JVM-safety note: [CapsuleShortcutsPrefs] object init only builds the
  * fixed-slot list; no android.jar stub is called by the members tested.
+ *
+ * #82 note: the capsule-enabled delegate ([SettingsPrefs.getFloatingCapsule]
+ * -> capsule prefs + document mirror reconciliation) is Context-bound, so
+ * it has no JVM test here; the pure mirror contract lives in
+ * SettingsPrefsTest.floatingCapsuleMirrorRoundTripsAndDefaultsOff.
  */
 class CapsuleShortcutsPrefsTest {
 

@@ -68,9 +68,20 @@ data class CapsuleActions(
     val onSlotAction: ((slotId: String) -> Unit)? = null,
     val onSend: ((String) -> Unit)? = null,
     val onStop: (() -> Unit)? = null,
+    // Open-full/handoff is one job ("take me to Shiina"): [onOpenFull] is
+    // the preferred seam, [onOpenApp] its fallback (the host registers
+    // popToChat() for both today). The card shows a single "Open Shiina"
+    // chip firing [fireOpenFull]; this pair stays so a host that wires
+    // only onOpenApp still opens, and an unwired host still notes honestly.
     val onOpenFull: (() -> Unit)? = null,
     val onAnswer: ((String) -> Unit)? = null,
     val onDismissNeedsYou: (() -> Unit)? = null,
+    /**
+     * P175 handoff fallback (see [onOpenFull]): the host opens
+     * MainActivity. The capsule service itself never launches activities
+     * (a background service launching one is unreliable and would bypass
+     * host navigation).
+     */
     val onOpenApp: (() -> Unit)? = null,
     val onSetEnabled: ((Boolean) -> Unit)? = null,
     /**
