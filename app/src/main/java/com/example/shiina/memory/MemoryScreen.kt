@@ -1,6 +1,7 @@
 package com.example.shiina.memory
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,12 +13,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -37,14 +41,18 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.learn.memory.MemoryItem
 import com.example.shiina.core.learn.memory.MemoryKind
+import com.example.shiina.core.learn.memory.MemoryRecord
 import com.example.shiina.core.learn.memory.MemorySource
 import com.example.shiina.core.learn.memory.MemoryStatus
+import com.example.shiina.core.learn.memory.MetaView
+import com.example.shiina.core.learn.memory.RecordScope
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -57,7 +65,6 @@ import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
@@ -80,8 +87,15 @@ private fun categoryOf(item: MemoryItem): MemoryCategory =
             MemoryKind.procedure -> MemoryCategory.HowTos
         }
 
+/** The three jobs on the one Memory page (checklist #45): recall, triage, scope moves. */
+private enum class MemoryTab(val label: String) {
+    Memories("Memories"),
+    Inbox("Inbox"),
+    AutoSaved("Auto-saved"),
+}
+
 /**
- * The memory page (P143/P144).
+ * The memory page (P143/P144; deduped in checklist #45/#46).
  *
  * Mount contract for the host (agent 1): call [MemoryRoot]`(onBack)` —
  * e.g. replace the `Feature.MEMORY` branch's placeholder with
@@ -92,15 +106,22 @@ private fun categoryOf(item: MemoryItem): MemoryCategory =
  * legacy sealed blobs beside it are AES-GCM encrypted); nothing here
  * touches the memory files directly.
  *
- * With no memories the page is a single empty state — "Shiina doesn't
- * have any memories yet" plus a "Write one yourself" button — with a
- * search icon (only) in the top bar. With memories, they are grouped
- * under the five user-facing categories in [MemoryCategory], which map
- * onto core's three [MemoryKind]s (fact/preference/procedure); the
- * category is kept in the item's keywords so Projects/Automation stay
- * distinct in the list. Pending items are badged and counted (P150),
- * together with any skill import request queued in
- * [MemoryRuntime.openRequest] for the Skills import preview.
+ * One page, three segmented tabs (checklist #45/#46):
+ * - **Memories** — the five user-facing categories in [MemoryCategory]
+ *   (which map onto core's three [MemoryKind]s; the category is kept in
+ *   the item's keywords so Projects/Automation stay distinct), with
+ *   scope + folder filters instead of the separate folder browser
+ *   ([MemoryFolderRoot] is now a thin alias opening this page at the
+ *   requested scope). Scope is explicit on every row.
+ * - **Inbox** — saver proposals awaiting the 3-choice approval
+ *   ("Shiina noticed a few things…", Keep in session, Move to Global,
+ *   Deny) plus the queued skill-import count. Deny/forget/clear keep
+ *   their confirms and source context.
+ * - **Auto-saved** — facts saved as ACTIVE without a tap (15 s timeout),
+ *   tagged `auto-parked`, until the user moves them, keeps them
+ *   (untags), or denies them (30-day fingerprint).
+ * Scope moves are inline menus on each row (⋯ → "Move…"), never a
+ * dialog-within-a-dialog: the session list opens inline in the menu.
  * Task summaries (P144) are NOT listed here (Shiina parity): they are a
  * machine-written lookup cache ("do it like last time"), not user memory.
  * They live in the same runtime's encrypted task-memory store, are looked
@@ -108,14 +129,15 @@ private fun categoryOf(item: MemoryItem): MemoryCategory =
  * ([MemoryRuntime.wipeAll] clears both stores).
  */
 @Composable
-fun MemoryRoot(onBack: () -> Unit) {
+fun MemoryRoot(onBack: () -> Unit, initialScope: RecordScope? = null) {
     val context = LocalContext.current
     val runtime = remember(context) { MemoryRuntime.of(context) }
-    MemoryScreen(runtime = runtime, onBack = onBack)
+    MemoryScreen(runtime = runtime, onBack = onBack, initialScope = initialScope)
 }
 
 @Composable
-fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit) {
+fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit, initialScope: RecordScope? = null) {
+    val context = LocalContext.current
     val colors = LocalShiinaColors.current
     val scope = rememberCoroutineScope()
     val items by runtime.items().collectAsState(initial = emptyList())
@@ -131,6 +153,30 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit) {
     var showSearch by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showAdd by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf(MemoryTab.Memories) }
+    var scopeFilter by remember { mutableStateOf<RecordScope?>(initialScope) }
+    var folderFilter by remember { mutableStateOf("") }
+    // Scoped record views (folder reads) come from the same MemoryStoreDb
+    // the folder page used; the Memories tab filters its MemoryItems by
+    // matching each item to its record row. Tick re-reads after scoped writes.
+    var scopedTick by remember { mutableStateOf(0) }
+    var scopedRecords by remember { mutableStateOf<List<MetaView>>(emptyList()) }
+    LaunchedEffect(scopedTick, scopeFilter) {
+        withContext(Dispatchers.IO) {
+            val db = runtime.storeDb()
+            val sf = scopeFilter
+            scopedRecords = if (sf == null) {
+                val scopes = mutableListOf(RecordScope.Global)
+                runCatching {
+                    com.example.shiina.chat.ConversationStore.of(context).list()
+                        .forEach { scopes += RecordScope.Session(it.id) }
+                }
+                scopes.flatMap { db.forScope(it) }
+            } else {
+                db.forScope(sf)
+            }
+        }
+    }
 
     PlainPage(
         title = "Memory", onBack = onBack,
@@ -143,98 +189,162 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit) {
             }
         },
     ) {
-        // P6 pending inbox: saver proposals awaiting the 3-choice approval.
-        PendingInboxSection(runtime = runtime)
+        // Segmented tabs (checklist #45): one page, three jobs — the
+        // inbox and auto-saved sections no longer stack above the list.
+        MemoryTabBar(
+            tab = tab,
+            onSelect = { tab = it },
+            inboxCount = counts.pending,
+        )
+        Spacer(Modifier.height(12.dp))
         if (showSearch) {
             SearchField(value = query, onValueChange = { query = it }, placeholder = "Search memories")
             Spacer(Modifier.height(12.dp))
         }
-
-        if (items.isEmpty()) {
-            Spacer(Modifier.height(48.dp))
-            Text(
-                "Shiina doesn't have any memories yet",
-                style = ShiinaType.Body, color = colors.ink2, textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            )
-            Spacer(Modifier.height(24.dp))
-            ShiinaButton(text = "Write one yourself", onClick = { showAdd = true })
-            notice?.let { FooterNote(it) }
-        } else {
-            val trimmedQuery = query.trim()
-            val filtered = if (trimmedQuery.isEmpty()) items else items.filter { item ->
-                item.content.contains(trimmedQuery, ignoreCase = true) ||
-                    categoryOf(item).label.contains(trimmedQuery, ignoreCase = true) ||
-                    item.keywords.any { it.contains(trimmedQuery, ignoreCase = true) }
-            }
-            if (filtered.isEmpty()) {
-                Text(
-                    "No memories match your search.",
-                    style = ShiinaType.Body, color = colors.ink2, textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
+        when (tab) {
+            MemoryTab.Memories -> {
+                ScopeFilterBar(
+                    scopeFilter = scopeFilter,
+                    onScope = { scopeFilter = it; folderFilter = "" },
+                    folderFilter = folderFilter,
+                    onFolder = { folderFilter = it },
+                    onAddFolder = { name ->
+                        // IMP-152: creating a folder must NOT rename anything — the old
+                        // renameFolder(scope, "", path) moved every root record into the
+                        // new folder. Folders are paths; an empty folder exists simply
+                        // by being a filter target.
+                        folderFilter = name.trim().trim('/')
+                    },
                 )
-            } else {
-                MemoryCategory.entries.forEach { category ->
-                    val categoryItems = filtered.filter { categoryOf(it) == category }
-                    if (categoryItems.isNotEmpty()) {
-                        MemorySection(
-                            label = category.label,
-                            items = categoryItems,
-                            onEdit = { editing = it },
-                            onDelete = { deleting = it },
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            ShiinaButton(text = "Write one yourself", onClick = { showAdd = true }, large = false)
-
-            if (pendingImports > 0 || counts.pending > 0) {
-                GroupLabel("Waiting on this device")
-                GroupCard {
-                    if (pendingImports > 0) {
-                        ListRow(
-                            "Import requests",
-                            subtitle = "$pendingImports queued — open Skills to preview the shared skill",
-                            chevron = false, first = true,
-                        )
-                    }
-                    if (counts.pending > 0) {
-                        ListRow(
-                            "Pending approvals",
-                            subtitle = if (counts.pending == 1) {
-                                "1 procedure waiting for your approval below"
-                            } else {
-                                "${counts.pending} procedures waiting for your approval below"
-                            },
-                            chevron = false, first = pendingImports == 0,
-                        )
-                    }
-                }
-            }
-
-            // P144: task summaries are deliberately not listed on this page
-            // (Shiina parity — lookup cache, not user memory); "Clear all memory"
-            // still deletes them via MemoryRuntime.wipeAll().
-            Spacer(Modifier.height(8.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { confirmClear = true }) {
+                ScopedRecordsSection(
+                    runtime = runtime,
+                    scopeFilter = scopeFilter,
+                    folderFilter = folderFilter,
+                    tick = scopedTick,
+                    onTick = { scopedTick++ },
+                    onOpenFolder = { folderFilter = it },
+                )
+                if (items.isEmpty()) {
+                    Spacer(Modifier.height(48.dp))
                     Text(
-                        "Clear all memory", style = ShiinaType.Caption,
-                        color = colors.bad,
+                        "Shiina doesn't have any memories yet",
+                        style = ShiinaType.Body, color = colors.ink2, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     )
+                    Spacer(Modifier.height(24.dp))
+                    ShiinaButton(text = "Write one yourself", onClick = { showAdd = true })
+                    notice?.let { FooterNote(it) }
+                } else {
+                    val trimmedQuery = query.trim()
+                    var filtered = if (trimmedQuery.isEmpty()) items else items.filter { item ->
+                        item.content.contains(trimmedQuery, ignoreCase = true) ||
+                            categoryOf(item).label.contains(trimmedQuery, ignoreCase = true) ||
+                            item.keywords.any { it.contains(trimmedQuery, ignoreCase = true) }
+                    }
+                    scopeFilter?.let { sf ->
+                        val sfWire = sf.wire
+                        filtered = filtered.filter { item ->
+                            val recScope = runCatching { item.source.conversationId }
+                                .getOrNull()
+                            // MemoryItem carries no scope; its conversationId is the
+                            // session scope when set, else Global. The scoped record
+                            // views above (folder browser / inbox) read MemoryStoreDb
+                            // directly; here we keep the filter by wire for clarity.
+                            val wire = if (recScope.isNullOrBlank()) RecordScope.Global.wire else "session:$recScope"
+                            wire == sfWire
+                        }
+                    }
+                    if (folderFilter.isNotBlank()) {
+                        // Folder = a path inside one scope. Global MemoryItems keep
+                        // their id as the record id (SqliteMemoryPersistence.put),
+                        // so the folder filter matches item -> record by id; the
+                        // scoped browser below lists session-scope records too.
+                        filtered = filtered.filter { item ->
+                            val rec = scopedRecords.firstOrNull { it.id == item.id }
+                            rec != null && rec.folder == folderFilter
+                        }
+                    }
+                    if (filtered.isEmpty()) {
+                        Text(
+                            if (folderFilter.isNotBlank()) "No memories in \u201c$folderFilter\u201d."
+                            else "No memories match your search.",
+                            style = ShiinaType.Body, color = colors.ink2, textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
+                        )
+                    } else {
+                        MemoryCategory.entries.forEach { category ->
+                            val categoryItems = filtered.filter { categoryOf(it) == category }
+                            if (categoryItems.isNotEmpty()) {
+                                MemorySection(
+                                    label = category.label,
+                                    items = categoryItems,
+                                    onEdit = { editing = it },
+                                    onDelete = { deleting = it },
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    ShiinaButton(text = "Write one yourself", onClick = { showAdd = true }, large = false)
+
+                    if (pendingImports > 0 || counts.pending > 0) {
+                        GroupLabel("Waiting on this device")
+                        GroupCard {
+                            if (pendingImports > 0) {
+                                ListRow(
+                                    "Import requests",
+                                    subtitle = "$pendingImports queued — open Skills to preview the shared skill",
+                                    chevron = false, first = true,
+                                )
+                            }
+                            if (counts.pending > 0) {
+                                ListRow(
+                                    "Pending approvals",
+                                    subtitle = if (counts.pending == 1) {
+                                        "1 procedure waiting for your approval in the Inbox tab"
+                                    } else {
+                                        "${counts.pending} procedures waiting for your approval in the Inbox tab"
+                                    },
+                                    chevron = false, first = pendingImports == 0,
+                                    onClick = { tab = MemoryTab.Inbox },
+                                )
+                            }
+                        }
+                    }
+
+                    // P144: task summaries are deliberately not listed on this page
+                    // (Shiina parity — lookup cache, not user memory); "Clear all memory"
+                    // still deletes them via MemoryRuntime.wipeAll().
+                    Spacer(Modifier.height(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { confirmClear = true }) {
+                            Text(
+                                "Clear all memory", style = ShiinaType.Caption,
+                                color = colors.bad,
+                            )
+                        }
+                    }
+                    notice?.let { FooterNote(it) }
+                    // IMP-151 honesty: live records are plaintext SQLite inside the
+                    // backup-excluded memory/ directory; sealed blobs beside them
+                    // are AES-GCM. Do not claim the whole store is encrypted.
+                    FooterNote("Memories stay on this device only (excluded from cloud backup).")
                 }
             }
-            notice?.let { FooterNote(it) }
-            // IMP-151 honesty: live records are plaintext SQLite inside the
-            // backup-excluded memory/ directory; sealed blobs beside them
-            // are AES-GCM. Do not claim the whole store is encrypted.
-            FooterNote("Memories stay on this device only (excluded from cloud backup).")
+            MemoryTab.Inbox -> {
+                PendingInboxSection(runtime = runtime, onOpenAutoSaved = { tab = MemoryTab.AutoSaved })
+            }
+            MemoryTab.AutoSaved -> {
+                AutoSavedSection(runtime = runtime)
+            }
         }
     }
 
     if (showAdd) {
-        AddMemoryDialog(
+        MemoryEditDialog(
+            title = "Write one yourself",
+            initial = "" to "",
+            initialCategory = MemoryCategory.AboutYou,
             onDismiss = { showAdd = false },
             onSave = { content, category ->
                 showAdd = false
@@ -257,8 +367,11 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit) {
     }
 
     editing?.let { item ->
-        EditMemoryDialog(
-            item = item,
+        val initial = remember(item.id) { splitMemoryContent(item.content) }
+        MemoryEditDialog(
+            title = "Edit memory",
+            initial = initial,
+            initialCategory = categoryOf(item),
             onDismiss = { editing = null },
             onSave = { content, category ->
                 editing = null
@@ -336,6 +449,145 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit) {
     }
 }
 
+/** Segmented tab bar: Memories / Inbox (count badge) / Auto-saved. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MemoryTabBar(tab: MemoryTab, onSelect: (MemoryTab) -> Unit, inboxCount: Int) {
+    val colors = LocalShiinaColors.current
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        MemoryTab.entries.forEach { t ->
+            val label = when (t) {
+                MemoryTab.Memories -> t.label
+                MemoryTab.Inbox -> if (inboxCount > 0) "Inbox ($inboxCount)" else t.label
+                MemoryTab.AutoSaved -> t.label
+            }
+            SelectChip(label, selected = tab == t) { onSelect(t) }
+        }
+    }
+}
+
+/**
+ * Scope + folder filters (checklist #46): the folder browser's scope is a
+ * filter here, never a separate page. Scope choices open inline; the
+ * folder row lists subfolders of the selected scope (from the store's
+ * metadata) plus "All folders". Creating a folder just targets the
+ * filter (IMP-152) — no rename.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ScopeFilterBar(
+    scopeFilter: RecordScope?,
+    onScope: (RecordScope?) -> Unit,
+    folderFilter: String,
+    onFolder: (String) -> Unit,
+    onAddFolder: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = LocalShiinaColors.current
+    // Sessions for the inline scope menu (conversation titles, newest first
+    // as the store lists them).
+    val sessions = remember(context) {
+        runCatching { com.example.shiina.chat.ConversationStore.of(context).list() }
+            .getOrDefault(emptyList())
+    }
+    var scopeMenu by remember { mutableStateOf(false) }
+    var folderMenu by remember { mutableStateOf(false) }
+    var showNewFolder by remember { mutableStateOf(false) }
+    // Subfolders of the selected scope, from the store metadata index.
+    var subs by remember(scopeFilter) { mutableStateOf<List<Pair<String, Int>>>(emptyList()) }
+    LaunchedEffect(scopeFilter) {
+        withContext(Dispatchers.IO) {
+            val db = MemoryRuntime.of(context).storeDb()
+            subs = (scopeFilter ?: RecordScope.Global).let { db.subfolders(it, "") }
+        }
+    }
+    val scopeLabel = when (scopeFilter) {
+        null -> "All scopes"
+        RecordScope.Global -> "Global"
+        is RecordScope.Session -> {
+            val id = scopeFilter.conversationId
+            sessions.firstOrNull { it.id == id }?.title?.ifBlank { "Session" }
+                ?: "Session"
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                SelectChip(scopeLabel, selected = scopeFilter != null) { scopeMenu = true }
+                DropdownMenu(expanded = scopeMenu, onDismissRequest = { scopeMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(if (scopeFilter == null) "✓ All scopes" else "All scopes") },
+                        onClick = { scopeMenu = false; onScope(null) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(scopeLabelFor(RecordScope.Global, sessions)) },
+                        onClick = { scopeMenu = false; onScope(RecordScope.Global) },
+                    )
+                    if (sessions.isEmpty()) {
+                        DropdownMenuItem(
+                            text = { Text("No sessions yet", color = colors.ink3) },
+                            onClick = { scopeMenu = false },
+                            enabled = false,
+                        )
+                    }
+                    sessions.forEach { conv ->
+                        val s = RecordScope.Session(conv.id)
+                        DropdownMenuItem(
+                            text = { Text(scopeLabelFor(s, sessions)) },
+                            onClick = { scopeMenu = false; onScope(s) },
+                        )
+                    }
+                }
+            }
+            Box {
+                val folderLabel = if (folderFilter.isBlank()) "All folders" else folderFilter
+                SelectChip(folderLabel, selected = folderFilter.isNotBlank()) { folderMenu = true }
+                DropdownMenu(expanded = folderMenu, onDismissRequest = { folderMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(if (folderFilter.isBlank()) "✓ All folders" else "All folders") },
+                        onClick = { folderMenu = false; onFolder("") },
+                    )
+                    subs.forEach { (path, count) ->
+                        DropdownMenuItem(
+                            text = { Text("$path ($count)") },
+                            onClick = { folderMenu = false; onFolder(path) },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("New folder…") },
+                        onClick = { folderMenu = false; showNewFolder = true },
+                    )
+                }
+            }
+            if (scopeFilter != null || folderFilter.isNotBlank()) {
+                TextButton(onClick = { onScope(null); onFolder("") }) {
+                    Text("Clear filters", color = colors.accent)
+                }
+            }
+        }
+    }
+    if (showNewFolder) {
+        NamePromptDialog("New folder", hint = "Folder name") { name ->
+            showNewFolder = false
+            if (name.isNotBlank()) onAddFolder(name)
+        }
+    }
+}
+
+private fun scopeLabelFor(scope: RecordScope, sessions: List<com.example.shiina.core.chat.ConversationRecord>): String =
+    when (scope) {
+        RecordScope.Global -> "Global"
+        is RecordScope.Session -> {
+            val title = sessions.firstOrNull { it.id == scope.conversationId }?.title.orEmpty()
+            if (title.isBlank()) "Session" else title
+        }
+    }
+
+
 @Composable
 private fun MemorySection(
     label: String,
@@ -406,8 +658,8 @@ private fun MemoryInputBox(
     autofocus: Boolean = false,
 ) {
     val colors = LocalShiinaColors.current
-    val focusRequester = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
-    androidx.compose.runtime.LaunchedEffect(autofocus) { if (autofocus) runCatching { focusRequester.requestFocus() } }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(autofocus) { if (autofocus) runCatching { focusRequester.requestFocus() } }
     BasicTextField(
         value = value, onValueChange = onValueChange, singleLine = singleLine,
         textStyle = ShiinaType.Body.copy(color = colors.ink),
@@ -450,23 +702,30 @@ private fun splitMemoryContent(content: String): Pair<String, String> {
     return if (at < 0) trimmed to "" else trimmed.substring(0, at).trim() to trimmed.substring(at + 1).trim()
 }
 
+/**
+ * The one add/edit dialog (dedupe: formerly AddMemoryDialog + EditMemoryDialog
+ * duplicated the whole form). Title autofocuses (IMP-064).
+ */
 @Composable
-private fun AddMemoryDialog(
+private fun MemoryEditDialog(
+    title: String,
+    initial: Pair<String, String>,
+    initialCategory: MemoryCategory,
     onDismiss: () -> Unit,
     onSave: (content: String, category: MemoryCategory) -> Unit,
 ) {
     val colors = LocalShiinaColors.current
-    var title by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(MemoryCategory.AboutYou) }
+    var titleText by remember { mutableStateOf(initial.first) }
+    var description by remember { mutableStateOf(initial.second) }
+    var category by remember { mutableStateOf(initialCategory) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Write one yourself", style = ShiinaType.Title, color = colors.ink) },
+        title = { Text(title, style = ShiinaType.Title, color = colors.ink) },
         text = {
             Column {
                 MemoryCategoryPicker(selected = category, onSelect = { category = it })
                 Spacer(Modifier.height(16.dp))
-                MemoryInputBox("Title", title, { title = it }, autofocus = true)
+                MemoryInputBox("Title", titleText, { titleText = it }, autofocus = true)
                 Spacer(Modifier.height(10.dp))
                 MemoryInputBox(
                     "Description", description, { description = it },
@@ -476,8 +735,8 @@ private fun AddMemoryDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onSave(memoryContentOf(title, description), category) },
-                enabled = memoryContentOf(title, description).isNotEmpty(),
+                onClick = { onSave(memoryContentOf(titleText, description), category) },
+                enabled = memoryContentOf(titleText, description).isNotEmpty(),
             ) { Text("Save", color = colors.accent) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.ink2) } },
@@ -486,151 +745,115 @@ private fun AddMemoryDialog(
 }
 
 @Composable
-private fun EditMemoryDialog(
-    item: MemoryItem,
-    onDismiss: () -> Unit,
-    onSave: (content: String, category: MemoryCategory) -> Unit,
+private fun NamePromptDialog(
+    title: String,
+    hint: String,
+    initial: String = "",
+    onDismiss: () -> Unit = {},
+    onConfirm: (String) -> Unit,
 ) {
     val colors = LocalShiinaColors.current
-    val initial = remember(item.id) { splitMemoryContent(item.content) }
-    var title by remember(item.id) { mutableStateOf(initial.first) }
-    var description by remember(item.id) { mutableStateOf(initial.second) }
-    var category by remember(item.id) { mutableStateOf(categoryOf(item)) }
+    var value by remember { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit memory", style = ShiinaType.Title, color = colors.ink) },
+        title = { Text(title, style = ShiinaType.Title, color = colors.ink) },
         text = {
-            Column {
-                MemoryCategoryPicker(selected = category, onSelect = { category = it })
-                Spacer(Modifier.height(16.dp))
-                MemoryInputBox("Title", title, { title = it }, autofocus = true)
-                Spacer(Modifier.height(10.dp))
-                MemoryInputBox(
-                    "Description", description, { description = it },
-                    singleLine = false, minHeight = 84.dp,
-                )
-            }
+            MemoryInputBox(hint, value, { value = it }, autofocus = true)
         },
-        confirmButton = {
-            TextButton(
-                onClick = { onSave(memoryContentOf(title, description), category) },
-                enabled = memoryContentOf(title, description).isNotEmpty(),
-            ) { Text("Save", color = colors.accent) }
-        },
+        confirmButton = { TextButton(onClick = { onConfirm(value) }) { Text("Save", color = colors.accent) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.ink2) } },
         containerColor = colors.surface,
     )
 }
 
 /**
- * Auto-saved: facts saved as ACTIVE memory without a tap (15 s timeout),
- * tagged `auto-parked` — listed here until the user moves them to
- * Global/Session, keeps them (untag), or denies them (30-day
- * fingerprint). Below: saver proposals still awaiting approval.
+ * Inline "move to…" menu (checklist #45/#46): Global + every session,
+ * opened in place from a row's ⋯ menu — never a separate picker dialog.
+ * [onMove] receives the destination scope; folder moves keep the
+ * record's current folder unless [folder] is given (folder rows pass
+ * the destination folder).
  */
 @Composable
-private fun PendingInboxSection(runtime: MemoryRuntime) {
+private fun MoveToMenuItems(
+    currentScope: RecordScope,
+    currentFolder: String,
+    folder: String? = null,
+    onMove: (RecordScope, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = LocalShiinaColors.current
+    val sessions = remember(context) {
+        runCatching { com.example.shiina.chat.ConversationStore.of(context).list() }
+            .getOrDefault(emptyList())
+    }
+    val destFolder = folder ?: currentFolder
+    DropdownMenuItem(
+        text = { Text(scopeLabelFor(RecordScope.Global, sessions)) },
+        onClick = { onMove(RecordScope.Global, destFolder); onDismiss() },
+    )
+    if (sessions.isEmpty()) {
+        DropdownMenuItem(
+            text = { Text("No sessions yet", color = colors.ink3) },
+            onClick = { onDismiss() },
+            enabled = false,
+        )
+    }
+    sessions.forEach { conv ->
+        val s = RecordScope.Session(conv.id)
+        DropdownMenuItem(
+            text = { Text(scopeLabelFor(s, sessions)) },
+            onClick = { onMove(s, destFolder); onDismiss() },
+        )
+    }
+}
+
+/**
+ * Inbox: saver proposals still awaiting approval (checklist #45 tab).
+ * Keep in session (stays in its scope, approved), Move to Global
+ * (moved then approved — moveRecord renames on collision, so the new
+ * id is approved), Deny (30-day fingerprint + pending delete). The
+ * source quote context stays on every row.
+ */
+@Composable
+private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> Unit) {
     val context = LocalContext.current
     val colors = LocalShiinaColors.current
     var tick by remember { mutableStateOf(0) }
-    var pending by remember(tick) { mutableStateOf<List<com.example.shiina.core.learn.memory.MetaView>>(emptyList()) }
-    var autoSaved by remember(tick) { mutableStateOf<List<com.example.shiina.core.learn.memory.MetaView>>(emptyList()) }
-    var sessionPickerFor by remember { mutableStateOf<com.example.shiina.core.learn.memory.MetaView?>(null) }
+    var pending by remember(tick) { mutableStateOf<List<MetaView>>(emptyList()) }
+    var autoCount by remember(tick) { mutableStateOf(0) }
+    var moveMenuFor by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(tick) {
         withContext(Dispatchers.IO) {
             val db = runtime.storeDb()
-            // Pending scopes: global + every session scope present in the
-            // metadata index (pendingFor per known scope; kept cheap).
-            val scopes = mutableListOf(com.example.shiina.core.learn.memory.RecordScope.Global)
-            pending = scopes.flatMap { db.pendingFor(it) }
-            // Session scopes: discover from active+pending metadata via search scope list is
-            // not exposed; folder browser covers sessions. Inbox shows global
-            // proposals plus the open conversation's (if any) via extra query below.
-            val extra = runCatching {
+            val scopes = mutableListOf(RecordScope.Global)
+            scopes += runCatching {
                 com.example.shiina.chat.ConversationStore.of(context).list()
-                    .flatMap { db.pendingFor(com.example.shiina.core.learn.memory.RecordScope.Session(it.id)) }
+                    .map { RecordScope.Session(it.id) }
             }.getOrDefault(emptyList())
-            pending = (pending + extra).distinctBy { it.id }
-            // Auto-saved = ACTIVE rows tagged auto-parked, across all scopes.
-            val allScopes = mutableListOf<com.example.shiina.core.learn.memory.RecordScope>(com.example.shiina.core.learn.memory.RecordScope.Global)
-            runCatching {
-                com.example.shiina.chat.ConversationStore.of(context).list()
-                    .forEach { allScopes += com.example.shiina.core.learn.memory.RecordScope.Session(it.id) }
-            }
-            autoSaved = db.activeTagged(allScopes, "auto-parked")
+            pending = scopes.flatMap { db.pendingFor(it) }.distinctBy { "${it.scope.wire}:${it.id}" }
+            autoCount = db.activeTagged(scopes, "auto-parked").size
         }
     }
-    if (autoSaved.isNotEmpty()) {
-        GroupCard(note = "Auto-saved") {
+    if (autoCount > 0) {
+        TextButton(onClick = onOpenAutoSaved) {
+            Text("$autoCount auto-saved — review in the Auto-saved tab", color = colors.accent)
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+    if (pending.isEmpty()) {
+        GroupCard {
             Column(Modifier.padding(16.dp)) {
+                Text("Nothing waiting.", style = ShiinaType.Body, color = colors.ink2)
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    "Saved automatically when nobody answered in time. Active memory — move it to Global or a session, keep it, or deny it.",
-                    style = ShiinaType.Body, color = colors.ink,
+                    "Things Shiina noticed will appear here for your approval.",
+                    style = ShiinaType.Caption, color = colors.ink3,
                 )
-                Spacer(Modifier.height(10.dp))
-                autoSaved.forEach { meta ->
-                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                        Text("${meta.subject}.${meta.predicate} = ${meta.obj}", style = ShiinaType.Body, color = colors.ink)
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            "Auto-saved · ${meta.scope.wire}",
-                            style = ShiinaType.Caption, color = colors.ink3,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = {
-                                val db = runtime.storeDb()
-                                db.moveRecord(meta.scope, meta.id, com.example.shiina.core.learn.memory.RecordScope.Global, meta.folder)
-                                tick++
-                            }) { Text("Move to Global") }
-                            TextButton(onClick = { sessionPickerFor = meta }) { Text("Move to Session…") }
-                            TextButton(onClick = {
-                                val db = runtime.storeDb()
-                                db.setTags(meta.scope, meta.id, meta.tags.filter { it != "auto-parked" })
-                                tick++
-                            }) { Text("Keep") }
-                            TextButton(onClick = {
-                                val db = runtime.storeDb()
-                                db.deny(meta.scope, meta.subject, meta.predicate, meta.obj)
-                                db.deleteRecord(meta.scope, meta.id)
-                                tick++
-                            }) { Text("Deny", color = colors.bad) }
-                        }
-                    }
-                }
             }
         }
-        Spacer(Modifier.height(16.dp))
+        return
     }
-    sessionPickerFor?.let { meta ->
-        AlertDialog(
-            onDismissRequest = { sessionPickerFor = null },
-            title = { Text("Move to session") },
-            text = {
-                Column {
-                    val sessions = runCatching { com.example.shiina.chat.ConversationStore.of(context).list() }.getOrDefault(emptyList())
-                    if (sessions.isEmpty()) {
-                        Text("No sessions yet.", style = ShiinaType.Body, color = colors.ink2)
-                    }
-                    sessions.forEach { conv ->
-                        TextButton(onClick = {
-                            val db = runtime.storeDb()
-                            db.moveRecord(
-                                meta.scope, meta.id,
-                                com.example.shiina.core.learn.memory.RecordScope.Session(conv.id),
-                                meta.folder,
-                            )
-                            sessionPickerFor = null
-                            tick++
-                        }) { Text(conv.title.ifBlank { "New chat" }) }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { sessionPickerFor = null }) { Text("Cancel") } },
-        )
-    }
-    if (pending.isEmpty()) return
     GroupCard(note = "Waiting for you") {
         Column(Modifier.padding(16.dp)) {
             Text("Shiina noticed a few things worth remembering.", style = ShiinaType.Body, color = colors.ink)
@@ -645,7 +868,7 @@ private fun PendingInboxSection(runtime: MemoryRuntime) {
                         style = ShiinaType.Caption, color = colors.ink3,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = {
                             val db = runtime.storeDb()
                             db.approvePending(meta.id)
@@ -657,11 +880,36 @@ private fun PendingInboxSection(runtime: MemoryRuntime) {
                             // (moveRecord renames on collision).
                             val rec = db.readRecord(meta.scope, meta.id)
                             val newId = if (rec != null) {
-                                db.moveRecord(meta.scope, meta.id, com.example.shiina.core.learn.memory.RecordScope.Global, rec.folder) ?: meta.id
+                                db.moveRecord(meta.scope, meta.id, RecordScope.Global, rec.folder) ?: meta.id
                             } else meta.id
                             db.approvePending(newId)
                             tick++
                         }) { Text("Move to Global") }
+                        // Inline scope menu (no picker dialog): "Move…" opens
+                        // the session list in place; picking one moves AND
+                        // approves in that scope.
+                        Box {
+                            TextButton(onClick = { moveMenuFor = meta.id }) { Text("Move…") }
+                            DropdownMenu(
+                                expanded = moveMenuFor == meta.id,
+                                onDismissRequest = { moveMenuFor = null },
+                            ) {
+                                MoveToMenuItems(
+                                    currentScope = meta.scope,
+                                    currentFolder = meta.folder,
+                                    onMove = { dest, destFolder ->
+                                        val db = runtime.storeDb()
+                                        val rec = db.readRecord(meta.scope, meta.id)
+                                        val newId = if (rec != null) {
+                                            db.moveRecord(meta.scope, meta.id, dest, destFolder) ?: meta.id
+                                        } else meta.id
+                                        db.approvePending(newId)
+                                        tick++
+                                    },
+                                    onDismiss = { moveMenuFor = null },
+                                )
+                            }
+                        }
                         TextButton(onClick = {
                             val db = runtime.storeDb()
                             db.deny(meta.scope, meta.subject, meta.predicate, meta.obj)
@@ -675,3 +923,471 @@ private fun PendingInboxSection(runtime: MemoryRuntime) {
     }
     Spacer(Modifier.height(16.dp))
 }
+
+/**
+ * Auto-saved: facts saved as ACTIVE memory without a tap (15 s timeout),
+ * tagged `auto-parked` — listed here until the user moves them to
+ * Global/Session (inline menu), keeps them (untag), or denies them
+ * (30-day fingerprint). Scope moves are inline; no picker dialog.
+ */
+@Composable
+private fun AutoSavedSection(runtime: MemoryRuntime) {
+    val context = LocalContext.current
+    val colors = LocalShiinaColors.current
+    var tick by remember { mutableStateOf(0) }
+    var autoSaved by remember(tick) { mutableStateOf<List<MetaView>>(emptyList()) }
+    var moveMenuFor by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(tick) {
+        withContext(Dispatchers.IO) {
+            val db = runtime.storeDb()
+            val scopes = mutableListOf(RecordScope.Global)
+            runCatching {
+                com.example.shiina.chat.ConversationStore.of(context).list()
+                    .forEach { scopes += RecordScope.Session(it.id) }
+            }
+            autoSaved = db.activeTagged(scopes, "auto-parked")
+        }
+    }
+    if (autoSaved.isEmpty()) {
+        GroupCard {
+            Column(Modifier.padding(16.dp)) {
+                Text("Nothing auto-saved.", style = ShiinaType.Body, color = colors.ink2)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Facts Shiina saved automatically when nobody answered in time will appear here.",
+                    style = ShiinaType.Caption, color = colors.ink3,
+                )
+            }
+        }
+        return
+    }
+    GroupCard(note = "Auto-saved") {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                "Saved automatically when nobody answered in time. Active memory — move it to Global or a session, keep it, or deny it.",
+                style = ShiinaType.Body, color = colors.ink,
+            )
+            Spacer(Modifier.height(10.dp))
+            autoSaved.forEach { meta ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Text("${meta.subject}.${meta.predicate} = ${meta.obj}", style = ShiinaType.Body, color = colors.ink)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "Auto-saved · ${meta.scope.wire}",
+                        style = ShiinaType.Caption, color = colors.ink3,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            val db = runtime.storeDb()
+                            db.moveRecord(meta.scope, meta.id, RecordScope.Global, meta.folder)
+                            tick++
+                        }) { Text("Move to Global") }
+                        Box {
+                            TextButton(onClick = { moveMenuFor = meta.id }) { Text("Move…") }
+                            DropdownMenu(
+                                expanded = moveMenuFor == meta.id,
+                                onDismissRequest = { moveMenuFor = null },
+                            ) {
+                                MoveToMenuItems(
+                                    currentScope = meta.scope,
+                                    currentFolder = meta.folder,
+                                    onMove = { dest, destFolder ->
+                                        val db = runtime.storeDb()
+                                        db.moveRecord(meta.scope, meta.id, dest, destFolder)
+                                        tick++
+                                    },
+                                    onDismiss = { moveMenuFor = null },
+                                )
+                            }
+                        }
+                        TextButton(onClick = {
+                            val db = runtime.storeDb()
+                            db.setTags(meta.scope, meta.id, meta.tags.filter { it != "auto-parked" })
+                            tick++
+                        }) { Text("Keep") }
+                        TextButton(onClick = {
+                            val db = runtime.storeDb()
+                            db.deny(meta.scope, meta.subject, meta.predicate, meta.obj)
+                            db.deleteRecord(meta.scope, meta.id)
+                            tick++
+                        }) { Text("Deny", color = colors.bad) }
+                    }
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+}
+
+/**
+ * Scoped-record browser (former folder page, checklist #46): the records
+ * of the selected scope/folder as ⋯-menu rows — Open/Edit, Pin, Move…
+ * (inline session list), Rename/Delete folder, New folder/memory,
+ * Paste here / Paste to session… — all in place, no separate page.
+ * Cut/paste clipboard state is the same [MemoryClipboard] the folder
+ * page used, so a cut here pastes there and vice versa. Shown only
+ * when a scope or folder filter is active (the unfiltered Memories
+ * list above is the default view); otherwise it stays collapsed to a
+ * single "Browse folders" row so nothing is hidden.
+ */
+@Composable
+private fun ScopedRecordsSection(
+    runtime: MemoryRuntime,
+    scopeFilter: RecordScope?,
+    folderFilter: String,
+    tick: Int,
+    onTick: () -> Unit,
+    onOpenFolder: (String) -> Unit = {},
+) {
+    val context = LocalContext.current
+    val colors = LocalShiinaColors.current
+    var expanded by remember(scopeFilter, folderFilter) { mutableStateOf(scopeFilter != null || folderFilter.isNotBlank()) }
+    val scope = scopeFilter ?: RecordScope.Global
+    var localTick by remember { mutableStateOf(0) }
+    val effectiveTick = tick + localTick
+    fun refresh() { localTick++; onTick() }
+    var records by remember(scope, folderFilter, effectiveTick) { mutableStateOf<List<MetaView>>(emptyList()) }
+    var subs by remember(scope, folderFilter, effectiveTick) { mutableStateOf<List<Pair<String, Int>>>(emptyList()) }
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    var creatingFolder by remember { mutableStateOf(false) }
+    var creatingRecord by remember { mutableStateOf(false) }
+    var renamingFolder by remember { mutableStateOf<String?>(null) }
+    var deletingFolder by remember { mutableStateOf<String?>(null) }
+    var deletingRecord by remember { mutableStateOf<MetaView?>(null) }
+    var editingRecord by remember { mutableStateOf<MetaView?>(null) }
+    var sessionPicker by remember { mutableStateOf(false) }
+
+    LaunchedEffect(scope, folderFilter, effectiveTick) {
+        withContext(Dispatchers.IO) {
+            val db = runtime.storeDb()
+            records = db.forScope(scope, folderFilter.ifBlank { null })
+            subs = db.subfolders(scope, folderFilter)
+        }
+    }
+
+    fun db() = runtime.storeDb()
+    fun cutLabel(): String? = when (val cut = MemoryClipboard.cut) {
+        is MemoryClipboard.Cut.Record -> "Cut: ${cut.id}"
+        is MemoryClipboard.Cut.FolderCut -> "Cut folder: ${cut.folder}"
+        null -> null
+    }
+
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (expanded) "Folders in ${scopeLabelFor(scope, sessionsOf(context))}"
+                else "Browse folders",
+                style = ShiinaType.Body, color = colors.ink,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                if (expanded) "Hide" else "Show",
+                style = ShiinaType.Caption, color = colors.accent,
+            )
+        }
+        if (!expanded) {
+            return@Column
+        }
+        cutLabel()?.let { label ->
+            Text(label, style = ShiinaType.Hint, color = colors.accent, modifier = Modifier.padding(bottom = 8.dp))
+        }
+        // Folder-scoped ⋯ actions (new folder/memory, paste) live on the
+        // section header row so they stay one tap from the browser.
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                TextButton(onClick = { menuFor = "root" }) { Text("⋯") }
+                DropdownMenu(expanded = menuFor == "root", onDismissRequest = { menuFor = null }) {
+                    DropdownMenuItem(text = { Text("New folder") }, onClick = { menuFor = null; creatingFolder = true })
+                    DropdownMenuItem(text = { Text("New memory") }, onClick = { menuFor = null; creatingRecord = true })
+                    if (MemoryClipboard.cut != null) {
+                        DropdownMenuItem(text = { Text("Paste here") }, onClick = {
+                            menuFor = null
+                            val cut = MemoryClipboard.cut
+                            if (cut != null) {
+                                val d = db()
+                                when (cut) {
+                                    is MemoryClipboard.Cut.Record -> d.moveRecord(cut.from, cut.id, scope, folderFilter)
+                                    is MemoryClipboard.Cut.FolderCut -> d.moveFolder(cut.from, cut.folder, scope, folderFilter)
+                                }
+                                MemoryClipboard.cut = null
+                                refresh()
+                            }
+                        })
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Paste to session…") },
+                        onClick = { menuFor = null; sessionPicker = true },
+                    )
+                }
+            }
+            Text(
+                "Records in ${scopeLabelFor(scope, sessionsOf(context))}${if (folderFilter.isNotBlank()) " · $folderFilter" else ""}",
+                style = ShiinaType.Caption, color = colors.ink3,
+            )
+        }
+        if (subs.isEmpty() && records.isEmpty()) {
+            GroupCard {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Nothing here yet.", style = ShiinaType.Body, color = colors.ink2)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Use ⋯ to add a folder or a memory. Memories saved in this session show up here.",
+                        style = ShiinaType.Caption, color = colors.ink3,
+                    )
+                }
+            }
+        } else {
+            GroupCard {
+                Column {
+                    subs.forEach { (path, count) ->
+                        val name = path.substringAfterLast('/')
+                        Box {
+                            ListRow(
+                                title = name,
+                                subtitle = "$count memories",
+                                icon = ShiinaIcons.Folder,
+                                onClick = { onOpenFolder(path) },
+                                trailing = {
+                                    Box(
+                                        Modifier.size(40.dp)
+                                            .clickable(role = Role.Button) { menuFor = "folder:$path" },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("⋯", style = ShiinaType.Body, color = colors.ink3)
+                                    }
+                                },
+                            )
+                            DropdownMenu(expanded = menuFor == "folder:$path", onDismissRequest = { menuFor = null }) {
+                                DropdownMenuItem(text = { Text("Open") }, onClick = {
+                                    menuFor = null
+                                    onOpenFolder(path)
+                                })
+                                DropdownMenuItem(text = { Text("Move") }, onClick = {
+                                    menuFor = null
+                                    MemoryClipboard.cut = MemoryClipboard.Cut.FolderCut(scope, path)
+                                    refresh()
+                                })
+                                DropdownMenuItem(text = { Text("Rename") }, onClick = { menuFor = null; renamingFolder = path })
+                                DropdownMenuItem(text = { Text("Delete") }, onClick = { menuFor = null; deletingFolder = path })
+                            }
+                        }
+                    }
+                    records.forEach { rec ->
+                        Box {
+                            ListRow(
+                                title = "${rec.subject}.${rec.predicate}",
+                                subtitle = rec.obj,
+                                icon = ShiinaIcons.Doc,
+                                onClick = { editingRecord = rec },
+                                trailing = {
+                                    Box(
+                                        Modifier.size(40.dp)
+                                            .clickable(role = Role.Button) { menuFor = rec.id },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("⋯", style = ShiinaType.Body, color = colors.ink3)
+                                    }
+                                },
+                            )
+                            DropdownMenu(expanded = menuFor == rec.id, onDismissRequest = { menuFor = null }) {
+                                DropdownMenuItem(text = { Text(if (rec.pinned) "Unpin" else "Pin") }, onClick = {
+                                    menuFor = null
+                                    db().setPinned(scope, rec.id, !rec.pinned)
+                                    refresh()
+                                })
+                                DropdownMenuItem(text = { Text("Edit") }, onClick = { menuFor = null; editingRecord = rec })
+                                DropdownMenuItem(text = { Text("Move") }, onClick = {
+                                    menuFor = null
+                                    MemoryClipboard.cut = MemoryClipboard.Cut.Record(scope, rec.folder, rec.id)
+                                    refresh()
+                                })
+                                DropdownMenuItem(text = { Text("Delete") }, onClick = { menuFor = null; deletingRecord = rec })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (creatingFolder) {
+        NamePromptDialog("New folder", hint = "Folder name") { name ->
+            creatingFolder = false
+            if (name.isNotBlank()) {
+                // IMP-152: creating a folder must NOT rename anything.
+                refresh()
+            }
+        }
+    }
+    if (creatingRecord) {
+        RecordEditDialog(
+            title = "New memory",
+            initialSubject = "user", initialPredicate = "", initialObj = "",
+        ) { subject, predicate, obj ->
+            creatingRecord = false
+            db().put(scope, MemoryRecord(
+                id = "", subject = subject, predicate = predicate, obj = obj,
+                folder = folderFilter, sourceType = "manual", body = "$subject $predicate $obj",
+            ))
+            refresh()
+        }
+    }
+    renamingFolder?.let { path ->
+        NamePromptDialog("Rename folder", hint = path.substringAfterLast('/'), initial = path.substringAfterLast('/')) { name ->
+            renamingFolder = null
+            if (name.isNotBlank()) {
+                val parent = path.substringBeforeLast('/', "")
+                val target = if (parent.isBlank()) name.trim('/') else "$parent/${name.trim('/')}"
+                db().renameFolder(scope, path, target)
+                refresh()
+            }
+        }
+    }
+    deletingFolder?.let { path ->
+        AlertDialog(
+            onDismissRequest = { deletingFolder = null },
+            title = { Text("Delete folder?") },
+            text = { Text("“$path” and everything in it will be deleted.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deletingFolder = null
+                    db().deleteFolder(scope, path)
+                    refresh()
+                }) { Text("Delete", color = colors.bad) }
+            },
+            dismissButton = { TextButton(onClick = { deletingFolder = null }) { Text("Cancel") } },
+        )
+    }
+    deletingRecord?.let { rec ->
+        AlertDialog(
+            onDismissRequest = { deletingRecord = null },
+            title = { Text("Delete memory?") },
+            text = { Text("${rec.subject}.${rec.predicate} = ${rec.obj}") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deletingRecord = null
+                    db().deleteRecord(scope, rec.id)
+                    refresh()
+                }) { Text("Delete", color = colors.bad) }
+            },
+            dismissButton = { TextButton(onClick = { deletingRecord = null }) { Text("Cancel") } },
+        )
+    }
+    editingRecord?.let { rec ->
+        RecordEditDialog(
+            title = "Edit memory",
+            initialSubject = rec.subject, initialPredicate = rec.predicate, initialObj = rec.obj,
+        ) { subject, predicate, obj ->
+            editingRecord = null
+            val full = db().readRecord(scope, rec.id)
+            if (full != null) {
+                db().put(scope, full.copy(subject = subject, predicate = predicate, obj = obj, body = "$subject $predicate $obj"))
+            }
+            refresh()
+        }
+    }
+    if (sessionPicker) {
+        SessionPickerDialog(
+            onDismiss = { sessionPicker = false },
+            onPick = { sessionId ->
+                sessionPicker = false
+                val cut = MemoryClipboard.cut ?: return@SessionPickerDialog
+                val d = db()
+                when (cut) {
+                    is MemoryClipboard.Cut.Record -> d.moveRecord(cut.from, cut.id, RecordScope.Session(sessionId), "")
+                    is MemoryClipboard.Cut.FolderCut -> d.moveFolder(cut.from, cut.folder, RecordScope.Session(sessionId), "")
+                }
+                MemoryClipboard.cut = null
+                refresh()
+            },
+        )
+    }
+}
+
+/** Subject/predicate/value editor (former folder page's MemoryRecordDialog). */
+@Composable
+private fun RecordEditDialog(
+    title: String,
+    initialSubject: String,
+    initialPredicate: String,
+    initialObj: String,
+    onDismiss: () -> Unit = {},
+    onConfirm: (String, String, String) -> Unit,
+) {
+    val colors = LocalShiinaColors.current
+    var subject by remember { mutableStateOf(initialSubject) }
+    var predicate by remember { mutableStateOf(initialPredicate) }
+    var obj by remember { mutableStateOf(initialObj) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, style = ShiinaType.Title, color = colors.ink) },
+        text = {
+            Column {
+                LabeledField("Subject", subject) { subject = it }
+                Spacer(Modifier.height(10.dp))
+                LabeledField("Predicate", predicate) { predicate = it }
+                Spacer(Modifier.height(10.dp))
+                LabeledField("Value", obj) { obj = it }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(subject.trim(), predicate.trim(), obj.trim()) },
+                enabled = subject.isNotBlank() && predicate.isNotBlank() && obj.isNotBlank(),
+            ) { Text("Save", color = colors.accent) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.ink2) } },
+        containerColor = colors.surface,
+    )
+}
+
+@Composable
+private fun LabeledField(label: String, value: String, onChange: (String) -> Unit) {
+    val colors = LocalShiinaColors.current
+    Column {
+        Text(label, style = ShiinaType.Label, color = colors.ink3)
+        Spacer(Modifier.height(4.dp))
+        MemoryInputBox(label, value, onChange)
+    }
+}
+
+@Composable
+private fun SessionPickerDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val context = LocalContext.current
+    val colors = LocalShiinaColors.current
+    val sessions = remember(context) { com.example.shiina.chat.ConversationStore.of(context).list() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Paste to session", style = ShiinaType.Title, color = colors.ink) },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                if (sessions.isEmpty()) {
+                    Text("No sessions yet.", style = ShiinaType.Body, color = colors.ink2)
+                }
+                Column {
+                    sessions.forEach { s ->
+                        Text(
+                            s.title.ifBlank { "New chat" },
+                            style = ShiinaType.Body, color = colors.ink,
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable { onPick(s.id) }
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.ink2) } },
+        containerColor = colors.surface,
+    )
+}
+
+private fun sessionsOf(context: android.content.Context): List<com.example.shiina.core.chat.ConversationRecord> =
+    runCatching { com.example.shiina.chat.ConversationStore.of(context).list() }.getOrDefault(emptyList())

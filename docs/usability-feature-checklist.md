@@ -100,7 +100,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Low — nothing to collapse.
 
-- [ ] 2. Model setup — `Route.ModelSetup` → `ModelSetupPage` (`setup/Onboarding.kt`)
+- [x] 2. Model setup — `Route.ModelSetup` → `ModelSetupPage` (`setup/Onboarding.kt`)
   - Purpose: connect a first provider and pick the main model.
   - Current flow: "Providers" row → full providers flow → back; role card appears only after a provider exists; "Next" disabled until a main model is picked; "Later" and "Skip setup" both exit.
   - Friction: navigate-away-and-back to add a provider; two exit labels ("Later", "Skip setup") for one action; disabled "Next" with no stated reason on-screen beyond helper text.
@@ -304,7 +304,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
 
 ## Teach, skills, knowledge
 
-- [ ] 26. Teach — `Route.Teach` → `TeachRoot` (`skills/TeachScreen.kt`)
+- [x] 26. Teach — `Route.Teach` → `TeachRoot` (`skills/TeachScreen.kt`)
   - Purpose: teach Shiina a repeatable skill, by demonstration or by writing steps.
   - Current flow: "Teach me once" (Start demonstration → Finish → per-step rows "Step N", Annotate step…) vs "Write it down instead" (instruction field, Example steps, Add a step, Save as skill); Pause/Resume during capture.
   - Friction: two full modes for one job; step-by-step annotation is required-feeling busywork; the same skill ends up described twice (goal text + steps).
@@ -346,7 +346,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none — sections keep their own routes/keys.
   - Priority: Med — one extra tap on every voice change.
 
-- [ ] 31. Speech input (Speech models) — `Feature.SPEECH_MODELS` → `SpeechInputScreen` (`voice/SpeechInputPage.kt`)
+- [x] 31. Speech input (Speech models) — `Feature.SPEECH_MODELS` → `SpeechInputScreen` (`voice/SpeechInputPage.kt`)
   - Purpose: pick how the mic button transcribes: off, on-device, a pack, or a provider service.
   - Current flow: mode choice (Off / This phone / vendor); vendor form fields Endpoint, Model, Language, Key; "Try this service" (handshake test, no audio), Edit/Delete per service, "Add provider", "Save provider".
   - Friction: button cluster — mode picker + provider CRUD + test/edit/delete all on one page; the same endpoint/model/key form reappears in Read aloud (#32) and Voice services (#33).
@@ -354,7 +354,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: keys are sealed credentials — keep masking; "no audio sent" test copy must stay with the test action.
   - Priority: High — core setup for a headline feature, form duplicated 3×.
 
-- [ ] 32. Read aloud (Voice model) — `Feature.VOICE_MODEL` → `ReadAloudScreen` (`voice/ReadAloudPage.kt`)
+- [x] 32. Read aloud (Voice model) — `Feature.VOICE_MODEL` → `ReadAloudScreen` (`voice/ReadAloudPage.kt`)
   - Purpose: pick the TTS engine/voice/speed and when replies are spoken.
   - Current flow: Off/This phone/provider modes; Engine picker, Voice field, Speed row, multiline test-text field ("Read this text"), "Try this voice", "When to read" mode, cross-link "Add provider" to the services form.
   - Friction: five decisions (mode, engine, voice, speed, when) plus a free-text test box on one page; provider mode detours to a different page to enter the key (#33).
@@ -362,7 +362,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none beyond keeping the "Read every answer aloud" explicit opt-in.
   - Priority: High — most-decisions-per-screen voice page.
 
-- [ ] 33. Voice services — `Feature.VOICE_SERVICES` → `VoiceServicesScreen` (`voice/VoiceServices.kt`)
+- [x] 33. Voice services — `Feature.VOICE_SERVICES` → `VoiceServicesScreen` (`voice/VoiceServices.kt`)
   - Purpose: manage custom STT/TTS services and fallbacks.
   - Current flow: custom services list (Kind, Enabled, Test endpoint, Edit/Delete), fallback toggles for STT and TTS, link out to Voice catalog.
   - Friction: overlaps #31/#32 forms (same service concept edited in three homes); fallback ordering is implicit (list order) with no visible priority number.
@@ -442,7 +442,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: confirm delete affordances during implementation pass; none assumed here.
   - Priority: Low — provisional, pending line-read.
 
-- [ ] 43. New outgoing AI call — `OutgoingCallRoot` (`calls/OutgoingCallRoot.kt:101`, no call site found)
+- [x] 43. New outgoing AI call — `OutgoingCallRoot` (`calls/OutgoingCallRoot.kt:101`, no call site found)
   - Purpose: place a scripted outgoing AI call (number, SIM, goal, questions).
   - Current flow: the screen itself is a complete form (Number, SIM picker, Call task goal, questions one-per-line up to 8, Review, "Dial $number"), but nothing navigates to it — the Dial tab row that should open it is inert (`chevron = false`, no click action in `DialTab`, `calls/CallSettingsRoot.kt`).
   - Friction: dead-end — the primary row of the Dial tab reports readiness but does nothing; a finished screen is unreachable.
@@ -460,7 +460,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
 
 ## Memory
 
-- [ ] 45. Memory root — `Feature.MEMORY` → `MemoryRoot`/`MemoryScreen` (`memory/MemoryScreen.kt`)
+- [x] 45. Memory root — `Feature.MEMORY` → `MemoryRoot`/`MemoryScreen` (`memory/MemoryScreen.kt`): one page, segmented Memories / Inbox (count badge) / Auto-saved tabs; scope moves are inline `Move…` menus on each row (Global + session list in place, never a picker dialog); the former stacked PendingInboxSection is now the Inbox tab, auto-saved its own tab; Add/Edit merged into one `MemoryEditDialog`; deny/forget/clear confirms and the "You said: …" source quote kept on every row  <!-- done: dedupe #45/#46; Knowledge #29 learned-note approvals are a separate store (`AppKnowledgeFiles`) and stay there — this page is the one home for memory-record approvals (inbox) -->
   - Purpose: view, add, edit, approve and forget what Shiina remembers.
   - Current flow: "Search memories" field; category picker; Add/Edit dialogs ("Write one yourself"); Pending inbox ("Shiina noticed a few things…", Keep in session, Move to Global/Session…, Deny, session picker, "You said: …" quote); auto-saved items ("Auto-saved · scope"); Forget confirm; Clear all memory (double confirm).
   - Friction: five jobs on one page (recall, author, triage inbox, scope moves, wipe); the same approval decision appears here and in Knowledge (#29); moving scope requires a picker dialog per item.
@@ -468,7 +468,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: deny/forget/clear are privacy actions — keep their confirms and the source quote context.
   - Priority: High — trust-critical surface with the densest action clustering.
 
-- [ ] 46. Memory folder (per-session) — `Route.MemoryFolder` → `MemoryFolderRoot` (`memory/MemoryFolderScreen.kt`)
+- [x] 46. Memory folder (per-session) — `Route.MemoryFolder` → `MemoryFolderRoot` (`memory/MemoryFolderScreen.kt`) is now a thin alias mounting `MemoryRoot(initialScope = …)` (`memory/MemoryScreen.kt`): scope + folder are filters inside the one Memory page (`ScopeFilterBar` + `ScopedRecordsSection` with the former ⋯ New folder/memory, Paste here / Paste to session…, per-row Pin/Edit/Move/Rename/Delete), drawer "open session memory" lands on the same page at that session's scope; session isolation stays explicit (scope wire + folder shown on every row), "send to session" is an inline row menu, no separate folder page or dialog-within-a-dialog  <!-- done: dedupe #45/#46; former standalone `MemoryFolderRoot` page + breadcrumb drawer removed, all folder CRUD preserved as the scoped section; `MemoryClipboard` kept in `MemoryFolderScreen.kt` -->
   - Purpose: browse/edit the memory files of one session, in folders.
   - Current flow: folder tree drawer; ⋯ menu adds folder/memory; NamePromptDialog and MemoryRecordDialog (paste text, "Paste to session…" with SessionPickerDialog); per-item Open/Move/Rename/Delete/Edit dialogs.
   - Friction: two memory homes (root #45 vs folder #46) with overlapping CRUD dialogs; session assignment is a dialog-within-a-dialog (paste → picker).
@@ -511,7 +511,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: shared-key vs own-account distinction is billing-relevant — keep it visible in the merged card.
   - Priority: Med — one redundant screen in the critical first-connect path.
 
-- [ ] 51. Vendor form — `Route.VendorForm` → `VendorFormPage` (`settings/SettingsScreens.kt`)
+- [x] 51. Vendor form — `Route.VendorForm` → `VendorFormPage` (`settings/SettingsScreens.kt`)
   - Purpose: save a provider by testing its key against the real model list.
   - Current flow: up to five inputs — preset chips (official URLs / "Custom URL"), Base URL field, API key (show/hide), Nickname, and (only after a failed list) typed-model fallback; three exits: fetch-and-test save, "Don't test, save anyway" (which still fetches), trial-call save with typed model; success card → Done.
   - Friction: 2-inputs-could-be-1 — Base URL is both chip-selected and typed; three save buttons for one save job, with labels that contradict their behavior ("Don't test" still tests); nickname is asked before the user knows if the key works.
@@ -535,7 +535,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: manual names bypass provider lists — keep the honest "not from the provider" framing already used for efforts.
   - Priority: Med — small form, high repetition across roles.
 
-- [ ] 54. All model settings (parity) — in-place page from Models hub (`settings2/ModelsParityRoot.kt`, `ModelsParityRoot`)
+- [x] 54. All model settings (parity) — in-place page from Models hub (`settings2/ModelsParityRoot.kt`, `ModelsParityRoot`)
   - Purpose: provider detail editing, key pool, all role picks, model groups, specialized decision config, account sign-ins.
   - Current flow: provider sections (Save name, Save base URL, Delete provider), "Key pool" (per-key remove, Add key, Reactivate rejected keys), roles list (Main/Vision/Decision/Light/Image/Video/Speech pickers), groups (New group from all saved models, priority, Delete group), decision form (Enabled, protocol, endpoint, model, key, Save), accounts (Sign in, account-model pick, Sign out); footer admits keys are really edited in the add-provider form or here.
   - Friction: mega-page duplicating #47/#53/#57/#58 — seven role pickers re-implemented; credential editing split between this page and #51; decision model has two homes (role picker vs specialized form) with a precedence rule users must infer.
@@ -601,7 +601,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
 
 ## Settings home & pages
 
-- [ ] 62. Settings home — `Route.Settings` → `SettingsHome` (`settings/SettingsScreens.kt`)
+- [x] 62. Settings home — `Route.Settings` → `SettingsHome` (`settings/SettingsScreens.kt`)
   - Purpose: every settings entry, grouped, with on-device status values.
   - Current flow: `SearchField` filters only the home rows inline ("No matching settings"); phone-not-ready AlertCard; grouped row cards (Model, Phone control/operations/Permissions/Self-check/Search all settings/MCP/Skills, Messaging/Computer, Persona/Memory/Capsule/Saved tasks/Language, Backup/Advanced, About).
   - Friction: two searches — this inline row filter and the full Settings shell search (#63) — with different coverage; "Search all settings" row admits the home search is incomplete.
@@ -609,7 +609,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none — search consolidation only.
   - Priority: Med — duplicate search is a daily papercut.
 
-- [ ] 63. Settings shell & search — `Route.SettingsShell` → `SettingsShellRoot` (`settings2/SettingsShellRoot.kt`, index in `settings2/SettingsDestinationIndex.kt`)
+- [x] 63. Settings shell & search — `Route.SettingsShell` → `SettingsShellRoot` (`settings2/SettingsShellRoot.kt`, index in `settings2/SettingsDestinationIndex.kt`)
   - Purpose: searchable access to all 29 settings destinations plus status/storage facts.
   - Current flow: header (version/build/storage), search over `SETTINGS_DESTINATION_INDEX` with ancestor paths; unmounted pages land on the shell filtered (per `UiCommands`); a stale string still reads "Search only — navigation not wired. The host has not connected these destinations yet." although `hostTarget()` now mounts all 29.
   - Friction: dead copy — the "not wired" text contradicts the mounted index; shell overlaps home search (#62); several destinations alias to one screen with nothing on the shell saying so.
@@ -673,7 +673,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: auto-unlock credential handling is sensitive — any move must preserve the explicit Save/Remove confirmations.
   - Priority: High — the most overloaded settings page after #54.
 
-- [ ] 71. App access — `Route.AppAccess` → `AppAccessScreen` (`settings/PhoneOpsScreen.kt`)
+- [x] 71. App access — `Route.AppAccess` → `AppAccessScreen` (`settings/PhoneOpsScreen.kt`)
   - Purpose: block/allow Shiina per installed app.
   - Current flow: installed-apps list with per-app access toggles, Done; the Feature-key twin (`AppAccessPage` in `settings/FeaturePages.kt`) is a read-only 3-row summary (count, accessibility, overlay).
   - Friction: duplicate surfaces for one concept — interactive list (#71 route) vs read-only summary (Feature page) reachable from different doors with no cross-link stating which is authoritative.
@@ -795,7 +795,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: notification reading is privacy-sensitive — keep the off-state cleanup behavior and its visibility.
   - Priority: Med — trust surface with a buried diagnostic level.
 
-- [ ] 86. Developer options — `Feature.DEV` → `DeveloperOptionsRoot` (`diagnostics/DeveloperOptionsRoot.kt`)
+- [x] 86. Developer options — `Feature.DEV` → `DeveloperOptionsRoot` (`diagnostics/DeveloperOptionsRoot.kt`)
   - Purpose: logging/run-recording toggles and trace export config.
   - Current flow: switches (Verbose loop log, Record run history, Record chat debug transcript → opens `ChatDebugViewerRoot` live viewer, Mock location preference-only, Capture screenshots preference-only); traces fields (endpoint, custom header name/value).
   - Friction: live vs preference-only switches look identical (two switches explicitly do nothing yet); traces header name+value is a raw pair for a niche export; debug viewer is an in-page swap.
@@ -849,7 +849,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Low — component is correct.
 
-- [ ] 94. Plugins — `Feature.PLUGINS` → `PluginsPage` → `PluginRegistryRoot` (`settings/FeaturePages.kt`, `pluginsapp/PluginRegistryRoot.kt`)
+- [x] 94. Plugins — `Feature.PLUGINS` → `PluginsPage` → `PluginRegistryRoot` (`settings/FeaturePages.kt`, `pluginsapp/PluginRegistryRoot.kt`)
   - Purpose: import/enable/delete plugins (zip/folder) with disclosure consent.
   - Current flow: summary page (installed count/list, enabled state, "Manage plugins") swaps to registry root: Import plugin zip, folder import, installed list (Details with capabilities, Enable plugin / Keep paused consent, Delete), per-plugin detail dialog.
   - Friction: two-step requirement — summary → Manage → import/enable; consent ("Enable plugin" vs "Keep paused") is a dialog decision inside a detail dialog.
@@ -857,7 +857,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: plugin code execution consent is a real security gate — keep capabilities visible before enabling; never one-tap enable from import.
   - Priority: Med — security UX must stay explicit while layers merge.
 
-- [ ] 95. Runtime / Sandbox — `Feature.RUNTIME` → `RuntimePage` + internal `SandboxRoot` (`settings/FeaturePages.kt`, `settings2/SandboxRoot.kt`)
+- [x] 95. Runtime / Sandbox — `Feature.RUNTIME` → `RuntimePage` + internal `SandboxRoot` (`settings/FeaturePages.kt`, `settings2/SandboxRoot.kt`)
   - Purpose: sandbox/workspace facts and settings.
   - Current flow: RuntimePage facts (sandbox port present, workspace path/quota, clear) with an in-page swap to `SandboxRoot` (Allow sandbox networking switch, workspaces list reading state).
   - Friction: facts page + settings sub-page swap for one "sandbox" concept; the home/advanced value ("Present"/"Not included") repeats the probe.
@@ -873,7 +873,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Low — nothing to collapse.
 
-- [ ] 97. Messaging channels — `Feature.MESSAGING` → `ChannelSetupRoot`/`ChannelEditorRoot` (`channels/ChannelSetup.kt`)
+- [x] 97. Messaging channels — `Feature.MESSAGING` → `ChannelSetupRoot`/`ChannelEditorRoot` (`channels/ChannelSetup.kt`)
   - Purpose: connect Telegram/Discord/Slack/WeChat and control owner delivery and groups.
   - Current flow: channel list with status/last-test lines; per-channel editor — credentials fields, Connect switch ("Saving alone does not enable it"), Pairing section (code, invite/DM links), Test message action (gated on Connect on + owner chat set), Owner delivery (channel id field + Bound state), Groups switches.
   - Friction: sequential gating — test requires Connect on AND owner set AND saved, explained only via inline status sentences; credentials + pairing + groups are three jobs in one long editor; four channel types share the editor with vendor-specific fields.
