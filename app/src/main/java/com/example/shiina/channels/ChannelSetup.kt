@@ -27,6 +27,7 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.ProgressDots
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
@@ -129,6 +130,18 @@ fun ChannelSetupRoot(onBack: () -> Unit, channelId: String? = null) {
     }
 }
 
+/**
+ * Editor stepper (checklist #97): 1 Credentials -> 2 Connect & pair -> 3
+ * Delivery & groups, with the test last (3b). Only the first incomplete step
+ * is expanded; completed steps collapse into a tappable summary row. Steps
+ * are computed from the same live fields the gates used, never stored.
+ *
+ * Guardrails kept from the flat editor: no auto-enable Connect on save
+ * (explicit toggle only), token/appToken stay PasswordVisualTransformation
+ * fields, pairing codes stay explicit text, the flat Save/Save-and-back
+ * actions remain, and test still requires connectEnabled -- Slack also
+ * requires both tokens, WeChat follows its QR/state flow instead.
+ */
 @Composable
 private fun ChannelEditorRoot(
     config: ChannelConfig,
@@ -176,153 +189,294 @@ private fun ChannelEditorRoot(
         connectEnabled = connectEnabled,
     )
 
+    // Step completeness from live fields (computed, never stored).
+    val isWechat = config.id == ChannelCatalog.WECHAT
+    val isSlack = config.id == ChannelCatalog.SLACK
+    val credsDone = if (isWechat) {
+        // WeChat needs no typed token; its QR flow lives in step 2.
+        pairingState is ChannelPairingState.Done ||
+            ownerChatId.isNotBlank() || config.token.isNotBlank() || config.hasToken
+    } else if (isSlack) {
+        token.isNotBlank() && appToken.isNotBlank()
+    } else {
+        token.isNotBlank()
+    }
+    val step1Done = credsDone
+    val step2Done = when {
+        isWechat -> credsDone // QR link done (or an existing binding)
+        else -> connectEnabled && ownerChatId.isNotBlank()
+    }
+    val step1Summary = when {
+        isWechat && step1Done -> "QR linked · ${ownerChatId.ifBlank { config.ownerChatId }}"
+        isSlack -> "Bot token ···${token.trim().takeLast(4)} · app token ···${appToken.trim().takeLast(4)}"
+        else -> "Token ···${token.trim().takeLast(4)}"
+    }
+    val step2Summary = when {
+        isWechat -> "QR linked"
+        connectEnabled && ownerChatId.isNotBlank() -> "Connect on · owner ${ownerChatId.trim()}"
+        connectEnabled -> "Connect on · no owner chat"
+        else -> "Connect off"
+    }
+
+    // Which step is expanded by default: first incomplete, else the open one.
+    var expandedStep by remember(config.id) {
+        mutableStateOf(
+            when {
+                !step1Done -> 1
+                !step2Done -> 2
+                else -> 3
+            }
+        )
+    }
+    // Manual expand/collapse only (never a LaunchedEffect on completion, so a
+    // deliberately opened step is not yanked away). Tap a collapsed row -> open
+    // it; tap an open step's header -> collapse it. Completed steps show as a
+    // one-line summary row; the first incomplete step is expanded.
+    fun toggleStep(step: Int) {
+        expandedStep = if (expandedStep == step) 0 else step
+    }
+
+    val runtime = remember(config.id) { ShiinaChannels.runtimeFor(context, config.id) }
+    val groupPolicy by runtime?.groupPolicy?.collectAsState() ?: remember { mutableStateOf(ChannelGroupPolicy()) }
+
     PlainPage(title = config.label, onBack = onBack) {
         GroupLabel("Status")
-        GroupCard(note = "Saved state only. “Ready to test” means a token is stored and connect is on — it is not a live gateway connection.") {
+        GroupCard(note = "Saved state only. \u201cReady to test\u201d means a token is stored and connect is on \u2014 it is not a live gateway connection.") {
             ListRow(config.statusLine, subtitle = "Last test: ${config.probeLine}", icon = ShiinaIcons.Link, first = true, chevron = false)
             ListRow("Last test message", subtitle = config.sendLine, chevron = false)
         }
+        ProgressDots(
+            current = when {
+                !step1Done -> 0
+                !step2Done -> 1
+                else -> 2
+            },
+            total = 3,
+        )
+        Spacer(Modifier.height(8.dp))
 
-        GroupLabel("Credentials")
-        GroupCard(note = "The token is sealed with the Android keystore before it is saved (never stored in plain text). Owner chat is the bound chat Shiina would deliver to (ChannelOwnerPort semantics).") {
-            ChannelTextField(ChannelCatalog.tokenHint(config.id) + " (stored encrypted)", token, secret = true) { token = it }
-            if (config.id == ChannelCatalog.SLACK) {
-                ChannelTextField("App token (xapp-…, Socket Mode; stored encrypted)", appToken, secret = true) { appToken = it }
-            }
-            ChannelTextField(ChannelCatalog.ownerChatHint(config.id), ownerChatId) { ownerChatId = it }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Connect", style = ShiinaType.Body, color = colors.ink)
+        // ---- Step 1: Credentials -------------------------------------------------
+        GroupLabel("Step 1 of 3 \u00b7 Credentials")
+        if (!step1Done || expandedStep == 1) {
+            GroupCard(note = "The token is sealed with the Android keystore before it is saved (never stored in plain text). Owner chat is the bound chat Shiina would deliver to (ChannelOwnerPort semantics).") {
+                if (isWechat) {
                     Text(
-                        "Starts this channel's gateway (and its keep-alive service) when saved with a bound owner. Owner messages run as full tasks; replies and screenshots come back here. A bare “1” approves a pending call/reset confirmation.",
+                        "Link by QR in step 2 \u2014 the token field is not used for WeChat. The QR-issued token is sealed on this phone.",
                         style = ShiinaType.Caption,
                         color = colors.ink3,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
-                }
-                ShiinaSwitch(checked = connectEnabled, onCheckedChange = { on ->
-                connectEnabled = on
-                // P199: persist + drive the gateway immediately (toggle is the switch).
-                val saved = snapshot().copy(connectEnabled = on)
-                onSaved(saved)
-                // WeChat refuses to enable before its QR link binds an owner; say so instead of crashing.
-                val failure = runCatching {
-                    ShiinaChannels.runtimeFor(context, config.id)?.setEnabled(on)
-                }.exceptionOrNull()
-                connectLine = failure?.let {
-                    "Saved, but the gateway did not start: ${it.message ?: it::class.simpleName ?: "failed"}"
-                }.orEmpty()
-            })
-            }
-            if (connectLine.isNotBlank()) {
-                Text(
-                    connectLine,
-                    style = ShiinaType.Caption,
-                    color = colors.ink3,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-            ShiinaButton(
-                text = "Save",
-                large = false,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                onClick = {
-                    onSaved(snapshot())
-                },
-            )
-            ShiinaButton(
-                text = "Save and back",
-                large = false,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                onClick = {
-                    onSaved(snapshot())
-                    onBack()
-                },
-            )
-        }
-
-        GroupLabel("Pairing")
-        GroupCard(
-            note = when (config.id) {
-                ChannelCatalog.TELEGRAM -> "Verify the token, then send the shown /start code to the bot in the private chat that should own Shiina. Only that chat is bound — pairing is what sets the owner above for you."
-                ChannelCatalog.DISCORD -> "Verify the token, add the bot from the invite, then DM it the shown code. Only that DM becomes the owner."
-                ChannelCatalog.SLACK -> "Verify both tokens, then DM the bot the shown code in Slack. Only that DM becomes the owner. The app token above is required for Socket Mode."
-                ChannelCatalog.WECHAT -> "Link by QR: scan with WeChat's camera. The QR-issued token is sealed on this phone; the token field above is not used for WeChat."
-                else -> "Verify, then send the shown code to the bot."
-            },
-        ) {
-            val captionMod = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-            when (val s = pairingState) {
-                ChannelPairingState.Idle -> Text(
-                    "Not pairing right now.",
-                    style = ShiinaType.Caption, color = colors.ink3, modifier = captionMod,
-                )
-                ChannelPairingState.Working -> Text(
-                    "Working… verifying with the vendor.",
-                    style = ShiinaType.Caption, color = colors.ink3, modifier = captionMod,
-                )
-                is ChannelPairingState.Waiting -> {
-                    Text(s.instruction, style = ShiinaType.Caption, color = colors.ink, modifier = captionMod)
-                    if (s.code.isNotBlank()) {
-                        Text("Code: ${s.code}", style = ShiinaType.Body, color = colors.ink, modifier = captionMod)
-                    }
-                    if (s.inviteUrl.isNotBlank()) {
-                        Text("Invite: ${s.inviteUrl}", style = ShiinaType.Caption, color = colors.ink3, modifier = captionMod)
-                    }
-                    if (s.dmUrl.isNotBlank()) {
-                        Text("DM: ${s.dmUrl}", style = ShiinaType.Caption, color = colors.ink3, modifier = captionMod)
+                } else {
+                    ChannelTextField(ChannelCatalog.tokenHint(config.id) + " (stored encrypted)", token, secret = true) { token = it }
+                    if (isSlack) {
+                        ChannelTextField("App token (xapp-\u2026, Socket Mode; stored encrypted)", appToken, secret = true) { appToken = it }
                     }
                 }
-                is ChannelPairingState.Done -> Text(
-                    s.line,
-                    style = ShiinaType.Caption, color = colors.ink, modifier = captionMod,
-                )
-                is ChannelPairingState.Failed -> Text(
-                    s.line,
-                    style = ShiinaType.Caption, color = colors.ink3, modifier = captionMod,
-                )
-            }
-            val pairingEnabled = when (config.id) {
-                ChannelCatalog.WECHAT -> true
-                ChannelCatalog.SLACK -> token.isNotBlank() && appToken.isNotBlank()
-                else -> token.isNotBlank()
-            }
-            ShiinaButton(
-                text = when (config.id) {
-                    ChannelCatalog.SLACK -> "Verify tokens and pair"
-                    ChannelCatalog.WECHAT -> "Link by QR scan"
-                    else -> "Verify token and pair"
-                },
-                large = false,
-                enabled = pairingEnabled &&
-                    pairingState !is ChannelPairingState.Working &&
-                    pairingState !is ChannelPairingState.Waiting,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                onClick = {
-                    when (config.id) {
-                        ChannelCatalog.TELEGRAM -> pairing.pairTelegram(token)
-                        ChannelCatalog.DISCORD -> pairing.pairDiscord(token)
-                        ChannelCatalog.SLACK -> pairing.pairSlack(token, appToken)
-                        else -> pairing.linkWechat()
-                    }
-                },
-            )
-            if (pairingState is ChannelPairingState.Working || pairingState is ChannelPairingState.Waiting) {
+                ChannelTextField(ChannelCatalog.ownerChatHint(config.id), ownerChatId) { ownerChatId = it }
                 ShiinaButton(
-                    text = "Cancel pairing",
+                    text = "Save",
                     large = false,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    onClick = { pairing.cancel() },
+                    onClick = { onSaved(snapshot()) },
+                )
+                ShiinaButton(
+                    text = "Save and back",
+                    large = false,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    onClick = {
+                        onSaved(snapshot())
+                        onBack()
+                    },
+                )
+                if (step1Done) {
+                    ShiinaButton(
+                        text = "Done \u2014 continue",
+                        large = false,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        onClick = { expandedStep = 2 },
+                    )
+                }
+            }
+        } else {
+            GroupCard {
+                ListRow(
+                    title = "Credentials",
+                    subtitle = step1Summary,
+                    icon = ShiinaIcons.Link,
+                    first = true,
+                    chevron = false,
+                    value = "Done",
+                    onClick = { toggleStep(1) },
                 )
             }
         }
 
+        // ---- Step 2: Connect & pair ---------------------------------------------
+        GroupLabel("Step 2 of 3 \u00b7 Connect & pair")
+        if (!step2Done || expandedStep == 2) {
+            GroupCard(
+                note = when (config.id) {
+                    ChannelCatalog.TELEGRAM -> "Verify the token, then send the shown /start code to the bot in the private chat that should own Shiina. Only that chat is bound \u2014 pairing is what sets the owner above for you."
+                    ChannelCatalog.DISCORD -> "Verify the token, add the bot from the invite, then DM it the shown code. Only that DM becomes the owner."
+                    ChannelCatalog.SLACK -> "Verify both tokens, then DM the bot the shown code in Slack. Only that DM becomes the owner. The app token above is required for Socket Mode."
+                    ChannelCatalog.WECHAT -> "Link by QR: scan with WeChat's camera. The QR-issued token is sealed on this phone; the token field above is not used for WeChat."
+                    else -> "Verify, then send the shown code to the bot."
+                },
+            ) {
+                // Connect toggle (explicit only; never auto-enabled on save).
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Connect", style = ShiinaType.Body, color = colors.ink)
+                        Text(
+                            "Starts this channel's gateway (and its keep-alive service) when saved with a bound owner. Owner messages run as full tasks; replies and screenshots come back here. A bare \u201c1\u201d approves a pending call/reset confirmation.",
+                            style = ShiinaType.Caption,
+                            color = colors.ink3,
+                        )
+                    }
+                    ShiinaSwitch(checked = connectEnabled, onCheckedChange = { on ->
+                        connectEnabled = on
+                        // P199: persist + drive the gateway immediately (toggle is the switch).
+                        val saved = snapshot().copy(connectEnabled = on)
+                        onSaved(saved)
+                        // WeChat refuses to enable before its QR link binds an owner; say so instead of crashing.
+                        val failure = runCatching {
+                            ShiinaChannels.runtimeFor(context, config.id)?.setEnabled(on)
+                        }.exceptionOrNull()
+                        connectLine = failure?.let {
+                            "Saved, but the gateway did not start: ${it.message ?: it::class.simpleName ?: "failed"}"
+                        }.orEmpty()
+                    })
+                }
+                if (connectLine.isNotBlank()) {
+                    Text(
+                        connectLine,
+                        style = ShiinaType.Caption,
+                        color = colors.ink3,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+                val captionMod = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                when (val s = pairingState) {
+                    ChannelPairingState.Idle -> Text(
+                        "Not pairing right now.",
+                        style = ShiinaType.Caption, color = colors.ink3, modifier = captionMod,
+                    )
+                    ChannelPairingState.Working -> Text(
+                        "Working\u2026 verifying with the vendor.",
+                        style = ShiinaType.Caption, color = colors.ink, modifier = captionMod,
+                    )
+                    is ChannelPairingState.Waiting -> {
+                        Text(s.instruction, style = ShiinaType.Caption, color = colors.ink, modifier = captionMod)
+                        if (s.code.isNotBlank()) {
+                            // Pairing code is an explicit credential: shown in plain text on purpose.
+                            Text("Code: ${s.code}", style = ShiinaType.Body, color = colors.ink, modifier = captionMod)
+                        }
+                        if (s.inviteUrl.isNotBlank()) {
+                            Text("Invite: ${s.inviteUrl}", style = ShiinaType.Caption, color = colors.ink3, modifier = captionMod)
+                        }
+                        if (s.dmUrl.isNotBlank()) {
+                            Text("DM: ${s.dmUrl}", style = ShiinaType.Caption, color = colors.ink3, modifier = captionMod)
+                        }
+                    }
+                    is ChannelPairingState.Done -> Text(
+                        s.line,
+                        style = ShiinaType.Caption, color = colors.ink, modifier = captionMod,
+                    )
+                    is ChannelPairingState.Failed -> Text(
+                        s.line,
+                        style = ShiinaType.Caption, color = colors.ink3, modifier = captionMod,
+                    )
+                }
+                val pairingEnabled = when (config.id) {
+                    ChannelCatalog.WECHAT -> true
+                    ChannelCatalog.SLACK -> token.isNotBlank() && appToken.isNotBlank()
+                    else -> token.isNotBlank()
+                }
+                ShiinaButton(
+                    text = when (config.id) {
+                        ChannelCatalog.SLACK -> "Verify tokens and pair"
+                        ChannelCatalog.WECHAT -> "Link by QR scan"
+                        else -> "Verify token and pair"
+                    },
+                    large = false,
+                    enabled = pairingEnabled &&
+                        pairingState !is ChannelPairingState.Working &&
+                        pairingState !is ChannelPairingState.Waiting,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    onClick = {
+                        when (config.id) {
+                            ChannelCatalog.TELEGRAM -> pairing.pairTelegram(token)
+                            ChannelCatalog.DISCORD -> pairing.pairDiscord(token)
+                            ChannelCatalog.SLACK -> pairing.pairSlack(token, appToken)
+                            else -> pairing.linkWechat()
+                        }
+                    },
+                )
+                if (pairingState is ChannelPairingState.Working || pairingState is ChannelPairingState.Waiting) {
+                    ShiinaButton(
+                        text = "Cancel pairing",
+                        large = false,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        onClick = { pairing.cancel() },
+                    )
+                }
+                if (step2Done) {
+                    ShiinaButton(
+                        text = "Done \u2014 continue",
+                        large = false,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        onClick = { expandedStep = 3 },
+                    )
+                }
+            }
+        } else {
+            GroupCard {
+                ListRow(
+                    title = "Connect & pair",
+                    subtitle = step2Summary,
+                    icon = ShiinaIcons.Link,
+                    first = true,
+                    chevron = false,
+                    value = "Done",
+                    onClick = { toggleStep(2) },
+                )
+            }
+        }
+
+        // ---- Step 3: Delivery & groups -------------------------------------------
+        GroupLabel("Step 3 of 3 \u00b7 Delivery & groups")
+        GroupCard(note = "Core ChannelOwnerPort delivers task results to bound owner chats by channel id (most-recently-active bound channel = default) via channel_send_owner during agent tasks, through the durable outbox \u2014 the same binding this editor maintains. WeChat delivers once a recent inbound message left a contextToken.") {
+            ListRow("Channel id", subtitle = config.id, first = true, chevron = false)
+            ListRow(
+                "Bound for owner delivery",
+                subtitle = if (connectEnabled && token.isNotBlank()) "Yes \u2014 gateway + outbox deliver to this owner chat." else "No",
+                chevron = false,
+            )
+        }
+        // P199: group-mention switches (Telegram/Discord/Slack; WeChat is private-only).
+        if (!isWechat) {
+            GroupCard(note = "Off by default: only the owner's private chat is read. Turning mentions on lets the gateway also take @Shiina messages in groups (owner-only unless \u201canyone\u201d is on); other people's turns get a short notice instead of a task unless phone tasks are allowed.") {
+                GroupSwitchRow("Reply to owner @mentions in groups", groupPolicy.allowGroupMentions, first = true) { on ->
+                    val next = groupPolicy.copy(allowGroupMentions = on)
+                    runtime?.setGroupPolicy(next)
+                }
+                GroupSwitchRow("Reply to anyone's @mentions", groupPolicy.allowAnyone) { on ->
+                    runtime?.setGroupPolicy(groupPolicy.copy(allowAnyone = on))
+                }
+                GroupSwitchRow("Let others use phone tasks", groupPolicy.allowNonOwnerPhoneTasks) { on ->
+                    runtime?.setGroupPolicy(groupPolicy.copy(allowNonOwnerPhoneTasks = on))
+                }
+            }
+        }
+
+        // ---- Test (kept last, inside the final step) ------------------------------
         GroupLabel("Test")
         GroupCard(note = "The test button asks the vendor's own API whether it is reachable. A 401 means the token was rejected. Reachable is never shown as connected.") {
             ShiinaButton(
-                text = if (busy) "Testing…" else "Test reachability",
+                text = if (busy) "Testing\u2026" else "Test reachability",
                 large = false,
                 enabled = !busy && connectEnabled,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
@@ -353,7 +507,7 @@ private fun ChannelEditorRoot(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 )
             }
-            if (config.id == ChannelCatalog.WECHAT) {
+            if (isWechat) {
                 Text(
                     "WeChat test sends go through the gateway once bound by QR and a recent inbound message leaves a contextToken; the probe below only proves the ilink host answers.",
                     style = ShiinaType.Caption,
@@ -362,7 +516,7 @@ private fun ChannelEditorRoot(
                 )
             } else {
                 ShiinaButton(
-                    text = if (busy) "Sending…" else "Send test message",
+                    text = if (busy) "Sending\u2026" else "Send test message",
                     large = false,
                     enabled = !busy && connectEnabled && ChannelProbe.canSendTest(snapshot()),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
@@ -392,34 +546,6 @@ private fun ChannelEditorRoot(
                         color = colors.ink3,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     )
-                }
-            }
-        }
-
-        GroupLabel("Owner delivery")
-        GroupCard(note = "Core ChannelOwnerPort delivers task results to bound owner chats by channel id (most-recently-active bound channel = default) via channel_send_owner during agent tasks, through the durable outbox — the same binding this editor maintains. WeChat delivers once a recent inbound message left a contextToken.") {
-            ListRow("Channel id", subtitle = config.id, first = true, chevron = false)
-            ListRow(
-                "Bound for owner delivery",
-                subtitle = if (connectEnabled && token.isNotBlank()) "Yes — gateway + outbox deliver to this owner chat." else "No",
-                chevron = false,
-            )
-        }
-        // P199: group-mention switches (Telegram/Discord/Slack; WeChat is private-only).
-        if (config.id != ChannelCatalog.WECHAT) {
-            val runtime = remember(config.id) { ShiinaChannels.runtimeFor(context, config.id) }
-            val policy by runtime?.groupPolicy?.collectAsState() ?: remember { mutableStateOf(ChannelGroupPolicy()) }
-            GroupLabel("Groups")
-            GroupCard(note = "Off by default: only the owner's private chat is read. Turning mentions on lets the gateway also take @Shiina messages in groups (owner-only unless “anyone” is on); other people's turns get a short notice instead of a task unless phone tasks are allowed.") {
-                GroupSwitchRow("Reply to owner @mentions in groups", policy.allowGroupMentions, first = true) { on ->
-                    val next = policy.copy(allowGroupMentions = on)
-                    runtime?.setGroupPolicy(next)
-                }
-                GroupSwitchRow("Reply to anyone's @mentions", policy.allowAnyone) { on ->
-                    runtime?.setGroupPolicy(policy.copy(allowAnyone = on))
-                }
-                GroupSwitchRow("Let others use phone tasks", policy.allowNonOwnerPhoneTasks) { on ->
-                    runtime?.setGroupPolicy(policy.copy(allowNonOwnerPhoneTasks = on))
                 }
             }
         }
