@@ -60,14 +60,9 @@ fun RealtimeVoiceRoot(onBack: () -> Unit) {
     var testResult by remember { mutableStateOf<String?>(null) }
 
     PlainPage(title = "Realtime voice", onBack = onBack) {
-        GroupCard(note = "Transport not wired: no realtime session client class in this build (missing OpenAiRealtimeSpeech / RealtimeSelectionController / RealtimeAdapters / VolcRealtimeClient / VolcRealtimeProtocol / CallRealtimeProvider), so a saved config cannot start a live conversation yet. Configurations are validated and stored encrypted on this phone.") {
-            Text(
-                "Realtime transport is not wired in this build: blocked on the missing realtime session client (`OpenAiRealtimeSpeech`, `RealtimeSelectionController`, `RealtimeAdapters`, `VolcRealtimeClient`/`VolcRealtimeProtocol`, `CallRealtimeProvider`). Saving a provider here only stores its configuration — it does not connect, stream audio, or speak.",
-                style = ShiinaType.Caption,
-                color = c.ink3,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            )
-        }
+        // One honest banner (checklist #36): transport missing, configs
+        // only stored. Per-test suffixes stay short — no triple repeat.
+        GroupCard(note = "Not wired yet: no realtime session client in this build, so a saved provider cannot start a live conversation. Configs are validated and stored encrypted on this phone.") {}
 
         GroupLabel("Realtime providers")
         val configs = remember(tick) { VoicePrefs.loadRealtime(context) }
@@ -103,7 +98,7 @@ fun RealtimeVoiceRoot(onBack: () -> Unit) {
                                 val result = withContext(Dispatchers.IO) {
                                     VoiceEndpointTest.probe(config.endpoint)
                                 }
-                                testResult = "${config.name}: $result (reachability only — no realtime session was started; blocked on missing realtime session client)"
+                                testResult = "${config.name}: $result (reachability only)"
                             }
                         },
                     )
