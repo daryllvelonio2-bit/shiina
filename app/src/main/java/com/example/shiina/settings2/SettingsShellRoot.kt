@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -34,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -47,9 +49,11 @@ import com.example.shiina.settings.SettingsMotion
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
-import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.PlainLazyPage
 import com.example.shiina.ui.components.SearchField
+import com.example.shiina.ui.components.lazyGroupRowShape
 import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaSpacing
 import com.example.shiina.ui.theme.ShiinaType
 
 /**
@@ -181,23 +185,40 @@ fun SettingsShellRoot(
         else SettingsSearch.search(SettingsSearchIndex.resolve(SettingsSearchIndex.available(have)), query)
     }
 
-    PlainPage(title = "Settings", onBack = onBack) {
-        GroupLabel("Status")
-        GroupCard {
-            ListRow(
-                title = "Shiina ${AppFacts.versionLabel(version)}",
-                subtitle = "Build type: ${BuildConfig.BUILD_TYPE}",
-                first = true, chevron = false,
-            )
-            ListRow("Storage", subtitle = storageUsed, chevron = false)
+    // IMP-007: body is PlainLazyPage (see below). The landing list is small
+    // (29 destinations), but the same page hosts the extended search hits;
+    // both lists are keyed lazy rows tiled with lazyGroupRowShape, so the
+    // shell composes only the rows on screen.
+    PlainLazyPage(title = "Settings", onBack = onBack) {
+        item(key = "label-status", contentType = { "label" }) { GroupLabel("Status") }
+        item(key = "card-status", contentType = { "status-card" }) {
+            GroupCard {
+                ListRow(
+                    title = "Shiina ${AppFacts.versionLabel(version)}",
+                    subtitle = "Build type: ${BuildConfig.BUILD_TYPE}",
+                    first = true, chevron = false,
+                )
+                ListRow("Storage", subtitle = storageUsed, chevron = false)
+            }
         }
-        SearchField(query, { query = it }, "Search settings", Modifier.padding(top = 12.dp, bottom = 12.dp))
+        item(key = "search", contentType = { "search" }) {
+            SearchField(query, { query = it }, "Search settings", Modifier.padding(top = 12.dp, bottom = 12.dp))
+        }
         if (query.isBlank()) {
             // Landing list: the 29-page index, blocker-honest for any
             // unmounted row (none today — see SettingsDestinationIndex).
-            GroupCard {
-                results.forEachIndexed { idx, entry ->
-                    val clickable = wired && entry.mounted
+            itemsIndexed(
+                items = results,
+                key = { _, entry -> "dest:${entry.page.name}" },
+                contentType = { _, _ -> "destination-row" },
+            ) { idx, entry ->
+                val clickable = wired && entry.mounted
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(lazyGroupRowShape(idx, results.size))
+                        .background(c.surface)
+                        .padding(bottom = if (idx == results.lastIndex) ShiinaSpacing.md else 0.dp),
+                ) {
                     ListRow(
                         title = entry.label,
                         subtitle = if (entry.mounted) {
@@ -215,25 +236,38 @@ fun SettingsShellRoot(
                     )
                 }
             }
-            Text(
-                "${results.size} of ${SETTINGS_DESTINATION_INDEX.size} destinations",
-                style = ShiinaType.Hint, color = c.ink3,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
+            item(key = "count") {
+                Text(
+                    "${results.size} of ${SETTINGS_DESTINATION_INDEX.size} destinations",
+                    style = ShiinaType.Hint, color = c.ink3,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
         } else if (hits.isEmpty()) {
-            Text("No matching settings", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.padding(16.dp))
+            item(key = "no-hits") {
+                Text("No matching settings", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.padding(16.dp))
+            }
         } else {
-            GroupCard {
-                hits.forEachIndexed { idx, hit ->
-                    val target = searchHostTarget(hit.item.entry.destination)
-                    // First argument: page name for page entries, the entry id
-                    // (= focus key) for in-page entries, entry id otherwise —
-                    // the host currently routes on the target alone and drops
-                    // this, which is where focus consumption plugs in.
-                    val dest = hit.item.entry.destination
-                    val pageName = (dest as? SettingsSearchDestination.Page)
-                        ?.let { if (it.item != null) hit.item.entry.id else it.page.name }
-                        ?: hit.item.entry.id
+            itemsIndexed(
+                items = hits,
+                key = { _, hit -> "hit:${hit.item.entry.id}" },
+                contentType = { _, _ -> "search-hit-row" },
+            ) { idx, hit ->
+                val target = searchHostTarget(hit.item.entry.destination)
+                // First argument: page name for page entries, the entry id
+                // (= focus key) for in-page entries, entry id otherwise —
+                // the host currently routes on the target alone and drops
+                // this, which is where focus consumption plugs in.
+                val dest = hit.item.entry.destination
+                val pageName = (dest as? SettingsSearchDestination.Page)
+                    ?.let { if (it.item != null) hit.item.entry.id else it.page.name }
+                    ?: hit.item.entry.id
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(lazyGroupRowShape(idx, hits.size))
+                        .background(c.surface)
+                        .padding(bottom = if (idx == hits.lastIndex) ShiinaSpacing.md else 0.dp),
+                ) {
                     SettingsSearchResultRow(
                         hit = hit,
                         first = idx == 0,
@@ -243,11 +277,13 @@ fun SettingsShellRoot(
                     )
                 }
             }
-            Text(
-                "${hits.size} matching settings",
-                style = ShiinaType.Hint, color = c.ink3,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
+            item(key = "hit-count") {
+                Text(
+                    "${hits.size} matching settings",
+                    style = ShiinaType.Hint, color = c.ink3,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
         }
     }
 }

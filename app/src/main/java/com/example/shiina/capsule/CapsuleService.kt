@@ -12,6 +12,7 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -170,6 +171,24 @@ class CapsuleService : Service() {
     private var regionInsetBottomPx = 0
     private var regionResumeCard = false
     private var regionFinish: ((RegionEdit?) -> Unit)? = null
+
+    // IMP-016: drag position pending one vsync. onDrag only records the
+    // newest target here (no Compose state write, no IPC); a single
+    // Choreographer frame callback applies it via moveWindow, so a fast
+    // drag issues at most one updateViewLayout per vsync instead of one
+    // per pointer event. Cleared on detach and on drag end is flushed
+    // synchronously (see flushPendingDrag in the drag callbacks).
+    private var pendingDragX: Int? = null
+    private var pendingDragY: Int? = null
+    private var dragFrameScheduled = false
+    private val dragFrameCallback = Choreographer.FrameCallback {
+        dragFrameScheduled = false
+        val x = pendingDragX
+        val y = pendingDragY
+        pendingDragX = null
+        pendingDragY = null
+        if (x != null && y != null) moveWindow(x, y)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -345,9 +364,23 @@ class CapsuleService : Service() {
                             accumulatedDy += dy
                             winX += dx.toInt()
                             winY += dy.toInt()
-                            moveWindow(winX, winY)
+                            // IMP-016: record only; one updateViewLayout per
+                            // vsync via the frame callback (flushed on drag end).
+                            pendingDragX = winX
+                            pendingDragY = winY
+                            if (!dragFrameScheduled) {
+                                dragFrameScheduled = true
+                                Choreographer.getInstance().postFrameCallback(dragFrameCallback)
+                            }
                         },
                         onDragEnd = {
+                            // IMP-016: flush the pending position now so the
+                            // snap decision below reads the final spot, and
+                            // cancel the deferred frame (nothing left to move).
+                            Choreographer.getInstance().removeFrameCallback(dragFrameCallback)
+                            dragFrameScheduled = false
+                            pendingDragX = null
+                            pendingDragY = null
                             if (accumulatedDx != 0f || accumulatedDy != 0f) {
                                 val metricsNow = resources.displayMetrics
                                 val nearLeft = winX <= EDGE_SNAP_PX
@@ -440,6 +473,11 @@ class CapsuleService : Service() {
         // An in-flight capture ends with the window (Shiina: capsule hide
         // cancels the session, its finally restores and recycles).
         regionSession.end()
+        // IMP-016: drop any deferred drag move with the window.
+        Choreographer.getInstance().removeFrameCallback(dragFrameCallback)
+        dragFrameScheduled = false
+        pendingDragX = null
+        pendingDragY = null
         val view = composeView ?: return
         runCatching { windowManager?.removeViewImmediate(view) }
         composeView = null

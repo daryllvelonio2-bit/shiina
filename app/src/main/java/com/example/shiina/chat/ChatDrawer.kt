@@ -26,6 +26,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -535,87 +538,116 @@ fun DrawerContent(
                 currentSessionId = currentSessionId,
             )
         } else {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            // IMP-016: the long conversation sections are LazyColumn items
+            // (keyed by row id, shared scroll state), so a 100-chat drawer
+            // composes only the rows on screen instead of every row on
+            // every tick++. The fixed header blocks (nav list, projects,
+            // search header, empty state) stay regular items in the same
+            // list — same order, same spacing; the trailing 96dp spacer
+            // is the bottom padding so the last row clears the floating
+            // bottom stack exactly as before.
+            val listState = rememberLazyListState()
+            LazyColumn(state = listState, modifier = Modifier.weight(1f)) {
                 if (query.isBlank()) {
-                    DrawerNavList(
-                        expanded = moreExpanded,
-                        onExpanded = {
-                            moreExpanded = it
-                            DrawerNavPrefs.saveExpanded(context, it)
-                        },
-                        onNav = onNav,
-                        onNewProject = { createProjectOpen = true },
-                    )
-                    ProjectsSection(
-                        projects = projects,
-                        sessions = sessions,
-                        expandedProjectIds = expandedProjectIds,
-                        onToggleProject = { id ->
-                            expandedProjectIds = if (id in expandedProjectIds) expandedProjectIds - id else expandedProjectIds + id
-                            DrawerNavPrefs.saveExpandedProjects(context, expandedProjectIds)
-                        },
-                        currentSessionId = currentSessionId,
-                        onNewProject = { createProjectOpen = true },
-                        projectMenuActions = projectMenuActions,
-                        onRenameProject = { renameProject = it },
-                        onEnvProject = { envProject = it },
-                        onDeleteProject = { deleteProject = it },
-                        onRowClick = { onRowClick(it) },
-                        onRowLongPress = { onRowLongPress(it) },
-                        menuActions = menuActions,
-                        onMenuAction = { row, action -> handleAction(row, action) },
-                        onAssignProject = { row, projectId ->
-                            projectsStore.assign(row.id, projectId)
-                        },
-                        onOpenSessionMemory = onOpenSessionMemory,
-                    )
+                    item(key = "nav") {
+                        DrawerNavList(
+                            expanded = moreExpanded,
+                            onExpanded = {
+                                moreExpanded = it
+                                DrawerNavPrefs.saveExpanded(context, it)
+                            },
+                            onNav = onNav,
+                            onNewProject = { createProjectOpen = true },
+                        )
+                    }
+                    item(key = "projects") {
+                        ProjectsSection(
+                            projects = projects,
+                            sessions = sessions,
+                            expandedProjectIds = expandedProjectIds,
+                            onToggleProject = { id ->
+                                expandedProjectIds = if (id in expandedProjectIds) expandedProjectIds - id else expandedProjectIds + id
+                                DrawerNavPrefs.saveExpandedProjects(context, expandedProjectIds)
+                            },
+                            currentSessionId = currentSessionId,
+                            onNewProject = { createProjectOpen = true },
+                            projectMenuActions = projectMenuActions,
+                            onRenameProject = { renameProject = it },
+                            onEnvProject = { envProject = it },
+                            onDeleteProject = { deleteProject = it },
+                            onRowClick = { onRowClick(it) },
+                            onRowLongPress = { onRowLongPress(it) },
+                            menuActions = menuActions,
+                            onMenuAction = { row, action -> handleAction(row, action) },
+                            onAssignProject = { row, projectId ->
+                                projectsStore.assign(row.id, projectId)
+                            },
+                            onOpenSessionMemory = onOpenSessionMemory,
+                        )
+                    }
                 }
 
                 when {
-                    query.isNotBlank() -> ChatSearch(
-                        query = query,
-                        hits = searchHits,
-                        onRowClick = { onRowClick(it) },
-                        onRowLongPress = { onRowLongPress(it) },
-                        menuActions = menuActions,
-                        menuForId = menuForId,
-                        projects = projects,
-                        currentSessionId = currentSessionId,
-                        onMenuDismiss = { menuActions.dismiss() },
-                        onMenuAction = { row, action -> handleAction(row, action) },
-                        onAssignProject = { row, projectId ->
-                            projectsStore.assign(row.id, projectId)
-                        },
-                        onOpenSessionMemory = onOpenSessionMemory,
-                    )
+                    query.isNotBlank() -> {
+                        item(key = "search") {
+                            ChatSearch(
+                                query = query,
+                                hits = searchHits,
+                                onRowClick = { onRowClick(it) },
+                                onRowLongPress = { onRowLongPress(it) },
+                                menuActions = menuActions,
+                                menuForId = menuForId,
+                                projects = projects,
+                                currentSessionId = currentSessionId,
+                                onMenuDismiss = { menuActions.dismiss() },
+                                onMenuAction = { row, action -> handleAction(row, action) },
+                                onAssignProject = { row, projectId ->
+                                    projectsStore.assign(row.id, projectId)
+                                },
+                                onOpenSessionMemory = onOpenSessionMemory,
+                            )
+                        }
+                    }
                     sessions.isEmpty() -> {
-                        Column(Modifier.padding(horizontal = 24.dp, vertical = 24.dp)) {
-                            Text("No chats yet", style = ShiinaType.Body, color = c.ink)
-                            Text("Start a new chat and it will show up here.", style = ShiinaType.Hint, color = c.ink3)
+                        item(key = "empty") {
+                            Column(Modifier.padding(horizontal = 24.dp, vertical = 24.dp)) {
+                                Text("No chats yet", style = ShiinaType.Body, color = c.ink)
+                                Text("Start a new chat and it will show up here.", style = ShiinaType.Hint, color = c.ink3)
+                            }
                         }
                     }
                     else -> {
                         listOf("Running", "Pinned", "Recent").forEach { section ->
                             val rows = sessions.filter { it.section == section && it.id !in groupedIds }
                             if (rows.isNotEmpty()) {
-                                Text(section, style = ShiinaType.Label, color = c.ink3, modifier = Modifier.padding(start = 24.dp, top = 24.dp, bottom = 6.dp))
-                                rows.forEach { anchoredRow(it) }
+                                item(key = "section:$section", contentType = { "section-header" }) {
+                                    Text(section, style = ShiinaType.Label, color = c.ink3, modifier = Modifier.padding(start = 24.dp, top = 24.dp, bottom = 6.dp))
+                                }
+                                items(
+                                    items = rows,
+                                    key = { "chat:${it.id}" },
+                                    contentType = { "conversation-row" },
+                                ) { row ->
+                                    anchoredRow(row)
+                                }
                             }
                         }
                         val archived = sessions.filter { it.section == "Archived" }
                         if (archived.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clickable { archivedView = true }.padding(horizontal = 24.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("Archived", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
-                                Text("${archived.size}", style = ShiinaType.Hint, color = c.ink3)
-                                Icon(ShiinaIcons.ChevronRight, contentDescription = null, tint = c.ink3, modifier = Modifier.size(16.dp))
+                            item(key = "archived-link", contentType = { "archived-link" }) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable { archivedView = true }.padding(horizontal = 24.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Archived", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
+                                    Text("${archived.size}", style = ShiinaType.Hint, color = c.ink3)
+                                    Icon(ShiinaIcons.ChevronRight, contentDescription = null, tint = c.ink3, modifier = Modifier.size(16.dp))
+                                }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(96.dp))
+                item(key = "tail-spacer") { Spacer(Modifier.height(96.dp)) }
             }
         }
 
@@ -1308,11 +1340,18 @@ private fun androidx.compose.foundation.layout.ColumnScope.ArchivedBody(
 ) {
     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
         ArchiveHeader(count = rows.size, onBack = onBack)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        // IMP-016: lazy rows (keyed by conversation id), same header/spacer
+        // geometry as the old eager scroll column.
+        val listState = rememberLazyListState()
+        LazyColumn(state = listState, modifier = Modifier.weight(1f)) {
             if (rows.isEmpty()) {
-                ArchiveEmpty()
+                item(key = "empty") { ArchiveEmpty() }
             } else {
-                rows.forEach { row ->
+                items(
+                    items = rows,
+                    key = { "archived:${it.id}" },
+                    contentType = { "archived-row" },
+                ) { row ->
                     Box {
                         ArchiveEntry(
                             row = row,
@@ -1334,7 +1373,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ArchivedBody(
                     }
                 }
             }
-            Spacer(Modifier.height(96.dp))
+            item(key = "tail-spacer") { Spacer(Modifier.height(96.dp)) }
         }
     }
 }

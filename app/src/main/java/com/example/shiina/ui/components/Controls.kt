@@ -7,6 +7,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -114,6 +118,72 @@ fun PlainPage(
         }
         }
     }
+}
+
+/**
+ * IMP-007: the lazy twin of [PlainPage] for long dynamic lists (50-200
+ * rows), where the eager scroll column would compose every row up front.
+ * Same chrome, 680dp tablet cap, horizontal padding and nav-bar inset as
+ * [PlainPage]; the body is a [LazyColumn] so callers emit one
+ * `item(key = ...)` / `itemsIndexed(...)` per row instead of composing the
+ * whole list. Rows that used to tile inside one `GroupCard` tile as
+ * separate items — use [lazyGroupRowShape] for their corner shape so the
+ * stack still reads as one card. Deep-link focus here scrolls by item
+ * [focusItemIndex] ([LazyListState.animateScrollToItem]); [PlainPage]'s
+ * root-Y focus contract does not translate to a lazy list, so callers
+ * whose focus key is not index-addressable keep [PlainPage].
+ */
+@Composable
+fun PlainLazyPage(
+    title: String,
+    onBack: (() -> Unit)? = null,
+    right: @Composable () -> Unit = {},
+    focusItemIndex: Int? = null,
+    content: LazyListScope.() -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    val state = rememberLazyListState()
+    // Same Back behaviour as PlainPage (IMP-053).
+    if (onBack != null) {
+        androidx.activity.compose.BackHandler { onBack() }
+    }
+    // IMP-047: jump instantly under reduced motion instead of animating.
+    val reducedMotion = rememberReducedMotion()
+    LaunchedEffect(focusItemIndex) {
+        val index = focusItemIndex ?: return@LaunchedEffect
+        if (reducedMotion) state.scrollToItem(index) else state.animateScrollToItem(index)
+    }
+    Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
+        TopBar(title = title, onBack = onBack, right = right)
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            LazyColumn(
+                state = state,
+                modifier = Modifier.fillMaxHeight().widthIn(max = 680.dp)
+                    .navigationBarsPadding().padding(horizontal = ShiinaSpacing.xl),
+                contentPadding = PaddingValues(
+                    top = ShiinaSpacing.xs,
+                    bottom = ShiinaSpacing.xxxl,
+                ),
+            ) {
+                content()
+            }
+        }
+    }
+}
+
+/**
+ * IMP-007: corner shape for row [index] of [count] rows tiled with no gap
+ * inside what used to be one `GroupCard` (radius 22dp, matching
+ * [GroupCard]): rounded only on the first row's top / last row's bottom,
+ * square in the middle, fully rounded for a single row. Pair with
+ * `.clip(shape).background(c.surface)` per row, and give the last row the
+ * card's bottom padding (`ShiinaSpacing.md`) before the clip.
+ */
+fun lazyGroupRowShape(index: Int, count: Int): RoundedCornerShape = when {
+    count <= 1 -> RoundedCornerShape(22.dp)
+    index <= 0 -> RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+    index >= count - 1 -> RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
+    else -> RoundedCornerShape(0.dp)
 }
 
 /** Slug for automation testTags (`settings/row|button|radio|chip/<slug>`).

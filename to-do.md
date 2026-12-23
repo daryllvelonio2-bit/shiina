@@ -70,6 +70,7 @@
   - **Problem:** `PlainPage` uses eager `Column(verticalScroll)`, composing 50–200 complex cards simultaneously.  
   - **Improvement:** Introduce `PlainLazyPage` backed by `LazyColumn` with stable keys for dynamic/long lists.  
   - **Test (`IMP-007`):** Open **Permissions explained** and **App pace** with GPU profiling enabled. **Expected:** Instant open and smooth 60/120fps scrolling. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Landed 2026-12-23 (IMP-007 slice):** `PlainLazyPage` + `lazyGroupRowShape` added in `ui/components/Controls.kt` (same chrome/680dp cap/padding as `PlainPage`, `LazyColumn` body, optional `focusItemIndex` scroll). Migrated: `permissions2/PermissionExplainerRoot.kt` (keyed rows tiled per group), `settings/PhoneOpsScreen.kt` `AppAccessScreen` (lazy rows, `take(200)` cap removed, live `SearchField` added — IMP-077/095 halves), `phoneops/PhoneOpsRoot.kt` per-app pace (lazy rows, cap removed, search field, focus by item index), `settings2/SettingsShellRoot.kt` (keyed destination/hit rows). Remaining: other `PlainPage` call sites stay eager by design (short pages); device/GPU test pending (TEST-007).
 
 - [ ] **IMP-008** — **Animate `ShiinaSwitch` thumb in graphics layer without mid-animation teleport**  
   - **Where:** `ui/components/Controls.kt:224-240`  
@@ -82,6 +83,7 @@
   - **Problem:** Deeply nested closures in `ChatLoopRunner.start()` cause Kotlin compiler/daemon `StackOverflowError` locally (forcing CI-only builds) and slow incremental compilation.  
   - **Improvement:** Split `ChatLoopRunner` into `ModelChainResolver`, `ToolAssembly`, `ChildRunnerFactory`, `RunAftermathRecorder`, `RunTeardown`, and split `ChatModels.kt` by responsibility.  
   - **Test (`IMP-009`):** Run `./gradlew :app:compileDebugKotlin --rerun-tasks` with standard `-Xss1m`. **Expected:** Clean compilation with zero daemon `StackOverflowError`. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Landed 2026-12-23 (IMP-009 slices):** `AltBranches` + `TurnAltStore` extracted verbatim from `ChatModels.kt` to new `chat/ChatAltBranches.kt` (same package, no caller change; `ChatModels.kt` −116 lines). The cross-workspace branch-gate wiring (project lookup, workspace resolver, sibling listing, `AppWorkspaceGate` construction) extracted from `start()` into `ChatLoopRunner.workspaceGateForRun()` returning a small `WorkspaceGateWiring` holder — same values, same guest rule, no behavior change. Remaining: the rest of `start()` (tool assembly, model chain, child runner, aftermath/teardown) and the `ChatState` body still in `ChatModels.kt` — full split needs device/CI verification per slice, not landed blind.
 
 - [ ] **IMP-010** — **Throttle streaming UI updates & cache `MarkdownText` Regex/blocks**  
   - **Where:** `chat/ChatModels.kt:1861-1928`, `chat/MarkdownText.kt:55-120,190-250`  
@@ -124,6 +126,7 @@
   - **Problem:** Dragging the capsule mutates Compose state and calls `WindowManager.updateViewLayout` at 60–120Hz; `ChatDrawer` uses eager `Column(verticalScroll)` recomposing all rows on every `tick++`.  
   - **Improvement:** Keep drag coordinates in non-Compose fields and throttle IPC to VSync; convert `DrawerContent` to `LazyColumn` with stable keys and `contentType`.  
   - **Test (`IMP-016`):** Drag the capsule rapidly while rotating, and open a 100-chat drawer. **Expected:** Smooth drag with no jump-back and fast drawer scroll. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Landed 2026-12-23 (IMP-016):** `DrawerContent` body and `ArchivedBody` converted from `Column(verticalScroll)` to keyed `LazyColumn` (`chat:<id>` / `archived:<id>` keys, `contentType` per row kind, shared `rememberLazyListState`, same 96dp tail spacer); nav/projects/search/empty blocks are single items so order and spacing are unchanged. `CapsuleService` drag now records the target in non-Compose fields (`pendingDragX/Y`) and applies it with one `updateViewLayout` per vsync via `Choreographer.FrameCallback`; the callback is cancelled and flushed on drag end and on detach, so the edge-snap decision reads the final position (no jump-back). Device drag/drawer test pending (TEST-016).
 
 - [ ] **IMP-017** — **Throttle Terminal emulator grid snapshots & `remember` `buildTermAnnotated`**  
   - **Where:** `files/TerminalScreen.kt:279-290,489,1220-1250`  

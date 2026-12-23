@@ -2,9 +2,12 @@ package com.example.shiina.permissions2
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -13,18 +16,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.shiina.ui.components.FooterNote
-import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
-import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.PlainLazyPage
 import com.example.shiina.ui.components.RowPill
 import com.example.shiina.ui.components.ValueTone
+import com.example.shiina.ui.components.lazyGroupRowShape
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 
@@ -54,6 +58,10 @@ import com.example.shiina.ui.theme.ShiinaType
  * Refresh: rows re-read on ON_RESUME (returning from a system settings page
  * or after the runtime dialog), so the new real state shows without a
  * restart and no polling runs while backgrounded.
+ *
+ * IMP-007: the page body is [PlainLazyPage] — rows are keyed lazy items
+ * tiled with [lazyGroupRowShape] so each group still reads as one card,
+ * instead of composing every row (and its rationale text) eagerly.
  */
 @Composable
 fun PermissionExplainerRoot(onBack: () -> Unit) {
@@ -73,20 +81,33 @@ fun PermissionExplainerRoot(onBack: () -> Unit) {
     val declaredCount = snapshots.count { it.declared }
     val groups = remember(snapshots) { snapshots.groupBy { it.spec.group } }
 
-    PlainPage(title = "Permissions explained", onBack = onBack) {
-        Text(
-            "Every row below is this phone's real state for Shiina: declared in the " +
-                "installed manifest or not, and granted or not right now. " +
-                "“Not declared in manifest” means Android has no switch for it — " +
-                "it cannot be granted until the host declares it.",
-            style = ShiinaType.Hint,
-            color = c.ink3,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+    PlainLazyPage(title = "Permissions explained", onBack = onBack) {
+        item {
+            Text(
+                "Every row below is this phone's real state for Shiina: declared in the " +
+                    "installed manifest or not, and granted or not right now. " +
+                    "“Not declared in manifest” means Android has no switch for it — " +
+                    "it cannot be granted until the host declares it.",
+                style = ShiinaType.Hint,
+                color = c.ink3,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
         groups.forEach { (group, rowsInGroup) ->
-            GroupLabel(group)
-            GroupCard {
-                rowsInGroup.forEachIndexed { idx, snapshot ->
+            item(key = "group:$group", contentType = { "label" }) {
+                GroupLabel(group)
+            }
+            itemsIndexed(
+                items = rowsInGroup,
+                key = { _, snapshot -> "perm:${snapshot.spec.permission}" },
+                contentType = { _, _ -> "permission-row" },
+            ) { idx, snapshot ->
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(lazyGroupRowShape(idx, rowsInGroup.size))
+                        .background(c.surface)
+                        .padding(bottom = if (idx == rowsInGroup.lastIndex) 8.dp else 0.dp),
+                ) {
                     PermissionExplainerRow(
                         snapshot = snapshot,
                         first = idx == 0,
@@ -100,12 +121,14 @@ fun PermissionExplainerRoot(onBack: () -> Unit) {
                 }
             }
         }
-        FooterNote(
-            "$declaredCount of ${snapshots.size} explainer rows are in the installed APK's manifest (GET_PERMISSIONS dump). " +
-                "State re-reads when you return to this page. Exact alarms and install-packages " +
-                "are special settings accesses, not runtime permissions — their rows open the " +
-                "Android page that controls them."
-        )
+        item(key = "footer") {
+            FooterNote(
+                "$declaredCount of ${snapshots.size} explainer rows are in the installed APK's manifest (GET_PERMISSIONS dump). " +
+                    "State re-reads when you return to this page. Exact alarms and install-packages " +
+                    "are special settings accesses, not runtime permissions — their rows open the " +
+                    "Android page that controls them."
+            )
+        }
     }
 }
 

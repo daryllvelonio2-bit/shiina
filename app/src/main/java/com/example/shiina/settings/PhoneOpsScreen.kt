@@ -1,10 +1,12 @@
 package com.example.shiina.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -14,17 +16,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.shiina.ui.components.FooterNote
-import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
-import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.PlainLazyPage
+import com.example.shiina.ui.components.SearchField
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.components.ValueTone
+import com.example.shiina.ui.components.lazyGroupRowShape
 import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaSpacing
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -47,6 +52,12 @@ import kotlinx.coroutines.withContext
  * Blocked packages are refused by core's app-access policy on the next
  * screen operation ([AppAccessStore.policy]); the per-package share-allow
  * switch exempts a blocked app from the share-target check only.
+ *
+ * IMP-007/077/095: the body is [PlainLazyPage] — one keyed lazy item per
+ * app (the old `shown.take(200)` cap is gone, so apps past #200 are
+ * reachable), with a live [SearchField] bound to `query` (the search state
+ * existed before but rendered no field). Rows tile with
+ * [lazyGroupRowShape] so the stack still reads as one card.
  */
 @Composable
 fun AppAccessScreen(onBack: () -> Unit) {
@@ -73,24 +84,50 @@ fun AppAccessScreen(onBack: () -> Unit) {
         query.isBlank() || it.label.contains(query, ignoreCase = true) || it.pkg.contains(query, ignoreCase = true)
     }
 
-    PlainPage(title = "App access", onBack = onBack) {
-        GroupLabel("Installed apps")
-        GroupCard {
-            if (apps == null) {
-                ListRow(
-                    "Reading installed apps…",
-                    subtitle = "Listing apps on this phone.",
-                    chevron = false, first = true,
-                )
-            } else if (apps.isNullOrEmpty()) {
-                ListRow(
-                    "No apps listed",
-                    subtitle = "This phone reports no installed user apps.",
-                    chevron = false, first = true,
-                )
-            } else {
-                shown.take(200).forEachIndexed { idx, app ->
-                    val isBlocked = app.pkg in blocked
+    PlainLazyPage(title = "App access", onBack = onBack) {
+        item(key = "label", contentType = { "label" }) {
+            GroupLabel("Installed apps")
+        }
+        item(key = "search", contentType = { "search" }) {
+            SearchField(query, { query = it }, "Search apps", Modifier.padding(bottom = 12.dp))
+        }
+        when {
+            apps == null -> item(key = "loading", contentType = { "status" }) {
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(lazyGroupRowShape(0, 1)).background(LocalShiinaColors.current.surface),
+                ) {
+                    ListRow(
+                        "Reading installed apps…",
+                        subtitle = "Listing apps on this phone.",
+                        chevron = false, first = true,
+                    )
+                }
+            }
+            apps.isNullOrEmpty() -> item(key = "empty", contentType = { "status" }) {
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(lazyGroupRowShape(0, 1)).background(LocalShiinaColors.current.surface),
+                ) {
+                    ListRow(
+                        "No apps listed",
+                        subtitle = "This phone reports no installed user apps.",
+                        chevron = false, first = true,
+                    )
+                }
+            }
+            else -> itemsIndexed(
+                items = shown,
+                key = { _, app -> "app:${app.pkg}" },
+                contentType = { _, _ -> "app-row" },
+            ) { idx, app ->
+                val isBlocked = app.pkg in blocked
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(lazyGroupRowShape(idx, shown.size))
+                        .background(LocalShiinaColors.current.surface)
+                        .padding(bottom = if (idx == shown.lastIndex) ShiinaSpacing.md else 0.dp),
+                ) {
                     ListRow(
                         title = app.label,
                         subtitle = app.pkg,
@@ -137,9 +174,15 @@ fun AppAccessScreen(onBack: () -> Unit) {
                 }
             }
         }
-        FooterNote("Blocked apps are refused on the next screen operation. Tapping a blocked app toggles whether it may receive shares.")
-        Spacer(Modifier.height(8.dp))
-        ShiinaButton("Done", onClick = onBack, large = false)
+        item(key = "footer") {
+            FooterNote("Blocked apps are refused on the next screen operation. Tapping a blocked app toggles whether it may receive shares.")
+        }
+        item(key = "done") {
+            Column {
+                Spacer(Modifier.height(8.dp))
+                ShiinaButton("Done", onClick = onBack, large = false)
+            }
+        }
     }
 }
 

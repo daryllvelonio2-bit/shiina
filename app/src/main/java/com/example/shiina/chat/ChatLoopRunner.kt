@@ -355,54 +355,14 @@ class ChatLoopRunner(
     ): Job {
         val appCtx = context.applicationContext
         val effectiveConversationId = conversationId ?: "shiina-chat"
-        // Cross-workspace branch gate wiring: this conversation's effective
-        // workspace (project-shared `p:<id>` when in a project, else its own
-        // `c-<id>`), the friendly-name resolver, and the sibling listing for
-        // discovery. Guests get no gate (own workspace only).
-        val projectId = if (guest) null else runCatching {
-            com.example.shiina.chat.ProjectStore.of(context).projectOf(effectiveConversationId)
-        }.getOrNull()
-        val ownWorkspaceWire: () -> String = { if (projectId != null) "p:$projectId" else effectiveConversationId }
-        val workspaceResolver: (String) -> String? = { arg ->
-            val a = arg.trim()
-            when {
-                a.isBlank() -> null
-                a == effectiveConversationId -> a
-                a.startsWith("p:") || a.startsWith("br:") -> a
-                else -> {
-                    val byTitle = runCatching {
-                        com.example.shiina.chat.ConversationStore.of(context).list()
-                            .firstOrNull { it.title.equals(a, ignoreCase = true) || a in it.title }
-                            ?.id
-                    }.getOrNull()
-                    byTitle ?: a
-                }
-            }
-        }
-        val workspaceSiblings: () -> List<String> = {
-            if (guest) emptyList() else runCatching {
-                val root = com.example.shiina.files.SandboxWorkspaceDirs.workspacesRoot(context)
-                val convs = com.example.shiina.chat.ConversationStore.of(context).list()
-                val titles = convs.associate { it.id to it.title }
-                root.listFiles()
-                    ?.mapNotNull { f ->
-                        if (f.name == com.example.shiina.files.SandboxWorkspaceDirs.BRANCHES_DIR) return@mapNotNull null
-                        val wire = com.example.shiina.files.SandboxWorkspaceDirs.workspaceForDirName(f.name) ?: return@mapNotNull null
-                        if (wire == effectiveConversationId) return@mapNotNull null
-                        val label = titles[wire] ?: wire
-                        "$wire ($label)"
-                    }
-                    .orEmpty()
-                    .take(24)
-            }.getOrDefault(emptyList())
-        }
-        val appWorkspaceGate = if (guest) null else com.example.shiina.files.AppWorkspaceGate(
-            context = context.applicationContext,
-            visitor = effectiveConversationId,
-            ownWire = ownWorkspaceWire,
-            resolveName = workspaceResolver,
-            present = { attendance != com.example.shiina.core.run.Attendance.Unattended },
-        )
+        // IMP-009 (decompose slice): the cross-workspace branch-gate wiring
+        // that used to be inlined here (project lookup, workspace resolver,
+        // sibling listing, gate construction) now lives in
+        // [workspaceGateForRun] below — same values, same guest rule.
+        val gateWiring = workspaceGateForRun(effectiveConversationId)
+        val appWorkspaceGate = gateWiring.gate
+        val workspaceSiblings = gateWiring.siblings
+        val ownWorkspaceWire: () -> String = gateWiring.ownWire
         // Host integration (P234/P171): the developer-options switches are
         // read here, once per run — verboseLoopLog mirrors every RunEvent
         // into DiagLog, recordRunHistory gates the P238 run-record write.
@@ -1826,6 +1786,71 @@ class ChatLoopRunner(
                 phoneSeats.release(spec.id.value)
             }
         }
+    }
+
+    /**
+     * IMP-009 (decompose slice): the cross-workspace branch-gate wiring for
+     * one run — this conversation's effective workspace (project-shared
+     * `p:<id>` when in a project, else its own `c-<id>`), the friendly-name
+     * resolver, and the sibling listing for discovery. Guests get no gate
+     * (own workspace only), exactly as the inlined version in [start] did.
+     * Extracted verbatim; [start] calls this once before launching.
+     */
+    /** Gate + its two sibling lambdas, so [start] keeps the values it used to build inline. */
+    private class WorkspaceGateWiring(
+        val gate: com.example.shiina.files.AppWorkspaceGate?,
+        val ownWire: () -> String,
+        val siblings: () -> List<String>,
+    )
+
+    private fun workspaceGateForRun(
+        effectiveConversationId: String,
+    ): WorkspaceGateWiring {
+        val projectId = if (guest) null else runCatching {
+            com.example.shiina.chat.ProjectStore.of(context).projectOf(effectiveConversationId)
+        }.getOrNull()
+        val ownWorkspaceWire: () -> String = { if (projectId != null) "p:$projectId" else effectiveConversationId }
+        val workspaceResolver: (String) -> String? = { arg ->
+            val a = arg.trim()
+            when {
+                a.isBlank() -> null
+                a == effectiveConversationId -> a
+                a.startsWith("p:") || a.startsWith("br:") -> a
+                else -> {
+                    val byTitle = runCatching {
+                        com.example.shiina.chat.ConversationStore.of(context).list()
+                            .firstOrNull { it.title.equals(a, ignoreCase = true) || a in it.title }
+                            ?.id
+                    }.getOrNull()
+                    byTitle ?: a
+                }
+            }
+        }
+        val workspaceSiblings: () -> List<String> = {
+            if (guest) emptyList() else runCatching {
+                val root = com.example.shiina.files.SandboxWorkspaceDirs.workspacesRoot(context)
+                val convs = com.example.shiina.chat.ConversationStore.of(context).list()
+                val titles = convs.associate { it.id to it.title }
+                root.listFiles()
+                    ?.mapNotNull { f ->
+                        if (f.name == com.example.shiina.files.SandboxWorkspaceDirs.BRANCHES_DIR) return@mapNotNull null
+                        val wire = com.example.shiina.files.SandboxWorkspaceDirs.workspaceForDirName(f.name) ?: return@mapNotNull null
+                        if (wire == effectiveConversationId) return@mapNotNull null
+                        val label = titles[wire] ?: wire
+                        "$wire ($label)"
+                    }
+                    .orEmpty()
+                    .take(24)
+            }.getOrDefault(emptyList())
+        }
+        val gate = if (guest) null else com.example.shiina.files.AppWorkspaceGate(
+            context = context.applicationContext,
+            visitor = effectiveConversationId,
+            ownWire = ownWorkspaceWire,
+            resolveName = workspaceResolver,
+            present = { attendance != com.example.shiina.core.run.Attendance.Unattended },
+        )
+        return WorkspaceGateWiring(gate, ownWorkspaceWire, workspaceSiblings)
     }
 
     /**
