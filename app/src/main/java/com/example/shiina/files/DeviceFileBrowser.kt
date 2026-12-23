@@ -326,6 +326,12 @@ fun DeviceFileBrowserRoot(
     val children by produceState<List<TreeChild>?>(null, current) {
         value = withContext(Dispatchers.IO) { runCatching { TreeBrowser.children(context, current) }.getOrNull() }
     }
+    // IMP-021: breadcrumb labels resolve off-Main (rootName runs a blocking
+    // ContentResolver.query per segment); fall back to the document id until
+    // the IO result lands. Keyed by the trail so a folder change re-resolves.
+    val trailLabels by produceState<Map<Uri, String>>(emptyMap(), trail) {
+        value = withContext(Dispatchers.IO) { trail.associateWith { TreeBrowser.rootName(context, it) } }
+    }
     Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
@@ -343,7 +349,10 @@ fun DeviceFileBrowserRoot(
         // Breadcrumb trail (real document ids, top = the granted root).
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
             trail.forEachIndexed { i, uri ->
-                val label = TreeBrowser.rootName(context, uri)
+                val label = trailLabels[uri]
+                    ?: runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+                        ?.substringAfterLast(':')?.ifEmpty { null }
+                    ?: uri.toString()
                 val isLast = i == trail.lastIndex
                 Text(
                     label,
@@ -420,6 +429,12 @@ fun RecentFoldersSection(onOpen: (Uri) -> Unit) {
     val recents by produceState<List<Uri>>(emptyList()) {
         value = withContext(Dispatchers.IO) { RecentFolders.load(context) }
     }
+    // IMP-021: recent-folder labels resolve off-Main in one IO batch (each
+    // rootName is a blocking ContentResolver.query); fall back to the
+    // document id until the IO result lands.
+    val recentLabels by produceState<Map<Uri, String>>(emptyMap(), recents) {
+        value = withContext(Dispatchers.IO) { recents.associateWith { TreeBrowser.rootName(context, it) } }
+    }
     if (recents.isEmpty()) return
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("Recent folders", style = ShiinaType.Label, color = c.ink2)
@@ -435,7 +450,10 @@ fun RecentFoldersSection(onOpen: (Uri) -> Unit) {
                 Icon(ShiinaIcons.FolderPlus, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    TreeBrowser.rootName(context, uri),
+                    recentLabels[uri]
+                        ?: runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+                            ?.substringAfterLast(':')?.ifEmpty { null }
+                        ?: uri.toString(),
                     style = ShiinaType.Value, color = c.ink, maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )

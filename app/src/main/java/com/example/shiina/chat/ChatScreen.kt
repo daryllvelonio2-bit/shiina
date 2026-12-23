@@ -299,7 +299,11 @@ fun ChatScreen(
         }
     }
 
-    // Keyboard up: the root imePadding below shrinks this whole screen (list,
+    // IMP-020: single IME source. The root imePadding below is the ONLY
+    // place that pads for the keyboard (it consumes the IME insets, so
+    // descendants see zero); the composer must not pad for IME again or
+    // the keyboard height is counted twice and the composer jumps/gaps.
+    // Keyboard up: the root imePadding shrinks this whole screen (list,
     // above-composer stacks, composer) above the IME, but the shrink alone
     // strands a conversation that was sitting at its end — its tail ends up
     // below the fold and the list's own bottom content padding cannot clear

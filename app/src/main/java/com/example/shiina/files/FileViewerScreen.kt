@@ -165,6 +165,32 @@ internal fun decodeUriThumbnail(context: Context, uri: Uri, targetPx: Int = 192)
     context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
 }.getOrNull()
 
+// IMP-021: process-wide decoded-thumbnail cache for file rows. Scrolling an
+// image row off-screen and back used to re-decode its file from scratch
+// (produceState re-ran on every re-entry). Keyed by the same stable key
+// FileKindVisual already computes (path+mtime+length for files, uri string
+// for SAF/content) so a changed file decodes fresh, never serves stale.
+// Bounded like AttachmentThumbCache/SourceThumbCache: 1/8 heap clamped to
+// 4-16 MB, memory-only. Lazy so JVM unit tests never touch the
+// android.util.LruCache stub. Decode failures ("misses") are not stored
+// here (LruCache rejects nulls); they retry only when the key changes.
+internal object FileThumbCache {
+    private val maxBytes = (Runtime.getRuntime().maxMemory() / 8).toInt()
+        .coerceIn(4 * 1024 * 1024, 16 * 1024 * 1024)
+    private val cache: android.util.LruCache<String, Bitmap> by lazy {
+        object : android.util.LruCache<String, Bitmap>(maxBytes) {
+            override fun sizeOf(key: String, value: Bitmap): Int =
+                maxOf(1, value.width * value.height * 4)
+        }
+    }
+
+    fun get(key: String): Bitmap? = cache.get(key)
+
+    fun put(key: String, value: Bitmap) {
+        cache.put(key, value)
+    }
+}
+
 /**
  * Leading visual for a file row: a real downsampled thumbnail for images
  * (image glyph while loading or on decode failure), a type-specific glyph
@@ -183,13 +209,22 @@ fun FileKindVisual(
     val kind = remember(name, mime, isDirectory) { fileDisplayKindFor(name, mime, isDirectory) }
     val thumbKey = file?.let { "${it.absolutePath}:${it.lastModified()}:${it.length()}" }
         ?: uri?.toString()
-    val thumb by produceState<Bitmap?>(null, kind, thumbKey) {
-        value = if (kind != FileDisplayKind.Image) null else withContext(Dispatchers.IO) {
-            when {
-                file != null -> decodeFileThumbnail(file)
-                uri != null -> decodeUriThumbnail(context, uri)
-                else -> null
+    // IMP-021: seed from the process-wide LruCache so a cache hit shows the
+    // thumbnail synchronously with no decode; only a miss decodes (off-Main).
+    val thumb by produceState<Bitmap?>(thumbKey?.let { FileThumbCache.get(it) }, kind, thumbKey) {
+        if (kind != FileDisplayKind.Image || thumbKey == null) {
+            value = null
+        } else {
+            FileThumbCache.get(thumbKey)?.let { value = it; return@produceState }
+            val decoded = withContext(Dispatchers.IO) {
+                when {
+                    file != null -> decodeFileThumbnail(file)
+                    uri != null -> decodeUriThumbnail(context, uri)
+                    else -> null
+                }
             }
+            if (decoded != null) FileThumbCache.put(thumbKey, decoded)
+            value = decoded
         }
     }
     val (icon, tint) = when (kind) {
@@ -522,6 +557,8 @@ private fun HtmlViewer(file: File) {
         if (content == null) {
             Text("Reading…", style = ShiinaType.Body, color = c.ink2, modifier = Modifier.padding(20.dp))
         } else {
+            // IMP-021: load once in factory (never in update, which re-runs on
+            // every Find keystroke) and destroy the WebView on release.
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).also { wv ->
@@ -529,11 +566,14 @@ private fun HtmlViewer(file: File) {
                         wv.settings.builtInZoomControls = true
                         wv.settings.displayZoomControls = false
                         webView = wv
+                        // Base URL is the file itself, so relative resources resolve next to it.
+                        wv.loadDataWithBaseURL(file.toURI().toString(), content, "text/html", "UTF-8", null)
                     }
                 },
-                update = { wv ->
-                    // Base URL is the file itself, so relative resources resolve next to it.
-                    wv.loadDataWithBaseURL(file.toURI().toString(), content, "text/html", "UTF-8", null)
+                onRelease = { wv ->
+                    wv.setFindListener(null)
+                    wv.destroy()
+                    if (webView === wv) webView = null
                 },
                 modifier = Modifier.fillMaxSize(),
             )
