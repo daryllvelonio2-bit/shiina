@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -43,7 +44,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -533,7 +533,7 @@ fun MoreMenuSheet(
                 onDismiss()
             }
             if (onShowReader != null && url.isNotBlank()) {
-                SheetRow("Reader mode", ShiinaIcons.SearchPlus) { onShowReader() }
+                SheetRow("Reader view", ShiinaIcons.Book) { onShowReader() }
             }
             SheetRow("Downloads", ShiinaIcons.Download) { onShowLibrary(LibraryTab.Downloads) }
             if (onAskPage != null) {
@@ -1125,49 +1125,50 @@ fun SiteSettingsSheet(store: BrowserStore, onDismiss: () -> Unit) {
     }
 }
 
-/** IMP-170: distraction-free article view from the current page's extracted
- *  text. Loads through [WebPortImpl.readPage] in pages; the page itself is
- *  never reloaded or mutated. Renders the read's PageDigest blocks
- *  (paragraphs/headings, folded nav omitted) in a themed overlay with
- *  font-size steps and a serif/sans toggle; falls back to plain text
- *  when a read carries no blocks. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * IMP-170: themed distraction-free article view for the current tab.
+ *
+ * Extraction reuses the existing page-read path (WebPortImpl.readPage,
+ * whose DIGEST_JS collects the page structure and core PageDigest folds
+ * nav/link lists): no new JS, no new dependency, and the live page is
+ * never reloaded or mutated. The tab color token and ShiinaType styles
+ * come from LocalShiinaColors, so light and dark themes both apply.
+ * Serif and font-size steps persist per device via the callbacks the
+ * host owns (BrowserSurface), keyed shiina_reader_prefs.
+ *
+ * Exit is the host's job: this view only reports onExit. BrowserSurface
+ * clears its readerActive flag, which re-mounts the SAME WebView (it was
+ * parked, never destroyed, while the reader showed), so page, scroll
+ * position and history survive. System Back exits here too (the host's
+ * BackHandler), and the chrome book toggle flips it as well.
+ *
+ * Pages with no extractable article never enter body rendering: the
+ * inline states below show loading, a read error (with retry), or the
+ * graceful no-article message with an exit action.
+ */
 @Composable
-fun ReaderSheet(store: BrowserStore, onDismiss: () -> Unit) {
+fun ReaderView(
+    store: BrowserStore,
+    tab: BrowserTab,
+    fontStep: Int,
+    serif: Boolean,
+    onFontStepChange: (Int) -> Unit,
+    onSerifChange: (Boolean) -> Unit,
+    onExit: () -> Unit,
+) {
     val colors = LocalShiinaColors.current
-    val context = LocalContext.current
-    val tab = store.currentTab
-    val url = tab?.url?.collectAsState()?.value.orEmpty()
-    val title = tab?.title?.collectAsState()?.value.orEmpty()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var loading by remember(tab?.id, url) { mutableStateOf(true) }
-    var error by remember(tab?.id, url) { mutableStateOf<String?>(null) }
-    var body by remember(tab?.id, url) { mutableStateOf("") }
-    var blocks by remember(tab?.id, url) {
+    val url by tab.url.collectAsState()
+    val title by tab.title.collectAsState()
+    var loading by remember(tab.id, url) { mutableStateOf(true) }
+    var error by remember(tab.id, url) { mutableStateOf<String?>(null) }
+    var body by remember(tab.id, url) { mutableStateOf("") }
+    var blocks by remember(tab.id, url) {
         mutableStateOf<List<com.example.shiina.core.cap.web.ReaderBlock>>(emptyList())
     }
-    var truncated by remember(tab?.id, url) { mutableStateOf(false) }
-    var nextOffset by remember(tab?.id, url) { mutableStateOf<Int?>(null) }
-    var loadingMore by remember(tab?.id, url) { mutableStateOf(false) }
-    var reloadTick by remember(tab?.id, url) { mutableStateOf(0) }
-    // IMP-170 display prefs: font-size step + serif, persisted per device
-    // (not per site) so every article reads the way the user set it.
-    var fontStep by remember {
-        mutableIntStateOf(
-            context.getSharedPreferences("shiina_reader_prefs", android.content.Context.MODE_PRIVATE)
-                .getInt("font_step", 1).coerceIn(0, 2),
-        )
-    }
-    var serif by remember {
-        mutableStateOf(
-            context.getSharedPreferences("shiina_reader_prefs", android.content.Context.MODE_PRIVATE)
-                .getBoolean("serif", false),
-        )
-    }
-    fun saveReaderPrefs() {
-        context.getSharedPreferences("shiina_reader_prefs", android.content.Context.MODE_PRIVATE)
-            .edit().putInt("font_step", fontStep).putBoolean("serif", serif).apply()
-    }
+    var truncated by remember(tab.id, url) { mutableStateOf(false) }
+    var nextOffset by remember(tab.id, url) { mutableStateOf<Int?>(null) }
+    var loadingMore by remember(tab.id, url) { mutableStateOf(false) }
+    var reloadTick by remember(tab.id, url) { mutableStateOf(0) }
     val bodySp = listOf(15.sp, 17.sp, 20.sp)[fontStep.coerceIn(0, 2)]
     val bodyStyle = ShiinaType.Body.copy(
         fontSize = bodySp,
@@ -1179,10 +1180,10 @@ fun ReaderSheet(store: BrowserStore, onDismiss: () -> Unit) {
         fontWeight = FontWeight.SemiBold,
     )
 
-    LaunchedEffect(tab?.id, url, reloadTick) {
-        if (tab == null || url.isBlank()) {
+    LaunchedEffect(tab.id, url, reloadTick) {
+        if (url.isBlank()) {
             loading = false
-            error = "Open a page first, then choose Reader mode."
+            error = "Open a page first, then choose Reader view."
             return@LaunchedEffect
         }
         loading = true
@@ -1204,126 +1205,145 @@ fun ReaderSheet(store: BrowserStore, onDismiss: () -> Unit) {
         loading = false
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.surface,
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.surface)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(640.dp)
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-        ) {
-            Text(
-                title.ifBlank { "Reader" },
-                style = ShiinaType.Title,
-                color = colors.ink,
-                maxLines = 2,
-            )
-            if (url.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(url, style = ShiinaType.Caption, color = colors.ink3, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onExit, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    ShiinaIcons.ChevronLeft, contentDescription = "Exit reader mode",
+                    tint = colors.ink, modifier = Modifier.size(21.dp),
+                )
             }
-            // IMP-170 font controls: smaller / larger steps + serif toggle.
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(
-                    enabled = fontStep > 0,
-                    onClick = { fontStep = (fontStep - 1).coerceAtLeast(0); saveReaderPrefs() },
-                ) { Text("A−", color = if (fontStep > 0) colors.accent else colors.ink3) }
-                TextButton(
-                    enabled = fontStep < 2,
-                    onClick = { fontStep = (fontStep + 1).coerceAtMost(2); saveReaderPrefs() },
-                ) { Text("A+", color = if (fontStep < 2) colors.accent else colors.ink3) }
-                TextButton(onClick = { serif = !serif; saveReaderPrefs() }) {
-                    Text(if (serif) "Serif ✓" else "Serif", color = colors.accent)
-                }
-                TextButton(onClick = { serif = false; saveReaderPrefs() }) {
-                    Text(if (!serif) "Sans ✓" else "Sans", color = colors.accent)
-                }
+            Spacer(Modifier.width(4.dp))
+            Text("Reader view", style = ShiinaType.BodyStrong, color = colors.ink2)
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            title.ifBlank { "Reader" },
+            style = ShiinaType.Title,
+            color = colors.ink,
+            maxLines = 2,
+        )
+        if (url.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(url, style = ShiinaType.Caption, color = colors.ink3, maxLines = 1)
+        }
+        // IMP-170 font controls: smaller / larger steps + serif toggle.
+        // The host persists these (shiina_reader_prefs) on every change.
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(
+                enabled = fontStep > 0,
+                onClick = { onFontStepChange(fontStep - 1) },
+            ) { Text("A-", color = if (fontStep > 0) colors.accent else colors.ink3) }
+            TextButton(
+                enabled = fontStep < 2,
+                onClick = { onFontStepChange(fontStep + 1) },
+            ) { Text("A+", color = if (fontStep < 2) colors.accent else colors.ink3) }
+            TextButton(onClick = { onSerifChange(!serif) }) {
+                Text(if (serif) "Serif" else "Serif", color = colors.accent)
             }
-            Spacer(Modifier.height(4.dp))
-            when {
-                loading -> {
-                    Text("Reading this page…", style = ShiinaType.Body, color = colors.ink2)
-                }
-                error != null && body.isBlank() -> {
-                    Text(error!!, style = ShiinaType.Body, color = colors.bad)
-                    Spacer(Modifier.height(12.dp))
+            TextButton(onClick = { onSerifChange(false) }) {
+                Text(if (!serif) "Sans" else "Sans", color = colors.accent)
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        when {
+            loading -> {
+                Text("Reading this page\u2026", style = ShiinaType.Body, color = colors.ink2)
+                Spacer(Modifier.height(12.dp))
+                TextButton(onClick = onExit) { Text("Back to page", color = colors.accent) }
+            }
+            error != null && body.isBlank() -> {
+                Text(error!!, style = ShiinaType.Body, color = colors.bad)
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { reloadTick++ }) {
                         Text("Try again", color = colors.accent)
                     }
-                }
-                body.isBlank() -> {
-                    Text(
-                        "No readable article text was found on this page.",
-                        style = ShiinaType.Body,
-                        color = colors.ink2,
-                    )
-                }
-                else -> {
-                    Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                        val visibleBlocks = blocks.filter { !it.folded }
-                        if (visibleBlocks.isNotEmpty()) {
-                            // IMP-170: PageDigest blocks — headings styled,
-                            // each block's lines joined as one paragraph.
-                            visibleBlocks.forEach { block ->
-                                Text(
-                                    block.lines.joinToString("\n").trim(),
-                                    style = if (block.heading) headingStyle else bodyStyle,
-                                    color = colors.ink,
-                                )
-                                Spacer(Modifier.height(12.dp))
-                            }
-                        } else {
-                            Text(body, style = bodyStyle, color = colors.ink)
-                        }
-                        if (truncated && nextOffset != null) {
-                            Spacer(Modifier.height(16.dp))
-                            TextButton(
-                                enabled = !loadingMore,
-                                onClick = {
-                                    val offset = nextOffset ?: return@TextButton
-                                    loadingMore = true
-                                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-                                        runCatching {
-                                            val page = store.webPort.readPage(
-                                                READER_PAGE_CHARS,
-                                                offset,
-                                                scrollLazy = true,
-                                            )
-                                            withContext(Dispatchers.Main) {
-                                                body += "\n\n" + page.text
-                                                if (page.blocks.isNotEmpty()) {
-                                                    blocks = blocks.filter { !it.folded } + page.blocks.filter { !it.folded }
-                                                }
-                                                truncated = page.truncated
-                                                nextOffset = page.nextOffset
-                                                loadingMore = false
-                                            }
-                                        }.onFailure {
-                                            withContext(Dispatchers.Main) {
-                                                error = it.message ?: "Could not load more of this page."
-                                                loadingMore = false
-                                            }
-                                        }
-                                    }
-                                },
-                            ) {
-                                Text(if (loadingMore) "Loading…" else "Continue reading", color = colors.accent)
-                            }
-                        }
-                        if (error != null) {
-                            Spacer(Modifier.height(12.dp))
-                            Text(error!!, style = ShiinaType.Caption, color = colors.bad)
-                        }
-                        Spacer(Modifier.height(24.dp))
-                    }
+                    TextButton(onClick = onExit) { Text("Back to page", color = colors.ink2) }
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            body.isBlank() -> {
+                Text(
+                    "No readable article text was found on this page.",
+                    style = ShiinaType.Body,
+                    color = colors.ink2,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Try a page with a clear article, or keep reading the live page.",
+                    style = ShiinaType.Caption,
+                    color = colors.ink3,
+                )
+                Spacer(Modifier.height(12.dp))
+                TextButton(onClick = onExit) { Text("Back to page", color = colors.accent) }
+            }
+            else -> {
+                Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    val visibleBlocks = blocks.filter { !it.folded }
+                    if (visibleBlocks.isNotEmpty()) {
+                        // IMP-170: PageDigest blocks - headings styled,
+                        // each block's lines joined as one paragraph.
+                        visibleBlocks.forEach { block ->
+                            Text(
+                                block.lines.joinToString("\n").trim(),
+                                style = if (block.heading) headingStyle else bodyStyle,
+                                color = colors.ink,
+                            )
+                            Spacer(Modifier.height(12.dp))
+                        }
+                    } else {
+                        Text(body, style = bodyStyle, color = colors.ink)
+                    }
+                    if (truncated && nextOffset != null) {
+                        Spacer(Modifier.height(16.dp))
+                        TextButton(
+                            enabled = !loadingMore,
+                            onClick = {
+                                val offset = nextOffset ?: return@TextButton
+                                loadingMore = true
+                                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                                    runCatching {
+                                        val page = store.webPort.readPage(
+                                            READER_PAGE_CHARS,
+                                            offset,
+                                            scrollLazy = true,
+                                        )
+                                        withContext(Dispatchers.Main) {
+                                            body += "\n\n" + page.text
+                                            if (page.blocks.isNotEmpty()) {
+                                                blocks = blocks.filter { !it.folded } + page.blocks.filter { !it.folded }
+                                            }
+                                            truncated = page.truncated
+                                            nextOffset = page.nextOffset
+                                            loadingMore = false
+                                        }
+                                    }.onFailure {
+                                        withContext(Dispatchers.Main) {
+                                            error = it.message ?: "Could not load more of this page."
+                                            loadingMore = false
+                                        }
+                                    }
+                                }
+                            },
+                        ) {
+                            Text(if (loadingMore) "Loading\u2026" else "Continue reading", color = colors.accent)
+                        }
+                    }
+                    if (error != null) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(error!!, style = ShiinaType.Caption, color = colors.bad)
+                    }
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
         }
+        Spacer(Modifier.height(12.dp))
     }
 }
 

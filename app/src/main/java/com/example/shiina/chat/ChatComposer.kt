@@ -43,11 +43,13 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -78,6 +80,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
@@ -118,8 +122,14 @@ fun DockedComposer(
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
-    // IMP-167: prompt templates (saved tasks) as quick-insert chips, plus
-    // the live `/` autocomplete palette below the composer bar.
+    // IMP-167: prompt templates store (user-defined, filesDir JSON) plus
+    // the legacy saved-task quick-insert list. The palette merges both.
+    // The ticket is remembered so a save elsewhere (the templates page)
+    // refreshes the palette without a restart.
+    var templatesRefresh by remember { mutableStateOf(0) }
+    val promptTemplates167 = remember(context, templatesRefresh) {
+        runCatching { PromptTemplates.load(context) }.getOrDefault(emptyList())
+    }
     val templates167 = remember(context) {
         runCatching { com.example.shiina.tasks.SavedTaskStore.load(context) }.getOrDefault(emptyList())
     }
@@ -127,6 +137,44 @@ fun DockedComposer(
         runCatching { com.example.shiina.settings.SkillsRegistry.load(context) }.getOrDefault(emptyList())
     }
     var fillTask167 by remember { mutableStateOf<com.example.shiina.tasks.SavedTask?>(null) }
+    // IMP-167: the composer owns its TextFieldValue so a palette pick can
+    // land the cursor after the inserted text (or on its first blank).
+    // state.draft stays the single source for the text itself; every write
+    // here mirrors into it, and external writes (voice, quote, fills) are
+    // picked up by the sync effect below.
+    // IMP-167: slash palette dismissal. The palette is open while a slash
+    // token matches; Esc dismisses it without clearing the draft, and the
+    // latch keeps it shut until the token changes. Send clears the draft,
+    // which drops the parsed token, so the palette closes on its own
+    // (and the latch resets below); backspacing the slash away is the same.
+    var slashDismissed by remember { mutableStateOf(false) }
+    var slashDismissedFor by remember { mutableStateOf<String?>(null) }
+    // IMP-167: the composer owns its TextFieldValue so a palette pick can
+    // land the cursor after the inserted text (or on its first blank).
+    // state.draft stays the single source for the text itself; every write
+    // here mirrors into it, and external writes (voice, quote, fills) are
+    // picked up by the sync effect below.
+    var composerValue by remember {
+        mutableStateOf(TextFieldValue(state.draft, TextRange(state.draft.length)))
+    }
+    fun setComposerText(text: String, cursor: Int = text.length) {
+        val clamped = cursor.coerceIn(0, text.length)
+        composerValue = TextFieldValue(text, TextRange(clamped))
+        state.draft = text
+    }
+    // External draft writes (voice hold, fill-draft, send clearing the box)
+    // follow into the field; a palette insert that already updated the
+    // value is a no-op because the strings match. A cleared draft (send)
+    // also clears the slash-dismiss latch so the next "/" token opens fresh.
+    LaunchedEffect(state.draft) {
+        if (composerValue.text != state.draft) {
+            composerValue = TextFieldValue(state.draft, TextRange(state.draft.length))
+        }
+        if (SlashQuery.parse(state.draft) == null) {
+            slashDismissed = false
+            slashDismissedFor = null
+        }
+    }
     // Real speech recognizer (P151/A20): one controller for this composer's
     // lifetime, destroyed when the composer leaves the tree.
     val voice = remember(context) { VoiceInputController(context) }
@@ -164,7 +212,8 @@ fun DockedComposer(
             .padding(top = 10.dp, bottom = 6.dp),
     ) {
         // IMP-167: prompt templates quick-insert — saved tasks as one-tap
-        // drafts ({{blank}} placeholders stay for the blanks dialog).
+        // drafts ({{blank}} placeholders stay for the blanks dialog). The
+        // chips land in the composer text field with the cursor after them.
         val templates = templates167
         if (templates.isNotEmpty()) {
             Row(
@@ -178,7 +227,7 @@ fun DockedComposer(
                         color = c.fill, shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.clickable {
                             if (com.example.shiina.tasks.BlanksEngine.hasBlanks(task.instructions)) fillTask167 = task
-                            else state.draft = task.instructions
+                            else setComposerText(task.instructions)
                         },
                     ) {
                         Text(
@@ -238,12 +287,22 @@ fun DockedComposer(
             ListeningCard(state, voiceState, voice)
         }
         // IMP-167: slash-command quick-insert palette. Typing `/` (or
-        // `/filter`) at the start of the draft pops saved tasks + skills;
-        // tapping one inserts its template (blanks dialog when it has {{…}}).
-        val slash = SlashQuery.parse(state.draft)
+        // `/filter`) at the start of the draft pops prompt templates,
+        // saved tasks, skills and built-in insert commands; tapping one
+        // splices its text over the slash token (blanks dialog when a
+        // saved task has {{…}}). Esc latches it shut for the token the
+        // user is still editing; sending or backspacing the slash away
+        // removes the token, so the palette closes on its own.
+        val slash = if (slashDismissed) null else SlashQuery.parse(state.draft)
         if (slash != null) {
-            val hits = SlashQuery.filter(slash.query, templates167, skills167)
-            if (hits.isNotEmpty()) {
+            val hits = SlashQuery.filter(
+                slash.query, templates167, skills167, promptTemplates167,
+            )
+            // Manage entry: the palette also offers creating a template
+            // when none exist yet, so the feature is discoverable with an
+            // empty store. Tapping it inserts a stub the user edits.
+            val showManage = slash.query.isBlank()
+            if (hits.isNotEmpty() || showManage) {
                 Column(
                     Modifier.fillMaxWidth().padding(bottom = 8.dp)
                         .testTag("chat/slash-palette")
@@ -254,7 +313,14 @@ fun DockedComposer(
                     hits.take(8).forEach { hit ->
                         Row(
                             Modifier.fillMaxWidth().clickable {
-                                state.draft = SlashQuery.applyChoice(state.draft, hit)
+                                val parsed = SlashQuery.parse(state.draft) ?: slash
+                                val inserted = SlashQuery.applyChoice(state.draft, hit)
+                                val cursor = SlashQuery.cursorForChoice(
+                                    parsed.tokenStart, hit, inserted,
+                                )
+                                setComposerText(inserted, cursor)
+                                slashDismissed = false
+                                slashDismissedFor = null
                                 if (hit.task != null && com.example.shiina.tasks.BlanksEngine.hasBlanks(hit.insertText)) {
                                     fillTask167 = hit.task
                                 }
@@ -265,17 +331,303 @@ fun DockedComposer(
                             Text(hit.kind, style = ShiinaType.Caption, color = c.ink3)
                         }
                     }
+                    if (showManage) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                slashDismissed = false
+                                slashDismissedFor = null
+                                manageTemplates167 = true
+                            }.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "New prompt template…",
+                                style = ShiinaType.Body, color = c.ink,
+                                modifier = Modifier.weight(1f), maxLines = 1,
+                            )
+                            Text("Template", style = ShiinaType.Caption, color = c.ink3)
+                        }
+                    }
                 }
             }
         }
-        ComposerBar(state, onShowPlus, onShowNextTurn, voice, { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }, conversationId)
+        // IMP-167: the "/ " button opens the palette without typing first:
+        // it inserts a leading "/" on an empty draft (or at the cursor when
+        // the draft is non-empty) so the same palette pops.
+        fun openSlashPalette() {
+            val value = composerValue
+            if (value.text.startsWith("/")) {
+                slashDismissed = false
+                slashDismissedFor = null
+                return
+            }
+            val at = value.selection.start.coerceIn(0, value.text.length)
+            val text = value.text.substring(0, at) + "/" + value.text.substring(at)
+            setComposerText(text, at + 1)
+            slashDismissed = false
+            slashDismissedFor = null
+        }
+        ComposerBar(
+            state, onShowPlus, onShowNextTurn, voice,
+            { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }, conversationId,
+            composerValue = composerValue,
+            onComposerValue = { next ->
+                composerValue = next
+                state.draft = next.text
+                // Keep the dismiss latch tied to the token being edited:
+                // a different query reopens the palette; clearing the
+                // token (send, or backspacing the slash away) resets it.
+                val parsed167 = SlashQuery.parse(next.text)
+                if (slashDismissed && parsed167?.query != slashDismissedFor) {
+                    slashDismissed = false
+                    slashDismissedFor = null
+                }
+            },
+            onOpenSlash = { openSlashPalette() },
+            onDismissSlash = { slashDismissedFor = SlashQuery.parse(state.draft)?.query; slashDismissed = true },
+        )
     }
     fillTask167?.let { task ->
         com.example.shiina.tasks.TaskFillDialog(
             title = task.title.ifBlank { "Saved task" },
             template = task.instructions,
             onDismiss = { fillTask167 = null },
-            onFill = { text -> fillTask167 = null; state.draft = text },
+            onFill = { text -> fillTask167 = null; setComposerText(text) },
+        )
+    }
+    // IMP-167: create/edit a prompt template. Opened from the palette's
+    // manage row; saving writes through PromptTemplates and refreshes
+    // the palette list.
+    var manageTemplates167 by remember { mutableStateOf(false) }
+    if (manageTemplates167) {
+        PromptTemplateEditorDialog(
+            existing = null,
+            onDismiss = { manageTemplates167 = false },
+            onSaved = {
+                templatesRefresh++
+                manageTemplates167 = false
+            },
+        )
+    }
+}
+
+/**
+ * IMP-167: create/edit/delete one prompt template. The name is the slash
+ * query (stored via [PromptTemplates.normaliseName]); the body is the text
+ * the palette inserts. Save is enabled only with both filled. Delete asks
+ * first and is shown only for a stored template.
+ */
+@Composable
+fun PromptTemplateEditorDialog(
+    existing: PromptTemplate?,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    val context = LocalContext.current
+    var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
+    var body by remember(existing?.id) { mutableStateOf(existing?.body.orEmpty()) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val canSave = PromptTemplates.normaliseName(name).isNotBlank() && body.isNotBlank()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        title = {
+            Text(
+                if (existing == null) "New prompt template" else "Edit prompt template",
+                style = ShiinaType.Title, color = c.ink,
+            )
+        },
+        text = {
+            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+                Text("Name (type /name in the composer)", style = ShiinaType.Label, color = c.ink2)
+                Spacer(Modifier.height(6.dp))
+                BasicTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    textStyle = ShiinaType.Body.copy(color = c.ink),
+                    cursorBrush = SolidColor(c.accent),
+                    singleLine = true,
+                    decorationBox = { inner ->
+                        Box {
+                            if (name.isEmpty()) {
+                                Text("e.g. summarise", style = ShiinaType.Body, color = c.ink3)
+                            }
+                            inner()
+                        }
+                    },
+                )
+                Spacer(Modifier.height(12.dp))
+                Text("Text to insert", style = ShiinaType.Label, color = c.ink2)
+                Spacer(Modifier.height(6.dp))
+                BasicTextField(
+                    value = body,
+                    onValueChange = { body = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    textStyle = ShiinaType.Body.copy(color = c.ink),
+                    cursorBrush = SolidColor(c.accent),
+                    minLines = 3,
+                    maxLines = 8,
+                    decorationBox = { inner ->
+                        Box {
+                            if (body.isEmpty()) {
+                                Text(
+                                    "Write the prompt. It is inserted into the composer when picked.",
+                                    style = ShiinaType.Body, color = c.ink3,
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                )
+                if (existing != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Enabled", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
+                        Text(
+                            if (existing.enabled) "On" else "Off",
+                            style = ShiinaType.Caption, color = c.ink3,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = canSave,
+                onClick = {
+                    val base = existing ?: PromptTemplate(id = "", name = "", body = "")
+                    PromptTemplates.save(
+                        context,
+                        base.copy(
+                            name = PromptTemplates.normaliseName(name),
+                            body = body.trim(),
+                        ),
+                    )
+                    onSaved()
+                },
+            ) { Text("Save", color = c.accent) }
+        },
+        dismissButton = {
+            Row {
+                if (existing != null) {
+                    TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = c.bad) }
+                }
+                TextButton(onClick = onDismiss) { Text("Cancel", color = c.ink) }
+            }
+        },
+    )
+    if (confirmDelete && existing != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            containerColor = c.surface,
+            title = { Text("Delete template?", style = ShiinaType.Title, color = c.ink) },
+            text = {
+                Text(
+                    "Delete /${existing.name}? This cannot be undone.",
+                    style = ShiinaType.Body, color = c.ink2,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    PromptTemplates.remove(context, existing.id)
+                    confirmDelete = false
+                    onSaved()
+                }) { Text("Delete", color = c.bad) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("Cancel", color = c.ink) }
+            },
+        )
+    }
+}
+
+/**
+ * IMP-167: manage sheet listing every prompt template with edit/delete.
+ * Kept in the composer file beside the palette so the two stay wired
+ * together; the list reads live from [PromptTemplates] on open.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PromptTemplatesSheet(onDismiss: () -> Unit) {
+    val c = LocalShiinaColors.current
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState()
+    var tick by remember { mutableStateOf(0) }
+    val templates = remember(tick) { PromptTemplates.load(context) }
+    var editing by remember { mutableStateOf<PromptTemplate?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = c.surface) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 640.dp).verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Prompt templates", style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
+                Text(
+                    "New",
+                    style = ShiinaType.Body, color = c.accent,
+                    modifier = Modifier.clickable { creating = true }.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+            Text(
+                "Type /name in the composer to insert one. Edit here to change or remove them.",
+                style = ShiinaType.Caption, color = c.ink3,
+            )
+            Spacer(Modifier.height(10.dp))
+            if (templates.isEmpty()) {
+                Text("No prompt templates yet.", style = ShiinaType.Body, color = c.ink2)
+            } else {
+                Surface(
+                    color = c.surface, shape = RoundedCornerShape(16.dp),
+                    border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge),
+                ) {
+                    Column {
+                        templates.forEachIndexed { index, template ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { editing = template }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "/" + template.name,
+                                        style = ShiinaType.Body.copy(color = if (template.enabled) c.ink else c.ink3),
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        template.body.replace(Regex("\\s+"), " ").trim().take(80),
+                                        style = ShiinaType.Caption, color = c.ink3, maxLines = 2,
+                                    )
+                                }
+                                Text("Edit", style = ShiinaType.Caption, color = c.accent)
+                            }
+                            if (index < templates.lastIndex) {
+                                Box(
+                                    Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp)
+                                        .background(c.hair),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+    if (creating) {
+        PromptTemplateEditorDialog(
+            existing = null,
+            onDismiss = { creating = false },
+            onSaved = { creating = false; tick++ },
+        )
+    }
+    editing?.let { template ->
+        PromptTemplateEditorDialog(
+            existing = template,
+            onDismiss = { editing = null },
+            onSaved = { editing = null; tick++ },
         )
     }
 }
@@ -284,13 +636,18 @@ fun DockedComposer(
  * IMP-167: slash-command quick-insert. Pure parse/filter helpers so the
  * palette policy is JVM-testable without Compose.
  *
- * [parse] recognises a leading `/query` (no spaces, query may be empty).
- * [filter] matches saved tasks (title/instructions) and skill names,
- * case-insensitively, best first (title/name prefix wins, then contains,
- * then instructions). A skill hit inserts its name as a prompt line so the
- * desk can route to it; a task hit inserts its instructions verbatim.
- * [applyChoice] splices the chosen text over the `/query` token only,
- * keeping whatever the user already typed after it.
+ * [parse] recognises a `/query` token at a word boundary (start or after a
+ * space/newline; no spaces inside the token, query may be empty).
+ * [filter] matches, case-insensitively and best first (label/name prefix,
+ * then contains, then body/instructions): the user's prompt templates
+ * ([PromptTemplates]), saved tasks (title/instructions), enabled skills,
+ * and the built-in insert commands ([BUILT_INS]). A template or task hit
+ * inserts its body verbatim; a skill hit inserts a "Use the … skill: "
+ * prompt line so the desk can route to it; a built-in inserts a short
+ * starter phrase the user edits. [applyChoice] splices the chosen text
+ * over the `/query` token only, keeping whatever the user already typed
+ * after it, and [cursorForChoice] lands the cursor after the insertion
+ * (on its first blank when the text carries one).
  */
 object SlashQuery {
     data class Parsed(val query: String, val tokenStart: Int = 0, val tokenEnd: Int)
@@ -301,6 +658,18 @@ object SlashQuery {
         val insertText: String,
         val prefix: String = "",
         val task: com.example.shiina.tasks.SavedTask? = null,
+        val template: PromptTemplate? = null,
+    )
+
+    /**
+     * Built-in slash commands that only insert text (no action is run):
+     * the user picks one, edits the inserted starter, then sends.
+     */
+    val BUILT_INS: List<Hit> = listOf(
+        Hit("/clear", "Built-in", " "),
+        Hit("/summarise", "Built-in", "Summarise the following clearly and concisely:\n\n"),
+        Hit("/explain", "Built-in", "Explain simply: "),
+        Hit("/translate", "Built-in", "Translate to: "),
     )
 
     fun parse(draft: String): Parsed? {
@@ -323,6 +692,7 @@ object SlashQuery {
         query: String,
         tasks: List<com.example.shiina.tasks.SavedTask>,
         skills: List<com.example.shiina.settings.SkillEntry>,
+        templates: List<PromptTemplate> = emptyList(),
         limit: Int = 8,
     ): List<Hit> {
         val q = query.trim().lowercase()
@@ -332,20 +702,34 @@ object SlashQuery {
             text.lowercase().contains(q) -> 1
             else -> 3
         }
+        fun matches(rank: Int): Boolean = rank < 3 || q.isEmpty()
         val scored = mutableListOf<Pair<Int, Hit>>()
+        templates.filter { it.enabled }.forEach { template ->
+            val label = "/" + template.name
+            val rank = minOf(rankOf(template.name), rankOf(template.body))
+            if (matches(rank)) {
+                scored += rank to Hit(label, "Template", template.body, template = template)
+            }
+        }
         tasks.filter { it.enabled }.forEach { task ->
             val label = task.title.ifBlank { task.instructions.take(40) }
             val rank = minOf(rankOf(label), rankOf(task.instructions))
-            if (rank < 3 || q.isEmpty()) {
+            if (matches(rank)) {
                 scored += rank to Hit(label, "Saved task", task.instructions, task = task)
             }
         }
         skills.filter { it.enabled && !it.pendingReview }.forEach { skill ->
             val rank = rankOf(skill.name)
-            if (rank < 3 || q.isEmpty()) {
+            if (matches(rank)) {
                 scored += rank to Hit(skill.name, "Skill", "Use the ${skill.name} skill: ", prefix = "")
             }
         }
+        BUILT_INS.forEach { hit ->
+            val rank = rankOf(hit.label.removePrefix("/"))
+            if (matches(rank)) scored += rank to hit
+        }
+        // Stable order within a rank: templates, tasks, skills, built-ins,
+        // each in stored order — the order they were appended above.
         return scored.sortedBy { it.first }.take(limit.coerceAtLeast(1)).map { it.second }
     }
 
@@ -353,6 +737,20 @@ object SlashQuery {
     fun applyChoice(draft: String, hit: Hit): String {
         val parsed = parse(draft) ?: return draft
         return draft.substring(0, parsed.tokenStart) + hit.prefix + hit.insertText + draft.substring(parsed.tokenEnd)
+    }
+
+    /**
+     * Cursor offset in [inserted] (the draft after [applyChoice]) for a pick
+     * spliced at [tokenStart]: after the inserted text, or on its first
+     * `{{blank}}` when the inserted text carries one. Pure, so the landing
+     * policy is JVM-testable.
+     */
+    fun cursorForChoice(tokenStart: Int, hit: Hit, inserted: String): Int {
+        val start = tokenStart.coerceIn(0, inserted.length)
+        val insertedText = hit.prefix + hit.insertText
+        val blankAt = insertedText.indexOf("{{")
+        val cursor = if (blankAt >= 0) start + blankAt else start + insertedText.length
+        return cursor.coerceIn(0, inserted.length)
     }
 
     /** Cursor landing spot after inserting a template with blanks (first `{{name}}`). */
@@ -578,6 +976,13 @@ private fun ComposerBar(
     onRequestMic: () -> Unit,
     /** P59: conversation the per-chat model override is persisted under. */
     conversationId: String = ChatModelChoice.SINGLE_CONVERSATION,
+    /** IMP-167: the composer's TextFieldValue (cursor ownership lives in DockedComposer). */
+    composerValue: TextFieldValue? = null,
+    onComposerValue: (TextFieldValue) -> Unit = {},
+    /** IMP-167: the "/ " button opens the slash palette. */
+    onOpenSlash: () -> Unit = {},
+    /** IMP-167: Esc while the palette is open dismisses only the palette. */
+    onDismissSlash: () -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     val twoLines = state.focused || state.draft.isNotEmpty() || state.working || state.chatModel != null || state.thinkingEffort != null || state.contextWindowOverride != null
@@ -593,13 +998,15 @@ private fun ComposerBar(
             // would recreate it mid-focus, so the keyboard would close as it opened.
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 InlineSlot(visible = !twoLines) { PlusButton(onShowPlus) }
-                ComposerField(state, placeholder, Modifier.weight(1f))
+                InlineSlot(visible = !twoLines) { SlashButton(onOpenSlash) }
+                ComposerField(state, placeholder, Modifier.weight(1f), composerValue, onComposerValue, onDismissSlash)
                 InlineSlot(visible = !twoLines) { MicButton(state, voice, onRequestMic) }
                 InlineSlot(visible = !twoLines) { SendOrStop(state) }
             }
             if (twoLines) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
                     PlusButton(onShowPlus)
+                    SlashButton(onOpenSlash)
                     NextTurnChip(state, conversationId, onShowNextTurn)
                     Spacer(Modifier.weight(1f))
                     MicButton(state, voice, onRequestMic)
@@ -611,7 +1018,14 @@ private fun ComposerBar(
 }
 
 @Composable
-private fun ComposerField(state: ChatState, placeholder: String, modifier: Modifier = Modifier.fillMaxWidth()) {
+private fun ComposerField(
+    state: ChatState,
+    placeholder: String,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    composerValue: TextFieldValue? = null,
+    onComposerValue: (TextFieldValue) -> Unit = {},
+    onDismissSlash: () -> Unit = {},
+) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     // IMP-081: Enter-to-send opt-in (default off = newline).
@@ -623,8 +1037,11 @@ private fun ComposerField(state: ChatState, placeholder: String, modifier: Modif
     LaunchedEffect(state.focused) { if (state.focused) keyboard?.show() }
     Box(modifier) {
     BasicTextField(
-        value = state.draft,
-        onValueChange = { state.draft = it },
+        value = composerValue ?: TextFieldValue(state.draft, TextRange(state.draft.length)),
+        onValueChange = {
+            onComposerValue(it)
+            state.draft = it.text
+        },
         modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 8.dp)
             .testTag("chat/composer")
             .semantics { stateDescription = "Message input" }
@@ -632,12 +1049,20 @@ private fun ComposerField(state: ChatState, placeholder: String, modifier: Modif
             .onFocusChanged { state.focused = it.isFocused }
             // IMP-061: hardware-keyboard shortcuts — Ctrl+Enter sends,
             // Esc drops focus (and the IME with it).
+            // IMP-167: while the slash palette is open, Esc dismisses only
+            // the palette; a second Esc (palette already shut) drops focus.
             .onKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when {
                     event.key == Key.Escape -> {
-                        keyboard?.hide()
-                        false
+                        val paletteOpen = SlashQuery.parse(state.draft) != null
+                        if (paletteOpen) {
+                            onDismissSlash()
+                            true
+                        } else {
+                            keyboard?.hide()
+                            false
+                        }
                     }
                     event.isCtrlPressed && event.key == Key.Enter -> {
                         if (state.draft.isNotBlank()) state.send()
@@ -687,6 +1112,21 @@ private fun ComposerField(state: ChatState, placeholder: String, modifier: Modif
 @Composable
 private fun InlineSlot(visible: Boolean, content: @Composable () -> Unit) {
     if (visible) content() else Spacer(Modifier.size(0.dp))
+}
+
+/** IMP-167: the small "/ " button beside "+": opens the slash palette. */
+@Composable
+private fun SlashButton(onClick: () -> Unit) {
+    val c = LocalShiinaColors.current
+    Box(
+        modifier = Modifier.size(40.dp).clip(CircleShape)
+            .testTag("chat/slash-button")
+            .semantics { role = Role.Button; stateDescription = "Prompt templates and commands" }
+            .clickable(role = Role.Button) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("/", style = ShiinaType.Body, color = c.ink)
+    }
 }
 
 @Composable
@@ -923,6 +1363,17 @@ fun PlusSheet(
     var showSavedTasks by remember { mutableStateOf(false) }
     var showPhotos by remember { mutableStateOf(false) }
     var fillTask by remember { mutableStateOf<SavedTask?>(null) }
+    // IMP-167: prompt templates sub-page (create/edit/delete + insert).
+    var showTemplates167 by remember { mutableStateOf(false) }
+    var templatesTick167 by remember { mutableStateOf(0) }
+    val promptTemplates167 = remember(context, templatesTick167) {
+        runCatching { PromptTemplates.load(context) }.getOrDefault(emptyList())
+    }
+    val templatesLabel167 = when (promptTemplates167.size) {
+        0 -> "None yet"
+        1 -> "1 template"
+        else -> "${promptTemplates167.size} templates"
+    }
     // Recent photos shown in-app (no system picker): permission asked once on
     // first sheet open, then only via "Allow photo access" / "Change".
     var photoAccess by remember { mutableStateOf(RecentPhotos.access(context)) }
@@ -968,7 +1419,9 @@ fun PlusSheet(
         else -> "$grantedFolderCount folders"
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = c.surface) {
-        if (showPhotos) {
+        if (showTemplates167) {
+            PromptTemplatesSheet(onDismiss = onDismiss)
+        } else if (showPhotos) {
             PlusPhotosPage(
                 access = photoAccess,
                 recent = recentPhotos,
@@ -1047,6 +1500,7 @@ fun PlusSheet(
                     PlusRowImage(ShiinaIcons.Cube, "Skills", skillLabel) { onDismiss(); onOpenSkills() }
                     PlusRowImage(ShiinaIcons.FolderPlus, "Grant folder", grantedFolderLabel) { onDismiss(); onGrantFolder() }
                     PlusRowImage(ShiinaIcons.Star, "Saved tasks", if (savedTasks.isEmpty()) "None yet" else "${savedTasks.size}") { showSavedTasks = true }
+                    PlusRowImage(ShiinaIcons.Star, "Prompt templates", templatesLabel167) { showTemplates167 = true }
                 }
             }
             Spacer(Modifier.height(24.dp))

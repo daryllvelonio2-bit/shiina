@@ -140,4 +140,64 @@ class Imp165166167Test {
         assertEquals(3 + 10, SlashQuery.cursorAfterInsert(3, "Summarise {{topic}}"))
         assertEquals(5, SlashQuery.cursorAfterInsert(0, "plain").let { 5 })
     }
+
+    // ---- IMP-167 prompt templates (store + palette wiring) ----
+
+    private val promptTemplates = listOf(
+        PromptTemplate(id = "a", name = "sum", body = "Summarise: {{text}}"),
+        PromptTemplate(id = "b", name = "draft-email", body = "Draft an email to {{who}} about {{what}}"),
+        PromptTemplate(id = "c", name = "hidden-off", body = "secret", enabled = false),
+    )
+
+    @Test
+    fun templatesParseRoundTripAndSkip() {
+        val parsed = PromptTemplates.fromJson(PromptTemplates.toJson(promptTemplates))
+        val enabled = promptTemplates.filter { it.enabled }
+        assertEquals(listOf("sum", "draft-email"), enabled.map { it.name })
+        assertEquals("Summarise: {{text}}", enabled[0].body)
+        assertEquals(3, parsed.size)
+        assertEquals(emptyList<PromptTemplate>(), PromptTemplates.fromJson(null))
+        assertEquals(emptyList<PromptTemplate>(), PromptTemplates.fromJson(""))
+        assertEquals(emptyList<PromptTemplate>(), PromptTemplates.fromJson("not json"))
+        assertEquals(emptyList<PromptTemplate>(), PromptTemplates.fromJson("{}"))
+        val solo = listOf(PromptTemplate(id = "x", name = "solo", body = "hi"))
+        assertEquals(solo, PromptTemplates.fromJson(PromptTemplates.toJson(solo)))
+    }
+
+    @Test
+    fun templatesNormaliseStripsSlashAndSpaces() {
+        assertEquals("sum", PromptTemplates.normaliseName("/Sum"))
+        assertEquals("sum", PromptTemplates.normaliseName("  /Sum  "))
+        assertEquals("draft", PromptTemplates.normaliseName("draft email"))
+        assertEquals("", PromptTemplates.normaliseName("/"))
+        assertEquals("", PromptTemplates.normaliseName("  "))
+    }
+
+    @Test
+    fun builtInsParseAndInsert() {
+        // /explain and friends insert a starter phrase, never run an action.
+        val hits = SlashQuery.filter("exp", tasks, skills, promptTemplates)
+        assertTrue(hits.any { it.kind == "Built-in" && it.label == "/explain" })
+        val explain = SlashQuery.filter("explain", tasks, skills, promptTemplates).first { it.label == "/explain" }
+        assertEquals("Explain simply: ", explain.insertText)
+        assertEquals("Explain simply: ", SlashQuery.applyChoice("/explain", explain))
+    }
+
+    @Test
+    fun templatesSurfaceInSlashPalette() {
+        val hits = SlashQuery.filter("sum", tasks, skills, promptTemplates)
+        val templateHit = hits.first { it.template != null }
+        assertEquals("Summarise: {{text}}", templateHit.insertText)
+        assertEquals("Template", templateHit.kind)
+        assertEquals("/sum", templateHit.label)
+        // The cursor lands on the first blank of the inserted body.
+        assertEquals(11, SlashQuery.cursorForChoice(0, templateHit, SlashQuery.applyChoice("/sum", templateHit)))
+        assertEquals("Summarise: {{text}}", SlashQuery.applyChoice("/sum", templateHit))
+        assertTrue(hits.none { it.label == "/hidden-off" })
+        // Built-ins appear for the empty query but never leak into a no-match filter.
+        val all = SlashQuery.filter("", tasks, skills, promptTemplates)
+        assertTrue(all.any { it.kind == "Built-in" })
+        assertTrue(all.none { it.label == "/hidden-off" })
+        assertEquals(emptyList<SlashQuery.Hit>(), SlashQuery.filter("zzzznomatch", tasks, skills, promptTemplates, limit = 8))
+    }
 }

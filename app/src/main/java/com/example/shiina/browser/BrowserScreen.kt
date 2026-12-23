@@ -27,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import kotlin.coroutines.resume
@@ -97,6 +98,36 @@ fun BrowserSurface(
     var sheet by remember { mutableStateOf<BrowserSheet?>(null) }
     var libraryTab by remember { mutableStateOf(LibraryTab.Tabs) }
     var findVisible by remember { mutableStateOf(false) }
+    // IMP-170: reader mode is a full-area distraction-free overlay on the
+    // current tab, not a sheet enum: toggling it swaps the live WebView
+    // for the reader view while the tab (and its WebView, parked behind
+    // the overlay until un-parked) keeps its page, scroll and history.
+    var readerActive by remember(tab?.id) { mutableStateOf(false) }
+    var readerFontStep by remember {
+        mutableStateOf(
+            context.getSharedPreferences("shiina_reader_prefs", android.content.Context.MODE_PRIVATE)
+                .getInt("font_step", 1).coerceIn(0, 2),
+        )
+    }
+    var readerSerif by remember {
+        mutableStateOf(
+            context.getSharedPreferences("shiina_reader_prefs", android.content.Context.MODE_PRIVATE)
+                .getBoolean("serif", false),
+        )
+    }
+    // A reader left open for a tab that navigated away or was closed would
+    // keep showing the old extraction; leaving reader mode on navigation
+    // restores the live page the user is looking at now.
+    LaunchedEffect(tab?.id, currentUrl) {
+        if (readerActive && currentUrl.isBlank()) readerActive = false
+    }
+    // System Back exits reader mode first (restoring the live page);
+    // only a second Back leaves the browser, via the host's onBack.
+    BackHandler(enabled = readerActive) { readerActive = false }
+    fun saveReaderPrefs() {
+        context.getSharedPreferences("shiina_reader_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().putInt("font_step", readerFontStep).putBoolean("serif", readerSerif).apply()
+    }
 
     val fileChooser = RememberBrowserFileChooser()
     androidx.compose.runtime.DisposableEffect(fileChooser) {
@@ -119,6 +150,8 @@ fun BrowserSurface(
             onBack = onBack,
             onOpenTabs = { libraryTab = LibraryTab.Tabs; sheet = BrowserSheet.Library },
             onOpenMore = { sheet = BrowserSheet.More },
+            readerActive = readerActive && !onStartPage,
+            onToggleReader = { readerActive = !readerActive },
         )
 
         if (!onStartPage && tabs.size > 1) {
@@ -224,23 +257,44 @@ fun BrowserSurface(
                 )
             }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (url.isBlank()) {
-                    BrowserStartPage(
-                        store = store,
-                        onSubmit = { input ->
-                            val target = store.urlOrSearch(input)
-                            if (target.isNotBlank()) {
-                                tab.webView?.loadUrl(target)
-                                    ?: ensureWebView(context, store, tab).loadUrl(target)
-                            }
-                        },
-                        onOpenUrl = { openUrl ->
-                            tab.webView?.loadUrl(openUrl)
-                                ?: ensureWebView(context, store, tab).loadUrl(openUrl)
-                        },
-                    )
-                } else {
-                    WebViewHost(store = store, tab = tab, modifier = Modifier.fillMaxSize())
+                when {
+                    readerActive && url.isNotBlank() -> {
+                        // IMP-170: the live WebView parks (never destroyed)
+                        // while the reader shows; exiting re-mounts the
+                        // same WebView with its page and scroll intact.
+                        ReaderView(
+                            store = store,
+                            tab = tab,
+                            fontStep = readerFontStep,
+                            serif = readerSerif,
+                            onFontStepChange = { step ->
+                                readerFontStep = step.coerceIn(0, 2); saveReaderPrefs()
+                            },
+                            onSerifChange = { value ->
+                                readerSerif = value; saveReaderPrefs()
+                            },
+                            onExit = { readerActive = false },
+                        )
+                    }
+                    url.isBlank() -> {
+                        BrowserStartPage(
+                            store = store,
+                            onSubmit = { input ->
+                                val target = store.urlOrSearch(input)
+                                if (target.isNotBlank()) {
+                                    tab.webView?.loadUrl(target)
+                                        ?: ensureWebView(context, store, tab).loadUrl(target)
+                                }
+                            },
+                            onOpenUrl = { openUrl ->
+                                tab.webView?.loadUrl(openUrl)
+                                    ?: ensureWebView(context, store, tab).loadUrl(openUrl)
+                            },
+                        )
+                    }
+                    else -> {
+                        WebViewHost(store = store, tab = tab, modifier = Modifier.fillMaxSize())
+                    }
                 }
             }
         } else {
@@ -275,7 +329,10 @@ fun BrowserSurface(
             },
             onShowLibrary = { t -> libraryTab = t; sheet = BrowserSheet.Library },
             onShowFind = { findVisible = true },
-            onShowReader = { sheet = BrowserSheet.Reader },
+            onShowReader = {
+                sheet = null
+                readerActive = true
+            },
             onAskPage = {
                 store.setAskOpen(true)
                 store.setAskPanelOpen(true)
@@ -284,12 +341,11 @@ fun BrowserSurface(
         )
         BrowserSheet.Library -> LibrarySheet(store = store, initialTab = libraryTab, onDismiss = { sheet = null })
         BrowserSheet.SiteSettings -> SiteSettingsSheet(store = store, onDismiss = { sheet = null })
-        BrowserSheet.Reader -> ReaderSheet(store = store, onDismiss = { sheet = null })
         null -> Unit
     }
 }
 
-private enum class BrowserSheet { More, Library, SiteSettings, Reader }
+private enum class BrowserSheet { More, Library, SiteSettings }
 
 @Composable
 private fun BrowserTabStrip(store: BrowserStore) {
@@ -344,6 +400,8 @@ private fun BrowserHeader(
     onBack: () -> Unit,
     onOpenTabs: () -> Unit,
     onOpenMore: () -> Unit,
+    readerActive: Boolean = false,
+    onToggleReader: (() -> Unit)? = null,
 ) {
     val colors = LocalShiinaColors.current
     val context = LocalContext.current
@@ -436,6 +494,24 @@ private fun BrowserHeader(
                     ShiinaIcons.Retry, contentDescription = "Reload",
                     tint = colors.ink, modifier = Modifier.size(20.dp),
                 )
+            }
+            // IMP-170: reader toggle in the chrome (book icon, tinted while
+            // reader mode is on). Tapping it again restores the live page.
+            if (onToggleReader != null) {
+                IconButton(onClick = onToggleReader, modifier = Modifier.size(36.dp)) {
+                    Box(
+                        modifier = Modifier.size(28.dp)
+                            .clip(CircleShape)
+                            .background(if (readerActive) colors.accentSoft else colors.fill),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            ShiinaIcons.Book, contentDescription = "Reader mode",
+                            tint = if (readerActive) colors.accent else colors.ink2,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                }
             }
         } else {
             Spacer(Modifier.weight(1f))
