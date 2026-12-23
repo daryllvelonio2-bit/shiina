@@ -95,6 +95,16 @@ fun MessageLongPress(
                 text = { Text("Select text") },
                 onClick = { menuOpen = false; selecting = true },
             )
+            // IMP-164: bookmark/pin this message (persisted per conversation).
+            val conversationId = state.conversationId ?: "shiina-chat"
+            val pinned = ChatPins.isPinned(context, conversationId, msg.id)
+            DropdownMenuItem(
+                text = { Text(if (pinned) "Unpin message" else "Pin message") },
+                onClick = {
+                    menuOpen = false
+                    ChatPins.toggle(context, conversationId, msg.id)
+                },
+            )
             if (!branchBlocked && msg.role == Role.Assistant) {
                 DropdownMenuItem(
                     text = { Text("Branch from here") },

@@ -310,6 +310,24 @@ fun ChatScreen(
     // that was at its end, restore that end position.
     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
     var atEndBeforeIme by remember { mutableStateOf(false) }
+    // IMP-164: in-chat full-text search + pinned filter. Pinned messages
+    // always stay visible; other items filter to text matches.
+    var chatSearchOpen by rememberSaveable { mutableStateOf(false) }
+    var chatSearchQuery by rememberSaveable { mutableStateOf("") }
+    var chatPinsVersion by remember { mutableStateOf(0) }
+    val pinnedIds = remember(conversationId, chatPinsVersion) {
+        ChatPins.load(context, conversationId)
+    }
+    val visibleItems = remember(state.items, chatSearchQuery, pinnedIds) {
+        val q = chatSearchQuery.trim().lowercase()
+        if (q.isEmpty()) state.items else state.items.filter { item ->
+            when (item) {
+                is ChatItem.Msg -> item.msg.id in pinnedIds || item.msg.text.lowercase().contains(q)
+                is ChatItem.Task -> item.card.title.lowercase().contains(q)
+                else -> false
+            }
+        }
+    }
     LaunchedEffect(imeBottom) {
         if (imeBottom == 0) {
             atEndBeforeIme = !listState.canScrollForward
@@ -332,7 +350,7 @@ fun ChatScreen(
                 modifier = Modifier.fillMaxSize().alpha(if (state.holding) 0.45f else 1f),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 76.dp, bottom = 150.dp),
             ) {
-                itemsIndexed(state.items, key = { _, it -> when (it) { is ChatItem.Msg -> it.msg.id; is ChatItem.Task -> it.card.id; is ChatItem.Work -> "work:" + it.taskId; is ChatItem.PendingSave -> "save:" + it.id; is ChatItem.PendingBranch -> "branch:" + it.id } }) { index, item ->
+                itemsIndexed(visibleItems, key = { _, it -> when (it) { is ChatItem.Msg -> it.msg.id; is ChatItem.Task -> it.card.id; is ChatItem.Work -> "work:" + it.taskId; is ChatItem.PendingSave -> "save:" + it.id; is ChatItem.PendingBranch -> "branch:" + it.id } }) { index, item ->
                     // Centered time mark before the first exchange, and again after a gap of 5+ minutes.
                     if (item is ChatItem.Msg && item.msg.role == Role.User && item.msg.timeMs != null) {
                         val prevTime = state.items.take(index)
@@ -428,8 +446,21 @@ fun ChatScreen(
             onExport = {
                 (onExportConversation ?: { exportConversationMarkdown(context, state.exportMarkdown()) })()
             },
+            onSearchInChat = { chatSearchOpen = true },
             modifier = Modifier.align(Alignment.TopCenter),
         )
+        if (chatSearchOpen) {
+            // IMP-164: in-chat search field (pinned messages always shown).
+            Box(
+                Modifier.fillMaxWidth().statusBarsPadding().padding(top = 64.dp, start = 16.dp, end = 16.dp),
+            ) {
+                com.example.shiina.ui.components.SearchField(
+                    value = chatSearchQuery,
+                    onValueChange = { chatSearchQuery = it },
+                    placeholder = "Search in chat",
+                )
+            }
+        }
 
         // P55/P65 above-composer stacks + P71 DeskPill for the running task.
         // The pill is the persistent copy of the in-list task card, so it is
@@ -663,6 +694,7 @@ private fun ChatHeader(
     onTasksInChat: () -> Unit = { onMenuAction("Tasks in this chat") },
     onTerminal: () -> Unit = { onMenuAction("Terminal") },
     onExport: () -> Unit = { onMenuAction("Export conversation") },
+    onSearchInChat: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val c = LocalShiinaColors.current
@@ -700,6 +732,7 @@ private fun ChatHeader(
                 onTerminal = onTerminal,
                 onVoiceSettings = onVoiceSettings,
                 onExport = onExport,
+                onSearchInChat = onSearchInChat,
             )
         }
     }
@@ -916,6 +949,7 @@ fun ChatMoreMenu(
     onTerminal: () -> Unit,
     onVoiceSettings: () -> Unit,
     onExport: () -> Unit,
+    onSearchInChat: () -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     var menuOpen by remember { mutableStateOf(false) }
@@ -926,6 +960,7 @@ fun ChatMoreMenu(
             modifier = Modifier.clip(RoundedCornerShape(14.dp)),
         ) {
             ChatMoreMenuItem("New chat", ShiinaIcons.Pencil) { menuOpen = false; onNewChat() }
+            ChatMoreMenuItem("Search in chat", ShiinaIcons.Search) { menuOpen = false; onSearchInChat() }
             ChatMoreMenuItem("Voice chat history", ShiinaIcons.Waveform) { menuOpen = false; onVoiceHistory() }
             ChatMoreMenuItem("Tasks in this chat", ShiinaIcons.List) { menuOpen = false; onTasksInChat() }
             ChatMoreMenuItem("Terminal", ShiinaIcons.Terminal) { menuOpen = false; onTerminal() }
