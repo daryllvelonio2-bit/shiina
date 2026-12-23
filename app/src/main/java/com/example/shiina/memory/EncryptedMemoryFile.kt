@@ -76,7 +76,11 @@ class EncryptedMemoryFile(
     /** "Clear all": delete the memory file (including the corrupt file set aside). The caller rebuilds the key after deleting the alias. */
     @Synchronized
     fun wipe() {
-        memDir.listFiles()?.forEach { it.delete() }
+        // Only this blob (and its temp/quarantined siblings) — the memory/
+        // directory also holds memory.db and profile.bin; deleting those
+        // here would corrupt the open SQLite handle (IMP-151).
+        listOf(file, tmp).forEach { runCatching { it.delete() } }
+        memDir.listFiles()?.filter { it.name.startsWith(FILE) }?.forEach { runCatching { it.delete() } }
         _brokenNotice.value = null
     }
 

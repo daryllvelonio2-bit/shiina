@@ -56,6 +56,11 @@ class ProfileStore(private val backend: ProfileBackend, private val clock: () ->
         return ProfileChange.Applied(null)
     }
 
+    /** "Clear all memory": wipe the profile too (IMP-151). */
+    @Synchronized fun clearAll() {
+        backend.write(emptyList())
+    }
+
     private fun unique(active: List<ProfileEntry>, segment: String): ProfileEntry? =
         segment.takeIf { it.isNotBlank() }?.let { key -> active.singleOrNull { key in it.text } }
             ?.takeIf { row -> row.text.windowed(segment.length).count { it == segment } == 1 }

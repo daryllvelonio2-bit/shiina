@@ -547,31 +547,33 @@ class MemoryStoreDb(
         }.sortedBy { it.rank }.take(limit)
     }
 
-    /** Inbox approval: pending -> active (superseding the (subject,predicate) incumbent). */
-    fun approvePending(id: String) {
+    /** Inbox approval: pending -> active (superseding the (subject,predicate) incumbent). Scoped: the same id can pend in several scopes at once. */
+    fun approvePending(scope: RecordScope, id: String) {
         synchronized(lock) {
-            val row = db.queryOne("SELECT * FROM records WHERE id = ? AND pending = 1", listOf(id)) ?: return
-            val scope = row["scope"] as String
+            val row = db.queryOne("SELECT * FROM records WHERE scope = ? AND id = ? AND pending = 1", listOf(scope.wire, id)) ?: return
             val subject = row["subject"] as String
             val predicate = row["predicate"] as String
             db.transaction {
                 db.update(
                     "UPDATE records SET is_active = 0, superseded_by = ?, updated_at = ? WHERE scope = ? AND subject = ? AND predicate = ? AND is_active = 1 AND pending = 0 AND id != ?",
-                    listOf(id, clock(), scope, subject, predicate, id),
+                    listOf(id, clock(), scope.wire, subject, predicate, id),
                 )
                 db.update(
                     "UPDATE records SET pending = 0, updated_at = ? WHERE scope = ? AND id = ?",
-                    listOf(clock(), scope, id),
+                    listOf(clock(), scope.wire, id),
                 )
             }
         }
         reloadIndex()
     }
 
-    /** Inbox deny: pending row hard-deleted (the proposal never existed). */
-    fun denyPending(id: String) {
-        synchronized(lock) {
-            db.update("DELETE FROM records WHERE id = ? AND pending = 1", listOf(id))
+    /** Inbox deny: pending row hard-deleted (the proposal never existed). Scoped like [approvePending]. */
+    fun denyPending(scope: RecordScope, i
+
+[tool argument clipped when replayed: middle omitted]
+
+horized(lock) {
+            db.update("DELETE FROM records WHERE scope = ? AND id = ? AND pending = 1", listOf(scope.wire, id))
         }
         reloadIndex()
     }
@@ -646,6 +648,12 @@ class MemoryStoreDb(
                 db.update("DELETE FROM denied")
                 db.update("DELETE FROM trash")
                 db.update("UPDATE identity SET body = '', updated_at = ? WHERE id = 1", listOf(clock()))
+                // IMP-151: a clear must never resurrect legacy rows. The
+                // migration flag is kept ('cleared') so a wiped legacy blob
+                // left on disk cannot re-import on the next load.
+                db.update(
+                    "INSERT INTO meta(key, value) VALUES('migrated_from_blob', 'cleared') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                )
             }
         }
         reloadIndex()

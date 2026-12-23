@@ -61,7 +61,9 @@ class TaskMemoryFile(
     /** "Clear all": delete the task summary file (including the corrupt file set aside). The caller rebuilds the key after deleting the alias. */
     @Synchronized
     fun wipe() {
-        memDir.listFiles()?.forEach { it.delete() }
+        // Only this blob (+ temp/quarantined siblings), never the whole dir.
+        listOf(file, tmp).forEach { runCatching { it.delete() } }
+        memDir.listFiles()?.filter { it.name.startsWith(FILE) }?.forEach { runCatching { it.delete() } }
     }
 
     private fun moveAside() {

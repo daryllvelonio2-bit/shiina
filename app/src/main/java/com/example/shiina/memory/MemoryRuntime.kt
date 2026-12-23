@@ -179,13 +179,18 @@ class MemoryRuntime(context: Context) {
      */
     @Synchronized fun wipeAll() {
         storeDb().clearAll()
+        // Only the legacy memory blobs are removed — NOT the whole memory/
+        // dir: profile.bin and memory.db live there too, and deleting the
+        // DB out from under SQLite corrupts the open handle.
         file().wipe()
+        profile().clearAll()
         taskMemory().clearAll()
         taskMemoryFile().wipe()
         stripMemory(null)
         // Rebuild the in-RAM store view over the now-empty DB (migration
         // already marked done; the legacy blob is wiped above).
         store = null
+        _items.value = emptyList()
         runCatching { store() }
     }
 

@@ -29,7 +29,7 @@ class MemorySaverTest {
         assertTrue(d.forScope(RecordScope.Global).isEmpty())
         // Approval activates it.
         val pendingId = d.pendingFor(RecordScope.Global).single().id
-        d.approvePending(pendingId)
+        d.approvePending(RecordScope.Global, pendingId)
         assertEquals(1, d.forScope(RecordScope.Global).size)
         d.close()
     }

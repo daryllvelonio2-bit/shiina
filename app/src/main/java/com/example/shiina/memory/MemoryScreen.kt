@@ -1019,7 +1019,7 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = {
                             val db = runtime.storeDb()
-                            db.approvePending(meta.id)
+                            db.approvePending(meta.scope, meta.id)
                             tick++
                         }) { Text("Keep in session") }
                         TextButton(onClick = {
@@ -1030,7 +1030,7 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                             val newId = if (rec != null) {
                                 db.moveRecord(meta.scope, meta.id, RecordScope.Global, rec.folder) ?: meta.id
                             } else meta.id
-                            db.approvePending(newId)
+                            db.approvePending(RecordScope.Global, newId)
                             tick++
                         }) { Text("Move to Global") }
                         // Inline scope menu (no picker dialog): "Move…" opens
@@ -1051,7 +1051,7 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                                         val newId = if (rec != null) {
                                             db.moveRecord(meta.scope, meta.id, dest, destFolder) ?: meta.id
                                         } else meta.id
-                                        db.approvePending(newId)
+                                        db.approvePending(dest, newId)
                                         tick++
                                     },
                                     onDismiss = { moveMenuFor = null },
@@ -1061,7 +1061,7 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                         TextButton(onClick = {
                             val db = runtime.storeDb()
                             db.deny(meta.scope, meta.subject, meta.predicate, meta.obj)
-                            db.denyPending(meta.id)
+                            db.denyPending(meta.scope, meta.id)
                             tick++
                         }) { Text("Deny", color = colors.bad) }
                     }

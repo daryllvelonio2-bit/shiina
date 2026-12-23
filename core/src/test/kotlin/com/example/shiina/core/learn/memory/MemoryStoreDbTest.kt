@@ -67,7 +67,7 @@ class MemoryStoreDbTest {
         s.put(RecordScope.Global, card("user.plan", predicate = "plan", obj = "secret plan", pending = true))
         assertEquals(0, s.forScope(RecordScope.Global).size)
         assertEquals(1, s.pendingFor(RecordScope.Global).size)
-        s.approvePending("user.plan")
+        s.approvePending(RecordScope.Global, "user.plan")
         assertEquals(1, s.forScope(RecordScope.Global).size)
         assertEquals(0, s.pendingFor(RecordScope.Global).size)
     }
@@ -75,7 +75,7 @@ class MemoryStoreDbTest {
     @Test fun denyPendingDeletesRow() {
         val s = store()
         s.put(RecordScope.Global, card("user.plan", predicate = "plan", pending = true))
-        s.denyPending("user.plan")
+        s.denyPending(RecordScope.Global, "user.plan")
         assertNull(s.readRecord(RecordScope.Global, "user.plan"))
     }
 
@@ -209,5 +209,54 @@ class MemoryStoreDbTest {
         val b = memoryStoreDb(root)
         assertEquals("Original", b.readRecord(RecordScope.Global, "user.name")!!.obj)
         b.close()
+    }
+
+    @Test fun pendingSameIdAcrossScopesStaysScoped() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.plan", predicate = "plan", obj = "global plan", pending = true))
+        s.put(RecordScope.Session("s1"), card("user.plan", predicate = "plan", obj = "session plan", pending = true))
+        // Approving one scope must not activate the other scope's row.
+        s.approvePending(RecordScope.Global, "user.plan")
+        assertEquals(1, s.forScope(RecordScope.Global).size)
+        assertEquals(0, s.forScope(RecordScope.Session("s1")).size)
+        assertEquals(1, s.pendingFor(RecordScope.Session("s1")).size)
+        // Denying the session row leaves the approved global row alone.
+        s.denyPending(RecordScope.Session("s1"), "user.plan")
+        assertEquals(0, s.pendingFor(RecordScope.Session("s1")).size)
+        assertEquals("global plan", s.readRecord(RecordScope.Global, "user.plan")!!.obj)
+    }
+
+    @Test fun clearAllWipesRecordsIdentityAndFts() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.city", predicate = "city", obj = "Cebu",
+            body = "The user lives in Cebu."))
+        s.put(RecordScope.Session("s1"), card("user.city", predicate = "city", obj = "Manila",
+            body = "The user lives in Manila."))
+        s.setIdentity("# Identity\nDaryll lives in Cebu.")
+        s.deny(RecordScope.Global, "user", "drink", "Tea")
+        assertEquals(1, s.search("Cebu", listOf(RecordScope.Global)).size)
+        s.clearAll()
+        assertTrue(s.forScope(RecordScope.Global).isEmpty())
+        assertTrue(s.forScope(RecordScope.Session("s1")).isEmpty())
+        assertTrue(s.search("Cebu", listOf(RecordScope.Global)).isEmpty())
+        assertTrue(s.search("Manila", listOf(RecordScope.Global, RecordScope.Session("s1"))).isEmpty())
+        assertEquals("", s.identityBody())
+        assertFalse(s.isDenied(RecordScope.Global, "user", "drink", "Tea"))
+        assertEquals("cleared", s.metaValue("migrated_from_blob"))
+    }
+
+    @Test fun editAndDeleteLeaveNoStaleFtsHits() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.city", predicate = "city", obj = "Cebu",
+            body = "The user lives in Cebu."))
+        assertEquals(1, s.search("Cebu", listOf(RecordScope.Global)).size)
+        // Edit (superseding put with a new id) — old text must not hit.
+        s.put(RecordScope.Global, card("user.city2", predicate = "city", obj = "Manila",
+            body = "The user lives in Manila."))
+        assertTrue(s.search("Cebu", listOf(RecordScope.Global)).isEmpty())
+        assertEquals(1, s.search("Manila", listOf(RecordScope.Global)).size)
+        // Delete — no stale hits either.
+        s.deleteRecord(RecordScope.Global, "user.city2")
+        assertTrue(s.search("Manila", listOf(RecordScope.Global)).isEmpty())
     }
 }
