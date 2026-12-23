@@ -319,7 +319,7 @@ fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: 
         Box(
             Modifier.size(20.dp)
                 .align(Alignment.CenterStart)
-                .offset(x = anim * 18.dp)
+                .offset(x = (18f * anim).dp)
                 .clip(CircleShape).background(c.thumb),
         )
     }
