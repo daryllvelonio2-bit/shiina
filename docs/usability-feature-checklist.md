@@ -91,10 +91,10 @@ templates, #41 Call audio check, #42 Call history, #44 Assist panel,
 #52 Free download, #55 Recommendations, #59 Generate image,
 #60 Generate video, #64 Advanced hub, #66 Language picker, #68 Permission
 explainer, #73 Self-check, #77 Persona, #78 Network proxy, #79 Operating
-pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
+pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
 #93 Skip splash ads, #96 Root, #101 Update,
 #100 Release notes, #106 Computer task log,
-#107 Shared chrome, #108 Quit prompt. (38 sections.)
+#107 Shared chrome, #108 Quit prompt. (37 sections.)
 
 ## Onboarding
 
@@ -820,13 +820,13 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none — labeling only, no behavior change.
   - Priority: Med — honesty labeling is cheap and immediate.
 
-- [ ] 87. Diagnostics — `Feature.DIAGNOSTICS` → `DiagnosticsSheetRoot` (`diagnostics/DiagnosticsSheetRoot.kt`)
+- [x] 87. Diagnostics — `Feature.DIAGNOSTICS` → `DiagnosticsSheetRoot` (`diagnostics/DiagnosticsSheetRoot.kt`)
   - Purpose: copyable device/log facts for bug reports.
-  - Current flow: device facts (Android/App/Storage), key-injection and agent-screen event lists, Clear log (confirm), copy actions.
-  - Friction: none found; read + copy + clear is the complete job.
-  - 1-step candidate: already minimal — leave alone; diagnostics conventions (flat facts) are correct here.
-  - Risk/decision needed: clear-log confirm must stay.
-  - Priority: Low — nothing to collapse.
+  - Current flow: device facts (Android/App/Storage/Key injection), recent diag-log + agent-screen lists, Clear log (confirm), copy + bundle export.  <!-- done: dedupe #87 + IMP-063 Diagnostics half; one fact set ([DiagnosticsFacts] lines/headerLines/counts + one [formatDiagTime]) backs the sheet rows, the clipboard payload and the bundle (previously three re-derivations, two identical MMM d, HH:mm:ss formatters, and sheet facts re-read in the copy builder); one [RingSection] renderer for both rings (label/empty/rows/stored-count footer); counts everywhere are the full stored sizes ([DiagLog.size], [AgentScreenLog.size]) — dialog/footer/enablement never the capped 50-row display list (IMP-063). Copy is always enabled (facts + both full rings, redacted like the bundle; before: disabled while `DiagLog` was empty, dropping agent-screen + key-injection). Clear's confirm now names both rings' full stored counts and clears both (before: 50-capped count, diag ring only — agent-screen lines survived "Clear log"). Bundle keeps its own last-failed-run section and per-line redaction; sheet empty states, 50-row windows, ring caps/formats and all storage keys untouched, no new persistence. -->
+  - Friction: display counts and the confirm dialog restated the capped list size as the stored count; Copy was disabled on an empty diag ring even with agent-screen lines present.
+  - 1-step candidate: done — read + copy + clear remains the complete job, now on one fact set.
+  - Risk/decision needed: clear-log confirm stays.
+  - Priority: Low — done.
 
 - [x] 88. Run records — `Feature.RUN_RECORDS` → `RunRecordsRoot` (`runrecords/RunRecordsRoot.kt`): one page, one "Run statistics" umbrella (`RunStatisticsSection` = records counts + `(metrics)` aggregate subsection), Stored runs list, detail, Send traces (OTLP), Playback  <!-- done: statistics dedupe #88 followup + reload-on-resume (fe5570d); former two stacked "Run statistics" / "Run statistics (metrics)" blocks are now one umbrella so the page reads as one history, both stores still read exactly as before (records.json counts/averages and run-metrics.jsonl ranges/split/export, each keeping its honest empty state), list→detail→playback flow, honest empty states and OTLP copy untouched, stores/formats/keys unchanged, no new persistence -->
   - Purpose: stored run history with detail, playback and export.
@@ -965,13 +965,13 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: Authorization codes are live credentials — keep them masked and per-connection revocable (Remove already exists).
   - Priority: High — the drawer’s first item deserves a path-picker, not three stacked flows.
 
-- [ ] 106. Computer task log — `Route.McpTaskLog` → `McpTaskLogRoot` (`mcpbridge/McpTaskLogRoot.kt`)
+- [x] 106. Computer task log — `Route.McpTaskLog` → `McpTaskLogRoot` (`mcpbridge/McpTaskLogRoot.kt`)  <!-- done: 2026-12-23, local uncommitted; already-minimal audit screen simplified in place, no route/core/storage change: title "Computer tasks" → "Computer task log" (matches the hub row); intro paragraph + floating "Clear log…" button + bespoke inline confirm (text + 2 buttons) → the Clear action is the trailing danger row of the list card itself, its confirm is the standard AlertDialog idiom (EnvVars/provider-remove shape; dismiss/Keep log changes nothing, confirm runs the same log.clear() + reload tick); empty state is now a ListRow like every sibling list page; the duplicated facts (newest-first/redaction/never-blocks in the intro, file/newest-100 in the footer) merge into one FooterNote. Confirm stays — audit-trail deletion. Core RemoteTaskLog (newest-100, dedupe by taskId, redacted summary), the filesDir/mcp/remote_task_log.json path/format, Route.McpTaskLog and both hub mounts are untouched; no new persistence keys/formats. No local build (CI-only). -->
   - Purpose: audit tasks a computer started on this phone.
-  - Current flow: newest-first list (transport, source, goal summary; chat-started tasks excluded, stated), Clear log with confirm.
-  - Friction: none found.
-  - 1-step candidate: already minimal — leave alone; audit logs are list+clear by nature.
-  - Risk/decision needed: clear-log confirm must stay (audit trail deletion).
-  - Priority: Low — nothing to collapse.
+  - Current flow: newest-first list (transport, source, goal summary; chat-started tasks excluded, stated) in one card titled "Computer task log"; trailing danger "Clear log" row opens the standard confirm dialog; one merged footer note (file, newest 100, redaction, never-blocks).
+  - Friction: none remaining — the clear affordance and its confirm now use the shared danger-row + AlertDialog shapes instead of a bespoke inline confirm.
+  - 1-step candidate: done — list + confirmed clear is the whole page; nothing else to collapse.
+  - Risk/decision needed: clear-log confirm kept (audit trail deletion); dismiss = keep log, unchanged outcome.
+  - Priority: Low — addressed.
 
 ## Shared chrome & system
 
