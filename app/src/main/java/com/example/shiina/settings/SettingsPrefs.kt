@@ -175,19 +175,22 @@ data class SettingsSnapshot(
  * that does not open reads back empty/blank rather than as plaintext.
  * In-memory [SettingsSnapshot] fields stay plaintext so no public API changes.
  *
- * IMP-001 caching: the first [load] per process decrypts once into
+ * IMP-001 caching: the first public [load] per process decrypts once into
  * [cachedSnapshot] (guarded by [cacheLock]); every later read — including
- * every `TopBar` recomposition and every per-field getter — serves that
- * in-memory snapshot with no SharedPreferences or Keystore access, and
- * [save] replaces the cache only after sealing succeeds (a seal failure
- * keeps the previous snapshot, exactly like the previous on-disk document).
+ * every `TopBar` recomposition, every per-field getter and every public
+ * [load] call site — serves that in-memory snapshot with no
+ * SharedPreferences or Keystore access, and [save] replaces the cache only
+ * after sealing succeeds (a seal failure keeps the previous snapshot,
+ * exactly like the previous on-disk document). [loadFromDisk] is the single
+ * decrypt path; the bootstrap fallbacks below call it directly so a
+ * first-ever read seeds the mirrors from disk truth.
  * The three bootstrap flags the app needs before the UI exists
  * ([BOOTSTRAP_LANGUAGE_TAG], [BOOTSTRAP_DEFAULT_HEADER], [BOOTSTRAP_ANIMATIONS])
  * are additionally mirrored as plaintext keys in the same prefs file and
  * written in the same editor transaction, so `wrapLanguage`/`TopBar` can
  * read them without touching the sealed document at all; the sealed
  * document stays the source of truth and the mirrors are re-synced from
- * it on every [save] and on the first [load]. [defaultHeaderFlow] exposes
+ * it on every [save] and on the first [loadFromDisk]. [defaultHeaderFlow] exposes
  * the header flag as a live [StateFlow] so `TopBar` recomposes only when
  * the user actually flips it.
  */
@@ -217,13 +220,27 @@ object SettingsPrefs {
 
     /**
      * IMP-001: the cached snapshot, loading (decrypting) only on the first
-     * call of the process. Delegates to [load] so the legacy migration and
-     * the [SettingsMotion] sync still run exactly once, on that first load.
+     * call of the process. Delegates to [loadFromDisk] so the legacy
+     * migration and the [SettingsMotion] sync still run exactly once, on
+     * that first load. Public [load] is this function so no call site can
+     * re-decrypt behind the cache's back.
      */
-    private fun snapshot(context: Context): SettingsSnapshot =
-        cachedSnapshot ?: synchronized(cacheLock) {
-            cachedSnapshot ?: load(context).also { cachedSnapshot = it }
+    private fun snapshot(context: Context): SettingsSnapshot {
+        val base = cachedSnapshot ?: synchronized(cacheLock) {
+            cachedSnapshot ?: loadFromDisk(context).also { cachedSnapshot = it }
         }
+        // #82: the QS tile / capsule service write the canonical capsule
+        // prefs directly (CapsuleTileService, no sealed rewrite), so the
+        // cached document mirror can lag that single flag. Overlay the
+        // live value — one cheap boolean prefs read, no decrypt — so
+        // cached loads never report a stale mirror. Only the unseeded
+        // first-install case (capsule file never written) keeps the
+        // document value, matching [reconcileCapsule]'s seed-once rule.
+        val capsulePrefs = CapsuleShortcutsPrefs.capsulePrefs(context)
+        if (!capsulePrefs.contains(CapsuleShortcutsPrefs.KEY_ENABLED_NAME)) return base
+        val live = CapsuleShortcutsPrefs.isCapsuleEnabled(context)
+        return if (live == base.floatingCapsule) base else base.copy(floatingCapsule = live)
+    }
 
     /** Drops the in-memory cache; the next [snapshot] re-reads (and re-decrypts) from disk. */
     fun invalidateCacheForTest() {
@@ -243,7 +260,23 @@ object SettingsPrefs {
             }
     }.getOrDefault(false)
 
-    fun load(context: Context): SettingsSnapshot {
+    /**
+     * IMP-001: public load — cached after the first decrypt in this
+     * process ([snapshot]); [save] refreshes the cache, so repeated loads
+     * never re-read SharedPreferences or re-decrypt on the caller's thread.
+     * External disk changes (restore, direct prefs edits) surface on the
+     * next process start, exactly like a cold start.
+     */
+    fun load(context: Context): SettingsSnapshot = snapshot(context)
+
+    /**
+     * The single decrypting read: parses the sealed document, reconciles
+     * the capsule mirror, runs the one-time P236 plaintext migration and
+     * re-asserts the bootstrap mirrors + header flow. Called only on the
+     * first [snapshot] of the process and by the bootstrap fallbacks when
+     * no mirror exists yet (first-ever install / pre-mirror document).
+     */
+    private fun loadFromDisk(context: Context): SettingsSnapshot {
         val raw = prefs(context).getString(KEY_SETTINGS, null)
         val parsed = runCatching { fromJson(raw, cipher()) }.getOrDefault(SettingsSnapshot())
         // #82 one-time capsule migration/seed: the capsule prefs file is
@@ -256,8 +289,8 @@ object SettingsPrefs {
         val snapshot = rawLoaded
         if (hasLegacySecrets(raw)) migrateToSealed(context, snapshot)
         // IMP-001: keep the plaintext bootstrap mirrors and the header flow in
-        // step on every load — first load seeds them from the sealed document,
-        // later loads just re-assert the same values.
+        // step — the first disk load seeds them from the sealed document;
+        // [save] re-asserts the same values in its editor transaction.
         val p = prefs(context)
         p.edit()
             .putString(BOOTSTRAP_LANGUAGE_TAG, snapshot.languageTag)
@@ -315,12 +348,14 @@ object SettingsPrefs {
      * [CapsuleShortcutsPrefs] (its own prefs file + `capsuleEnabledFlow`);
      * this writes there first, then updates the cached snapshot mirror
      * (without re-sealing the whole document — the mirror is re-synced
-     * onto disk by the next [save]/[load] via [reconcileCapsule]).
+     * onto disk by the next [save]/[loadFromDisk] via [reconcileCapsule]).
+     * The mirror is seeded from the live [snapshot] (never a bare default,
+     * which would zero every other cached field until the next disk load).
      */
     fun setFloatingCapsule(context: Context, value: Boolean): Boolean {
         CapsuleShortcutsPrefs.setCapsuleEnabled(context, value)
         synchronized(cacheLock) {
-            cachedSnapshot = (cachedSnapshot ?: SettingsSnapshot()).copy(floatingCapsule = value)
+            cachedSnapshot = snapshot(context).copy(floatingCapsule = value)
         }
         return value
     }
@@ -334,7 +369,7 @@ object SettingsPrefs {
      * all-default document seeds `false`, the same default it already
      * had). Returns the snapshot with its mirror aligned to the winner.
      * Pure of the sealed document: reads/writes only the capsule prefs
-     * file, so [load]/[save] keep their fail-closed sealing behaviour.
+     * file, so [loadFromDisk]/[save] keep their fail-closed sealing behaviour.
      */
     private fun reconcileCapsule(context: Context, s: SettingsSnapshot): SettingsSnapshot {
         val capsulePrefs = CapsuleShortcutsPrefs.capsulePrefs(context)
@@ -360,13 +395,17 @@ object SettingsPrefs {
     fun bootstrapLanguageTag(context: Context): String {
         val mirrored = prefs(context).getString(BOOTSTRAP_LANGUAGE_TAG, null)
         if (mirrored != null) return mirrored
-        return load(context).languageTag
+        synchronized(cacheLock) {
+            return loadFromDisk(context).also { cachedSnapshot = it }.languageTag
+        }
     }
 
     fun bootstrapDefaultHeader(context: Context): Boolean {
         val p = prefs(context)
         if (p.contains(BOOTSTRAP_DEFAULT_HEADER)) return p.getBoolean(BOOTSTRAP_DEFAULT_HEADER, true)
-        return load(context).defaultHeader
+        synchronized(cacheLock) {
+            return loadFromDisk(context).also { cachedSnapshot = it }.defaultHeader
+        }
     }
 
     fun getConnectComputer(context: Context): Boolean = snapshot(context).connectComputer

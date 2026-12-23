@@ -52,11 +52,10 @@ import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
-import kotlinx.coroutines.delay
 
 // ---------------------------------------------------------------------------
 // Live device checks (A21/P93, A22). Every value here is read from the device
-// at call time; nothing is cached in Compose state across polls.
+// at call time; nothing is cached in Compose state across refreshes.
 // ---------------------------------------------------------------------------
 
 /** Developer options enabled? Settings.Global `development_settings_enabled`. */
@@ -106,7 +105,7 @@ fun phoneReady(accessibility: Boolean, wireless: Boolean?): Boolean =
 fun phoneReadyNow(context: Context): Boolean =
     phoneReady(DeviceAccess.accessibilityEnabled(context), wirelessDebuggingState(context))
 
-/** One live snapshot of every check the wizard polls. */
+/** One live snapshot of every check the wizard reads. */
 data class PhoneChecks(
     val developerOptions: Boolean,
     val usbDebugging: Boolean,
@@ -128,12 +127,15 @@ fun readPhoneChecks(context: Context): PhoneChecks = PhoneChecks(
 )
 
 /**
- * Polls [readPhoneChecks] every [intervalMs] while the page is visible, plus
- * once on every resume. Returns the latest snapshot; the first frame is read
- * synchronously so the wizard never flashes a wrong "off" state.
+ * Reads [readPhoneChecks] once on first composition, then again on every
+ * resume — returning from a system settings page (Developer options,
+ * Accessibility, …) therefore ticks its step immediately. Returns the
+ * latest snapshot; the first frame is read synchronously so the wizard
+ * never flashes a wrong "off" state. No polling: every check here is a
+ * device switch that only changes while the user is off this page.
  */
 @Composable
-fun rememberPhoneChecks(intervalMs: Long = 2_000L): PhoneChecks {
+fun rememberPhoneChecks(): PhoneChecks {
     val context = LocalContext.current
     var checks by remember(context) { mutableStateOf(readPhoneChecks(context)) }
     val owner = LocalLifecycleOwner.current
@@ -144,19 +146,13 @@ fun rememberPhoneChecks(intervalMs: Long = 2_000L): PhoneChecks {
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(context, intervalMs) {
-        while (true) {
-            delay(intervalMs)
-            checks = readPhoneChecks(context)
-        }
-    }
     return checks
 }
 
 // ---------------------------------------------------------------------------
 // A21/P93 wizard. Six steps, each backed by a live check. A step can never be
 // ticked by local state: Developer options / USB debugging / Accessibility /
-// Wireless debugging tick only when the polled device value says on. Pairing
+// Wireless debugging tick only when the device value says on. Pairing
 // and Connect have no readable system switch, so they never auto-tick — see
 // [PairingStep] and [ConnectStep].
 // ---------------------------------------------------------------------------
@@ -350,8 +346,8 @@ private fun StepBadge(state: StepMarkUi, index: Int) {
 enum class StepMarkUi { Done, Skipped, Current, Todo }
 
 /**
- * The real phone-setup wizard (A21/P93). Recomputed from polled device checks
- * on every pass: steps self-tick, the current step is the first unticked
+ * The real phone-setup wizard (A21/P93). Recomputed from device checks
+ * on every resume pass: steps self-tick, the current step is the first unticked
  * required switch step (or the pairing step once every required switch is
  * on), tapping a ticked
  * step jumps back to redo it, and [state]'s `phoneReady` is derived from
@@ -376,7 +372,7 @@ fun PhoneSetupWizard(
     val checks = rememberPhoneChecks()
     val ready = phoneReadyNow(context)
 
-    // A22: phoneReady mirrors the device, updated on every poll/resume pass.
+    // A22: phoneReady mirrors the device, updated on every resume pass.
     LaunchedEffect(ready) { state.phoneReady = ready }
 
     var revisit by remember { mutableStateOf<Int?>(null) }
@@ -523,7 +519,7 @@ fun PhoneSetupWizard(
                                 "It's on, next", style = ShiinaType.Caption, color = c.ink2,
                                 modifier = Modifier.fillMaxWidth().clickable {
                                     // Escape hatch only: the tick itself still comes from the
-                                    // polled device value, so this just moves the highlight
+                                    // device value, so this just moves the highlight
                                     // to the next required step without claiming the switch is on.
                                     val next = PHONE_STEPS.indices.firstOrNull {
                                         it > idx && !isTicked(it) && !isNotRequired(it)

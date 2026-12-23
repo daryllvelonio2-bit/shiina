@@ -49,7 +49,6 @@ import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
-import kotlinx.coroutines.delay
 
 // ---------------------------------------------------------------------------
 // Live reads. Permission states come from PermissionExplainerData.snapshots
@@ -86,12 +85,16 @@ private fun readAccessRows(context: Context): List<AccessRowState> =
     evaluateAccessRows(readAccessPermissionStates(context), readAccessDeviceStates(context))
 
 /**
- * Polls [readAccessRows] every [intervalMs] while the page is visible, plus
- * once on every resume — returning from a system settings page therefore
- * ticks its row immediately. Mirrors `rememberPhoneChecks` in PhoneSetupFlow.
+ * Reads [readAccessRows] once on first composition, then again on every
+ * resume (and when the caller bumps [refreshKey] after a runtime-permission
+ * result) — returning from a system settings page therefore ticks its row
+ * immediately. No polling: permission state only changes when the user
+ * leaves this page or answers a runtime prompt, and both re-reads are
+ * covered by the resume/refresh paths. Mirrors `rememberPhoneChecks` in
+ * PhoneSetupFlow.
  */
 @Composable
-fun rememberAccessRows(intervalMs: Long = 2_000L): List<AccessRowState> {
+fun rememberAccessRows(refreshKey: Int = 0): List<AccessRowState> {
     val context = LocalContext.current
     var rows by remember(context) { mutableStateOf(readAccessRows(context)) }
     val owner = LocalLifecycleOwner.current
@@ -102,11 +105,8 @@ fun rememberAccessRows(intervalMs: Long = 2_000L): List<AccessRowState> {
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(context, intervalMs) {
-        while (true) {
-            delay(intervalMs)
-            rows = readAccessRows(context)
-        }
+    LaunchedEffect(context, refreshKey) {
+        if (refreshKey != 0) rows = readAccessRows(context)
     }
     return rows
 }
@@ -196,10 +196,12 @@ fun PermissionsSetupPage(
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
-    val rows = rememberAccessRows()
+    var permissionRefreshKey by remember { mutableStateOf(0) }
+    val rows = rememberAccessRows(refreshKey = permissionRefreshKey)
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         // Nothing is taken from the result map itself: row states are always
-        // re-read from the device by rememberAccessRows()' poll/resume pass.
+        // re-read from the device by rememberAccessRows()' resume/refresh pass.
+        permissionRefreshKey++
     }
 
     fun openRow(row: AccessRowState) {

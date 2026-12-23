@@ -7,14 +7,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -24,7 +27,6 @@ import com.example.shiina.ui.components.RowPill
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
-import kotlinx.coroutines.delay
 
 /**
  * Permission explainer — one scannable why-list (checklist #68).
@@ -49,21 +51,22 @@ import kotlinx.coroutines.delay
  * the runtime request dialog, the exact-alarm settings page, the notification
  * settings page, the unknown-sources page, or app-details settings.
  *
- * Refresh: rows re-read on a 500ms tick while the page is open (same
- * pattern as `settings/SettingsScreens.kt` PermissionsPage), so returning
- * from system settings or answering the runtime dialog shows the new
- * real state without a restart.
+ * Refresh: rows re-read on ON_RESUME (returning from a system settings page
+ * or after the runtime dialog), so the new real state shows without a
+ * restart and no polling runs while backgrounded.
  */
 @Composable
 fun PermissionExplainerRoot(onBack: () -> Unit) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
     var tick by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(500)
-            tick++
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) tick++
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
     val snapshots = remember(tick) { PermissionExplainerData.snapshots(context) }
@@ -99,7 +102,7 @@ fun PermissionExplainerRoot(onBack: () -> Unit) {
         }
         FooterNote(
             "$declaredCount of ${snapshots.size} explainer rows are in the installed APK's manifest (GET_PERMISSIONS dump). " +
-                "State re-reads by itself while this page is open. Exact alarms and install-packages " +
+                "State re-reads when you return to this page. Exact alarms and install-packages " +
                 "are special settings accesses, not runtime permissions — their rows open the " +
                 "Android page that controls them."
         )
