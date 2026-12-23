@@ -64,7 +64,7 @@ sealed interface RoleChoice {
             // IMP-030: Vision/Light pairs batch into one SettingsPrefs save
             // (one seal + one editor) instead of two full-document re-seals.
             fun withGroupCleared(setModel: (SettingsSnapshot) -> SettingsSnapshot) {
-                SettingsPrefs.updateMany(context, listOf(setModel) { s -> SettingsPrefs.withRoleGroup(s, role, null) })
+                SettingsPrefs.updateMany(context, listOf(setModel, { s -> SettingsPrefs.withRoleGroup(s, role, null) }))
             }
             when (role) {
                 ModelRole.Main -> when (choice) {
