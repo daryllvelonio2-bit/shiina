@@ -90,6 +90,37 @@ object SkillImporter {
     fun isShiinaFormat(c: ImportCandidate, toolNames: Set<String>, scriptTool: String?, runnableScripts: Set<String>): Boolean =
         c.files.isEmpty() && SkillDrafter.validate(c.markdown, toolNames, scriptTool, runnableScripts) == null
 
+    /** One placed-and-stored import: the candidate from the source, its stored name, and whether placement renamed it. */
+    data class Added(val candidate: ImportCandidate, val name: String, val renamed: Boolean)
+
+    /**
+     * The one import save path, shared by the Skills import page and the
+     * chat `skill_import` tool: place each unblocked candidate (builtin /
+     * existing-name handling in [place]), decide Shiina-vs-standard format,
+     * [build] it on trial, and store it whole via `putImported` (same
+     * source+path counts as an update; the previous version is archived by
+     * the store). Caller-specific gates stay at the call sites — the UI
+     * preview/picks and the chat tool's quote check — this only owns
+     * placement + build + store, so nothing here can approve on its own:
+     * trial installs are still only *used* after a verified run, and the
+     * pending-draft flow (`SkillImport.prepare` / `approve`) is untouched.
+     */
+    fun addTrial(
+        candidates: List<ImportCandidate>, origin: SkillOrigin, store: PersonalSkills,
+        builtinNames: Set<String>, toolNames: Set<String>, scriptTool: String?,
+        runnableScripts: Set<String>, now: Long,
+    ): List<Added> {
+        val reserved = mutableSetOf<String>()
+        return candidates.filter { it.blocked == null }.map { c ->
+            val place = place(c, origin, store, builtinNames, reserved)
+            reserved += place.name
+            val shiina = isShiinaFormat(c, toolNames, scriptTool, runnableScripts)
+            val (skill, files) = build(c, origin, place.name, SkillStatus.trial, now, shiina)
+            store.putImported(skill, files)
+            Added(c, place.name, place.renamed)
+        }
+    }
+
     /** The skill to store, and its attachments. [status] is usually trial (added from the preview page); imports from conversation go to awaiting-confirmation. */
     fun build(c: ImportCandidate, origin: SkillOrigin, name: String, status: SkillStatus, now: Long, shiinaFormat: Boolean): Pair<PersonalSkill, Map<String, ByteArray>> {
         val o = origin.copy(

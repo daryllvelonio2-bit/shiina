@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,13 +13,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -54,6 +61,7 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.SelectChip
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.components.ValueTone
@@ -252,7 +260,6 @@ fun SkillsRoot(
     var personalEditing by remember { mutableStateOf<PersonalSkill?>(null) }
     var editing by remember { mutableStateOf<SkillEntry?>(null) }
     var checked by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var adding by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var newDescription by remember { mutableStateOf("") }
     var note by remember { mutableStateOf<String?>(null) }
@@ -261,6 +268,11 @@ fun SkillsRoot(
     var updateFor by remember { mutableStateOf<PersonalSkill?>(null) }
     var showImport by remember { mutableStateOf(false) }
     var showTeach by remember { mutableStateOf(false) }
+    // One Add entry (#27): the sheet below replaces the three stacked
+    // Import / Write / Add buttons; each mode keeps its own honest save
+    // (import trial-add, Teach trial save, registry pending-review add).
+    var showAddSheet by remember { mutableStateOf(false) }
+    var addMode by remember { mutableStateOf(SkillAddMode.Import) }
 
     fun refreshPersonal() {
         personal = runCatching { store.list() }.getOrDefault(emptyList())
@@ -530,24 +542,32 @@ fun SkillsRoot(
         )
 
         Spacer(Modifier.height(12.dp))
-        ShiinaButton("Import a skill", { if (onOpenImport != null) onOpenImport() else showImport = true }, large = false)
-        Spacer(Modifier.height(8.dp))
-        ShiinaButton("Write instructions (Teach)", { if (onOpenTeach != null) onOpenTeach() else showTeach = true }, large = false)
-        Spacer(Modifier.height(8.dp))
-        if (adding) {
-            GroupCard {
-                SkillTextField("Skill name", newName) { newName = it }
-                SkillTextField("What it does (description)", newDescription) { newDescription = it }
-            }
-            Spacer(Modifier.height(8.dp))
-            ShiinaButton("Add skill", {
-                if (newName.isNotBlank()) {
-                    SkillsRegistry.add(context, newName.trim(), newDescription.trim())
-                    newName = ""; newDescription = ""; adding = false; refresh()
-                }
-            }, large = false)
-        } else {
-            ShiinaButton("Add skill", { adding = true }, large = false)
+        ShiinaButton("Add skill", { showAddSheet = true }, large = false)
+
+        if (showAddSheet) {
+            SkillAddSheet(
+                mode = addMode,
+                onMode = { addMode = it },
+                onDismiss = { showAddSheet = false },
+                onImport = {
+                    showAddSheet = false
+                    if (onOpenImport != null) onOpenImport() else showImport = true
+                },
+                onTeach = {
+                    showAddSheet = false
+                    if (onOpenTeach != null) onOpenTeach() else showTeach = true
+                },
+                newName = newName,
+                onNewName = { newName = it },
+                newDescription = newDescription,
+                onNewDescription = { newDescription = it },
+                onAddByName = {
+                    if (newName.isNotBlank()) {
+                        SkillsRegistry.add(context, newName.trim(), newDescription.trim())
+                        newName = ""; newDescription = ""; showAddSheet = false; refresh()
+                    }
+                },
+            )
         }
 
         if (note != null) {
@@ -710,6 +730,98 @@ fun SkillsRoot(
             },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
         )
+    }
+}
+
+/**
+ * The three ways a skill gets written, behind the one "Add skill" entry
+ * (#27). Import and Teach are destinations (their own pages/validation);
+ * "Add by name" keeps its former inline form and its honest
+ * pending-review registry write — it creates no full text, and the sheet
+ * says so. Drafts hoisted in [SkillsRoot] (`newName`/`newDescription`)
+ * survive mode switches, as in the mini-app Add sheet (#24).
+ */
+private enum class SkillAddMode { Import, Teach, ByName }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SkillAddSheet(
+    mode: SkillAddMode,
+    onMode: (SkillAddMode) -> Unit,
+    onDismiss: () -> Unit,
+    onImport: () -> Unit,
+    onTeach: () -> Unit,
+    newName: String,
+    onNewName: (String) -> Unit,
+    newDescription: String,
+    onNewDescription: (String) -> Unit,
+    onAddByName: () -> Unit,
+) {
+    val colors = LocalShiinaColors.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+        containerColor = colors.surface,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 640.dp).imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Text("Add skill", style = ShiinaType.Title, color = colors.ink)
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                SkillAddMode.entries.forEachIndexed { i, m ->
+                    if (i > 0) Spacer(Modifier.width(8.dp))
+                    SelectChip(
+                        text = when (m) {
+                            SkillAddMode.Import -> "Import"
+                            SkillAddMode.Teach -> "Write instructions"
+                            SkillAddMode.ByName -> "Add by name"
+                        },
+                        selected = mode == m,
+                        onClick = { onMode(m) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            when (mode) {
+                SkillAddMode.Import -> Column {
+                    Text(
+                        "Bring a skill in from a file, folder, pasted text or a GitHub link. " +
+                            "Nothing is saved until you preview it and choose Add on trial.",
+                        style = ShiinaType.Caption, color = colors.ink3,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    ShiinaButton("Import a skill", onImport, large = false)
+                }
+                SkillAddMode.Teach -> Column {
+                    Text(
+                        "Write the instructions yourself, or demonstrate once on screen. " +
+                            "The skill is saved on trial and becomes regular after a verified use.",
+                        style = ShiinaType.Caption, color = colors.ink3,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    ShiinaButton("Write instructions (Teach)", onTeach, large = false)
+                }
+                SkillAddMode.ByName -> Column {
+                    Text(
+                        "Registers a name and description only (no full text) and puts it in " +
+                            "pending review, as before. For a skill you can use, import or teach one so its full text is stored.",
+                        style = ShiinaType.Caption, color = colors.ink3,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    GroupCard {
+                        SkillTextField("Skill name", newName) { onNewName(it) }
+                        SkillTextField("What it does (description)", newDescription) { onNewDescription(it) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    ShiinaButton("Add skill", onAddByName, large = false, enabled = newName.isNotBlank())
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
     }
 }
 
@@ -1055,13 +1167,11 @@ private fun PersonalSkillDetailDialog(
                         )
                     }
                 }
-                if (onCheckUpdate == null) {
-                    Text(
-                        "Updates: no upstream link is stored for this skill, so there is nothing to check against.",
-                        style = ShiinaType.Hint, color = colors.ink3,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
+                // #27: no "Check updates" dead end — when no upstream link is
+                // stored there is nothing to offer, so the dialog simply
+                // omits the action (the button above is likewise only
+                // present when canCheckUpdate passes). Registry-only rows
+                // keep their honest no-upstream note in SkillDetailDialog.
                 if (!skillProviderAvailable(context)) {
                     Text(
                         "File sharing is unavailable: no usable FileProvider is declared for this build. Sharing as text still works.",

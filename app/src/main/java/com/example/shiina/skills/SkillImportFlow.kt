@@ -18,7 +18,6 @@ import com.example.shiina.core.learn.skills.SkillFetch
 import com.example.shiina.core.learn.skills.SkillImport
 import com.example.shiina.core.learn.skills.SkillImporter
 import com.example.shiina.core.learn.skills.SkillOrigin
-import com.example.shiina.core.learn.skills.SkillStatus
 import com.example.shiina.core.learn.skills.SkillTree
 import com.example.shiina.core.tool.Verb
 import okhttp3.OkHttpClient
@@ -72,18 +71,14 @@ class SkillImportFlow(
         return Loaded(fetched.origin, SkillDiscovery.discover(fetched.tree, fetched.focus))
     }
 
-    /** Add on trial; returns the stored names (collisions renamed, same source+path counts as an update). */
-    fun add(candidates: List<ImportCandidate>, origin: SkillOrigin): List<String> {
-        val reserved = mutableSetOf<String>()
-        return candidates.filter { it.blocked == null }.map { c ->
-            val place = SkillImporter.place(c, origin, store, builtinNames, reserved)
-            reserved += place.name
-            val shiina = SkillImporter.isShiinaFormat(c, toolNames, scriptTool, runnableScripts)
-            val (skill, files) = SkillImporter.build(c, origin, place.name, SkillStatus.trial, clock(), shiina)
-            store.putImported(skill, files)
-            place.name
-        }
-    }
+    /**
+     * Add on trial through the one core import save path
+     * ([SkillImporter.addTrial], shared with the chat `skill_import` tool);
+     * returns the stored names (collisions renamed, same source+path counts as an update).
+     */
+    fun add(candidates: List<ImportCandidate>, origin: SkillOrigin): List<String> =
+        SkillImporter.addTrial(candidates, origin, store, builtinNames, toolNames, scriptTool, runnableScripts, clock())
+            .map { it.name }
 
     /** Needs ids (`py:…`/`npm:…`/`apk:…`) to install on first run, as shown to the user. */
     fun installs(c: ImportCandidate): List<String> =

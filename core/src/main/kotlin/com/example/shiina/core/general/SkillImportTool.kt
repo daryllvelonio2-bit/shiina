@@ -5,7 +5,6 @@ import com.example.shiina.core.learn.skills.SkillDeps
 import com.example.shiina.core.learn.skills.SkillDiscovery
 import com.example.shiina.core.learn.skills.SkillImporter
 import com.example.shiina.core.learn.skills.SkillOrigin
-import com.example.shiina.core.learn.skills.SkillStatus
 import com.example.shiina.core.prompt.Prompts
 import com.example.shiina.core.tool.AgentTool
 import com.example.shiina.core.tool.Args
@@ -76,16 +75,19 @@ internal object SkillImportTool : AgentTool {
         }
         val builtin = catalog.items.filter { it.kind != com.example.shiina.core.learn.knowledge.PERSONAL_KIND }.map { it.name }.toSet()
         val scriptTool = ctx.tools.nameOf(Verb.RunBundledScript)
-        val reserved = mutableSetOf<String>()
-        val now = System.currentTimeMillis()
-        val imported = chosen.map { c ->
-            val place = SkillImporter.place(c, fetched.origin, store, builtin, reserved)
-            reserved += place.name
-            val shiina = SkillImporter.isShiinaFormat(c, ctx.tools.names + DO_STEPS_TOOL, scriptTool, catalog.runnableScripts())
-            val (skill, files) = SkillImporter.build(c, fetched.origin, place.name, SkillStatus.trial, now, shiina)
-            store.putImported(skill, files)
+        // One save path with the Skills import page (SkillImporter.addTrial):
+        // place + format-check + build on trial + putImported. The quote
+        // check above and the picks/size handling here stay this tool's own;
+        // blocked candidates were already filtered out of `found`.
+        val added = SkillImporter.addTrial(
+            chosen, fetched.origin, store, builtin,
+            ctx.tools.names + DO_STEPS_TOOL, scriptTool, catalog.runnableScripts(),
+            System.currentTimeMillis(),
+        )
+        val imported = added.map { a ->
+            val c = a.candidate
             buildJsonObject {
-                put("name", place.name); put("display", c.display); put("description", c.meta.description.take(300))
+                put("name", a.name); put("display", c.display); put("description", c.meta.description.take(300))
                 if (c.warnings.isNotEmpty()) put("warnings", JsonArray(c.warnings.map(::JsonPrimitive)))
                 val needs = SkillDeps.needs(c.markdown, c.files, emptySet()).map(SkillDeps::display)
                 if (needs.isNotEmpty()) put("installsOnFirstRun", JsonArray(needs.map(::JsonPrimitive)))
