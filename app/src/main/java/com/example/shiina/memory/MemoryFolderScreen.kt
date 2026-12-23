@@ -427,7 +427,7 @@ private fun LabeledField(label: String, value: TextFieldValue, onChange: (TextFi
 @Composable
 private fun SessionPickerDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
     val context = LocalContext.current
-    val sessions = remember { com.example.shiina.chat.ConversationStore.of(context).list() }
+    val sessions = remember(context) { com.example.shiina.chat.ConversationStore.of(context).list() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Paste to session") },

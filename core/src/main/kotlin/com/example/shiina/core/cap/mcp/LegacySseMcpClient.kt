@@ -179,7 +179,11 @@ class LegacySseMcpEndpoint private constructor(
                         put("method", method)
                         putJsonObject("params") {}
                     }.toString()
-                    postRaw(text).close()
+                    // IMP-015: consume/close via use{} so the connection
+                    // returns to the pool instead of leaking unread.
+                    postRaw(text).use { r ->
+                        if (r.code !in 200..299) throw McpClientException("MCP server returned HTTP ${r.code} for $method")
+                    }
                 }
 
                 val handshake = mcpHandshake(
