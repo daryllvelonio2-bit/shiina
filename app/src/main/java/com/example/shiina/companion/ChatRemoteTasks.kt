@@ -599,7 +599,7 @@ class ChatRemoteTasks private constructor(
          * and the tasks the socket serves are the same registry.
          *
          * IMP-153: history + companion are wired here too — this factory
-         * previously built a bare host whose /history/* answered 404
+         * previously built a bare host whose /history/… answered 404
          * ("History is not supported by this phone") and whose console
          * conversation paths were absent. The holder path passes its own
          * endpoints with the same two seams (see RemoteHostHolder.start).

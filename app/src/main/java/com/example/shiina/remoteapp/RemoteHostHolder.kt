@@ -62,7 +62,7 @@ sealed interface RemoteHostStart {
  *   the same front door as the shared token.
  * - History + companion console (IMP-153): the endpoints below always carry
  *   [com.example.shiina.companion.PhoneHistory] and
- *   [com.example.shiina.companion.RemoteConversationReader] — `/history/*`
+ *   [com.example.shiina.companion.RemoteConversationReader] — `/history/…`
  *   answers 200 (or the honest 403 while the phone-side switch is off),
  *   never the null-history 404. The bare [ChatRemoteTasks.host] factory
  *   wires the same two seams.
