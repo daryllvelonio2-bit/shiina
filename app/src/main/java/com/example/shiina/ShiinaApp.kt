@@ -123,7 +123,6 @@ import com.example.shiina.selfcheck.SelfCheckRoot
 import com.example.shiina.settings.ProviderInfo
 import com.example.shiina.settings.ProviderStore
 import com.example.shiina.settings.StoredProvider
-import com.example.shiina.settings.ProvidersPage
 import com.example.shiina.settings.RolePickerPage
 import com.example.shiina.settings.SettingsHome
 import com.example.shiina.settings.SettingsRoute
@@ -1119,14 +1118,19 @@ fun ShiinaRoot() {
                         onPlaceholder = { push(Route.Feature, it) },
                         onOpenRecommendations = { push(Route.Recommendations) },
                     )
-                    Route.ModelsParity -> com.example.shiina.settings2.ModelsParityRoot(
+                    // Checklist #48: one Providers list home — the parity
+                    // page (speech row + chat providers + Detail edits).
+                    // Route.Providers stays as an alias mount so saved
+                    // stacks, open_providers, and Route.* targets resolve;
+                    // its Add provider now goes straight to the directory.
+                    Route.ModelsParity, Route.Providers -> com.example.shiina.settings2.ModelsParityRoot(
                         onBack = { pop() },
-                        onAddProvider = { push(Route.Providers) },
+                        onAddProvider = { push(Route.AddProvider) },
+                        onPlaceholder = { push(Route.Feature, it) },
                     )
                     Route.Recommendations -> com.example.shiina.settings2.RecommendationsRoot(
                         onBack = { pop() },
                     )
-                    Route.Providers -> ProvidersPage(settings, onBack = { pop() }, onAddProvider = { push(Route.AddProvider) }, onPlaceholder = { push(Route.Feature, it) })
                     Route.AddProvider -> VendorDirectoryPage(
                         settings,
                         onBack = { pop() },

@@ -125,7 +125,7 @@ All use `PlainPage` (56dp `TopBar` + scrolling column, 16dp padding,
 | `Settings` | `SettingsHome` (`settings/SettingsScreens.kt`) — searchable home; rows: Advanced, Models, Permissions, PhoneControl, Appearance, About, Backup (Feature), Proactive (Feature NOTIFICATIONS), Skills (Feature), SavedTasks |
 | `Advanced` | `AdvancedSettings` |
 | `Models` | `ModelsHub` — role rows → `RolePicker`; Providers below |
-| `Providers` | `ProvidersPage` — list + Add provider |
+| `Providers` | `ModelsParityRoot` (alias mount, `settings2/ModelsParityRoot.kt`) — Speech row + Chat providers list with Detail edits + Add provider |
 | `AddProvider` | `VendorDirectoryPage` — Free → `FreeDownload` directly; others → `VendorDetail` |
 | `VendorDetail` | `VendorDetailPage` (param = vendor name) → `VendorForm` (`"name|url"`) |
 | `FreeDownload` | `FreeDownloadPage` — saves a `StoredProvider` |

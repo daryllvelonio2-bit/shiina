@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.speech.SpeechRecognizer
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,11 +36,9 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -686,108 +683,6 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
     }
 }
 
-@Composable
-fun ProvidersPage(state: SettingsState, onBack: () -> Unit, onAddProvider: () -> Unit, onPlaceholder: (String) -> Unit) {
-    val c = LocalShiinaColors.current
-    val context = LocalContext.current
-    var pendingDelete by remember { mutableStateOf<ProviderInfo?>(null) }
-
-    /** Drops the provider from the screen and from ProviderStore; a main model it owned is cleared too. */
-    fun remove(p: ProviderInfo) {
-        state.providers.removeAll { it.name == p.name }
-        ProviderStore.delete(context, p.name)
-        if (state.mainModel != null && state.mainModel in p.models) {
-            state.mainModel = null
-            ProviderStore.saveMainModel(context, null)
-        }
-    }
-
-    PlainPage(title = "Providers", onBack = onBack) {
-        // A27: real device speech capability, read at composition — the echo
-        // recognizer via SpeechRecognizer.isOnDeviceRecognitionAvailable
-        // (VoiceInput.kt's honest check, API 33+; null below) and TTS engines
-        // via PackageManager (DeviceExtras). No static "Listen · Speak" claim.
-        val (listenLabel, speakLabel) = remember(context) {
-            val listen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrNull()
-            } else {
-                null
-            }
-            val engines = DeviceExtras.ttsEngines(context)
-            val listenText = when (listen) {
-                true -> "Listen (on-device)"
-                false -> "Listen (network needed)"
-                null -> "Listen (unknown on this Android version)"
-            }
-            val speakText = when {
-                engines.isEmpty() -> "No speech engine"
-                engines.size == 1 -> "Speak · 1 engine"
-                else -> "Speak · ${engines.size} engines"
-            }
-            listenText to speakText
-        }
-        GroupCard {
-            ListRow("This phone · free", subtitle = "Can do: $listenLabel · $speakLabel", icon = ShiinaIcons.Phone, first = true) { onPlaceholder(Feature.VOICE) }
-            state.providers.forEachIndexed { idx, p ->
-                val free = FreeProvider.isFree(p)
-                ListRow(
-                    title = FreeProvider.displayName(p.name),
-                    subtitle = "Can do: ${p.canDo}\nConnected · ${p.models.size} models" + if (state.mainModel in p.models) " · used as Main model" else "",
-                    icon = null, first = false,
-                    onClick = { pendingDelete = p },
-                    trailing = {
-                        Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(c.fetchFill()), contentAlignment = Alignment.Center) {
-                            Text(
-                                (if (free) ProviderModelFactory.FREE_PROVIDER_NAME else p.name).take(1),
-                                style = ShiinaType.Caption.copy(fontWeight = FontWeight.Bold), color = c.ink,
-                            )
-                        }
-                    },
-                )
-            }
-            if (state.providers.isEmpty()) {
-                ListRow(
-                    "No providers yet", subtitle = "Add one below, then pick a model to use",
-                    icon = null, first = false, chevron = false,
-                )
-            }
-        }
-        FooterNote("API keys are stored only on this phone, encrypted.")
-        GroupCard {
-            ListRow("+ Add provider", icon = ShiinaIcons.Link, first = true) { onAddProvider() }
-        }
-    }
-
-    val target = pendingDelete
-    if (target != null) {
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text(FreeProvider.displayName(target.name), style = ShiinaType.BodyStrong, color = c.ink) },
-            text = {
-                Column {
-                    Text("Can do: ${target.canDo}", style = ShiinaType.Caption, color = c.ink3)
-                    Text("${target.models.size} models saved", style = ShiinaType.Caption, color = c.ink3)
-                    if (target.baseUrl.isNotBlank()) {
-                        Text(target.baseUrl, style = ShiinaType.Caption, color = c.ink3)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Removing it deletes the saved key and its model list from this phone.",
-                        style = ShiinaType.Caption, color = c.ink2,
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { remove(target); pendingDelete = null }) {
-                    Text("Remove", color = c.bad)
-                }
-            },
-            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Close", color = c.ink) } },
-        )
-    }
-}
-
-private fun com.example.shiina.ui.theme.ShiinaColors.fetchFill(): Color = fill
 
 @Composable
 fun VendorDirectoryPage(

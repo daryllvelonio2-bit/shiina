@@ -495,12 +495,12 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none — navigation restructuring only; preserve every store/write path.
   - Priority: High — the center of configuration, reached by every new user.
 
-- [ ] 48. Providers list — `Route.Providers` → `ProvidersPage` (`settings/SettingsScreens.kt`)
+- [x] 48. Providers list — `Route.Providers` alias + `Route.ModelsParity` → `ModelsParityRoot` (`settings2/ModelsParityRoot.kt`), one list home (the former simple `ProvidersPage` in `settings/SettingsScreens.kt` is deleted)  <!-- done: dedupe #48; speech row ("This phone · free", real listen/speak labels) sits first under a Speech header and the chat providers under a Chat providers header — no longer one undifferentiated list; each provider row's Detail is the edit entry (base URL, kind, key pool, rename, models, roles — formerly parity-only detail); removal keeps its confirm verbatim ("Removing it deletes the saved key and its model list from this phone", Remove/Close) and on confirm clears a held main model (ProviderStore.saveMainModel(null)) + drops the key-pool registration, exactly as the former simple page did; Route.Providers enum kept as an alias mount (open_providers, saved stacks, Route.* targets keep resolving), parity's Add provider now pushes Route.AddProvider directly (was a hop through the deleted page); no store/route/persistence/dep change -->
   - Purpose: see connected providers and remove them.
-  - Current flow: provider rows (capability line "Can do: … · N models", "used as Main model" tag, speech-engine rows below); "+ Add provider"; remove confirm dialog ("deletes the saved key and its model list").
-  - Friction: moderate — chat providers and speech engines share one list with different row meanings; removal is the only management action and it is destructive-only.
-  - 1-step candidate: group headers (Chat providers / Speech) and an Edit entry that opens the parity detail (#54) instead of remove-only management.
-  - Risk/decision needed: removal confirm must stay (sealed keys are deleted).
+  - Current flow: "Speech" header with the "This phone · free" row (real on-device listen/engine labels → voice catalogue); "Chat providers" header with the Providers section — each row (kind · base URL · N models · saved keys · main-hold tag) toggles its Detail (base URL/kind, masked key pool with add/remove/reactivate, roles, model list, rename, base-URL edit, Delete behind the remove confirm); "+ Add provider" → vendor directory.
+  - Friction: none remaining; the duplicate list and its remove-only dead end are gone.
+  - 1-step candidate: done — group headers + Detail edit entry in the one list; removal confirm kept.
+  - Risk/decision needed: removal confirm must stay (sealed keys are deleted) — kept verbatim, main-model clearing preserved.
   - Priority: Med — works, but management dead-ends at remove.
 
 - [ ] 49. Add-provider directory — `Route.AddProvider` → `VendorDirectoryPage` (`settings/SettingsScreens.kt`)

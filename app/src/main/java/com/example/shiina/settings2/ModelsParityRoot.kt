@@ -2,15 +2,21 @@ package com.example.shiina.settings2
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.speech.SpeechRecognizer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,12 +39,16 @@ import com.example.shiina.core.model.oauth.AccountSignInException
 import com.example.shiina.settings.AccountModelPick
 import com.example.shiina.settings.AccountStore
 import com.example.shiina.settings.DecisionModelStore
+import com.example.shiina.settings.DeviceExtras
+import com.example.shiina.settings.Feature
 import com.example.shiina.settings.KeyPoolKeys
 import com.example.shiina.settings.ModelGroupStore
 import com.example.shiina.settings.ProviderModelFactory
 import com.example.shiina.settings.ProviderStore
 import com.example.shiina.settings.SettingsPrefs
+import com.example.shiina.settings.ShiinaIcons
 import com.example.shiina.settings.StoredDecisionConfig
+import com.example.shiina.settings.StoredProvider
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
@@ -71,12 +81,17 @@ import kotlinx.coroutines.withContext
  * (P37: `AccountStore` rows plus the real core sign-in flows — xAI
  * device-code, ChatGPT/OpenRouter loopback). Nothing here invents state:
  * a section with no saved data says so plainly. [onAddProvider] opens the
- * host vendor flow; null = disabled with reason.
+ * host vendor flow; null = disabled with reason. Checklist #48: this is the
+ * one Providers list home (the former simple `ProvidersPage` is gone) —
+ * speech row first under its group header, chat providers below, each row's
+ * Detail the edit entry, and provider removal behind the one confirm.
  */
 @Composable
 fun ModelsParityRoot(
     onBack: () -> Unit,
     onAddProvider: (() -> Unit)? = null,
+    /** Checklist #48: the "This phone · free" speech row opens the voice catalogue. */
+    onPlaceholder: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
@@ -98,6 +113,21 @@ fun ModelsParityRoot(
     var ttsPick by remember(context, providersVersion) { mutableStateOf(SettingsPrefs.getTtsModel(context)) }
 
     var selectedProvider by remember { mutableStateOf<String?>(null) }
+    // Checklist #48: provider removal kept its confirm (the former
+    // ProvidersPage dialog, verbatim) instead of deleting on first tap.
+    var pendingDelete by remember { mutableStateOf<StoredProvider?>(null) }
+    fun removeProvider(provider: StoredProvider) {
+        ProviderStore.delete(context, provider.name)
+        // P41: drop the deleted provider's pool registration.
+        KeyPoolManager.shared.register(provider.name, emptyList<String>())
+        // A main model the removed provider owned is cleared too (former
+        // ProvidersPage.remove), never left pointing at a deleted model list.
+        if (mainModel != null && mainModel in provider.models) {
+            ProviderStore.saveMainModel(context, null)
+        }
+        if (selectedProvider == provider.name) selectedProvider = null
+        providersVersion++
+    }
     var renameText by remember(selectedProvider) {
         mutableStateOf(providers.firstOrNull { it.name == selectedProvider }?.name.orEmpty())
     }
@@ -173,6 +203,33 @@ fun ModelsParityRoot(
     }
 
     PlainPage(title = "Models", onBack = onBack) {
+        // Checklist #48: the former ProvidersPage's speech row, first in the
+        // one Providers list, under its own group header (chat providers and
+        // speech no longer share one undifferentiated row meaning).
+        val (listenLabel, speakLabel) = remember(context) {
+            val listen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrNull()
+            } else {
+                null
+            }
+            val engines = DeviceExtras.ttsEngines(context)
+            val listenText = when (listen) {
+                true -> "Listen (on-device)"
+                false -> "Listen (network needed)"
+                null -> "Listen (unknown on this Android version)"
+            }
+            val speakText = when {
+                engines.isEmpty() -> "No speech engine"
+                engines.size == 1 -> "Speak · 1 engine"
+                else -> "Speak · ${engines.size} engines"
+            }
+            listenText to speakText
+        }
+        GroupLabel("Speech")
+        GroupCard {
+            ListRow("This phone · free", subtitle = "Can do: $listenLabel · $speakLabel", icon = ShiinaIcons.Phone, first = true) { onPlaceholder(Feature.VOICE) }
+        }
+        GroupLabel("Chat providers")
         ParitySection("Providers", "Providers" in expanded, { toggle("Providers") }) {
             if (providers.isEmpty()) {
                 ListRow(
@@ -349,11 +406,7 @@ fun ModelsParityRoot(
                             subtitle = "Removes its sealed keys and saved models from this device.",
                             danger = true, chevron = false,
                         ) {
-                            ProviderStore.delete(context, provider.name)
-                            // P41: drop the deleted provider's pool registration.
-                            KeyPoolManager.shared.register(provider.name, emptyList<String>())
-                            selectedProvider = null
-                            providersVersion++
+                            pendingDelete = provider
                         }
                     }
                 }
@@ -757,6 +810,37 @@ fun ModelsParityRoot(
                 "this page also handles base-URL edits, rename and delete. Account tokens and the decision key stay sealed on device.",
             style = ShiinaType.Caption, color = c.ink3,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+
+    // Checklist #48: the former ProvidersPage remove confirm, verbatim —
+    // removal of sealed keys keeps an explicit confirm before anything is
+    // deleted; confirming runs the one remove path above.
+    val target = pendingDelete
+    if (target != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(com.example.shiina.settings.FreeProvider.displayName(target.name), style = ShiinaType.BodyStrong, color = c.ink) },
+            text = {
+                Column {
+                    Text("Can do: ${ProviderModelFactory.canDoFor()}", style = ShiinaType.Caption, color = c.ink3)
+                    Text("${target.models.size} models saved", style = ShiinaType.Caption, color = c.ink3)
+                    if (target.baseUrl.isNotBlank()) {
+                        Text(target.baseUrl, style = ShiinaType.Caption, color = c.ink3)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Removing it deletes the saved key and its model list from this phone.",
+                        style = ShiinaType.Caption, color = c.ink2,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { removeProvider(target); pendingDelete = null }) {
+                    Text("Remove", color = c.bad)
+                }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Close", color = c.ink) } },
         )
     }
 }
