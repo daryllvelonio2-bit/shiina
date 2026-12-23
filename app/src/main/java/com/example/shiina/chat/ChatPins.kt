@@ -81,4 +81,23 @@ Matching visible indices when pairs are (id, text): pinned ids always
         if (matches.isEmpty()) return -1
         return matches.lastOrNull { it < current } ?: matches.last()
     }
+
+    /** All indices whose text matches [query] (case-insensitive); blank query matches nothing. Pure. */
+    fun findMatches(texts: List<String>, query: String): List<Int> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return emptyList()
+        return texts.mapIndexedNotNull { i, text -> if (text.lowercase().contains(q)) i else null }
+    }
+
+    /** Indices visible under [query]: matches plus pinned indices (by position), ascending. Blank query shows all. Pure. */
+    fun visibleIndices(texts: List<String>, query: String, pinnedIds: Set<Int>): List<Int> {
+        if (query.trim().isEmpty()) return texts.indices.toList()
+        val matched = findMatches(texts, query).toMutableSet()
+        matched += pinnedIds.filter { it in texts.indices }
+        return matched.sorted()
+    }
+
+    /** Earliest index in [pinnedIds] present in [texts]; -1 when none. Pure. */
+    fun firstPinnedIndex(texts: List<String>, pinnedIds: Set<Int>): Int =
+        pinnedIds.filter { it in texts.indices }.minOrNull() ?: -1
 }

@@ -295,3 +295,8 @@ fun readinessPercent(rows: List<AccessRowState>): Int =
 /** Missing rows in Fix-next order (dashboard order, then row order). Pure. */
 fun fixNextRows(rows: List<AccessRowState>): List<AccessRowState> =
     readinessGroups(rows).flatMap { it.missing }
+
+
+/** IMP-163: what still works without this grant (the requirement's own subtitle). Pure. */
+fun whatWorksWithout(requirement: AccessRequirement): String =
+    requirement.subtitle.ifBlank { "Works without it" }

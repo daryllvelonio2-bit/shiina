@@ -30,7 +30,7 @@ class RunModelsEffortCacheTest {
 
     @Test fun sameModelDifferentEffortBuildsTwice() {
         var builds = 0
-        val snapshot = TaskModelSnapshot(main = pick("low"), light = pick("high"))
+        val snapshot = TaskModelSnapshot(main = pick("low"), vision = null, light = pick("high"))
         val run = RunModels.fromSnapshot(snapshot, buildModel = { pick ->
             builds++
             FakeModel(pick.model)
@@ -42,7 +42,7 @@ class RunModelsEffortCacheTest {
 
     @Test fun sameModelSameEffortReusesOneBuild() {
         var builds = 0
-        val snapshot = TaskModelSnapshot(main = pick("low"), light = pick("low"))
+        val snapshot = TaskModelSnapshot(main = pick("low"), vision = null, light = pick("low"))
         val run = RunModels.fromSnapshot(snapshot, buildModel = { pick ->
             builds++
             FakeModel(pick.model)
@@ -55,13 +55,13 @@ class RunModelsEffortCacheTest {
         val decision = com.example.shiina.core.model.decision.DecisionModel { _, _, _, _ ->
             com.example.shiina.core.model.decision.DecisionChoice("a", 1.0)
         }
-        val snapshot = TaskModelSnapshot(main = pick("low"))
+        val snapshot = TaskModelSnapshot(main = pick("low"), vision = null, light = null)
         val run = RunModels.fromSnapshot(snapshot, decision = decision, buildModel = { FakeModel(it.model) })
         assertSame(decision, run!!.decision)
     }
 
     @Test fun decisionStaysNullWhenNoneSupplied() {
-        val snapshot = TaskModelSnapshot(main = pick("low"))
+        val snapshot = TaskModelSnapshot(main = pick("low"), vision = null, light = null)
         val run = RunModels.fromSnapshot(snapshot, buildModel = { FakeModel(it.model) })
         assertNull(run!!.decision)
     }

@@ -24,7 +24,7 @@ class LatencyBenchmarkTest {
         override val name: String = "m1"
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
             if (fail) throw IllegalStateException("boom")
-            return reply()
+            return ModelReply(parts = listOf(com.example.shiina.core.model.Part.Text("ok")), stopReason = StopReason.EndTurn, usage = null)
         }
     }
 
@@ -38,7 +38,7 @@ class LatencyBenchmarkTest {
             onText("")
             onText("o")
             onText("ok")
-            return reply()
+            return ModelReply(parts = listOf(com.example.shiina.core.model.Part.Text("ok")), stopReason = StopReason.EndTurn, usage = null)
         }
     }
 
