@@ -133,7 +133,7 @@ fun DeskTaskCardView(card: TaskCard, elapsedSeconds: () -> Int = { card.elapsedS
                 if (steps.isNotEmpty()) {
                     Icon(
                         ShiinaIcons.ChevronRight, null,
-                        Modifier.size(16.dp).rotate(if (expanded) 90f else -90f),
+                        Modifier.size(16.dp).padding(16.dp).rotate(if (expanded) 90f else -90f),
                         tint = c.ink3,
                     )
                 }
