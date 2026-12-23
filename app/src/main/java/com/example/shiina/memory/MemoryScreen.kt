@@ -1138,7 +1138,7 @@ private fun ScopedRecordsSection(
     // (record → session root, folder → its path), exactly what the former
     // SessionPickerDialog did, without the dialog.
     @Composable
-    private fun menuForPasteToSessionItems() {
+    fun menuForPasteToSessionItems() {
         val cut = MemoryClipboard.cut ?: return
         val d = db()
         fun paste(dest: RecordScope) {
