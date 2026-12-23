@@ -100,8 +100,6 @@ data class ShiinaColors(
     val isDarkBg: Boolean get() = darkEffective
 }
 
-private fun Color.luminance(): Float = 0.299f * red + 0.587f * green + 0.114f * blue
-
 val LocalShiinaColors = staticCompositionLocalOf {
     lightColors(accent = Color(0xFF0A7CFF))
 }

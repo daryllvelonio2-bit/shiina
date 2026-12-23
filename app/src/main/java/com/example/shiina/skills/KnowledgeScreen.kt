@@ -2,7 +2,6 @@ package com.example.shiina.skills
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,6 +30,8 @@ import com.example.shiina.core.learn.knowledge.KnowledgeStore
 import com.example.shiina.core.learn.knowledge.GuideView
 import com.example.shiina.core.learn.knowledge.KNOWLEDGE_KINDS
 import com.example.shiina.core.learn.memory.MemoryStatus
+import com.example.shiina.memory.MemoryRoot
+import com.example.shiina.memory.MemoryTab
 import com.example.shiina.memory.MemoryRuntime
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
@@ -54,10 +55,12 @@ import kotlinx.coroutines.withContext
  * launches it (app link via VIEW intent, site via the browser surface
  * callback when the host supplies one).
  *
- * Learned notes (P149): the on-device [AppKnowledgeFiles] store holds
+ * Learned notes (P149; approvals single-homed in the Memory Inbox,
+ * checklist #29 follow-up): the on-device [AppKnowledgeFiles] store holds
  * per-app supplements (draft -> trial -> verified, Shiina stage rules).
- * The "Learned notes" section lists them with approve/reject and
- * trial-outcome recording; a new note can be written for any app entry.
+ * This page lists them read-only and links to the Memory Inbox, which
+ * owns every "should Shiina keep this?" decision (Approve/Reject,
+ * trial outcome); a new note can still be written for any app entry.
  * Consumption: `KnowledgeStore(learnedNotes = store.notes())` appends
  * the in-use note to that app's bundled body for task matching.
  *
@@ -120,6 +123,10 @@ fun KnowledgeRoot(
     var noteTick by remember { mutableStateOf(0) }
     var noteError by remember { mutableStateOf<String?>(null) }
     var writingFor by remember { mutableStateOf<KnowledgeEntryUi?>(null) }
+    // #29 follow-up: opening the Memory Inbox from the learned-notes link
+    // is in-page (no host navigation change) — Memory opens on its Inbox
+    // tab via [MemoryRoot]'s initialTab, and back returns here.
+    var showMemoryInbox by remember { mutableStateOf(false) }
     val taskItems by runtime.taskMemory().items.collectAsState(initial = emptyList())
     val openRequest by runtime.openRequest.collectAsState()
 
@@ -210,26 +217,17 @@ fun KnowledgeRoot(
 
         Spacer(Modifier.height(16.dp))
         GroupLabel("Learned notes on this device")
+        // #29 follow-up: read-only here. Every Approve/Reject/trial
+        // decision lives in the Memory Inbox (single home); this link
+        // carries the combined waiting count (record proposals pending
+        // + learned-note drafts/trials) so the two pages agree.
+        val noteWaiting = drafts.count {
+            it.stage == AppKnowledgeStage.Draft || it.stage == AppKnowledgeStage.Trial
+        }
         LearnedNotesSection(
             drafts = drafts,
-            onApprove = { draft ->
-                scope.launch(Dispatchers.IO) {
-                    runCatching { notesStore.approve(draft.id) }
-                    noteTick++
-                }
-            },
-            onReject = { draft ->
-                scope.launch(Dispatchers.IO) {
-                    runCatching { notesStore.reject(draft.id) }
-                    noteTick++
-                }
-            },
-            onTrialOutcome = { draft, good ->
-                scope.launch(Dispatchers.IO) {
-                    runCatching { notesStore.recordTrial(draft.appName, good) }
-                    noteTick++
-                }
-            },
+            waiting = memoryItems.count { it.status == MemoryStatus.pending } + noteWaiting,
+            onOpenInbox = { showMemoryInbox = true },
         )
 
         Spacer(Modifier.height(16.dp))
@@ -237,7 +235,10 @@ fun KnowledgeRoot(
         MemoryImportSection(
             MemoryImportUiState(
                 totalItems = memoryItems.size,
-                pendingApprovals = memoryItems.count { it.status == MemoryStatus.pending },
+                // #29 follow-up: the duplicate "Pending approvals" row is
+                // gone — the Memory Inbox (linked above) is the one home
+                // for approval decisions; its subtitle carries the count.
+                pendingApprovals = 0,
                 taskSummaries = taskItems.size,
                 pendingImportRequests = if (openRequest?.import != null) 1 else 0,
             ),
@@ -285,6 +286,19 @@ fun KnowledgeRoot(
                 onWriteNote = { writingFor = entry },
             )
         }
+    }
+
+    // #29 follow-up: the "Review in Memory" link opens the Memory page
+    // directly on its Inbox tab (in-page, so no host/route change).
+    // Returning pops back here and re-reads the note list (noteTick).
+    if (showMemoryInbox) {
+        MemoryRoot(
+            onBack = {
+                showMemoryInbox = false
+                noteTick++
+            },
+            initialTab = MemoryTab.Inbox,
+        )
     }
 }
 
@@ -380,11 +394,16 @@ fun MemoryImportSection(state: MemoryImportUiState) {
             subtitle = if (state.totalItems == 1) "1 item on this device" else "${state.totalItems} items on this device",
             chevron = false, first = true,
         )
-        ListRow(
-            "Pending approvals",
-            subtitle = if (state.pendingApprovals == 0) "None waiting" else "${state.pendingApprovals} waiting for your approval",
-            chevron = false,
-        )
+        // #29 follow-up: no "Pending approvals" row here — the Memory
+        // Inbox is the one home for those decisions (linked from the
+        // learned-notes section above with the combined count).
+        if (state.pendingApprovals > 0) {
+            ListRow(
+                "Pending approvals",
+                subtitle = "${state.pendingApprovals} waiting for your approval",
+                chevron = false,
+            )
+        }
         ListRow(
             "Past-job summaries",
             subtitle = if (state.taskSummaries == 0) "None recorded yet" else "${state.taskSummaries} recorded (used for \u201cdo it like last time\u201d searches)",
@@ -470,9 +489,8 @@ private object KnowledgeScreen
 @Composable
 private fun LearnedNotesSection(
     drafts: List<AppKnowledgeDraft>,
-    onApprove: (AppKnowledgeDraft) -> Unit,
-    onReject: (AppKnowledgeDraft) -> Unit,
-    onTrialOutcome: (AppKnowledgeDraft, Boolean) -> Unit,
+    waiting: Int,
+    onOpenInbox: () -> Unit,
 ) {
     val colors = LocalShiinaColors.current
     GroupCard {
@@ -501,22 +519,17 @@ private fun LearnedNotesSection(
                     Text(body, style = ShiinaType.Caption, color = colors.ink2,
                         modifier = Modifier.padding(start = 16.dp, bottom = 4.dp))
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
-                    if (d.stage == AppKnowledgeStage.Draft) {
-                        Text("Approve", style = ShiinaType.Caption, color = colors.accent,
-                            modifier = Modifier.clickable { onApprove(d) }.padding(horizontal = 8.dp, vertical = 8.dp))
-                        Text("Reject", style = ShiinaType.Caption, color = colors.bad,
-                            modifier = Modifier.clickable { onReject(d) }.padding(horizontal = 8.dp, vertical = 8.dp))
-                    }
-                    if (d.stage == AppKnowledgeStage.Trial) {
-                        Text("Used it — worked", style = ShiinaType.Caption, color = colors.accent,
-                            modifier = Modifier.clickable { onTrialOutcome(d, true) }.padding(horizontal = 8.dp, vertical = 8.dp))
-                        Text("Used it — did not work", style = ShiinaType.Caption, color = colors.bad,
-                            modifier = Modifier.clickable { onTrialOutcome(d, false) }.padding(horizontal = 8.dp, vertical = 8.dp))
-                    }
-                }
+                // #29 follow-up: decisions live in the Memory Inbox now.
+                // Read-only here — the single link below carries the count.
             }
         }
+        ListRow(
+            "Review in Memory",
+            subtitle = if (waiting == 0) "Nothing waiting in the Memory inbox"
+                else "$waiting waiting in the Memory inbox — approve them there",
+            chevron = true,
+            onClick = onOpenInbox,
+        )
         ListRow(
             "Write a note for an app",
             subtitle = "Open an app guide above and use Write a learned note there",
@@ -538,7 +551,7 @@ private fun WriteLearnedNoteDialog(
         text = {
             Column(Modifier.fillMaxWidth()) {
                 Text(
-                    "Short facts only (what to tap, what to avoid). It waits for your approval under Learned notes, then Shiina uses it with that app's guide.",
+                    "Short facts only (what to tap, what to avoid). It waits for your approval in the Memory inbox, then Shiina uses it with that app's guide.",
                     style = ShiinaType.Hint, color = LocalShiinaColors.current.ink3,
                 )
                 SkillTextField("Note", text, singleLine = false) { text = it }

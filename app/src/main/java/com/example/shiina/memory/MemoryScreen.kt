@@ -53,6 +53,10 @@ import com.example.shiina.core.learn.memory.MemorySource
 import com.example.shiina.core.learn.memory.MemoryStatus
 import com.example.shiina.core.learn.memory.MetaView
 import com.example.shiina.core.learn.memory.RecordScope
+import com.example.shiina.core.learn.knowledge.AppKnowledgeDraft
+import com.example.shiina.core.learn.knowledge.AppKnowledgeStage
+import com.example.shiina.core.learn.knowledge.FrontMatter
+import com.example.shiina.skills.AppKnowledgeFiles
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -87,8 +91,12 @@ private fun categoryOf(item: MemoryItem): MemoryCategory =
             MemoryKind.procedure -> MemoryCategory.HowTos
         }
 
-/** The three jobs on the one Memory page (checklist #45): recall, triage, scope moves. */
-private enum class MemoryTab(val label: String) {
+/**
+ * The three jobs on the one Memory page (checklist #45): recall, triage, scope moves.
+ * `internal` (not private) so Knowledge's "open Memory inbox" link can
+ * name the landing tab without a host navigation change (#29 follow-up).
+ */
+internal enum class MemoryTab(val label: String) {
     Memories("Memories"),
     Inbox("Inbox"),
     AutoSaved("Auto-saved"),
@@ -129,10 +137,14 @@ private enum class MemoryTab(val label: String) {
  * ([MemoryRuntime.wipeAll] clears both stores).
  */
 @Composable
-fun MemoryRoot(onBack: () -> Unit, initialScope: RecordScope? = null) {
+fun MemoryRoot(
+    onBack: () -> Unit,
+    initialScope: RecordScope? = null,
+    initialTab: MemoryTab = MemoryTab.Memories,
+) {
     val context = LocalContext.current
     val runtime = remember(context) { MemoryRuntime.of(context) }
-    MemoryScreen(runtime = runtime, onBack = onBack, initialScope = initialScope)
+    MemoryScreen(runtime = runtime, onBack = onBack, initialScope = initialScope, initialTab = initialTab)
 }
 
 /**
@@ -155,7 +167,12 @@ private fun memoryPageTitle(initialScope: RecordScope?): String {
 }
 
 @Composable
-fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit, initialScope: RecordScope? = null) {
+fun MemoryScreen(
+    runtime: MemoryRuntime,
+    onBack: () -> Unit,
+    initialScope: RecordScope? = null,
+    initialTab: MemoryTab = MemoryTab.Memories,
+) {
     val context = LocalContext.current
     val colors = LocalShiinaColors.current
     val scope = rememberCoroutineScope()
@@ -163,6 +180,22 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit, initialScope: Recor
     // P150: counts + queued import requests come from the same real store
     // (core MemoryStore via MemoryRuntime.items(), and the openRequest it owns).
     val counts = remember(items) { memoryCountsOf(items) }
+    // Learned-note approvals single-homed here (#29 follow-up): draft +
+    // trial counts from the same AppKnowledgeFiles store Knowledge reads.
+    // The badge counts records AND learned notes awaiting a decision, so
+    // Knowledge's link and this tab agree; the section itself lives in
+    // [PendingInboxSection]. Errors degrade to 0 — the section re-reads.
+    val notesStore = remember(context) { AppKnowledgeFiles(context.filesDir) }
+    var noteWaiting by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        noteWaiting = withContext(Dispatchers.IO) {
+            runCatching {
+                notesStore.all().count {
+                    it.stage == AppKnowledgeStage.Draft || it.stage == AppKnowledgeStage.Trial
+                }
+            }.getOrDefault(0)
+        }
+    }
     val openRequest by runtime.openRequest.collectAsState()
     val pendingImports = pendingImportRequestCount(openRequest)
     var editing by remember { mutableStateOf<MemoryItem?>(null) }
@@ -172,7 +205,7 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit, initialScope: Recor
     var showSearch by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showAdd by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf(MemoryTab.Memories) }
+    var tab by remember { mutableStateOf(initialTab) }
     var scopeFilter by remember { mutableStateOf<RecordScope?>(initialScope) }
     var folderFilter by remember { mutableStateOf("") }
     // Scoped record views (folder reads) come from the same MemoryStoreDb
@@ -213,7 +246,7 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit, initialScope: Recor
         MemoryTabBar(
             tab = tab,
             onSelect = { tab = it },
-            inboxCount = counts.pending,
+            inboxCount = counts.pending + noteWaiting,
         )
         Spacer(Modifier.height(12.dp))
         if (showSearch) {
@@ -841,19 +874,25 @@ private fun MoveToMenuItems(
 }
 
 /**
- * Inbox: saver proposals still awaiting approval (checklist #45 tab).
+ * Inbox: saver proposals still awaiting approval (checklist #45 tab),
+ * plus learned app notes (checklist #29 follow-up — single home for
+ * "should Shiina keep this?" decisions; Knowledge keeps only the
+ * catalog + write-note + a link here).
  * Keep in session (stays in its scope, approved), Move to Global
  * (moved then approved — moveRecord renames on collision, so the new
  * id is approved), Deny (30-day fingerprint + pending delete). The
  * source quote context stays on every row: the stored quote is read
  * with the full record and shown as "You said: …" (MetaView carries no
  * quote, so each row re-reads its record once), plus the confidence
- * when below 1.0.
+ * when below 1.0. Learned notes keep their own store
+ * ([AppKnowledgeFiles]) and stage actions (Approve/Reject, trial
+ * worked/didn't) — only the home moved, no persistence change.
  */
 @Composable
 private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> Unit) {
     val context = LocalContext.current
     val colors = LocalShiinaColors.current
+    val scope = rememberCoroutineScope()
     var tick by remember { mutableStateOf(0) }
     var pending by remember(tick) { mutableStateOf<List<MetaView>>(emptyList()) }
     var quotes by remember(tick) { mutableStateOf<Map<String, String?>>(emptyMap()) }
@@ -882,7 +921,56 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
         }
         Spacer(Modifier.height(8.dp))
     }
-    if (pending.isEmpty()) {
+    // Learned notes (#29 follow-up): same AppKnowledgeFiles store Knowledge
+    // used to decide from. Read here alongside the record rows so both
+    // kinds of "waiting for you" are decided in one inbox. The store is
+    // file IO, so reads/writes run on IO and tick re-reads (same pattern
+    // as the record rows above, whose DB calls stay on the caller thread).
+    val notesStore = remember(context) { AppKnowledgeFiles(context.filesDir) }
+    var drafts by remember(tick) { mutableStateOf<List<AppKnowledgeDraft>>(emptyList()) }
+    LaunchedEffect(tick) {
+        drafts = withContext(Dispatchers.IO) {
+            runCatching { notesStore.all() }.getOrDefault(emptyList())
+        }
+    }
+    val noteWaiting = drafts.count {
+        it.stage == AppKnowledgeStage.Draft || it.stage == AppKnowledgeStage.Trial
+    }
+    // Footer note under the record rows when notes are also waiting, so
+    // the tab never claims "Nothing waiting." while a note decision pends.
+    fun learnedNotesFooter(): String? = when {
+        noteWaiting == 0 && drafts.isEmpty() -> null
+        noteWaiting == 1 -> "1 learned note also waiting below — approve it here."
+        noteWaiting > 1 -> "$noteWaiting learned notes also waiting below — approve them here."
+        else -> "Learned notes below."
+    }
+    // One decision wiring for all three call sites below (empty-record,
+    // notes-only, mixed): same IO + tick pattern Knowledge used.
+    @Composable
+    fun learnedNotesSection() {
+        LearnedNotesInboxSection(
+            drafts = drafts,
+            onApprove = { draft ->
+                scope.launch(Dispatchers.IO) {
+                    runCatching { notesStore.approve(draft.id) }
+                    tick++
+                }
+            },
+            onReject = { draft ->
+                scope.launch(Dispatchers.IO) {
+                    runCatching { notesStore.reject(draft.id) }
+                    tick++
+                }
+            },
+            onTrialOutcome = { draft, good ->
+                scope.launch(Dispatchers.IO) {
+                    runCatching { notesStore.recordTrial(draft.appName, good) }
+                    tick++
+                }
+            },
+        )
+    }
+    if (pending.isEmpty() && noteWaiting == 0) {
         GroupCard {
             Column(Modifier.padding(16.dp)) {
                 Text("Nothing waiting.", style = ShiinaType.Body, color = colors.ink2)
@@ -891,8 +979,21 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                     "Things Shiina noticed will appear here for your approval.",
                     style = ShiinaType.Caption, color = colors.ink3,
                 )
+                learnedNotesFooter()?.let { footer ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(footer, style = ShiinaType.Caption, color = colors.ink3)
+                }
             }
         }
+        learnedNotesSection()
+        if (drafts.isNotEmpty()) Spacer(Modifier.height(16.dp))
+        return
+    }
+    if (pending.isEmpty()) {
+        // Notes waiting but no record proposals: still show the notes
+        // (the empty-record card above only fires when both are clear).
+        learnedNotesSection()
+        Spacer(Modifier.height(16.dp))
         return
     }
     GroupCard(note = "Waiting for you") {
@@ -968,7 +1069,78 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
             }
         }
     }
+    learnedNotesSection()
     Spacer(Modifier.height(16.dp))
+}
+
+/**
+ * Learned app notes in the Memory Inbox (#29 follow-up): the former
+ * Knowledge "Learned notes" decision surface, moved verbatim — same
+ * [AppKnowledgeFiles] store, same stage rules (Draft → Approve/Reject,
+ * Trial → worked/didn't), same body rendering (front-matter body).
+ * Knowledge now keeps only the catalog, write-note, and a link here.
+ * Renders nothing when there are no notes, so the Inbox stays exactly
+ * as it was for record-only users.
+ */
+@Composable
+private fun LearnedNotesInboxSection(
+    drafts: List<AppKnowledgeDraft>,
+    onApprove: (AppKnowledgeDraft) -> Unit,
+    onReject: (AppKnowledgeDraft) -> Unit,
+    onTrialOutcome: (AppKnowledgeDraft, Boolean) -> Unit,
+) {
+    if (drafts.isEmpty()) return
+    val colors = LocalShiinaColors.current
+    GroupCard(note = "Learned notes") {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                "Notes Shiina learned about an app, waiting for your approval.",
+                style = ShiinaType.Body, color = colors.ink2,
+            )
+            Spacer(Modifier.height(10.dp))
+            drafts.forEachIndexed { idx, d ->
+                val stage = when (d.stage) {
+                    AppKnowledgeStage.Draft -> "Waiting for your approval"
+                    AppKnowledgeStage.Trial -> "Trial — verify it once, or Shiina drops it"
+                    AppKnowledgeStage.Verified -> "Verified"
+                    AppKnowledgeStage.Archived -> "Archived"
+                }
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Text(
+                        d.display.ifBlank { d.appName },
+                        style = ShiinaType.Body, color = colors.ink,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "$stage · ${d.packageName.ifBlank { d.appName }}",
+                        style = ShiinaType.Caption, color = colors.ink3,
+                    )
+                    val body = FrontMatter.parse(d.markdown).second.trim()
+                    if (body.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(body, style = ShiinaType.Caption, color = colors.ink2)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (d.stage == AppKnowledgeStage.Draft) {
+                            TextButton(onClick = { onApprove(d) }) { Text("Approve", color = colors.accent) }
+                            TextButton(onClick = { onReject(d) }) { Text("Reject", color = colors.bad) }
+                        }
+                        if (d.stage == AppKnowledgeStage.Trial) {
+                            TextButton(onClick = { onTrialOutcome(d, true) }) {
+                                Text("Used it — worked", color = colors.accent)
+                            }
+                            TextButton(onClick = { onTrialOutcome(d, false) }) {
+                                Text("Used it — did not work", color = colors.bad)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**

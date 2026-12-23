@@ -20,9 +20,12 @@ import java.util.UUID
  * shadows the verified one until it verifies or is archived), written
  * against Shiina's filesDir.
  *
- * The user-facing learned-notes surface is `KnowledgeScreen` (notes list
- * + approve/reject/trial outcome), and knowledge consumption reads
- * [notes] via `KnowledgeStore(... learnedNotes = store.notes())`.
+ * The user-facing learned-notes decision surface is the Memory Inbox
+ * (`memory/MemoryScreen.kt` PendingInboxSection's learned-notes part,
+ * checklist #29 follow-up — single home for approval decisions);
+ * `KnowledgeScreen` lists notes read-only and links there, and
+ * knowledge consumption reads [notes] via
+ * `KnowledgeStore(... learnedNotes = store.notes())`.
  */
 class AppKnowledgeFiles(dir: File) : AppKnowledgeDraftStore {
     private val root = File(dir, "knowledge/app-drafts")

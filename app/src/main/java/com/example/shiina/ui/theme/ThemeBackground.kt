@@ -92,7 +92,7 @@ object ThemeStore {
 }
 
 /** Decodes [file] downsampled so its longest side is at most [maxDimension]. Null on failure. */
-fun decodeSampledBitmap(file: File, maxDimension: Int = 1440): Bitmap? {
+private fun decodeSampledBitmap(file: File, maxDimension: Int = 1440): Bitmap? {
     if (!file.isFile || file.length() == 0L) return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.absolutePath, bounds)
@@ -108,7 +108,7 @@ fun decodeSampledBitmap(file: File, maxDimension: Int = 1440): Bitmap? {
 }
 
 /** Average Rec.601 luminance (0..1) sampled on a coarse grid; null for an empty bitmap. */
-fun averageImageLuminance(bitmap: Bitmap, grid: Int = 24): Float? {
+private fun averageImageLuminance(bitmap: Bitmap, grid: Int = 24): Float? {
     if (bitmap.width <= 0 || bitmap.height <= 0) return null
     val stepX = maxOf(1, bitmap.width / grid)
     val stepY = maxOf(1, bitmap.height / grid)

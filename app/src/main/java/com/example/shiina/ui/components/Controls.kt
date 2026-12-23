@@ -42,7 +42,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -105,6 +104,10 @@ fun PlainPage(
         }
     }
 }
+
+/** Slug for automation testTags (`settings/row|button|radio|chip/<slug>`). */
+private fun testTagSlug(text: String): String =
+    text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
 
 /** Mark [key] as this [PlainPage]'s deep-link focus target when it equals [focusKey]. */
 fun Modifier.settingsFocus(key: String, focusKey: String?, onPosition: (Float) -> Unit): Modifier {
@@ -225,7 +228,7 @@ fun ListRow(
         // next to a long value keeps the whole value instead of a fixed 52% cut of the row.
         RowSlots(
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                .testTag("settings/row/${title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
+                .testTag("settings/row/${testTagSlug(title)}")
                 .then(if (onClick != null && enabled) Modifier.clickable(role = Role.Button) { onClick() } else Modifier)
                 .semantics(mergeDescendants = true) { stateDescription = if (onClick == null) "Not clickable" else if (enabled) "Button" else "Button, disabled" }
                 .padding(horizontal = 16.dp, vertical = 11.dp),
@@ -355,7 +358,7 @@ fun ShiinaButton(
     val c = LocalShiinaColors.current
     Box(
         modifier = modifier.height(if (large) 52.dp else 42.dp)
-            .testTag("settings/button/${text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
+            .testTag("settings/button/${testTagSlug(text)}")
             .semantics(mergeDescendants = true) { role = Role.Button }
             .clip(RoundedCornerShape(if (large) 14.dp else 12.dp))
             .background(if (enabled) c.ink else c.ink.copy(alpha = 0.45f))
@@ -371,7 +374,7 @@ fun ShiinaButton(
 }
 
 @Composable
-fun RadioDot(selected: Boolean, plain: Boolean = true) {
+private fun RadioDot(selected: Boolean, plain: Boolean = true) {
     val c = LocalShiinaColors.current
     Box(
         modifier = Modifier.size(22.dp).clip(CircleShape)
@@ -388,7 +391,7 @@ fun RadioRow(title: String, subtitle: String? = null, selected: Boolean, enabled
     val c = LocalShiinaColors.current
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .testTag("settings/radio/${title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
+            .testTag("settings/radio/${testTagSlug(title)}")
             .semantics(mergeDescendants = true) {
                 role = Role.RadioButton
                 this.selected = selected
@@ -412,7 +415,7 @@ fun SelectChip(text: String, selected: Boolean, onClick: () -> Unit) {
     val c = LocalShiinaColors.current
     Box(
         modifier = Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(17.dp))
-            .testTag("settings/chip/${text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
+            .testTag("settings/chip/${testTagSlug(text)}")
             .semantics(mergeDescendants = true) {
                 role = Role.RadioButton
                 this.selected = selected

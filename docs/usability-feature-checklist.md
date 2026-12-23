@@ -335,7 +335,7 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: trial-mode install and blocked reasons are safety information — keep them, earlier.
   - Priority: Med — security-relevant, but a 3-door pattern fixable without behavior change.
 
-- [ ] 29. Knowledge (Guide) — `Feature.GUIDE` → `KnowledgeRoot` (`skills/KnowledgeScreen.kt`)
+- [x] 29. Knowledge (Guide) — `Feature.GUIDE` → `KnowledgeRoot` (`skills/KnowledgeScreen.kt`)
   - Purpose: browse the app/site guide catalog and approve learned notes.
   - Current flow: "Search apps and sites" over bundled catalog ("Catalog unavailable/empty" honest states), entry detail with tap routes, "Write a learned note" dialog, Learned notes section (Approve/Reject, Used it — worked / did not work), Saved memories + Pending approvals import sections.
   - Friction: approval decisions exist here and again in Memory's inbox (#45) — same "should Shiina keep this?" job in two places; catalog-empty state is a dead end with no next step.
@@ -979,7 +979,7 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
 
 ## Shared chrome & system
 
-- [ ] 107. Shared chrome — `PlainPage`/`TopBar`/`GroupCard`/`ListRow`/`SearchField`/controls (`ui/components/Controls.kt`, row shapes/slots in `ui/components/RowShapes.kt`/`RowSlots.kt`)
+- [x] 107. Shared chrome — `PlainPage`/`TopBar`/`GroupCard`/`ListRow`/`SearchField`/controls (`ui/components/Controls.kt`, row shapes/slots in `ui/components/RowShapes.kt`/`RowSlots.kt`)
   - Purpose: consistent page scaffold, rows, fields and buttons everywhere.
   - Current flow: every settings/feature page composes the same primitives (title/back header, grouped cards, labelled rows, search field, primary button); drawer uses glass variants (`chat/DrawerGlass.kt`).
   - Friction: none found in the primitives themselves; bespoke headers (chat, browser) are justified by their jobs.
