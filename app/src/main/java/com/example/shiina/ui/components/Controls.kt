@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -39,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -301,9 +301,15 @@ fun ListRow(
 fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: Boolean = true) {
     val c = LocalShiinaColors.current
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    // IMP-047: snap (0ms) under reduced motion; otherwise 180ms tween.
+    val density = LocalDensity.current
+    val travelPx = with(density) { 18.dp.toPx() }
+    // IMP-008: the animation target drives the graphics layer only (see the
+    // thumb below) so frames do not recompose this switch. IMP-047: snap
+    // (0ms) under reduced motion; otherwise tween at SettingsMotion.millis(180)
+    // — reducedAwareMillis routes through SettingsMotion, so the Animations
+    // switch still gates it and the system animator scale still snaps it.
     val reducedMotion = rememberReducedMotion()
-    val anim by animateFloatAsState(
+    val anim = animateFloatAsState(
         if (checked) 1f else 0f,
         tween(reducedAwareMillis(180, reducedMotion)),
         label = "switch",
@@ -333,14 +339,21 @@ fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: 
             }
             .padding(3.dp),
     ) {
-        // IMP-047/RTL: translate by the animated fraction, not a 0.5 threshold —
-        // the knob now slides instead of flipping. 44dp box - 3dp padding each
-        // side - 20dp knob = 18dp travel. Alignment.CenterStart + positive
-        // offset(x) follow LayoutDirection (mirrored in RTL automatically).
+        // IMP-008/IMP-047/RTL: the thumb slides continuously with the
+        // animated fraction in the graphics layer — read in draw, so animating
+        // does not recompose the switch or its parent, and the thumb never
+        // teleports at a 0.5 threshold. 44dp box - 3dp padding each side -
+        // 20dp thumb = 18dp travel (travelPx), applied as translationX.
+        // Alignment.CenterStart anchors at the start edge; translationX is
+        // in raw px (not layout-direction aware), so negate it under RTL to
+        // keep travel toward the end edge, matching the old offset(x) mirror.
         Box(
             Modifier.size(20.dp)
                 .align(Alignment.CenterStart)
-                .offset(x = (18f * anim).dp)
+                .graphicsLayer {
+                    val dir = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) -1f else 1f
+                    translationX = dir * anim.value * travelPx
+                }
                 .clip(CircleShape).background(c.thumb),
         )
     }

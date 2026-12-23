@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -25,6 +26,8 @@ import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Retired mount (#69/#70/#72): the old `PhoneOpsScreen` (pace + splash +
@@ -48,7 +51,17 @@ import com.example.shiina.ui.theme.ShiinaType
 @Composable
 fun AppAccessScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    val apps = remember(context) { InstalledApps.list(context) }
+    // IMP-008 pilot (bounded IO off composition): PackageManager IPC +
+    // label loading runs on Dispatchers.IO via produceState instead of
+    // synchronously in remember on the main thread. null = still loading;
+    // InstalledApps.list already returns emptyList on failure, so a loaded
+    // empty list keeps the existing "No apps listed" row. No new keys or
+    // formats: the same list, the same PhoneOpsPrefs reads/writes below.
+    val apps by produceState<List<InstalledApp>?>(initialValue = null, context) {
+        value = withContext(Dispatchers.IO) {
+            InstalledApps.list(context.applicationContext)
+        }
+    }
     var blocked by remember(context) {
         mutableStateOf(PhoneOpsPrefs.getBlockedPackages(context))
     }
@@ -56,14 +69,20 @@ fun AppAccessScreen(onBack: () -> Unit) {
         mutableStateOf(PhoneOpsPrefs.getShareAllowedPackages(context))
     }
     var query by remember { mutableStateOf("") }
-    val shown = apps.filter {
+    val shown = apps.orEmpty().filter {
         query.isBlank() || it.label.contains(query, ignoreCase = true) || it.pkg.contains(query, ignoreCase = true)
     }
 
     PlainPage(title = "App access", onBack = onBack) {
         GroupLabel("Installed apps")
         GroupCard {
-            if (apps.isEmpty()) {
+            if (apps == null) {
+                ListRow(
+                    "Reading installed apps…",
+                    subtitle = "Listing apps on this phone.",
+                    chevron = false, first = true,
+                )
+            } else if (apps.isNullOrEmpty()) {
                 ListRow(
                     "No apps listed",
                     subtitle = "This phone reports no installed user apps.",
