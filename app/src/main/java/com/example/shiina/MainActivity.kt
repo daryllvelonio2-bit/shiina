@@ -31,7 +31,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun wrapLanguage(base: Context): Context = runCatching {
-        val tag = SettingsPrefs.load(base).languageTag.trim()
+        // IMP-001: plaintext bootstrap mirror — no Keystore decrypt / JSON
+        // parse on (every) cold start; first-ever launch falls back to the
+        // sealed snapshot once and seeds the mirror there.
+        val tag = SettingsPrefs.bootstrapLanguageTag(base).trim()
         if (tag.isBlank()) {
             base
         } else {

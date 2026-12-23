@@ -71,7 +71,7 @@ private val DeskNeedTitle = ShiinaType.Value.copy(fontWeight = FontWeight.SemiBo
  * cards collapse to [DeskTaskDoneRow].
  */
 @Composable
-fun DeskTaskCardView(card: TaskCard, onStop: () -> Unit, onSeeProcess: () -> Unit, onNeed: (String) -> Unit, onSeeHowItWent: () -> Unit = {}) {
+fun DeskTaskCardView(card: TaskCard, elapsedSeconds: () -> Int = { card.elapsedSeconds }, onStop: () -> Unit = {}, onSeeProcess: () -> Unit = {}, onNeed: (String) -> Unit = {}, onSeeHowItWent: () -> Unit = {}) {
     if (card.phase == TaskPhase.Done || card.phase == TaskPhase.Failed || card.phase == TaskPhase.Cancelled) {
         DeskTaskDoneRow(card, onSeeProcess, onSeeHowItWent)
         return
@@ -128,7 +128,7 @@ fun DeskTaskCardView(card: TaskCard, onStop: () -> Unit, onSeeProcess: () -> Uni
                     )
                 }
                 if (card.phase == TaskPhase.Running || card.phase == TaskPhase.Queued || card.phase == TaskPhase.NeedsYou) {
-                    Text(ChatLogic.formatClock(card.elapsedSeconds), style = DeskClockText, color = c.ink3, maxLines = 1)
+                    Text(ChatLogic.formatClock(elapsedSeconds()), style = DeskClockText, color = c.ink3, maxLines = 1)
                 }
                 if (steps.isNotEmpty()) {
                     Icon(
@@ -394,7 +394,7 @@ fun KeptPageRow(card: TaskCard, onOpen: () -> Unit = {}, modifier: Modifier = Mo
 
 /** P60 Draggable DeskPill for a running task (compact; full AgentPip chrome lives in RunDetailPage). */
 @Composable
-fun DeskPill(card: TaskCard, onStop: () -> Unit = {}, onSeeProcess: () -> Unit = {}, modifier: Modifier = Modifier, onTakeOver: () -> Unit = {}) {
+fun DeskPill(card: TaskCard, onStop: () -> Unit = {}, onSeeProcess: () -> Unit = {}, modifier: Modifier = Modifier, onTakeOver: () -> Unit = {}, elapsedSeconds: () -> Int = { card.elapsedSeconds }) {
     val c = LocalShiinaColors.current
     Surface(
         color = c.glass, shape = RoundedCornerShape(17.dp), shadowElevation = 6.dp,
@@ -414,7 +414,7 @@ fun DeskPill(card: TaskCard, onStop: () -> Unit = {}, onSeeProcess: () -> Unit =
                 style = DeskTrayText, color = if (card.phase == TaskPhase.NeedsYou) c.warn else c.ink2, maxLines = 1,
             )
             Spacer(Modifier.width(8.dp))
-            Text(ChatLogic.formatClock(card.elapsedSeconds), style = DeskClockText, color = c.ink3)
+            Text(ChatLogic.formatClock(elapsedSeconds()), style = DeskClockText, color = c.ink3)
             Spacer(Modifier.width(4.dp))
             Text(
                 "Take over", style = DeskTrayText, color = c.ink2,

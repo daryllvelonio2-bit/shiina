@@ -3,6 +3,8 @@
 <resources>
     <string name="app_name">Shiina</string>
     <string name="ui_locale">fa</string>
+    <string name="ui_clear">پاک کردن</string>
+    <string name="ui_back">بازگشت</string>
     <string name="settings_title">تنظیمات</string>
     <string name="settings_search_hint">جستجو در تنظیمات</string>
     <string name="settings_no_match">تنظیمات مطابق یافت نشد</string>

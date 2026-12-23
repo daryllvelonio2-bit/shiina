@@ -42,6 +42,16 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    // IMP-005: deferred background startup on IO. Everything that reads the
+    // sealed settings snapshot (Keystore decrypt on first load), touches
+    // filesDir, talks to PackageManager/ContentResolver, or binds services
+    // runs here instead of synchronously in onCreate() on the Main thread.
+    // Order inside the block is preserved from the old synchronous sequence;
+    // the registrations the system can reach before this runs (TaskService
+    // host port, TriggerRuntime handlers + DeviceStateWatcher, NetProxy
+    // source) stay synchronous in onCreate() below.
+    private val deferredScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     /** Whether a phone task is running (restore-wish + proactive triage busy gate).
      *  ShiinaApp flips this from ChatState.working (see ShiinaRoot). */
     private val taskBusy = MutableStateFlow(false)
@@ -53,13 +63,23 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
 
     override fun onCreate() {
         super.onCreate()
+        // IMP-005: only cheap, race-sensitive registrations stay synchronous
+        // here (see the deferred block at the bottom): the log bind is two
+        // field writes + a lazy file load on first record, the sandbox
+        // rootfs kick is already a launch, ZenFreeTransport.bind is a field
+        // write, the TaskService host port + TriggerRuntime handlers must
+        // exist before any start intent/notification action can arrive, and
+        // NetProxy.sharedSource only installs a supplier lambda (the decrypt
+        // happens on the IO thread that first builds a client).
+        //
         // Bind both debug logs at process start so the agent-screen log and
         // the diagnostics ring are live from the first event (helper connect,
         // display create, first launch) instead of only after a screen opens.
         DiagLog.bind(applicationContext)
         AgentScreenLog.bind(applicationContext)
         AgentScreenLog.record("process_start", "app process started; agent-screen log bound")
-        SourcePixelStore.bindDisk(applicationContext)
+        // IMP-005: SourcePixelStore.bindDisk (mkdirs + disk eviction) moved to
+        // the deferred IO block below — it is file IO on the Main thread.
         // Bind the Zen free-tier transport's context once; the forwarder process itself
         // starts lazily on the first free-model call (and needs the sandbox ready then).
         ZenFreeTransport.bind(applicationContext)
@@ -225,68 +245,87 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
             }
             DeviceStateWatcher.start(applicationContext)
         }
-        runCatching { phone.shellManager.start() }
-        runCatching {
-            phone.selfHostedShizuku.refresh()
-            phone.selfHostedShizuku.autoStartIfEnabled()
-        }
-        runCatching { phone.recovery.start() }
-        runCatching {
-            RestoreWishSync(
-                phone.hub,
-                capsuleAlways = MutableStateFlow(CapsuleShortcutsPrefs.isCapsuleEnabled(this)),
-                taskRunning = taskBusy,
-                consent = phone.recoverySettings.consent,
-                accessibility = phone.recovery.accessibility,
-            ).start(scope)
-        }
         // Boot restore also runs from the receiver; nothing else to kick here.
         BootRestoreHandler::class.java
-
-        // P191/P193: proactive runtime (only builds/starts when the persisted
-        // Read-notifications flag is on; the listener bridge is inert until
-        // ProactiveRuntime.current() exists).
-        runCatching {
-            val busy = taskBusy
-            val hooks = com.example.shiina.notifications.ProactiveTriageHooks.build(this, busy)
-            val runtime = com.example.shiina.notifications.ProactiveRuntime.get(this, hooks)
-            runtime.start()
-            // P191 capsule: flagged count -> NeedsYou; tap -> hint talk (host
-            // navigation stays in ShiinaApp via onOpenHints registration).
-            scope.launch {
-                runtime.hints.collect { state ->
-                    if (state.unseen > 0) {
-                        com.example.shiina.capsule.CapsuleStateHolder.publishNeedsYou(
-                            state.list.firstOrNull { !it.seen }?.let { h ->
-                                listOfNotNull(h.title.takeIf { it.isNotBlank() }, h.text.takeIf { it.isNotBlank() })
-                                    .joinToString(": ").ifBlank { "Flagged notification" }
-                            } ?: "Flagged notification",
-                            state.unseen,
-                        )
-                        com.example.shiina.capsule.CapsuleStateHolder.publishChipLabel("${state.unseen} flagged")
-                    } else {
-                        com.example.shiina.capsule.CapsuleStateHolder.clearNeedsYou()
-                        com.example.shiina.capsule.CapsuleStateHolder.publishChipLabel("")
-                    }
-                }
-            }
-        }
-
-        // P199: channel runtimes (durable outbox installed; gateway loops
-        // start for bound+enabled channels via their keep-alive services
-        // when the host declares them — see wave report manifest block).
-        // The ChatState-backed task route is installed by ShiinaApp once
-        // its ChatState exists (installTaskRoute call there).
-        runCatching {
-            com.example.shiina.channels.ShiinaChannels.installOutbox(this, com.example.shiina.channels.ShiinaChannelsOutbox.of(this))
-            com.example.shiina.channels.ShiinaChannels.ensureRunningAll(this)
-        }
-
         // P86: the retired personal-assistant history import runs from
         // ShiinaApp's root (LaunchedEffect keyed on the ConversationStore,
         // once per store on IO) — the single mount. It was also launched
         // here; both calls were identical and the importer is inert on
         // repeat (never overwrites, deletes the legacy dir only after a
         // successful move), so this copy is removed to keep exactly one.
+
+        // ------------------------------------------------------------------
+        // IMP-005: deferred background startup (IO thread, after onCreate
+        // returns). Everything below used to run synchronously on the Main
+        // thread in onCreate: first SettingsPrefs load (Keystore decrypt),
+        // SourcePixelStore disk eviction, shellManager.start (usb script,
+        // root refresh, ContentObserver), self-hosted Shizuku refresh
+        // (keystore/files), recovery.start, RestoreWishSync wiring, the
+        // proactive runtime build + start (UsageLedger file load), and
+        // channel runtime construction (filesDir outbox) + ensureRunningAll.
+        // Order is preserved; each block is still runCatching-isolated.
+        // ------------------------------------------------------------------
+        val app = applicationContext
+        deferredScope.launch {
+            runCatching { SourcePixelStore.bindDisk(app) }
+
+            runCatching { phone.shellManager.start() }
+            runCatching {
+                phone.selfHostedShizuku.refresh()
+                phone.selfHostedShizuku.autoStartIfEnabled()
+            }
+            runCatching { phone.recovery.start() }
+            runCatching {
+                // Live capsule flow (see CapsuleShortcutsPrefs): toggling the
+                // capsule in Settings or the QS tile reaches the helper's
+                // restore wish without a process restart.
+                RestoreWishSync(
+                    phone.hub,
+                    capsuleAlways = CapsuleShortcutsPrefs.ensureCapsuleEnabledFlow(app),
+                    taskRunning = taskBusy,
+                    consent = phone.recoverySettings.consent,
+                    accessibility = phone.recovery.accessibility,
+                ).start(scope)
+            }
+
+            // P191/P193: proactive runtime (only builds/starts when the persisted
+            // Read-notifications flag is on; the listener bridge is inert until
+            // ProactiveRuntime.current() exists).
+            runCatching {
+                val busy = taskBusy
+                val hooks = com.example.shiina.notifications.ProactiveTriageHooks.build(app, busy)
+                val runtime = com.example.shiina.notifications.ProactiveRuntime.get(app, hooks)
+                runtime.start()
+                // P191 capsule: flagged count -> NeedsYou; tap -> hint talk (host
+                // navigation stays in ShiinaApp via onOpenHints registration).
+                scope.launch {
+                    runtime.hints.collect { state ->
+                        if (state.unseen > 0) {
+                            com.example.shiina.capsule.CapsuleStateHolder.publishNeedsYou(
+                                state.list.firstOrNull { !it.seen }?.let { h ->
+                                    listOfNotNull(h.title.takeIf { it.isNotBlank() }, h.text.takeIf { it.isNotBlank() })
+                                        .joinToString(": ").ifBlank { "Flagged notification" }
+                                } ?: "Flagged notification",
+                                state.unseen,
+                            )
+                            com.example.shiina.capsule.CapsuleStateHolder.publishChipLabel("${state.unseen} flagged")
+                        } else {
+                            com.example.shiina.capsule.CapsuleStateHolder.clearNeedsYou()
+                            com.example.shiina.capsule.CapsuleStateHolder.publishChipLabel("")
+                        }
+                    }
+                }
+            }
+
+            // P199: channel runtimes (durable outbox installed; gateway loops
+            // start for bound+enabled channels via their keep-alive services
+            // when the host declares them — see wave report manifest block).
+            // The ChatState-backed task route is installed by ShiinaApp once
+            // its ChatState exists (installTaskRoute call there).
+            runCatching {
+                com.example.shiina.channels.ShiinaChannels.installOutbox(app, com.example.shiina.channels.ShiinaChannelsOutbox.of(app))
+                com.example.shiina.channels.ShiinaChannels.ensureRunningAll(app)
+            }
+        }
     }
 }

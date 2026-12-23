@@ -210,12 +210,14 @@ class WebUiProbe(context: Context) : UiProbe {
                     return true
                 }
                 override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
-                    request.grant(request.resources)
+                    // IMP-123: probe mode must never auto-grant camera/mic.
+                    request.deny()
                 }
                 override fun onGeolocationPermissionsShowPrompt(
                     origin: String?, callback: android.webkit.GeolocationPermissions.Callback?,
                 ) {
-                    callback?.invoke(origin, true, false)
+                    // IMP-123: probe mode must never auto-grant location.
+                    callback?.invoke(origin, false, false)
                 }
             }
             web.loadUrl(MiniAppWebSetup.entryUrl(manifest))

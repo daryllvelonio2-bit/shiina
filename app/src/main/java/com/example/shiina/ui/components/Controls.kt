@@ -31,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -105,7 +106,11 @@ fun TopBar(title: String, onBack: (() -> Unit)? = null, right: @Composable () ->
     // The model can turn off the standard app bar through settings_set. Keep the
     // status-bar inset so content does not slide under the status bar; Android's
     // back gesture still handles navigation without the on-screen back button.
-    if (!SettingsPrefs.getDefaultHeader(LocalContext.current)) {
+    // IMP-001: read the header flag from the live StateFlow (seeded from the
+    // cached snapshot / plaintext bootstrap mirror), so a recomposition never
+    // re-reads SharedPreferences or the Keystore.
+    val showHeader by SettingsPrefs.defaultHeaderFlow.collectAsState()
+    if (!showHeader) {
         Spacer(Modifier.statusBarsPadding())
         return
     }

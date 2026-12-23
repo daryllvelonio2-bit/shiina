@@ -42,11 +42,13 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Base64
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -65,6 +67,12 @@ class MiniAppBridge(
     private val ui: Ui? = null,
     private val scriptsAvailable: () -> Boolean = { true },
     private val page: PageCaller = PageCaller { false },
+    /**
+     * IMP-123: current page URL supplier; when non-null, bridge calls are
+     * refused unless the page is on the app's own origin. Null (tests/probe)
+     * imposes no gate.
+     */
+    private val currentOrigin: (() -> String?)? = null,
 ) {
     /** App-side page actions. Paths are relative to the app's `data/files/`. */
     interface Ui {
@@ -85,6 +93,13 @@ class MiniAppBridge(
     @JavascriptInterface
     fun call(id: String?, method: String?, argsJson: String?) {
         val callId = id ?: return
+        // IMP-123: the bridge is installed only for the app's own origin, but
+        // defense in depth — refuse every call unless the current page is
+        // still on app.shiina.local (or the getter is unwired, e.g. probe).
+        if (currentOrigin != null && !isBridgeOrigin(currentOrigin!!)) {
+            scope.launch { post(replyScript(callId, error("forbidden_origin", "bridge is only available to this mini app"))) }
+            return
+        }
         scope.launch {
             val reply = try {
                 ok(handle(method.orEmpty(), parseArgs(argsJson)))
@@ -231,7 +246,20 @@ class MiniAppBridge(
         else -> throw BridgeError("unknown_method", "no method \"$method\"")
     }
 
-    /** Arbitrary HTTP from the page, with no CORS limit; runs on the bridge's IO scope. */
+    /**
+     * Arbitrary HTTP from the page, with no CORS limit; runs on the bridge's IO scope.
+     *
+     * IMP-123 SSRF/OOM hardening:
+     * - [DownloadAddressPolicy] refuses loopback/LAN/link-local/metadata
+     *   targets before any connection, and its guarded DNS re-checks every
+     *   resolution (OkHttp) so a rebinding hostname cannot resolve inward
+     *   after the check.
+     * - Redirects are followed manually, one hop at a time, and every
+     *   redirect target is re-checked against the same policy — a public URL
+     *   cannot bounce the bridge into `http://127.0.0.1:…`.
+     * - The response body is capped at [MAX_HTTP_BYTES]; a larger body
+     *   refuses the call instead of being buffered whole into memory.
+     */
     private fun httpBytes(
         url: String,
         method: String,
@@ -239,26 +267,91 @@ class MiniAppBridge(
         body: String?,
         timeoutMs: Long,
     ): HttpResponse {
-        val conn = runCatching { URL(url).openConnection() as HttpURLConnection }
-            .getOrElse { throw BridgeError("bad_url", it.message ?: "cannot open $url") }
-        try {
-            conn.requestMethod = method
-            conn.instanceFollowRedirects = true
-            conn.connectTimeout = timeoutMs.toInt().coerceIn(1_000, 60_000)
-            conn.readTimeout = conn.connectTimeout
-            headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
-            if (body != null) {
-                conn.doOutput = true
-                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val client = httpClient
+        var currentUrl = url
+        var currentMethod = method
+        var currentBody = body
+        var hops = 0
+        while (true) {
+            val refusal = com.example.shiina.core.cap.web.DownloadAddressPolicy.refusal(currentUrl)
+                ?: preResolveRefusal(currentUrl)
+            if (refusal != null) throw BridgeError("blocked_url", refusal)
+            val req = okhttp3.Request.Builder().url(currentUrl)
+            headers.forEach { (k, v) -> req.header(k, v) }
+            when (currentMethod) {
+                "GET", "HEAD" -> req.method(currentMethod, null)
+                else -> req.method(currentMethod, (currentBody ?: "")
+                    .toRequestBody("application/octet-stream".toMediaTypeOrNull()))
             }
-            val status = conn.responseCode
-            val bytes = runCatching { conn.inputStream?.use { it.readBytes() } ?: conn.errorStream?.use { it.readBytes() } ?: ByteArray(0) }
-                .getOrElse { ByteArray(0) }
-            val hs = conn.headerFields.mapValues { it.value.toList() }
-            return HttpResponse(status, conn.responseMessage.orEmpty(), hs, bytes)
-        } finally {
-            conn.disconnect()
+            val call = client.newCall(req.build())
+            val resp = try {
+                call.execute()
+            } catch (e: Exception) {
+                throw BridgeError("http_failed", e.message ?: "cannot reach $currentUrl")
+            }
+            try {
+                val status = resp.code
+                if (status in 300..399 && status != 304) {
+                    val loc = resp.header("Location")
+                    if (loc != null && hops < MAX_REDIRECTS) {
+                        currentUrl = resolveRedirect(currentUrl, loc)
+                        // 303 always converts to GET; 301/302 convert POST to GET.
+                        if (status == 303 || ((status == 301 || status == 302) && currentMethod == "POST")) {
+                            currentMethod = "GET"
+                            currentBody = null
+                        }
+                        hops++
+                        continue
+                    }
+                }
+                val bytes = readCapped(resp)
+                val hs = resp.headers.toMultimap()
+                return HttpResponse(status, resp.message, hs, bytes)
+            } finally {
+                resp.close()
+            }
         }
+    }
+
+    /** Resolve-then-refuse: a hostname resolving only to blocked addresses is
+     *  refused even before OkHttp's guarded DNS sees the connect (fail-closed
+     *  on resolution failure, mirroring DirectFetch). */
+    private fun preResolveRefusal(url: String): String? {
+        val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return "not a web address"
+        if (com.example.shiina.core.cap.web.DownloadAddressPolicy.blockedHost(host)) {
+            return "$host is a local or private network address"
+        }
+        val bare = host.trim().trimStart('[').trimEnd(']')
+        if (bare.none { it.isLetter() }) return null // IP literal already judged above
+        val addrs = runCatching { java.net.InetAddress.getAllByName(bare) }.getOrNull() ?: return "$host could not be resolved"
+        if (addrs.isEmpty()) return "$host could not be resolved"
+        addrs.firstOrNull { com.example.shiina.core.cap.web.DownloadAddressPolicy.blockedAddress(it) }
+            ?.let { return "$host resolves to ${it.hostAddress}, a local or private network address" }
+        return null
+    }
+
+    private fun resolveRedirect(base: String, location: String): String {
+        val b = java.net.URI(base)
+        val l = java.net.URI(location)
+        return b.resolve(l).toString()
+    }
+
+    /** Read at most [MAX_HTTP_BYTES] bytes; one byte past the cap refuses. */
+    private fun readCapped(resp: okhttp3.Response): ByteArray {
+        val body = resp.body ?: return ByteArray(0)
+        val out = java.io.ByteArrayOutputStream()
+        body.byteStream().use { input ->
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > MAX_HTTP_BYTES) throw BridgeError("too_large", "response exceeds ${MAX_HTTP_BYTES / (1024 * 1024)} MB")
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toByteArray()
     }
 
     private data class HttpResponse(
@@ -267,6 +360,24 @@ class MiniAppBridge(
         val headers: Map<String, List<String>>,
         val bytes: ByteArray,
     )
+
+    /** IMP-123: guarded DNS (every resolution re-checked against
+     *  DownloadAddressPolicy) and no automatic redirects — [httpBytes]
+     *  follows them manually so each hop is policy-checked. */
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(com.example.shiina.core.cap.web.DownloadAddressPolicy.guardedDns())
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private companion object {
+        const val MAX_REDIRECTS = 5
+    }
 
     private fun ui(): Ui = ui ?: throw BridgeError("unsupported", "not available here")
 
@@ -305,6 +416,17 @@ class MiniAppBridge(
     companion object {
         private const val SOURCE = "user"
         const val ACTIVE_SNIFF = 512
+
+        /** IMP-123: response cap for the page `http`/`download` bridge (8 MiB).
+         *  A larger body refuses the call instead of OOM-ing the WebView process. */
+        const val MAX_HTTP_BYTES = 8 * 1024 * 1024
+
+        /** IMP-123: the only origin allowed to call the bridge. */
+        fun isBridgeOrigin(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val u = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+            return u.scheme == "https" && u.host == MiniAppWebSetup.APP_HOST
+        }
         private val ACTIVE_EXT = setOf(
             "html", "htm", "xhtml", "xht", "shtml", "svg", "svgz", "xml", "xsl", "xslt", "mht", "mhtml", "hta",
         )
@@ -450,8 +572,9 @@ object MiniAppWebSetup {
             allowUniversalAccessFromFileURLs = false
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
-            setGeolocationEnabled(true)
-            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            setGeolocationEnabled(false)
+            // IMP-123: never allow mixed content on a mini-app page.
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
         val csp = contentSecurityPolicy()
         if (bridge != null) web.addJavascriptInterface(bridge, BRIDGE_NAME)
@@ -471,6 +594,11 @@ object MiniAppWebSetup {
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                // IMP-123: only the mini app's own origin may navigate inside
+                // this WebView. Anything else is blocked outright — an
+                // external page must never inherit window.ShiinaBridge. A
+                // user-tapped external link opens in the system browser
+                // instead (still never inside this WebView).
                 if (navigationAllowed(request.url)) return false
                 if (!probeMode && request.hasGesture()) handOffExternal(view, request.url)
                 return true
@@ -492,8 +620,14 @@ object MiniAppWebSetup {
         }
     }
 
+    /** IMP-123: the only origins a mini-app page may navigate to in-place:
+     *  its own files and the bundled component library, both https-only. */
     private fun navigationAllowed(url: Uri): Boolean =
-        url.scheme == "https" && url.host == APP_HOST || url.scheme == "https" || url.scheme == "http"
+        isOwnOrigin(url) || url.scheme == "https" && url.host == LIB_HOST
+
+    /** True for `https://app.shiina.local` (the mini app's own origin). */
+    private fun isOwnOrigin(url: Uri): Boolean =
+        url.scheme == "https" && url.host == APP_HOST
 
     private fun handOffExternal(web: WebView, url: Uri) {
         if (url.scheme != "https" && url.scheme != "http") return

@@ -74,6 +74,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.ChatLogic
 import com.example.shiina.core.chat.AttachmentNames
@@ -328,6 +329,58 @@ fun ChatScreen(
             }
         }
     }
+    // IMP-011: precomputed per-visible-row derivations, keyed in the same
+    // pass as the search filter so indices always refer to visibleItems
+    // (the previous take(index)/forward-scan used state.items indices,
+    // which mismatched under an active search filter).
+    val visibleState = remember(visibleItems, state.items) {
+        val showMark = BooleanArray(visibleItems.size)
+        var prevTime: Long? = null
+        visibleItems.forEachIndexed { i, item ->
+            if (item is ChatItem.Msg && item.msg.role == Role.User) {
+                val t = item.msg.timeMs
+                if (t != null) {
+                    showMark[i] = prevTime == null || t - prevTime > 5 * 60_000L
+                    prevTime = t
+                }
+            }
+        }
+        // Source attribution resolves against the FULL item list: a task
+        // card may be filtered out by search while its user turn stays.
+        val fullIndex = HashMap<String, Int>(visibleItems.size)
+        state.items.forEachIndexed { i, item ->
+            when (item) {
+                is ChatItem.Msg -> fullIndex[item.msg.id] = i
+                is ChatItem.Task -> fullIndex[item.card.id] = i
+                is ChatItem.Work -> fullIndex["work:" + item.taskId] = i
+                is ChatItem.PendingSave -> fullIndex["save:" + item.id] = i
+                is ChatItem.PendingBranch -> fullIndex["branch:" + item.id] = i
+            }
+        }
+        val sources = HashMap<Int, String?>()
+        visibleItems.forEachIndexed { i, item ->
+            if (item is ChatItem.Msg && item.msg.role == Role.User) {
+                val fi = fullIndex[item.msg.id]
+                sources[i] = if (fi != null) taskSourceLabel(state.items, fi) else null
+            }
+        }
+        showMark to sources
+    }
+    val showTimeMarks = visibleState.first
+    val visibleSources = visibleState.second
+    // IMP-028 (measured reserve): docked composer + above-composer stack
+    // height, so the list's bottom contentPadding tracks the real chrome
+    // (5-line draft, chips, notes) instead of a fixed guess that can hide
+    // the tail. 150dp stands only until the first measure lands.
+    var aboveComposerPx by remember { mutableStateOf(0) }
+    var dockedComposerPx by remember { mutableStateOf(0) }
+    val composerReservePx = maxOf(aboveComposerPx, dockedComposerPx)
+    val density = LocalDensity.current
+    val listBottomPadding = if (composerReservePx > 0) {
+        with(density) { (composerReservePx.toDp() + 12.dp) }
+    } else {
+        150.dp
+    }
     LaunchedEffect(imeBottom) {
         if (imeBottom == 0) {
             atEndBeforeIme = !listState.canScrollForward
@@ -348,34 +401,48 @@ fun ChatScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize().alpha(if (state.holding) 0.45f else 1f),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 76.dp, bottom = 150.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 76.dp, bottom = listBottomPadding),
             ) {
-                itemsIndexed(visibleItems, key = { _, it -> when (it) { is ChatItem.Msg -> it.msg.id; is ChatItem.Task -> it.card.id; is ChatItem.Work -> "work:" + it.taskId; is ChatItem.PendingSave -> "save:" + it.id; is ChatItem.PendingBranch -> "branch:" + it.id } }) { index, item ->
+                itemsIndexed(
+                    items = visibleItems,
+                    key = { _, it -> when (it) { is ChatItem.Msg -> it.msg.id; is ChatItem.Task -> it.card.id; is ChatItem.Work -> "work:" + it.taskId; is ChatItem.PendingSave -> "save:" + it.id; is ChatItem.PendingBranch -> "branch:" + it.id } },
+                    contentType = { _, it -> when (it) {
+                        is ChatItem.Msg -> if (it.msg.role == Role.User) "user" else "assistant"
+                        is ChatItem.Task -> "task"
+                        is ChatItem.Work -> "work"
+                        is ChatItem.PendingSave -> "save"
+                        is ChatItem.PendingBranch -> "branch"
+                    } },
+                ) { index, item ->
                     // Centered time mark before the first exchange, and again after a gap of 5+ minutes.
-                    if (item is ChatItem.Msg && item.msg.role == Role.User && item.msg.timeMs != null) {
-                        val prevTime = state.items.take(index)
-                            .filterIsInstance<ChatItem.Msg>().lastOrNull()?.msg?.timeMs
-                        val thisTime = item.msg.timeMs!!
-                        if (prevTime == null || thisTime - prevTime > 5 * 60_000L) {
-                            TimeMarkLine(thisTime)
-                        }
+                    // Precomputed in visibleState (visible-index space); see above.
+                    if (item is ChatItem.Msg && item.msg.role == Role.User && item.msg.timeMs != null && showTimeMarks.getOrElse(index) { false }) {
+                        TimeMarkLine(item.msg.timeMs!!)
                     }
                     when (item) {
                         is ChatItem.Msg -> if (item.msg.role == Role.User) {
                             Column {
                                 // The attribution line names who handed this turn over:
                                 // a computer, a channel or a schedule (never a phone turn).
-                                UserTurn(item.msg, state, source = taskSourceLabel(state.items, index))
-                                // P67 ScreenMessage rows (app + time + note) from the stored note.
-                                val enriched = item.msg.screens.map { s ->
-                                    screenNote(state.conversationWorkspaceDir(), s.id) ?: s
+                                UserTurn(item.msg, state, source = visibleSources[index])
+                                // P67 ScreenMessage rows (app + time + note) from the stored
+                                // note. The JSON read was synchronous on Main inside the item
+                                // lambda; it now loads off-Main and the rows appear once ready.
+                                val workspaceDir = remember(item.msg.id) { state.conversationWorkspaceDir() }
+                                val enriched by produceState(initialValue = item.msg.screens, item.msg.id, workspaceDir) {
+                                    value = withContext(Dispatchers.IO) {
+                                        item.msg.screens.map { s -> screenNote(workspaceDir, s.id) ?: s }
+                                    }
                                 }
-                                ScreenMessageRows(enriched, state.conversationWorkspaceDir())
+                                ScreenMessageRows(enriched, workspaceDir)
                             }
                         } else AssistantTurn(item.msg, onUndoMemory = state::undoMemory, state = state, onOpenRunDetail = onOpenRunDetail)
                         is ChatItem.Task -> Column {
                             DeskTaskCardView(
-                                card = item.card.copy(elapsedSeconds = if (item.card.phase == TaskPhase.Running || item.card.phase == TaskPhase.NeedsYou) state.elapsed else item.card.elapsedSeconds),
+                                card = item.card,
+                                elapsedSeconds = {
+                                    if (item.card.phase == TaskPhase.Running || item.card.phase == TaskPhase.NeedsYou) state.elapsed else item.card.elapsedSeconds
+                                },
                                 onStop = { state.stopTask(item.card.id) },
                                 onSeeProcess = { onOpenRunDetail(item.card.id) },
                                 onSeeHowItWent = { onOpenHowItWent(item.card.id) },
@@ -466,14 +533,17 @@ fun ChatScreen(
         // The pill is the persistent copy of the in-list task card, so it is
         // shown only while that card is scrolled out of view — with the card
         // visible the two boxes duplicated the same run.
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp)) {
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp)
+                .onGloballyPositioned { aboveComposerPx = it.size.height },
+        ) {
             state.runningTaskCard()?.let { card ->
                 val cardIndex = state.items.indexOfFirst { it is ChatItem.Task && it.card.id == card.id }
                 val cardVisible by remember(cardIndex) {
                     derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.index == cardIndex } }
                 }
                 if (!cardVisible) {
-                    DeskPill(card, onStop = { state.stopTask(card.id) }, onSeeProcess = { onOpenRunDetail(card.id) },
+                    DeskPill(card, elapsedSeconds = { if (card.phase == TaskPhase.Running || card.phase == TaskPhase.NeedsYou) state.elapsed else card.elapsedSeconds }, onStop = { state.stopTask(card.id) }, onSeeProcess = { onOpenRunDetail(card.id) },
                         onTakeOver = { state.takeoverRequested = true },
                         modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
                 }
@@ -497,14 +567,20 @@ fun ChatScreen(
                     // Above the docked composer: this column is bottom-aligned
                     // to the screen and the composer box draws after it, so a
                     // pill at the column's bottom edge would sit underneath it.
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 112.dp),
+                    // Stack-relative: sits one measured composer height above
+                    // the column bottom (was a fixed 112.dp guess).
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                        .padding(bottom = with(density) { (composerReservePx.toDp() + 8.dp) }),
                 )
             }
             QuoteChip(state)
             EditMessageBanner(state)
             FollowUpBar(state)
         }
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .onGloballyPositioned { dockedComposerPx = it.size.height },
+        ) {
             DockedComposer(
                 state = state,
                 conversationId = conversationId,

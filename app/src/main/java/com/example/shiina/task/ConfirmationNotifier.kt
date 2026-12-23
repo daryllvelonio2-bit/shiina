@@ -12,19 +12,44 @@ import com.example.shiina.core.safety.gate.ConfirmationRequest
  * both via core [ConfirmationCopy] (field sanitisation lives there).
  * [TaskNotifications] builds the actual notification around these.
  *
- * Stale-request guard: buttons stamp [EXTRA_REQUEST] + a per-request
- * [intentData] URI (Shiina parity), and the service drops taps whose
- * key is not the live `WaitingConfirmation`.
+ * Stale-request guard: buttons stamp [EXTRA_REQUEST] + [EXTRA_ASK_ID] + a
+ * per-request [intentData] URI (Shiina parity), and the service drops taps
+ * whose key/askId is not the live `WaitingConfirmation` (IMP-129). The
+ * runner's askId (a fresh UUID per ask in core `UserExchange`) is the
+ * authoritative identity; the request key stays as a secondary stamp for
+ * intents built without a runner askId. Reply (WaitingInput) intents are
+ * stamped the same way via [EXTRA_ASK_ID] + [replyData].
  */
 object ConfirmationNotifier {
 
     /** Shiina's extra name for the request identity; stamped on every confirm button. */
     const val EXTRA_REQUEST = "confirmation_request"
 
+    /** IMP-129: the runner askId (`ChatLoopRunner.activeAskId()`, a per-ask
+     *  UUID from core) stamped on confirm/reply intents. A tap carrying a
+     *  superseded askId is dropped by `TaskRunControl` instead of resolving
+     *  the newer ask. */
+    const val EXTRA_ASK_ID = "confirmation_ask_id"
+
     /** Per-request intent data URI: unique per declaration and button, so the system
-     *  never rebinds an old notification's button to a newer declaration. */
-    fun intentData(key: Int, approve: Boolean, forTask: Boolean = false): String =
-        "shiina-confirm://request/$key/" + if (!approve) "decline" else if (forTask) "approve-task" else "approve"
+     *  never rebinds an old notification's button to a newer declaration.
+     *  When [askId] is given it is appended, making the URI unique per ask
+     *  even if two declarations share an identity hash. */
+    fun intentData(key: Int, approve: Boolean, forTask: Boolean = false, askId: String? = null): String =
+        "shiina-confirm://request/$key/" +
+            (if (!approve) "decline" else if (forTask) "approve-task" else "approve") +
+            askId?.let { "/" + android.net.Uri.encode(it) }.orEmpty()
+
+    /** IMP-129: per-ask data URI for the WaitingInput Reply action, so a
+     *  superseded notification's reply PendingIntent is never rebound to a
+     *  newer ask. Null askId yields a generic (unstamped) URI. */
+    fun replyData(askId: String?): String =
+        "shiina-confirm://reply/" + (askId?.let { android.net.Uri.encode(it) } ?: "generic")
+
+    /** Stale-tap predicate: a stamped askId that is not the live askId is
+     *  stale. Unstamped intents (legacy callers) pass. */
+    fun askMatches(expectedAskId: String?, activeAskId: String?): Boolean =
+        expectedAskId == null || expectedAskId == activeAskId
 
     /** Display name for a confirmation's app: package label, else the package name. */
     fun appLabel(context: Context, packageName: String): String = runCatching {

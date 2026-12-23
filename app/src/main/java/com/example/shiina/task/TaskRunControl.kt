@@ -133,22 +133,28 @@ class TaskRunControl(
         return inbox.steer("steer-${System.nanoTime()}", text) == InputReceipt.Accepted
     }
 
-    /** Answer a WaitingInput ask, with the ask id read from the runner (ChatModels pattern). */
-    suspend fun answer(text: String): Boolean {
+    /** Answer a WaitingInput ask, with the ask id read from the runner (ChatModels pattern).
+     *  When [expectedAskId] is given (notification reply taps, IMP-129), a reply
+     *  stamped for a superseded ask is dropped instead of answering the live one. */
+    suspend fun answer(text: String, expectedAskId: String? = null): Boolean {
         val runner = run.runner ?: return false
         if (run.lastState !is TaskState.WaitingInput) return false
+        if (!ConfirmationNotifier.askMatches(expectedAskId, runner.activeAskId())) return false
         return runner.send(RunInput.Answer(text, runner.activeAskId())) == InputReceipt.Accepted
     }
 
     /** Confirm/deny a WaitingConfirmation ask, with the ask id read from the runner.
      *  When [expectedKey] is given (notification taps), a tap stamped for a
      *  superseded request — a different WaitingConfirmation instance than the
-     *  live one — is dropped (Shiina stale-tap guard). */
-    suspend fun confirm(choice: ConfirmChoice, expectedKey: Int? = null): Boolean {
+     *  live one — is dropped (Shiina stale-tap guard). When [expectedAskId]
+     *  is given (IMP-129), the stamped runner askId is sent verbatim and a
+     *  mismatch with the live ask drops the tap before anything is sent. */
+    suspend fun confirm(choice: ConfirmChoice, expectedKey: Int? = null, expectedAskId: String? = null): Boolean {
         val runner = run.runner ?: return false
         val waiting = run.lastState as? TaskState.WaitingConfirmation ?: return false
         if (expectedKey != null && ConfirmationNotifier.requestKey(waiting) != expectedKey) return false
-        return runner.send(RunInput.Confirm(choice, runner.activeAskId())) == InputReceipt.Accepted
+        if (!ConfirmationNotifier.askMatches(expectedAskId, runner.activeAskId())) return false
+        return runner.send(RunInput.Confirm(choice, expectedAskId ?: runner.activeAskId())) == InputReceipt.Accepted
     }
 
     /**

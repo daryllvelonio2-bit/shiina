@@ -47,6 +47,49 @@ object ZenFreeTransport {
     /** Dedicated workspace for the forwarder process; commands run with cwd `/workspace`. */
     private const val WORKSPACE = "zenfree"
 
+    /** Header carrying the per-launch bearer secret to the forwarder (IMP-122). */
+    const val SECRET_HEADER = "x-shiina-zen-secret"
+
+    /** Env var carrying the secret into the sandbox forwarder process (IMP-122). */
+    private const val SECRET_ENV = "SHIINA_ZEN_SECRET"
+
+    /** Only upstream this forwarder may proxy to (IMP-122 allowlist). */
+    const val ALLOWED_TARGET_PREFIX = "https://opencode.ai/"
+
+    /** Default Zen free-tier inference endpoint in the forwarder. */
+    const val DEFAULT_TARGET = "https://opencode.ai/inference/openai/v1/chat/completions"
+
+    /**
+     * Validate a requested proxy target against the allowlist (IMP-122):
+     * must be an https URL on `opencode.ai` (optionally a subdomain). Anything
+     * else — loopback, LAN, metadata, a foreign host, a non-https scheme — is
+     * refused so the loopback proxy cannot be used as an SSRF relay.
+     */
+    fun targetAllowed(target: String?): Boolean {
+        if (target.isNullOrBlank()) return true // default target is allowed
+        val t = target.trim()
+        if (!t.startsWith("https://", ignoreCase = true)) return false
+        val host = t.substringAfter("://").substringBefore('/').substringBefore(':').substringBefore('?')
+            .lowercase().trimEnd('.')
+        return host == "opencode.ai" || host.endsWith(".opencode.ai")
+    }
+
+    /** Constant-time-ish equality for the bearer check (lengths differ first). */
+    fun secretMatches(provided: String?, expected: String?): Boolean {
+        if (provided == null || expected == null || provided.isEmpty() || expected.isEmpty()) return false
+        if (provided.length != expected.length) return false
+        var diff = 0
+        for (i in provided.indices) diff = diff or (provided[i].code xor expected[i].code)
+        return diff == 0
+    }
+
+    /** Fresh per-launch bearer secret: 256 bits from [java.security.SecureRandom], hex. */
+    fun newSecret(): String {
+        val bytes = ByteArray(32)
+        java.security.SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
     /** Loopback base the OpenAI-compatible delegate POSTs `/chat/completions` to. */
     fun loopbackBaseUrl(port: Int): String = "http://127.0.0.1:$port/v1"
 
@@ -71,6 +114,16 @@ object ZenFreeTransport {
 
     @Volatile
     private var gitRepo: Boolean = false
+
+    /**
+     * Per-launch bearer secret for the loopback forwarder (IMP-122): minted
+     * when the forwarder starts, passed to it via env, and sent by
+     * [ZenFreeModel] on every request. Regenerated on every (re)start, so a
+     * new port always implies a new secret. Null while no forwarder runs.
+     */
+    @Volatile
+    var activeSecret: String? = null
+        private set
 
     /**
      * User-visible download state for the Free provider: null when nothing is
@@ -123,23 +176,28 @@ object ZenFreeTransport {
         }
 
         val live = process
-        if (live != null && port != null && live.awaitExit(0L) == null) {
+        if (live != null && port != null && activeSecret != null && live.awaitExit(0L) == null) {
             _downloadState.value = null
             return loopbackBaseUrl(port!!)
         }
         runCatching { live?.close() }
         process = null
         port = null
+        activeSecret = null
 
         val binary = opencodePath
             ?: throw ZenFreeUnavailable("Free could not start in the sandbox. Try again in a moment.")
 
+        // Per-launch secret (IMP-122): the forwarder refuses every request
+        // without it, so no other app on this device can use the loopback
+        // port as an unauthenticated SSRF proxy.
+        val secret = newSecret()
         val started = try {
             box.openProcess(
                 workspace = WORKSPACE,
                 argv = listOf(binary, "-e", FORWARDER_SCRIPT),
                 cwd = null,
-                environment = mapOf("BUN_BE_BUN" to "1"),
+                environment = mapOf("BUN_BE_BUN" to "1", SECRET_ENV to secret),
             )
         } catch (e: Exception) {
             _downloadState.value = null
@@ -168,8 +226,15 @@ object ZenFreeTransport {
             throw ZenFreeUnavailable("Free did not start in the sandbox in time. Try again in a moment.")
         }
 
+        // IMP-122: drain stderr too, or a chatty forwarder blocks forever on
+        // a full stderr pipe and the proxy silently wedges.
+        drainScope.launch {
+            runCatching { BufferedReader(InputStreamReader(started.stderr)).forEachLine { } }
+        }
+
         process = started
         port = boundPort
+        activeSecret = secret
         _downloadState.value = null
         loopbackBaseUrl(boundPort)
     }
@@ -253,6 +318,13 @@ object ZenFreeTransport {
      * proven forwarder verbatim in behaviour — headers pass through untouched (only the
      * hop-by-hop and framing headers are dropped) so the caller's official-client headers
      * survive.
+     *
+     * IMP-122 hardening: every request must carry `x-shiina-zen-secret` equal
+     * to the per-launch secret injected via `SHIINA_ZEN_SECRET` (403 without
+     * it), and `x-zen-target-url` must be an `https://opencode.ai…` URL
+     * (403 otherwise), so the loopback port is not an unauthenticated SSRF
+     * relay for other apps on the device. The secret header itself is never
+     * forwarded upstream.
      */
     private const val FORWARDER_SCRIPT = """
 import zlib from "zlib";
@@ -260,16 +332,41 @@ process.stdin.resume();
 process.stdin.on("end", () => process.exit(0));
 process.stdin.on("close", () => process.exit(0));
 
+const ZEN_SECRET = process.env.SHIINA_ZEN_SECRET || "";
+const DEFAULT_TARGET = "https://opencode.ai/inference/openai/v1/chat/completions";
+
+function targetAllowed(target) {
+  try {
+    const u = new URL(target);
+    if (u.protocol !== "https:") return false;
+    const h = u.hostname.toLowerCase().replace(/\.$/, "");
+    return h === "opencode.ai" || h.endsWith(".opencode.ai");
+  } catch (_) { return false; }
+}
+
+function secretOk(provided) {
+  if (!provided || !ZEN_SECRET || provided.length !== ZEN_SECRET.length) return false;
+  let d = 0;
+  for (let i = 0; i < ZEN_SECRET.length; i++) d |= provided.charCodeAt(i) ^ ZEN_SECRET.charCodeAt(i);
+  return d === 0;
+}
+
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   idleTimeout: 255,
   async fetch(req) {
-    const target = req.headers.get("x-zen-target-url") || "https://opencode.ai/inference/openai/v1/chat/completions";
+    if (!secretOk(req.headers.get("x-shiina-zen-secret"))) {
+      return new Response("forbidden", { status: 403 });
+    }
+    const target = req.headers.get("x-zen-target-url") || DEFAULT_TARGET;
+    if (!targetAllowed(target)) {
+      return new Response("target not allowed", { status: 403 });
+    }
     const fwdHeaders = new Headers();
     for (const [k, v] of req.headers.entries()) {
       const kl = k.toLowerCase();
-      if (kl === "host" || kl === "content-length" || kl === "connection" || kl === "x-zen-target-url" || kl === "accept-encoding") continue;
+      if (kl === "host" || kl === "content-length" || kl === "connection" || kl === "x-zen-target-url" || kl === "accept-encoding" || kl === "x-shiina-zen-secret") continue;
       fwdHeaders.set(k, v);
     }
     const rawBody = new Uint8Array(await req.arrayBuffer());

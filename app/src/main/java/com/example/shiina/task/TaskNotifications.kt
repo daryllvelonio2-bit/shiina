@@ -106,7 +106,7 @@ class TaskNotifications(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
         if (activeCount >= 2) builder.setSubText("$activeCount tasks running")
         if (state is TaskState.WaitingInput) {
-            builder.addAction(replyAction(run, state.options))
+            builder.addAction(replyAction(run, state.options, askId = run.runner?.activeAskId()))
         }
         builder.addAction(serviceAction(run, "Stop", TaskService.ACTION_CANCEL, REQUEST_CANCEL))
         return builder.build()
@@ -138,17 +138,18 @@ class TaskNotifications(private val context: Context) {
             .setAutoCancel(false)
             .setContentIntent(contentIntent())
         when (state) {
-            is TaskState.WaitingInput -> builder.addAction(replyAction(run, state.options))
+            is TaskState.WaitingInput -> builder.addAction(replyAction(run, state.options, askId = run.runner?.activeAskId()))
             is TaskState.WaitingConfirmation -> {
                 val key = ConfirmationNotifier.requestKey(state)
-                builder.addAction(confirmAction(run, "Allow once", key, approve = true, requestCodeOffset = REQUEST_CONFIRM_ONCE))
+                val askId = run.runner?.activeAskId()
+                builder.addAction(confirmAction(run, "Allow once", key, approve = true, requestCodeOffset = REQUEST_CONFIRM_ONCE, askId = askId))
                 // Task-wide grant, mirroring the chat card's rule
                 // (ChatModels): only when the gate allows it for this
                 // request, and never for money actions.
                 if (state.taskWide && state.request.action != IrrevAction.pay) {
-                    builder.addAction(confirmAction(run, "Allow for this task", key, approve = true, forTask = true, requestCodeOffset = REQUEST_CONFIRM_TASK))
+                    builder.addAction(confirmAction(run, "Allow for this task", key, approve = true, forTask = true, requestCodeOffset = REQUEST_CONFIRM_TASK, askId = askId))
                 }
-                builder.addAction(confirmAction(run, "Deny", key, approve = false, requestCodeOffset = REQUEST_CONFIRM_DENY))
+                builder.addAction(confirmAction(run, "Deny", key, approve = false, requestCodeOffset = REQUEST_CONFIRM_DENY, askId = askId))
             }
             else -> Unit
         }
@@ -215,8 +216,8 @@ class TaskNotifications(private val context: Context) {
     }
 
     /** Confirm button stamped with the request identity ([ConfirmationNotifier.EXTRA_REQUEST]
-     *  + unique data URI + CANCEL_CURRENT), so a tap on a superseded notification can
-     *  never answer the next confirmation (Shiina stale-tap guard). */
+     *  + askId + unique data URI + CANCEL_CURRENT), so a tap on a superseded notification can
+     *  never answer the next confirmation (Shiina stale-tap guard, IMP-129). */
     private fun confirmAction(
         run: TaskRun,
         title: String,
@@ -224,13 +225,15 @@ class TaskNotifications(private val context: Context) {
         approve: Boolean,
         forTask: Boolean = false,
         requestCodeOffset: Int,
+        askId: String? = null,
     ): NotificationCompat.Action {
         val intent = Intent(context, TaskService::class.java)
             .setAction(TaskService.ACTION_CONFIRM)
-            .setData(android.net.Uri.parse(ConfirmationNotifier.intentData(requestKey, approve, forTask)))
+            .setData(android.net.Uri.parse(ConfirmationNotifier.intentData(requestKey, approve, forTask, askId)))
             .putExtra(TaskService.EXTRA_RUN, run.key)
             .putExtra(TaskService.EXTRA_CONFIRM_CHOICE, if (!approve) "deny" else if (forTask) "task" else "once")
             .putExtra(ConfirmationNotifier.EXTRA_REQUEST, requestKey)
+            .apply { if (askId != null) putExtra(ConfirmationNotifier.EXTRA_ASK_ID, askId) }
         val pending = PendingIntent.getService(
             context,
             run.slot * REQUEST_STRIDE + requestCodeOffset,
@@ -240,19 +243,21 @@ class TaskNotifications(private val context: Context) {
         return NotificationCompat.Action.Builder(0, title, pending).build()
     }
 
-    private fun replyAction(run: TaskRun, options: List<String>?): NotificationCompat.Action {
+    private fun replyAction(run: TaskRun, options: List<String>?, askId: String? = null): NotificationCompat.Action {
         val input = RemoteInput.Builder(TaskService.KEY_REPLY)
             .setLabel("Reply")
             .apply { if (!options.isNullOrEmpty()) setChoices(options.toTypedArray()) }
             .build()
         val intent = Intent(context, TaskService::class.java)
             .setAction(TaskService.ACTION_ANSWER)
+            .setData(android.net.Uri.parse(ConfirmationNotifier.replyData(askId)))
             .putExtra(TaskService.EXTRA_RUN, run.key)
+            .apply { if (askId != null) putExtra(ConfirmationNotifier.EXTRA_ASK_ID, askId) }
         val pending = PendingIntent.getService(
             context,
             run.slot * REQUEST_STRIDE + REQUEST_REPLY,
             intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+            PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_MUTABLE,
         )
         return NotificationCompat.Action.Builder(0, "Reply", pending).addRemoteInput(input).build()
     }

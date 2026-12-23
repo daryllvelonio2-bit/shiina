@@ -143,4 +143,72 @@ class UpdaterTest {
         assertTrue(!UpdatePromptStore.shouldPrompt("v1.0.2", "v1.0.1"))
         assertTrue(UpdatePromptStore.shouldPrompt("v1.0.1", "v1.0.2"))
     }
+
+    // ------------------------------------------------------------ IMP-023 cooldown
+
+    @Test
+    fun autoCheckCooldownIsSixHoursAndDueRulesArePure() {
+        assertEquals(6L * 60L * 60L * 1000L, UpdatePromptStore.AUTO_CHECK_COOLDOWN_MS)
+        val now = 10_000_000_000L
+        // Never checked: due.
+        assertTrue(UpdatePromptStore.autoCheckDue(lastCheckMs = null, nowMs = now))
+        // Checked just now: not due.
+        assertTrue(!UpdatePromptStore.autoCheckDue(lastCheckMs = now, nowMs = now))
+        // 5 foregrounds in a minute: only the first claims.
+        assertTrue(!UpdatePromptStore.autoCheckDue(lastCheckMs = now, nowMs = now + 60_000L))
+        // Exactly at the boundary: due again.
+        assertTrue(
+            UpdatePromptStore.autoCheckDue(
+                lastCheckMs = now,
+                nowMs = now + UpdatePromptStore.AUTO_CHECK_COOLDOWN_MS,
+            ),
+        )
+        // One ms before the boundary: not due.
+        assertTrue(
+            !UpdatePromptStore.autoCheckDue(
+                lastCheckMs = now,
+                nowMs = now + UpdatePromptStore.AUTO_CHECK_COOLDOWN_MS - 1L,
+            ),
+        )
+        // Clock moved backwards: not due (quota protection).
+        assertTrue(!UpdatePromptStore.autoCheckDue(lastCheckMs = now, nowMs = now - 3_600_000L))
+    }
+
+    // ------------------------------------------------------------ IMP-023 prune + space
+
+    @Test
+    fun staleApksToPruneKeepsReadyAndNewestAndDropsTmps() {
+        val dir = Files.createTempDirectory("shiina-prune-test").toFile()
+        try {
+            val old = File(dir, "shiina-v1.apk").apply { writeText("o"); setLastModified(1_000L) }
+            val mid = File(dir, "shiina-v2.apk").apply { writeText("m"); setLastModified(2_000L) }
+            val ready = File(dir, "shiina-v3.apk").apply { writeText("r"); setLastModified(3_000L) }
+            val tmp = File(dir, "shiina-v4.123.tmp").apply { writeText("t") }
+            val other = File(dir, "notes.txt").apply { writeText("n") }
+
+            // Ready file kept, newest other (mid) kept, old + tmp pruned, txt untouched.
+            val pruned = Updater.staleApksToPrune(listOf(old, mid, ready, tmp, other), keepPath = ready.absolutePath)
+            assertEquals(setOf(old.absolutePath, tmp.absolutePath), pruned.map { it.absolutePath }.toSet())
+
+            // No ready file: newest two kept (keepCount default 1 + ... no: ready absent → only newest kept).
+            val pruned2 = Updater.staleApksToPrune(listOf(old, mid, ready), keepPath = null)
+            assertEquals(setOf(old.absolutePath, mid.absolutePath), pruned2.map { it.absolutePath }.toSet())
+
+            // Single APK only: nothing to prune.
+            assertTrue(Updater.staleApksToPrune(listOf(ready), keepPath = ready.absolutePath).isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun hasEnoughSpaceNeedsSizePlusHeadroomAndIgnoresUnknownSizes() {
+        val mb = 1024L * 1024L
+        assertTrue(Updater.hasEnoughSpace(usableBytes = 200L * mb, neededBytes = 150L * mb))
+        assertTrue(!Updater.hasEnoughSpace(usableBytes = 150L * mb, neededBytes = 150L * mb))
+        assertTrue(!Updater.hasEnoughSpace(usableBytes = 0L, neededBytes = 150L * mb))
+        // Unknown size never blocks.
+        assertTrue(Updater.hasEnoughSpace(usableBytes = 0L, neededBytes = 0L))
+        assertTrue(Updater.hasEnoughSpace(usableBytes = 0L, neededBytes = -1L))
+    }
 }

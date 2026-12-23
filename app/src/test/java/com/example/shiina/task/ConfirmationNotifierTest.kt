@@ -33,4 +33,33 @@ class ConfirmationNotifierTest {
             ConfirmationNotifier.intentData(k + 1, approve = true),
         )
     }
+
+    // IMP-129: askId stamping.
+    @Test
+    fun intentDataIncludesAskIdWhenPresent() {
+        val withAsk = ConfirmationNotifier.intentData(42, approve = true, askId = "ask-123")
+        assertEquals("shiina-confirm://request/42/approve/ask-123", withAsk)
+        assertNotEquals(withAsk, ConfirmationNotifier.intentData(42, approve = true, askId = "ask-124"))
+        assertNotEquals(withAsk, ConfirmationNotifier.intentData(42, approve = true))
+        assertNotEquals(
+            ConfirmationNotifier.intentData(42, approve = false, askId = "a"),
+            ConfirmationNotifier.intentData(42, approve = true, askId = "a"),
+        )
+    }
+
+    @Test
+    fun replyDataIsUniquePerAsk() {
+        assertEquals("shiina-confirm://reply/generic", ConfirmationNotifier.replyData(null))
+        assertEquals("shiina-confirm://reply/ask-1", ConfirmationNotifier.replyData("ask-1"))
+        assertNotEquals(ConfirmationNotifier.replyData("ask-1"), ConfirmationNotifier.replyData("ask-2"))
+    }
+
+    @Test
+    fun askMatchesRejectsStaleAskId() {
+        assertEquals(true, ConfirmationNotifier.askMatches(null, "live"))
+        assertEquals(true, ConfirmationNotifier.askMatches("live", "live"))
+        assertEquals(true, ConfirmationNotifier.askMatches(null, null))
+        assertEquals(false, ConfirmationNotifier.askMatches("stale", "live"))
+        assertEquals(false, ConfirmationNotifier.askMatches("stale", null))
+    }
 }

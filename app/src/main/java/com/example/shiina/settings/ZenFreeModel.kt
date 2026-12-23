@@ -82,7 +82,13 @@ class ZenFreeModel(
         "x-session-affinity" to sessionId,
         "x-session-id" to sessionId,
         "x-opencode-request" to ZenSessionIds.newRequestId(),
-    )
+    ).let { base ->
+        // IMP-122: authenticate to the loopback forwarder with its
+        // per-launch secret. ensureStarted() above (delegate()) has just
+        // minted/returned the live forwarder, so activeSecret is set here.
+        val secret = ZenFreeTransport.activeSecret
+        if (secret.isNullOrBlank()) base else base + (ZenFreeTransport.SECRET_HEADER to secret)
+    }
 
     /** Fresh env values per call: today's date, the sandbox workspace, its git state. */
     private fun currentEnv(): ZenEnv = ZenFreePrompt.gateSafe(

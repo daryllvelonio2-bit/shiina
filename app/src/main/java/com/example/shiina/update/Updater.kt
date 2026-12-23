@@ -88,6 +88,8 @@ sealed interface UpdateError {
     data class ChecksumMismatch(val expected: String, val actual: String) : UpdateError
     /** Downloaded bytes != the release API's asset size: truncated/corrupt, file deleted. */
     data class SizeMismatch(val expectedBytes: Long, val actualBytes: Long) : UpdateError
+    /** Not enough free space for the APK: refused before any byte was written. */
+    data class InsufficientSpace(val neededBytes: Long, val usableBytes: Long) : UpdateError
     data object FileProviderMissing : UpdateError
     /** `PackageManager.canRequestPackageInstalls()` is false: Android will not let us prompt. */
     data object InstallNotAllowed : UpdateError
@@ -278,6 +280,41 @@ object UpdatePromptStore {
 
     fun shouldPrompt(context: Context, candidateTag: String): Boolean =
         shouldPrompt(snoozedTag(context), candidateTag)
+
+    // ------------------------------------------------------------ auto-check cooldown (IMP-023)
+
+    /** Persisted wall-clock time (epoch ms) of the last automatic check attempt. */
+    private const val KEY_LAST_AUTO_CHECK_MS = "last_auto_check_ms"
+
+    /** Six hours between automatic mirror checks (manual checks are never gated). */
+    const val AUTO_CHECK_COOLDOWN_MS: Long = 6L * 60L * 60L * 1000L
+
+    /**
+     * Pure cooldown decision: due when never checked, or when at least
+     * [cooldownMs] has elapsed. A clock set backwards (negative delta) is
+     * treated as not due — a wrong clock must not re-arm the GitHub quota.
+     */
+    fun autoCheckDue(lastCheckMs: Long?, nowMs: Long, cooldownMs: Long = AUTO_CHECK_COOLDOWN_MS): Boolean {
+        if (lastCheckMs == null) return true
+        val elapsed = nowMs - lastCheckMs
+        return elapsed >= cooldownMs
+    }
+
+    fun lastAutoCheckMs(context: Context): Long? {
+        val v = prefs(context).getLong(KEY_LAST_AUTO_CHECK_MS, -1L)
+        return v.takeIf { it >= 0L }
+    }
+
+    fun markAutoCheckAttempted(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        prefs(context).edit().putLong(KEY_LAST_AUTO_CHECK_MS, nowMs).apply()
+    }
+
+    /** True (and stamps the attempt) when an automatic check is due right now. */
+    fun claimAutoCheck(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!autoCheckDue(lastAutoCheckMs(context), nowMs)) return false
+        markAutoCheckAttempted(context, nowMs)
+        return true
+    }
 }
 
 // ------------------------------------------------------------------ updater
@@ -427,6 +464,70 @@ object Updater {
         return apks.firstOrNull { it.name.contains("shiina", ignoreCase = true) } ?: apks.firstOrNull()
     }
 
+    // ------------------------------------------------------------ cached-APK housekeeping (IMP-023)
+
+    /** Directory holding downloaded update APKs (and their `.tmp` siblings). */
+    fun updatesDir(context: Context): File = File(context.cacheDir, "updates").apply { mkdirs() }
+
+    /**
+     * Pure pruning decision: stale cached APKs (anything not [keepPath]) go,
+     * newest first so a just-downloaded file is never the one pruned when
+     * several are over the cap — only the oldest beyond [keepCount] extra
+     * files are returned. `.tmp` partials are always stale (an interrupted
+     * download never publishes them).
+     */
+    fun staleApksToPrune(
+        files: List<File>,
+        keepPath: String?,
+        keepCount: Int = 1,
+    ): List<File> {
+        val apks = files.filter { it.isFile && it.name.endsWith(".apk", ignoreCase = true) }
+            .sortedByDescending { it.lastModified() }
+        val kept = mutableSetOf<String>()
+        keepPath?.let { kept += it }
+        for (f in apks) {
+            if (kept.size >= keepCount) break
+            kept += f.absolutePath
+        }
+        val staleApks = apks.filter { it.absolutePath !in kept }
+        val tmps = files.filter { it.isFile && it.name.endsWith(".tmp", ignoreCase = true) }
+        return staleApks + tmps
+    }
+
+    /**
+     * Deletes stale cached update APKs in `cacheDir/updates/` (old versions
+     * and interrupted `.tmp` partials), keeping the ready update's file and
+     * the newest other APK. Returns the paths deleted. Blocking — call from
+     * IO. Never touches anything outside the updates dir.
+     */
+    fun pruneStaleApks(context: Context): List<String> {
+        val dir = updatesDir(context)
+        val files = dir.listFiles()?.toList().orEmpty()
+        if (files.isEmpty()) return emptyList()
+        val keepPath = UpdateReadyStore.ready(context)?.filePath
+        val pruned = staleApksToPrune(files, keepPath)
+        return pruned.mapNotNull { f ->
+            if (runCatching { f.delete() }.getOrDefault(false)) f.absolutePath else null
+        }
+    }
+
+    /** Usable bytes on the volume holding [dir] (0 when it cannot be stat'ed). */
+    fun usableSpaceBytes(dir: File): Long = try {
+        android.os.StatFs(dir.absolutePath).availableBytes
+    } catch (e: Exception) {
+        0L
+    }
+
+    /**
+     * Pure free-space decision: a known asset size must fit in the usable
+     * space (with [headroomBytes] to spare for the `.tmp` sibling + publish
+     * rename); an unknown size (<= 0) never blocks the download.
+     */
+    fun hasEnoughSpace(usableBytes: Long, neededBytes: Long, headroomBytes: Long = 16L * 1024L * 1024L): Boolean {
+        if (neededBytes <= 0L) return true
+        return usableBytes >= neededBytes + headroomBytes
+    }
+
     /**
      * Downloads [asset] to `cacheDir/updates/` (blocking; call from IO), then
      * verifies SHA-256 when the release API supplied a digest. A mismatch
@@ -449,7 +550,15 @@ object Updater {
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
     ): DownloadResult {
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val dir = updatesDir(context)
+        // IMP-023: prune stale cached APKs first (frees the ~150 MB the old
+        // versions are still holding), then refuse up front when the volume
+        // cannot hold the new APK — no half-written download to clean up.
+        pruneStaleApks(context)
+        val usable = usableSpaceBytes(dir)
+        if (asset.sizeBytes > 0L && !hasEnoughSpace(usable, asset.sizeBytes)) {
+            return DownloadResult.Failed(UpdateError.InsufficientSpace(asset.sizeBytes, usable))
+        }
         val safeTag = release.tagName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val target = File(dir, "shiina-$safeTag.apk")
         // Write to a per-call temp file and publish by rename only after the stream ends:
@@ -866,6 +975,8 @@ fun UpdateRootSection(onOpenMirrors: (() -> Unit)? = null, modifier: Modifier = 
                                     "Checksum mismatch (expected ${e.expected.take(16)}…, got ${e.actual.take(16)}…). The file was deleted; install nothing."
                                 is UpdateError.SizeMismatch ->
                                     "Download incomplete: release asset is ${e.expectedBytes} bytes, got ${e.actualBytes}. The file was deleted; install nothing."
+                                is UpdateError.InsufficientSpace ->
+                                    "Not enough free space to download ${sizeLabel(e.neededBytes)} (only ${sizeLabel(e.usableBytes)} free). Free some space, then try again."
                                 is UpdateError.InstallNotAllowed ->
                                     "Android has not allowed Shiina to install packages yet. Grant it in system Settings → Apps → Shiina → Install unknown apps, then try again."
                                 is UpdateError.Http -> "Download failed: HTTP ${e.code}."
@@ -1014,6 +1125,8 @@ private fun downloadFailureText(e: UpdateError): String = when (e) {
         "The download did not match the release checksum, so it was deleted. Nothing was installed."
     is UpdateError.SizeMismatch ->
         "The download was incomplete (${sizeLabel(e.actualBytes)} of ${sizeLabel(e.expectedBytes)}), so it was deleted."
+    is UpdateError.InsufficientSpace ->
+        "Not enough free space to download (${sizeLabel(e.neededBytes)} needed, ${sizeLabel(e.usableBytes)} free). Nothing was downloaded."
     is UpdateError.InstallNotAllowed -> INSTALL_NOT_ALLOWED_HELP
     is UpdateError.Http -> "The release download answered HTTP ${e.code}."
     is UpdateError.FileProviderMissing -> "This build cannot hand the download to Android's installer."
@@ -1334,8 +1447,16 @@ fun UpdateAutoPromptHost(enabled: Boolean, suppress: Boolean) {
             available = null
             return
         }
+        // IMP-023: 6-hour cooldown on automatic checks (persisted in
+        // UpdatePromptStore). Without this every ON_RESUME burned a GitHub
+        // API request against the 60/hr quota. Manual checks on the Update
+        // page call checkForUpdateAsync directly and are never gated.
+        if (!UpdatePromptStore.claimAutoCheck(context)) return
         checking = true
         scope.launch {
+            // IMP-023: prune stale cached APKs on the automatic path too, so
+            // old ~150 MB downloads do not accumulate between manual updates.
+            withContext(Dispatchers.IO) { runCatching { Updater.pruneStaleApks(context) } }
             val r = Updater.checkForUpdateAsync(context)
             checking = false
             if (r is UpdateCheckResult.Available) {

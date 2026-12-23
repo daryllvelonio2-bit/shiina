@@ -3,6 +3,8 @@
 <resources>
     <string name="app_name">Shiina</string>
     <string name="ui_locale">fil</string>
+    <string name="ui_clear">I-clear</string>
+    <string name="ui_back">Bumalik</string>
     <string name="settings_title">Mga Setting</string>
     <string name="settings_search_hint">Maghanap ng mga setting</string>
     <string name="settings_no_match">Walang tugmang setting</string>

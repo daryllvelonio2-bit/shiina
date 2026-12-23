@@ -38,6 +38,16 @@ data class ShiinaColors(
     val answer: Color,
     val glass: Color,
     val glassEdge: Color,
+    /**
+     * IMP-036: switch thumb must contrast with the checked track ([ink]).
+     * Derived from the surface role instead of a fixed white: in light mode
+     * white-on-black is fine, but in dark mode the checked track is near-white
+     * ([ink] #F2F2F4) so a white thumb disappears (~1.1:1). [surface] is the
+     * page/card colour the switch sits on, giving dark-on-light in light mode
+     * and light-on-dark-off-white in dark mode. Switches pick this per state
+     * in Controls.kt (checked -> surface, unchecked -> surface too, since the
+     * unchecked track is [fill] near the page bg).
+     */
     val thumb: Color = Color.White,
     val body: Color,
     /** Effective polarity from mode resolution; stays correct when [bg] is transparent (custom image). */
@@ -73,6 +83,9 @@ data class ShiinaColors(
         bg = Color.Transparent,
         surface = surface.copy(alpha = 0.88f),
         answer = if (answer.alpha > 0.5f) answer.copy(alpha = 0.88f) else answer,
+        // IMP-036: keep thumb derived from the (translucent) surface so custom
+        // backgrounds retain switch contrast; alpha of surface is already 0.88.
+        thumb = surface.copy(alpha = 0.88f),
         customScrim = scrim,
         hasCustomBg = true,
     )
@@ -99,6 +112,8 @@ fun lightColors(accent: Color = Color(0xFF0A7CFF)): ShiinaColors {
         bad = Color(0xFFE5483D), badSoft = Color(0x1AE5483D),
         neutralSoft = Color(0x0B000000), answer = Color(0x09000000),
         glass = Color(0xB8FFFFFF), glassEdge = Color(0x0F000000),
+        // IMP-036: checked track is ink (#1C1C1E); thumb = surface (white) keeps >7:1.
+        thumb = Color(0xFFFFFFFF),
         body = Color(0xFF2B2E34),
     )
 }
@@ -116,6 +131,9 @@ fun darkColors(accent: Color = Color(0xFF3D97FF)): ShiinaColors {
         bad = Color(0xFFFF6961), badSoft = Color(0x1AFF6961),
         neutralSoft = Color(0x12FFFFFF), answer = Color(0x0DFFFFFF),
         glass = Color(0xB81A1A1D), glassEdge = Color(0x14FFFFFF),
+        // IMP-036: checked track is ink (#F2F2F4, near-white); thumb must be the
+        // dark surface (#1A1A1D) for >7:1 contrast instead of invisible white.
+        thumb = Color(0xFF1A1A1D),
         body = Color(0xFFE2E2E6),
         darkEffective = true,
     )

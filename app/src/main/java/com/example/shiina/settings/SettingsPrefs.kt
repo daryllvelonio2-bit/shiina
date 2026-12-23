@@ -3,6 +3,9 @@ package com.example.shiina.settings
 import android.content.Context
 import com.example.shiina.core.net.NetProxy
 import com.example.shiina.core.secure.SecretEnvelope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -162,6 +165,22 @@ data class SettingsSnapshot(
  * closed: a seal failure writes nothing (previous document stays), a value
  * that does not open reads back empty/blank rather than as plaintext.
  * In-memory [SettingsSnapshot] fields stay plaintext so no public API changes.
+ *
+ * IMP-001 caching: the first [load] per process decrypts once into
+ * [cachedSnapshot] (guarded by [cacheLock]); every later read — including
+ * every `TopBar` recomposition and every per-field getter — serves that
+ * in-memory snapshot with no SharedPreferences or Keystore access, and
+ * [save] replaces the cache only after sealing succeeds (a seal failure
+ * keeps the previous snapshot, exactly like the previous on-disk document).
+ * The three bootstrap flags the app needs before the UI exists
+ * ([BOOTSTRAP_LANGUAGE_TAG], [BOOTSTRAP_DEFAULT_HEADER], [BOOTSTRAP_ANIMATIONS])
+ * are additionally mirrored as plaintext keys in the same prefs file and
+ * written in the same editor transaction, so `wrapLanguage`/`TopBar` can
+ * read them without touching the sealed document at all; the sealed
+ * document stays the source of truth and the mirrors are re-synced from
+ * it on every [save] and on the first [load]. [defaultHeaderFlow] exposes
+ * the header flag as a live [StateFlow] so `TopBar` recomposes only when
+ * the user actually flips it.
  */
 object SettingsPrefs {
     private const val PREFS = "shiina_settings_prefs"
@@ -171,6 +190,36 @@ object SettingsPrefs {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun cipher(): KeyCipher = KeystoreKeyCipher(DEFAULT_KEY_ALIAS)
+
+    // IMP-001: plaintext bootstrap mirrors (same prefs file, same editor
+    // transaction as the sealed document). They carry no secrets — only the
+    // language tag, the header flag and the animations flag — so startup
+    // (`wrapLanguage`, `TopBar`) never needs the Keystore.
+    private const val BOOTSTRAP_LANGUAGE_TAG = "bootstrap_language_tag"
+    private const val BOOTSTRAP_DEFAULT_HEADER = "bootstrap_default_header"
+    private const val BOOTSTRAP_ANIMATIONS = "bootstrap_animations"
+
+    private val cacheLock = Any()
+    @Volatile private var cachedSnapshot: SettingsSnapshot? = null
+
+    /** IMP-001: live `defaultHeader` for `TopBar`; seeded from the first load/save. */
+    private val _defaultHeader = MutableStateFlow(true)
+    val defaultHeaderFlow: StateFlow<Boolean> = _defaultHeader.asStateFlow()
+
+    /**
+     * IMP-001: the cached snapshot, loading (decrypting) only on the first
+     * call of the process. Delegates to [load] so the legacy migration and
+     * the [SettingsMotion] sync still run exactly once, on that first load.
+     */
+    private fun snapshot(context: Context): SettingsSnapshot =
+        cachedSnapshot ?: synchronized(cacheLock) {
+            cachedSnapshot ?: load(context).also { cachedSnapshot = it }
+        }
+
+    /** Drops the in-memory cache; the next [snapshot] re-reads (and re-decrypts) from disk. */
+    fun invalidateCacheForTest() {
+        synchronized(cacheLock) { cachedSnapshot = null }
+    }
 
     /** True when [raw] still carries any pre-P236 plaintext secret field. */
     private fun hasLegacySecrets(raw: String?): Boolean = !raw.isNullOrBlank() && runCatching {
@@ -189,15 +238,33 @@ object SettingsPrefs {
         val raw = prefs(context).getString(KEY_SETTINGS, null)
         val snapshot = runCatching { fromJson(raw, cipher()) }.getOrDefault(SettingsSnapshot())
         if (hasLegacySecrets(raw)) migrateToSealed(context, snapshot)
+        // IMP-001: keep the plaintext bootstrap mirrors and the header flow in
+        // step on every load — first load seeds them from the sealed document,
+        // later loads just re-assert the same values.
+        val p = prefs(context)
+        p.edit()
+            .putString(BOOTSTRAP_LANGUAGE_TAG, snapshot.languageTag)
+            .putBoolean(BOOTSTRAP_DEFAULT_HEADER, snapshot.defaultHeader)
+            .putBoolean(BOOTSTRAP_ANIMATIONS, snapshot.animations)
+            .apply()
+        _defaultHeader.value = snapshot.defaultHeader
         return snapshot.also { SettingsMotion.sync(it.animations) }
     }
 
     fun save(context: Context, s: SettingsSnapshot) {
         // Fail closed: sealing is done before prefs are touched; a keystore
         // failure leaves the previous document in place, never plaintext.
-        runCatching { toJson(s, cipher()) }.getOrNull()?.let { sealed ->
-            prefs(context).edit().putString(KEY_SETTINGS, sealed).apply()
-        }
+        // IMP-001: the cache (and the bootstrap mirrors / header flow) only
+        // move after sealing succeeded, in the same editor transaction.
+        val sealed = runCatching { toJson(s, cipher()) }.getOrNull() ?: return
+        prefs(context).edit()
+            .putString(KEY_SETTINGS, sealed)
+            .putString(BOOTSTRAP_LANGUAGE_TAG, s.languageTag)
+            .putBoolean(BOOTSTRAP_DEFAULT_HEADER, s.defaultHeader)
+            .putBoolean(BOOTSTRAP_ANIMATIONS, s.animations)
+            .apply()
+        synchronized(cacheLock) { cachedSnapshot = s }
+        _defaultHeader.value = s.defaultHeader
         SettingsMotion.sync(s.animations)
     }
 
@@ -211,36 +278,54 @@ object SettingsPrefs {
     // --- Per-field convenience accessors (load + modify + save) -----------------
 
     private fun update(context: Context, edit: (SettingsSnapshot) -> SettingsSnapshot) {
-        save(context, edit(load(context)))
+        save(context, edit(snapshot(context)))
     }
 
-    fun getWebSearch(context: Context): String = load(context).webSearch
+    fun getWebSearch(context: Context): String = snapshot(context).webSearch
     fun setWebSearch(context: Context, value: String) =
         update(context) { it.copy(webSearch = normalizeWebSearch(value)) }
 
-    fun getFloatingCapsule(context: Context): Boolean = load(context).floatingCapsule
+    fun getFloatingCapsule(context: Context): Boolean = snapshot(context).floatingCapsule
     fun setFloatingCapsule(context: Context, value: Boolean) =
         update(context) { it.copy(floatingCapsule = value) }
 
-    fun getDefaultHeader(context: Context): Boolean = load(context).defaultHeader
+    fun getDefaultHeader(context: Context): Boolean = snapshot(context).defaultHeader
     fun setDefaultHeader(context: Context, value: Boolean) =
         update(context) { it.copy(defaultHeader = value) }
 
-    fun getConnectComputer(context: Context): Boolean = load(context).connectComputer
+    /**
+     * IMP-001: plaintext bootstrap mirrors — readable before/without the
+     * Keystore. `wrapLanguage` uses [bootstrapLanguageTag]; `TopBar` uses
+     * [defaultHeaderFlow]. Each falls back to the sealed snapshot on the
+     * first-ever read (no mirror written yet), which also seeds the mirror.
+     */
+    fun bootstrapLanguageTag(context: Context): String {
+        val mirrored = prefs(context).getString(BOOTSTRAP_LANGUAGE_TAG, null)
+        if (mirrored != null) return mirrored
+        return load(context).languageTag
+    }
+
+    fun bootstrapDefaultHeader(context: Context): Boolean {
+        val p = prefs(context)
+        if (p.contains(BOOTSTRAP_DEFAULT_HEADER)) return p.getBoolean(BOOTSTRAP_DEFAULT_HEADER, true)
+        return load(context).defaultHeader
+    }
+
+    fun getConnectComputer(context: Context): Boolean = snapshot(context).connectComputer
     fun setConnectComputer(context: Context, value: Boolean) =
         update(context) { it.copy(connectComputer = value) }
 
-    fun getReadNotifications(context: Context): Boolean = load(context).readNotifications
+    fun getReadNotifications(context: Context): Boolean = snapshot(context).readNotifications
     fun setReadNotifications(context: Context, value: Boolean) =
         update(context) { it.copy(readNotifications = value) }
 
-    fun getLanguage(context: Context): String = load(context).language
+    fun getLanguage(context: Context): String = snapshot(context).language
     fun setLanguage(context: Context, value: String) =
         update(context) { it.copy(language = value) }
 
     /** BCP-47 tag for the picked language (A28); older snapshots have none → falls back to [getLanguage]. */
     fun getLanguageTag(context: Context): String {
-        val s = load(context)
+        val s = snapshot(context)
         return s.languageTag.takeIf { it.isNotBlank() }
             ?: LANGUAGE_TAG_BY_LABEL[s.language.trim().lowercase()] ?: "en"
     }
@@ -255,37 +340,37 @@ object SettingsPrefs {
         prefs(context).edit().putString("speech_language", value).apply()
     }
 
-    fun getTtsEngine(context: Context): String? = load(context).ttsEngine?.takeIf { it.isNotBlank() }
+    fun getTtsEngine(context: Context): String? = snapshot(context).ttsEngine?.takeIf { it.isNotBlank() }
     fun setTtsEngine(context: Context, value: String?) =
         update(context) { it.copy(ttsEngine = value?.takeIf { v -> v.isNotBlank() }) }
 
     /** Developer-options diagnostics log switch (A40): gates the append-only log file the page shows. */
-    fun getDiagnosticsLog(context: Context): Boolean = load(context).diagnosticsLog
+    fun getDiagnosticsLog(context: Context): Boolean = snapshot(context).diagnosticsLog
     fun setDiagnosticsLog(context: Context, value: Boolean) =
         update(context) { it.copy(diagnosticsLog = value) }
 
-    fun getPersonaName(context: Context): String = load(context).personaName
+    fun getPersonaName(context: Context): String = snapshot(context).personaName
     fun setPersonaName(context: Context, value: String) =
         update(context) { it.copy(personaName = value) }
 
-    fun getPersonaText(context: Context): String = load(context).personaText
+    fun getPersonaText(context: Context): String = snapshot(context).personaText
     fun setPersonaText(context: Context, value: String) =
         update(context) { it.copy(personaText = value) }
 
-    fun getVisionChoice(context: Context): String = load(context).visionChoice
+    fun getVisionChoice(context: Context): String = snapshot(context).visionChoice
     fun setVisionChoice(context: Context, value: String) =
         update(context) { it.copy(visionChoice = value) }
 
     /** Picked light/fast model for background triage (P191); null = use the main pick. */
-    fun getLightModel(context: Context): String? = load(context).lightModel?.takeIf { it.isNotBlank() }
+    fun getLightModel(context: Context): String? = snapshot(context).lightModel?.takeIf { it.isNotBlank() }
     fun setLightModel(context: Context, value: String?) =
         update(context) { it.copy(lightModel = value?.takeIf { v -> v.isNotBlank() }) }
 
     /** Role→group bindings (Shiina RoleChoice.Group parity); null = model pick for that role. */
     fun getRoleGroup(context: Context, role: com.example.shiina.core.model.ModelRole): String? = when (role) {
-        com.example.shiina.core.model.ModelRole.Main -> load(context).mainGroup
-        com.example.shiina.core.model.ModelRole.Vision -> load(context).visionGroup
-        com.example.shiina.core.model.ModelRole.Light -> load(context).lightGroup
+        com.example.shiina.core.model.ModelRole.Main -> snapshot(context).mainGroup
+        com.example.shiina.core.model.ModelRole.Vision -> snapshot(context).visionGroup
+        com.example.shiina.core.model.ModelRole.Light -> snapshot(context).lightGroup
     }?.takeIf { it.isNotBlank() }
 
     fun setRoleGroup(context: Context, role: com.example.shiina.core.model.ModelRole, groupId: String?) {
@@ -299,34 +384,34 @@ object SettingsPrefs {
         }
     }
 
-    fun getImageModel(context: Context): String? = load(context).imageModel
+    fun getImageModel(context: Context): String? = snapshot(context).imageModel
     fun setImageModel(context: Context, value: String?) =
         update(context) { it.copy(imageModel = value?.takeIf { v -> v.isNotBlank() }) }
 
-    fun getVideoModel(context: Context): String? = load(context).videoModel
+    fun getVideoModel(context: Context): String? = snapshot(context).videoModel
     fun setVideoModel(context: Context, value: String?) =
         update(context) { it.copy(videoModel = value?.takeIf { v -> v.isNotBlank() }) }
 
     /** Picked speech (TTS) model id (P45); null = no dedicated TTS pick. */
-    fun getTtsModel(context: Context): String? = load(context).ttsModel
+    fun getTtsModel(context: Context): String? = snapshot(context).ttsModel
     fun setTtsModel(context: Context, value: String?) =
         update(context) { it.copy(ttsModel = value?.takeIf { v -> v.isNotBlank() }) }
 
     /** Provider-backed decision-model pick (Models › Decision model); null = none picked there. */
-    fun getDecisionModel(context: Context): String? = load(context).decisionModel?.takeIf { it.isNotBlank() }
+    fun getDecisionModel(context: Context): String? = snapshot(context).decisionModel?.takeIf { it.isNotBlank() }
     fun setDecisionModel(context: Context, value: String?) =
         update(context) { it.copy(decisionModel = value?.takeIf { v -> v.isNotBlank() }) }
 
     /** Confirmation mode: "Ask" or "Auto" (decision model decides; see Models › Decision model). */
-    fun getApprovalMode(context: Context): String = load(context).approvalMode
+    fun getApprovalMode(context: Context): String = snapshot(context).approvalMode
     fun setApprovalMode(context: Context, value: String) =
         update(context) { it.copy(approvalMode = normalizeApprovalMode(value)) }
 
-    fun getOperatingPace(context: Context): String = load(context).operatingPace
+    fun getOperatingPace(context: Context): String = snapshot(context).operatingPace
     fun setOperatingPace(context: Context, value: String) =
         update(context) { it.copy(operatingPace = normalizePace(value)) }
 
-    fun getNetworkProxy(context: Context): String? = load(context).networkProxy
+    fun getNetworkProxy(context: Context): String? = snapshot(context).networkProxy
     fun setNetworkProxy(context: Context, value: String?) {
         update(context) { it.copy(networkProxy = value?.takeIf { v -> v.isNotBlank() }) }
         // P48: drop pooled idle connections so the next request re-resolves
@@ -334,20 +419,20 @@ object SettingsPrefs {
         NetProxy.shared.changed()
     }
 
-    fun getDeveloperOptions(context: Context): Boolean = load(context).developerOptions
+    fun getDeveloperOptions(context: Context): Boolean = snapshot(context).developerOptions
     fun setDeveloperOptions(context: Context, value: Boolean) =
         update(context) { it.copy(developerOptions = value) }
 
-    fun getSkipSplashAds(context: Context): Boolean = load(context).skipSplashAds
+    fun getSkipSplashAds(context: Context): Boolean = snapshot(context).skipSplashAds
     fun setSkipSplashAds(context: Context, value: Boolean) =
         update(context) { it.copy(skipSplashAds = value) }
 
-    fun getAnimations(context: Context): Boolean = load(context).animations
+    fun getAnimations(context: Context): Boolean = snapshot(context).animations
     fun setAnimations(context: Context, value: Boolean) =
         update(context) { it.copy(animations = value) }
 
     /** Every known channel with the stored state merged in; disconnected when nothing is stored. */
-    fun channels(context: Context): List<ChannelConnection> = withStoredChannels(load(context).channels)
+    fun channels(context: Context): List<ChannelConnection> = withStoredChannels(snapshot(context).channels)
 
     /**
      * The single write path for a channel connection: a real gateway calls this with
@@ -360,11 +445,11 @@ object SettingsPrefs {
             s.copy(channels = s.channels.filterNot { it.id == entry.id } + entry)
         }
 
-    fun getTokenCalls(context: Context): Int = load(context).tokenCalls
+    fun getTokenCalls(context: Context): Int = snapshot(context).tokenCalls
     fun setTokenCalls(context: Context, value: Int) =
         update(context) { it.copy(tokenCalls = maxOf(0, value)) }
 
-    fun getTokenTotal(context: Context): Int = load(context).tokenTotal
+    fun getTokenTotal(context: Context): Int = snapshot(context).tokenTotal
     fun setTokenTotal(context: Context, value: Int) =
         update(context) { it.copy(tokenTotal = maxOf(0, value)) }
 

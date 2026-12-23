@@ -14,8 +14,15 @@ import androidx.compose.ui.unit.dp
  * for Shiina, matching Shiina's visual weight at 20-22dp.
  */
 object ShiinaIcons {
-    private fun stroke(name: String, vararg paths: String, width: Float = 1.7f): ImageVector =
-        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+    private fun stroke(
+        name: String,
+        vararg paths: String,
+        width: Float = 1.7f,
+        // IMP-040: directional glyphs mirror in RTL locales (ar/fa) when the
+        // layout direction is Rtl. Non-directional icons keep autoMirror=false.
+        autoMirror: Boolean = false,
+    ): ImageVector =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f, autoMirror = autoMirror).apply {
             paths.forEach {
                 addPath(
                     addPathNodes(it),
@@ -36,9 +43,9 @@ object ShiinaIcons {
     )
     val Waveform = stroke("waveform", "M4 10v4 M8 7v10 M12 4v16 M16 7v10 M20 10v4")
     val MoreDots = stroke("more-dots", "M5 12h.01 M12 12h.01 M19 12h.01", width = 2.6f)
-    val Terminal = stroke("terminal", "M4.5 6.5L10 12l-5.5 5.5 M12.5 18H19.5")
-    val ChevronRight = stroke("chevron-right", "M9 5l7 7-7 7", width = 2f)
-    val ChevronLeft = stroke("chevron-left", "M15 5l-7 7 7 7", width = 2f)
+    val Terminal = stroke("terminal", "M4.5 6.5L10 12l-5.5 5.5 M12.5 18H19.5", autoMirror = true)
+    val ChevronRight = stroke("chevron-right", "M9 5l7 7-7 7", width = 2f, autoMirror = true)
+    val ChevronLeft = stroke("chevron-left", "M15 5l-7 7 7 7", width = 2f, autoMirror = true)
     val Plus = stroke("plus", "M12 5v14 M5 12h14", width = 1.9f)
     val UpArrow = stroke("up-arrow", "M12 20V4 M6 10l6-6 6 6", width = 1.9f)
     val Close = stroke("close", "M6 6l12 12 M18 6L6 18")

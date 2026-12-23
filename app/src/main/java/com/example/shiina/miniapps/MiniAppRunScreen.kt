@@ -316,6 +316,8 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
             ui = ui,
             scriptsAvailable = { runtime.host.scriptsAvailable() },
             page = touch,
+            // IMP-123: bridge calls only from the app's own origin.
+            currentOrigin = { webViewRef?.url },
         )
     }
 

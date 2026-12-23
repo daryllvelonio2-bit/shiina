@@ -278,8 +278,11 @@ class TaskService : Service() {
                     ?.getCharSequence(KEY_REPLY)?.toString()
                     ?: intent.getStringExtra(EXTRA_ANSWER)
                 val run = handlerFor(intent.getStringExtra(EXTRA_RUN))
+                // IMP-129 stale-reply guard: a reply stamped for a superseded
+                // ask (EXTRA_ASK_ID != live askId) answers nothing.
+                val expectedAskId = intent.getStringExtra(ConfirmationNotifier.EXTRA_ASK_ID)
                 if (!text.isNullOrBlank() && run != null) {
-                    serviceScope.launch { run.control?.answer(text.trim()) }
+                    serviceScope.launch { run.control?.answer(text.trim(), expectedAskId) }
                 }
             }
             ACTION_STEER -> {
@@ -299,10 +302,12 @@ class TaskService : Service() {
                 }
                 val run = handlerFor(intent.getStringExtra(EXTRA_RUN))
                 // Stale-tap guard: a button stamped for a superseded request
-                // (EXTRA_REQUEST != live WaitingConfirmation) confirms nothing.
+                // (EXTRA_REQUEST != live WaitingConfirmation, or a stale
+                // EXTRA_ASK_ID per IMP-129) confirms nothing.
                 val expectedKey = if (intent.hasExtra(ConfirmationNotifier.EXTRA_REQUEST))
                     intent.getIntExtra(ConfirmationNotifier.EXTRA_REQUEST, 0) else null
-                if (run != null) serviceScope.launch { run.control?.confirm(choice, expectedKey) }
+                val expectedAskId = intent.getStringExtra(ConfirmationNotifier.EXTRA_ASK_ID)
+                if (run != null) serviceScope.launch { run.control?.confirm(choice, expectedKey, expectedAskId) }
             }
             ACTION_DRAIN_FOLLOWUPS -> drainFollowUps(intent.getStringExtra(EXTRA_CONVERSATION))
         }

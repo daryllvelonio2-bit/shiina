@@ -1,6 +1,9 @@
 package com.example.shiina.capsule
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * P173 persisted capsule shortcut slots (SharedPreferences, real order).
@@ -44,6 +47,29 @@ object CapsuleShortcutsPrefs {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /**
+     * IMP-005: live capsule-enabled state. [RestoreWishSync] combines this
+     * flow, so toggling the capsule in Settings (or the QS tile) reaches the
+     * helper's restore wish without a process restart — previously the host
+     * handed `RestoreWishSync` a frozen one-shot `MutableStateFlow`, so the
+     * wish never changed after process start. Seeded lazily on first read
+     * (needs a Context for the initial persisted value); [setCapsuleEnabled]
+     * and [isCapsuleEnabled] keep it current thereafter, and
+     * [ensureCapsuleEnabledFlow] re-seeds it from disk on host (re)start.
+     */
+    private val _capsuleEnabled = MutableStateFlow(false)
+    private var capsuleEnabledSeeded = false
+
+    val capsuleEnabledFlow: StateFlow<Boolean> = _capsuleEnabled.asStateFlow()
+
+    /** (Re)seed [capsuleEnabledFlow] from the persisted value; called by the host at process start. */
+    fun ensureCapsuleEnabledFlow(context: Context): StateFlow<Boolean> {
+        val persisted = prefs(context).getBoolean(KEY_ENABLED, false)
+        capsuleEnabledSeeded = true
+        _capsuleEnabled.value = persisted
+        return capsuleEnabledFlow
+    }
+
     /** First-run defaults: New chat, Voice call, Teach, Hide. No sample tasks. */
     private val DEFAULT_SLOTS: List<String> = listOf(SLOT_NEW_CHAT, SLOT_VOICE_CALL, SLOT_TEACH, SLOT_HIDE)
 
@@ -81,11 +107,19 @@ object CapsuleShortcutsPrefs {
         saveSlots(context, slots)
     }
 
-    fun isCapsuleEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_ENABLED, false)
+    fun isCapsuleEnabled(context: Context): Boolean {
+        val persisted = prefs(context).getBoolean(KEY_ENABLED, false)
+        if (!capsuleEnabledSeeded) {
+            capsuleEnabledSeeded = true
+            _capsuleEnabled.value = persisted
+        }
+        return persisted
+    }
 
     fun setCapsuleEnabled(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_ENABLED, value).apply()
+        capsuleEnabledSeeded = true
+        _capsuleEnabled.value = value
     }
 
     fun isHoldToTalkEnabled(context: Context): Boolean =

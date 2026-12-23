@@ -3,6 +3,8 @@
 <resources>
     <string name="app_name">Shiina</string>
     <string name="ui_locale">ar</string>
+    <string name="ui_clear">مسح</string>
+    <string name="ui_back">رجوع</string>
     <string name="settings_title">الإعدادات</string>
     <string name="settings_search_hint">بحث في الإعدادات</string>
     <string name="settings_no_match">لا إعدادات مطابقة</string>
