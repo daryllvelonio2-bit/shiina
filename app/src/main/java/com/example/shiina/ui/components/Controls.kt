@@ -321,7 +321,7 @@ fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: 
                 // IMP-065: toggle tick via the Compose haptic instead of
                 // a raw vibrator call (respects the platform haptic setting).
                 haptic.performHapticFeedback(
-                    androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm,
+                    androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress,
                 )
                 onCheckedChange(!checked)
             }
