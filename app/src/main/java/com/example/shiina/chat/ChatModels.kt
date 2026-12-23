@@ -998,6 +998,12 @@ class ChatState(
     /** Retry (message long-press "Retry"): resend this user text as a fresh turn (new bubble, new pending row). */
     fun retryMessage(msg: ChatMsg) {
         if (msg.role != Role.User || msg.text.isBlank()) return
+        // IMP-094: carry the bubble's attachments so a retry of an
+        // attachment turn re-sends the same files, not bare text.
+        if (msg.attachments.isNotEmpty()) {
+            attachments.clear()
+            attachments.addAll(msg.attachments)
+        }
         draft = msg.text
         send()
     }
@@ -1014,7 +1020,14 @@ class ChatState(
         val text = retryTextOf(msg.text)
         if (text.isBlank()) return false
         draft = text
-        quoteText = null
+        // IMP-089/094: restore the turn's quote prefix and attachments so
+        // editing an older message keeps its context and files (the old
+        // code stripped both and cleared the quote).
+        quoteText = com.example.shiina.core.agent.QuoteMessage.parse(msg.text).quote?.text?.takeIf { it.isNotBlank() }
+        if (msg.attachments.isNotEmpty()) {
+            attachments.clear()
+            attachments.addAll(msg.attachments)
+        }
         return true
     }
 
