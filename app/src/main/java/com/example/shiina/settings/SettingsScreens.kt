@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storage
@@ -503,6 +504,28 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
                 subtitle = decisionPick?.let { "$it · ${state.approvalMode}" },
                 value = if (decisionPick == null) "Off" else null,
             ) { onOpenRole("Decision model") }
+        }
+        GroupLabel("Profiles")
+        GroupCard {
+            // IMP-162: one-tap model presets (Coding/Fast/Deep/Privacy +
+            // any you saved). Applying writes the role picks + efforts.
+            var profilesTick by remember { mutableStateOf(0) }
+            val profiles = remember(profilesTick) { ModelProfiles.load(appContext) }
+            profiles.forEachIndexed { idx, profile ->
+                ListRow(
+                    profile.name,
+                    subtitle = listOfNotNull(profile.mainModel, profile.visionModel, profile.lightModel)
+                        .joinToString(" · ").ifBlank { "Default picks" },
+                    first = idx == 0,
+                ) {
+                    ModelProfiles.apply(appContext, profile)
+                    profilesTick++
+                }
+            }
+            ListRow("Save current as profile", subtitle = "Capture today's picks + efforts", icon = Icons.Filled.Save) {
+                ModelProfiles.captureCurrent(appContext, "Profile ${profiles.size - ModelProfiles.BUILTINS.size + 1}")
+                profilesTick++
+            }
         }
         GroupLabel("Generate")
         GroupCard {

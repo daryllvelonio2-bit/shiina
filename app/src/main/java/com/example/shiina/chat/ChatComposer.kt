@@ -151,6 +151,32 @@ fun DockedComposer(
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
             .padding(top = 10.dp, bottom = 6.dp),
     ) {
+        // IMP-167: prompt templates quick-insert — saved tasks as one-tap
+        // drafts ({{blank}} placeholders stay for the blanks dialog).
+        val templates = remember(context) {
+            runCatching { com.example.shiina.tasks.SavedTaskStore.load(context) }.getOrDefault(emptyList())
+        }
+        if (templates.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    .padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                templates.take(8).forEach { task ->
+                    Surface(
+                        color = c.fill, shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.clickable { state.draft = task.instructions },
+                    ) {
+                        Text(
+                            task.name.ifBlank { task.instructions.take(24) },
+                            style = ShiinaType.Caption, color = c.ink,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
         // No in-composer working pill: ChatScreen already shows the running
         // task's real DeskPill (title/phase/elapsed/stop/process) above the
         // composer; a second hardcoded one here duplicated it.
