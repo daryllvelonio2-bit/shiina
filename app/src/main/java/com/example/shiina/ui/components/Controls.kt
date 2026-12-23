@@ -76,6 +76,11 @@ fun PlainPage(
     val scroll = rememberScrollState()
     var containerY by remember { mutableStateOf(0f) }
     val density = LocalDensity.current
+    // IMP-053: system Back on a pushed PlainPage pops via onBack instead
+    // of falling through to the root handler (quit prompt / root pop).
+    if (onBack != null) {
+        androidx.activity.compose.BackHandler { onBack() }
+    }
     // IMP-047: jump instantly under reduced motion instead of animating.
     val reducedMotion = rememberReducedMotion()
     LaunchedEffect(focusKey, focusTargetY, containerY, reducedMotion) {

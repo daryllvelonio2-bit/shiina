@@ -280,7 +280,7 @@ private fun ComposerNote(note: String, onDismiss: () -> Unit) {
         ) {
             Text(note, style = ShiinaType.Hint, color = c.ink, modifier = Modifier.weight(1f))
             Box(
-                modifier = Modifier.size(28.dp).clip(CircleShape).clickable { onDismiss() },
+                modifier = Modifier.size(48.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button) { onDismiss() },
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Filled.Close, contentDescription = "Dismiss", tint = c.ink2, modifier = Modifier.size(14.dp)) }
         }
@@ -610,7 +610,7 @@ private fun ModelChip(state: ChatState, conversationId: String = ChatModelChoice
             Text("✦", style = ShiinaType.Hint, color = c.ink2)
             Spacer(Modifier.width(4.dp))
             Text(state.chatModel ?: "", style = ShiinaType.Hint, color = c.ink2, maxLines = 1, modifier = Modifier.widthIn(max = 120.dp))
-            Box(Modifier.size(28.dp).clip(CircleShape).clickable { state.chatModel = null; ChatModelChoice.save(context, conversationId, null) }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button) { state.chatModel = null; ChatModelChoice.save(context, conversationId, null) }, contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.Close, contentDescription = "Reset model", tint = c.ink2, modifier = Modifier.size(14.dp))
             }
         }
@@ -630,7 +630,7 @@ private fun ThinkingChip(state: ChatState, onShowThinking: () -> Unit) {
                 thinkingEffortLabel(chosen), style = ShiinaType.Hint, color = c.ink2, maxLines = 1,
                 modifier = Modifier.clickable { onShowThinking() },
             )
-            Box(Modifier.size(28.dp).clip(CircleShape).clickable { state.thinkingEffort = null }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button) { state.thinkingEffort = null }, contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.Close, contentDescription = "Reset thinking effort", tint = c.ink2, modifier = Modifier.size(14.dp))
             }
         }

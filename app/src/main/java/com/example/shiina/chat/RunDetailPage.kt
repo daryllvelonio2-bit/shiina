@@ -590,7 +590,7 @@ private fun PipControlButton(
         color = c.surface.copy(alpha = 0.92f), shape = RoundedCornerShape(10.dp),
         shadowElevation = 2.dp,
         border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge),
-        modifier = Modifier.size(34.dp).clickable(onClick = onClick),
+        modifier = Modifier.size(48.dp).clickable(onClick = onClick, role = androidx.compose.ui.semantics.Role.Button),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = description, tint = c.ink, modifier = Modifier.size(18.dp))

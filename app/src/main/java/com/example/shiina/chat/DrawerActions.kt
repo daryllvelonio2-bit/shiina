@@ -527,12 +527,12 @@ fun ReorderButtons(canUp: Boolean, canDown: Boolean, onUp: () -> Unit, onDown: (
         Icon(
             Icons.Filled.KeyboardArrowUp, contentDescription = "Move up",
             tint = if (canUp) LocalShiinaColors.current.ink2 else LocalShiinaColors.current.fill,
-            modifier = Modifier.size(22.dp).clickable(enabled = canUp) { onUp() },
+            modifier = Modifier.size(48.dp).clickable(enabled = canUp, role = androidx.compose.ui.semantics.Role.Button) { onUp() },
         )
         Icon(
             Icons.Filled.KeyboardArrowDown, contentDescription = "Move down",
             tint = if (canDown) LocalShiinaColors.current.ink2 else LocalShiinaColors.current.fill,
-            modifier = Modifier.size(22.dp).clickable(enabled = canDown) { onDown() },
+            modifier = Modifier.size(48.dp).clickable(enabled = canDown, role = androidx.compose.ui.semantics.Role.Button) { onDown() },
         )
     }
 }

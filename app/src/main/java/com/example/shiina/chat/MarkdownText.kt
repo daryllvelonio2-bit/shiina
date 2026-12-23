@@ -301,7 +301,7 @@ private fun ArtifactPreviewSheet(kind: String, body: String, onDismiss: () -> Un
                 Text(kind.uppercase(), style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
                 Icon(
                     Icons.Filled.Close, contentDescription = "Close preview", tint = c.ink3,
-                    modifier = Modifier.size(22.dp).clickable { onDismiss() },
+                    modifier = Modifier.size(48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) { onDismiss() },
                 )
             }
             Spacer(Modifier.height(8.dp))

@@ -953,7 +953,7 @@ private fun ProjectsSection(
         ) {
             Text("Projects", style = ShiinaType.Label, color = c.ink3, modifier = Modifier.weight(1f))
             Box(
-                Modifier.size(36.dp).clip(CircleShape).clickable { onNewProject() },
+                Modifier.size(48.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button) { onNewProject() },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(ShiinaIcons.FolderPlus, contentDescription = "New project", tint = c.ink3, modifier = Modifier.size(20.dp))
