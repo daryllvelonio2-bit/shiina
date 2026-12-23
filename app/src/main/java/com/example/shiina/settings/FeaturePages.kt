@@ -894,13 +894,31 @@ private fun VoiceHubPage(onBack: () -> Unit) {
         Feature.VOICE -> { VoiceCatalogPage(LocalContext.current, onBack = { section = null }); return }
     }
     PlainPage(title = "Voice", onBack = onBack) {
+        // Checklist #30: live values on hub rows — answer "what am I
+        // using?" without opening every section.
+        val hubCtx = LocalContext.current
+        val serviceCount = remember(hubCtx) { com.example.shiina.voice.VoicePrefs.loadCustomServices(hubCtx).size }
+        val packCount = remember(hubCtx) { com.example.shiina.voice.VoicePacksStore.scan(hubCtx).size }
+        val ttsEngine = remember(hubCtx) { com.example.shiina.settings.SettingsPrefs.getTtsEngine(hubCtx) }
         GroupCard {
             ListRow(title = "Speech input", subtitle = "Off, this phone (recognizer and packs) or a provider", first = true, showIcon = false) { section = Feature.SPEECH_MODELS }
-            ListRow(title = "Read aloud", subtitle = "This phone or a provider, voice, speed, when to read", showIcon = false) { section = Feature.VOICE_MODEL }
-            ListRow(title = "Voice services", subtitle = "Custom STT/TTS services and fallback", showIcon = false) { section = Feature.VOICE_SERVICES }
-            ListRow(title = "Voice packs", subtitle = "On-device packs: download and delete", showIcon = false) { section = Feature.VOICE_PACKS }
+            ListRow(
+                title = "Read aloud", subtitle = "This phone or a provider, voice, speed, when to read",
+                value = com.example.shiina.voice.VoicePrefs.getReadAloudTarget(hubCtx).takeIf { it.isNotBlank() }, showIcon = false,
+            ) { section = Feature.VOICE_MODEL }
+            ListRow(
+                title = "Voice services", subtitle = "Custom STT/TTS services and fallback",
+                value = if (serviceCount == 1) "1 service" else "$serviceCount services", showIcon = false,
+            ) { section = Feature.VOICE_SERVICES }
+            ListRow(
+                title = "Voice packs", subtitle = "On-device packs: download and delete",
+                value = if (packCount == 1) "1 pack" else "$packCount packs", showIcon = false,
+            ) { section = Feature.VOICE_PACKS }
             ListRow(title = "Realtime voice", subtitle = "Realtime provider configuration", showIcon = false) { section = Feature.REALTIME_VOICE }
-            ListRow(title = "Voice catalog", subtitle = "Installed speech engines on this phone", showIcon = false) { section = Feature.VOICE }
+            ListRow(
+                title = "Voice catalog", subtitle = "Installed speech engines on this phone",
+                value = ttsEngine, showIcon = false,
+            ) { section = Feature.VOICE }
         }
         RowValue("")
     }
