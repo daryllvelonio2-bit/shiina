@@ -12,6 +12,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +60,9 @@ fun ConversationUsageSheet(state: ChatState, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState()
     val savedCalls = remember { SettingsPrefs.getTokenCalls(context) }
     val savedTokens = remember { SettingsPrefs.getTokenTotal(context) }
+    // IMP-187: per-run + monthly budget caps (blank = unlimited), editable here.
+    var runBudget by remember { mutableStateOf(SettingsPrefs.getRunTokenBudget(context)?.toString() ?: "") }
+    var monthlyBudget by remember { mutableStateOf(SettingsPrefs.getMonthlyTokenBudget(context)?.toString() ?: "") }
     val usedTokens = state.realContextTokens()
     val window = state.effectiveContextWindowTokens()
     val pct = usedTokens?.let { contextPercent(it, window) }
@@ -107,6 +114,36 @@ fun ConversationUsageSheet(state: ChatState, onDismiss: () -> Unit) {
                     else -> "$usedTokens tokens (real, last call; window unknown)"
                 },
             )
+            // IMP-187: budgets. Blank = unlimited. At 80% of the per-run
+            // budget the model is told to wrap up with a summary; at the
+            // monthly cap new sends are refused.
+            UsageRow("Per-run token budget (blank = none)", runBudget.ifBlank { "—" })
+            UsageRow("Monthly token budget (blank = none)", monthlyBudget.ifBlank { "—" })
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Run budget:", style = ShiinaType.Caption, color = c.ink2)
+                Text("Monthly budget:", style = ShiinaType.Caption, color = c.ink2)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BasicTextField(
+                    value = runBudget,
+                    onValueChange = { runBudget = it.filter(Char::isDigit); SettingsPrefs.setRunTokenBudget(context, runBudget.toLongOrNull()) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = ShiinaType.Caption.copy(color = c.ink),
+                    cursorBrush = SolidColor(c.accent),
+                    modifier = Modifier.weight(1f),
+                )
+                BasicTextField(
+                    value = monthlyBudget,
+                    onValueChange = { monthlyBudget = it.filter(Char::isDigit); SettingsPrefs.setMonthlyTokenBudget(context, monthlyBudget.toLongOrNull()) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = ShiinaType.Caption.copy(color = c.ink),
+                    cursorBrush = SolidColor(c.accent),
+                    modifier = Modifier.weight(1f),
+                )
+            }
             Spacer(Modifier.height(24.dp))
         }
     }

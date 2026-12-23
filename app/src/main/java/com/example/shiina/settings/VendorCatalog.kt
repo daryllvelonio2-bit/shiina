@@ -39,6 +39,8 @@ val VENDOR_CATALOG: List<VendorCatalogEntry> = listOf(
     VendorCatalogEntry("Google", ProviderModelFactory.KIND_GEMINI, "Chat"),
     VendorCatalogEntry("NVIDIA NIM", ProviderModelFactory.KIND_NVIDIA_NIM, "Chat"),
     VendorCatalogEntry(ProviderModelFactory.FREE_PROVIDER_NAME, ProviderModelFactory.KIND_ZEN_FREE, "Chat"),
+    // IMP-189: offline local LLM preset (loopback Ollama/llama.cpp seam).
+    VendorCatalogEntry(ProviderModelFactory.LOCAL_PROVIDER_NAME, ProviderModelFactory.KIND_LOCAL, "Chat"),
     VendorCatalogEntry("Custom endpoint", ProviderModelFactory.KIND_OPENAI_COMPAT, "Chat"),
 )
 

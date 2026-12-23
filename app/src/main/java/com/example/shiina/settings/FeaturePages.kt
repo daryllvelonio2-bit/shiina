@@ -110,6 +110,8 @@ object Feature {
     const val FOLDER = "Folder access"
     const val DEVICE_DIRECTORIES = "Device directories"
     const val BACKUP = "Backup & data"
+    const val STORAGE = "Storage & cleanup"
+    const val TOUR = "Getting started tour"
     const val COMPUTER = "Start from a computer"
     const val SHIZUKU = "Shizuku"
     const val ROOT = "Root"
@@ -133,7 +135,7 @@ object Feature {
         VOICE_HUB, SPEECH_MODELS, VOICE_MODEL, VOICE_SERVICES, VOICE_PACKS, REALTIME_VOICE,
         MCP, SKILLS, PERSONA, MEMORY, PROXY, PACE, WEB_SEARCH, ENV_VARS,
         ADVANCED_MODEL, FLOATING, CONNECT, NOTIFICATIONS, DEV, SKIP_ADS, TOKEN, VOICE,
-        APP_ACCESS, PLUGINS, RUNTIME, FOLDER, DEVICE_DIRECTORIES, BACKUP, COMPUTER, SHIZUKU, ROOT, MESSAGING,
+        APP_ACCESS, PLUGINS, RUNTIME, FOLDER, DEVICE_DIRECTORIES, BACKUP, STORAGE, TOUR, COMPUTER, SHIZUKU, ROOT, MESSAGING,
         SOURCE, GUIDE, RELEASES, DOWNLOAD, FEEDBACK, LANGUAGE, IMAGE_MODEL, VIDEO_MODEL, UPDATE,
         // Host-integration mounts (2026-12-15 wave): each key below has a
         // real [FeaturePage] branch mounting its root. Kept in `all` so
@@ -261,6 +263,8 @@ fun FeaturePage(
         // scroll, not an entry-step swap. BACKUP_ZIP stays as an alias
         // key so deep links keep resolving to the same page.
         Feature.BACKUP_ZIP -> BackupHubRoot(onBack)
+        Feature.STORAGE -> com.example.shiina.settings.StorageCleanupRoot(onBack)
+        Feature.TOUR -> com.example.shiina.setup.OnboardingTourRoot(onBack = onBack, onDone = onBack)
         // Checklist #93: one splash-skip owner — the Phone control group
         // (phoneops/PhoneSplashAndScreenOffSection, mounted here under
         // its Phone control title with the splash_skip focus key).

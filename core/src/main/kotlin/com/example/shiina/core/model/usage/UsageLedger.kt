@@ -140,6 +140,23 @@ class UsageLedger(
     fun proactiveCallsToday(): Long = today({ it.purpose == UsagePurpose.Proactive }) { it.calls }
 
     /** Input plus output of the cells selected by [key] in the current local calendar day. */
+    fun tokensThisMonth(): Long {
+        val z = zone()
+        val month = Instant.ofEpochMilli(now()).atZone(z).toLocalDate().withDayOfMonth(1)
+        val start = month.atStartOfDay(z).toInstant().toEpochMilli()
+        val end = month.plusMonths(1).atStartOfDay(z).toInstant().toEpochMilli()
+        return synchronized(lock) {
+            cells.entries.sumOf { (cell, counts) ->
+                if (cell.startMs in start until end) counts.input + counts.output else 0L
+            }
+        }
+    }
+
+    /** IMP-187: true when this month's tokens already reach [monthlyLimit] (null = no cap). */
+    fun monthlyExhausted(monthlyLimit: Long?): Boolean =
+        monthlyLimit != null && tokensThisMonth() >= monthlyLimit
+
+    /** Input plus output of the cells selected by [key] in the current local calendar day. */
     private fun tokensToday(key: (UsageKey) -> Boolean): Long = today(key) { it.input + it.output }
 
     /** Take [amount] from each cell selected by [key] in the current local calendar day and sum them. */

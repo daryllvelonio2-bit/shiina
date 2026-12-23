@@ -419,6 +419,9 @@ class ChatLoopRunner(
             guest = guest,
             // Persistent worker session: whole transcript, untrimmed (see ctor).
             fullHistory = fullHistory,
+            // IMP-187: the per-run token budget from Settings (null = unlimited);
+            // AgentLoop installs the tally so the 80% soft wrap-up applies.
+            tokenBudget = SettingsPrefs.getRunTokenBudget(context.applicationContext),
         )
         // Memory wiring mirrors Shiina's RunPrepStages: the stores are read off
         // the main thread (first access decrypts the memory file), then the
@@ -1262,6 +1265,11 @@ class ChatLoopRunner(
                 tools,
                 basePrompt,
                 maxSteps = AgentLoop.UNLIMITED_STEPS,
+                // IMP-190: per-app/per-action safety rules from Settings.
+                safetyPolicies = SafetyPolicyStore.load(context.applicationContext),
+                // IMP-188: step checkpoints under filesDir/run-checkpoints so an
+                // interrupted run offers "Resume from step N" on relaunch.
+                checkpointDir = java.io.File(context.applicationContext.filesDir, "run-checkpoints"),
                 knowledge = knowledgeStore,
                 screenMaps = null,
                 verifier = null,

@@ -385,7 +385,9 @@ fun SettingsHome(
             SettingsHomeRow("Language & appearance", state.language, icon = ShiinaIcons.Moon) { onOpen(SettingsRoute.Appearance) },
         ),
         listOf(
-            SettingsHomeRow("Backup & data", icon = ShiinaIcons.Data) { onOpen(SettingsRoute.Backup) },
+            SettingsHomeRow("Backup & data", icon = ShiinaIcons.Data) { onOpen(SettingsRoute.Backup) }
+            SettingsHomeRow("Storage & cleanup", icon = ShiinaIcons.Data) { onPlaceholder(Feature.STORAGE) }
+            SettingsHomeRow("Getting started tour", icon = ShiinaIcons.Sparkles) { onPlaceholder(Feature.TOUR) },
             SettingsHomeRow("Advanced", icon = ShiinaIcons.Sliders) { onOpen(SettingsRoute.Advanced) },
         ),
         listOf(
@@ -514,6 +516,47 @@ fun AdvancedSettings(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
             // would be a dead claim ahead of the page's live switches.
             ListRow("Developer options", icon = ShiinaIcons.Sliders) { onPlaceholder(Feature.DEV) }
             ListRow("Environment variables", subtitle = "Sealed values for scripts and tools", icon = ShiinaIcons.Sliders, value = envValue, chevron = true) { onPlaceholder(Feature.ENV_VARS) }
+        }
+        // IMP-197: app lock toggle + areas (system credential, no stored PIN).
+        run {
+            val lockPrefs = remember(appContext) { AppLockPrefs(appContext) }
+            var lockOn by remember(appContext) { mutableStateOf(lockPrefs.enabled) }
+            var lockAreas by remember(appContext) { mutableStateOf(lockPrefs.areas) }
+            var lockNote by remember(appContext) { mutableStateOf<String?>(null) }
+            GroupLabel("Security")
+            GroupCard {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("App Lock", style = ShiinaType.Body, color = LocalShiinaColors.current.ink)
+                        Text(
+                            if (AppLockGate.deviceSecure(appContext)) "Require fingerprint or device PIN for ${lockAreas.joinToString(", ") { Area.label(it) }}."
+                            else "No secure lock screen set — set a PIN, pattern, or fingerprint in system Security settings first.",
+                            style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+                        )
+                    }
+                    ShiinaSwitch(lockOn, onCheckedChange = { on ->
+                        if (on && !AppLockGate.deviceSecure(appContext)) {
+                            lockNote = "No secure lock screen is set, so App Lock cannot be enabled. Open Security settings to set one."
+                            runCatching { appContext.startActivity(AppLockGate.secureLockSettingsIntent()) }
+                        } else {
+                            lockOn = on; lockPrefs.enabled = on; lockNote = null
+                        }
+                    })
+                }
+                Area.LABELS.forEach { (key, label) ->
+                    val on = key in lockAreas
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, style = ShiinaType.Body, color = LocalShiinaColors.current.ink, modifier = Modifier.weight(1f))
+                        ShiinaSwitch(on, onCheckedChange = { checked ->
+                            lockAreas = if (checked) lockAreas + key else lockAreas - key
+                            lockPrefs.areas = lockAreas
+                        })
+                    }
+                }
+                if (lockNote != null) {
+                    Text(lockNote!!, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                }
+            }
         }
     }
 }
@@ -675,6 +718,30 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
                     state.decisionModel = null
                     state.approvalMode = "Ask"
                     onBack()
+                }
+            }
+            Spacer(Modifier.height(ShiinaSpacing.lg))
+            // IMP-190: per-app / per-action safety rules below the global mode.
+            GroupLabel("Per-app safety")
+            GroupCard {
+                val policies = remember(context) { SafetyPolicyStore.load(context) }
+                val emailAsk = policies?.alwaysAsk("com.google.android.gm") == true
+                val notesAuto = policies?.autoAllows("com.google.android.keep", null, payment = false, irreversible = false) == true
+                RadioRow("Email: always ask", if (emailAsk) "On" else "Off", selected = emailAsk) {
+                    val next = (policies ?: com.example.shiina.core.safety.gate.SafetyPolicies.EMPTY)
+                    val kept = next.rules.filterNot { it.app == "com.google.android.gm" }
+                    val updated = if (!emailAsk) kept + com.example.shiina.core.safety.gate.SafetyRule(
+                        "com.google.android.gm", null, com.example.shiina.core.safety.gate.SafetyRuleAction.ALWAYS_ASK,
+                    ) else kept
+                    SafetyPolicyStore.save(context, com.example.shiina.core.safety.gate.SafetyPolicies(updated))
+                }
+                RadioRow("Notes: auto-allow", if (notesAuto) "On" else "Off", selected = notesAuto) {
+                    val next = (policies ?: com.example.shiina.core.safety.gate.SafetyPolicies.EMPTY)
+                    val kept = next.rules.filterNot { it.app == "com.google.android.keep" }
+                    val updated = if (!notesAuto) kept + com.example.shiina.core.safety.gate.SafetyRule(
+                        "com.google.android.keep", null, com.example.shiina.core.safety.gate.SafetyRuleAction.AUTO_ALLOW,
+                    ) else kept
+                    SafetyPolicyStore.save(context, com.example.shiina.core.safety.gate.SafetyPolicies(updated))
                 }
             }
             Spacer(Modifier.height(ShiinaSpacing.lg))

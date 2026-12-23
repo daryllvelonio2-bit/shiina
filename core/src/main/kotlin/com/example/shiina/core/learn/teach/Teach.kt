@@ -67,6 +67,8 @@ data class TeachStep(
     val needsClarification: Boolean,
     val correction: String? = null,
     val explanation: String? = null,
+    /** IMP-185: typed text the user marked as a reusable input, e.g. "query" for {{query}}. Null = ordinary typed step. */
+    val varName: String? = null,
 )
 
 @Serializable
@@ -88,6 +90,20 @@ data class TeachSession(
 
 /** The user's main screen. Other screens (tasks on a virtual screen) are not recorded. */
 const val TEACH_MAIN_DISPLAY = 0
+
+/** IMP-185: a valid parameterized-variable name, without the braces. */
+val TEACH_VAR_NAME = Regex("[a-z][a-z0-9_]{0,23}")
+
+/**
+ * IMP-185: replace every {{name}} placeholder in [text] from [values];
+ * unknown names stay literal so a missing test value is visible, never guessed.
+ */
+fun teachSubstituteVars(text: String, values: Map<String, String>): String =
+    TEACH_VAR_REGEX.replace(text) { m ->
+        values[m.groupValues[1].lowercase()] ?: m.value
+    }
+
+val TEACH_VAR_REGEX = Regex("\\{\\{([A-Za-z][A-Za-z0-9_]*)\\}\\}")
 
 private const val MAX_STEPS = 24
 private const val CLICK_DEDUP_MS = 400L
@@ -156,6 +172,19 @@ object TeachTrace {
             correction = (nextCorrection as? Note.Ok)?.text,
             explanation = (nextExplanation as? Note.Ok)?.text,
         )
+        return TeachEdit.Ok(session.copy(steps = session.steps.map { if (it.id == id) updated else it }))
+    }
+
+    /**
+     * IMP-185: mark a typed step as a parameterized input. Blank or invalid
+     * names clear the marker; a sensitive stored note can never become a
+     * variable (its typed text was never saved).
+     */
+    fun setVariable(session: TeachSession, id: Int, name: String?): TeachEdit {
+        val step = session.step(id) ?: return TeachEdit.Missing
+        if (step.sensitiveOmitted) return TeachEdit.Secret
+        val cleaned = name?.trim()?.lowercase()?.takeIf { TEACH_VAR_NAME.matches(it) }
+        val updated = step.copy(varName = cleaned)
         return TeachEdit.Ok(session.copy(steps = session.steps.map { if (it.id == id) updated else it }))
     }
 
@@ -254,6 +283,7 @@ fun teachLine(step: TeachStep): String {
         TeachKind.LongClick -> if (target != null) "long-pressed \"$target\"" else "long-pressed once, with no reliable UI node"
         TeachKind.Type -> when {
             step.sensitiveOmitted -> "typed at a protected input location (not saved)"
+            step.varName != null -> "typed {{" + step.varName + "}} in \"" + (target ?: "an unnamed input location") + "\""
             target != null -> "typed text in \"$target\" (text not saved)"
             else -> "typed text at an unnamed input location (text not saved)"
         }
@@ -269,6 +299,16 @@ fun teachLine(step: TeachStep): String {
         step.correction?.let { append(". [your correction] ").append(it) }
         step.explanation?.let { append(". [your explanation] ").append(it) }
     }
+}
+
+object TeachReplay {
+    /** Dry-run lines for [route]: parameter placeholders substituted from [values]; no step executes. */
+    fun dryRun(route: TeachRoute, values: Map<String, String>): List<String> =
+        route.steps.mapIndexed { i, step -> "${i + 1}. ${teachSubstituteVars(step.text, values)}" }
+
+    /** Variable names in first-use order across the session steps. */
+    fun variables(session: TeachSession): List<String> =
+        session.steps.mapNotNull { it.varName }.distinct()
 }
 
 object TeachSkill {
@@ -330,7 +370,10 @@ object TeachDraft {
         appendLine("- Opening a browser, tapping the address bar, typing, tapping search: write \"open <link> directly\" or \"search for <query> on <site>\"; the link and keywords come from the request at use time and were not saved in the demonstration.")
         appendLine("- Tapping an input box, typing, submitting: combine into one step \"type <content> and submit\".")
         appendLine("- Write only the entry points, concrete buttons, options, criteria and stop conditions that really decide the outcome; do not write waiting, repeated scrolling or meaningless back-navigation.")
-        appendLine("Typed text was not saved. Do not invent coordinates, passwords, verification codes or payment content.")
+        appendLine("- Typed text was not saved. Do not invent coordinates, passwords, verification codes or payment content.")
+        // IMP-185: parameters are placeholders, not demonstration values.
+        val vars = TeachReplay.variables(session)
+        if (vars.isNotEmpty()) appendLine("Parameters (fill at use time, never invent a value): ${vars.joinToString(", ") { "{{$it}}" }}")
         appendLine("Every step comes from the same demonstration. Sources are only: observed, your correction, your explanation. An unwritten entry point must not be inferred to be nonexistent.")
         if (session.truncated) appendLine("There were many steps; only the first ${session.steps.size} were kept.")
         route.steps.forEachIndexed { i, step -> appendLine("${i + 1}. ${step.text}") }
@@ -351,6 +394,9 @@ object TeachDraft {
             appendLine("## Steps")
             if (route.steps.isEmpty()) appendLine("(No steps were left to look at)")
             route.steps.forEachIndexed { i, step -> appendLine("${i + 1}. ${step.text}") }
+            // IMP-185: name the parameters so a later run fills them instead of guessing.
+            val vars = TeachReplay.variables(session)
+            if (vars.isNotEmpty()) appendLine("Parameters: ${vars.joinToString(", ") { "{{$it}}" }} (supplied at use time)")
             appendLine("These are entry-point clues and operating strategy, not a coordinate macro.")
             appendLine(TeachSkill.NOT_ABSENT)
             appendLine("## Common pitfalls")

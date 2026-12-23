@@ -76,6 +76,41 @@ object ProviderModelFactory {
     const val KIND_NVIDIA_NIM = "NvidiaNim"
 
     /**
+     * IMP-189: offline local LLM. No native GGUF/MediaPipe runtime ships
+     * in this build, so "Local / On-device" is honestly two transport
+     * seams over the existing OpenAI-compatible adapter:
+     * - [LOCAL_TRANSPORT_LOOPBACK]: an Ollama/llama.cpp server already
+     *   running on this device at 127.0.0.1:11434 (or a user URL) —
+     *   real calls, no key, works offline once that server is up.
+     * - [LOCAL_TRANSPORT_SANDBOX]: a GGUF runner inside the sandbox —
+     *   the seam exists (settings + factory branch) but the runtime is
+     *   not bundled, so building it fails honestly with
+     *   [LocalRuntimeUnavailable] instead of pretending to chat.
+     * Either way nothing is faked: a missing loopback server surfaces
+     * as the adapter's normal network error.
+     */
+    const val KIND_LOCAL = "Local"
+
+    /** Display name of the local provider everywhere in visuals. */
+    const val LOCAL_PROVIDER_NAME = "Local / On-device"
+
+    /** Default loopback endpoint for a local Ollama/llama.cpp server. */
+    const val LOCAL_BASE_URL = "http://127.0.0.1:11434/v1"
+
+    /** Transport seam: loopback HTTP server (Ollama/llama.cpp). */
+    const val LOCAL_TRANSPORT_LOOPBACK = "loopback"
+
+    /** Transport seam: bundled in-sandbox GGUF runner (not shipped in this build). */
+    const val LOCAL_TRANSPORT_SANDBOX = "sandbox"
+
+    /** Thrown when a local build needs the in-sandbox runtime, which this build does not bundle. */
+    class LocalRuntimeUnavailable(val transport: String) :
+        IllegalStateException("Local LLM transport '$transport' is not bundled in this build; use the loopback server transport.")
+
+    /** Whether [transport] runs without a bundled native runtime in this build. */
+    fun localTransportAvailable(transport: String): Boolean = transport == LOCAL_TRANSPORT_LOOPBACK
+
+    /**
      * Zen's anonymous free tier ("Free (in sandbox)"): [ZenFreeModel] over the
      * in-sandbox Bun forwarder ([ZenFreeTransport]). The stored base URL is only the
      * form preset / kind inference signal — calls go to the loopback forwarder, and the
@@ -322,6 +357,19 @@ object ProviderModelFactory {
         val key = provider.apiKey.trim()
         val poolKeys = keyPoolKeys(provider)
         return when (kind) {
+            // IMP-189: local / on-device. The loopback seam speaks the
+            // OpenAI-compatible wire protocol with no key; the sandbox
+            // seam has no bundled runtime and refuses honestly.
+            KIND_LOCAL -> {
+                val transport = localTransportOf(provider)
+                if (!localTransportAvailable(transport)) throw LocalRuntimeUnavailable(transport)
+                OpenAiCompatModel(
+                    baseUrl, null, model, caps, http,
+                    headers = headers,
+                    reasoningEffort = reasoningEffort,
+                    providerNameValue = provider.name,
+                )
+            }
             // Zen free tier: the in-sandbox Bun forwarder ([ZenFreeModel]) — the stored
             // key and base URL are ignored; the route always sends `public` to Zen's
             // inference endpoint through the forwarder's loopback port.
@@ -383,6 +431,7 @@ object ProviderModelFactory {
         return when {
             // Stored rows saved before the rename may still carry the old name.
             ("opencode" in n && "free" in n) || n == FREE_PROVIDER_NAME.lowercase() || "opencode.ai/inference" in u -> KIND_ZEN_FREE
+            n == LOCAL_PROVIDER_NAME.lowercase() || "127.0.0.1:11434" in u || "localhost:11434" in u -> KIND_LOCAL
             "nvidia" in n || "integrate.api.nvidia.com" in u -> KIND_NVIDIA_NIM
             "anthropic" in n || "anthropic" in u -> KIND_ANTHROPIC
             "google" in n || "gemini" in n || "generativelanguage" in u -> KIND_GEMINI
@@ -397,6 +446,7 @@ object ProviderModelFactory {
         KIND_ZEN_FREE -> ZenFreeCatalog.ids.first()
         KIND_NVIDIA_NIM -> NVIDIA_NIM_DEFAULT_MODELS.first()
         KIND_OPENAI_RESPONSES -> "gpt-5-mini"
+        KIND_LOCAL -> "llama3.1"
         else -> "gpt-5-mini"
     }
 
@@ -407,6 +457,7 @@ object ProviderModelFactory {
         KIND_ZEN_FREE -> ZEN_FREE_BASE_URL
         KIND_NVIDIA_NIM -> NVIDIA_NIM_BASE_URL
         KIND_OPENAI_RESPONSES -> "https://api.openai.com/v1"
+        KIND_LOCAL -> LOCAL_BASE_URL
         else -> "https://api.openai.com/v1"
     }
 
@@ -417,6 +468,7 @@ object ProviderModelFactory {
         KIND_ZEN_FREE -> ZenFreeCatalog.ids
         KIND_NVIDIA_NIM -> NVIDIA_NIM_DEFAULT_MODELS
         KIND_OPENAI_RESPONSES -> listOf("gpt-5-mini", "gpt-5")
+        KIND_LOCAL -> listOf("llama3.1", "qwen2.5")
         else -> listOf("gpt-5-mini")
     }
 
@@ -439,6 +491,20 @@ object ProviderModelFactory {
      * the provider itself reported.
      */
     suspend fun fetchModels(baseUrl: String, apiKey: String, kind: String): ModelListResult {
+        // IMP-189: the local loopback server lists its own models the same
+        // way as any OpenAI-compatible endpoint (GET /models, no key).
+        if (kind == KIND_LOCAL) {
+            val catalog = ModelCatalog(http)
+            val result = catalog.openAiCompat(baseUrlFor(kind, baseUrl), null)
+            return when (result) {
+                is ModelListResult.Ok -> result.copy(
+                    models = result.models.ifEmpty {
+                        defaultModelsForKind(kind).map { ListedModel(id = it, toolCalls = true, chat = true) }
+                    },
+                )
+                is ModelListResult.Failed -> result
+            }
+        }
         // Zen free tier: the model set is fixed by the gateway and declared in
         // [ZenFreeCatalog]; listing it needs no credential and no network call (a live
         // fetch against Zen with `public` would also surface paid models this route
@@ -711,6 +777,7 @@ object ProviderModelFactory {
         val url = saved.trim().trimEnd('/')
         return when {
             url.isBlank() -> defaultBaseUrlForKind(kind)
+            kind == KIND_LOCAL && url.isBlank() -> LOCAL_BASE_URL
             kind == KIND_ANTHROPIC && "api.openai.com" in url -> defaultBaseUrlForKind(kind)
             kind == KIND_GEMINI && "api.openai.com" in url -> defaultBaseUrlForKind(kind)
             kind == KIND_NVIDIA_NIM && "api.openai.com" in url -> defaultBaseUrlForKind(kind)
@@ -718,6 +785,23 @@ object ProviderModelFactory {
             else -> url
         }
     }
+
+    /** The local transport seam a stored provider uses (IMP-189); loopback by default. */
+    fun localTransportOf(provider: StoredProvider): String =
+        provider.kind.takeIf { it == LOCAL_TRANSPORT_SANDBOX } ?: LOCAL_TRANSPORT_LOOPBACK
+
+    /** A saved "Local / On-device" provider for the loopback seam (no key needed). Pure. */
+    fun localProvider(baseUrl: String = LOCAL_BASE_URL, model: String = "llama3.1"): StoredProvider =
+        StoredProvider(
+            name = LOCAL_PROVIDER_NAME,
+            baseUrl = baseUrl.trim().ifBlank { LOCAL_BASE_URL },
+            apiKey = "",
+            models = listOf(model).filter { it.isNotBlank() },
+            kind = KIND_LOCAL,
+        )
+
+    /** Whether [provider] is the local/on-device preset (IMP-189). Pure. */
+    fun isLocalProvider(provider: StoredProvider): Boolean = kindOf(provider) == KIND_LOCAL
 
     private fun isNvidiaNim(kind: String, baseUrl: String): Boolean =
         kind == KIND_NVIDIA_NIM || "integrate.api.nvidia.com" in baseUrl.lowercase()

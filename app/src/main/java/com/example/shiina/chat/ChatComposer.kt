@@ -865,6 +865,10 @@ fun PlusSheet(
     /** Fill [text] into the composer for editing (P92 baseline); ChatScreen
      *  wraps this with the replace-draft confirm and the blanks dialog. */
     onFillDraft: (String) -> Unit = {},
+    /** IMP-192: older clipboard copies (newest first); tapping one re-pastes it. */
+    clipboardHistory: List<String> = emptyList(),
+    /** IMP-192: quick-ask in one tap (instruction + [text] sent together). */
+    onQuickAsk: (String, String) -> Unit = { _, _ -> },
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
@@ -955,6 +959,41 @@ fun PlusSheet(
                     onToggle = onToggleRecent,
                     onMore = { showPhotos = true },
                 )
+            }
+            // IMP-192: smart quick-ask chips + clipboard history, above the rows.
+            // The newest history entry (or the live clipboard when empty) is the
+            // text the chips act on; older entries re-paste on tap.
+            val liveClip = remember { runCatching { ClipboardReader.text(context) }.getOrNull() }
+            val quickAskSource = clipboardHistory.firstOrNull() ?: liveClip
+            if (!quickAskSource.isNullOrBlank()) {
+                Text("Quick ask about clipboard:", style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 10.dp))
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (chip in QuickAsk.chips(quickAskSource)) {
+                        Text(
+                            chip.label,
+                            style = ShiinaType.Caption,
+                            color = c.accent,
+                            modifier = Modifier.clip(RoundedCornerShape(50))
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                    onDismiss()
+                                    onQuickAsk(chip.instruction, quickAskSource)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+            if (clipboardHistory.isNotEmpty()) {
+                Text("Clipboard history:", style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 10.dp))
+                clipboardHistory.take(5).forEach { entry ->
+                    Text(
+                        entry.replace("\n", " ").take(80),
+                        style = ShiinaType.Caption, color = c.ink2,
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button) { onDismiss(); onFillDraft(entry) }
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
             Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {

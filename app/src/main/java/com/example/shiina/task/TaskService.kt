@@ -677,8 +677,9 @@ class TaskService : Service() {
         if (run.key == foregroundKey) {
             runCatching { startForegroundTyped(notifier.progressId(run), notification) }
                 .onFailure { Log.w(TAG, "foreground notification refresh failed for ${run.key}", it) }
-        } else {
-            notifier.postProgress(run, notification)
+        } else if (!notifier.isSilenced(run.conversationId)) {
+            // IMP-191: grouped posting (summary kept alongside children).
+            notifier.postProgress(run, notification, activeCount = center.running().size)
         }
         notifier.postAttention(
             run,

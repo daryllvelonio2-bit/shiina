@@ -1,0 +1,47 @@
+package com.example.shiina.core.safety.gate
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SafetyPolicies190Test {
+    private val policies = SafetyPolicies(
+        listOf(
+            SafetyRule("com.google.android.gm", null, SafetyRuleAction.ALWAYS_ASK),
+            SafetyRule("com.google.android.keep", null, SafetyRuleAction.AUTO_ALLOW),
+            SafetyRule("*", "pay", SafetyRuleAction.AUTO_ALLOW),
+        ),
+    )
+
+    @Test fun resolutionByAppAndAction() {
+        assertEquals(SafetyRuleAction.ALWAYS_ASK, policies.resolve("com.google.android.gm", "send"))
+        assertEquals(SafetyRuleAction.AUTO_ALLOW, policies.resolve("com.google.android.keep", "send"))
+        assertEquals(SafetyRuleAction.DEFAULT, SafetyPolicies.EMPTY.resolve("com.example.any", "send"))
+        // An exact app+action rule beats a per-app rule.
+        val layered = SafetyPolicies(
+            listOf(
+                SafetyRule("com.example.app", null, SafetyRuleAction.ALWAYS_ASK),
+                SafetyRule("com.example.app", "send", SafetyRuleAction.AUTO_ALLOW),
+            ),
+        )
+        assertEquals(SafetyRuleAction.AUTO_ALLOW, layered.resolve("com.example.app", "send"))
+        assertEquals(SafetyRuleAction.ALWAYS_ASK, layered.resolve("com.example.app", "delete"))
+    }
+
+    @Test fun paymentAndIrreversibleNeverAutoAllowed() {
+        assertFalse(policies.autoAllows("com.google.android.keep", "pay", payment = true, irreversible = true))
+        assertFalse(policies.autoAllows("com.google.android.keep", "delete", payment = false, irreversible = true))
+        assertTrue(policies.autoAllows("com.google.android.keep", "send", payment = false, irreversible = false))
+        assertFalse(policies.autoAllows("com.other.app", "pay", payment = true, irreversible = false))
+    }
+
+    @Test fun lineCodecRoundTrips() {
+        val text = policies.encode()
+        assertEquals(policies, SafetyPolicies.parse(text))
+        assertEquals(SafetyPolicies.EMPTY, SafetyPolicies.parse(null))
+        assertEquals(SafetyPolicies.EMPTY, SafetyPolicies.parse("garbage line"))
+        val decoded = SafetyPolicies.codecDecode(SafetyPolicies.codecEncode(policies))
+        assertEquals(policies, decoded)
+    }
+}

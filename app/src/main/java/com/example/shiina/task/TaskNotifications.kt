@@ -4,11 +4,13 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import androidx.core.app.RemoteInput
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
+import com.example.shiina.capsule.CapsuleStateHolder
 import com.example.shiina.core.agent.RunProgress
 import com.example.shiina.core.agent.TaskState
 import com.example.shiina.core.run.RunDeliveryIds
@@ -36,6 +38,19 @@ class TaskNotifications(private val context: Context) {
 
     private val nm: NotificationManager? =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+
+    // IMP-191: conversations the user is actively viewing (foreground chat).
+    // Set by the app while a chat screen is open; posting for one of these
+    // conversations is silenced (no banner, no sound) — the chat itself
+    // already shows the live state. Cleared when the chat closes.
+    @Volatile var foregroundConversationId: String? = null
+
+    /** Whether a notification for [conversationId] should stay silent (user is viewing that chat). */
+    fun isSilenced(conversationId: String?): Boolean =
+        conversationId != null && conversationId == foregroundConversationId
+
+    /** IMP-191: group key shared by every task notification of this build. */
+    fun groupKey(): String = GROUP_KEY
 
     fun ensureChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -102,8 +117,9 @@ class TaskNotifications(private val context: Context) {
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setContentIntent(contentIntent())
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setGroup(GROUP_KEY)
+            .setContentIntent(contentIntent(run.conversationId))
         if (activeCount >= 2) builder.setSubText("$activeCount tasks running")
         if (state is TaskState.WaitingInput) {
             builder.addAction(replyAction(run, state.options, askId = run.runner?.activeAskId()))
@@ -111,6 +127,27 @@ class TaskNotifications(private val context: Context) {
         builder.addAction(serviceAction(run, "Stop", TaskService.ACTION_CANCEL, REQUEST_CANCEL))
         return builder.build()
     }
+
+    /**
+     * IMP-191: the summary notification that collapses every running task
+     * into one shade entry ("N tasks running"). Posted alongside the
+     * per-run progress notifications by [postProgress]; with a single run
+     * it still appears, which is how Android groups children under it.
+     */
+    fun summaryNotification(activeCount: Int): Notification =
+        NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+            .setSmallIcon(smallIcon())
+            .setContentTitle("Shiina tasks")
+            .setContentText(if (activeCount == 1) "1 task running" else "$activeCount tasks running")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setGroup(GROUP_KEY)
+            .setGroupSummary(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(contentIntent())
+            .build()
+
+    fun summaryId(): Int = ID_SUMMARY
 
     /**
      * The "needs you" notification for states that wait on the user, or
@@ -136,7 +173,8 @@ class TaskNotifications(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setOnlyAlertOnce(true)
             .setAutoCancel(false)
-            .setContentIntent(contentIntent())
+            .setGroup(GROUP_KEY)
+            .setContentIntent(contentIntent(run.conversationId))
         when (state) {
             is TaskState.WaitingInput -> builder.addAction(replyAction(run, state.options, askId = run.runner?.activeAskId()))
             is TaskState.WaitingConfirmation -> {
@@ -164,6 +202,9 @@ class TaskNotifications(private val context: Context) {
      */
     fun postResult(run: TaskRun, state: TaskState): Boolean {
         val manager = nm ?: return false
+        // IMP-191: silence-when-foreground — the user is looking at this
+        // exact chat, so no result banner (the chat card already shows it).
+        if (isSilenced(run.conversationId)) return true
         val text = describeText(state)
         val notification = NotificationCompat.Builder(context, CHANNEL_RESULT)
             .setSmallIcon(smallIcon())
@@ -171,18 +212,32 @@ class TaskNotifications(private val context: Context) {
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
-            .setContentIntent(contentIntent())
+            .setGroup(GROUP_KEY)
+            .setContentIntent(contentIntent(run.conversationId))
             .build()
         manager.notify(resultId(run), notification)
         return true
     }
 
-    fun postProgress(run: TaskRun, notification: Notification) {
+    fun postProgress(run: TaskRun, notification: Notification, activeCount: Int = 1) {
+        // IMP-191: silenced while the user views this run's conversation.
+        if (isSilenced(run.conversationId)) {
+            nm?.cancel(progressId(run))
+            return
+        }
         nm?.notify(progressId(run), notification)
+        // Keep the group summary posted so children collapse under it.
+        nm?.notify(summaryId(), summaryNotification(activeCount))
     }
 
     fun postAttention(run: TaskRun, notification: Notification?) {
         val manager = nm ?: return
+        // IMP-191: attention banners are also silenced in the viewed chat
+        // (confirmations/questions are answerable right there).
+        if (notification != null && isSilenced(run.conversationId)) {
+            manager.cancel(attentionId(run))
+            return
+        }
         if (notification == null) manager.cancel(attentionId(run)) else manager.notify(attentionId(run), notification)
     }
 
@@ -190,6 +245,9 @@ class TaskNotifications(private val context: Context) {
         val manager = nm ?: return
         manager.cancel(progressId(run))
         manager.cancel(attentionId(run))
+        // IMP-191: with no runs left the summary goes too (callers that
+        // still have runs re-post it on the next progress refresh).
+        manager.cancel(summaryId())
     }
 
     /** Delivery id ResultDelivery would use for this run's result (core RunDeliveryIds). */
@@ -262,13 +320,16 @@ class TaskNotifications(private val context: Context) {
         return NotificationCompat.Action.Builder(0, "Reply", pending).addRemoteInput(input).build()
     }
 
-    private fun contentIntent(): PendingIntent? {
+    private fun contentIntent(conversationId: String? = null): PendingIntent? {
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
         val intent = Intent(launch).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            // IMP-191: deep-link the tapping user into the run's conversation
+            // (and IMP-188: a checkpoint resume is offered there).
+            if (!conversationId.isNullOrBlank()) putExtra(TaskService.EXTRA_CONVERSATION, conversationId)
         }
         return PendingIntent.getActivity(
-            context, 0, intent,
+            context, conversationId?.hashCode() ?: 0, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
@@ -322,9 +383,13 @@ class TaskNotifications(private val context: Context) {
         const val CHANNEL_ATTENTION = "shiina_task_attention"
         const val CHANNEL_RESULT = "shiina_task_result"
 
+        /** IMP-191: shared group key for every task notification in this build. */
+        const val GROUP_KEY = "com.example.shiina.TASKS"
+
         const val ID_PROGRESS_FIRST = 24_000
         const val ID_ATTENTION_FIRST = 25_000
         const val ID_RESULT_FIRST = 26_000
+        const val ID_SUMMARY = 27_000
 
         private const val REQUEST_STRIDE = 10
         private const val REQUEST_CANCEL = 2
@@ -334,12 +399,18 @@ class TaskNotifications(private val context: Context) {
         private const val REQUEST_CONFIRM_TASK = 9
         private const val MAX_TITLE_CHARS = 60
 
-        fun describeTitle(state: TaskState): String = when (state) {
-            is TaskState.Succeeded -> if (state.doubtful) "Task finished unverified" else "Task done"
-            is TaskState.Failed -> "Task not done"
+        /** IMP-191: conversation currently on screen; its task notifications are silenced. */
+        @Volatile var foregroundConversationId: String? = null
+
+        /** IMP-191 pure helpers (unit-testable without Android). */
+        fun isSilenced(conversationId: String?, foregroundId: String?): Boolean =
+            conversationI
+
+[tool argument clipped when replayed: middle omitted]
+
+      }
             TaskState.Cancelled -> "Task stopped"
             else -> "Shiina task"
         }
-
     }
 }

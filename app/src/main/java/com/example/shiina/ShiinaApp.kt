@@ -929,6 +929,11 @@ fun ShiinaRoot() {
             // twice on top of the fitted window. IME insets are deliberately
             // not consumed: screens that need them (chat, terminal) apply
             // imePadding themselves.
+            // IMP-196: reconnect banner sits above every route (hidden while
+            // running/never paired). Retry re-attaches without redoing setup.
+            Column(Modifier.fillMaxSize()) {
+                com.example.shiina.cap.phone.setup.ReconnectBanner()
+                Box(Modifier.weight(1f)) {
             AnimatedContent(
                 modifier = Modifier.fillMaxSize()
                     .consumeWindowInsets(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
@@ -1211,11 +1216,13 @@ fun ShiinaRoot() {
                     // Route.Providers stays as an alias mount so saved
                     // stacks, open_providers, and Route.* targets resolve;
                     // its Add provider now goes straight to the directory.
-                    Route.ModelsParity, Route.Providers -> com.example.shiina.settings2.ModelsParityRoot(
+                    Route.ModelsParity, Route.Providers -> com.example.shiina.settings.AppLockGateHost("Providers") {
+                    com.example.shiina.settings2.ModelsParityRoot(
                         onBack = { pop() },
                         onAddProvider = { push(Route.AddProvider) },
                         onPlaceholder = { push(Route.Feature, it) },
                     )
+                    }
                     Route.Recommendations -> com.example.shiina.settings2.RecommendationsRoot(
                         onBack = { pop() },
                         onOpenMainModel = { push(Route.RolePicker, "Main model") },
@@ -1322,11 +1329,13 @@ fun ShiinaRoot() {
                     // per-app section); Splash/screen-off/recovery live on
                     // Phone control. Route.AppPace stays as an alias of the
                     // same page so saved stacks/deep links keep resolving.
-                    Route.PhoneOps, Route.AppPace -> com.example.shiina.phoneops.PhoneOpsRoot(
+                    Route.PhoneOps, Route.AppPace -> com.example.shiina.settings.AppLockGateHost("PhoneOps") {
+                    com.example.shiina.phoneops.PhoneOpsRoot(
                         state = settings,
                         onBack = { pop() },
                         focusKey = entry.param.takeIf { it.isNotBlank() },
                     )
+                    }
                     Route.AppAccess -> AppAccessScreen(onBack = { pop() })
                     Route.SelfCheck -> SelfCheckRoot(onBack = { pop() })
                     // Checklist #65/#66: one "Language & appearance" page —
@@ -1386,6 +1395,14 @@ fun ShiinaRoot() {
                         }
                         // A5: every key routes through FeaturePage; unknown keys get its
                         // honest "not part of this build" page (settings/FeaturePages.kt).
+                        // IMP-197: sensitive Feature pages gate behind the device credential.
+                        val lockArea = when (feature) {
+                            Feature.MEMORY -> "Memory"
+                            Feature.BACKUP, Feature.BACKUP_ZIP -> "Backup & data"
+                            else -> null
+                        }
+                        if (lockArea != null) {
+                            com.example.shiina.settings.AppLockGateHost(lockArea) {
                         FeaturePage(
                             feature, settings,
                             onBack = { pop() },
@@ -1443,6 +1460,18 @@ fun ShiinaRoot() {
                                 }
                             },
                         )
+                            }
+                        } else {
+                            FeaturePage(
+                                feature, settings, onBack = { pop() },
+                                onOpenAddProvider = { push(Route.AddProvider) },
+                                onOpenFeature = { key -> push(Route.Feature, key) },
+                                onOpenRole = { push(Route.RolePicker, it) },
+                                onOpenDirectory = { push(Route.Files, it) },
+                                remoteHost = remoteHost,
+                                onOpenTaskLog = { push(Route.McpTaskLog) },
+                            )
+                        }
                     }
                     // Drawer destinations whose screens are built by other
                     // agents in parallel: the route is real and carries the
@@ -1626,7 +1655,9 @@ fun ShiinaRoot() {
                     )
                 }
                 }
+                }
             }
+        }
         }
 
         if (createProjectOpen) {

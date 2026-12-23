@@ -15,7 +15,10 @@ import kotlin.coroutines.CoroutineContext
  * though the token usage page still records them. In-memory only, thread-safe.
  */
 class RunUsageTally(val tokenBudget: Long? = null, val cost: RunCost? = null) : AbstractCoroutineContextElement(Key) {
-    companion object Key : CoroutineContext.Key<RunUsageTally>
+    companion object Key : CoroutineContext.Key<RunUsageTally> {
+        /** IMP-187: percent at which the model is told to wrap up instead of spending to the hard cap. */
+        const val SOFT_PERCENT = 80
+    }
 
     init { require(tokenBudget == null || tokenBudget > 0) }
 
@@ -48,6 +51,12 @@ class RunUsageTally(val tokenBudget: Long? = null, val cost: RunCost? = null) : 
         val limit = tokenBudget ?: return
         val used = totalTokens()
         if (used >= limit) throw ModelError.TaskBudgetExceeded(limit, used)
+    }
+
+    /** IMP-187: soft warning threshold reached (80% of the token budget). */
+    fun softBudgetReached(percent: Int = SOFT_PERCENT): Boolean {
+        val limit = tokenBudget ?: return false
+        return totalTokens() * 100 >= limit * percent
     }
 
     /** Current totals, as one [RunEvent.ModelCalls] in the run record. */

@@ -153,6 +153,10 @@ data class SettingsSnapshot(
     val diagnosticsLog: Boolean = false,
     val tokenCalls: Int = 0,
     val tokenTotal: Int = 0,
+    /** IMP-187: per-run token budget applied to new runs (null/0 = unlimited). */
+    val runTokenBudget: Long? = null,
+    /** IMP-187: monthly token cap across all purposes (null/0 = unlimited). */
+    val monthlyTokenBudget: Long? = null,
 )
 
 /**
@@ -547,6 +551,16 @@ object SettingsPrefs {
     fun setAnimations(context: Context, value: Boolean) =
         update(context) { it.copy(animations = value) }
 
+    /** IMP-187: per-run token budget for new runs; null = unlimited. */
+    fun getRunTokenBudget(context: Context): Long? = snapshot(context).runTokenBudget
+    fun setRunTokenBudget(context: Context, value: Long?) =
+        update(context) { it.copy(runTokenBudget = value?.takeIf { v -> v > 0 }) }
+
+    /** IMP-187: monthly token cap; null = unlimited. */
+    fun getMonthlyTokenBudget(context: Context): Long? = snapshot(context).monthlyTokenBudget
+    fun setMonthlyTokenBudget(context: Context, value: Long?) =
+        update(context) { it.copy(monthlyTokenBudget = value?.takeIf { v -> v > 0 }) }
+
     /** Every known channel with the stored state merged in; disconnected when nothing is stored. */
     fun channels(context: Context): List<ChannelConnection> = withStoredChannels(snapshot(context).channels)
 
@@ -633,6 +647,9 @@ fun toJson(s: SettingsSnapshot, cipher: KeyCipher?): String {
     o.put("diagnosticsLog", s.diagnosticsLog)
     o.put("tokenCalls", s.tokenCalls)
     o.put("tokenTotal", s.tokenTotal)
+    // IMP-187: blank/0 simply absent, like the nullable fields above.
+    s.runTokenBudget?.takeIf { it > 0 }?.let { o.put("runTokenBudget", it) }
+    s.monthlyTokenBudget?.takeIf { it > 0 }?.let { o.put("monthlyTokenBudget", it) }
     return o.toString()
 }
 
@@ -742,6 +759,8 @@ fun fromJson(raw: String?, cipher: KeyCipher?): SettingsSnapshot {
             diagnosticsLog = o.optBoolean("diagnosticsLog", false),
             tokenCalls = maxOf(0, o.optInt("tokenCalls", 0)),
             tokenTotal = maxOf(0, o.optInt("tokenTotal", 0)),
+            runTokenBudget = o.optLong("runTokenBudget", 0).takeIf { it > 0 },
+            monthlyTokenBudget = o.optLong("monthlyTokenBudget", 0).takeIf { it > 0 },
         )
     }.getOrDefault(SettingsSnapshot())
 }

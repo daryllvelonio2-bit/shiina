@@ -235,6 +235,13 @@
             </intent-filter>
         </receiver>
         <receiver
+            android:name=".tasks.DigestAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.shiina.tasks.DIGEST_ALARM" />
+            </intent-filter>
+        </receiver>
+        <receiver
             android:name=".tasks.PlanBootReceiver"
             android:exported="true">
             <intent-filter>

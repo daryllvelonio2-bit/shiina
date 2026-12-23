@@ -149,6 +149,16 @@ fun ChatScreen(
         }
     }
 
+    // IMP-191: silence task notifications for the conversation on screen.
+    androidx.compose.runtime.DisposableEffect(conversationId) {
+        com.example.shiina.task.TaskNotifications.foregroundConversationId = conversationId
+        onDispose {
+            if (com.example.shiina.task.TaskNotifications.foregroundConversationId == conversationId) {
+                com.example.shiina.task.TaskNotifications.foregroundConversationId = null
+            }
+        }
+    }
+
     /**
      * Attaches the really-picked URIs, up to what still fits, and reports what
      * could not be attached instead of attaching something invented.
@@ -269,7 +279,22 @@ fun ChatScreen(
     fun pasteClipboard() {
         val text = ClipboardReader.text(context)
         if (text == null) { composerNote = "The clipboard has nothing to paste."; return }
+        // IMP-192: remember each pasted text in the clipboard history.
+        ClipboardHistory.remember(context, text)
+        state.draf
+
+[tool argument clipped when replayed: middle omitted]
+
+     // IMP-192: re-paste an older history entry into the draft.
+    fun pasteHistory(text: String) {
         state.draft = if (state.draft.isBlank()) text else state.draft.trimEnd() + "\n" + text
+    }
+
+    /** IMP-192: quick-ask — combine an instruction with clipboard/history text and send in one tap. */
+    fun quickAskSend(instruction: String, text: String) {
+        if (text.isBlank()) { composerNote = "Nothing to ask about yet — copy something first."; return }
+        state.draft = "$instruction\n\n$text"
+        state.send()
     }
 
     // The final answer replaces the streamed preview bubble one-for-one (one
@@ -873,6 +898,9 @@ fun ChatScreen(
             onFiles = { pickFiles() },
             onGrantFolder = { grantFolderLauncher() },
             onClipboard = { pasteClipboard() },
+            // IMP-192: clipboard history + quick-ask chips in the + sheet.
+            clipboardHistory = remember { ClipboardHistory.load(context) },
+            onQuickAsk = { instruction, text -> quickAskSend(instruction, text) },
             onFillDraft = { text -> fillDraftGuarded(text) },
         )
     }
@@ -1083,6 +1111,26 @@ private fun EmptyChat(state: ChatState) {
             style = EmptyGreeting,
             color = c.ink, textAlign = TextAlign.Center,
         )
+        // IMP-200: first-run sample prompts fill the composer (never auto-send).
+        // Shown only before a model is configured; dismissed keys stay hidden.
+        val modelConfigured = remember(context) {
+            runCatching { com.example.shiina.settings.ProviderStore.loadMainModel(context) != null }
+                .getOrDefault(false)
+        }
+        if (!modelConfigured) {
+            Column(
+                Modifier.padding(top = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                com.example.shiina.setup.SamplePrompts.visible(modelConfigured = false, dismissed = emptySet())
+                    .forEach { sample ->
+                        EmptyIdeaChip(
+                            Idea(sample.key, sample.title, sample.prompt, com.example.shiina.ui.theme.ShiinaIcons.Sparkles),
+                        ) { state.requestFillDraft(sample.prompt) }
+                    }
+            }
+        }
         AnimatedVisibility(
             visible = !typing && ideas.isNotEmpty(),
             enter = fadeIn(tween(240)) + expandVertically(tween(320)),

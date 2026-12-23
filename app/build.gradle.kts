@@ -130,4 +130,18 @@ dependencies {
     // P2 memory tests run the SQLite store over JDBC on the JVM (the shipped
     // app uses Android's framework SQLite through the same seam).
     testImplementation(libs.sqlite.jdbc)
+    // IMP-198: instrumented a11y/screenshot regression seams run on the
+    // emulator in CI; Robolectric covers the same Compose trees on the JVM
+    // for fast local signal (no emulator needed for those).
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.compose.ui.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
 }

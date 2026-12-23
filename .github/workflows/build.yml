@@ -3,6 +3,7 @@ name: build
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 # The release step publishes the APK this build produced, so the app's own
@@ -49,7 +50,7 @@ jobs:
           # so Android accepts the APK as an update and the in-app updater can
           # tell newer from current.
           SHIINA_BUILD_NUMBER: ${{ github.run_number }}
-        run: ./gradlew :app:assembleDebug --build-cache --console=plain
+        run: ./gradlew :app:assembleDebug :core:test :app:testDebugUnitTest --build-cache --console=plain
       - uses: actions/upload-artifact@v4
         with:
           name: shiina-debug-apk
@@ -60,7 +61,7 @@ jobs:
       # digest/size, then hands it to Android's installer. Only the newest 3
       # releases are kept; older ones (and their tags) are deleted.
       - name: Publish release
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -83,3 +84,43 @@ jobs:
             | while IFS= read -r OLD_TAG; do
                 [ -n "$OLD_TAG" ] && gh release delete "$OLD_TAG" --yes --cleanup-tag
               done
+
+  # IMP-198: accessibility + screenshot regression on an emulator.
+  # Runs the instrumented seams in app/src/androidTest (a11y smoke for
+  # LanguagePickerPage + FreeDownloadPage, golden capture) plus the
+  # EvalHarnessTest file-store checks. Screenshot diffing is threshold-based
+  # (see ci/screenshot-regression/README) — goldens are compared when a
+  # baseline exists, otherwise captured as artifacts for review. Emulator
+  # boot is the slow step; tests themselves are seconds.
+  a11y-screenshot:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run instrumented a11y/screenshot + eval harness tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: ./gradlew :app:connectedDebugAndroidTest --tests "com.example.shiina.a11yregression.*" --tests "com.example.shiina.evalharness.*" --console=plain
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshot-goldens
+          path: |
+            app/build/outputs/androidTest-results/**
+            app/build/outputs/screenshots/**
+          if-no-files-found: ignore

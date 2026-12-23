@@ -116,7 +116,7 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
         )
         Spacer(Modifier.height(8.dp))
         ShiinaButton(
-            text = "Export diagnostics bundle",
+            text = "Export redacted diagnostics .zip",
             enabled = diagStored > 0 || screenStored > 0,
             large = false,
             onClick = {
@@ -139,7 +139,7 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
             onClick = { confirmClear = true },
         )
         Spacer(Modifier.height(4.dp))
-        FooterNote("Copy puts the device facts, the full stored log (JSON, oldest first) and the agent-screen log on the clipboard. Clear deletes both in-memory rings and their files.")
+        FooterNote("Copy puts the device facts, the full stored log (JSON, oldest first) and the agent-screen log on the clipboard. Export redacted diagnostics .zip shares device facts, self-check, both logs and the last failed run (all secrets redacted). Clear deletes both in-memory rings and their files.")
     }
 
     if (confirmClear) {

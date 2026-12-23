@@ -1,0 +1,115 @@
+package com.example.shiina.notifications
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.example.shiina.core.proactive.NoticeRecord
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+
+/**
+ * IMP-194 digest prefs: morning/evening times + last-delivered marks.
+ * Stored beside ProactivePrefs in its own file so the existing store
+ * shape is untouched. Defaults off: digest only runs when enabled.
+ */
+class DigestPrefs(context: Context) {
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    var enabled: Boolean
+        get() = prefs.getBoolean(ENABLED, false)
+        set(v) { prefs.edit().putBoolean(ENABLED, v).apply() }
+
+    var morning: String
+        get() = prefs.getString(MORNING, "08:00") ?: "08:00"
+        set(v) { prefs.edit().putString(MORNING, v).apply() }
+
+    var evening: String
+        get() = prefs.getString(EVENING, "20:00") ?: "20:00"
+        set(v) { prefs.edit().putString(EVENING, v).apply() }
+
+    var lastMorningDay: Long
+        get() = prefs.getLong(LAST_MORNING, Long.MIN_VALUE)
+        set(v) { prefs.edit().putLong(LAST_MORNING, v).apply() }
+
+    var lastEveningDay: Long
+        get() = prefs.getLong(LAST_EVENING, Long.MIN_VALUE)
+        set(v) { prefs.edit().putLong(LAST_EVENING, v).apply() }
+
+    companion object {
+        const val FILE = "proactive_digest"
+        private const val ENABLED = "digest_enabled"
+        private const val MORNING = "digest_morning"
+        private const val EVENING = "digest_evening"
+        private const val LAST_MORNING = "digest_last_morning_day"
+        private const val LAST_EVENING = "digest_last_evening_day"
+    }
+}
+
+/** Pure digest composition/scheduling logic (JVM-testable, no Context). */
+object ProactiveDigest {
+
+    enum class Slot(val label: String) { MORNING("Morning digest"), EVENING("Evening digest") }
+
+    fun parseTime(raw: String): LocalTime? = runCatching { LocalTime.parse(raw.trim()) }.getOrNull()
+
+    /** Next slot instant strictly after [nowMs]; null when both times are unparsable. */
+    fun nextSlotMs(nowMs: Long, morning: String, evening: String, zone: ZoneId = ZoneId.systemDefault()): Long? {
+        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        val times = listOfNotNull(parseTime(morning), parseTime(evening))
+        if (times.isEmpty()) return null
+        var best: Long? = null
+        for (dayOffset in 0L..1L) {
+            val date = today.plusDays(dayOffset)
+            for (t in times) {
+                val ms = date.atTime(t).atZone(zone).toInstant().toEpochMilli()
+                if (ms > nowMs && (best == null || ms < best)) best = ms
+            }
+        }
+        return best
+    }
+
+    /** Which slot (if any) is due at [nowMs] and not yet delivered for its day. */
+    fun dueSlot(nowMs: Long, morning: String, evening: String, lastMorningDay: Long, lastEveningDay: Long, zone: ZoneId = ZoneId.systemDefault()): Slot? {
+        val zoned = Instant.ofEpochMilli(nowMs).atZone(zone)
+        val day = zoned.toLocalDate().toEpochDay()
+        val nowT = zoned.toLocalTime()
+        val m = parseTime(morning)
+        val e = parseTime(evening)
+        // Evening wins when both are past-due (after 20:00 it is the evening briefing).
+        if (e != null && !nowT.isBefore(e) && lastEveningDay != day) return Slot.EVENING
+        if (m != null && !nowT.isBefore(m) && lastMorningDay != day) return Slot.MORNING
+        return null
+    }
+
+    /** Grouped card text: counts per package, then newest-first lines. Source links = package names (notifications carry no URLs to invent). */
+    fun compose(slot: Slot, records: List<NoticeRecord>, appLabel: (String) -> String = { it }): String? {
+        if (records.isEmpty()) return null
+        val byPkg = records.groupBy { it.packageName }
+        return buildString {
+            append("**${slot.label}** — ${records.size} notification${if (records.size == 1) "" else "s"}")
+            append("\n\nBy source:\n")
+            byPkg.entries.sortedByDescending { it.value.size }.forEach { (pkg, rs) ->
+                append("- ${appLabel(pkg)} ($pkg): ${rs.size}\n")
+            }
+            append("\nLatest:\n")
+            records.sortedByDescending { it.postedAtMs }.take(20).forEach { r ->
+                val title = NoticeLineText.oneLine(r.title).ifBlank { appLabel(r.packageName) }
+                val body = NoticeLineText.oneLine(r.said)
+                append("\n- ").append(title)
+                if (body.isNotBlank() && body != title) append(" — ").append(body.take(140))
+                append(" (").append(appLabel(r.packageName)).append(")")
+            }
+            if (records.size > 20) append("\n\n…and ${records.size - 20} more.")
+            append("\n\nLow-priority notices grouped here instead of interrupting you one by one. Open Read notifications to act on them.")
+        }
+    }
+
+    /** Low-priority = not flagged hints keys when flags are known; empty flag set keeps all. */
+    fun lowPriority(records: List<NoticeRecord>, flaggedKeys: Set<String>): List<NoticeRecord> =
+        if (flaggedKeys.isEmpty()) records else records.filter { it.key !in flaggedKeys }
+}
+
+internal object NoticeLineText {
+    fun oneLine(s: String): String = s.replace(Regex("\\s+"), " ").trim()
+}

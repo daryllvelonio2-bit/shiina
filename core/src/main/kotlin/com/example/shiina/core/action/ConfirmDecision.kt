@@ -6,6 +6,8 @@ import com.example.shiina.core.safety.gate.IrrevAction
 import com.example.shiina.core.safety.gate.Irreversible
 import com.example.shiina.core.safety.gate.IrreversibleDetector
 import com.example.shiina.core.safety.gate.Permit
+import com.example.shiina.core.safety.gate.SafetyPolicies
+import com.example.shiina.core.safety.gate.SafetyRuleAction
 import com.example.shiina.core.screen.uistate.ScreenSnapshot
 import com.example.shiina.core.screen.uistate.interfacesOrNull
 import com.example.shiina.core.tool.ToolDispatcher
@@ -51,6 +53,8 @@ class ConfirmDecision(
     private val autonomous: Boolean = false,
     /** Shiina's own package name: write operations targeting it are never done (it does not tap consent or change settings for itself). */
     private val selfPackage: String? = null,
+    /** IMP-190: per-app / per-action safety overrides; ALWAYS_ASK forces asking, AUTO_ALLOW skips it (never for pay/irreversible). Null = global mode only. */
+    private val policies: SafetyPolicies? = null,
 ) {
     /**
      * When the step just judged is an outward action (send, submit: after the judgment matches and it is allowed), the site or app it is on (see [OutwardPacing.siteOf]);
@@ -95,6 +99,20 @@ class ConfirmDecision(
         val hit = IrreversibleDetector.classify(target, checked, snap, fresh)
         val risk = risks.assess(verb, hit) { fresh ?: snap }
         outwardSite = outward(hit, fresh ?: snap)
+        // IMP-190: per-app/per-action overrides. ALWAYS_ASK forces the
+        // approval path below; AUTO_ALLOW skips it, but never for a
+        // payment or an irreversible hit (enforced in SafetyPolicies).
+        val pkg = (fresh ?: snap)?.packageName
+        val actionName = hit?.action?.name
+        if (policies != null) {
+            val irreversible = hit != null
+            if (policies.autoAllows(pkg, actionName, risk.payment, irreversible)) return Decision.Clear
+            if (policies.alwaysAsk(pkg, actionName) && hit == null && risk.ask == null) {
+                // Force one ask for an otherwise-clear step in this app.
+                val forced = Irreversible(IrrevAction.other, pkg ?: tool)
+                return Decision.Required(forced, null)
+            }
+        }
         approve(tool, checked, origin, hit, risk, fresh ?: snap, typing, seen)?.let { return it }
         if (hit != null || !IrreversibleDetector.unresolved(target, checked, snap, fresh)) return Decision.Clear
         return if (policy.refuseUnresolved) Decision.Unresolved else Decision.Traced(unresolvedDetail(args, aim.readAgeMs, fresh != null))

@@ -1227,6 +1227,31 @@ class ChatState(
     }
 
     /**
+     * IMP-188: checkpoints of interrupted runs under filesDir/run-checkpoints,
+     * newest first. The chat card offers "Resume from step N" for one of
+     * these; tapping it re-sends the goal with the checkpointed history
+     * (the loop continues after step N instead of repeating 1..N-1). Pure
+     * file listing — the resume itself goes through the normal send path.
+     */
+    fun availableCheckpoints(): List<com.example.shiina.core.agent.AgentCheckpoint> {
+        val base = java.io.File(appContext.filesDir, "run-checkpoints")
+        if (!base.isDirectory) return emptyList()
+        return base.listFiles().orEmpty()
+            .mapNotNull { dir -> com.example.shiina.core.agent.AgentCheckpointCodec.load(dir) }
+            .filter { it.conversationId == activeId }
+            .sortedByDescending { it.atMs }
+    }
+
+    /** IMP-188: resume [cp] by re-sending its goal; the loop seed is the stored history. */
+    fun resumeCheckpoint(cp: com.example.shiina.core.agent.AgentCheckpoint): Boolean {
+        if (working) return false
+        if (cp.conversationId != activeId) return false
+        fillDraft(cp.goal)
+        send()
+        return true
+    }
+
+    /**
      * IMP-165 companion: the old regenerate behaviour — copy the chat from
      * before this answer into a new conversation and send its words there.
      * Kept for the "New chat · send again" menu entry.
@@ -1386,6 +1411,14 @@ class ChatState(
 
     fun send() {
         if (!canSend) return
+        // IMP-187: monthly token cap — refuse new sends once this month's
+        // ledger tokens reach the cap; the draft stays untouched.
+        val monthlyCap = SettingsPrefs.getMonthlyTokenBudget(appContext)
+        if (monthlyCap != null && runCatching {
+                com.example.shiina.notifications.ProactiveTriageHooks.sharedLedger(appContext).monthlyExhausted(monthlyCap)
+            }.getOrDefault(false)) {
+            return
+        }
         // IMP-065: light confirmation tick. ChatState is not Compose-aware;
         // the vibrator service is enough and never throws on main-safe path.
         runCatching {

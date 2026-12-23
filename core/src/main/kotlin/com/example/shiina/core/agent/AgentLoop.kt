@@ -137,6 +137,8 @@ class AgentLoop(
     internal val confirmations: ConfirmationGate? = ConfirmationGate(),
     /** Ask / Autonomous (if switched to autonomous mid-task, applies from the next step); ask by default. */
     internal val approvals: ApprovalSettings = ApprovalSettings.ASK,
+    /** IMP-190: per-app / per-action safety overrides for this run. */
+    internal val safetyPolicies: com.example.shiina.core.safety.gate.SafetyPolicies? = null,
     /**
      * Auto mode (Models › Decision model › Auto): answers confirmations with
      * the decision model instead of waiting for the user. Returning null
@@ -159,6 +161,10 @@ class AgentLoop(
     internal val clock: () -> Long = System::currentTimeMillis,
     /** Large/small model split; only used when flags.lightSteps is on. */
     router: ModelRouter? = null,
+    /** IMP-188: where step checkpoints are written (null = no checkpointing). */
+    internal val checkpointDir: java.io.File? = null,
+    /** IMP-188: history + starting step for a resumed run; consumed once by [loop]. */
+    internal var resumeFrom: AgentCheckpoint? = null,
     /** Model for planning task stages ([stages]) (lightweight model); null uses the main model. */
     internal val stagePlanner: ChatModel? = null,
     /** Route matching for experience replay; only used when flags.replay is on. */
@@ -400,6 +406,15 @@ class AgentLoop(
         } finally {
             tools.taskEnded()
             if (!endRecorded) emit(ended(end))
+            // IMP-188: a terminal end retires the checkpoint; anything else
+            // (cancellation/process death) leaves it for the resume offer.
+            if (end is TaskState.Terminal) {
+                val dir = checkpointDir
+                val runId = activeRunId
+                if (dir != null && runId != null) {
+                    runCatching { AgentCheckpointCodec.clear(checkpointDir(base = dir, runId = runId)) }
+                }
+            }
             inbox?.close()
         }
     }
@@ -556,7 +571,7 @@ class AgentLoop(
         val recorder = ActionRecorder(sink, clock, saveScreen = { id, png -> sink.media(activeRunId, id, png) })
         val executor = ActionExecutor(tools, guards, confirmations, gate = ::awaitGate, recorder = recorder, offScreen = tools.offScreenGuard(), approvals = approvals,
             provenance = provenance,
-            selfPackage = selfPackage, autonomous = autonomous, pacing = outwardPacing, onScreenAction = stages?.let { it::action })
+            selfPackage = selfPackage, autonomous = autonomous, pacing = outwardPacing, policies = safetyPolicies, onScreenAction = stages?.let { it::action })
         media.clear()
         gapsNudged = false
         interruptedStep = 0
@@ -564,7 +579,16 @@ class AgentLoop(
         // All context besides the user's own words is generated through it: uniform envelope, uniform budget
         ctx = ContextBuilder(ContextBudget.forWindow(effectiveContextTokens), zone = zone)
         val (history, labels) = prepareHistory(opening)
-        return LoopSession(opening, offer, allToolNames, guards, recorder, executor, history, labels, inbox).run()
+        // IMP-188: a resumed run starts from the stored history instead of
+        // re-preparing the opening; the loop then continues at the next step.
+        val resumed = resumeFrom
+        resumeFrom = null
+        if (resumed != null) {
+            history.clear()
+            history += resumedHistory(resumed)
+            emit(RunEvent.State(now(), "checkpoint_resumed", resumed.step.toString()))
+        }
+        return LoopSession(opening, offer, allToolNames, guards, recorder, executor, history, labels, inbox, resumed?.step ?: 0).run()
     }
 
     /** State shared by model turns and tool execution within one run; each suspension phase manages its own temporaries. */
@@ -578,6 +602,7 @@ class AgentLoop(
         private val history: MutableList<Message>,
         private val labels: Map<String, String>,
         private val inbox: RunInbox?,
+        private val resumedStep: Int = 0,
     ) {
         private val task = opening.task
         private var note = ""
@@ -594,6 +619,8 @@ class AgentLoop(
         private var languageNudged = false
         private var beforeAcceptNudged = false
         private var beforeAcceptCalls = 0
+        // IMP-187: the 80% soft-budget wrap-up notice is injected once per run.
+        private var budgetWrapUpNudged = false
         // A reply with a leaked tool call as text was just sent back once (see [LeakedToolCall]); calling tools normally resets this
         private var leakNudged = false
         // Since the last call whose result itself said the change succeeded (tools declare committed on the result, see [ToolExecution.committed]: saving a mini-app, recording an entry or undoing a batch, writing memory, changing a scheduled task, and Shiina's own settings), no call has failed yet.
@@ -635,13 +662,32 @@ class AgentLoop(
         suspend fun run(): TaskState {
             replayOpening()
             openingMark("replay")
-            for (step in 1..maxSteps) {
+            // IMP-188: resumed runs continue after the checkpointed step.
+            for (step in (resumedStep + 1)..maxSteps) {
                 val end = runStep(step)
                 if (end != null) return end
+                checkpoint(step)
             }
             appendSteers(history, inbox)
             offer.refresh()
             return finalTurn(task, history, offer.current, maxSteps + 1, labels, place, recorder, facts(), inbox, progress)
+        }
+
+        /** IMP-188: persist a checkpoint after a completed step (best-effort, never fails the run). */
+        private fun checkpoint(step: Int) {
+            val dir = checkpointDir ?: return
+            val runId = activeRunId ?: return
+            if (step > AgentCheckpoint.MAX_CHECKPOINT_STEPS) return
+            val cp = agentCheckpoint(
+                runId = runId,
+                conversationId = activeThreadId,
+                goal = task,
+                step = step,
+                history = history.toList(),
+                atMs = now(),
+                note = note.take(200),
+            )
+            runCatching { AgentCheckpointCodec.save(checkpointDir(base = dir, runId = runId), cp) }
         }
 
         private suspend fun replayOpening() {
@@ -654,6 +700,22 @@ class AgentLoop(
 
         private suspend fun runStep(step: Int): TaskState? {
             appendSteers(history, inbox)
+            // IMP-187: at 80% of the per-run token budget, tell the model to
+            // wrap up with a closing summary instead of spending to the hard
+            // cap and being cut off mid-tool. Once per run; the hard cap in
+            // RunUsageTally.checkBudget still aborts past 100%.
+            if (!budgetWrapUpNudged) {
+                val tally = currentCoroutineContext()[RunUsageTally]
+                if (tally != null && tally.softBudgetReached()) {
+                    budgetWrapUpNudged = true
+                    emit(RunEvent.State(now(), "budget_wrap_up", RunUsageTally.SOFT_PERCENT.toString()))
+                    history += ctx.notice(
+                        "token_budget",
+                        "You have used about ${RunUsageTally.SOFT_PERCENT}% of this task's token budget. " +
+                            "Wrap up now: give a closing summary of what is done and what remains, instead of starting new steps.",
+                    )
+                }
+            }
             if (maxSteps != Int.MAX_VALUE) TurnPolicy.beforeStep(TurnSnapshot(step, maxSteps))?.let { history += ctx.notice(it.source, it.text) }
             appendRuntimeState(history, place, labels, step, progress.pending(step, afterFirstTool = firstToolStep == step - 1))
             _state.value = TaskState.Running(step, note, progress = progress.state(step))

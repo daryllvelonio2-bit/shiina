@@ -64,8 +64,10 @@ class ActionExecutor(
     /** The gap between two outward actions (send, submit) done in a row on the same site or app (see [OutwardPacing]); no wait by default. */
     private val pacing: OutwardPacing = OutwardPacing.Off,
     private val onScreenAction: ((Verb?, JsonObject, ToolExecution) -> Unit)? = null,
+    /** IMP-190: per-app / per-action safety overrides (see ConfirmDecision). */
+    private val policies: com.example.shiina.core.safety.gate.SafetyPolicies? = null,
 ) {
-    private val decision = ConfirmDecision(tools, confirmations, approvals, recorder = recorder, provenance = provenance, selfPackage = selfPackage, autonomous = autonomous)
+    private val decision = ConfirmDecision(tools, confirmations, approvals, recorder = recorder, provenance = provenance, selfPackage = selfPackage, autonomous = autonomous, policies = policies)
     private val pass = ActionPass()
 
     /** A confirmation gate is configured (payment can proceed with the user's consent). */

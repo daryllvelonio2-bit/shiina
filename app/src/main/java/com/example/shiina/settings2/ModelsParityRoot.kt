@@ -42,6 +42,8 @@ import com.example.shiina.settings.DecisionModelStore
 import com.example.shiina.settings.DeviceExtras
 import com.example.shiina.settings.Feature
 import com.example.shiina.settings.KeyPoolKeys
+import com.example.shiina.settings.FallbackChainBuilder
+import com.example.shiina.settings.LatencyBenchmark
 import com.example.shiina.settings.ModelGroupStore
 import com.example.shiina.settings.ProviderModelFactory
 import com.example.shiina.settings.ProviderStore
@@ -113,6 +115,20 @@ fun ModelsParityRoot(
     var ttsPick by remember(context, providersVersion) { mutableStateOf(SettingsPrefs.getTtsModel(context)) }
 
     var selectedProvider by remember { mutableStateOf<String?>(null) }
+    // IMP-193: latency benchmark state (measured TTFT per pick, failures flagged).
+    var latencyBusy by remember { mutableStateOf(false) }
+    var latencyResults by remember { mutableStateOf<List<FallbackChainBuilder.Measured>>(emptyList()) }
+    var latencyNote by remember { mutableStateOf<String?>(null) }
+    fun runLatency(picks: List<Pair<com.example.shiina.settings.StoredProvider, String>>) {
+        if (latencyBusy || picks.isEmpty()) return
+        latencyBusy = true
+        latencyNote = null
+        scope.launch {
+            val results = withContext(Dispatchers.IO) { LatencyBenchmark.measureAll(picks) }
+            latencyResults = results
+            latencyBusy = false
+        }
+    }
     // Checklist #48: provider removal kept its confirm (the former
     // ProvidersPage dialog, verbatim) instead of deleting on first tap.
     var pendingDelete by remember { mutableStateOf<StoredProvider?>(null) }
@@ -481,6 +497,68 @@ fun ModelsParityRoot(
             }
         }
         ParitySection("Fallbacks", "Fallbacks" in expanded, { toggle("Fallbacks") }) {
+            // IMP-193: benchmark over main + fallback chain, suggested order, apply as group.
+            val benchPicks = remember(providers, mainModel, fallbackChain) {
+                val main = ProviderStore.primaryModel(context)
+                listOfNotNull(main) + fallbackChain
+            }
+            ShiinaButton(
+                if (latencyBusy) "Testing latency…" else "Test latency",
+                onClick = { runLatency(benchPicks) },
+                enabled = !latencyBusy && benchPicks.isNotEmpty(),
+                large = false,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            if (latencyResults.isNotEmpty()) {
+                val ordered = FallbackChainBuilder.suggestOrder(latencyResults)
+                ordered.forEachIndexed { idx, m ->
+                    ListRow(
+                        FallbackChainBuilder.summaryLine(m),
+                        subtitle = com.example.shiina.settings.FreeProvider.tag(m.provider),
+                        value = when {
+                            !m.ok -> "Failed"
+                            idx == 0 -> "Suggested primary"
+                            else -> "#${idx + 1}"
+                        },
+                        valueTone = if (!m.ok) ValueTone.Bad else ValueTone.Plain,
+                        chevron = false,
+                    )
+                }
+                if (ordered.any { it.ok }) {
+                    ShiinaButton(
+                        "Save suggested fallback group",
+                        onClick = {
+                            ModelGroupStore.save(
+                                context,
+                                FallbackChainBuilder.groupFromMeasured("auto-fallback", "Auto fallback (latency)", latencyResults),
+                            )
+                            groupsVersion++
+                            latencyNote = "Saved group “Auto fallback (latency)” — fastest ok models first, failures disabled."
+                        },
+                        large = false,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                    ShiinaButton(
+                        "Use fastest as main model",
+                        onClick = {
+                            val best = ordered.firstOrNull { it.ok }
+                            if (best != null) {
+                                ProviderStore.saveMainModel(context, best.model)
+                                providersVersion++
+                                latencyNote = "Main model set to ${best.model} (${best.ttftMs} ms TTFT)."
+                            }
+                        },
+                        large = false,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            if (latencyNote != null) {
+                Text(
+                    latencyNote!!, style = ShiinaType.Caption, color = c.ink2,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
             if (fallbackChain.isEmpty()) {
                 HonestEmptyRow(
                     "No fallback models",
@@ -539,6 +617,43 @@ fun ModelsParityRoot(
                 }
             }
             if (providers.any { it.models.isNotEmpty() }) {
+                ShiinaButton(
+                    "Test latency (group members)",
+                    onClick = {
+                        val picks = providers.flatMap { provider ->
+                            provider.models.filter { it.isNotBlank() }.map { provider to it }
+                        }
+                        runLatency(picks)
+                    },
+                    enabled = !latencyBusy,
+                    large = false,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                if (latencyResults.isNotEmpty()) {
+                    FallbackChainBuilder.suggestOrder(latencyResults).forEachIndexed { idx, m ->
+                        ListRow(
+                            FallbackChainBuilder.summaryLine(m),
+                            value = if (!m.ok) "Failed" else "#${idx + 1}",
+                            valueTone = if (!m.ok) ValueTone.Bad else ValueTone.Plain,
+                            chevron = false,
+                        )
+                    }
+                    if (latencyResults.any { it.ok }) {
+                        ShiinaButton(
+                            "Save suggested fallback group",
+                            onClick = {
+                                ModelGroupStore.save(
+                                    context,
+                                    FallbackChainBuilder.groupFromMeasured("auto-fallback", "Auto fallback (latency)", latencyResults),
+                                )
+                                groupsVersion++
+                                latencyNote = "Saved group “Auto fallback (latency)”."
+                            },
+                            large = false,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                }
                 ShiinaButton(
                     "New group from all saved models",
                     onClick = {

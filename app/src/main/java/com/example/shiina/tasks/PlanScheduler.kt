@@ -188,10 +188,42 @@ object PlanReadiness {
  */
 object PlanScheduler {
     const val ACTION_ALARM = "com.example.shiina.tasks.PLAN_ALARM"
+    const val ACTION_DIGEST = "com.example.shiina.tasks.DIGEST_ALARM"
     const val ACTION_BOOT = "com.example.shiina.tasks.PLAN_BOOT"
     // internal (not private): keepalive/TriggerRuntime arms/cancels the same
     // PendingIntent so the two schedulers can never double-arm the receiver.
     internal const val REQUEST_CODE = 87188
+    internal const val DIGEST_REQUEST_CODE = 87189
+
+    /**
+     * IMP-194: arm the next digest slot (morning/evening) on its own
+     * PendingIntent so it never displaces the plan alarm. Inexact when
+     * exact alarms are unavailable (honest via PlanReadiness). Returns armed ms.
+     */
+    fun rearmDigest(context: Context, nowMs: Long = System.currentTimeMillis()): Long? {
+        val app = context.applicationContext
+        val prefs = com.example.shiina.notifications.DigestPrefs(app)
+        if (!prefs.enabled) { cancelDigest(app); return null }
+        val nextAt = com.example.shiina.notifications.ProactiveDigest.nextSlotMs(nowMs, prefs.morning, prefs.evening) ?: return null
+        val intent = Intent(app, DigestAlarmReceiver::class.java).setAction(ACTION_DIGEST)
+            .setComponent(ComponentName(app, DigestAlarmReceiver::class.java))
+        val pending = PendingIntent.getBroadcast(app, DIGEST_REQUEST_CODE, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val alarms = app.getSystemService(AlarmManager::class.java) ?: return null
+        runCatching { alarms.cancel(pending) }
+        return runCatching {
+            if (PlanReadiness.canScheduleExactly(app)) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAt, pending)
+            else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAt, pending)
+            nextAt
+        }.getOrNull()
+    }
+
+    fun cancelDigest(context: Context) {
+        val app = context.applicationContext
+        val intent = Intent(app, DigestAlarmReceiver::class.java).setAction(ACTION_DIGEST)
+            .setComponent(ComponentName(app, DigestAlarmReceiver::class.java))
+        val pending = PendingIntent.getBroadcast(app, DIGEST_REQUEST_CODE, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        runCatching { app.getSystemService(AlarmManager::class.java)?.cancel(pending) }
+    }
 
     /** Arm (or cancel, when nothing is enabled) the single earliest-due alarm. Returns the armed time or null. */
     fun rearm(context: Context, nowMs: Long = System.currentTimeMillis()): Long? {
@@ -292,6 +324,36 @@ class PlanAlarmReceiver : BroadcastReceiver() {
 }
 
 /**
+ * IMP-194 digest alarm: records the slot as due in the digest ledger
+ * (filesDir/notifications/digest-due.json via DigestPrefs day marks are
+ * set by the host drain) and re-arms. Delivery itself (grouped card in
+ * chat) happens when ProactiveRuntime/host next runs — a receiver never
+ * writes to the conversation store under alarm pressure. When the runtime
+ * is already live in-process, its inbox snapshot is posted directly.
+ */
+class DigestAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+        val ctx = context?.applicationContext ?: return
+        runCatching { PlanScheduler.rearmDigest(ctx) }
+        runCatching {
+            val prefs = com.example.shiina.notifications.DigestPrefs(ctx)
+            val now = System.currentTimeMillis()
+            val slot = com.example.shiina.notifications.ProactiveDigest.dueSlot(
+                now, prefs.morning, prefs.evening, prefs.lastMorningDay, prefs.lastEveningDay,
+            ) ?: return@runCatching
+            val runtime = com.example.shiina.notifications.ProactiveRuntime.current()
+            val records = runtime?.inbox?.snapshot()?.records.orEmpty()
+            val text = com.example.shiina.notifications.ProactiveDigest.compose(slot, records) { it }
+            if (text != null) {
+                com.example.shiina.notifications.NoticeTalks(ctx).post(text, slot.label, now)
+            }
+            val day = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay()
+            if (slot == com.example.shiina.notifications.ProactiveDigest.Slot.MORNING) prefs.lastMorningDay = day else prefs.lastEveningDay = day
+        }
+    }
+}
+
+/**
  * Boot/timezone/package receiver: re-arms alarms (both schedulers share one
  * PendingIntent) and records any plan that came due while the device was
  * off (catch-up input for the host, P186). Execution, when the host has
@@ -316,6 +378,7 @@ class PlanBootReceiver : BroadcastReceiver() {
         val action = intent?.action.orEmpty()
         if (action.isNotEmpty() && action !in BOOT_ACTIONS) return
         runCatching { com.example.shiina.keepalive.TriggerRuntime.rearm(ctx) }
+        runCatching { PlanScheduler.rearmDigest(ctx) }
         runCatching {
             PlanScheduler.recordDue(ctx, source = "boot")
             PlanScheduler.rearm(ctx)

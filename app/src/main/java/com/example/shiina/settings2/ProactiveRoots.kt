@@ -203,6 +203,35 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null) {
     }
     val unseenHints = hints.list.filter { !it.seen }
 
+    // IMP-194: digest prefs + preview/deliver state.
+    val digestPrefs = remember(context) { com.example.shiina.notifications.DigestPrefs(context) }
+    var digestOn by remember(context, refreshTick) { mutableStateOf(digestPrefs.enabled) }
+    var digestMorning by remember(context, refreshTick) { mutableStateOf(digestPrefs.morning) }
+    var digestEvening by remember(context, refreshTick) { mutableStateOf(digestPrefs.evening) }
+    var digestNote by remember { mutableStateOf<String?>(null) }
+    val digestRecords = remember(inbox, hints) {
+        val flagged = hints.list.filter { !it.seen }.map { it.key }.toSet()
+        com.example.shiina.notifications.ProactiveDigest.lowPriority(inbox.records, flagged)
+    }
+    fun deliverDigest(slot: com.example.shiina.notifications.ProactiveDigest.Slot) {
+        val text = com.example.shiina.notifications.ProactiveDigest.compose(slot, digestRecords) { pkg -> appLabelOf(pkg) }
+        if (text == null) { digestNote = "Nothing to digest yet — no low-priority notifications recorded."; return }
+        runtime?.let { rt ->
+            kotlinx.coroutines.runBlocking {
+                // Reuse the hint-talk writer: one grouped card in today's talk.
+                try {
+                    val id = com.example.shiina.notifications.NoticeTalks(context).post(text, slot.label, System.currentTimeMillis())
+                    digestNote = "Digest posted to chat (conversation $id). Low-priority items stay in the inbox until you open them."
+                } catch (e: Exception) {
+                    digestNote = "Digest could not be posted: ${e.javaClass.simpleName}."
+                }
+            }
+        } ?: run { digestNote = "Proactive runtime is not running — turn on Read notifications first." }
+        val day = java.time.Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zone).toLocalDate().toEpochDay()
+        if (slot == com.example.shiina.notifications.ProactiveDigest.Slot.MORNING) digestPrefs.lastMorningDay = day else digestPrefs.lastEveningDay = day
+        refreshTick++
+    }
+
     PlainPage(title = "Read notifications", onBack = onBack) {
         // ---------------------------------------------------------- what this is
         GroupLabel("What this is")
@@ -503,6 +532,47 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null) {
         }
 
         // -------------------------------------------------------------- digest
+        // IMP-194: morning/evening digest controls. Delivery writes one grouped
+        // card via NoticeTalks (same writer as hint talk); scheduling marks are
+        // persisted so a slot fires once per day when the page/runtime checks.
+        GroupLabel("Digest briefing")
+        GroupCard(note = "Low-priority recorded notifications grouped into a morning/evening card instead of waking you per message. Flagged “worth a look” items stay out of the digest.") {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Proactive digest", style = ShiinaType.Body, color = c.ink)
+                    Text("Morning ${digestMorning} · Evening ${digestEvening}", style = ShiinaType.Caption, color = c.ink3)
+                }
+                ShiinaSwitch(digestOn, onCheckedChange = { on -> digestOn = on; digestPrefs.enabled = on; refreshTick++ })
+            }
+            ListRow("Morning digest time", subtitle = "HH:mm, e.g. 08:00", value = digestMorning, chevron = false) {
+                // Cycle-free honest editor: next call steps through presets; full typing lives in the field below.
+                val presets = listOf("07:00", "08:00", "09:00")
+                val next = presets[(presets.indexOf(digestMorning) + 1).mod(presets.size)]
+                digestMorning = next; digestPrefs.morning = next; refreshTick++
+            }
+            ListRow("Evening digest time", subtitle = "HH:mm, e.g. 20:00", value = digestEvening, chevron = false) {
+                val presets = listOf("18:00", "20:00", "21:00", "22:00")
+                val next = presets[(presets.indexOf(digestEvening) + 1).mod(presets.size)]
+                digestEvening = next; digestPrefs.evening = next; refreshTick++
+            }
+            val preview = remember(digestRecords) {
+                com.example.shiina.notifications.ProactiveDigest.compose(
+                    com.example.shiina.notifications.ProactiveDigest.Slot.MORNING, digestRecords.take(3),
+                ) { pkg -> pkg }
+            }
+            if (preview != null) {
+                Text(preview, style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
+            if (digestNote != null) {
+                Text(digestNote!!, style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            }
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Text("Deliver morning digest now", style = ShiinaType.Label, color = c.accent,
+                    modifier = Modifier.clickable { deliverDigest(com.example.shiina.notifications.ProactiveDigest.Slot.MORNING) }.padding(horizontal = 8.dp, vertical = 10.dp))
+                Text("Deliver evening digest now", style = ShiinaType.Label, color = c.accent,
+                    modifier = Modifier.clickable { deliverDigest(com.example.shiina.notifications.ProactiveDigest.Slot.EVENING) }.padding(horizontal = 8.dp, vertical = 10.dp))
+            }
+        }
         GroupLabel("Digest")
         GroupCard(note = "Counts are over notifications the listener actually recorded. Model-made daily/weekly/monthly digests have no producer in this build yet, so no digest text is shown.") {
             if (daysWithItems.isEmpty()) {

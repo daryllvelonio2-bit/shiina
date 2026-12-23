@@ -42,6 +42,7 @@ import com.example.shiina.core.learn.teach.TeachDraft
 import com.example.shiina.core.learn.teach.TeachKind
 import com.example.shiina.core.learn.teach.TeachObservation
 import com.example.shiina.core.learn.teach.TeachPhase
+import com.example.shiina.core.learn.teach.TeachReplay
 import com.example.shiina.core.learn.teach.TeachRoute
 import com.example.shiina.core.learn.teach.TeachSession
 import com.example.shiina.core.learn.teach.TeachStep
@@ -396,6 +397,10 @@ fun TeachCaptureSection(
     // resume restarts it against the same session.
     var paused by remember { mutableStateOf(false) }
     var annotations by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    // IMP-185: per-step variable names + dry-run test values/lines.
+    var varNames by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var replayValues by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var replayLines by remember { mutableStateOf<List<String>?>(null) }
 
     fun start() {
         if (!teachGoalAccepted(goal)) {
@@ -426,7 +431,12 @@ fun TeachCaptureSection(
         recording = false
         busy = true
         scope.launch(Dispatchers.IO) {
-            val done = current.copy(phase = TeachPhase.Reviewing)
+            val done0 = current.copy(phase = TeachPhase.Reviewing)
+            // IMP-185: fold the per-step variable markers into the reviewed session first.
+            val done = varNames.entries.fold(done0) { acc, (stepId, name) ->
+                (TeachTrace.setVariable(acc, stepId, name) as? TeachEdit.Ok)?.session ?: acc
+            }
+            replayLines = null
             val route = TeachRoute.fold(done.steps, launcherPackages, browserPackages, appLabel)
             val result = if (route.steps.any { it.kind != null }) {
                 TeachDraft.draft(
@@ -549,9 +559,33 @@ fun TeachCaptureSection(
                                 val current = session ?: return@clickable
                                 session = current.copy(steps = current.steps.filterIndexed { j, _ -> j != absIndex - 1 })
                                 annotations = annotations.filterKeys { it != absIndex }
+                                varNames = varNames.filterKeys { it != step.id }
                             },
                         )
                     }
+                }
+                // IMP-185: mark a typed step as a {{variable}} input.
+                if (!recording && step.kind == TeachKind.Type) {
+                    var vname by remember(absIndex) { mutableStateOf(varNames[absIndex] ?: "") }
+                    BasicTextField(
+                        value = vname, onValueChange = { vname = it; varNames = varNames + (absIndex to it) },
+                        singleLine = true,
+                        textStyle = ShiinaType.Caption.copy(color = colors.ink3),
+                        decorationBox = { inner ->
+                            Box {
+                                if (vname.isEmpty()) Text("Variable name, e.g. query", style = ShiinaType.Caption, color = colors.ink3)
+                                inner()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, top = 2.dp),
+                    )
+                }
+                if (!recording && step.varName != null) {
+                    Text(
+                        "Parameter {{" + step.varName + "}}",
+                        style = ShiinaType.Caption, color = colors.accent,
+                        modifier = Modifier.padding(start = 18.dp, top = 2.dp),
+                    )
                 }
                 if (!recording) {
                     var note by remember(absIndex) { mutableStateOf(annotations[absIndex] ?: "") }
@@ -568,6 +602,40 @@ fun TeachCaptureSection(
                         modifier = Modifier.fillMaxWidth().padding(start = 18.dp, top = 2.dp),
                     )
                 }
+            }
+        }
+        // IMP-185: dry-run replay — substitute test values, execute nothing.
+        val vars = live?.let { TeachReplay.variables(it) }.orEmpty()
+        if (!recording && vars.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            vars.forEach { name ->
+                var value by remember(name) { mutableStateOf(replayValues[name] ?: "") }
+                BasicTextField(
+                    value = value, onValueChange = { value = it; replayValues = replayValues + (name to it) },
+                    singleLine = true,
+                    textStyle = ShiinaType.Caption.copy(color = colors.ink3),
+                    decorationBox = { inner ->
+                        Box {
+                            if (value.isEmpty()) Text("Test value for {{" + name + "}}", style = ShiinaType.Caption, color = colors.ink3)
+                            inner()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(start = 18.dp, top = 2.dp),
+                )
+            }
+            ShiinaButton("Test replay", {
+                val reviewed = live?.copy(
+                    steps = live.steps.map { s ->
+                        val n = varNames[s.id]?.trim()?.lowercase()
+                        s.copy(varName = n?.takeIf { it.matches(com.example.shiina.core.learn.teach.TEACH_VAR_NAME) })
+                    },
+                )
+                val route = reviewed?.let { TeachRoute.fold(it.steps, launcherPackages, browserPackages, appLabel) }
+                replayLines = route?.let { TeachReplay.dryRun(it, replayValues) }.orEmpty()
+                    .ifEmpty { listOf("No steps to replay yet.") }
+            }, enabled = !busy, large = false)
+            replayLines?.forEach { line ->
+                Text(line, style = ShiinaType.Caption, color = colors.ink2, modifier = Modifier.padding(start = 18.dp, top = 2.dp))
             }
         }
         notice?.let {

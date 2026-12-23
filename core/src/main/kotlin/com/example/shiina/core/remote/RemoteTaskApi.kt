@@ -77,7 +77,7 @@ class RemoteTaskApi(
                     if (service.fileAccess != null) add("task_files")
                     if (service.exportEnabled) { add("run_export"); add("run_export_chunks") }
                     if (history != null) add("history")
-                    if (companion) { add("conversations"); add("running") }
+                    if (companion) { add("conversations"); add("running"); add("companion_page") }
                 }
                 if (history != null) put("history_enabled", history.enabled)
                 putJsonObject("limits") {

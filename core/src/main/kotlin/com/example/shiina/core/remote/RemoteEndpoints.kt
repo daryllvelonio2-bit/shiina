@@ -50,6 +50,14 @@ class RemoteEndpoints(
         // Screen wake/unlock, calls and mini apps: the same tools for MCP and the HTTP API
         val phone = PhoneTools(device.takeIf { deviceAccess }, calls.takeIf { deviceAccess }, miniapps(), miniappInstall)
         if (protocol != null && req.path == protocol.path) return protocol.handle(req, service, phone, desk, serverVersion) { seen(req, it) }
+        // IMP-186: the browser console page. Reachable only through the same
+        // authenticated front door (RemoteAccess ran first), so the token
+        // check above still gates the page; the JSON it calls re-checks it.
+        if (CompanionPage.owns(req.path)) {
+            if (req.method != "GET") return RemoteTaskApi.error(405, "method_not_allowed", "Method not allowed", mapOf("Allow" to "GET"))
+            seen(req, req.header("x-shiina-client")?.take(64))
+            return HttpResponse(200, CompanionPage.html().toByteArray(Charsets.UTF_8), mapOf("Content-Type" to CompanionPage.CONTENT_TYPE))
+        }
         if (req.path == RemoteTaskApi.ROOT || req.path.startsWith("${RemoteTaskApi.ROOT}/")) {
             seen(req, req.header("x-shiina-client")?.take(64))
             if (companionApi != null && CompanionApi.owns(req.path)) return companionApi.handle(req)
