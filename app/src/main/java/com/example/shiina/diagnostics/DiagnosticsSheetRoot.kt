@@ -3,6 +3,7 @@ package com.example.shiina.diagnostics
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.AlertDialog
@@ -168,6 +169,23 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
             enabled = entries.isNotEmpty(),
             onClick = {
                 copied = copyDiagnosticsToClipboard(context)
+            },
+        )
+        Spacer(Modifier.height(8.dp))
+        ShiinaButton(
+            text = "Export diagnostics bundle",
+            enabled = entries.isNotEmpty() || screenLines.isNotEmpty(),
+            large = false,
+            onClick = {
+                // IMP-195: redacted bundle (facts + logs + last failed run)
+                // via the system share sheet.
+                DiagnosticsBundle.shareIntent(context)?.let { intent ->
+                    runCatching {
+                        context.startActivity(
+                            Intent.createChooser(intent, "Export diagnostics bundle"),
+                        )
+                    }
+                }
             },
         )
         Spacer(Modifier.height(8.dp))
