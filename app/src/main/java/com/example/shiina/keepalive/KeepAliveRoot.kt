@@ -87,11 +87,13 @@ fun KeepAliveRoot(onBack: () -> Unit) {
             "Keep-alive holds a visible notification so Android ranks Shiina's process warm. " +
                 "The service does no work itself — no network, wake locks, or timers. " +
                 "It is not protection: Doze, App Standby, and force-stop can still end it. " +
-                "The rows below are the real system levers, read live from Android.",
+                "Battery, exact alarms, and notifications live on the Permissions page; " +
+                "this page owns only the service itself.",
             style = ShiinaType.Hint,
             color = c.ink3,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+
+[tool argument clipped when replayed: middle omitted]
 
         GroupLabel("Live state")
         GroupCard {
@@ -110,35 +112,13 @@ fun KeepAliveRoot(onBack: () -> Unit) {
                 valueTone = if (state.foregroundServiceDeclared) ValueTone.Plain else ValueTone.Warn,
                 chevron = false,
             ) {}
+            // #89: battery / exact alarms / notifications are Permissions-owned
+            // (one owner per system fact) — pointer only, no second read.
             ListRow(
-                title = "Battery optimisation exemption",
-                subtitle = "PowerManager.isIgnoringBatteryOptimizations",
-                value = if (state.ignoringBatteryOptimizations) "Exempt" else "Optimised",
-                valueTone = if (state.ignoringBatteryOptimizations) ValueTone.Plain else ValueTone.Warn,
-                onClick = {
-                    runCatching { context.startActivity(KeepAliveService.batteryExemptionIntent(context)) }
-                },
-            )
-            ListRow(
-                title = "Exact alarms",
-                subtitle = "AlarmManager.canScheduleExactAlarms",
-                value = when (state.canScheduleExactAlarms) {
-                    null -> "Not applicable"
-                    true -> "Allowed"
-                    false -> "Not allowed"
-                },
-                valueTone = if (state.canScheduleExactAlarms == false) ValueTone.Warn else ValueTone.Plain,
-                onClick = {
-                    runCatching { context.startActivity(KeepAliveService.exactAlarmIntent(context)) }
-                },
-            )
-            ListRow(
-                title = "Notifications can post",
-                subtitle = "POST_NOTIFICATIONS grant (Android 13+; always true below)",
-                value = if (state.canPostNotifications) "Yes" else "No",
-                valueTone = if (state.canPostNotifications) ValueTone.Plain else ValueTone.Warn,
+                title = "Battery, exact alarms & notifications",
+                subtitle = "Live on the Permissions page",
                 chevron = false,
-            )
+            ) {}
         }
 
         Spacer(Modifier.height(8.dp))
@@ -159,10 +139,10 @@ fun KeepAliveRoot(onBack: () -> Unit) {
                 text = "Doze (Android 6+): when the screen is off and the phone is still, Android defers network, jobs, syncs, and most alarms to maintenance windows. A foreground service keeps its process alive but does not repeal Doze for other work.",
             )
             KeepAliveTextRow(
-                text = "Battery exemption: “Exempt” above means Android has taken Shiina off the battery-optimisation list at your request, so Doze/App Standby treat it more leniently. It does not stop force-stop, swipe-kill, or aggressive OEM battery managers, which can still kill the process.",
+                text = "Battery exemption: “Exempt” on the Permissions page means Android has taken Shiina off the battery-optimisation list at your request, so Doze/App Standby treat it more leniently. It does not stop force-stop, swipe-kill, or aggressive OEM battery managers, which can still kill the process.",
             )
             KeepAliveTextRow(
-                text = "Exact alarms: without canScheduleExactAlarms, alarms you set fire inside Doze windows instead of on the second. The exact-alarm row opens the Android page that grants it (Android 12+).",
+                text = "Exact alarms: without the exact-alarm grant (Permissions page), alarms you set fire inside Doze windows instead of on the second (Android 12+).",
             )
             KeepAliveTextRow(
                 text = "Restart: the service is START_STICKY, so if the system kills it under memory pressure Android recreates it with a null intent and re-posts the notification. Force-stop is different: Android blocks the app until you open it again, and no service can override that.",
@@ -176,7 +156,7 @@ fun KeepAliveRoot(onBack: () -> Unit) {
         FooterNote(
             "Start/Stop send only the real KeepAliveService intent. The manifest block " +
                 "(FOREGROUND_SERVICE + type permission + specialUse service entry) is declared " +
-                "in AndroidManifest.xml; the rows above still read live system state, so a refused start shows as not-running rather than a claimed success."
+                "in AndroidManifest.xml; the service row still reads live system state, so a refused start shows as not-running rather than a claimed success."
         )
     }
 }

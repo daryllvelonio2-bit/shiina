@@ -314,7 +314,7 @@ private val KEYWORDS = mapOf(
     SettingsPage.Home to "settings home status storage version build",
     SettingsPage.Advanced to "extensions plugins runtime proxy developer",
     SettingsPage.PhoneOps to "phone control accessibility pace splash skip phone operations operating pace per-app",
-    SettingsPage.Permissions to "access notifications accessibility overlay battery grants microphone sms call contacts calendar location media photos exact alarms usage install shizuku root folder app access read notifications default assistant",
+    SettingsPage.Permissions to "access notifications accessibility overlay battery grants microphone sms call contacts calendar location media photos exact alarms usage install shizuku root folder app access read notifications default assistant keep-alive keepalive",
     SettingsPage.Language to "theme language accent animations appearance",
     SettingsPage.Backup to "backup export restore data storage",
     SettingsPage.Proactive to "notifications read proactive digest",

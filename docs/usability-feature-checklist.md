@@ -836,13 +836,13 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Low — nothing to collapse.
 
-- [ ] 89. Keep-alive — `Feature.KEEPALIVE` → `KeepAliveRoot` (`keepalive/KeepAliveRoot.kt`)
+- [x] 89. Keep-alive — `Feature.KEEPALIVE` → `KeepAliveRoot` (`keepalive/KeepAliveRoot.kt`)  <!-- done: dedupe #89; battery/exact-alarm/notification rows removed (Permissions owns those grants — one owner per system fact), Keep-alive keeps service/manifest rows + Start/Stop + Doze explainer + pointer row; KeepAliveService/readState/tests untouched; search finds it via Permissions keywords -->
   - Purpose: show why Android keeps Shiina's process warm.
-  - Current flow: live-state rows (service running?, manifest declaration, battery exemption, exact alarms, notification grant), buttons opening system settings.
-  - Friction: none found; status rows + system deep-links.
-  - 1-step candidate: already minimal — leave alone; system-owned states displayed honestly.
-  - Risk/decision needed: none.
-  - Priority: Low — nothing to collapse.
+  - Current flow: service + manifest rows, pointer to Permissions for battery/exact alarms/notifications, Start/Stop, Doze explainer.
+  - Friction: three rows duplicated Permissions verbatim (same reads/intents) — now one owner.
+  - 1-step candidate: done — service lifecycle here, grants on Permissions.
+  - Risk/decision needed: none — Doze explainer kept; readState fields retained for tests/service, just not re-displayed.
+  - Priority: Low — done.
 
 - [x] 90. Backup & data — `Feature.BACKUP` and `Feature.BACKUP_ZIP` (alias key) → `BackupHubRoot` (`backup/BackupHubRoot.kt`): one page, `RestoreGate` pending banner, Portable file (.zip) section, On this phone section, Storage section in one scroll  <!-- done: hub dedupe #90/#91; former `BackupPage` entry-step swap (`showPortable` → `BackupScreen`) removed, both engines are sections now; single `RestoreOverwriteDialog` for both restores; overwrite/sha256/sealed copy kept prominent in both paths; storage sizes/clear kept as its own section; engines/formats/storage untouched, no new persistence -->
   - Priority: Med — data-safety screen; clarity over brevity.
