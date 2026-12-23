@@ -46,6 +46,12 @@ class ProactivePrefs(context: Context) {
         get() = prefs.getStringSet(ALLOW_REVOKED, null)?.toSet().orEmpty()
         set(v) { prefs.edit().putStringSet(ALLOW_REVOKED, HashSet(v)).commit() }
 
+    /** IMP-030: the apps-edited/apps-auto pair in one editor (one apply)
+     *  instead of the two single-key applies ProactiveRuntime fired together. */
+    fun setAppsEditedAndAuto(edited: Boolean, auto: Boolean) {
+        prefs.edit().putBoolean(APPS_EDITED, edited).putBoolean(APPS_AUTO, auto).apply()
+    }
+
     /** Today's hint-talk conversation: id + epoch day it was opened. */
     var hintTalk: Pair<String, Long>?
         get() {

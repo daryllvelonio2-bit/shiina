@@ -28,9 +28,13 @@ object FeatureFlags {
     }
 
     fun setSpeed(context: Context, flags: SpeedFlags) {
+        // IMP-030: apply() not commit() — this is the one-time default
+        // upgrade write on the per-task speedFlags() path; if the process
+        // dies before the flush, the pending upgrade simply re-runs
+        // (idempotent fold in speedFlags()), never a lost manual choice.
         val edit = prefs(context).edit().putString(SPEED_FLAGS, flags.describe())
         SPEED_UPGRADES.forEach { (key, _) -> edit.putBoolean(key, true) }
-        edit.commit()
+        edit.apply()
     }
 
     private fun prefs(context: Context) =

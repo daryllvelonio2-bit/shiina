@@ -62,6 +62,15 @@ object VoicePrefs {
         prefs(context).edit().putString("read_aloud_target", value.ifBlank { READ_ALOUD_SYSTEM }).apply()
     }
 
+    /** IMP-030: pick the read-aloud voice and enable it in one editor (one
+     *  apply) instead of two single-key applies back-to-back. */
+    fun setReadAloudSelection(context: Context, target: String, enabled: Boolean) {
+        prefs(context).edit()
+            .putString("read_aloud_target", target.ifBlank { READ_ALOUD_SYSTEM })
+            .putBoolean("read_aloud", enabled)
+            .apply()
+    }
+
     fun readAloudServiceTarget(id: String): String = READ_ALOUD_SERVICE_PREFIX + id
 
     /** The saved text-to-speech service the read-aloud target points at, or null for the phone engine (M19). */

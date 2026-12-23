@@ -336,6 +336,15 @@ object SettingsPrefs {
         save(context, edit(snapshot(context)))
     }
 
+    /** IMP-030: apply several snapshot edits in ONE [save] (one seal + one
+     *  editor transaction) instead of one full re-seal per field. Callers
+     *  that fire paired setters together (RoleChoices, model profiles)
+     *  use this; single-field setters keep using [update]. */
+    internal fun updateMany(context: Context, edits: List<(SettingsSnapshot) -> SettingsSnapshot>) {
+        if (edits.isEmpty()) return
+        save(context, edits.fold(snapshot(context)) { acc, edit -> edit(acc) })
+    }
+
     fun getWebSearch(context: Context): String = snapshot(context).webSearch
     fun setWebSearch(context: Context, value: String) =
         update(context) { it.copy(webSearch = normalizeWebSearch(value)) }
@@ -472,12 +481,22 @@ object SettingsPrefs {
 
     fun setRoleGroup(context: Context, role: com.example.shiina.core.model.ModelRole, groupId: String?) {
         val v = groupId?.takeIf { it.isNotBlank() }
-        update(context) {
-            when (role) {
-                com.example.shiina.core.model.ModelRole.Main -> it.copy(mainGroup = v)
-                com.example.shiina.core.model.ModelRole.Vision -> it.copy(visionGroup = v)
-                com.example.shiina.core.model.ModelRole.Light -> it.copy(lightGroup = v)
-            }
+        update(context) { withRoleGroup(it, role, v) }
+    }
+
+    /** IMP-030: [setRoleGroup]'s snapshot edit, exposed so paired updates
+     *  ([updateMany] callers) batch the group clear with the model pick in
+     *  one save instead of re-stating the role→field mapping. */
+    internal fun withRoleGroup(
+        s: SettingsSnapshot,
+        role: com.example.shiina.core.model.ModelRole,
+        groupId: String?,
+    ): SettingsSnapshot {
+        val v = groupId?.takeIf { it.isNotBlank() }
+        return when (role) {
+            com.example.shiina.core.model.ModelRole.Main -> s.copy(mainGroup = v)
+            com.example.shiina.core.model.ModelRole.Vision -> s.copy(visionGroup = v)
+            com.example.shiina.core.model.ModelRole.Light -> s.copy(lightGroup = v)
         }
     }
 

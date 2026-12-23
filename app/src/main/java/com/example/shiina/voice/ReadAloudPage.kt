@@ -86,15 +86,13 @@ fun ReadAloudRoot(onBack: () -> Unit) {
         .filter { it.kind == VoicePrefs.CustomVoiceService.TEXT_TO_SPEECH }
 
     fun selectSystem() {
-        VoicePrefs.setReadAloudTarget(appContext, VoicePrefs.READ_ALOUD_SYSTEM)
-        VoicePrefs.setReadAloud(appContext, true)
+        VoicePrefs.setReadAloudSelection(appContext, VoicePrefs.READ_ALOUD_SYSTEM, true)
         status = null
         tick++
     }
 
     fun selectService(id: String) {
-        VoicePrefs.setReadAloudTarget(appContext, VoicePrefs.readAloudServiceTarget(id))
-        VoicePrefs.setReadAloud(appContext, true)
+        VoicePrefs.setReadAloudSelection(appContext, VoicePrefs.readAloudServiceTarget(id), true)
         status = null
         tick++
     }
@@ -213,8 +211,7 @@ fun ReadAloudRoot(onBack: () -> Unit) {
                 onDelete = {
                     controller.stop()
                     if (VoicePrefs.getReadAloudTarget(appContext) == targetForService) {
-                        VoicePrefs.setReadAloudTarget(appContext, VoicePrefs.READ_ALOUD_SYSTEM)
-                        VoicePrefs.setReadAloud(appContext, false)
+                        VoicePrefs.setReadAloudSelection(appContext, VoicePrefs.READ_ALOUD_SYSTEM, false)
                     }
                     VoicePrefs.deleteCustomService(appContext, service.id)
                     tick++

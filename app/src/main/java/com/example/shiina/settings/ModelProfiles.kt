@@ -98,11 +98,17 @@ object ModelProfiles {
         )
     }
 
-    /** Apply [profile]: writes role picks + efforts. Blank picks clear. */
+    /** Apply [profile]: writes role picks + efforts. Blank picks clear.
+     *  IMP-030: vision+light land in one SettingsPrefs save (one seal +
+     *  one editor) instead of two full-document re-seals; the main model
+     *  (ProviderStore file) and efforts (ThinkingChoice file) are separate
+     *  prefs files and stay as their own single-key writes. */
     fun apply(context: Context, profile: ModelProfile) {
         profile.mainModel?.takeIf { it.isNotBlank() }?.let { ProviderStore.saveMainModel(context, it) }
-        profile.visionModel?.let { SettingsPrefs.setVisionChoice(context, it) }
-        SettingsPrefs.setLightModel(context, profile.lightModel)
+        val edits = mutableListOf<(SettingsSnapshot) -> SettingsSnapshot>()
+        profile.visionModel?.let { v -> edits += { it.copy(visionChoice = v) } }
+        edits += { it.copy(lightModel = profile.lightModel?.takeIf { v -> v.isNotBlank() }) }
+        SettingsPrefs.updateMany(context, edits)
         profile.efforts.forEach { (role, effort) ->
             com.example.shiina.chat.ThinkingChoice.setEffortFor(context, role, effort)
         }

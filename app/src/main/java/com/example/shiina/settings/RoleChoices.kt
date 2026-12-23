@@ -61,6 +61,11 @@ sealed interface RoleChoice {
         /** Persist [choice] for [role]; returns false when the choice is invalid for the role
          *  (Main rejects SameAsMain/Off, Light rejects Off — Shiina `with` validation). */
         fun choose(context: Context, role: ModelRole, choice: RoleChoice): Boolean {
+            // IMP-030: Vision/Light pairs batch into one SettingsPrefs save
+            // (one seal + one editor) instead of two full-document re-seals.
+            fun withGroupCleared(setModel: (SettingsSnapshot) -> SettingsSnapshot) {
+                SettingsPrefs.updateMany(context, listOf(setModel) { s -> SettingsPrefs.withRoleGroup(s, role, null) })
+            }
             when (role) {
                 ModelRole.Main -> when (choice) {
                     is Model -> { ProviderStore.saveMainModel(context, choice.configId); SettingsPrefs.setRoleGroup(context, role, null) }
@@ -68,15 +73,15 @@ sealed interface RoleChoice {
                     SameAsMain, Off -> return false
                 }
                 ModelRole.Vision -> when (choice) {
-                    is Model -> { SettingsPrefs.setVisionChoice(context, choice.configId); SettingsPrefs.setRoleGroup(context, role, null) }
+                    is Model -> withGroupCleared { it.copy(visionChoice = choice.configId) }
                     is Group -> SettingsPrefs.setRoleGroup(context, role, choice.groupId)
-                    SameAsMain -> { SettingsPrefs.setVisionChoice(context, "Use main model"); SettingsPrefs.setRoleGroup(context, role, null) }
-                    Off -> { SettingsPrefs.setVisionChoice(context, "None"); SettingsPrefs.setRoleGroup(context, role, null) }
+                    SameAsMain -> withGroupCleared { it.copy(visionChoice = "Use main model") }
+                    Off -> withGroupCleared { it.copy(visionChoice = "None") }
                 }
                 ModelRole.Light -> when (choice) {
-                    is Model -> { SettingsPrefs.setLightModel(context, choice.configId); SettingsPrefs.setRoleGroup(context, role, null) }
+                    is Model -> withGroupCleared { it.copy(lightModel = choice.configId.takeIf { v -> v.isNotBlank() }) }
                     is Group -> SettingsPrefs.setRoleGroup(context, role, choice.groupId)
-                    SameAsMain -> { SettingsPrefs.setLightModel(context, null); SettingsPrefs.setRoleGroup(context, role, null) }
+                    SameAsMain -> withGroupCleared { it.copy(lightModel = null) }
                     Off -> return false
                 }
             }

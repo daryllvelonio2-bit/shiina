@@ -51,7 +51,10 @@ class RecoverySettings(private val prefs: SharedPreferences) : RecoveryConsentSt
     }
 
     fun recordRestore(outcome: RestoreOutcome) {
-        prefs.edit().putString(LAST_RESTORE, outcome.name).commit()
+        // IMP-030: apply() not commit() — this is only the diagnostic
+        // last-outcome record; the crash-safety contract is save(consent)
+        // above, which still commits.
+        prefs.edit().putString(LAST_RESTORE, outcome.name).apply()
         _lastRestore.value = outcome
     }
 
