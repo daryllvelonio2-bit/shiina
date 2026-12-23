@@ -96,7 +96,7 @@ private fun categoryOf(item: MemoryItem): MemoryCategory =
  * `internal` (not private) so Knowledge's "open Memory inbox" link can
  * name the landing tab without a host navigation change (#29 follow-up).
  */
-internal enum class MemoryTab(val label: String) {
+enum class MemoryTab(val label: String) {
     Memories("Memories"),
     Inbox("Inbox"),
     AutoSaved("Auto-saved"),
