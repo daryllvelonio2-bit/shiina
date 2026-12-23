@@ -76,16 +76,29 @@ object SecretScan {
         return false
     }
 
-    /** Redact credential-shaped spans for display/search excerpts. */
+    /** Redact credential-shaped spans for display/search excerpts.
+     *  IMP-154: every prefix occurrence is replaced (not just the first),
+     *  and `marker: value` / `marker=value` / `Bearer <token>` values are
+     *  masked through end-of-token. */
     fun redact(text: String): String {
         var out = text
         PREFIXES.forEach { p ->
-            val i = out.indexOf(p)
-            if (i >= 0) {
+            var from = 0
+            while (true) {
+                val i = out.indexOf(p, from)
+                if (i < 0) break
                 var j = i + p.length
-                while (j < out.length && (out[j].isLetterOrDigit() || out[j] == '-' || out[j] == '_')) j++
+                while (j < out.length && (out[j].isLetterOrDigit() || out[j] == '-' || out[j] == '_' || out[j] == '.')) j++
                 out = out.substring(0, i) + "[REDACTED]" + out.substring(j)
+                from = i + "[REDACTED]".length
             }
+        }
+        val markerValue = Regex(
+            """(?i)\b(api[_-]?key|apikey|password|passwd|passcode|secret[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|authorization|bearer)\b\s*[:=]?\s*[^\s,;'"\)}\]]+""",
+        )
+        out = markerValue.replace(out) { m ->
+            val head = m.value.takeWhile { it == ':' || it == '=' || it.isWhitespace() || it.isLetterOrDigit() || it == '_' || it == '-' }
+            head + "[REDACTED]"
         }
         return out
     }
