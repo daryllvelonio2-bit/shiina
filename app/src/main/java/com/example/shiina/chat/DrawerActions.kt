@@ -253,12 +253,16 @@ fun UndoBar(message: String, onUndo: () -> Unit, onDismiss: () -> Unit) {
 fun RenameConversationDialog(initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var name by remember { mutableStateOf(initial) }
     val c = LocalShiinaColors.current
+    // IMP-064: the name field takes focus on open (safe action = editing).
+    val nameFocus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { nameFocus.requestFocus() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Rename chat") },
         text = {
             BasicTextField(
                 value = name, onValueChange = { name = it }, singleLine = true,
+                modifier = androidx.compose.ui.Modifier.focusRequester(nameFocus),
                 textStyle = ShiinaType.Body.copy(color = c.ink),
                 decorationBox = { inner ->
                     Box {
@@ -320,6 +324,9 @@ fun ProjectNameDialog(
     var name by remember { mutableStateOf(initial) }
     val c = LocalShiinaColors.current
     val creating = initial.isBlank()
+    // IMP-064: name field takes focus on open.
+    val nameFocus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { nameFocus.requestFocus() }
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(28.dp), color = c.surface) {
             Column(Modifier.padding(24.dp)) {
@@ -346,6 +353,7 @@ fun ProjectNameDialog(
                 ) {
                     BasicTextField(
                         value = name, onValueChange = { name = it }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth().focusRequester(nameFocus),
                         textStyle = ShiinaType.Body.copy(color = c.ink),
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                         modifier = Modifier.fillMaxWidth(),
