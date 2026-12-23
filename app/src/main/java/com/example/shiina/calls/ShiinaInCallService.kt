@@ -28,9 +28,9 @@ import androidx.core.content.ContextCompat
  *
  * BLOCKED (needs host): manifest registration as the default-dialer
  * InCallService + the `BIND_INCALL_SERVICE` permission (see file report);
- * answering also needs the runtime `ANSWER_PHONE_CALLS` grant. Audio routing
- * into the call (mic/speaker swap) is deliberately not done here — that is
- * the StandardAudioPipeline's job once a transport exists (P165/P166).
+ * answering also needs the runtime `ANSWER_PHONE_CALLS` grant. Audio
+ * route/mute (IMP-141) are mirrored into [CallStateHolder] from
+ * onAudioStateChanged and applied via setAudioRoute/setMuted here.
  */
 class ShiinaInCallService : InCallService() {
 
@@ -56,13 +56,22 @@ class ShiinaInCallService : InCallService() {
 
     override fun onBind(intent: android.content.Intent?): android.os.IBinder? {
         CallStateHolder.onServiceBound()
+        CallStateHolder.audioRouteRequest = { route ->
+            runCatching { setAudioRoute(route); true }.getOrDefault(false)
+        }
         return super.onBind(intent)
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         cancelPendingAnswers()
+        CallStateHolder.audioRouteRequest = null
         CallStateHolder.onServiceUnbound()
         return super.onUnbind(intent)
+    }
+
+    override fun onAudioStateChanged(audioState: Call.AudioState) {
+        super.onAudioStateChanged(audioState)
+        CallStateHolder.onAudioStateChanged(audioState)
     }
 
     override fun onCallAdded(call: Call) {

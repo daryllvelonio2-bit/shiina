@@ -33,6 +33,11 @@ object CallStateHolder {
         val startedAtMillis: Long = System.currentTimeMillis(),
         val connectedAtMillis: Long? = null,
         val connectDurationMillis: Long? = null,
+        /** IMP-141 audio controls: current route (Call.AudioState.ROUTE_*)
+         *  and mute, mirrored from Telecom; -1/0 when unknown. */
+        val audioRoute: Int = -1,
+        val audioMuted: Boolean = false,
+        val supportedAudioRoutes: Int = 0,
     ) {
         val isRinging: Boolean get() = state == Call.STATE_RINGING
         val isActive: Boolean get() = state == Call.STATE_ACTIVE
@@ -93,6 +98,34 @@ object CallStateHolder {
     internal fun onCallStateChanged(call: Call) {
         liveTelecomCall = call
         _current.update { call.toLive(stateOf(it)) }
+    }
+
+    /** IMP-141: audio route/muteきました from Telecom's audio-state callback. */
+    internal fun onAudioStateChanged(audioState: Call.AudioState) {
+        _current.update { cur ->
+            cur?.copy(
+                audioRoute = audioState.route,
+                audioMuted = audioState.isMuted,
+                supportedAudioRoutes = audioState.supportedRouteMask,
+            ) ?: cur
+        }
+    }
+
+    /** IMP-141 audio callback registered by [ShiinaInCallService] while
+     *  bound: routes the request to the framework's audio switch. */
+    @Volatile var audioRouteRequest: ((Int) -> Boolean)? = null
+
+    /** Switch the live call's audio route (speaker/bluetooth/earpiece/wired).
+     *  False when no call is live or no service is bound to apply it. */
+    fun setAudioRoute(route: Int): Boolean {
+        if (liveTelecomCall == null) return false
+        return audioRouteRequest?.invoke(route) == true
+    }
+
+    /** Mute/unmute the live call's microphone (Call.setMuted is public). */
+    fun setMuted(muted: Boolean): Boolean {
+        val call = liveTelecomCall ?: return false
+        return runCatching { call.mute(muted); true }.getOrDefault(false)
     }
 
     internal fun onCallRemoved(call: Call) {
