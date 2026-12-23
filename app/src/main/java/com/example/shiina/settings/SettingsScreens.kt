@@ -41,7 +41,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,8 +81,6 @@ import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaAccent
 import com.example.shiina.ui.theme.ShiinaType
 import com.example.shiina.ui.theme.ThemeMode
-import com.example.shiina.files.SandboxPortImpl
-import com.example.shiina.files.sandbox.ZenFreeTransport
 import com.example.shiina.core.model.ListFailure
 import com.example.shiina.core.model.ModelListResult
 import com.example.shiina.memory.MemoryRuntime
@@ -894,7 +891,7 @@ private fun Vendor.owns(p: ProviderInfo): Boolean =
  * key form as before, preset to the address picked here.
  *
  * The free (in-sandbox) vendor never reaches this page: the directory routes
- * it straight to [FreeDownloadPage] (no key, no form).
+ * it straight to the settings2 Free download page (no key, no form).
  */
 @Composable
 fun VendorDetailPage(vendorName: String, onBack: () -> Unit, onContinue: (String, String) -> Unit) {
@@ -1012,103 +1009,6 @@ private fun listFailureText(reason: ListFailure): String = when (reason) {
 private fun vendorKind(vendor: String, preset: String): String {
     if (preset == "Custom") return ProviderModelFactory.KIND_OPENAI_COMPAT
     return vendorKindFor(vendor)
-}
-
-/**
- * The Free provider's whole add flow: no name or key form. Tapping Free in the
- * catalogue lands here, saves the provider with its catalogued models, and
- * shows "Downloading sandbox…" while the sandbox runtime and CLI install in
- * the background (the transport does the work; this page only watches its
- * state). When the download finishes the page becomes the saved summary;
- * a failure shows the plain reason and a retry.
- */
-@Composable
-fun FreeDownloadPage(onBack: () -> Unit, onSaved: (ProviderInfo) -> Unit, onDone: () -> Unit) {
-    val c = LocalShiinaColors.current
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var phase by remember { mutableStateOf("idle") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var savedModels by remember { mutableStateOf<List<String>>(emptyList()) }
-    // Live download line from the transport ("Downloading sandbox…" … null).
-    val download by ZenFreeTransport.downloadState.collectAsState()
-
-    fun run() {
-        if (phase == "downloading") return
-        phase = "downloading"
-        error = null
-        scope.launch(Dispatchers.IO) {
-            try {
-                ZenFreeTransport.bind(context)
-                val sandbox = SandboxPortImpl(context.applicationContext)
-                if (!sandbox.networkAllowed()) sandbox.setNetworkAllowed(true)
-                // ensureStarted prepares the runtime and installs the CLI when
-                // missing; it returns the loopback base once the forwarder is up.
-                ZenFreeTransport.ensureStarted()
-                val models = com.example.shiina.core.model.ZenFreeCatalog.ids
-                withContext(Dispatchers.Main) {
-                    savedModels = models
-                    phase = "saved"
-                    onSaved(
-                        ProviderInfo(
-                            name = ProviderModelFactory.FREE_PROVIDER_NAME,
-                            models = models,
-                            baseUrl = ProviderModelFactory.ZEN_FREE_BASE_URL,
-                            apiKey = "",
-                            kind = ProviderModelFactory.KIND_ZEN_FREE,
-                        ),
-                    )
-                }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    phase = "failed"
-                    error = "Could not set up the sandbox for Free. Check your connection, then try again."
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) { run() }
-
-    PlainPage(title = ProviderModelFactory.FREE_PROVIDER_NAME, onBack = onBack) {
-        if (phase == "downloading") {
-            GroupCard {
-                ListRow(
-                    download ?: "Downloading sandbox…",
-                    subtitle = "Free runs in your Linux sandbox. Nothing to type — this finishes on its own.",
-                    first = true, chevron = false,
-                )
-                Spacer(Modifier.height(8.dp))
-                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                    androidx.compose.material3.LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = c.accent,
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-            }
-            FooterNote("Leave this page any time — the download keeps going in the background.")
-        } else if (phase == "saved") {
-            GroupCard {
-                ListRow("Saved · models read: ${savedModels.size}", first = true, chevron = false)
-                ListRow(
-                    "First model",
-                    subtitle = savedModels.firstOrNull() ?: "",
-                    value = "From sandbox",
-                    chevron = false,
-                )
-                ListRow("${ProviderModelFactory.canDoFor()} · ${savedModels.size}", chevron = false)
-            }
-            Spacer(Modifier.height(12.dp))
-            ShiinaButton("Done", onDone)
-        } else {
-            GroupCard {
-                ListRow("Couldn't set up Free", subtitle = error ?: "", first = true, chevron = false)
-            }
-            Spacer(Modifier.height(12.dp))
-            ShiinaButton("Try again", { run() })
-        }
-    }
 }
 
 @Composable

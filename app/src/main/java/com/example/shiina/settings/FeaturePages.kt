@@ -293,7 +293,7 @@ fun FeaturePage(
         Feature.SPEECH_MODELS -> com.example.shiina.voice.SpeechInputScreen(onBack)
         Feature.VOICE_MODEL -> com.example.shiina.voice.ReadAloudScreen(onBack)
         Feature.VOICE_SERVICES -> com.example.shiina.voice.VoiceServicesScreen(onBack)
-        Feature.VOICE_PACKS -> com.example.shiina.voice.VoicePacksScreen(onBack)
+        Feature.VOICE_PACKS -> com.example.shiina.voice.VoicePacksRoot(onBack)
         Feature.REALTIME_VOICE -> com.example.shiina.voice.RealtimeVoiceScreen(onBack)
         Feature.APP_ACCESS -> AppAccessPage(context, onBack)
         // Checklist #98/#99/#102: SOURCE/DOWNLOAD/FEEDBACK are external
@@ -988,7 +988,7 @@ private fun VoiceHubPage(onBack: () -> Unit) {
         Feature.SPEECH_MODELS -> { com.example.shiina.voice.SpeechInputScreen { section = null }; return }
         Feature.VOICE_MODEL -> { com.example.shiina.voice.ReadAloudScreen { section = null }; return }
         Feature.VOICE_SERVICES -> { com.example.shiina.voice.VoiceServicesScreen { section = null }; return }
-        Feature.VOICE_PACKS -> { com.example.shiina.voice.VoicePacksScreen { section = null }; return }
+        Feature.VOICE_PACKS -> { com.example.shiina.voice.VoicePacksRoot { section = null }; return }
         Feature.REALTIME_VOICE -> { com.example.shiina.voice.RealtimeVoiceScreen { section = null }; return }
         Feature.VOICE -> { VoiceCatalogPage(LocalContext.current, onBack = { section = null }); return }
     }

@@ -17,7 +17,6 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
-import com.example.shiina.ui.components.RowValue
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
@@ -326,6 +325,11 @@ object VoicePacksStore {
     )
 }
 
+/**
+ * On-device voice packs (P152; named screen for `Feature.VOICE_PACKS` /
+ * Speech input's pack sheet — the former one-line [VoicePacksScreen] wrapper
+ * around this body is gone, callers mount this directly).
+ */
 @Composable
 fun VoicePacksRoot(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -333,6 +337,9 @@ fun VoicePacksRoot(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var tick by remember { mutableStateOf(0) }
     var notice by remember { mutableStateOf<String?>(null) }
+    // Whose download is running (catalog id), so the row reads "Downloading…"
+    // without overloading [notice] (which also carries enable/delete results).
+    var downloadingId by remember { mutableStateOf<String?>(null) }
 
     PlainPage(title = "Voice packs", onBack = onBack) {
         val packs = remember(tick) { VoicePacksStore.scan(context) }
@@ -352,10 +359,10 @@ fun VoicePacksRoot(onBack: () -> Unit) {
         if (packs.isEmpty()) {
             GroupCard {
                 Text(
+                    // Same empty-state job as the blocked sherpa note below, so it
+                    // only says what that note doesn't: no packs, where they'd land.
                     "No voice packs on this phone yet. Download one below and it will appear here.\n" +
-                        "Packs live in files/voice-packs. A pack can only be turned on " +
-                        "when this build carries the sherpa runtime and the pack folder " +
-                        "really contains model files.",
+                        "Packs live in files/voice-packs.",
                     style = ShiinaType.Caption,
                     color = c.ink3,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -417,8 +424,10 @@ fun VoicePacksRoot(onBack: () -> Unit) {
         }
 
         Text(
+            // The one place that names what offline use needs; the per-pack rows
+            // above already list their own missing pieces (see `availability`).
             if (sherpaPresent) "Sherpa runtime library found in this build (`com.k2fsa.sherpa.onnx.*` AAR present)."
-            else "Blocked: the sherpa runtime is not fully in this build \u2014 it needs `app/libs/sherpa-onnx-2.0.3-static.aar` + `com.k2fsa.sherpa.onnx.OfflineRecognizer` + its bundled native library. Packs can be stored, downloaded and deleted, but not used offline until that AAR is added.",
+            else "Blocked: the sherpa runtime is not fully in this build \u2014 it needs `app/libs/sherpa-onnx-2.0.3-static.aar` + `com.k2fsa.sherpa.onnx.OfflineRecognizer` + its bundled native library. Packs can be stored, downloaded and deleted, but not used offline until that AAR is added. A pack can only be turned on when this build carries the sherpa runtime and the pack folder really contains model files.",
             style = ShiinaType.Caption,
             color = c.ink3,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -426,16 +435,26 @@ fun VoicePacksRoot(onBack: () -> Unit) {
         GroupLabel("Download packs")
         GroupCard {
             VoicePackCatalog.ENTRIES.forEachIndexed { index, entry ->
+                val downloading = downloadingId == entry.id
                 ListRow(title = entry.title, subtitle = entry.detail, first = index == 0, showIcon = false,
-                    value = if (notice == "Downloading ${entry.title}\u2026") "Downloading\u2026" else "Download", chevron = false,
+                    value = if (downloading) "Downloading\u2026" else "Download", chevron = false,
                     onClick = {
+                        if (downloading || downloadingId != null) {
+                            if (!downloading) notice = "A pack is already downloading. Wait for it to finish."
+                            return@ListRow
+                        }
+                        downloadingId = entry.id
                         notice = "Downloading ${entry.title}\u2026"
                         scope.launch {
-                            notice = runCatching {
+                            try {
                                 val pack = withContext(Dispatchers.IO) { VoicePacksStore.downloadPack(context, entry) }
-                                "Downloaded \u201c${pack.name}\u201d. Turn it on in On-device packs above to use it offline."
-                            }.exceptionOrNull()?.let { "Download failed: ${it.message ?: it.javaClass.simpleName}" }
-                            tick++
+                                notice = "Downloaded \u201c${pack.name}\u201d. Turn it on in On-device packs above to use it offline."
+                            } catch (e: Exception) {
+                                notice = "Download failed: ${e.message ?: e.javaClass.simpleName}"
+                            } finally {
+                                downloadingId = null
+                                tick++
+                            }
                         }
                     })
             }
@@ -443,11 +462,5 @@ fun VoicePacksRoot(onBack: () -> Unit) {
         // M21: the import-from-file entry point (SAF picker) and its copy-URL
         // counterpart are gone, exactly like upstream — the download list above
         // is the only way a pack arrives. Nothing else referenced either entry.
-        // Keep RowValue referenced for host reuse parity with plain-list rows.
-        RowValue("")
     }
 }
-
-/** Named screen for P152 (routes to [VoicePacksRoot]). */
-@Composable
-fun VoicePacksScreen(onBack: () -> Unit) = VoicePacksRoot(onBack)

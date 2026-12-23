@@ -86,7 +86,7 @@ fun SpeechInputRoot(onBack: () -> Unit) {
     }
 
     if (showPacks) {
-        VoicePacksScreen(onBack = { showPacks = false; tick++ })
+        VoicePacksRoot(onBack = { showPacks = false; tick++ })
         return
     }
 

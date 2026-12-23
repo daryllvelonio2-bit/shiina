@@ -128,7 +128,6 @@ import com.example.shiina.settings.SettingsRoute
 import com.example.shiina.settings.SettingsState
 import com.example.shiina.settings.VendorDetailPage
 import com.example.shiina.settings.VendorDirectoryPage
-import com.example.shiina.settings.FreeDownloadPage
 import com.example.shiina.settings.VendorFormPage
 import com.example.shiina.setup.ModelSetupPage
 import com.example.shiina.setup.phoneReadyNow
@@ -1150,7 +1149,11 @@ fun ShiinaRoot() {
                         onPlaceholder = { push(Route.Feature, it) },
                         onPickWay = { push(Route.VendorForm, it) },
                     )
-                    Route.FreeDownload -> FreeDownloadPage(
+                    // Checklist #52: settings2 FreeDownloadRoot saves Free
+                    // immediately (static bundled catalog) and downloads the
+                    // sandbox in a detached scope — leaving mid-download no
+                    // longer loses the save.
+                    Route.FreeDownload -> com.example.shiina.settings2.FreeDownloadRoot(
                         onBack = { pop() },
                         onSaved = { p: ProviderInfo ->
                             val at = settings.providers.indexOfFirst { it.name == p.name }
