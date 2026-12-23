@@ -142,6 +142,28 @@ class MemoryStoreDbTest {
         assertEquals(listOf("user.c"), s.forScope(RecordScope.Global).map { it.id })
     }
 
+    @Test fun createFolderLeavesRootRecordsAtRoot() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.a", predicate = "a"))
+        s.put(RecordScope.Global, card("user.b", predicate = "b"))
+        s.createFolder(RecordScope.Global, "Work")
+        // Both memories stay at root; the new folder is empty but listed.
+        assertEquals(setOf("user.a", "user.b"), s.forScope(RecordScope.Global).map { it.id }.toSet())
+        assertEquals(setOf("user.a", "user.b"), s.forScope(RecordScope.Global, "").map { it.id }.toSet())
+        assertEquals(0, s.forScope(RecordScope.Global, "Work").size)
+        assertEquals(listOf("Work" to 0), s.subfolders(RecordScope.Global))
+    }
+
+    @Test fun renameFolderRejectsBlankSource() {
+        val s = store()
+        s.put(RecordScope.Global, card("user.a", predicate = "a"))
+        s.put(RecordScope.Global, card("user.b", predicate = "b").copy(folder = "work/docs"))
+        s.renameFolder(RecordScope.Global, "", "Work")
+        assertEquals(setOf("user.a", "user.b"), s.forScope(RecordScope.Global).map { it.id }.toSet())
+        assertEquals("", s.readRecord(RecordScope.Global, "user.a")!!.folder)
+        assertEquals("work/docs", s.readRecord(RecordScope.Global, "user.b")!!.folder)
+    }
+
     @Test fun trashSessionSoftDeletesAndRestores() {
         val s = store()
         s.put(RecordScope.Session("s1"), card("user.name"))

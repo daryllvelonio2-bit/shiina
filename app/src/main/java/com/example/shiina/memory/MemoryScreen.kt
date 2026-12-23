@@ -261,11 +261,18 @@ fun MemoryScreen(
                     folderFilter = folderFilter,
                     onFolder = { folderFilter = it },
                     onAddFolder = { name ->
-                        // IMP-152: creating a folder must NOT rename anything — the old
-                        // renameFolder(scope, "", path) moved every root record into the
-                        // new folder. Folders are paths; an empty folder exists simply
-                        // by being a filter target.
-                        folderFilter = name.trim().trim('/')
+                        // IMP-152: creating a folder must NOT rename/move anything —
+                        // register an explicit empty folder in the selected scope
+                        // (default Global) on IO, then target it as the filter.
+                        val clean = name.trim().trim('/')
+                        if (clean.isNotBlank()) {
+                            val targetScope = scopeFilter ?: RecordScope.Global
+                            scope.launch(Dispatchers.IO) {
+                                runCatching { runtime.storeDb().createFolder(targetScope, clean) }
+                                scopedTick++
+                            }
+                            folderFilter = clean
+                        }
                     },
                 )
                 ScopedRecordsSection(
@@ -526,8 +533,8 @@ private fun MemoryTabBar(tab: MemoryTab, onSelect: (MemoryTab) -> Unit, inboxCou
  * Scope + folder filters (checklist #46): the folder browser's scope is a
  * filter here, never a separate page. Scope choices open inline; the
  * folder row lists subfolders of the selected scope (from the store's
- * metadata) plus "All folders". Creating a folder just targets the
- * filter (IMP-152) — no rename.
+ * metadata) plus "All folders". Creating a folder registers an explicit
+ * (empty) folder path and targets the filter (IMP-152) — never a rename.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1500,7 +1507,12 @@ private fun ScopedRecordsSection(
         NamePromptDialog("New folder", hint = "Folder name") { name ->
             creatingFolder = false
             if (name.isNotBlank()) {
-                // IMP-152: creating a folder must NOT rename anything.
+                // IMP-152: register an explicit empty folder under the current
+                // folder (never a rename); root memories stay at root.
+                val clean = name.trim().trim('/')
+                val parent = folderFilter.trim().trim('/')
+                val full = if (parent.isBlank()) clean else "$parent/$clean"
+                if (full.isNotBlank()) db().createFolder(scope, full)
                 refresh()
             }
         }

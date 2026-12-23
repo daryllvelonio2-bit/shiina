@@ -147,6 +147,7 @@ class MemoryStoreDb(
                     db.update(CREATE_DENIED)
                     db.update(CREATE_TRASH)
                     db.update(CREATE_IDENTITY)
+                    db.update(CREATE_FOLDERS)
                     val v = db.queryOne("SELECT value FROM meta WHERE key = 'schema'")?.get("value") as? String
                     if (v == null) {
                         db.update("INSERT INTO meta(key, value) VALUES('schema', '2')")
@@ -340,10 +341,23 @@ class MemoryStoreDb(
         }
     }
 
-    /** Rename a folder path (and everything under it) inside one scope. */
+    /** Create an (empty) folder path in [scope] (IMP-152): registers the path only — never renames/moves any record. Blank = root (no-op). */
+    fun createFolder(scope: RecordScope, path: String) {
+        val p = path.trim().trim('/')
+        if (p.isBlank()) return
+        synchronized(lock) {
+            db.update(
+                "INSERT OR IGNORE INTO folders(scope, path) VALUES(?, ?)",
+                listOf(scope.wire, p),
+            )
+        }
+    }
+
+    /** Rename a folder path (and everything under it) inside one scope. Blank source (root) is rejected: renaming root would move every root record (IMP-152). */
     fun renameFolder(scope: RecordScope, fromFolder: String, toFolder: String) {
         val src = fromFolder.trim().trim('/')
         val dst = toFolder.trim().trim('/')
+        if (src.isBlank() || dst.isBlank() || src == dst) return
         synchronized(lock) {
             db.transaction {
                 val rows = db.queryAll(
@@ -360,6 +374,24 @@ class MemoryStoreDb(
                         listOf(nf, clock(), scope.wire, rid),
                     )
                 }
+                // Keep explicit (possibly empty) folders in step.
+                val folderRows = db.queryAll(
+                    "SELECT path FROM folders WHERE scope = ? AND (path = ? OR path LIKE ? || '/%')",
+                    listOf(scope.wire, src, src),
+                )
+                folderRows.forEach { row ->
+                    val cur = (row["path"] as? String).orEmpty()
+                    val sub = cur.removePrefix(src).removePrefix("/")
+                    val nf = if (sub.isEmpty()) dst else "$dst/$sub"
+                    db.update(
+                        "UPDATE folders SET path = ? WHERE scope = ? AND path = ?",
+                        listOf(nf, scope.wire, cur),
+                    )
+                }
+                db.update(
+                    "INSERT OR IGNORE INTO folders(scope, path) VALUES(?, ?)",
+                    listOf(scope.wire, dst),
+                )
             }
         }
         reloadIndex()
@@ -368,11 +400,16 @@ class MemoryStoreDb(
     /** Folder delete: soft-delete every record under folder (cascade). */
     fun deleteFolder(scope: RecordScope, folder: String) {
         val f = folder.trim().trim('/')
+        if (f.isBlank()) return // root delete would wipe the scope (IMP-152)
         synchronized(lock) {
             db.transaction {
                 db.update(
                     "UPDATE records SET is_active = 0, updated_at = ? WHERE scope = ? AND (folder = ? OR folder LIKE ? || '/%')",
                     listOf(clock(), scope.wire, f, f),
+                )
+                db.update(
+                    "DELETE FROM folders WHERE scope = ? AND (path = ? OR path LIKE ? || '/%')",
+                    listOf(scope.wire, f, f),
                 )
             }
         }
@@ -467,7 +504,7 @@ class MemoryStoreDb(
     fun isDeniedAny(scopes: List<RecordScope>, subject: String, predicate: String, obj: String): Boolean =
         scopes.any { isDenied(it, subject, predicate, obj) }
 
-    /** Folder names (with counts) directly under [folder] in scope. */
+    /** Folder names (with counts) directly under [folder] in scope. Explicitly created empty folders (IMP-152) list with count 0. */
     fun subfolders(scope: RecordScope, folder: String = ""): List<Pair<String, Int>> = synchronized(lock) {
         val prefix = folder.trim().trim('/')
         val counts = linkedMapOf<String, Int>()
@@ -482,6 +519,21 @@ class MemoryStoreDb(
             }
             val head = rest.substringBefore('/')
             if (head.isNotEmpty()) counts[head] = (counts[head] ?: 0) + 1
+        }
+        // Explicitly created (possibly empty) folders share the same listing.
+        runCatching {
+            db.queryAll("SELECT path FROM folders WHERE scope = ?", listOf(scope.wire))
+        }.getOrDefault(emptyList()).forEach { row ->
+            val p = (row["path"] as? String).orEmpty().trim().trim('/')
+            if (p.isBlank()) return@forEach
+            val rest = when {
+                prefix.isEmpty() -> p
+                p == prefix -> ""
+                p.startsWith("$prefix/") -> p.removePrefix("$prefix/")
+                else -> return@forEach
+            }
+            val head = rest.substringBefore('/')
+            if (head.isNotEmpty() && head !in counts) counts[head] = 0
         }
         counts.entries.sortedBy { it.key }.map { it.key to it.value }
     }
@@ -642,6 +694,7 @@ class MemoryStoreDb(
         synchronized(lock) {
             db.transaction {
                 db.update("DELETE FROM records")
+                db.update("DELETE FROM folders")
                 db.update("DELETE FROM denied")
                 db.update("DELETE FROM trash")
                 db.update("UPDATE identity SET body = '', updated_at = ? WHERE id = 1", listOf(clock()))
@@ -839,6 +892,13 @@ private const val CREATE_IDENTITY = """
     CREATE TABLE IF NOT EXISTS identity (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         body TEXT NOT NULL, updated_at INTEGER NOT NULL
+    )"""
+
+/** Explicit (possibly empty) folders per scope (IMP-152): a folder exists even with zero records. */
+private const val CREATE_FOLDERS = """
+    CREATE TABLE IF NOT EXISTS folders (
+        scope TEXT NOT NULL, path TEXT NOT NULL,
+        PRIMARY KEY (scope, path)
     )"""
 
 private const val INSERT_RECORD = """
