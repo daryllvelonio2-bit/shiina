@@ -145,6 +145,9 @@ internal object PromptSurfaceFeedback {
 
         val notReadySandbox = FakeSandbox(SandboxStatus.NotInstalled).apply { afterWait = SandboxStatus.NotInstalled }
         val notReady = toolDispatcher(FakeScreen(), sandbox = notReadySandbox, workspace = { "w" })
+        // Re-pin at execute time: availability reads at dispatcher build must not leave the fake Ready when the call runs.
+        notReadySandbox.status = SandboxStatus.NotInstalled
+        notReadySandbox.afterWait = SandboxStatus.NotInstalled
         add("sandbox not ready", notReady, "run_command", """{"command":"ls"}""")
 
         out += "read refuses a write" to phone.executeRead(call("phone_tap", """{"x":1,"y":1}""")).content.toString()
