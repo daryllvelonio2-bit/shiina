@@ -201,6 +201,9 @@ class ConversationStore private constructor(context: Context) {
         return changed
     }
 
+    /** Replaces one stored turn in place (post-run notes, IMP-165 in-place edit). */
+    fun replaceTurn(id: String, at: Int, turn: Turn): Boolean = mutate { it.replaceTurn(id, at, turn) }
+
     /** Re-derives the title from the first user message (no-op once it is named). */
     fun updateTitle(id: String): Boolean = mutate { it.updateTitle(id) }
 

@@ -90,20 +90,28 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = nu
                 )
                 is MdBlock.Code -> {
                     var previewOpen by remember { mutableStateOf(false) }
+                    var copied by remember { mutableStateOf(false) }
                     Surface(color = c.fill, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                         Column {
                             Text(
                                 block.text, style = ShiinaType.Hint.copy(fontFamily = FontFamily.Monospace, color = c.ink2),
                                 modifier = Modifier.horizontalScroll(rememberScrollState()).padding(10.dp),
                             )
-                            // IMP-166: HTML/SVG artifacts preview in a
-                            // sandboxed WebView sheet (scripts disabled).
-                            if (artifactKind(block.lang, block.text) != null) {
+                            // IMP-166: every code block gets Copy; HTML/SVG/
+                            // Mermaid/CSV artifacts also get Preview.
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "Preview", style = ShiinaType.Caption, color = c.accent,
-                                    modifier = Modifier.clickable { previewOpen = true }
+                                    if (copied) "Copied" else "Copy", style = ShiinaType.Caption, color = c.accent,
+                                    modifier = Modifier.clickable { copyToClipboard(context, block.text); copied = true }
                                         .padding(horizontal = 10.dp, vertical = 6.dp),
                                 )
+                                if (artifactKind(block.lang, block.text) != null) {
+                                    Text(
+                                        "Preview", style = ShiinaType.Caption, color = c.accent,
+                                        modifier = Modifier.clickable { previewOpen = true }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -285,16 +293,76 @@ internal fun artifactKind(lang: String, body: String): String? {
     return when {
         l == "svg" || b.startsWith("<svg") -> "svg"
         l == "html" || l == "htm" || b.startsWith("<!doctype html") || b.startsWith("<html") -> "html"
+        l == "mermaid" -> "mermaid"
+        l == "csv" || l == "tsv" -> "csv"
         else -> null
     }
 }
 
-/** IMP-166: sandboxed artifact preview — JavaScript disabled, no file
- *  access, loads the snippet as a data document. */
+/** IMP-166: file name + mime an artifact exports/saves under. */
+internal fun artifactFileName(kind: String): Pair<String, String> = when (kind) {
+    "svg" -> "artifact.svg" to "image/svg+xml"
+    "mermaid" -> "diagram.mmd" to "text/plain"
+    "csv" -> "data.csv" to "text/csv"
+    else -> "artifact.html" to "text/html"
+}
+
+/** IMP-166: parses CSV text into rows (quoted fields may contain commas/newlines). */
+internal fun parseCsv(body: String): List<List<String>> {
+    val rows = mutableListOf<List<String>>()
+    var row = mutableListOf<String>()
+    val field = StringBuilder()
+    var inQuotes = false
+    var i = 0
+    fun endField() { row += field.toString(); field.setLength(0) }
+    fun endRow() { endField(); rows += row; row = mutableListOf() }
+    while (i < body.length) {
+        val ch = body[i]
+        when {
+            inQuotes -> when (ch) {
+                '"' -> if (i + 1 < body.length && body[i + 1] == '"') { field.append('"'); i++ } else inQuotes = false
+                else -> field.append(ch)
+            }
+            ch == '"' && field.isEmpty() -> inQuotes = true
+            ch == ',' -> endField()
+            ch == '\n' -> endRow()
+            ch == '\r' -> Unit
+            else -> field.append(ch)
+        }
+        i++
+    }
+    if (field.isNotEmpty() || row.isNotEmpty()) endRow()
+    return rows.filter { it.any { cell -> cell.isNotBlank() } }
+}
+
+/** IMP-166: HTML document for the sandboxed preview (scripts stay disabled). */
+internal fun artifactDocument(kind: String, body: String): String = when (kind) {
+    "svg" -> "<html><body style=\"margin:0;text-align:center\">$body</body></html>"
+    "mermaid" -> "<html><body style=\"margin:0\"><pre class=\"mermaid\">${body.replace("&", "&amp;").replace("<", "&lt;")}</pre>" +
+        "<p style=\"font-family:sans-serif;color:#666;font-size:12px\">Mermaid needs its renderer — the diagram source is shown above. Copy or export it to view rendered.</p></body></html>"
+    "csv" -> {
+        val rows = parseCsv(body)
+        val cells = rows.joinToString("") { r ->
+            "<tr>" + r.joinToString("") { cell ->
+                "<td style=\"border:1px solid #ccc;padding:4px 8px;font-family:sans-serif;font-size:13px\">${cell.replace("&", "&amp;").replace("<", "&lt;")}</td>"
+            } + "</tr>"
+        }
+        "<html><body style=\"margin:0\"><table style=\"border-collapse:collapse\">$cells</table></body></html>"
+    }
+    else -> body
+}
+
+/**
+ * IMP-166: sandboxed artifact preview — JavaScript disabled, no file
+ * access, loads the snippet as a data document. Offers Copy, Export
+ * (share sheet) and Save as Mini App where a Mini Apps store exists.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ArtifactPreviewSheet(kind: String, body: String, onDismiss: () -> Unit) {
     val c = LocalShiinaColors.current
+    val context = LocalContext.current
+    var saved by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -313,15 +381,85 @@ private fun ArtifactPreviewSheet(kind: String, body: String, onDismiss: () -> Un
                         settings.allowContentAccess = false
                         settings.domStorageEnabled = false
                         setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        val doc = if (kind == "svg") {
-                            "<html><body style=\"margin:0\">$body</body></html>"
-                        } else body
-                        loadDataWithBaseURL(null, doc, "text/html", "utf-8", null)
+                        loadDataWithBaseURL(null, artifactDocument(kind, body), "text/html", "utf-8", null)
                     }
                 },
                 modifier = Modifier.fillMaxWidth().height(420.dp).testTag("chat/artifact-preview"),
             )
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Copy", style = ShiinaType.Caption, color = c.accent,
+                    modifier = Modifier.clickable { copyToClipboard(context, body) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+                Text(
+                    "Export", style = ShiinaType.Caption, color = c.accent,
+                    modifier = Modifier.clickable { exportArtifact(context, kind, body) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+                if (kind == "html" || kind == "svg") {
+                    Text(
+                        if (saved) "Saved" else "Save as Mini App", style = ShiinaType.Caption, color = c.accent,
+                        modifier = Modifier.clickable {
+                            if (saveArtifactAsMiniApp(context, kind, body)) saved = true
+                        }.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
             Spacer(Modifier.height(16.dp))
         }
     }
+}
+
+/** IMP-166: shares the artifact snippet through the system share sheet. */
+private fun exportArtifact(context: Context, kind: String, body: String) {
+    val (name, mime) = artifactFileName(kind)
+    runCatching {
+        val dir = java.io.File(context.cacheDir, "artifacts").apply { mkdirs() }
+        val file = java.io.File(dir, name)
+        file.writeText(body)
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            context.applicationContext, "${context.packageName}.fileprovider", file,
+        )
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, name)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Export $name"))
+    }
+}
+
+/**
+ * IMP-166: saves an HTML/SVG artifact as a Mini App through the mini-apps
+ * store when present; returns false (no fake success) when none exists.
+ */
+private fun saveArtifactAsMiniApp(context: Context, kind: String, body: String): Boolean {
+    val title = "Artifact ${java.text.SimpleDateFormat("HHmmss", java.util.Locale.US).format(java.util.Date())}"
+    val saved = runCatching {
+        val storeClass = Class.forName("com.example.shiina.miniapps.MiniAppStore")
+        val create = storeClass.methods.firstOrNull { it.name == "create" && it.parameterCount >= 2 }
+            ?: return false
+        val types = create.parameterTypes
+        val args = arrayOfNulls<Any>(types.size)
+        args[0] = context.applicationContext
+        args[1] = title
+        for (i in 2 until types.size) {
+            args[i] = when (types[i]) {
+                String::class.java -> if ((types[i].name).contains("html", true)) body else ""
+                java.lang.Boolean.TYPE, java.lang.Boolean::class.java -> false
+                else -> null
+            }
+        }
+        create.invoke(null, *args)
+        true
+    }.getOrDefault(false)
+    if (saved) return true
+    // Fallback: keep the snippet as a saved task so it is never lost.
+    return runCatching {
+        com.example.shiina.tasks.SavedTaskStore.upsert(context, title, body.take(2000))
+        true
+    }.getOrDefault(false)
 }

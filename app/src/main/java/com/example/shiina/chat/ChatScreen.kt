@@ -369,6 +369,33 @@ fun ChatScreen(
     }
     val showTimeMarks = visibleState.first
     val visibleSources = visibleState.second
+    // IMP-165: stored-turn index behind each visible bubble (for the
+    // alternative-branches < n/m > switcher); text+time matched like
+    // ChatState.storedTurnIndexOf, -1 for live/streaming bubbles.
+    val altTurnIndex = remember(visibleItems, state.altBranches, state.altSelections) {
+        val byLabel = HashMap<String, Int>()
+        visibleItems.forEachIndexed { i, item ->
+            if (item is ChatItem.Msg) {
+                val msg = item.msg
+                val key = "${msg.role}|${msg.text}|${msg.timeMs}"
+                if (key !in byLabel) byLabel[key] = i
+            }
+        }
+        val turns = try { state.storedTurnsForAlt() } catch (_: Exception) { emptyList() }
+        HashMap<Int, Int>().apply {
+            visibleItems.forEachIndexed { i, item ->
+                if (item is ChatItem.Msg) {
+                    val msg = item.msg
+                    val at = turns.indexOfLast { t ->
+                        (t.outcome == msg.text && msg.role == Role.Assistant) ||
+                            (t.userText == msg.text && msg.role == Role.User) ||
+                            (com.example.shiina.core.agent.AttachmentLines.words(t.userText) == msg.text && msg.role == Role.User)
+                    }
+                    if (at >= 0) put(i, at)
+                }
+            }
+        }
+    }
     // IMP-028 (measured reserve): the bottom chrome is TWO stacked layers —
     // the docked composer at the screen bottom and the above-composer stack
     // (DeskPill / Pin pill / quote / edit / follow-ups) drawn on top of it —
@@ -444,6 +471,8 @@ fun ChatScreen(
                                 // The attribution line names who handed this turn over:
                                 // a computer, a channel or a schedule (never a phone turn).
                                 UserTurn(item.msg, state, source = visibleSources[index])
+                                // IMP-165: < n/m > alternative switcher for this turn.
+                                AltSwitcherRow(state, altTurnIndex[index])
                                 // P67 ScreenMessage rows (app + time + note) from the stored
                                 // note. The JSON read was synchronous on Main inside the item
                                 // lambda; it now loads off-Main and the rows appear once ready.
@@ -455,7 +484,11 @@ fun ChatScreen(
                                 }
                                 ScreenMessageRows(enriched, workspaceDir)
                             }
-                        } else AssistantTurn(item.msg, onUndoMemory = state::undoMemory, state = state, onOpenRunDetail = onOpenRunDetail)
+                        } else Column {
+                            AssistantTurn(item.msg, onUndoMemory = state::undoMemory, state = state, onOpenRunDetail = onOpenRunDetail)
+                            // IMP-165: < n/m > alternative switcher for this answer.
+                            AltSwitcherRow(state, altTurnIndex[index])
+                        }
                         is ChatItem.Task -> Column {
                             DeskTaskCardView(
                                 card = item.card,

@@ -127,6 +127,8 @@ fun MessageLongPress(
                     ChatPins.toggle(context, conversationId, msg.id)
                 },
             )
+            // IMP-165: one Edit entry — queued bubbles withdraw-and-edit,
+            // sent bubbles edit in place (handled inside editMessage).
             if (msg.role == Role.User) {
                 DropdownMenuItem(
                     text = { Text("Edit") },
@@ -147,14 +149,12 @@ fun MessageLongPress(
             }
             if (msg.role == Role.Assistant && !branchBlocked) {
                 DropdownMenuItem(
+                    text = { Text("Regenerate") },
+                    onClick = { menuActions.dismiss(); state.regenerateMessage(msg) },
+                )
+                DropdownMenuItem(
                     text = { Text("Branch from here") },
                     onClick = { menuActions.dismiss(); state.branchFromMessage(msg) },
-                )
-            }
-            if (msg.role == Role.User && pendingEditAvailable(state, msg)) {
-                DropdownMenuItem(
-                    text = { Text("Edit") },
-                    onClick = { menuActions.dismiss(); state.editPendingMessage(msg.id) },
                 )
             }
             // P89: only the user's own words can become a saved task (Shiina gate).
@@ -196,12 +196,22 @@ fun MessageLongPress(
                             }
                         } else {
                             Text(
-                                "New chat · send again — starts a copy of this chat from before this answer and asks the same question again right away.",
+                                "Regenerate — asks the same question again in this chat; the new answer becomes alternative 2 under < 1/2 >.",
                                 style = ShiinaType.Body,
                                 color = colors.ink2,
                             )
                             Spacer(Modifier.height(8.dp))
                             TextButton(onClick = { showTryAgain = false; state.regenerateMessage(msg) }) {
+                                Text("Regenerate", color = colors.accent)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "New chat · send again — starts a copy of this chat from before this answer and asks the same question again right away.",
+                                style = ShiinaType.Body,
+                                color = colors.ink2,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(onClick = { showTryAgain = false; state.branchCopyAndResend(msg) }) {
                                 Text("New chat · send again", color = colors.accent)
                             }
                         }
@@ -222,9 +232,6 @@ fun MessageLongPress(
         }
     }
 }
-
-private fun pendingEditAvailable(state: ChatState, msg: ChatMsg): Boolean =
-    msg.id == state.pendingUserIdForEdit()
 
 /** QuoteChip above the composer (P55). */
 @Composable

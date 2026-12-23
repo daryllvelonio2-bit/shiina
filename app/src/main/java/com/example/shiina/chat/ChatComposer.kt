@@ -119,6 +119,15 @@ fun DockedComposer(
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
+    // IMP-167: prompt templates (saved tasks) as quick-insert chips, plus
+    // the live `/` autocomplete palette below the composer bar.
+    val templates167 = remember(context) {
+        runCatching { com.example.shiina.tasks.SavedTaskStore.load(context) }.getOrDefault(emptyList())
+    }
+    val skills167 = remember(context) {
+        runCatching { com.example.shiina.settings.SkillsRegistry.load(context) }.getOrDefault(emptyList())
+    }
+    var fillTask167 by remember { mutableStateOf<com.example.shiina.tasks.SavedTask?>(null) }
     // Real speech recognizer (P151/A20): one controller for this composer's
     // lifetime, destroyed when the composer leaves the tree.
     val voice = remember(context) { VoiceInputController(context) }
@@ -153,9 +162,7 @@ fun DockedComposer(
     ) {
         // IMP-167: prompt templates quick-insert — saved tasks as one-tap
         // drafts ({{blank}} placeholders stay for the blanks dialog).
-        val templates = remember(context) {
-            runCatching { com.example.shiina.tasks.SavedTaskStore.load(context) }.getOrDefault(emptyList())
-        }
+        val templates = templates167
         if (templates.isNotEmpty()) {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
@@ -163,12 +170,16 @@ fun DockedComposer(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 templates.filter { it.enabled }.take(8).forEach { task ->
+                    val title = task.title.ifBlank { task.instructions.take(24) }
                     Surface(
                         color = c.fill, shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.clickable { state.draft = task.instructions },
+                        modifier = Modifier.clickable {
+                            if (com.example.shiina.tasks.BlanksEngine.hasBlanks(task.instructions)) fillTask167 = task
+                            else state.draft = task.instructions
+                        },
                     ) {
                         Text(
-                            task.title.ifBlank { task.instructions.take(24) },
+                            title,
                             style = ShiinaType.Caption, color = c.ink,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             maxLines = 1,
@@ -220,7 +231,128 @@ fun DockedComposer(
         AnimatedVisibility(state.holding) {
             ListeningCard(state, voiceState)
         }
+        // IMP-167: slash-command quick-insert palette. Typing `/` (or
+        // `/filter`) at the start of the draft pops saved tasks + skills;
+        // tapping one inserts its template (blanks dialog when it has {{…}}).
+        val slash = SlashQuery.parse(state.draft)
+        if (slash != null) {
+            val hits = SlashQuery.filter(slash.query, templates167, skills167)
+            if (hits.isNotEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                        .testTag("chat/slash-palette")
+                        .clip(RoundedCornerShape(16.dp)).background(c.surface)
+                        .border(0.5.dp, c.edge, RoundedCornerShape(16.dp))
+                        .padding(vertical = 4.dp),
+                ) {
+                    hits.take(8).forEach { hit ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                state.draft = SlashQuery.applyChoice(state.draft, hit)
+                                if (hit.task != null && com.example.shiina.tasks.BlanksEngine.hasBlanks(hit.insertText)) {
+                                    fillTask167 = hit.task
+                                }
+                            }.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(hit.label, style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f), maxLines = 1)
+                            Text(hit.kind, style = ShiinaType.Caption, color = c.ink3)
+                        }
+                    }
+                }
+            }
+        }
         ComposerBar(state, onShowPlus, onShowNextTurn, voice, { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }, conversationId)
+    }
+    fillTask167?.let { task ->
+        com.example.shiina.tasks.TaskFillDialog(
+            title = task.title.ifBlank { "Saved task" },
+            template = task.instructions,
+            onDismiss = { fillTask167 = null },
+            onFill = { text -> fillTask167 = null; state.draft = text },
+        )
+    }
+}
+
+/**
+ * IMP-167: slash-command quick-insert. Pure parse/filter helpers so the
+ * palette policy is JVM-testable without Compose.
+ *
+ * [parse] recognises a leading `/query` (no spaces, query may be empty).
+ * [filter] matches saved tasks (title/instructions) and skill names,
+ * case-insensitively, best first (title/name prefix wins, then contains,
+ * then instructions). A skill hit inserts its name as a prompt line so the
+ * desk can route to it; a task hit inserts its instructions verbatim.
+ * [applyChoice] splices the chosen text over the `/query` token only,
+ * keeping whatever the user already typed after it.
+ */
+object SlashQuery {
+    data class Parsed(val query: String, val tokenStart: Int = 0, val tokenEnd: Int)
+
+    data class Hit(
+        val label: String,
+        val kind: String,
+        val insertText: String,
+        val prefix: String = "",
+        val task: com.example.shiina.tasks.SavedTask? = null,
+    )
+
+    fun parse(draft: String): Parsed? {
+        // The slash token must start at a word boundary (start or after space/newline).
+        val start = draft.indexOf('/').takeIf { it >= 0 } ?: return null
+        if (start > 0 && draft[start - 1] != ' ' && draft[start - 1] != '\n') return null
+        val end = draft.indexOfFirst(start) { it == ' ' || it == '\n' }
+            .let { if (it < 0) draft.length else it }
+        val query = draft.substring(start + 1, end)
+        if (query.any { it == '\n' }) return null
+        return Parsed(query, start, end)
+    }
+
+    private fun String.indexOfFirst(from: Int, pred: (Char) -> Boolean): Int {
+        for (i in from until length) if (pred(this[i])) return i
+        return -1
+    }
+
+    fun filter(
+        query: String,
+        tasks: List<com.example.shiina.tasks.SavedTask>,
+        skills: List<com.example.shiina.settings.SkillEntry>,
+        limit: Int = 8,
+    ): List<Hit> {
+        val q = query.trim().lowercase()
+        fun rankOf(text: String): Int = when {
+            q.isEmpty() -> 2
+            text.lowercase().startsWith(q) -> 0
+            text.lowercase().contains(q) -> 1
+            else -> 3
+        }
+        val scored = mutableListOf<Pair<Int, Hit>>()
+        tasks.filter { it.enabled }.forEach { task ->
+            val label = task.title.ifBlank { task.instructions.take(40) }
+            val rank = minOf(rankOf(label), rankOf(task.instructions))
+            if (rank < 3 || q.isEmpty()) {
+                scored += rank to Hit(label, "Saved task", task.instructions, task = task)
+            }
+        }
+        skills.filter { it.enabled && !it.pendingReview }.forEach { skill ->
+            val rank = rankOf(skill.name)
+            if (rank < 3 || q.isEmpty()) {
+                scored += rank to Hit(skill.name, "Skill", "Use the ${skill.name} skill: ", prefix = "")
+            }
+        }
+        return scored.sortedBy { it.first }.take(limit.coerceAtLeast(1)).map { it.second }
+    }
+
+    /** Splice [hit] over the parsed `/query` token, preserving surrounding text. */
+    fun applyChoice(draft: String, hit: Hit): String {
+        val parsed = parse(draft) ?: return draft
+        return draft.substring(0, parsed.tokenStart) + hit.prefix + hit.insertText + draft.substring(parsed.tokenEnd)
+    }
+
+    /** Cursor landing spot after inserting a template with blanks (first `{{name}}`). */
+    fun cursorAfterInsert(insertedPrefixLength: Int, template: String): Int {
+        val at = template.indexOf("{{")
+        return if (at >= 0) insertedPrefixLength + at else insertedPrefixLength + template.length
     }
 }
 

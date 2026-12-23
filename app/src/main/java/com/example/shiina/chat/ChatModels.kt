@@ -245,6 +245,120 @@ sealed interface ChatItem {
 }
 
 /**
+ * IMP-165 alternative-branches: the pure helpers behind the `< n/m >` switcher.
+ *
+ * A turn's alternatives never share a slot in the stored list —
+ * regenerate/edit append a *sibling* turn and the visible one is
+ * chosen here: each stored turn carries its siblings in [TurnAltStore]
+ * keyed by its storage index. These functions stay pure (no Android, no
+ * Compose) so the JVM tests can drive the exact switch policy the UI shows.
+ */
+object AltBranches {
+    /** Alternatives of turn [turnIndex]: index 0 is always the turn itself. */
+    fun alternativesOf(all: List<Turn>, branchIndexByTurn: Map<Int, List<Int>>, turnIndex: Int): List<Int> {
+        val siblings = branchIndexByTurn[turnIndex].orEmpty()
+        if (siblings.isEmpty()) return listOf(turnIndex)
+        return (listOf(turnIndex) + siblings).distinct()
+    }
+
+    /** Clamp a chosen alternative position into range (0-based). */
+    fun clampPosition(position: Int, total: Int): Int =
+        if (total <= 0) 0 else position.coerceIn(0, total - 1)
+
+    /** Next alternative index, wrapping at the end (the `<` / `>` tap policy). */
+    fun nextPosition(position: Int, total: Int, forward: Boolean): Int {
+        if (total <= 1) return 0
+        val p = (position + if (forward) 1 else -1) % total
+        return if (p < 0) p + total else p
+    }
+
+    /** Label for the switcher chip, e.g. "< 1/2 >". */
+    fun label(position: Int, total: Int): String = "< ${position + 1}/$total >"
+
+    /** The outgoing turn keeps its words; the new version is appended. */
+    fun withAlternative(turn: Turn, newOutcome: String, newUserText: String = turn.userText): Turn =
+        turn.copy(userText = newUserText, outcome = newOutcome)
+
+    /** Edit history kept with a turn after an in-place edit (oldest..newest, capped). */
+    fun editHistoryOf(turn: Turn, keep: Int = 5): List<String> =
+        (turn.editHistory + turn.userText).takeLast(keep.coerceAtLeast(1))
+
+    /** True when turn [a] and [b] are the same ask (branch siblings share their user words). */
+    fun sameAsk(a: Turn, b: Turn): Boolean = a.userText == b.userText
+}
+
+/**
+ * IMP-165 — persisted alternative-branch index for one conversation: maps a
+ * stored turn index to the sibling turn indices holding its other versions
+ * (regenerations / edited re-sends), plus the currently shown position per
+ * turn. Lives in SharedPreferences `shiina_alt_branches` as JSON
+ * `{"<convId>":{"sel":{turnIdx:pos},"alts":{turnIdx:[sibIdx,...]}}}`.
+ * Display state only: the stored turns themselves are never rewritten here —
+ * regenerate/edit append real turns, this only says which one the page shows.
+ */
+object TurnAltStore {
+    private const val PREFS = "shiina_alt_branches"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** Sibling turn indices per turn index (turn index itself excluded). */
+    fun alternatives(context: Context, conversationId: String): Map<Int, List<Int>> {
+        val raw = prefs(context).getString(conversationId, null) ?: return emptyMap()
+        return runCatching {
+            val doc = org.json.JSONObject(raw)
+            val alts = doc.optJSONObject("alts") ?: return emptyMap()
+            alts.keys().asSequence().associateWith { k ->
+                val arr = alts.optJSONArray(k) ?: org.json.JSONArray()
+                (0 until arr.length()).map { arr.optInt(it, -1) }.filter { it >= 0 }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    /** Currently shown alternative position (0-based) per turn index. */
+    fun selections(context: Context, conversationId: String): Map<Int, Int> {
+        val raw = prefs(context).getString(conversationId, null) ?: return emptyMap()
+        return runCatching {
+            val doc = org.json.JSONObject(raw)
+            val sel = doc.optJSONObject("sel") ?: return emptyMap()
+            sel.keys().asSequence().associateWith { k -> sel.optInt(k, 0) }
+        }.getOrDefault(emptyMap())
+    }
+
+    /** Record that turn [turnIndex] gained sibling [siblingIndex] and show it. */
+    fun recordAlternative(context: Context, conversationId: String, turnIndex: Int, siblingIndex: Int) {
+        if (conversationId.isBlank() || turnIndex < 0 || siblingIndex < 0 || siblingIndex == turnIndex) return
+        val doc = runCatching {
+            org.json.JSONObject(prefs(context).getString(conversationId, null) ?: "{}")
+        }.getOrDefault(org.json.JSONObject())
+        val alts = doc.optJSONObject("alts") ?: org.json.JSONObject().also { doc.put("alts", it) }
+        val arr = alts.optJSONArray(turnIndex.toString()) ?: org.json.JSONArray().also { alts.put(turnIndex.toString(), it) }
+        if ((0 until arr.length()).none { arr.optInt(it) == siblingIndex }) arr.put(siblingIndex)
+        val sel = doc.optJSONObject("sel") ?: org.json.JSONObject().also { doc.put("sel", it) }
+        // Show the newest alternative right away (position = its index in the full list).
+        sel.put(turnIndex.toString(), arr.length())
+        prefs(context).edit().putString(conversationId, doc.toString()).apply()
+    }
+
+    /** Persist the shown position for one turn (the `<` / `>` tap). */
+    fun setSelection(context: Context, conversationId: String, turnIndex: Int, position: Int) {
+        if (conversationId.isBlank() || turnIndex < 0) return
+        val doc = runCatching {
+            org.json.JSONObject(prefs(context).getString(conversationId, null) ?: "{}")
+        }.getOrDefault(org.json.JSONObject())
+        val sel = doc.optJSONObject("sel") ?: org.json.JSONObject().also { doc.put("sel", it) }
+        sel.put(turnIndex.toString(), position.coerceAtLeast(0))
+        prefs(context).edit().putString(conversationId, doc.toString()).apply()
+    }
+
+    /** Drop a conversation's entry (its turn indices no longer mean anything). */
+    fun forget(context: Context, conversationId: String) {
+        if (conversationId.isBlank()) return
+        prefs(context).edit().remove(conversationId).apply()
+    }
+}
+
+/**
  * What the user chose for one pending memory save (P3 gate). [Parked] =
  * no answer within 15 s → the fact is parked as a pending row in
  * Memory → Auto-saved later, never silently dropped or denied.
@@ -376,6 +490,8 @@ class ChatState(
     private var pendingUserMsgId: String? = null
     private var pendingUserText: String? = null
     private var pendingUserAtMs: Long? = null
+    /** IMP-165: stored-turn index this send branches from (edit/regenerate), or -1. */
+    private var pendingAltOriginTurnIndex = -1
     val queuedSteers = mutableStateListOf<QueuedSteer>()
 
     // --- Persistent workers (docs/design-worker-sessions.md) ---
@@ -1009,11 +1125,44 @@ class ChatState(
         send()
     }
 
+    /** IMP-165: shown alternative position per stored-turn index, for the `< n/m >` switcher. */
+    var altSelections by mutableStateOf<Map<Int, Int>>(emptyMap())
+        private set
+    /** IMP-165: sibling indices per stored-turn index (regenerations / edited re-sends). */
+    var altBranches by mutableStateOf<Map<Int, List<Int>>>(emptyMap())
+        private set
+
+    /** Reloads the alternative-branch index of the open conversation after a mutation. */
+    private fun refreshAltBranches() {
+        val id = activeId ?: return
+        altBranches = TurnAltStore.alternatives(appContext, id)
+        altSelections = TurnAltStore.selections(appContext, id)
+    }
+
+    /** Switches the shown version of stored turn [turnIndex] (the `<` / `>` tap). */
+    fun switchAlternative(turnIndex: Int, position: Int) {
+        val id = activeId ?: return
+        val total = AltBranches.alternativesOf(store.turns(id), altBranches, turnIndex).size
+        if (total <= 1) return
+        val pos = AltBranches.clampPosition(position, total)
+        TurnAltStore.setSelection(appContext, id, turnIndex, pos)
+        altSelections = altSelections + (turnIndex to pos)
+        scope.launch {
+            val prior = withContext(Dispatchers.IO) { store.turns(id) }
+            if (activeId != id) return@launch
+            renderTurns(prior, id)
+        }
+    }
+
+    /** Stored turns of the open conversation (for the IMP-165 alt switcher). */
+    fun storedTurnsForAlt(): List<Turn> = store.turns(activeId)
+
     /**
-     * IMP-165 — Edit any user message: prefill the composer with its words
-     * (quote/attachment/screen lines stripped like re-ask). The original
-     * bubble stays in history; sending appends the edited text as a new
-     * turn. Queued (unanswered) bubbles keep the withdraw-and-edit path.
+     * IMP-165 — Edit any user message IN PLACE: its words + attachments go
+     * back into the composer; sending replaces the stored turn's words
+     * (the old wording is kept in [Turn.editHistory]) and re-runs the turn
+     * as a new sibling branch, so `< 1/2 >` can switch back. The original
+     * bubble stays visible while editing (unlike the queued withdraw path).
      */
     fun editMessage(msg: ChatMsg): Boolean {
         if (msg.role != Role.User) return false
@@ -1029,13 +1178,38 @@ class ChatState(
             attachments.clear()
             attachments.addAll(msg.attachments)
         }
+        editingMsgId = msg.id
         return true
     }
 
     /**
-     * IMP-165 — Regenerate an assistant answer: branch the conversation
-     * before that turn, prefill with the turn's user words and send
-     * immediately, producing an alternative answer on a new branch.
+     * Finishes an in-place edit begun by [editMessage]: replaces the stored
+     * turn's user words (old wording kept in editHistory) and marks it
+     * `edited` until the re-send lands. Called from [send] when
+     * [editingMsgId] names a sent (not queued) bubble. Sending itself stays
+     * the normal path, which appends the new version as a sibling branch.
+     */
+    private fun applyInPlaceEdit(msgId: String, newText: String) {
+        val id = activeId ?: return
+        val idx = items.indexOfFirst { it is ChatItem.Msg && it.msg.id == msgId }
+        if (idx < 0) return
+        val storedAt = storedTurnIndexOf((items[idx] as ChatItem.Msg).msg)
+        if (storedAt < 0) return
+        val turn = store.turns(id).getOrNull(storedAt) ?: return
+        if (turn.userText == newText) return
+        val edited = turn.copy(
+            userText = newText,
+            edited = true,
+            editHistory = AltBranches.editHistoryOf(turn),
+        )
+        store.replaceTurn(id, storedAt, edited)
+    }
+
+    /**
+     * IMP-165 — Regenerate an assistant answer IN PLACE: re-sends the turn's
+     * user words in this same conversation, appending the new answer as a
+     * sibling branch under `< 1/2 >` (the old code copied the whole chat).
+     * The branch-copy path stays available as "New chat · send again".
      */
     fun regenerateMessage(msg: ChatMsg): Boolean {
         if (msg.role != Role.Assistant || working) return false
@@ -1043,7 +1217,27 @@ class ChatState(
         val at = storedTurnIndexOf(msg)
         if (at < 0) return false
         val source = store.find(sourceId) ?: return false
-        val before = source.turns.take(at) // turns before the answered one
+        val ask = source.turns.getOrNull(at)?.userText?.let { retryTextOf(it) }.orEmpty()
+        if (ask.isBlank()) return false
+        // Branch from the turn's own index so the new answer lands as its sibling.
+        pendingAltOriginTurnIndex = at
+        fillDraft(ask)
+        send()
+        return true
+    }
+
+    /**
+     * IMP-165 companion: the old regenerate behaviour — copy the chat from
+     * before this answer into a new conversation and send its words there.
+     * Kept for the "New chat · send again" menu entry.
+     */
+    fun branchCopyAndResend(msg: ChatMsg): Boolean {
+        if (msg.role != Role.Assistant || working) return false
+        val sourceId = activeId ?: return false
+        val at = storedTurnIndexOf(msg)
+        if (at < 0) return false
+        val source = store.find(sourceId) ?: return false
+        val before = source.turns.take(at)
         val ask = source.turns.getOrNull(at)?.userText?.let { retryTextOf(it) }.orEmpty()
         if (ask.isBlank()) return false
         val title = source.title.ifBlank { ChatTitles.NEW_TITLE }
@@ -1054,6 +1248,18 @@ class ChatState(
         fillDraft(ask)
         send()
         return true
+    }
+
+    /**
+     * IMP-165: after a (re)send completes, records the freshly appended turn
+     * as a sibling of [originTurnIndex] when [originTurnIndex] >= 0, and
+     * shows it. [newTurnIndex] is the index the new turn landed at.
+     */
+    fun recordSentAlternative(originTurnIndex: Int, newTurnIndex: Int) {
+        if (originTurnIndex < 0 || newTurnIndex < 0) return
+        val id = activeId ?: return
+        TurnAltStore.recordAlternative(appContext, id, originTurnIndex, newTurnIndex)
+        refreshAltBranches()
     }
 
     // --- P55 branch / re-ask (Shiina ChatBranchOps, adapted to this store) ---
@@ -1190,6 +1396,15 @@ class ChatState(
         val text = draft.trim()
         val atts = attachments.toList()
         if (text.isEmpty() && atts.isEmpty()) return
+        // IMP-165: an in-place edit of a sent (not queued) bubble replaces
+        // its stored words first (old wording kept in editHistory); the
+        // send below appends the new version as a sibling branch.
+        val editingId = editingMsgId
+        val originTurnIndex = if (editingId != null && pendingUserMsgId != editingId) {
+            val idx = items.indexOfFirst { it is ChatItem.Msg && it.msg.id == editingId }
+            if (idx >= 0) storedTurnIndexOf((items[idx] as ChatItem.Msg).msg) else -1
+        } else -1
+        if (originTurnIndex >= 0 && editingId != null) applyInPlaceEdit(editingId, text)
         // One attachment prep at a time (see attachmentPrepInFlight): the
         // draft/tray stay untouched, so the user can simply send again.
         if (atts.isNotEmpty() && attachmentPrepInFlight) return
@@ -1230,6 +1445,9 @@ class ChatState(
         // mid-reply.
         val convId = activeConversationId()
         val generation = turnGeneration
+        // IMP-165: remember the branch origin for this send (edit/regenerate);
+        // the completed turn is recorded as its sibling once it lands.
+        pendingAltOriginTurnIndex = originTurnIndex
         ChatDebugRecorder.recordUser(appContext, convId, text, userMsg.timeMs ?: System.currentTimeMillis()) // CHAT-DEBUG
         if (!isAttachmentSend) {
             persist(Turn(quotedText, "", DeskTurn.STATUS, runId = null, atMs = userMsg.timeMs), convId)
@@ -2435,12 +2653,21 @@ class ChatState(
 
     /** Replaces the pending row send() stored for this turn (when still there) with the completed turn, else appends. */
     private fun persistCompletion(conversationId: String, pendingAtMs: Long?, turn: Turn) {
-        if (pendingAtMs != null &&
+        // IMP-165: an edit/regenerate send appends a sibling branch. The
+        // origin is consumed here (the one funnel every reply lands through)
+        // and the new turn's index recorded once it has been appended.
+        val origin = pendingAltOriginTurnIndex
+        val replaced = pendingAtMs != null &&
             store.removeTurnAt(conversationId) { it.status == DeskTurn.STATUS && it.outcome.isEmpty() && it.atMs == pendingAtMs }
-        ) {
+        if (replaced) {
             store.appendTurn(conversationId, turn)
         } else {
             persist(turn, conversationId)
+        }
+        if (origin >= 0 && conversationId == activeId) {
+            pendingAltOriginTurnIndex = -1
+            val landed = store.turns(conversationId).lastIndex
+            if (landed > origin) recordSentAlternative(origin, landed)
         }
     }
 
@@ -2488,6 +2715,7 @@ class ChatState(
             if (items.isNotEmpty() || activeId != null) return@launch
             setActive(id)
             loadConversationContext(id)
+            refreshAltBranches()
             store.rememberOpened(id)
             renderTurns(withContext(Dispatchers.IO) { store.turns(id) }, id)
             showBranchCards(id)
@@ -2499,6 +2727,21 @@ class ChatState(
      * report turns (terminal phase/title only; no live run backs a restored card). */
     private fun renderTurns(prior: List<Turn>, conversationId: String? = null) {
         items.clear()
+        // IMP-165: paint only the shown alternative of each branched turn;
+        // its siblings stay stored and reachable through the < n/m > switcher.
+        val shownIndices: Set<Int> = run {
+            val convId = conversationId ?: activeId ?: return@run prior.indices.toSet()
+            val alts = TurnAltStore.alternatives(appContext, convId)
+            if (alts.isEmpty()) return@run prior.indices.toSet()
+            val sels = TurnAltStore.selections(appContext, convId)
+            val hidden = mutableSetOf<Int>()
+            for ((turnIdx, siblings) in alts) {
+                val all = AltBranches.alternativesOf(prior, alts, turnIdx)
+                val shown = all.getOrNull(AltBranches.clampPosition(sels[turnIdx] ?: 0, all.size)) ?: turnIdx
+                hidden += all.filter { it != shown }
+            }
+            prior.indices.filterNot { it in hidden }.toSet()
+        }
         // Report turns carry no user words; the dispatching desk turn's words
         // name the restored card ("Open Calculator", not a bare "Task").
         val dispatchWords = mutableMapOf<String, String>()
@@ -2531,7 +2774,8 @@ class ChatState(
         val lastBranchTurnByVisitor = prior.filter { it.status == DeskTurn.BRANCH_STATUS }
             .mapNotNull { t -> parseBranchMarker(t)?.let { t to it } }
             .groupBy { it.second.visitorConv }.mapValues { (_, list) -> list.last().first }
-        for (t in prior) {
+        for ((turnIndex, t) in prior.withIndex()) {
+            if (turnIndex !in shownIndices) continue
             if (t.status == DeskTurn.BRANCH_STATUS) {
                 if (lastBranchTurnByVisitor[parseBranchMarker(t)?.visitorConv] === t) {
                     parseBranchMarker(t)?.let { items += it }
@@ -4269,6 +4513,7 @@ class ChatState(
         takeoverRequested = false
         usageCalls = 0; usageTokens = 0
         loadConversationContext(id)
+        refreshAltBranches()
         scope.launch {
             val prior = withContext(Dispatchers.IO) { store.turns(id) }
             if (activeId != id) return@launch

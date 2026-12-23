@@ -304,6 +304,43 @@ fun AssistantTurn(msg: ChatMsg, onUndoMemory: (NoteLine) -> Unit = {}, state: Ch
     if (state != null) MessageLongPress(msg, state) { body() } else body()
 }
 
+/**
+ * IMP-165: the `< n/m >` alternative-branches switcher under a bubble whose
+ * stored turn has siblings (regenerations / edited re-sends). Shown only
+ * when the turn really has more than one version; the chevrons wrap.
+ */
+@Composable
+fun AltSwitcherRow(state: ChatState, turnIndex: Int?) {
+    if (turnIndex == null || turnIndex < 0) return
+    val total = AltBranches.alternativesOf(emptyList(), state.altBranches, turnIndex).size
+    if (total <= 1) return
+    val c = LocalShiinaColors.current
+    val position = AltBranches.clampPosition(state.altSelections[turnIndex] ?: 0, total)
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            .testTag("chat/alt-switcher/$turnIndex"),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "‹", style = ShiinaType.Body, color = c.ink3,
+            modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                state.switchAlternative(turnIndex, AltBranches.nextPosition(position, total, forward = false))
+            }.padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+        Text(
+            AltBranches.label(position, total), style = ShiinaType.Caption, color = c.ink2,
+            modifier = Modifier.semantics { stateDescription = "Alternative ${position + 1} of $total" },
+        )
+        Text(
+            "›", style = ShiinaType.Body, color = c.ink3,
+            modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                state.switchAlternative(turnIndex, AltBranches.nextPosition(position, total, forward = true))
+            }.padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+    }
+}
+
 /** P69: GeneratedAudio/Video cards from real turn fields; omitted when empty. Tap opens the file. */
 @Composable
 fun GeneratedMediaCards(msg: ChatMsg) {
