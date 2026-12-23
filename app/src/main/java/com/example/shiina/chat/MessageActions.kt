@@ -72,6 +72,9 @@ fun MessageLongPress(
     var menuOpen by remember(msg.id) { mutableStateOf(false) }
     var selecting by remember(msg.id) { mutableStateOf(false) }
     var savingTask by remember(msg.id) { mutableStateOf(false) }
+    // IMP-092: transient Copy feedback (menu closes on tap, so the label
+    // state lives on the long-press host until the next open).
+    var copied by remember(msg.id) { mutableStateOf(false) }
     val branchBlocked = state.working
     Box {
         Box(
@@ -85,8 +88,12 @@ fun MessageLongPress(
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
             DropdownMenuItem(
-                text = { Text("Copy") },
-                onClick = { menuOpen = false; copyToClipboard(context, msg.text) },
+                text = { Text(if (copied) "Copied" else "Copy") },
+                onClick = {
+                    menuOpen = false
+                    copyToClipboard(context, msg.text)
+                    copied = true
+                },
             )
             DropdownMenuItem(
                 text = { Text("Quote") },

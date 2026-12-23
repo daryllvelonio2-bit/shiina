@@ -473,7 +473,7 @@ fun ChatScreen(
             Surface(
                 color = c.glass, shape = CircleShape, shadowElevation = 8.dp,
                 border = androidx.compose.foundation.BorderStroke(0.5.dp, c.glassEdge),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 128.dp).size(40.dp)
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 140.dp).size(48.dp)
                     // Offset trick: anchor the tail item's END to the viewport
                     // bottom — a plain animateScrollToItem parks its head at
                     // the top and leaves the end below the fold.
