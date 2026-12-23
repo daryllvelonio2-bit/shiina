@@ -70,7 +70,9 @@ class ToolDispatcherSandboxTest {
         val d = toolDispatcher(FakeScreen(), sandbox = sb, workspace = { "conv1" }, onSandboxPreparing = { preparing++ })
         sb.status = SandboxStatus.Installing(10, "unpacking")
         sb.afterWait = SandboxStatus.Ready(network = false)
+        println("DIAG status before execute: " + sb.status())
         val r = d.execute(call("run_command", buildJsonObject { put("command", "ls") })).content
+        println("DIAG result: " + r + " waits=" + sb.waits + " status=" + sb.status())
         assertEquals("true", r.s("ok"))
         assertEquals(1, sb.waits)
         assertEquals(1, preparing)
