@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -69,6 +71,7 @@ import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
+import com.example.shiina.ui.components.SelectChip
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -100,7 +103,7 @@ fun BrowserStartPage(
     var query by remember { mutableStateOf("") }
     var enginePickerVisible by remember { mutableStateOf(false) }
     var editFavorites by remember { mutableStateOf(false) }
-    var showHistory by remember { mutableStateOf(false) }
+    var showLibrary by remember { mutableStateOf(false) }
     var addFavoriteOpen by remember { mutableStateOf(false) }
     var favoriteUrl by remember { mutableStateOf("") }
     val dayFormat = remember { SimpleDateFormat("MMM d", Locale.US) }
@@ -255,7 +258,7 @@ fun BrowserStartPage(
                 Text("Recently opened", style = ShiinaType.Label, color = colors.ink3, modifier = Modifier.weight(1f))
                 Text(
                     "All", style = ShiinaType.Body, color = colors.ink,
-                    modifier = Modifier.clickable { showHistory = true }.padding(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.clickable { showLibrary = true }.padding(horizontal = 8.dp, vertical = 6.dp),
                 )
             }
             Spacer(Modifier.height(8.dp))
@@ -314,8 +317,8 @@ fun BrowserStartPage(
             onDismiss = { enginePickerVisible = false },
         )
     }
-    if (showHistory) {
-        HistorySheet(store = store, onDismiss = { showHistory = false })
+    if (showLibrary) {
+        LibrarySheet(store = store, initialTab = LibraryTab.History, onDismiss = { showLibrary = false })
     }
     if (addFavoriteOpen) {
         AlertDialog(
@@ -453,10 +456,7 @@ fun MoreMenuSheet(
     store: BrowserStore,
     onDismiss: () -> Unit,
     onOpenInChat: (() -> Unit)?,
-    onShowBookmarks: () -> Unit,
-    onShowTabs: () -> Unit,
-    onShowHistory: () -> Unit,
-    onShowDownloads: () -> Unit,
+    onShowLibrary: (LibraryTab) -> Unit,
     onShowFind: () -> Unit,
     onShowReader: (() -> Unit)? = null,
     onAskPage: (() -> Unit)? = null,
@@ -505,9 +505,9 @@ fun MoreMenuSheet(
                 if (url.isNotBlank()) store.addBookmark(title, url)
                 onDismiss()
             }
-            SheetRow("Bookmarks", ShiinaIcons.Star) { onShowBookmarks() }
-            SheetRow("Tabs", ShiinaIcons.Grid) { onShowTabs() }
-            SheetRow("History", ShiinaIcons.Clock) { onShowHistory() }
+            SheetRow("Bookmarks", ShiinaIcons.Star) { onShowLibrary(LibraryTab.Bookmarks) }
+            SheetRow("Tabs", ShiinaIcons.Grid) { onShowLibrary(LibraryTab.Tabs) }
+            SheetRow("History", ShiinaIcons.Clock) { onShowLibrary(LibraryTab.History) }
             SheetRow("Find in page", ShiinaIcons.Search) {
                 onShowFind()
                 onDismiss()
@@ -515,7 +515,7 @@ fun MoreMenuSheet(
             if (onShowReader != null && url.isNotBlank()) {
                 SheetRow("Reader mode", ShiinaIcons.SearchPlus) { onShowReader() }
             }
-            SheetRow("Downloads", ShiinaIcons.Download) { onShowDownloads() }
+            SheetRow("Downloads", ShiinaIcons.Download) { onShowLibrary(LibraryTab.Downloads) }
             if (onAskPage != null) {
                 SheetRow("Ask about this page", ShiinaIcons.Link) { onAskPage() }
             }
@@ -576,9 +576,73 @@ private fun SheetRow(
     }
 }
 
+/**
+ * Checklist #22: the one Library sheet. Bookmarks, History, Downloads and
+ * Tabs were four near-identical list sheets behind the More menu; they are
+ * now four tabs of this sheet (chip switch on top, MiniAppActivitySheet
+ * pattern). Switching tabs only changes [tab] — it never deletes, clears or
+ * closes anything; every destructive action keeps its existing confirm
+ * dialog inside its section content below. Site settings and Reader stay
+ * separate sheets: they act on the current page, not on the library lists.
+ */
+enum class LibraryTab(val label: String) {
+    Bookmarks("Bookmarks"),
+    History("History"),
+    Downloads("Downloads"),
+    Tabs("Tabs"),
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BookmarksSheet(store: BrowserStore, onDismiss: () -> Unit) {
+fun LibrarySheet(store: BrowserStore, initialTab: LibraryTab, onDismiss: () -> Unit) {
+    val colors = LocalShiinaColors.current
+    var tab by remember(initialTab) { mutableStateOf(initialTab) }
+    val sheetState = rememberModalBottomSheetState()
+    val bookmarkCount by store.bookmarks.collectAsState()
+    val historyCount by store.history.collectAsState()
+    val downloadsCount by store.downloads.collectAsState()
+    val tabsCount by store.tabs.collectAsState()
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = colors.surface) {
+        Column(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 640.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+        ) {
+            Text("Library", style = ShiinaType.Title, color = colors.ink)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LibraryTab.entries.forEach { t ->
+                    val count = when (t) {
+                        LibraryTab.Bookmarks -> bookmarkCount.size
+                        LibraryTab.History -> historyCount.size
+                        LibraryTab.Downloads -> downloadsCount.size
+                        LibraryTab.Tabs -> tabsCount.size
+                    }
+                    SelectChip(
+                        if (count > 0) "${t.label} ($count)" else t.label,
+                        selected = tab == t,
+                    ) { tab = t }
+                }
+            }
+            when (tab) {
+                LibraryTab.Bookmarks -> BookmarksContent(store = store, onDismiss = onDismiss)
+                LibraryTab.History -> HistoryContent(store = store, onDismiss = onDismiss)
+                LibraryTab.Downloads -> DownloadsContent(store = store)
+                LibraryTab.Tabs -> TabsContent(store = store, onDismiss = onDismiss)
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+/** Bookmarks section (was BookmarksSheet): Add current / Rename / Delete confirm unchanged. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BookmarksContent(store: BrowserStore, onDismiss: () -> Unit) {
     val colors = LocalShiinaColors.current
     val context = LocalContext.current
     val bookmarks by store.bookmarks.collectAsState()
@@ -590,43 +654,38 @@ fun BookmarksSheet(store: BrowserStore, onDismiss: () -> Unit) {
     var renameTarget by remember { mutableStateOf<Bookmark?>(null) }
     var renameText by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<Bookmark?>(null) }
-    val sheetState = rememberModalBottomSheetState()
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = colors.surface) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Bookmarks", style = ShiinaType.Title, color = colors.ink, modifier = Modifier.weight(1f))
-                TextButton(onClick = { newTitle = currentTitle; addDialog = true }, enabled = currentUrl.isNotBlank()) {
-                    Text("Add current", color = colors.accent)
-                }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { newTitle = currentTitle; addDialog = true }, enabled = currentUrl.isNotBlank()) {
+                Text("Add current", color = colors.accent)
             }
-            if (bookmarks.isEmpty()) {
-                FooterNote("No bookmarks yet. Add the current page from here or the page menu.")
-            } else {
-                bookmarks.forEach { b ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            val t = store.currentTab ?: store.newTab()
-                            t.webView?.loadUrl(b.url)
-                                ?: ensureWebView(context, store, t).loadUrl(b.url)
-                            onDismiss()
-                        }.padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(b.title, style = ShiinaType.Body, color = colors.ink, maxLines = 1)
-                            Text(b.url, style = ShiinaType.Caption, color = colors.ink3, maxLines = 1)
-                        }
-                        IconButton(onClick = { renameTarget = b; renameText = b.title }) {
-                            Icon(Icons.Filled.Edit, contentDescription = "Rename", tint = colors.ink3)
-                        }
-                        IconButton(onClick = { deleteTarget = b }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = colors.bad)
-                        }
+        }
+        if (bookmarks.isEmpty()) {
+            FooterNote("No bookmarks yet. Add the current page from here or the page menu.")
+        } else {
+            bookmarks.forEach { b ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        val t = store.currentTab ?: store.newTab()
+                        t.webView?.loadUrl(b.url)
+                            ?: ensureWebView(context, store, t).loadUrl(b.url)
+                        onDismiss()
+                    }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(b.title, style = ShiinaType.Body, color = colors.ink, maxLines = 1)
+                        Text(b.url, style = ShiinaType.Caption, color = colors.ink3, maxLines = 1)
+                    }
+                    IconButton(onClick = { renameTarget = b; renameText = b.title }) {
+                        Icon(Icons.Filled.Edit, contentDescription = "Rename", tint = colors.ink3)
+                    }
+                    IconButton(onClick = { deleteTarget = b }) {
+                        Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = colors.bad)
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 
@@ -699,65 +758,61 @@ fun BookmarksSheet(store: BrowserStore, onDismiss: () -> Unit) {
     }
 }
 
+/** Tabs section (was TabsSheet): New tab / switch / close / Close all confirm unchanged. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TabsSheet(store: BrowserStore, onDismiss: () -> Unit) {
+private fun TabsContent(store: BrowserStore, onDismiss: () -> Unit) {
     val colors = LocalShiinaColors.current
     val tabs by store.tabs.collectAsState()
     val currentId by store.currentTabId.collectAsState()
     var confirmCloseAll by remember { mutableStateOf(false) }
-    val sheetState = rememberModalBottomSheetState()
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = colors.surface) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Tabs (${tabs.size})", style = ShiinaType.Title, color = colors.ink, modifier = Modifier.weight(1f))
-                TextButton(onClick = { confirmCloseAll = true }, enabled = tabs.size > 0) {
-                    Text("Close all", color = colors.bad)
-                }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { confirmCloseAll = true }, enabled = tabs.size > 0) {
+                Text("Close all", color = colors.bad)
             }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable {
+                val t = store.newTab()
+                store.switchTab(t.id)
+                onDismiss()
+            }.padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(ShiinaIcons.Plus, contentDescription = null, tint = colors.ink2, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(14.dp))
+            Text("New tab", style = ShiinaType.Body, color = colors.ink)
+        }
+        tabs.forEach { tab ->
+            val title by tab.title.collectAsState()
+            val url by tab.url.collectAsState()
             Row(
                 modifier = Modifier.fillMaxWidth().clickable {
-                    val t = store.newTab()
-                    store.switchTab(t.id)
-                    onDismiss()
+                    store.switchTab(tab.id); onDismiss()
                 }.padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(ShiinaIcons.Plus, contentDescription = null, tint = colors.ink2, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(14.dp))
-                Text("New tab", style = ShiinaType.Body, color = colors.ink)
-            }
-            tabs.forEach { tab ->
-                val title by tab.title.collectAsState()
-                val url by tab.url.collectAsState()
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        store.switchTab(tab.id); onDismiss()
-                    }.padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            title.ifBlank { url.ifBlank { "New tab" } },
-                            style = ShiinaType.BodyStrong, color = colors.ink, maxLines = 1,
-                        )
-                        if (url.isNotBlank()) {
-                            Text(url, style = ShiinaType.Caption, color = colors.ink3, maxLines = 1)
-                        }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        title.ifBlank { url.ifBlank { "New tab" } },
+                        style = ShiinaType.BodyStrong, color = colors.ink, maxLines = 1,
+                    )
+                    if (url.isNotBlank()) {
+                        Text(url, style = ShiinaType.Caption, color = colors.ink3, maxLines = 1)
                     }
-                    if (tab.id == currentId) {
-                        Icon(Icons.Filled.Check, contentDescription = "Current tab", tint = colors.accent)
-                        Spacer(Modifier.width(4.dp))
-                    }
-                    if (tabs.size > 1) {
-                        IconButton(onClick = { store.closeTab(tab.id) }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close tab", tint = colors.ink3)
-                        }
+                }
+                if (tab.id == currentId) {
+                    Icon(Icons.Filled.Check, contentDescription = "Current tab", tint = colors.accent)
+                    Spacer(Modifier.width(4.dp))
+                }
+                if (tabs.size > 1) {
+                    IconButton(onClick = { store.closeTab(tab.id) }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close tab", tint = colors.ink3)
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 
@@ -777,46 +832,42 @@ fun TabsSheet(store: BrowserStore, onDismiss: () -> Unit) {
     }
 }
 
+/** History section (was HistorySheet): Clear all confirm unchanged. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HistorySheet(store: BrowserStore, onDismiss: () -> Unit) {
+private fun HistoryContent(store: BrowserStore, onDismiss: () -> Unit) {
     val colors = LocalShiinaColors.current
     val context = LocalContext.current
     val history by store.history.collectAsState()
     var confirmClear by remember { mutableStateOf(false) }
-    val sheetState = rememberModalBottomSheetState()
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = colors.surface) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("History", style = ShiinaType.Title, color = colors.ink, modifier = Modifier.weight(1f))
-                TextButton(onClick = { confirmClear = true }, enabled = history.isNotEmpty()) {
-                    Text("Clear all", color = colors.bad)
-                }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { confirmClear = true }, enabled = history.isNotEmpty()) {
+                Text("Clear all", color = colors.bad)
             }
-            if (history.isEmpty()) {
-                FooterNote("Nothing visited yet.")
-            } else {
-                store.recentHistory(60).forEach { e ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            val t = store.currentTab ?: store.newTab()
-                            t.webView?.loadUrl(e.url)
-                                ?: ensureWebView(context, store, t).loadUrl(e.url)
-                            onDismiss()
-                        }.padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(e.title.ifBlank { e.url }, style = ShiinaType.Body, color = colors.ink, maxLines = 1)
-                            Text(e.url, style = ShiinaType.Caption, color = colors.ink3, maxLines = 1)
-                            Text(dateFormat.format(Date(e.visitedAt)), style = ShiinaType.Micro, color = colors.ink3)
-                        }
+        }
+        if (history.isEmpty()) {
+            FooterNote("Nothing visited yet.")
+        } else {
+            store.recentHistory(60).forEach { e ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        val t = store.currentTab ?: store.newTab()
+                        t.webView?.loadUrl(e.url)
+                            ?: ensureWebView(context, store, t).loadUrl(e.url)
+                        onDismiss()
+                    }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(e.title.ifBlank { e.url }, style = ShiinaType.Body, color = colors.ink, maxLines = 1)
+                        Text(e.url, style = ShiinaType.Caption, color = colors.ink3, maxLines = 1)
+                        Text(dateFormat.format(Date(e.visitedAt)), style = ShiinaType.Micro, color = colors.ink3)
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 
@@ -836,87 +887,83 @@ fun HistorySheet(store: BrowserStore, onDismiss: () -> Unit) {
     }
 }
 
+/** Downloads section (was DownloadsSheet): cancel/resume/open/share/copy unchanged. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DownloadsSheet(store: BrowserStore, onDismiss: () -> Unit) {
+private fun DownloadsContent(store: BrowserStore) {
     val colors = LocalShiinaColors.current
     val context = LocalContext.current
     val downloads by store.downloads.collectAsState()
-    val sheetState = rememberModalBottomSheetState()
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = colors.surface) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-            Text("Downloads", style = ShiinaType.Title, color = colors.ink)
-            Spacer(Modifier.height(8.dp))
-            if (downloads.isEmpty()) {
-                FooterNote("Nothing downloaded in this browser yet.")
-            } else {
-                downloads.forEach { d ->
-                    val file = File(d.path)
-                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(d.fileName, style = ShiinaType.Body, color = colors.ink, maxLines = 1)
-                                Text(
-                                    when (d.status) {
-                                        "done" -> "${d.bytes} bytes · ${d.path}"
-                                        "failed" -> "Failed${d.error?.let { ": $it" }.orEmpty()}"
-                                        "cancelled" -> "Cancelled · ${d.bytes} bytes kept"
-                                        else -> "Downloading · ${d.bytes} bytes"
-                                    },
-                                    style = ShiinaType.Caption, color = colors.ink3, maxLines = 2,
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Spacer(Modifier.height(8.dp))
+        if (downloads.isEmpty()) {
+            FooterNote("Nothing downloaded in this browser yet.")
+        } else {
+            downloads.forEach { d ->
+                val file = File(d.path)
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(d.fileName, style = ShiinaType.Body, color = colors.ink, maxLines = 1)
+                            Text(
+                                when (d.status) {
+                                    "done" -> "${d.bytes} bytes · ${d.path}"
+                                    "failed" -> "Failed${d.error?.let { ": $it" }.orEmpty()}"
+                                    "cancelled" -> "Cancelled · ${d.bytes} bytes kept"
+                                    else -> "Downloading · ${d.bytes} bytes"
+                                },
+                                style = ShiinaType.Caption, color = colors.ink3, maxLines = 2,
+                            )
+                        }
+                        if (d.status == "running") {
+                            IconButton(onClick = { store.webPort.cancelDownload(d.id) }) {
+                                Icon(ShiinaIcons.Close, contentDescription = "Cancel download", tint = colors.bad)
+                            }
+                        }
+                        if (d.status == "failed" || d.status == "cancelled") {
+                            IconButton(onClick = { store.webPort.resumeDownload(d.id) }) {
+                                Icon(
+                                    if (d.status == "cancelled") ShiinaIcons.Download else ShiinaIcons.Retry,
+                                    contentDescription = if (d.status == "cancelled") "Resume download" else "Retry download",
+                                    tint = colors.accent,
                                 )
                             }
-                            if (d.status == "running") {
-                                IconButton(onClick = { store.webPort.cancelDownload(d.id) }) {
-                                    Icon(ShiinaIcons.Close, contentDescription = "Cancel download", tint = colors.bad)
+                        }
+                        if (d.status == "done" && file.exists()) {
+                            IconButton(onClick = {
+                                DownloadLocations.openIntent(context, file, d.mime)?.let { intent ->
+                                    runCatching { context.startActivity(intent) }
                                 }
+                            }) {
+                                Icon(ShiinaIcons.Link, contentDescription = "Open download", tint = colors.accent)
                             }
-                            if (d.status == "failed" || d.status == "cancelled") {
-                                IconButton(onClick = { store.webPort.resumeDownload(d.id) }) {
-                                    Icon(
-                                        if (d.status == "cancelled") ShiinaIcons.Download else ShiinaIcons.Retry,
-                                        contentDescription = if (d.status == "cancelled") "Resume download" else "Retry download",
-                                        tint = colors.accent,
-                                    )
+                            IconButton(onClick = {
+                                DownloadLocations.shareIntent(context, file, d.mime)?.let { intent ->
+                                    context.startActivity(Intent.createChooser(intent, "Share download"))
                                 }
+                            }) {
+                                Icon(Icons.Filled.Share, contentDescription = "Share download", tint = colors.ink2)
                             }
-                            if (d.status == "done" && file.exists()) {
-                                IconButton(onClick = {
-                                    DownloadLocations.openIntent(context, file, d.mime)?.let { intent ->
-                                        runCatching { context.startActivity(intent) }
-                                    }
-                                }) {
-                                    Icon(ShiinaIcons.Link, contentDescription = "Open download", tint = colors.accent)
-                                }
-                                IconButton(onClick = {
-                                    DownloadLocations.shareIntent(context, file, d.mime)?.let { intent ->
-                                        context.startActivity(Intent.createChooser(intent, "Share download"))
-                                    }
-                                }) {
-                                    Icon(Icons.Filled.Share, contentDescription = "Share download", tint = colors.ink2)
-                                }
-                                IconButton(onClick = {
-                                    DownloadLocations.copyToPublicDownloads(context, file)
-                                }) {
-                                    Icon(Icons.Filled.Share, contentDescription = "Copy to Download/Shiina", tint = colors.ink3)
-                                }
+                            IconButton(onClick = {
+                                DownloadLocations.copyToPublicDownloads(context, file)
+                            }) {
+                                Icon(Icons.Filled.Share, contentDescription = "Copy to Download/Shiina", tint = colors.ink3)
                             }
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                DownloadLocations.downloadDirLabel(context),
-                style = ShiinaType.Caption, color = colors.ink3,
-            )
-            Text(
-                DownloadLocations.publicDownloadDirLabel(context),
-                style = ShiinaType.Caption, color = colors.ink3,
-            )
-            Spacer(Modifier.height(16.dp))
         }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            DownloadLocations.downloadDirLabel(context),
+            style = ShiinaType.Caption, color = colors.ink3,
+        )
+        Text(
+            DownloadLocations.publicDownloadDirLabel(context),
+            style = ShiinaType.Caption, color = colors.ink3,
+        )
     }
 }
 

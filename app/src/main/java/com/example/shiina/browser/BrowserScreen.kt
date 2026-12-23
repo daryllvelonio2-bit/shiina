@@ -102,6 +102,7 @@ fun BrowserSurface(
     val currentUrl by (currentUrlFlow ?: fallbackUrlFlow).collectAsState()
     val onStartPage = tab == null || currentUrl.isBlank()
     var sheet by remember { mutableStateOf<BrowserSheet?>(null) }
+    var libraryTab by remember { mutableStateOf(LibraryTab.Tabs) }
     var findVisible by remember { mutableStateOf(false) }
 
     val fileChooser = RememberBrowserFileChooser()
@@ -123,7 +124,7 @@ fun BrowserSurface(
             onStartPage = onStartPage,
             tabCount = tabs.size,
             onBack = onBack,
-            onOpenTabs = { sheet = BrowserSheet.Tabs },
+            onOpenTabs = { libraryTab = LibraryTab.Tabs; sheet = BrowserSheet.Library },
             onOpenMore = { sheet = BrowserSheet.More },
         )
 
@@ -278,10 +279,7 @@ fun BrowserSurface(
                     if (t != null) cb(t.url.value, t.title.value)
                 }
             },
-            onShowBookmarks = { sheet = BrowserSheet.Bookmarks },
-            onShowTabs = { sheet = BrowserSheet.Tabs },
-            onShowHistory = { sheet = BrowserSheet.History },
-            onShowDownloads = { sheet = BrowserSheet.Downloads },
+            onShowLibrary = { t -> libraryTab = t; sheet = BrowserSheet.Library },
             onShowFind = { findVisible = true },
             onShowReader = { sheet = BrowserSheet.Reader },
             onAskPage = {
@@ -290,17 +288,14 @@ fun BrowserSurface(
             },
             onShowSiteSettings = { sheet = BrowserSheet.SiteSettings },
         )
-        BrowserSheet.Bookmarks -> BookmarksSheet(store = store, onDismiss = { sheet = null })
-        BrowserSheet.Tabs -> TabsSheet(store = store, onDismiss = { sheet = null })
-        BrowserSheet.History -> HistorySheet(store = store, onDismiss = { sheet = null })
-        BrowserSheet.Downloads -> DownloadsSheet(store = store, onDismiss = { sheet = null })
+        BrowserSheet.Library -> LibrarySheet(store = store, initialTab = libraryTab, onDismiss = { sheet = null })
         BrowserSheet.SiteSettings -> SiteSettingsSheet(store = store, onDismiss = { sheet = null })
         BrowserSheet.Reader -> ReaderSheet(store = store, onDismiss = { sheet = null })
         null -> Unit
     }
 }
 
-private enum class BrowserSheet { More, Bookmarks, Tabs, History, Downloads, SiteSettings, Reader }
+private enum class BrowserSheet { More, Library, SiteSettings, Reader }
 
 @Composable
 private fun BrowserTabStrip(store: BrowserStore) {
