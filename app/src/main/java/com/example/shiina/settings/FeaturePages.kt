@@ -397,7 +397,7 @@ private fun SingleChoicePage(title: String, options: List<String>, current: Stri
     PlainPage(title = title, onBack = onBack) {
         GroupCard {
             options.forEachIndexed { idx, o ->
-                RadioRow(o, null, selected = o == selected, plain = idx == 0) {
+                RadioRow(o, null, selected = o == selected, plain = true) {
                     selected = o; onPick(o)
                 }
             }
@@ -562,14 +562,14 @@ private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: ()
         GroupLabel("Operating pace")
         GroupCard {
             listOf("Standard", "Careful", "Slow").forEachIndexed { idx, p ->
-                RadioRow(p, null, selected = pace == p, plain = idx == 0) { pace = p; SettingsPrefs.setOperatingPace(context, p); state.operatingPace = p }
+                RadioRow(p, null, selected = pace == p, plain = true) { pace = p; SettingsPrefs.setOperatingPace(context, p); state.operatingPace = p }
             }
         }
         FooterNote("Saved on this device. ChatLoopRunner does not read pace yet, so it does not change run speed today.")
         GroupLabel("Vision")
         GroupCard {
             listOf("Use main model", "None").forEachIndexed { idx, v ->
-                RadioRow(v, null, selected = vision == v, plain = idx == 0) { vision = v; SettingsPrefs.setVisionChoice(context, v); state.visionChoice = v }
+                RadioRow(v, null, selected = vision == v, plain = true) { vision = v; SettingsPrefs.setVisionChoice(context, v); state.visionChoice = v }
             }
         }
         // P58 global thinking effort: the default every chat follows; the
@@ -584,7 +584,7 @@ private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: ()
                     com.example.shiina.chat.thinkingEffortLabel(level),
                     null,
                     selected = effort == level,
-                    plain = idx == 0,
+                    plain = true,
                 ) {
                     effort = level
                     com.example.shiina.chat.ThinkingChoice.setGlobalEffort(context, level)
@@ -934,7 +934,7 @@ private fun VoiceCatalogPage(context: Context, onBack: () -> Unit) {
                         engine,
                         subtitle = if (chosen == engine) "Default engine" else "Text-to-speech engine",
                         selected = chosen == engine,
-                        plain = idx == 0,
+                        plain = true,
                     ) {
                         chosen = engine
                         SettingsPrefs.setTtsEngine(context, engine)

@@ -824,18 +824,18 @@ fun PlusSheet(
             Spacer(Modifier.height(8.dp))
             Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
                 Column {
-                    PlusRowImage(ShiinaIcons.Camera, "Change model", state.chatModel ?: "Default") { onDismiss(); onChangeModel() }
+                    PlusRowImage(ShiinaIcons.Sparkles, "Change model", state.chatModel ?: "Default") { onDismiss(); onChangeModel() }
                     PlusRowImage(
                         ShiinaIcons.Maximize, "Context window",
                         contextWindowLabel(contextWindowOverride, modelContextTokens),
                     ) { onDismiss(); onShowContextWindow() }
                     if (thinkingLevels.isNotEmpty()) {
                         PlusRowImage(
-                            ShiinaIcons.Star, "Thinking effort",
+                            ShiinaIcons.Sliders, "Thinking effort",
                             thinkingEffortLabel(state.thinkingEffort ?: ThinkingChoice.globalEffort(context)),
                         ) { onDismiss(); onShowThinking() }
                     }
-                    PlusRowImage(ShiinaIcons.Image, "Skills", skillLabel) { onDismiss(); onOpenSkills() }
+                    PlusRowImage(ShiinaIcons.Cube, "Skills", skillLabel) { onDismiss(); onOpenSkills() }
                     PlusRowImage(ShiinaIcons.FolderPlus, "Grant folder", grantedFolderLabel) { onDismiss(); onGrantFolder() }
                     PlusRowImage(ShiinaIcons.Star, "Saved tasks", if (savedTasks.isEmpty()) "None yet" else "${savedTasks.size}") { showSavedTasks = true }
                 }

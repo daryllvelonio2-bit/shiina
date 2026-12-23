@@ -86,7 +86,7 @@ fun PhoneOpsScreen(
         GroupLabel("Operating pace")
         GroupCard {
             PhoneOpsPrefs.PACE_LABELS.forEachIndexed { idx, label ->
-                RadioRow(label, null, selected = pace == label, plain = idx == 0) {
+                RadioRow(label, null, selected = pace == label, plain = true) {
                     pace = label
                     SettingsPrefs.setOperatingPace(context, label)
                     state.operatingPace = label
@@ -395,7 +395,7 @@ fun AppPaceScreen(state: SettingsState, onBack: () -> Unit) {
         GroupLabel("Global pace")
         GroupCard {
             PhoneOpsPrefs.PACE_LABELS.forEachIndexed { idx, label ->
-                RadioRow(label, null, selected = global == label, plain = idx == 0) {
+                RadioRow(label, null, selected = global == label, plain = true) {
                     global = label
                     SettingsPrefs.setOperatingPace(context, label)
                     state.operatingPace = label

@@ -407,10 +407,12 @@ object Updater {
         return 0
     }
 
-    /** Pure: shaft label shown next to a download. `verified = true` only after a digest match. */
+    /** Pure: shaft label shown next to a download. `verified = true` only after a digest match.
+     *  Pre-download (verified=false) with a digest present reads "will be verified",
+     *  not an alarming mismatch — no comparison has run yet. */
     fun verificationLabel(verified: Boolean, hasDigest: Boolean): String = when {
         verified -> "Verified (SHA-256 matches the release digest)"
-        hasDigest -> "Digest present but not matched"
+        hasDigest -> "SHA-256 digest will be verified on download"
         else -> "Checksum unavailable — signature not verified"
     }
 

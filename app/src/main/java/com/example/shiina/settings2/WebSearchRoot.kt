@@ -302,7 +302,7 @@ fun WebSearchRoot(onBack: () -> Unit) {
                 RadioRow(
                     title = option,
                     selected = provider == option,
-                    plain = idx == 0,
+                    plain = true,
                 ) {
                     provider = option
                     SettingsPrefs.setWebSearch(context, option)
@@ -347,7 +347,7 @@ fun WebSearchRoot(onBack: () -> Unit) {
                         else -> "Needs an API key, stored sealed on this device."
                     },
                     selected = searchProvider == entry.wire,
-                    plain = idx == 0,
+                    plain = true,
                 ) {
                     searchProvider = entry.wire
                     savedNote = null

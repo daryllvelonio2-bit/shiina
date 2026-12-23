@@ -59,7 +59,7 @@ fun LanguageRoot(onBack: () -> Unit) {
                     title = if (shipped) choice.label else "${choice.label} — not shipped yet",
                     subtitle = choice.tag,
                     selected = selected.equals(choice.tag, ignoreCase = true),
-                    plain = idx == 0,
+                    plain = true,
                 ) {
                     selected = choice.tag
                     SettingsPrefs.setLanguageTag(context, choice.tag)

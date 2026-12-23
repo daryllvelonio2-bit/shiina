@@ -209,7 +209,7 @@ private fun MediaModelPage(
                     RadioRow(
                         title = model,
                         subtitle = if (group.serviceId != null) "Media service" else group.provider?.name,
-                        selected = on, plain = idx == 0,
+                        selected = on, plain = true,
                     ) {
                         onPick(group, model)
                         test = TryState.Idle

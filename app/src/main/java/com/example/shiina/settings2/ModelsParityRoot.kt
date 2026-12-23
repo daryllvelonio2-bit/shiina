@@ -414,7 +414,7 @@ fun ModelsParityRoot(
                 title = "None",
                 subtitle = "No dedicated speech pick; the settings TTS port stays unset.",
                 selected = ttsPick == null,
-                plain = false,
+                plain = true,
             ) {
                 ttsPick = null
                 SettingsPrefs.setTtsModel(context, null)
@@ -426,7 +426,7 @@ fun ModelsParityRoot(
                     title = model,
                     subtitle = owner,
                     selected = ttsPick == model,
-                    plain = false,
+                    plain = true,
                 ) {
                     ttsPick = model
                     SettingsPrefs.setTtsModel(context, model)
@@ -535,7 +535,7 @@ fun ModelsParityRoot(
                         "TypeSafe / OpenRouter / Aliyun SystemOne endpoints."
                     },
                     selected = decisionProtocol == entry,
-                    plain = entry == DecisionProtocol.Google,
+                    plain = true,
                 ) {
                     if (decisionProtocol != entry) {
                         decisionProtocol = entry
@@ -649,7 +649,7 @@ fun ModelsParityRoot(
                                     title = model,
                                     subtitle = account.provider,
                                     selected = pick == model,
-                                    plain = false,
+                                    plain = true,
                                 ) {
                                     AccountModelPick.save(context, account.provider, model)
                                     accountPicksVersion++

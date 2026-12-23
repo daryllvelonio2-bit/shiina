@@ -331,7 +331,7 @@ fun SettingsHome(
         listOf(
             SettingsHomeRow(
                 "Phone control", icon = ShiinaIcons.Phone,
-                pill = if (state.phoneReady) "Ready" else "Not supported",
+                pill = if (state.phoneReady) "Ready" else "Needs setup",
                 pillTone = if (state.phoneReady) ValueTone.Ok else ValueTone.Plain,
             ) { onOpen(SettingsRoute.PhoneControl) },
             SettingsHomeRow("Phone operations", icon = ShiinaIcons.Shield) { onPlaceholder("PhoneOps") },

@@ -506,8 +506,10 @@ fun TeachCaptureSection(
             ShiinaButton("Start demonstration", { start() }, enabled = !busy)
         }
         val liveSteps = live?.steps.orEmpty()
-        liveSteps.takeLast(8).forEachIndexed { i, step ->
-            val absIndex = liveSteps.size - 7 + i
+        val shown = liveSteps.takeLast(8)
+        val firstShownIndex = liveSteps.size - shown.size
+        shown.forEachIndexed { i, step ->
+            val absIndex = firstShownIndex + i + 1
             Column(Modifier.padding(top = 2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(

@@ -155,7 +155,7 @@ fun LanguagePickerPage(state: SettingsState, onBack: () -> Unit) {
                 RadioRow(
                     choice.label, choice.tag,
                     selected = selected.equals(choice.tag, ignoreCase = true),
-                    plain = idx == 0,
+                    plain = true,
                 ) { pick(choice.tag) }
             }
         }

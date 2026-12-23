@@ -103,7 +103,7 @@ class UpdaterTest {
     @Test
     fun verificationLabelsAreHonest() {
         assertTrue(Updater.verificationLabel(verified = true, hasDigest = true).startsWith("Verified"))
-        assertEquals("Digest present but not matched", Updater.verificationLabel(verified = false, hasDigest = true))
+        assertEquals("SHA-256 digest will be verified on download", Updater.verificationLabel(verified = false, hasDigest = true))
         assertTrue(Updater.verificationLabel(verified = false, hasDigest = false).contains("not verified"))
     }
 
