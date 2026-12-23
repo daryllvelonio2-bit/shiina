@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -356,7 +357,6 @@ fun ProjectNameDialog(
                         modifier = Modifier.fillMaxWidth().focusRequester(nameFocus),
                         textStyle = ShiinaType.Body.copy(color = c.ink),
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
-                        modifier = Modifier.fillMaxWidth(),
                         decorationBox = { inner ->
                             if (name.isEmpty()) {
                                 Text(
