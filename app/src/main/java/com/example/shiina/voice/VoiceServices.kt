@@ -198,33 +198,14 @@ fun VoiceServicesRoot(onBack: () -> Unit) {
 fun VoiceServicesScreen(onBack: () -> Unit) = VoiceServicesRoot(onBack)
 
 /**
- * Catalog of the same persisted custom services (P158 host name
- * VoiceCatalogScreen): lists [VoicePrefs.loadCustomServices] and opens the
- * services screen to add/edit. No second store is kept here.
+ * Checklist #34 dedupe: the one Voice catalog is the installed-TTS-engine
+ * page (`Feature.VOICE` → `VoiceCatalogPage` in `settings/FeaturePages.kt`).
+ * The former `VoiceCatalogScreen` here reused the same "Voice catalog"
+ * title for a read-only custom-services list that only forwarded to
+ * [VoiceServicesRoot] — a second home for the same services job with no
+ * callers. Custom services stay single-homed in [VoiceServicesRoot]
+ * ([VoicePrefs.loadCustomServices] unchanged); nothing routed here.
  */
-@Composable
-fun VoiceCatalogScreen(onBack: () -> Unit) {
-    val context = LocalContext.current
-    val c = LocalShiinaColors.current
-    var showServices by remember { mutableStateOf(false) }
-    if (showServices) { VoiceServicesRoot(onBack = onBack); return }
-    PlainPage(title = "Voice catalog", onBack = onBack) {
-        GroupLabel("Custom services")
-        val services = remember(context) { VoicePrefs.loadCustomServices(context) }
-        GroupCard {
-            if (services.isEmpty()) {
-                Text("No custom voice services yet.", style = ShiinaType.Caption, color = c.ink3,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-            } else services.forEachIndexed { i, svc ->
-                ListRow(title = svc.name, subtitle = listOf(svc.kind, svc.model).filter { it.isNotBlank() }.joinToString(" \u00b7 ").ifBlank { svc.endpoint },
-                    first = i == 0, showIcon = false, value = if (svc.enabled) "On" else "Off", chevron = false)
-            }
-        }
-        ShiinaButton(text = "Manage services", onClick = { showServices = true }, large = false)
-        RowValue("")
-    }
-}
-
 @Composable
 fun VoiceFallbackSection() {
     val context = LocalContext.current

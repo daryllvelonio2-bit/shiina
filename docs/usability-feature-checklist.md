@@ -376,12 +376,13 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: sealed keys stay masked everywhere; fallback semantics must be confirmed before reordering UI.
   - Priority: Med — cleanup follows naturally from #31/#32 fixes.
 
-- [ ] 34. Voice catalog — `Feature.VOICE` → `VoiceCatalogPage` (`settings/FeaturePages.kt`)
+- [x] 34. Voice catalog — `Feature.VOICE` → `VoiceCatalogPage` (`settings/FeaturePages.kt`)
   - Purpose: see installed TTS engines and pick/test one.
   - Current flow: installed engines from PackageManager, pick = tap, one-line test text speaking through the same engine instance.
-  - Friction: none found; list + test is the whole job.
-  - 1-step candidate: already minimal — leave alone; it enumerates real system state.
-  - Risk/decision needed: none.
+  - Friction: none found in the engine page itself; the duplicate was a second same-titled "Voice catalog" screen in `voice/VoiceServices.kt` (`VoiceCatalogScreen`) showing a read-only custom-services list that only forwarded to Voice services — two pages answering to one name, different jobs.
+  - 1-step candidate: one Voice catalog only — the installed-engine page stays the catalog; custom services stay single-homed in Voice services.
+  - Done (code-only, no route/key/persistence change): removed the callerless `VoiceCatalogScreen` from `voice/VoiceServices.kt`; `Feature.VOICE`, `SettingsPrefs` TTS-engine key, and the Voice services page are untouched. Before: "Voice catalog" could mean the engine picker (Hub/Models row) or the dead services mirror. After: it means only the engine picker; services are managed only on Voice services.
+  - Risk/decision needed: none for this step. Deferred: the engine picker shell itself repeats in Read aloud's sheet (`SystemTtsRows`/`VoicePickerSheet` in `voice/VoiceModel.kt`) — both persist via the same `SettingsPrefs` TTS-engine key, so unifying those two pickers is a safe follow-up but touches `settings/FeaturePages.kt` (main-owned here).
   - Priority: Low — read-and-pick surface.
 
 - [ ] 35. Voice packs — `Feature.VOICE_PACKS` → `VoicePacksScreen` (`voice/VoicePacks.kt`)
