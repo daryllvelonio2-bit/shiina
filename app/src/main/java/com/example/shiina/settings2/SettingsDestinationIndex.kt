@@ -246,7 +246,7 @@ internal val LABELS = mapOf(
 private fun hostTarget(page: SettingsPage): Pair<String, String> = when (page) {
     SettingsPage.Home -> "Route.Settings" to ""
     SettingsPage.Advanced -> routeTarget(SettingsRoute.Advanced).orEmpty() to ""
-    // ShiinaApp has a dedicated Route.PhoneOps (PhoneOpsScreen) besides PhoneControl.
+    // ShiinaApp has a dedicated Route.PhoneOps (phoneops/PhoneOpsRoot, pace only) besides PhoneControl.
     SettingsPage.PhoneOps -> "Route.PhoneOps" to ""
     // Checklist #65/#66: the Language destination IS the unified
     // "Language & appearance" page (Route.Appearance, language picker
@@ -260,7 +260,7 @@ private fun hostTarget(page: SettingsPage): Pair<String, String> = when (page) {
     SettingsPage.SelfCheck -> "Route.SelfCheck" to ""
     // ShiinaApp Route.AppAccess mounts settings/AppAccessScreen; settings2/AppAccessRoot stays unwired.
     SettingsPage.AppAccess -> "Route.AppAccess" to ""
-    // ShiinaApp Route.AppPace mounts AppPaceScreen.
+    // ShiinaApp Route.AppPace is a kept alias of Route.PhoneOps (phoneops/PhoneOpsRoot).
     SettingsPage.AppPace -> "Route.AppPace" to ""
     // Feature.RUN_RECORDS mounts runrecords/RunRecordsRoot (P238).
     SettingsPage.RunStats -> "Route.Feature:Run records" to ""

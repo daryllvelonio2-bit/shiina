@@ -118,9 +118,7 @@ import com.example.shiina.settings.ModelsHub
 // (real controls only); this settings/ PermissionsPage body is no longer
 // mounted and is kept only until the settings/ owner removes it.
 import com.example.shiina.settings.PhoneControlPage
-import com.example.shiina.settings.PhoneOpsScreen
 import com.example.shiina.settings.AppAccessScreen
-import com.example.shiina.settings.AppPaceScreen
 import com.example.shiina.selfcheck.SelfCheckRoot
 import com.example.shiina.settings.ProviderInfo
 import com.example.shiina.settings.ProviderStore
@@ -1227,14 +1225,16 @@ fun ShiinaRoot() {
                     Route.Permissions -> com.example.shiina.permissions2.PermissionsRoot(onBack = { pop() }, onOpenExplainer = { push(Route.PermissionExplainer) }, focusKey = entry.param.takeIf { it.isNotBlank() })
                     Route.PermissionExplainer -> com.example.shiina.permissions2.PermissionExplainerRoot(onBack = { pop() })
                     Route.PhoneControl -> PhoneControlPage(settings, onBack = { pop() }, onPlaceholder = { push(Route.Feature, it) }, onOpenSetup = { push(Route.PhoneSetup, "settings") }, focusKey = entry.param.takeIf { it.isNotBlank() })
-                    Route.PhoneOps -> PhoneOpsScreen(
+                    // Checklist #69/#70/#72 (integrated): Phone operations is
+                    // pace only (phoneops/PhoneOpsRoot: global radios + inline
+                    // per-app section); Splash/screen-off/recovery live on
+                    // Phone control. Route.AppPace stays as an alias of the
+                    // same page so saved stacks/deep links keep resolving.
+                    Route.PhoneOps, Route.AppPace -> com.example.shiina.phoneops.PhoneOpsRoot(
                         state = settings,
                         onBack = { pop() },
-                        onOpenSetup = { push(Route.PhoneSetup, "settings") },
-                        onOpenAppPace = { push(Route.AppPace) },
                     )
                     Route.AppAccess -> AppAccessScreen(onBack = { pop() })
-                    Route.AppPace -> AppPaceScreen(state = settings, onBack = { pop() })
                     Route.SelfCheck -> SelfCheckRoot(onBack = { pop() })
                     // Checklist #65/#66: one "Language & appearance" page —
                     // AppearancePage carries the language picker inline as

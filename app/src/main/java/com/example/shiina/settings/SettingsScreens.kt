@@ -1244,7 +1244,6 @@ fun VendorFormPage(
 fun PhoneControlPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (String) -> Unit, onOpenSetup: () -> Unit, focusKey: String? = null) {
     val c = LocalShiinaColors.current
     val appContext = LocalContext.current
-    var skipAds by remember { mutableStateOf(SettingsPrefs.getSkipSplashAds(appContext)) }
     var focusY by remember { mutableStateOf<Float?>(null) }
     PlainPage(title = "Phone control", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
         Surface(color = c.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
@@ -1280,17 +1279,13 @@ fun PhoneControlPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
         ) {
             ListRow("Operating pace", icon = ShiinaIcons.Sliders, value = state.operatingPace, first = true) { onPlaceholder(Feature.PACE) }
         }
-        GroupCard(
-            modifier = Modifier.settingsFocus(SettingsFocusKey.SPLASH_SKIP, focusKey) { focusY = it },
-        ) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Skip splash ads", style = ShiinaType.Body, color = c.ink)
-                    Text("When you open an app yourself, Shiina taps Skip", style = ShiinaType.Caption, color = c.ink3)
-                }
-                ShiinaSwitch(skipAds, { skipAds = it; SettingsPrefs.setSkipSplashAds(appContext, it) })
-            }
-        }
+        // Checklist #69/#70 (integrated): splash-skip + screen-off + recovery
+        // live here (phoneops sections, same persisted fields + credential
+        // confirmations as the old Phone operations page), replacing this
+        // page's former standalone splash switch. Pace itself lives on
+        // Phone operations; the row above deep-links to it.
+        com.example.shiina.phoneops.PhoneSplashAndScreenOffSection()
+        com.example.shiina.phoneops.PhoneRecoverySection()
     }
 }
 

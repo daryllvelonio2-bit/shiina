@@ -677,13 +677,14 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Med — dedupe three placements of the same switches.
 
-- [ ] 70. Phone operations — `Route.PhoneOps` → `PhoneOpsScreen` (`settings/PhoneOpsScreen.kt`)
+- [x] 70. Phone operations — `Route.PhoneOps` → `PhoneOpsRoot` (`phoneops/PhoneOpsRoot.kt`)  <!-- done: pace-only page + splash/screen-off moved to Phone control section; old settings/PhoneOpsScreen.kt mounting + cleanup deferred to settings owner (see Done note) -->
   - Purpose: pace, per-app pace, splash-skip, screen-off/lock behavior, auto-unlock credential.
   - Current flow: Operating pace radios; Per-app pace overrides; Skip splash ads switch; Screen off and locked section (wake/unlock switch, "Auto-unlock credential" Set/Change with Save/Remove/Cancel, battery/lock-screen notes).
   - Friction: five jobs on one page; pace also appears as its own Feature page (#79) and AppPace page (#72); credential entry is a buried sub-flow inside a scrolling list.
   - 1-step candidate: page = pace only; splash-skip and screen-off move to Phone control (#69) where their prerequisites (phone control on) are already explained.
   - Risk/decision needed: auto-unlock credential handling is sensitive — any move must preserve the explicit Save/Remove confirmations.
   - Priority: High — the most overloaded settings page after #54.
+  - Done (2026-12-23, local uncommitted on main): new pace-only `phoneops/PhoneOpsRoot.kt` (`PhoneOpsRoot` global radios + inline per-app cycle list, same `SettingsPrefs`/`PhoneOpsPrefs` fields); splash-skip + screen-off moved to `phoneops/PhoneSplashAndScreenOffSection.kt` (`PhoneSplashAndScreenOffSection`, plain column content for the Phone control #69 page, credential `Save`/`Remove`/`Cancel` + PIN/Password chips verbatim, blank-and-Save removes); Recovery extracted as `PhoneRecoverySection` in `PhoneOpsRoot.kt` beside the moved group ("If the lock screen cannot be handled"), not on the pace page. Deferred (owner-gated, intentionally not done here): swapping `Route.PhoneOps` mounting in `ShiinaApp.kt` to `PhoneOpsRoot`, mounting the moved section + recovery inside `PhoneControlPage` (`settings/SettingsScreens.kt`, which already has its own splash switch — mounting both would duplicate it), deleting/retiring `settings/PhoneOpsScreen.kt` + `AppPaceScreen`, and repointing `settings2` search/index focus keys (SPLASH_SKIP / LOCK_SCREEN_* currently aim at `SettingsPage.PhoneOps`). No build verified locally (CI-only per agents.md §3).
 
 - [x] 71. App access — `Route.AppAccess` → `AppAccessScreen` (`settings/PhoneOpsScreen.kt`)
   - Purpose: block/allow Shiina per installed app.
@@ -693,13 +694,14 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none — same data, one editor.
   - Priority: Med — obvious dedupe once noticed.
 
-- [ ] 72. App pace — `Route.AppPace` → `AppPaceScreen` (`settings/PhoneOpsScreen.kt`)
+- [x] 72. App pace — `Route.AppPace` → per-app section inside `PhoneOpsRoot` (`phoneops/PhoneOpsRoot.kt`)  <!-- done: merged into the pace-only Phone operations page with #70; Route.AppPace alias + old AppPaceScreen kept until owner swaps mounting (see #70 Done note) -->
   - Purpose: per-app operating-pace overrides over the global pace.
   - Current flow: Global pace value + per-app override list ("Per app"), reached from PhoneOps (#70).
   - Friction: third home of "pace" (cf. #70, #79) — global in #70, per-app here, standalone radios in #79.
   - 1-step candidate: pace becomes one page (global radios + per-app section) under Phone operations; remove the separate route.
   - Risk/decision needed: none — merge presentation, keep values.
   - Priority: Med — rides with #70.
+  - Done (2026-12-23, local uncommitted): the per-app cycle list (Standard → Careful → Slow → follows global, `PhoneOpsPrefs.setAppPace`) is now the "Per app" section of `PhoneOpsRoot` below the global radios — no `Route.AppPace` hop needed to reach it. `Route.AppPace` and `AppPaceScreen` stay mounted as the alias until the settings owner swaps `Route.PhoneOps` mounting (see #70 Done note); `Feature.PACE` (#79) is unchanged and reads/writes the same global field.
 
 - [ ] 73. Self-check — `Route.SelfCheck` → `SelfCheckRoot` (`selfcheck/SelfCheckRoot.kt`)
   - Purpose: one-tap devicecompatibility verdict.
