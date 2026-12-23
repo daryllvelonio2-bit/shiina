@@ -666,218 +666,44 @@ class ChatLoopRunner(
                 toolNames = toolNames,
                 capsuleThreadPublished = { capsuleThreadPublished },
             )
-            // Capsule (P171): announce this run to the floating capsule holder
-            // and keep its thread current with the real goal + activity lines.
-            // Publishing only — the capsule never reads ChatState back.
-            // IMP-168: the stage ordinal (number/total) is the host's only
-            // honest fraction for the progress ring; no stages = null
-            // (indeterminate), never a guessed percentage.
-            val stageFraction = taskStages?.current?.let { st ->
-                if (st.total > 0) (st.number - 1).toFloat() / st.total.toFloat() else null
-            }
-            CapsuleStateHolder.publishVisualState(CapsuleVisualState.Working(goal.take(80), stageFraction))
-            CapsuleStateHolder.publishChipLabel(goal.take(80))
-            CapsuleStateHolder.appendLine(CapsuleLine("user", goal))
-            capsuleThreadPublished = true
-            try {
-                val terminal = runHandle.await()
-                collectJob.cancel()
-                closeSubscription()
-                // P194: nothing is learned from a guest turn (memory is null
-                // exactly for guest runs, so this also skips the publish).
-                memory?.let { mem ->
-                    learnAftermath(runtime, mem, utterances, spec, goal, terminal, effectiveModel, tools.savedChanges, agent.usedMemoryIds)
-                }
-                // P146+P144 terminal learning (Shiina RunLearning subsets;
-                // skill drafting/app-knowledge drafting stay unported in
-                // learnAftermath's note). Runs on this IO dispatcher and
-                // can never change the run's outcome.
-                runCatching {
-                    // P194: guest turns learn nothing — no skill outcomes, no
-                    // task-memory summary, no recorded route (Shiina switches
-                    // every learning switch off for guest runs).
-                    if (guest) return@runCatching
-                    val eventsSnap = accumulatedEvents.toList()
-                    // P146: record the outcome on the one personal skill
-                    // actually followed (read-only uses and ambiguous
-                    // multi-skill runs record nothing, per Shiina #569).
-                    val outcome = RunOutcome.recorded(eventsSnap) ?: RunOutcome.Unknown
-                    val skillResult = SkillOutcomes.resultOf(terminal, outcome)
-                    val store = personalSkills
-                    val catalog = skills
-                    if (skillResult != null && store != null && catalog != null) {
-                        val used = eventsSnap.filterIsInstance<RunEvent.SkillUsed>()
-                        val followed = if (used.isEmpty()) {
-                            emptySet()
-                        } else {
-                            SkillFollow.followed(eventsSnap, used, recordedTools(), catalog::skillPlaces)
-                        }
-                        if (followed.size == 1) {
-                            val name = followed.single()
-                            store.update(name) { s ->
-                                if (s.status == SkillStatus.active || s.status == SkillStatus.trial) {
-                                    SkillOutcomes.record(s, skillResult, followed = true)
-                                } else null
-                            }
-                        }
-                    }
-                    // P144: cross-session task-memory summary of this run
-                    // (TaskMemoryRecorder returns null for trivial runs).
-                    val summary = TaskMemoryRecorder.record(
-                        goal,
-                        eventsSnap,
-                        System.currentTimeMillis(),
-                        runHandle.id.value,
-                    )
-                    if (summary != null) runtime.taskMemory().add(summary)
-                    // P17 route recording (Shiina RunTeardown.saveRoute): a
-                    // succeeded run worth replaying (core RouteRecorder
-                    // decides — spoiled/interactive/protected runs return
-                    // null) is stored with its app versions for the next
-                    // run's matcher. Recording never changes the outcome.
-                    if (terminal is TaskState.Succeeded && speedFlags.replay && routeStore != null) {
-                        val route = RouteRecorder.record(
-                            goal, eventsSnap, System.currentTimeMillis(), recordedTools(),
-                        )
-                        if (route != null) {
-                            val versions = route.packages.mapNotNull { p ->
-                                runCatching {
-                                    context.packageManager.getPackageInfo(p, 0).versionName
-                                }.getOrNull()?.let { p to it }
-                            }.toMap()
-                            routeStore.putReplacing(route.copy(appVersions = versions))
-                        }
-                    }
-                }
-                if (devOptions.recordRunHistory) {
-                    val statusLabel = when (terminal) {
-                        is TaskState.Succeeded -> RunRecordStatus.SUCCEEDED
-                        is TaskState.Failed -> "failed_" + terminal.kind.name.lowercase(Locale.US)
-                        TaskState.Cancelled -> RunRecordStatus.CANCELLED
-                        else -> RunRecordStatus.FAILED
-                    }
-                    runCatching {
-                        // P238: persisted per-run files (events.jsonl, run.json,
-                        // frames, metrics row) first, so a records.json row never
-                        // points at a run whose playback files are missing just
-                        // because the process died between the two writes.
-                        RunEventsStore.persist(
-                            context = context.applicationContext,
-                            runId = runHandle.id.value,
-                            events = accumulatedEvents.toList(),
-                            frames = synchronized(runFrames) { runFrames.toMap() },
-                            goal = goal,
-                            model = effectiveModel.name,
-                            startedAtMs = runStartedAtMs,
-                            outcome = statusLabel,
-                        )
-                        RunRecordStore.recordRun(
-                            context = context.applicationContext,
-                            id = runHandle.id.value,
-                            conversationId = effectiveConversationId,
-                            startedAtMs = runStartedAtMs,
-                            status = statusLabel,
-                            toolNames = toolNames.toList(),
-                            modelId = effectiveModel.name.takeIf { it.isNotBlank() },
-                        )
-                    }
-                }
-                CapsuleStateHolder.clearNeedsYou()
-                CapsuleStateHolder.publishVisualState(CapsuleVisualState.Idle)
-                CapsuleStateHolder.publishChipLabel("")
-                if (terminal is TaskState.Succeeded) {
-                    CapsuleStateHolder.appendLine(CapsuleLine("shiina", terminal.answer.take(500)))
-                }
-                // P122: run is over — close the MCP endpoints opened for it.
-                runCatching { mcpConnections?.close() }
-                phoneSeats.release(spec.id.value)
-                withContext(Dispatchers.Main.immediate) { onFinished(terminal) }
-            } catch (e: CancellationException) {
-                collectJob.cancel()
-                closeSubscription()
-                runCatching { mcpConnections?.close() }
-                phoneSeats.release(spec.id.value)
-                // P238: a cancelled job still leaves its persisted files +
-                // record behind (Shiina closes its RunHandle on every path);
-                // best-effort only — the cancellation itself always propagates.
-                if (devOptions.recordRunHistory) {
-                    runCatching {
-                        RunEventsStore.persist(
-                            context = context.applicationContext,
-                            runId = runHandle.id.value,
-                            events = accumulatedEvents.toList(),
-                            frames = synchronized(runFrames) { runFrames.toMap() },
-                            goal = goal,
-                            model = effectiveModel.name,
-                            startedAtMs = runStartedAtMs,
-                            outcome = RunRecordStatus.CANCELLED,
-                        )
-                        RunRecordStore.recordRun(
-                            context = context.applicationContext,
-                            id = runHandle.id.value,
-                            conversationId = effectiveConversationId,
-                            startedAtMs = runStartedAtMs,
-                            status = RunRecordStatus.CANCELLED,
-                            toolNames = toolNames.toList(),
-                            modelId = effectiveModel.name.takeIf { it.isNotBlank() },
-                        )
-                    }
-                }
-                CapsuleStateHolder.clearNeedsYou()
-                CapsuleStateHolder.publishVisualState(CapsuleVisualState.Idle)
-                throw e
-            } catch (e: Throwable) {
-                collectJob.cancel()
-                closeSubscription()
-                runCatching { mcpConnections?.close() }
-                phoneSeats.release(spec.id.value)
-                if (devOptions.recordRunHistory) {
-                    runCatching {
-                        val statusLabel = "failed_" + FailKind.Model.name.lowercase(Locale.US)
-                        RunEventsStore.persist(
-                            context = context.applicationContext,
-                            runId = runHandle.id.value,
-                            events = accumulatedEvents.toList(),
-                            frames = synchronized(runFrames) { runFrames.toMap() },
-                            goal = goal,
-                            model = effectiveModel.name,
-                            startedAtMs = runStartedAtMs,
-                            outcome = statusLabel,
-                        )
-                        RunRecordStore.recordRun(
-                            context = context.applicationContext,
-                            id = runHandle.id.value,
-                            conversationId = effectiveConversationId,
-                            startedAtMs = runStartedAtMs,
-                            status = statusLabel,
-                            toolNames = toolNames.toList(),
-                            modelId = effectiveModel.name.takeIf { it.isNotBlank() },
-                        )
-                    }
-                }
-                CapsuleStateHolder.publishNeedsYou(e.message ?: "Model request failed.")
-                withContext(Dispatchers.Main.immediate) {
-                    onFinished(TaskState.Failed(e.message ?: "Model request failed.", FailKind.Model))
-                }
-            } finally {
-                // IMP-009 (decompose slice): the terminal teardown that
-                // used to be inlined in this finally now lives in
-                // [teardownRun] below - same order, same args, no behavior change.
-                teardownRun(
-                    agent = agent,
-                    runWakeLocks = runWakeLocks,
-                    runFrames = runFrames,
-                    accumulatedEvents = accumulatedEvents,
-                    runVport = runVport,
-                    runScreenPort = runScreenPort,
-                    runMuter = runMuter,
-                    runManualControl = runManualControl,
-                    traceStore = traceStore,
-                    runTrace = runTrace,
-                    phoneSeats = phoneSeats,
-                    spec = spec,
-                )
-            }
+            // IMP-009 (decompose slice): the capsule Working publish and
+            // the terminal await/learn/persist try-catch that used to be
+            // inlined here now live in [awaitRunTerminal] below - same
+            // values, same order, no behavior change.
+            awaitRunTerminal(
+                taskStages = taskStages,
+                goal = goal,
+                onCapsuleThreadPublished = { capsuleThreadPublished = true },
+                runHandle = runHandle,
+                collectJob = collectJob,
+                runtime = runtime,
+                memory = memory,
+                utterances = utterances,
+                spec = spec,
+                effectiveModel = effectiveModel,
+                tools = tools,
+                agent = agent,
+                accumulatedEvents = accumulatedEvents,
+                personalSkills = personalSkills,
+                skills = skills,
+                routeStore = routeStore,
+                speedFlags = speedFlags,
+                devOptions = devOptions,
+                runStartedAtMs = runStartedAtMs,
+                runFrames = runFrames,
+                toolNames = toolNames,
+                effectiveConversationId = effectiveConversationId,
+                mcpConnections = mcpConnections,
+                phoneSeats = phoneSeats,
+                onFinished = onFinished,
+                runWakeLocks = runWakeLocks,
+                runVport = runVport,
+                runScreenPort = runScreenPort,
+                runMuter = runMuter,
+                runManualControl = runManualControl,
+                traceStore = traceStore,
+                runTrace = runTrace,
+            )
         }
     }
 
@@ -2294,7 +2120,7 @@ class ChatLoopRunner(
      * can cancel it on every terminal path exactly as inline. Values
      * and order are the inline original's. IMP-009 (decompose slice).
      */
-    private fun publishRunFeed(
+    private suspend fun publishRunFeed(
         agent: AgentLoop,
         spec: RunSpec,
         onRunId: (String) -> Unit,
@@ -2431,6 +2257,268 @@ class ChatLoopRunner(
             }
         }
         return runHandle to collectJob
+    }
+
+    /**
+     * Capsule Working publish and terminal await for one run: the former
+     * tail of [start] after [publishRunFeed], moved verbatim with the run
+     * locals passed in explicitly. Publishes the capsule Working state,
+     * chip label and user thread line (flipping the run-local capsule
+     * thread flag through [onCapsuleThreadPublished] exactly where the
+     * inline assignment stood), then awaits the run handle and performs
+     * terminal learning, route recording and run-history persistence on
+     * the success path, the persisted-record plus rethrow path on
+     * cancellation, and the NeedsYou plus Failed finish on any other
+     * failure, closing with [teardownRun] in the finally. Values, order
+     * and dispatcher are the inline original's.
+     * IMP-009 (decompose slice).
+     */
+    private suspend fun awaitRunTerminal(
+        taskStages: TaskStages?,
+        goal: String,
+        onCapsuleThreadPublished: () -> Unit,
+        runHandle: RunHandle,
+        collectJob: Job,
+        runtime: MemoryRuntime,
+        memory: com.example.shiina.core.learn.memory.MemoryStore?,
+        utterances: UserUtterances,
+        spec: RunSpec,
+        effectiveModel: ChatModel,
+        tools: com.example.shiina.core.tool.ToolDispatcher,
+        agent: AgentLoop,
+        accumulatedEvents: MutableList<RunEvent>,
+        personalSkills: com.example.shiina.core.learn.skills.PersonalSkills?,
+        skills: GuideCatalog?,
+        routeStore: com.example.shiina.core.learn.replay.RouteStore?,
+        speedFlags: SpeedFlags,
+        devOptions: com.example.shiina.diagnostics.DevOptions,
+        runStartedAtMs: Long,
+        runFrames: MutableMap<Int, ByteArray>,
+        toolNames: MutableList<String>,
+        effectiveConversationId: String,
+        mcpConnections: com.example.shiina.mcpbridge.McpConnections.McpRunConnections?,
+        phoneSeats: PhoneSeats,
+        onFinished: (TaskState) -> Unit,
+        runWakeLocks: com.example.shiina.keepalive.TaskWakeLocks.RunWakeLocks,
+        runVport: com.example.shiina.cap.phone.vdisplay.VirtualScreenPort?,
+        runScreenPort: PhoneScreenPort?,
+        runMuter: com.example.shiina.keepalive.AppMuter,
+        runManualControl: ManualControl,
+        traceStore: TraceStore?,
+        runTrace: com.example.shiina.core.run.trace.RunTrace?,
+    ) {
+        // Capsule (P171): announce this run to the floating capsule holder
+        // and keep its thread current with the real goal + activity lines.
+        // Publishing only — the capsule never reads ChatState back.
+        // IMP-168: the stage ordinal (number/total) is the host's only
+        // honest fraction for the progress ring; no stages = null
+        // (indeterminate), never a guessed percentage.
+        val stageFraction = taskStages?.current?.let { st ->
+            if (st.total > 0) (st.number - 1).toFloat() / st.total.toFloat() else null
+        }
+        CapsuleStateHolder.publishVisualState(CapsuleVisualState.Working(goal.take(80), stageFraction))
+        CapsuleStateHolder.publishChipLabel(goal.take(80))
+        CapsuleStateHolder.appendLine(CapsuleLine("user", goal))
+        onCapsuleThreadPublished()
+        try {
+            val terminal = runHandle.await()
+            collectJob.cancel()
+            closeSubscription()
+            // P194: nothing is learned from a guest turn (memory is null
+            // exactly for guest runs, so this also skips the publish).
+            memory?.let { mem ->
+                learnAftermath(runtime, mem, utterances, spec, goal, terminal, effectiveModel, tools.savedChanges, agent.usedMemoryIds)
+            }
+            // P146+P144 terminal learning (Shiina RunLearning subsets;
+            // skill drafting/app-knowledge drafting stay unported in
+            // learnAftermath's note). Runs on this IO dispatcher and
+            // can never change the run's outcome.
+            runCatching {
+                // P194: guest turns learn nothing — no skill outcomes, no
+                // task-memory summary, no recorded route (Shiina switches
+                // every learning switch off for guest runs).
+                if (guest) return@runCatching
+                val eventsSnap = accumulatedEvents.toList()
+                // P146: record the outcome on the one personal skill
+                // actually followed (read-only uses and ambiguous
+                // multi-skill runs record nothing, per Shiina #569).
+                val outcome = RunOutcome.recorded(eventsSnap) ?: RunOutcome.Unknown
+                val skillResult = SkillOutcomes.resultOf(terminal, outcome)
+                val store = personalSkills
+                val catalog = skills
+                if (skillResult != null && store != null && catalog != null) {
+                    val used = eventsSnap.filterIsInstance<RunEvent.SkillUsed>()
+                    val followed = if (used.isEmpty()) {
+                        emptySet()
+                    } else {
+                        SkillFollow.followed(eventsSnap, used, recordedTools(), catalog::skillPlaces)
+                    }
+                    if (followed.size == 1) {
+                        val name = followed.single()
+                        store.update(name) { s ->
+                            if (s.status == SkillStatus.active || s.status == SkillStatus.trial) {
+                                SkillOutcomes.record(s, skillResult, followed = true)
+                            } else null
+                        }
+                    }
+                }
+                // P144: cross-session task-memory summary of this run
+                // (TaskMemoryRecorder returns null for trivial runs).
+                val summary = TaskMemoryRecorder.record(
+                    goal,
+                    eventsSnap,
+                    System.currentTimeMillis(),
+                    runHandle.id.value,
+                )
+                if (summary != null) runtime.taskMemory().add(summary)
+                // P17 route recording (Shiina RunTeardown.saveRoute): a
+                // succeeded run worth replaying (core RouteRecorder
+                // decides — spoiled/interactive/protected runs return
+                // null) is stored with its app versions for the next
+                // run's matcher. Recording never changes the outcome.
+                if (terminal is TaskState.Succeeded && speedFlags.replay && routeStore != null) {
+                    val route = RouteRecorder.record(
+                        goal, eventsSnap, System.currentTimeMillis(), recordedTools(),
+                    )
+                    if (route != null) {
+                        val versions = route.packages.mapNotNull { p ->
+                            runCatching {
+                                context.packageManager.getPackageInfo(p, 0).versionName
+                            }.getOrNull()?.let { p to it }
+                        }.toMap()
+                        routeStore.putReplacing(route.copy(appVersions = versions))
+                    }
+                }
+            }
+            if (devOptions.recordRunHistory) {
+                val statusLabel = when (terminal) {
+                    is TaskState.Succeeded -> RunRecordStatus.SUCCEEDED
+                    is TaskState.Failed -> "failed_" + terminal.kind.name.lowercase(Locale.US)
+                    TaskState.Cancelled -> RunRecordStatus.CANCELLED
+                    else -> RunRecordStatus.FAILED
+                }
+                runCatching {
+                    // P238: persisted per-run files (events.jsonl, run.json,
+                    // frames, metrics row) first, so a records.json row never
+                    // points at a run whose playback files are missing just
+                    // because the process died between the two writes.
+                    RunEventsStore.persist(
+                        context = context.applicationContext,
+                        runId = runHandle.id.value,
+                        events = accumulatedEvents.toList(),
+                        frames = synchronized(runFrames) { runFrames.toMap() },
+                        goal = goal,
+                        model = effectiveModel.name,
+                        startedAtMs = runStartedAtMs,
+                        outcome = statusLabel,
+                    )
+                    RunRecordStore.recordRun(
+                        context = context.applicationContext,
+                        id = runHandle.id.value,
+                        conversationId = effectiveConversationId,
+                        startedAtMs = runStartedAtMs,
+                        status = statusLabel,
+                        toolNames = toolNames.toList(),
+                        modelId = effectiveModel.name.takeIf { it.isNotBlank() },
+                    )
+                }
+            }
+            CapsuleStateHolder.clearNeedsYou()
+            CapsuleStateHolder.publishVisualState(CapsuleVisualState.Idle)
+            CapsuleStateHolder.publishChipLabel("")
+            if (terminal is TaskState.Succeeded) {
+                CapsuleStateHolder.appendLine(CapsuleLine("shiina", terminal.answer.take(500)))
+            }
+            // P122: run is over — close the MCP endpoints opened for it.
+            runCatching { mcpConnections?.close() }
+            phoneSeats.release(spec.id.value)
+            withContext(Dispatchers.Main.immediate) { onFinished(terminal) }
+        } catch (e: CancellationException) {
+            collectJob.cancel()
+            closeSubscription()
+            runCatching { mcpConnections?.close() }
+            phoneSeats.release(spec.id.value)
+            // P238: a cancelled job still leaves its persisted files +
+            // record behind (Shiina closes its RunHandle on every path);
+            // best-effort only — the cancellation itself always propagates.
+            if (devOptions.recordRunHistory) {
+                runCatching {
+                    RunEventsStore.persist(
+                        context = context.applicationContext,
+                        runId = runHandle.id.value,
+                        events = accumulatedEvents.toList(),
+                        frames = synchronized(runFrames) { runFrames.toMap() },
+                        goal = goal,
+                        model = effectiveModel.name,
+                        startedAtMs = runStartedAtMs,
+                        outcome = RunRecordStatus.CANCELLED,
+                    )
+                    RunRecordStore.recordRun(
+                        context = context.applicationContext,
+                        id = runHandle.id.value,
+                        conversationId = effectiveConversationId,
+                        startedAtMs = runStartedAtMs,
+                        status = RunRecordStatus.CANCELLED,
+                        toolNames = toolNames.toList(),
+                        modelId = effectiveModel.name.takeIf { it.isNotBlank() },
+                    )
+                }
+            }
+            CapsuleStateHolder.clearNeedsYou()
+            CapsuleStateHolder.publishVisualState(CapsuleVisualState.Idle)
+            throw e
+        } catch (e: Throwable) {
+            collectJob.cancel()
+            closeSubscription()
+            runCatching { mcpConnections?.close() }
+            phoneSeats.release(spec.id.value)
+            if (devOptions.recordRunHistory) {
+                runCatching {
+                    val statusLabel = "failed_" + FailKind.Model.name.lowercase(Locale.US)
+                    RunEventsStore.persist(
+                        context = context.applicationContext,
+                        runId = runHandle.id.value,
+                        events = accumulatedEvents.toList(),
+                        frames = synchronized(runFrames) { runFrames.toMap() },
+                        goal = goal,
+                        model = effectiveModel.name,
+                        startedAtMs = runStartedAtMs,
+                        outcome = statusLabel,
+                    )
+                    RunRecordStore.recordRun(
+                        context = context.applicationContext,
+                        id = runHandle.id.value,
+                        conversationId = effectiveConversationId,
+                        startedAtMs = runStartedAtMs,
+                        status = statusLabel,
+                        toolNames = toolNames.toList(),
+                        modelId = effectiveModel.name.takeIf { it.isNotBlank() },
+                    )
+                }
+            }
+            CapsuleStateHolder.publishNeedsYou(e.message ?: "Model request failed.")
+            withContext(Dispatchers.Main.immediate) {
+                onFinished(TaskState.Failed(e.message ?: "Model request failed.", FailKind.Model))
+            }
+        } finally {
+            // IMP-009 (decompose slice): the terminal teardown that
+            // used to be inlined in this finally now lives in
+            // [teardownRun] below - same order, same args, no behavior change.
+            teardownRun(
+                agent = agent,
+                runWakeLocks = runWakeLocks,
+                runFrames = runFrames,
+                accumulatedEvents = accumulatedEvents,
+                runVport = runVport,
+                runScreenPort = runScreenPort,
+                runMuter = runMuter,
+                runManualControl = runManualControl,
+                traceStore = traceStore,
+                runTrace = runTrace,
+                phoneSeats = phoneSeats,
+                spec = spec,
+            )
+        }
     }
 
     suspend fun send(input: RunInput): InputReceipt =
