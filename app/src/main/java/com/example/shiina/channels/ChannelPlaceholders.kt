@@ -4,6 +4,7 @@ import com.example.shiina.core.run.Delivery
 import com.example.shiina.core.run.RunDeliveryIds
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.random.Random
 
 /**
  * P199 app-side: the "thinking…" placeholder a channel posts when a task
