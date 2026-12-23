@@ -98,7 +98,7 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
 
 ## Onboarding
 
-- [ ] 1. Welcome — `Route.Welcome` → `WelcomePage` (`setup/Onboarding.kt`)
+- [x] 1. Welcome — `Route.Welcome` → `WelcomePage` (`setup/Onboarding.kt`)
   - Purpose: explain value and enter first-run setup.
   - Current flow: feature list, one primary "Get started" button, "Skip setup" text link.
   - Friction: none found; dots promise steps 2–4 and the wizard delivers them.
@@ -114,7 +114,7 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: letting users in with no model is deliberate (chat warns later) — preserve the "Later" escape.
   - Priority: High — this is the first-run gate; every new user pays the detour.
 
-- [ ] 3. Phone setup — `Route.PhoneSetup` → `PhoneSetupWizard` (`setup/PhoneSetupFlow.kt`, hosted by `PhoneSetupPage`)
+- [x] 3. Phone setup — `Route.PhoneSetup` → `PhoneSetupWizard` (`setup/PhoneSetupFlow.kt`, hosted by `PhoneSetupPage`)
   - Purpose: enable developer options, USB/wireless debugging, pairing and accessibility.
   - Current flow: polled step badges; "Pair with a code" (code + port fields, "Pair"), "Connect automatically" (port field, "Connect"), USB-start card, troubleshooting sheet, "Skip this step"/"Start using Shiina".
   - Friction: two credential inputs (pairing code, connect port) plus copy-pasted `adb` commands; several steps duplicate the status cards on Phone control and Computer access (#69, #84); failure text is the only guidance.
@@ -122,7 +122,7 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: pairing codes are security credentials — keep them explicit, never auto-filled or shared.
   - Priority: High — longest, most failure-prone setup step.
 
-- [ ] 4. Permissions setup — `Route.PermissionsSetup` → `PermissionsSetupPage` (`setup/PermissionsSetupPage.kt`, `AccessRowUi`)
+- [x] 4. Permissions setup — `Route.PermissionsSetup` → `PermissionsSetupPage` (`setup/PermissionsSetupPage.kt`, `AccessRowUi`)
   - Purpose: grant Android permissions Shiina needs.
   - Current flow: one row per access item, each opening the system settings screen; "Start using Shiina" primary, "Skip setup" link.
   - Friction: minimal — system-owned toggles force a settings round-trip per row, but rows are direct and resumable.
@@ -149,7 +149,7 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Priority: High — the drawer is the app's second home screen.
   - Done (2026-12-23, local uncommitted on main): `ConversationMenu` demotes Branch/Resend/Terminal under an inline "More actions" expansion (identical `onAction` calls when tapped); unreachable selection mode deleted (`selecting`/`selectedIds` state and params on `ConversationEntry`/`ChatSearch`/`ProjectsSection`/`ArchiveEntry`/`ArchivedBody`, the row check circle, dead `SelectBar`, dead `DeleteSelectedDialog` + `deleteSelectedConfirm`, unused `settingsAttention`/`hasProjects`/`border` import) — it was never enterable: long-press only opens the menu and `SelectBar` had no call sites. `onOpenSessionMemory` now reaches project, search and archived rows too (the handler existed but was dropped there; the memory strip now works on all row surfaces). `DrawerGlass.kt`, `ChatWithDrawerHost`'s drag host, `DrawerNavPrefs` keys/formats and `orderedDrawerKeys` untouched; no new persistence keys/formats, no core change. No build verified locally (CI-only). Deferred: splitting nav/projects/chats into separate surfaces is a product call beyond this pass; the selection-mode deletion assumes batch archive/delete stays out (single-conversation actions cover it today).
 
-- [ ] 7. Composer & + sheet — `DockedComposer`/`PlusSheet`/`MainModelSheet`/`ThinkingLevelDialog`/`ContextWindowDialog` (`chat/ChatComposer.kt`)
+- [x] 7. Composer & + sheet — `DockedComposer`/`PlusSheet`/`MainModelSheet`/`ThinkingLevelDialog`/`ContextWindowDialog` (`chat/ChatComposer.kt`)
   - Purpose: type/dictate, attach media/tasks, pick model, thinking effort and context size for the next turn.
   - Current flow: text field, mic (slide-up-to-send voice), + button opens `PlusSheet` (photos page, saved-tasks page); model chip opens a per-chat model sheet; thinking chip opens effort levels; context dialog takes a custom token count; photo access has its own permission prompt inside the photos page.
   - Friction: button/sheet cluster — three separate chips (model, thinking, context) each open a dialog for what is conceptually one "next-turn settings" choice; the + sheet nests a second full page (photos, saved tasks); custom-token entry is a raw number field capped at 500,000.
@@ -165,7 +165,7 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none. The three paths were confirmed different before merging labels (in-place resend vs branch+immediate-send vs branch+draft-prefill); no branch semantics changed.
   - Priority: Med — done.
 
-- [ ] 9. Run detail — `Route.RunDetail` → `RunDetailPage` (`chat/RunDetailPage.kt`)
+- [x] 9. Run detail — `Route.RunDetail` → `RunDetailPage` (`chat/RunDetailPage.kt`)
   - Purpose: inspect a running/finished task step-by-step and intervene.
   - Current flow: step list with screenshots, expandable step detail, steer field ("Add details for the running task"), PiP agent screen with Take over/Hand back, Tap centre, Type, Send as steer, Skip step, Stop task.
   - Friction: many controls for two jobs (watch, intervene); steer-by-typing and "Type into the focused field" are two similar text entries on one screen.
@@ -703,7 +703,7 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Priority: Med — rides with #70.
   - Done (2026-12-23, local uncommitted): the per-app cycle list (Standard → Careful → Slow → follows global, `PhoneOpsPrefs.setAppPace`) is now the "Per app" section of `PhoneOpsRoot` below the global radios — no `Route.AppPace` hop needed to reach it. `Route.AppPace` and `AppPaceScreen` stay mounted as the alias until the settings owner swaps `Route.PhoneOps` mounting (see #70 Done note); `Feature.PACE` (#79) is unchanged and reads/writes the same global field.
 
-- [ ] 73. Self-check — `Route.SelfCheck` → `SelfCheckRoot` (`selfcheck/SelfCheckRoot.kt`)
+- [x] 73. Self-check — `Route.SelfCheck` → `SelfCheckRoot` (`selfcheck/SelfCheckRoot.kt`)
   - Purpose: one-tap devicecompatibility verdict.
   - Current flow: overall verdict line, checks list, Re-run button(s); no inputs.
   - Friction: none found.
@@ -792,7 +792,7 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Priority: Med — small page, dialog-per-slot tax.
   - Done (2026-12-23, local uncommitted on main; core landed in 1758faf): one owner for the capsule switch. Before: `SettingsPrefs` snapshot `floatingCapsule` (sealed JSON) and `CapsuleShortcutsPrefs.capsule_enabled` (own prefs file + live flow) were two switches — the settings page/QS tile/service/restore-wish read the latter, the settings home row + self-config narration read the former, and they could disagree. After: capsule prefs are canonical; `SettingsPrefs.getFloatingCapsule` delegates to `CapsuleShortcutsPrefs.isCapsuleEnabled`, `setFloatingCapsule` writes canonical + mirror and returns the written value, and `load`/`save` reconcile via `reconcileCapsule` (existing capsule key wins; mirror seeds it only on first-ever write — one-time migration for old self-config flips/restored backups, seeds `false` on fresh installs). `CapsuleSettingsRoot`'s switch now settles from the write-through result; `SettingsState.floatingCapsule` setter routes through the delegate when bound; `ShiinaApp` hydration reads the delegate; self-config (`chat/PhoneToolsHost.kt`) reads/writes canonical and fires the service toggle; QS tile stays capsule-prefs-only by design (mirror follows on next load/save). JSON `floatingCapsule` field kept read/write-compatible for backup/restore only — no new keys/formats. `FeaturePages.kt` untouched. Deferred: substantive #82 friction (inline saved-task picker replacing `SlotPickerDialog`, permission-card-first flow) not changed — page shape/owner's follow-up; `settings2` search split (`Capsule` vs `CapsuleEntries` in-page entries incl. focus keys with no host row yet) is the settings2 owner's follow-up, not touched here. No build verified locally (CI-only).
 
-- [ ] 83. Capsule overlay — `CapsuleContent`/`CapsuleService` (`capsule/CapsuleContent.kt`)
+- [x] 83. Capsule overlay — `CapsuleContent`/`CapsuleService` (`capsule/CapsuleContent.kt`)
   - Purpose: the floating arc/pill shortcut surface itself.
   - Current flow: half-circle pill with arc slots (`ArcSlotButton`), hold-to-talk affordance; a direct manipulation surface, no forms.
   - Friction: none found at surface level.
@@ -919,7 +919,7 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Low — done (rides with #98/#102).
 
-- [ ] 100. Release notes — `Feature.RELEASES` → `ReleasesPage` (`settings/FeaturePages.kt`)
+- [x] 100. Release notes — `Feature.RELEASES` → `ReleasesPage` (`settings/FeaturePages.kt`)
   - Purpose: show what changed in Shiina releases.
   - Current flow: FeaturePage branch mounts `ReleasesPage` (internals not line-read this pass); reached from About (#75).
   - Friction: none found at branch level.
@@ -987,7 +987,7 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none — changes here multiply everywhere; treat as frozen unless a primitive is missing.
   - Priority: Low — exemplary consistency.
 
-- [ ] 108. Quit prompt — `QuitPrompt` (`ui/components/QuitPrompt.kt`, shown from `ShiinaApp.kt` on root back)
+- [x] 108. Quit prompt — `QuitPrompt` (`ui/components/QuitPrompt.kt`, shown from `ShiinaApp.kt` on root back)
   - Purpose: prevent silently killing running work when leaving the app.
   - Current flow: two-choice dialog — "Move to background" (keeps task running) vs "Close" — with copy that adapts to whether a task is actually running (`stopsWork`).
   - Friction: none found; the one confirm-dialog that earns its existence.
