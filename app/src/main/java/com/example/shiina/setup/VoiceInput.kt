@@ -233,7 +233,8 @@ class VoiceInputController(private val context: Context) {
         onBargeIn: () -> Unit = {},
         onUtteranceEnd: (ShortArray) -> Unit = {},
     ): com.example.shiina.voice.StreamingVadCapture {
-        val capture = com.example.shiina.voice.StreamingVadCapture { event ->
+        lateinit var capture: com.example.shiina.voice.StreamingVadCapture
+        capture = com.example.shiina.voice.StreamingVadCapture { event ->
             when (event) {
                 is com.example.shiina.voice.VadEvent.SpeechStart -> onBargeIn()
                 is com.example.shiina.voice.VadEvent.SpeechEnd -> onUtteranceEnd(capture.utterancePcm)

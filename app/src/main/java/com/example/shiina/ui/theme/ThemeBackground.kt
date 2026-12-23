@@ -210,9 +210,9 @@ fun AppBackground(
                 imageModifier = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                     // API 31+: RenderEffect blur, the platform rendering path.
                     imageModifier.graphicsLayer {
-                        renderEffect = android.graphics.RenderEffect.createBlurEffect(
+                        renderEffect = androidx.compose.ui.graphics.asComposeRenderEffect(android.graphics.RenderEffect.createBlurEffect(
                             blurDp, blurDp, android.graphics.Shader.TileMode.CLAMP,
-                        )
+                        ))
                     }
                 } else {
                     // Below API 31: Compose blur where available; Modifier.blur

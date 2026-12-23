@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -220,7 +221,7 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null, focusKe
         com.example.shiina.notifications.ProactiveDigest.lowPriority(inbox.records, flagged)
     }
     fun deliverDigest(slot: com.example.shiina.notifications.ProactiveDigest.Slot) {
-        val text = com.example.shiina.notifications.ProactiveDigest.compose(slot, digestRecords) { pkg -> appLabelOf(pkg) }
+        val text = com.example.shiina.notifications.ProactiveDigest.compose(slot, digestRecords) { pkg -> runCatching { val pm = context.packageManager; pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg) }
         if (text == null) { digestNote = "Nothing to digest yet — no low-priority notifications recorded."; return }
         runtime?.let { rt ->
             kotlinx.coroutines.runBlocking {
