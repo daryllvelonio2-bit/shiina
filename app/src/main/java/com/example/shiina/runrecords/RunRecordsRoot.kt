@@ -3,6 +3,7 @@ package com.example.shiina.runrecords
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -10,7 +11,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.shiina.diagnostics.DevOptionsStore
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
@@ -51,7 +55,19 @@ import java.util.Locale
 @Composable
 fun RunRecordsRoot(onBack: () -> Unit) {
     val context = LocalContext.current
-    val records = remember(context) { RunRecordStore.load(context) }
+    // Checklist #88: reload on resume so runs finished while this screen
+    // (or its detail/playback sub-pages) was in the stack appear on return
+    // instead of the stale first-composition snapshot.
+    var tick by remember { mutableStateOf(0) }
+    DisposableEffect(LocalLifecycleOwner.current) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) tick++
+        }
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val records = remember(context, tick) { RunRecordStore.load(context) }
     val stats = remember(records) { computeRunStats(records) }
     var selected by remember { mutableStateOf<RunRecord?>(null) }
     var showPlayback by remember { mutableStateOf(false) }
