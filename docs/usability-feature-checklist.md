@@ -736,13 +736,13 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: the fuller root reads/writes the same logical servers — confirmed: `McpConnections` and `PhoneToolsHost` both read `McpServerStore`, and legacy servers migrate losslessly by id before the editor shows; sealed-header/OAuth values round-trip through `SecretEnvelope` unchanged.
   - Priority: High — addressed; header secrets now have a mounted editor.
 
-- [ ] 77. Persona — `Feature.PERSONA` → `PersonaPage` (`settings/FeaturePages.kt`)
+- [x] 77. Persona — `Feature.PERSONA` → `PersonaPage` (`settings/FeaturePages.kt`)  <!-- done: dedupe #77; the second persona editor (AdvancedModelPage's name-only field + "Save persona" button, writing the same SettingsPrefs personaName key) is gone — AdvancedModelPage now has one Persona ListRow linking to PersonaPage (value = state.personaName, blank → "Default"), and the one save lives in a private savePersona() helper (normalizes blank name → "Default", the same sentinel ChatModels/ChatLoopRunner check, writes both personaName + personaText through the single snapshot path, mirrors both into SettingsState incl. personaText which nothing wrote before; PersonaPage adopts the normalized name back into its field); the former raw write in PersonaPage (name passed through verbatim, state normalized) is gone so home row, prefs and prompt see one value; no new persistence keys/formats (writes existing personaName/personaText), no core change; settings2 inert Home rows unchanged (paused wheel) -->
   - Purpose: name + instructions defining Shiina's identity in new chats.
-  - Current flow: Name field, Persona instructions multiline field, Save; footer states device-local scope.
-  - Friction: none found; two fields, one save.
-  - 1-step candidate: already minimal — leave alone; size matches the job.
-  - Risk/decision needed: none.
-  - Priority: Low — nothing to collapse.
+  - Current flow: Settings home "Persona" row / shell destination / `open_feature_persona` → `Feature.PERSONA` → `PersonaPage`: Name + Persona instructions (multiline), Save normalizing blank→"Default" via `savePersona` (both prefs keys + `SettingsState`); Advanced model settings opens the same page through its Persona row.
+  - Friction: none remaining; the duplicate editors are gone.
+  - 1-step candidate: done — `PersonaPage` is the single editor; `AdvancedModelPage` links to it.
+  - Risk/decision needed: none. The settings2 plain-Home `Identity & memory` / Memory rows stay inert per the paused wheel — ungating them is a separate checklist item.
+  - Priority: Low — done.
 
 - [ ] 78. Network proxy — `Feature.PROXY` → `TextPrefPage` (`settings/FeaturePages.kt`)
   - Purpose: set the http proxy for model/web requests.
@@ -752,13 +752,14 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Low — nothing to collapse.
 
-- [ ] 79. Operating pace (Feature page) — `Feature.PACE` → `SingleChoicePage` (`settings/FeaturePages.kt`)
+- [x] 79. Operating pace (Feature page) — `Feature.PACE` → `phoneops/PhoneOpsRoot` (`settings/FeaturePages.kt` alias door)
   - Purpose: global operating pace radio choice.
   - Current flow: radio list, tap saves immediately.
   - Friction: page-level minimal, but pace also lives in #70 and #72 — the duplication is counted there.
   - 1-step candidate: already minimal — leave alone as a component; the #70/#72 merge decides which hosting page survives.
   - Risk/decision needed: none.
   - Priority: Low — component is correct.
+  - Done (2026-12-23, local uncommitted on main): `Feature.PACE` now mounts the canonical pace-only `phoneops/PhoneOpsRoot` directly (`state`, `onBack`, focus `operating_pace`) — same `SettingsPrefs` global pace + `PhoneOpsPrefs` per-app overrides, no new keys/formats. This is an alias door to Phone operations labeled "Operating pace" (the Feature key/title stays resolvable for saved stacks/deep links; `Feature.all` / 49-key parity untouched). Before: duplicate `SingleChoicePage` radios (`listOf("Standard","Careful","Slow")`) writing the same field. After: one owner. Orphaned `SingleChoicePage` helper deleted (sole caller was this branch). Deferred: none for this door; home/Advanced hub row labels (`SettingsHomeRoot` "Operating pace" value) still read the same field but are presentation, not a second editor — left for the hub owner. No build verified locally (CI-only).
 
 - [ ] 80. Web search — `Feature.WEB_SEARCH` → `WebSearchRoot` (`settings2/WebSearchRoot.kt`)
   - Purpose: pick search provider/endpoint/key or built-in mode.
@@ -854,13 +855,14 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Low — nothing to collapse.
 
-- [ ] 93. Skip splash ads — `Feature.SKIP_ADS` → `TogglePage` (`settings/FeaturePages.kt`)
+- [x] 93. Skip splash ads — `Feature.SKIP_ADS` → `phoneops/PhoneSplashAndScreenOffSection` under "Phone control" (`settings/FeaturePages.kt` alias door)
   - Purpose: auto-tap Skip on app splash screens Shiina opens.
   - Current flow: single switch page with description and "Saved on this device" footer; precondition copy notes phone control must be on. The same switch also exists inside Phone operations (#70).
   - Friction: page-level minimal; placement duplicated with #70 (counted there).
   - 1-step candidate: already minimal — leave alone as a component; #70 merge decides the surviving home.
   - Risk/decision needed: none.
   - Priority: Low — component is correct.
+  - Done (2026-12-23, local uncommitted on main): `Feature.SKIP_ADS` now mounts the canonical Phone control splash/screen-off group (`phoneops/PhoneSplashAndScreenOffSection`, the same section `PhoneControlRoot` mounts at `Route.PhoneControl`) inside a `PlainPage` titled "Phone control" with the `splash_skip` focus key wired to `focusTargetY` — same `SettingsPrefs.skipSplashAds` field, same screen-off/credential confirmations, no new keys/formats. This is an alias door to Phone control labeled "Skip splash ads" (Feature key/title stays resolvable; `Feature.all` parity untouched). Before: duplicate `TogglePage` switch writing the same field. After: one owner. Orphaned `TogglePage` helper + its sole unqualified `ShiinaSwitch` import deleted (fully-qualified use elsewhere kept). Deferred: `settings2` search `SPLASH_SKIP` already aims at `SettingsPage.PhoneOps`/`Route.PhoneOps` (pace page) — repointing that focus target to Phone control is the settings2 owner's follow-up, not touched here. No build verified locally (CI-only).
 
 - [x] 94. Plugins — `Feature.PLUGINS` → `PluginsPage` → `PluginRegistryRoot` (`settings/FeaturePages.kt`, `pluginsapp/PluginRegistryRoot.kt`)
   - Purpose: import/enable/delete plugins (zip/folder) with disclosure consent.

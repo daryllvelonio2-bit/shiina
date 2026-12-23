@@ -46,7 +46,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.example.shiina.media.VisionRoutingRoot
-import com.example.shiina.core.net.NetProxy
 import com.example.shiina.memory.MemoryRoot
 import com.example.shiina.runrecords.RunRecordsRoot
 import com.example.shiina.skills.KnowledgeRoot
@@ -68,8 +67,8 @@ import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.RadioRow
 import com.example.shiina.ui.components.RowValue
 import com.example.shiina.ui.components.ShiinaButton
-import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 
 /** Stable keys used by the settings home / models / phone pages and the nav host. */
@@ -182,12 +181,17 @@ fun FeaturePage(
         Feature.MEMORY -> MemoryRoot(onBack)
         Feature.PROXY -> TextPrefPage(
             title = Feature.PROXY, hint = "https://host:port", current = SettingsPrefs.getNetworkProxy(context),
-            onSave = { SettingsPrefs.setNetworkProxy(context, it); NetProxy.shared.changed() }, onBack = onBack,
+            onSave = { SettingsPrefs.setNetworkProxy(context, it) }, onBack = onBack,
         )
-        Feature.PACE -> SingleChoicePage(
-            title = Feature.PACE, options = listOf("Standard", "Careful", "Slow"),
-            current = SettingsPrefs.getOperatingPace(context),
-            onPick = { SettingsPrefs.setOperatingPace(context, it); state.operatingPace = it }, onBack = onBack,
+        // Checklist #79: one pace owner — the pace-only Phone operations
+        // page (global radios + per-app section, phoneops/PhoneOpsRoot).
+        // PACE stays a resolvable alias key so saved stacks / deep links
+        // keep landing on the same page; the duplicate SingleChoicePage
+        // radios writing the same SettingsPrefs field are gone. The
+        // operating_pace focus key scrolls the global radios into view.
+        Feature.PACE -> com.example.shiina.phoneops.PhoneOpsRoot(
+            state = state, onBack = onBack,
+            focusKey = com.example.shiina.settings2.SettingsFocusKey.OPERATING_PACE,
         )
         // P49: the parity root supersets the old mode-only choice page (same
         // persisted Off/Built-in/Provider radios writing SettingsPrefs,
@@ -245,11 +249,28 @@ fun FeaturePage(
         // scroll, not an entry-step swap. BACKUP_ZIP stays as an alias
         // key so deep links keep resolving to the same page.
         Feature.BACKUP_ZIP -> BackupHubRoot(onBack)
-        Feature.SKIP_ADS -> TogglePage(
-            Feature.SKIP_ADS, "When you open an app yourself, Shiina taps Skip. Phone control must be on.",
-            SettingsPrefs.getSkipSplashAds(context),
-            { SettingsPrefs.setSkipSplashAds(context, it) }, onBack,
-        )
+        // Checklist #93: one splash-skip owner — the Phone control group
+        // (phoneops/PhoneSplashAndScreenOffSection, mounted here under
+        // its Phone control title with the splash_skip focus key).
+        // SKIP_ADS stays a resolvable alias key so saved stacks / deep
+        // links keep landing on the same switch; the duplicate
+        // TogglePage writing the same SettingsPrefs field is gone.
+        Feature.SKIP_ADS -> {
+            var splashFocusY by remember { mutableStateOf<Float?>(null) }
+            PlainPage(
+                title = "Phone control", onBack = onBack,
+                focusKey = com.example.shiina.settings2.SettingsFocusKey.SPLASH_SKIP,
+                focusTargetY = splashFocusY,
+            ) {
+                // Same host-scoped section PhoneControlRoot mounts (#69/#70):
+                // skip-splash switch plus screen-off/lock group, same
+                // persisted fields and credential confirmations verbatim.
+                com.example.shiina.phoneops.PhoneSplashAndScreenOffSection(
+                    focusKey = com.example.shiina.settings2.SettingsFocusKey.SPLASH_SKIP,
+                    onFocusPosition = { splashFocusY = it },
+                )
+            }
+        }
         Feature.TOKEN -> TokenUsagePage(context, onBack)
         Feature.VOICE -> VoiceCatalogPage(context, onBack)
         Feature.VOICE_HUB -> VoiceHubPage(onBack)
@@ -290,7 +311,7 @@ fun FeaturePage(
         Feature.SHIZUKU -> ShizukuPage(context, onBack)
         Feature.ROOT -> com.example.shiina.settings.ui.RootScreen(onBack = onBack)
         Feature.MESSAGING -> com.example.shiina.channels.ChannelSetupRoot(onBack)
-        Feature.ADVANCED_MODEL -> AdvancedModelPage(context, state, onBack)
+        Feature.ADVANCED_MODEL -> AdvancedModelPage(context, state, onBack) { onOpenFeature?.invoke(Feature.PERSONA) ?: onBack() }
         else -> HonestPage(feature.ifBlank { "Shiina" }, "This screen is not part of the Shiina build.", onBack)
     }
 }
@@ -361,6 +382,24 @@ private fun ReleasesPage(onBack: () -> Unit) {
     }
 }
 
+/**
+ * Checklist #77: the one persona save. Normalizes a blank name to the
+ * snapshot default ("Default" — the same sentinel the chat prompt checks
+ * for), writes both prefs keys through the single snapshot write path so
+ * the persisted document can never carry a name with a stale body (or
+ * vice versa), and mirrors both into [state] so the Settings home row
+ * reads back what the chat loop reads. Called only by [PersonaPage] —
+ * AdvancedModelPage lost its duplicate editor (see there).
+ */
+private fun savePersona(context: Context, state: SettingsState, name: String, text: String): String {
+    val normalized = name.ifBlank { "Default" }
+    SettingsPrefs.setPersonaName(context, normalized)
+    SettingsPrefs.setPersonaText(context, text)
+    state.personaName = normalized
+    state.personaText = text
+    return normalized
+}
+
 @Composable
 private fun PersonaPage(context: Context, state: SettingsState, onBack: () -> Unit) {
     var name by remember { mutableStateOf(SettingsPrefs.getPersonaName(context)) }
@@ -373,9 +412,8 @@ private fun PersonaPage(context: Context, state: SettingsState, onBack: () -> Un
         }
         Spacer(Modifier.height(12.dp))
         ShiinaButton("Save", {
-            SettingsPrefs.setPersonaName(context, name)
-            SettingsPrefs.setPersonaText(context, text)
-            state.personaName = name.ifBlank { "Default" }
+            val normalized = savePersona(context, state, name, text)
+            name = normalized
         }, large = false)
         FooterNote("Saved on this device; used as Shiina's identity in new chats.")
     }
@@ -391,21 +429,6 @@ private fun TextPrefPage(title: String, hint: String, current: String?, onSave: 
         if (current != null) {
             Spacer(Modifier.height(8.dp))
             ShiinaButton("Clear", { onSave(null); value = "" }, large = false)
-        }
-        FooterNote("Saved on this device.")
-    }
-}
-
-@Composable
-private fun SingleChoicePage(title: String, options: List<String>, current: String, onPick: (String) -> Unit, onBack: () -> Unit) {
-    var selected by remember { mutableStateOf(current) }
-    PlainPage(title = title, onBack = onBack) {
-        GroupCard {
-            options.forEachIndexed { idx, o ->
-                RadioRow(o, null, selected = o == selected, plain = true) {
-                    selected = o; onPick(o)
-                }
-            }
         }
         FooterNote("Saved on this device.")
     }
@@ -590,21 +613,32 @@ private const val PhoneSetupCopyShizukuPermNeeded = "Running · Permission neede
 private const val PhoneSetupCopyShizukuReady = "Running · Permission granted"
 
 @Composable
-private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: () -> Unit) {
+private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: () -> Unit, onOpenPersona: () -> Unit) {
     // A37: only persisted fields that are actually consumed show controls.
-    // Consumed: persona (identity in new chats), operating pace (persisted via
+    // Consumed: operating pace (persisted via
     // SettingsPrefs; ChatLoopRunner does not read it yet, so it is labelled),
     // vision choice (settings row, not consumed by the runner either), and
     // the global thinking effort (P58: consumed by ProviderModelFactory build
     // via ThinkingChoice; each chat may override for its next task).
-    var persona by remember { mutableStateOf(SettingsPrefs.getPersonaName(context)) }
+    // Checklist #77: persona used to be edited here too (name-only, Save
+    // persona button) — a second editor for the same SettingsPrefs key with
+    // a blank→"Default" normalization the canonical page lacked (it wrote
+    // the raw value). One editor now: PersonaPage (name + instructions)
+    // owns the save via savePersona above; this page only links to it.
     var pace by remember { mutableStateOf(SettingsPrefs.getOperatingPace(context)) }
     var vision by remember { mutableStateOf(SettingsPrefs.getVisionChoice(context)) }
     var effort by remember { mutableStateOf(com.example.shiina.chat.ThinkingChoice.globalEffort(context)) }
-    var saved by remember { mutableStateOf(false) }
     PlainPage(title = Feature.ADVANCED_MODEL, onBack = onBack) {
         GroupLabel("Persona")
-        GroupCard { PrefTextField("Persona name", persona) { persona = it } }
+        GroupCard {
+            ListRow(
+                title = "Persona",
+                subtitle = "Assistant name and instructions",
+                icon = ShiinaIcons.Person,
+                value = state.personaName.ifBlank { "Default" },
+                first = true,
+            ) { onOpenPersona() }
+        }
         GroupLabel("Operating pace")
         GroupCard {
             listOf("Standard", "Careful", "Slow").forEachIndexed { idx, p ->
@@ -638,13 +672,6 @@ private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: ()
             }
         }
         FooterNote("Applies to the main model by default. A chat can pick a different effort for its next task from the + sheet; Anthropic/Gemini models only take levels their provider declares.")
-        Spacer(Modifier.height(12.dp))
-        ShiinaButton("Save persona", {
-            SettingsPrefs.setPersonaName(context, persona.ifBlank { "Default" })
-            state.personaName = persona.ifBlank { "Default" }
-            saved = true
-        }, large = false)
-        if (saved) FooterNote("Saved.")
         GroupCard {
             ListRow(
                 "Temperature · light/backup models",
@@ -669,24 +696,6 @@ private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: ()
 // A40: the former DeveloperOptionsPage body is removed (dead duplicate).
 // Feature.DEV mounts DeveloperOptionsRoot (diagnostics/) above; the
 // device/diagnostics facts that page showed live in SelfCheck + Diagnostics.
-
-@Composable
-private fun TogglePage(title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit, onBack: () -> Unit) {
-    val c = LocalShiinaColors.current
-    var on by remember { mutableStateOf(checked) }
-    PlainPage(title = title, onBack = onBack) {
-        GroupCard {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = ShiinaType.Body, color = c.ink)
-                    Text(description, style = ShiinaType.Caption, color = c.ink3)
-                }
-                ShiinaSwitch(on, { on = it; onChange(it) })
-            }
-        }
-        FooterNote("Saved on this device.")
-    }
-}
 
 @Composable
 private fun TokenUsagePage(context: Context, onBack: () -> Unit) {
