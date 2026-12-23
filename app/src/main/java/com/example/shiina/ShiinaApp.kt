@@ -304,6 +304,10 @@ fun ShiinaRoot() {
     val saveableStateHolder = rememberSaveableStateHolder()
     var drawerOpen by remember { mutableStateOf(false) }
     var reopenDrawerOnBack by remember { mutableStateOf(false) }
+    // Checklist #12: the one-sheet conversation export lives at the host level
+    // (ChatScreen.kt is main-agent-owned). The chat More-menu callback sets
+    // this instead of routing to Backup; the sheet reads chat.exportMessages().
+    var exportSheetOpen by remember { mutableStateOf(false) }
     // Leaving the app asks first: back at the root opens QuitPrompt instead of
     // finishing the activity, so a running task is never ended by a stray tap.
     var quitPrompt by remember { mutableStateOf(false) }
@@ -857,6 +861,27 @@ fun ShiinaRoot() {
                 suppress = quitPrompt || drawerOpen ||
                     (current.route == Route.Feature && current.param == Feature.UPDATE),
             )
+            // Checklist #12: one-sheet conversation export. Messages come from
+            // the persisted turns via ChatState.exportMessages(); secretValues
+            // are the configured provider keys (primary + pools) so the
+            // always-on redactor strips them literally as well as by shape.
+            // onExport is null on purpose: Share is the sheet's own action;
+            // no host save handler exists (said honestly in the sheet).
+            if (exportSheetOpen) {
+                val exportSecrets = remember(context) {
+                    runCatching { ProviderStore.load(context) }
+                        .getOrDefault(emptyList())
+                        .flatMap { listOf(it.apiKey) + it.apiKeys }
+                        .filter { it.isNotBlank() }
+                }
+                com.example.shiina.exporting.ExportConversationSheet(
+                    messages = chat.exportMessages(),
+                    onDismiss = { exportSheetOpen = false },
+                    onExport = null,
+                    secretValues = exportSecrets,
+                    baseName = "conversation",
+                )
+            }
             // App-wide safe area: MainActivity does not enable edge-to-edge,
             // so the window is fitted between the system bars and no route
             // can draw under them. The insets are consumed here so pages
@@ -943,7 +968,7 @@ fun ShiinaRoot() {
                                 onOpenHowItWent = { taskId -> push(Route.HowItWent, taskId) },
                                 onOpenVoiceHistory = { push(Route.Calls, entry.param) },
                                 onOpenVoiceSettings = { push(Route.Feature, Feature.VOICE_HUB) },
-                                onExportConversation = { push(Route.Feature, Feature.BACKUP) },
+                                onExportConversation = { exportSheetOpen = true },
                                 onOpenTerminal = { push(Route.Terminal, chat.conversationId ?: "shiina-chat") },
                                 onOpenKeptPage = { chat.openKeptPage(); push(Route.Browser) },
                                 state = chat,
@@ -958,7 +983,7 @@ fun ShiinaRoot() {
                                         "Tasks in this chat" -> push(Route.SavedTasks, entry.param)
                                         "Voice chat history" -> push(Route.Calls, entry.param)
                                         "Voice chat settings" -> push(Route.Feature, Feature.VOICE_HUB)
-                                        "Export conversation" -> push(Route.Feature, Feature.BACKUP)
+                                        "Export conversation" -> exportSheetOpen = true
                                         "Terminal" -> push(Route.Terminal, chat.conversationId ?: "shiina-chat")
                                         // A5: unknown menu actions land on Settings instead of a placeholder page.
                                         else -> push(Route.Settings)

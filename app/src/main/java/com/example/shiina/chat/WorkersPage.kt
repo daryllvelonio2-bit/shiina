@@ -77,13 +77,6 @@ fun WorkersRoot(
     PlainPage(
         title = "Workers",
         onBack = onBack,
-        right = {
-            Text(
-                "New",
-                style = ShiinaType.Body, color = c.ink,
-                modifier = Modifier.clickable { creating = true }.padding(horizontal = 12.dp, vertical = 8.dp),
-            )
-        },
     ) {
         // `revision` is read above, so status chips recompose live on every worker change.
         if (workers.isEmpty()) {
@@ -105,8 +98,13 @@ fun WorkersRoot(
                         ConversationStore.of(context).turns(worker.id).lastOrNull()?.userText
                     }
                     Column {
+                        // Whole row opens the worker (chevron included); the
+                        // Rename/Delete row below stays separate so those taps
+                        // never also navigate.
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) { onOpenWorker(worker.id) }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
@@ -114,7 +112,7 @@ fun WorkersRoot(
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(
-                                Modifier.weight(1f).clickable { onOpenWorker(worker.id) },
+                                Modifier.weight(1f),
                             ) {
                                 Text(worker.name.ifBlank { "Worker" }, style = ShiinaType.Body, color = c.ink, maxLines = 1)
                                 if (worker.description.isNotBlank()) {
@@ -151,12 +149,20 @@ fun WorkersRoot(
     }
 
     if (creating) {
-        WorkerCreateDialog(
+        // #16: create is name-only — land straight in the new worker's
+        // detail to give the first job; the description (when Shiina
+        // should use it) is one optional inline field there, not a
+        // mandatory step before any job exists.
+        WorkerNameDialog(
+            title = "New worker",
+            initial = "",
+            confirmLabel = "Create",
             onDismiss = { creating = false },
-            onConfirm = { name, description ->
+            onConfirm = { name ->
                 creating = false
-                WorkerStore.create(context, name, description)
+                val created = WorkerStore.create(context, name.trim().ifBlank { "Worker" })
                 refresh()
+                onOpenWorker(created.id)
             },
         )
     }
@@ -219,7 +225,6 @@ fun WorkerDetailPage(
     val queued = state.queuedWorkerJobs(workerId)
     var draft by remember(workerId) { mutableStateOf(TextFieldValue("")) }
     var notice by remember(workerId) { mutableStateOf<String?>(null) }
-    var editingInfo by remember(workerId) { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
         com.example.shiina.ui.components.TopBar(title = worker?.name?.ifBlank { "Worker" } ?: "Worker", onBack = onBack)
@@ -233,10 +238,15 @@ fun WorkerDetailPage(
                     Column(Modifier.padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text(
-                                    w.description.ifBlank { "No description yet — Shiina won't know when to use this worker." },
-                                    style = ShiinaType.Body, color = if (w.description.isBlank()) c.ink3 else c.ink,
-                                    modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { editingInfo = true },
+                                // #16: one inline description field (placeholder
+                                // when blank) instead of tap-text / Edit button
+                                // opening a dialog; same setDescription write.
+                                WorkerDescriptionField(
+                                    initial = w.description,
+                                    onSave = { desc ->
+                                        WorkerStore.setDescription(context, w.id, desc)
+                                        state.bumpWorkersForUi()
+                                    },
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
@@ -254,7 +264,6 @@ fun WorkerDetailPage(
                             )
                         }
                         Spacer(Modifier.height(8.dp))
-                        TextButton(onClick = { editingInfo = true }) { Text("Edit description", color = c.ink2) }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -325,20 +334,6 @@ fun WorkerDetailPage(
             },
             stopEnabled = live,
             onStop = { state.stopWorker(workerId) },
-        )
-    }
-    if (editingInfo) {
-        val w = worker
-        WorkerDescriptionDialog(
-            initial = w?.description.orEmpty(),
-            onDismiss = { editingInfo = false },
-            onConfirm = { desc ->
-                editingInfo = false
-                if (w != null) {
-                    WorkerStore.setDescription(context, w.id, desc)
-                    state.bumpWorkersForUi()
-                }
-            },
         )
     }
 }
@@ -479,91 +474,56 @@ private fun WorkerNameDialog(
     )
 }
 
-/** Names and describes a new worker: name + when Shiina should use it. */
+/**
+ * The worker's description as one inline field (#16): type, then Save;
+ * blank clears it (same trim semantics as the former dialog). Local
+ * state only — no new persistence keys/formats.
+ */
 @Composable
-private fun WorkerCreateDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (String, String) -> Unit,
-) {
-    var name by remember { mutableStateOf(TextFieldValue("")) }
-    var description by remember { mutableStateOf(TextFieldValue("")) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("New worker") },
-        text = {
-            Column {
-                BasicTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    textStyle = ShiinaType.Body.copy(color = LocalShiinaColors.current.ink),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    decorationBox = { inner ->
-                        Box {
-                            if (name.text.isEmpty()) Text("Worker name", style = ShiinaType.Body, color = LocalShiinaColors.current.ink3)
-                            inner()
-                        }
-                    },
-                )
-                Spacer(Modifier.height(12.dp))
-                BasicTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    textStyle = ShiinaType.Body.copy(color = LocalShiinaColors.current.ink),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    decorationBox = { inner ->
-                        Box {
-                            if (description.text.isEmpty()) {
-                                Text(
-                                    "When should Shiina use this worker? e.g. Use when coding the Shiina Kotlin app",
-                                    style = ShiinaType.Body, color = LocalShiinaColors.current.ink3,
-                                )
-                            }
-                            inner()
-                        }
-                    },
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(name.text, description.text) }) { Text("Create") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-/** Edits a worker's description (when Shiina should use it); blank clears it. */
-@Composable
-private fun WorkerDescriptionDialog(
+private fun WorkerDescriptionField(
     initial: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
+    onSave: (String) -> Unit,
 ) {
-    var value by remember { mutableStateOf(TextFieldValue(initial)) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Worker description") },
-        text = {
-            BasicTextField(
-                value = value,
-                onValueChange = { value = it },
-                textStyle = ShiinaType.Body.copy(color = LocalShiinaColors.current.ink),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                decorationBox = { inner ->
-                    Box {
-                        if (value.text.isEmpty()) {
-                            Text(
-                                "When should Shiina use this worker? e.g. Use when coding the Shiina Kotlin app",
-                                style = ShiinaType.Body, color = LocalShiinaColors.current.ink3,
-                            )
-                        }
-                        inner()
+    var value by remember(initial) { mutableStateOf(TextFieldValue(initial)) }
+    var editing by remember(initial) { mutableStateOf(false) }
+    val c = LocalShiinaColors.current
+    if (!editing) {
+        Text(
+            value.text.ifBlank { "No description yet — Shiina won't know when to use this worker. Tap to add one." },
+            style = ShiinaType.Body, color = if (value.text.isBlank()) c.ink3 else c.ink,
+            modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { editing = true },
+        )
+        return
+    }
+    Column {
+        BasicTextField(
+            value = value,
+            onValueChange = { value = it },
+            textStyle = ShiinaType.Body.copy(color = c.ink),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            decorationBox = { inner ->
+                Box {
+                    if (value.text.isEmpty()) {
+                        Text(
+                            "When should Shiina use this worker? e.g. Use when coding the Shiina Kotlin app",
+                            style = ShiinaType.Body, color = c.ink3,
+                        )
                     }
-                },
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(value.text) }) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+                    inner()
+                }
+            },
+        )
+        Spacer(Modifier.height(6.dp))
+        Row {
+            TextButton(onClick = {
+                onSave(value.text)
+                editing = false
+            }) { Text("Save", color = c.ink) }
+            Spacer(Modifier.width(8.dp))
+            TextButton(onClick = {
+                value = TextFieldValue(initial)
+                editing = false
+            }) { Text("Cancel", color = c.ink2) }
+        }
+    }
 }

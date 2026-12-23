@@ -189,13 +189,13 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Low — addressed.
 
-- [ ] 12. Export conversation — `ReportExportMenu`/`ExportConversationDialog`/`ExportPreviewDialog` (`exporting/`)
+- [x] 12. Export conversation — `ReportExportMenu`/`ExportConversationSheet` (`exporting/`)  <!-- done: merge #12; one ModalBottomSheet (ExportConversationSheet) holds format chips + "Hide emails & phone numbers" toggle + live inline preview + Share as the single primary button, replacing the sequential ExportConversationDialog → ExportPreviewDialog chain (both deleted; zero callers remained — the live chat path routed to Backup, never to the dialog). Host wiring in ShiinaApp.kt (ChatScreen.kt untouched, main-agent-owned): onExportConversation and the "Export conversation" menu action now set exportSheetOpen instead of pushing Feature.BACKUP; messages come from the new ChatState.exportMessages() adapter over persisted turns (same blank-skip rule and atMs as exportMarkdown; tool steps/attachments/screenshots/model stay empty — turns carry none reliably, never invented); secretValues are the configured provider keys (primary + pools from ProviderStore.load). Guardrails kept: secrets always redacted via ExportRedactor (literal host values + credential shapes) regardless of the PII toggle, toggle adds email/phone masking only, the same redacted list feeds preview and shared file; PDF stays an honest disabled chip with its reason (no PDF library in build); share via the existing FileProvider temp file in cacheDir/exports, honest note when no provider/app resolves; ReportExportMenu untouched (zero callers retained as-is); no new persistence keys/formats, no core change -->
   - Purpose: share a conversation/report as a file.
-  - Current flow: chat More menu "Export conversation" → export dialogs (preview, redaction options) → system share.
-  - Friction: sequential dialogs for one job (choose → preview → redact → share); the redaction step is easy to miss.
-  - 1-step candidate: one sheet with format + redact toggle + Share as the single primary button.
-  - Risk/decision needed: redaction is a privacy decision — keep it visible, defaulted safely; confirm defaults before collapsing.
-  - Priority: Low — infrequent, and not fully traced this pass.
+  - Current flow: chat More menu "Export conversation" → one sheet (format, hide-PII toggle, live preview) → Share (system chooser over the FileProvider temp file).
+  - Friction: none remaining in this pass — the sequential choose → preview → redact → share dialogs are one sheet; redaction stays visible (always-on secrets note + PII toggle) instead of a step to miss.
+  - 1-step candidate: done — one sheet with format + redact toggle + Share as the single primary button (preview inline, same redacted content).
+  - Risk/decision needed: redaction is a privacy decision — kept visible: secrets always removed (stated in the sheet), PII toggle labelled plainly; PDF remains honestly unavailable.
+  - Priority: Low — addressed.
 
 ## Tasks, workers, terminal
 
@@ -215,21 +215,21 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: conditions/windows/idle gates survive as options, just not as the opening screen — preserved; date/time pickers and calendar views remain deferred (IMP-099/IMP-183).
   - Priority: High — addressed.
 
-- [ ] 15. Workers list — `Route.Workers` → `WorkersRoot` (`chat/WorkersPage.kt`)
+- [x] 15. Workers list — `Route.Workers` → `WorkersRoot` (`chat/WorkersPage.kt`)  <!-- done: 2026-12-23, local uncommitted diff — CI pending; removed the duplicate top-bar "New" entry (the bottom full-width "New worker" button is now the single create entry, shown in both empty and non-empty states) and made the whole worker row (icon, name/description/status, chevron) open the detail instead of only the text column, keeping the separate Rename/Delete button row outside the clickable row so those taps never navigate; per-worker single-field Rename dialog and the explicit Delete confirmation (stop worker, drop RAM queue, delete conversation + registry row) are unchanged; no new persistence keys/formats, no WorkerStore/ConversationStore change. Deferred: none for #15 — Worker detail create-flow/description (#16) is a separate item untouched here -->
   - Purpose: manage named background workers.
-  - Current flow: list with New; per-worker Rename/Delete dialogs; "No workers yet" empty state.
-  - Friction: none found; each action is a single-field dialog.
-  - 1-step candidate: already minimal — leave alone; list + one-field dialogs match the job size.
-  - Risk/decision needed: delete confirmation must stay (irreversible).
-  - Priority: Low — nothing to collapse.
+  - Current flow: list with one "New worker" button (top duplicate removed); whole row opens a worker; per-worker Rename/Delete (Delete confirms first); "No workers yet" empty state.
+  - Friction: none remaining in this pass — one create entry instead of two doing the same job, and the full row (not just the text) is the tap target its chevron promises.
+  - 1-step candidate: done — single create entry, whole-row open, one-field dialogs kept.
+  - Risk/decision needed: delete confirmation kept (irreversible); Rename/Delete stayed outside the row click so they never also navigate.
+  - Priority: Low — addressed.
 
-- [ ] 16. Worker detail — `Route.WorkerDetail` → `WorkerDetailPage` (`chat/WorkersPage.kt`)
+- [x] 16. Worker detail — `Route.WorkerDetail` → `WorkerDetailPage` (`chat/WorkersPage.kt`)  <!-- done: 2026-12-23, local uncommitted on main — CI pending; create is now name-only (the former WorkerCreateDialog asking name + "When should Shiina use this worker?" is deleted; WorkersRoot reuses the one-field WorkerNameDialog already used for Rename, then lands straight in the new worker's detail via onOpenWorker so the job composer is the next thing on screen); the description lives in exactly one place — the inline WorkerDescriptionField on the detail card (tap the text/placeholder to edit, then Save; blank clears it via the same WorkerStore.setDescription write + trim semantics, replacing the dialog opened from both the tap-text (0aa7c95) and "Edit description" button) → before: create-then-describe two steps, description editable in three surfaces (create dialog, detail dialog, rename dialog); after: name-only create → detail/composer, description one optional inline field; WorkerStore.create(name-only overload), rename, setAllowAuto, delete-confirm (stopWorker + dropWorkerRamQueue + conversation delete + registry remove), queued-job cancel (48dp targeted), composer sendToWorker routing (Started/Answered/Steered/Queued/NoModel/Blank), live card Stop/Need/See-process and Route.WorkerDetail mount untouched; no new persistence keys/formats, no core/store change. Deferred: none in this file — the queued-cancel target (0aa7c95) and whole-row open are already in; no local builds/tests (CI-only), no commit/push -->
   - Purpose: give one worker a job and follow its turns.
-  - Current flow: create dialog asks Worker name + "When should Shiina use this worker?" (description) before any job exists; detail shows queued turns, job composer ("Give this worker a job…"), Edit description, Rename/Delete.
-  - Friction: create-then-describe is two steps before the first job; description editing lives in three places (create dialog, detail dialog, rename dialog).
-  - 1-step candidate: create with name only, then land directly in the job composer with the description as one optional inline field.
-  - Risk/decision needed: the description routes future jobs — keep it editable, just not mandatory upfront.
-  - Priority: Med — first-job friction on a niche surface.
+  - Current flow: name-only create lands in the worker's detail (job composer next); detail shows queued turns, job composer ("Give this worker a job…"), the description as one inline field (tap to edit, Save; blank clears), allow-auto switch.
+  - Friction: none remaining — description editing lives in one place (the inline field); create no longer asks it before any job exists.
+  - 1-step candidate: done — create with name only, then land directly in the job composer with the description as one optional inline field.
+  - Risk/decision needed: the description routes future jobs — kept editable, just not mandatory upfront (blank placeholder says Shiina won't know when to use it).
+  - Priority: Med — addressed.
 
 - [ ] 17. Terminal — `Route.Terminal` → `TerminalRoot` (`files/TerminalScreen.kt`)
   - Purpose: run/inspect the per-conversation Linux sandbox shell.
