@@ -674,7 +674,7 @@ class WebPortImpl(private val store: BrowserStore) :
                     }
                     val append = resumeFrom > 0L && resp.code == 206
                     file.parentFile?.mkdirs()
-                    file.outputStream(append).use { out ->
+                    java.io.FileOutputStream(file, append).use { out ->
                         val input = body.byteStream()
                         val buf = ByteArray(DEFAULT_BUFFER_SIZE)
                         var total = if (append) resumeFrom else 0L

@@ -164,7 +164,7 @@ fun ConversationMenu(
         if (row.pinned) {
             MenuItem(ShiinaIcons.Bookmark, "Unpin") { onDismiss(); onAction(ConversationAction.Unpin) }
         } else {
-            MenuItem(ShiinaIcons.BookmarkBorder, "Pin") { onDismiss(); onAction(ConversationAction.Pin) }
+            MenuItem(ShiinaIcons.BookmarkOutline, "Pin") { onDismiss(); onAction(ConversationAction.Pin) }
         }
         MenuItem(Icons.Filled.Edit, "Rename") { onDismiss(); onAction(ConversationAction.Rename) }
         if (row.archived) {
