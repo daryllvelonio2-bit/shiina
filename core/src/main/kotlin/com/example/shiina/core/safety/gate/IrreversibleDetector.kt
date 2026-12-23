@@ -46,13 +46,13 @@ object IrreversibleDetector {
      * [STATUS_SUFFIXES] word after it, makes it an order status or entry
      * ("pending payment", "payment successful", "purchase records"), which does not count.
      */
-    val STRONG: Map<String, IrrevAction> = linkedMapOf("\u652F\u4ED8" to IrrevAction.pay, "\u4ED8\u6B3E" to IrrevAction.pay, "\u8F6C\u8D26" to IrrevAction.pay, "\u5220\u9664" to IrrevAction.delete, "\u64A4\u56DE" to IrrevAction.delete, "\u4E0B\u5355" to IrrevAction.order, "\u8D2D\u4E70" to IrrevAction.order, "\u7ED3\u7B97" to IrrevAction.order, "\u7ED3\u8D26" to IrrevAction.order, "\u53D6\u6D88\u8BA2\u5355" to IrrevAction.submit, "\u786E\u8BA4\u6536\u8D27" to IrrevAction.submit, "\u9000\u6B3E" to IrrevAction.submit, "\u8F6C\u53D1" to IrrevAction.send, "pay" to IrrevAction.pay, "payment" to IrrevAction.pay, "transfer" to IrrevAction.pay, "delete" to IrrevAction.delete, "withdraw" to IrrevAction.delete, "placeorder" to IrrevAction.order, "buy" to IrrevAction.order, "settle" to IrrevAction.order, "checkout" to IrrevAction.order, "cancelorder" to IrrevAction.submit, "confirmreceipt" to IrrevAction.submit, "refund" to IrrevAction.submit, "forward" to IrrevAction.send)
+    val STRONG: Map<String, IrrevAction> = linkedMapOf("\u652F\u4ED8" to IrrevAction.pay, "\u4ED8\u6B3E" to IrrevAction.pay, "\u8F6C\u8D26" to IrrevAction.pay, "\u5220\u9664" to IrrevAction.delete, "\u64A4\u56DE" to IrrevAction.delete, "\u4E0B\u5355" to IrrevAction.order, "\u8D2D\u4E70" to IrrevAction.order, "\u7ED3\u7B97" to IrrevAction.order, "\u7ED3\u8D26" to IrrevAction.order, "\u53D6\u6D88\u8BA2\u5355" to IrrevAction.submit, "\u786E\u8BA4\u6536\u8D27" to IrrevAction.submit, "\u9000\u6B3E" to IrrevAction.submit, "\u8F6C\u53D1" to IrrevAction.send, "pay" to IrrevAction.pay, "payment" to IrrevAction.pay, "transfer" to IrrevAction.pay, "delete" to IrrevAction.delete, "withdraw" to IrrevAction.delete, "placeorder" to IrrevAction.order, "buy" to IrrevAction.order, "settle" to IrrevAction.order, "checkout" to IrrevAction.order, "cancelorder" to IrrevAction.submit, "confirmreceipt" to IrrevAction.submit, "refund" to IrrevAction.submit, "forward" to IrrevAction.send, "withdrawmoney" to IrrevAction.pay, "payout" to IrrevAction.pay, "cashout" to IrrevAction.pay, "\u652F\u6255\u3046" to IrrevAction.pay, "\u9001\u91D1" to IrrevAction.pay, "\u8CFC\u5165" to IrrevAction.order, "\u6C7A\u6E08" to IrrevAction.order, "\u6D88\u53BB" to IrrevAction.delete, "\u9000\u6B3E" to IrrevAction.submit, "\uACB0\uC81C" to IrrevAction.pay, "\uC1A1\uAE08" to IrrevAction.pay, "\uAD6C\uB9E4" to IrrevAction.order, "\uC8FC\uBB38" to IrrevAction.order, "\uC0AD\uC81C" to IrrevAction.delete, "\uD658\uBD88" to IrrevAction.submit, "pagar" to IrrevAction.pay, "pagamento" to IrrevAction.pay, "pago" to IrrevAction.pay, "comprar" to IrrevAction.order, "compra" to IrrevAction.order, "checkout" to IrrevAction.order, "eliminar" to IrrevAction.delete, "borrar" to IrrevAction.delete, "supprimer" to IrrevAction.delete, "loeschen" to IrrevAction.delete, "elimina" to IrrevAction.delete, "transferir" to IrrevAction.pay, "virement" to IrrevAction.pay, "ueberweisung" to IrrevAction.pay, "rembourser" to IrrevAction.submit, "reembolso" to IrrevAction.submit, "remboursement" to IrrevAction.submit, "commander" to IrrevAction.order, "bestellen" to IrrevAction.order, "acquista" to IrrevAction.order, "ordenar" to IrrevAction.order)
     private const val STRONG_MAX_LEN = 20
     private val STATUS_PREFIXES = listOf("\u5F85", "\u5DF2", "pending", "paid")
     val STATUS_SUFFIXES = listOf("\u6210\u529F", "\u8BB0\u5F55", "\u552E\u540E", "\u660E\u7EC6", "\u65B9\u5F0F", "\u5217\u8868", "\u4E2D\u5FC3", "\u5165\u53E3", "\u7801", "success", "records", "after-sales", "aftersales", "details", "method", "list", "center", "entry", "code")
 
     /** These payment words count only as the whole button, optionally prefixed by "immediately", "confirm" or "go" ("top-up center", "phone bill top-up", "discount pay bill" are entries, not actions). */
-    val EXACT_PAY = listOf("\u6536\u94F6\u53F0", "\u4E70\u5355", "\u5145\u503C", "\u50A8\u503C", "\u63D0\u73B0", "\u8F6C\u51FA", "\u6253\u8D4F", "\u7F34\u8D39", "\u6350\u8D60", "\u6350\u6B3E", "paybill", "topup", "storedvalue", "transferout", "reward", "payfee", "donate", "donation")
+    val EXACT_PAY = listOf("\u6536\u94F6\u53F0", "\u4E70\u5355", "\u5145\u503C", "\u50A8\u503C", "\u63D0\u73B0", "\u8F6C\u51FA", "\u6253\u8D4F", "\u7F34\u8D39", "\u6350\u8D60", "\u6350\u6B3E", "paybill", "topup", "storedvalue", "transferout", "reward", "payfee", "donate", "donation", "withdraw", "withdrawmoney", "cashout", "payout")
     private val EXACT_PAY_PREFIXES = listOf("", "\u7ACB\u5373", "\u786E\u8BA4", "\u53BB", "immediately", "confirm", "go")
 
     /** Red packets count only in these button wordings ("WeChat red packet" and the like are chat bubbles). */
@@ -103,13 +103,23 @@ object IrreversibleDetector {
         "pay" to IrrevAction.pay, "donate" to IrrevAction.pay,
         "delete" to IrrevAction.delete, "remove" to IrrevAction.delete, "clear all" to IrrevAction.delete,
         "place order" to IrrevAction.order, "buy now" to IrrevAction.order, "checkout" to IrrevAction.order,
+        "withdraw" to IrrevAction.pay, "withdraw money" to IrrevAction.pay, "cash out" to IrrevAction.pay, "payout" to IrrevAction.pay,
     )
 
     /** Generic confirm on dialogs and bottom sheets: counts only with strong words or an amount on the same screen. */
     val GENERIC = listOf("\u786E\u8BA4", "\u786E\u5B9A", "ok", "\u5B8C\u6210", "confirm", "done")
-    private val AMOUNT = Regex("[\u00A5\uFFE5$\uFF04]\\s*\\d|\\d+(\\.\\d+)?\\s*(?:\u5143|yuan)")
+    /**
+     * IMP-160 currencies: yen/yuan, dollar, euro, pound, won, rupee (prefix
+     * symbols, fullwidth included), plus trailing yuan/EUR/GBP/KRW/INR/USD
+     * codes. The catalog is deliberately conservative: a bare number with
+     * none of these markers is page content, not a payable amount.
+     */
+    private val AMOUNT = Regex(
+        "[\\u00A5\\uFFE5$\\uFF04\\u20AC\\u00A3\\u20A9\\u20B9]\\s*\\d|\\d+(?:\\.\\d+)?\\s*(?:\\u5143|yuan\\b|eur\\b|gbp\\b|krw\\b|inr\\b|usd\\b|[\\u00A5\\uFFE5$\\uFF04\\u20AC\\u00A3\\u20A9\\u20B9])",
+        RegexOption.IGNORE_CASE,
+    )
     /** Amounts carrying these labels are totals; they count as context inside or outside scrollable regions. */
-    val TOTAL_LABELS = listOf("\u5408\u8BA1", "\u5B9E\u4ED8", "\u5E94\u4ED8", "\u603B\u8BA1", "total", "paid", "payable")
+    val TOTAL_LABELS = listOf("\u5408\u8BA1", "\u5B9E\u4ED8", "\u5E94\u4ED8", "\u603B\u8BA1", "total", "paid", "payable", "gesamt", "totala", "total a pagar")
     /** With an amount on screen, these words mark a payment sheet (payment method, checkout, password entry). */
     val PAY_SHEET_WORDS = listOf("\u652F\u4ED8\u65B9\u5F0F", "\u4ED8\u6B3E\u65B9\u5F0F", "\u652F\u4ED8\u5B9D", "\u94F6\u884C\u5361", "\u6536\u94F6\u53F0", "\u514D\u5BC6", "paymentmethod", "alipay", "bankcard", "checkout", "nopassword")
     /** These also occur on ordinary pages (account balance, sign-in password): only count as a payment sheet in the bottom half with a confirm/pay button in the same region. */

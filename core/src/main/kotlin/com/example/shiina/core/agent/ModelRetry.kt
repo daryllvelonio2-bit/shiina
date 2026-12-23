@@ -1,5 +1,6 @@
 package com.example.shiina.core.agent
 
+import com.example.shiina.core.model.ChatModel
 import com.example.shiina.core.model.ModelError
 import com.example.shiina.core.net.RateLimitGovernor
 import kotlinx.coroutines.delay
@@ -38,6 +39,10 @@ internal class ModelRetry(
         return wait
     }
 
+    /** [waitAfter] keyed by the model's (provider, model) governor key (IMP-159). */
+    fun waitAfter(e: ModelError, model: ChatModel, waited: Long): Long? =
+        waitAfter(e, model.rateLimitKey, waited)
+
     /** Wait the time [waitAfter] gives: rate-limit cooldown is waited by [beforeSend] before the next send, here only other backoffs wait. Cancelling ends this. */
     suspend fun pause(e: ModelError, wait: Long) {
         if (e !is ModelError.RateLimited) delay(wait)
@@ -57,10 +62,20 @@ internal class ModelRetry(
             RateLimitGovernor.remainingMs(model) > RATE_LIMIT_FAILOVER_WAIT_BUDGET_MS &&
                 later.any { RateLimitGovernor.remainingMs(it) <= RATE_LIMIT_FAILOVER_WAIT_BUDGET_MS }
 
+        /** [skipCooling] over models, keyed by each model's (provider, model) governor key (IMP-159). */
+        fun skipCooling(model: ChatModel, later: List<ChatModel>): Boolean =
+            skipCooling(model.rateLimitKey, later.map { it.rateLimitKey })
+
         /** Before sending: if this model hit a 429, wait out the global cooldown window (immediate return when not cooling). */
         suspend fun beforeSend(model: String) = RateLimitGovernor.awaitClear(model)
 
+        /** [beforeSend] keyed by the model's (provider, model) governor key (IMP-159). */
+        suspend fun beforeSend(model: ChatModel) = beforeSend(model.rateLimitKey)
+
         /** Request succeeded: clear this model's cooldown. */
         fun succeeded(model: String) = RateLimitGovernor.reportSuccess(model)
+
+        /** [succeeded] keyed by the model's (provider, model) governor key (IMP-159). */
+        fun succeeded(model: ChatModel) = succeeded(model.rateLimitKey)
     }
 }

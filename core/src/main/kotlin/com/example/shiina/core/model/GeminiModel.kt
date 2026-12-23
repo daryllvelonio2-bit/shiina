@@ -47,8 +47,11 @@ class GeminiModel(
     private val keySupplier: (() -> String?)? = null,
     /** Each key's result is reported to the key pool for accounting: rejections (429/401/403) carry the HTTP status code, a success is reported too (see [KeyLedger]). */
     private val keyLedger: KeyLedger? = null,
+    /** Provider identity for rate-limit keying (IMP-159); empty keys by model name only. */
+    private val providerNameValue: String = "",
 ) : StreamingChatModel {
     override val name: String get() = model
+    override val providerName: String get() = providerNameValue
     // Strip a trailing /v1beta from the endpoint, so it does not become /v1beta/v1beta/models/...
     private val base = baseUrl.trim().trimEnd('/').removeSuffix("/v1beta")
     private val endpoint = "$base/v1beta/models/$model:generateContent"

@@ -1,7 +1,9 @@
 package com.example.shiina.core.search
 
+import com.example.shiina.core.cap.web.DownloadAddressPolicy
 import com.example.shiina.core.net.NetProxy
 import com.example.shiina.core.net.awaitBody
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -12,30 +14,88 @@ import java.io.IOException
  * Fetch a page directly over HTTP with no service in between; HTML is read as text via [HtmlReader]; plain text, JSON and XML pass through as-is.
  * No scripts run: non-2xx, non-web content, and content that only appears after scripts run (or is blocked) all count as not fetched; web_fetch then has the model switch to the browser.
  * Short body text alone does not count: genuinely short static pages are returned as usual; see [needsScripts].
+ *
+ * IMP-160 SSRF hardening: a model-driven fetch must never reach loopback,
+ * LAN, link-local, or metadata addresses. [DownloadAddressPolicy] refuses a
+ * blocked initial URL, guarded DNS re-checks every resolution at connect
+ * time (a rebinding name cannot resolve inward after the pre-check), and
+ * redirects are followed manually one hop at a time with the same policy
+ * re-checked on every target — a public page cannot bounce the fetch into
+ * an internal address.
  */
-class DirectFetch(private val client: OkHttpClient = NetProxy.shared.client()) : WebFetch {
+class DirectFetch(
+    private val client: OkHttpClient = NetProxy.shared.client(),
+) : WebFetch {
+    /** Client with guarded DNS and redirects disabled; tests may inject their own. */
+    private val guarded: OkHttpClient = client.newBuilder()
+        .dns(DownloadAddressPolicy.guardedDns(client.dns))
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
     override suspend fun fetch(url: String): WebFetchResult {
-        val target = WebFetch.parseUrl(url)
-            ?: return WebFetchResult.Failure("invalid_url", "Enter an HTTP or HTTPS address.")
-        // IMP-160 SSRF guard: model-driven fetches must never reach
-        // loopback, LAN, link-local, or metadata addresses — resolve first
-        // and refuse if every address is local.
-        if (isLocalTarget(target.host)) {
+        try {
+            var target = WebFetch.parseUrl(url)
+                ?: return WebFetchResult.Failure("invalid_url", "Enter an HTTP or HTTPS address.")
+            val requested = target.toString()
+            var hops = 0
+            while (true) {
+                // Pre-check before any connection (fail-closed on resolution).
+                blockedRefusal(target)?.let { return WebFetchResult.Failure("blocked_url", it) }
+                val request = Request.Builder().url(target)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5")
+                    .get().build()
+                val outcome = guarded.newCall(request).awaitBody(TIMEOUT_SEC) { resp ->
+                    Outcome(resp, target)
+                }
+                val response = outcome.response
+                if (response.code in 300..399 && response.code != 304) {
+                    val location = response.header("Location")
+                    response.close()
+                    if (location == null) {
+                        return WebFetchResult.Failure("http_error", "The page returned HTTP ${outcome.response.code}.")
+                    }
+                    if (hops >= MAX_REDIRECTS) {
+                        return WebFetchResult.Failure("http_error", "The page redirected too many times.")
+                    }
+                    val next = target.resolve(location)
+                        ?: return WebFetchResult.Failure("blocked_url", "The page redirected to an invalid address.")
+                    // Redirect guard: http(s) only, no embedded credentials.
+                    if ((next.scheme != "https" && next.scheme != "http") ||
+                        next.username.isNotEmpty() || next.password.isNotEmpty()) {
+                        return WebFetchResult.Failure("blocked_url", "The page redirected to an address web_fetch cannot open.")
+                    }
+                    blockedRefusal(next)?.let { return WebFetchResult.Failure("blocked_url", it) }
+                    target = next
+                    hops++
+                    continue
+                }
+                return response.use { read(requested, outcome.target, it) }
+            }
+        } catch (e: DownloadAddressPolicy.BlockedAddress) {
             return WebFetchResult.Failure("blocked_url", "Local and private addresses cannot be fetched by web_fetch.")
-        }
-        val request = Request.Builder().url(target)
-            .header("User-Agent", USER_AGENT)
-            .header("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5")
-            .get().build()
-        return try {
-            client.newCall(request).awaitBody(TIMEOUT_SEC) { read(target.toString(), it) }
         } catch (e: IOException) {
-            WebFetchResult.Failure("unreachable", "The page could not be reached (${e.javaClass.simpleName}).")
+            return WebFetchResult.Failure("unreachable", "The page could not be reached (${e.javaClass.simpleName}).")
         }
     }
 
-    private fun read(requested: String, response: Response): WebFetchResult {
-        val final = response.request.url.toString()
+    private data class Outcome(val response: Response, val target: HttpUrl)
+
+    /** Refusal text when [target] must not be fetched; null when allowed. */
+    internal fun blockedRefusal(target: HttpUrl): String? {
+        DownloadAddressPolicy.refusal(target.toString())
+            ?.let { return "Local and private addresses cannot be fetched by web_fetch." }
+        return if (isLocalTarget(target.host)) {
+            "Local and private addresses cannot be fetched by web_fetch."
+        } else null
+    }
+
+    private fun read(requested: String, target: HttpUrl, response: Response): WebFetchResult {
+        val final = target.toString()
+        // Final-URL guard (defense in depth): even if a hop slipped the
+        // pre-checks, a blocked final address is never read as a page.
+        blockedRefusal(target)?.let { return WebFetchResult.Failure("blocked_url", it) }
         if (!response.isSuccessful) {
             return WebFetchResult.Failure("http_error", "The page returned HTTP ${response.code}.")
         }
@@ -103,6 +163,8 @@ class DirectFetch(private val client: OkHttpClient = NetProxy.shared.client()) :
 
         /** Read at most this many bytes: enough for a long article's HTML, without pulling down an oversized file whole. */
         private const val MAX_BYTES = 3L * 1024 * 1024
+        /** Manual redirect hops allowed before giving up (each hop is policy-checked). */
+        const val MAX_REDIRECTS = 8
         /** When HTML reads to fewer than this many characters, also check for script-dependence signs (see [needsScripts]). */
         const val MIN_HTML_CHARS = 200
         private const val TIMEOUT_SEC = 30

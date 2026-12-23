@@ -57,8 +57,11 @@ class OpenAiCompatModel(
      * stream normally (see [completeStreaming]).
      */
     private val streamToolCalls: Boolean = true,
+    /** Provider identity for rate-limit keying (IMP-159); empty keys by model name only. */
+    private val providerNameValue: String = "",
 ) : StreamingChatModel {
     override val name: String get() = model
+    override val providerName: String get() = providerNameValue
     private val endpoint = baseUrl.trimEnd('/') + "/chat/completions"
     private val declaredVia = ReasoningVia.ofField(reasoningField)
     private val json = ShiinaJson.lenientKeys

@@ -208,6 +208,7 @@ object PageValues {
     private open class RenderingModel(private val inner: ChatModel) : ChatModel {
         override val capabilities get() = inner.capabilities
         override val name: String get() = inner.name
+        override val providerName: String get() = inner.providerName
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
             inner.complete(forModel(system), messages.map(::forModel), tools)
     }

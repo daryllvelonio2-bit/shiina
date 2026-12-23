@@ -77,6 +77,41 @@ class CircuitBreaker(
     }
 
     /**
+     * Releases a held HalfOpen probe slot without recording success or
+     * failure (IMP-159): the wrapped call crashed, was cancelled, or threw
+     * a non-trippable error before any outcome was recorded. Releasing
+     * here — the caller wraps its probe in try/finally — keeps the circuit
+     * from wedging in HalfOpen with a permanently-held probe.
+     */
+    @Synchronized
+    fun releaseProbe(target: String) {
+        val entry = targets[target] ?: return
+        if (entry.state == State.HalfOpen) entry.probeInFlight = false
+    }
+
+    /**
+     * Runs [block] as the single HalfOpen probe for [target] and always
+     * releases the probe slot in `finally` (IMP-159): a crash or
+     * cancellation inside the probe can no longer deadlock the circuit.
+     * Success records [recordSuccess]; a [ModelError] records
+     * [recordFailure] and rethrows; any other throwable rethrows after
+     * the release. Returns false from [allowRequest] handling is the
+     * caller's job: call this only when [allowRequest] admitted the probe.
+     */
+    suspend fun <T> probe(target: String, block: suspend () -> T): T {
+        try {
+            val result = block()
+            recordSuccess(target)
+            return result
+        } catch (e: ModelError) {
+            recordFailure(target, e)
+            throw e
+        } finally {
+            releaseProbe(target)
+        }
+    }
+
+    /**
      * Records a failure for [target].
      * If the error qualifies as a server-side outage (5xx, network timeout, proxy crash)
      * and exceeds [failureThreshold], trips the circuit to [State.Open].

@@ -19,14 +19,34 @@ object LinkPolicy {
         "android.settings.DISPLAY_SETTINGS", "android.settings.SOUND_SETTINGS", "android.settings.BATTERY_SAVER_SETTINGS",
         APP_DETAILS, "android.settings.APPLICATION_SETTINGS", "android.settings.DATE_SETTINGS",
         "android.settings.LOCALE_SETTINGS", "android.settings.DEVICE_INFO_SETTINGS", "android.settings.LOCATION_SOURCE_SETTINGS",
-        "android.settings.INTERNAL_STORAGE_SETTINGS", "android.settings.ACCESSIBILITY_SETTINGS",
+        "android.settings.INTERNAL_STORAGE_SETTINGS",
         "android.settings.NFC_SETTINGS", "android.settings.AIRPLANE_MODE_SETTINGS", "android.settings.DATA_USAGE_SETTINGS",
         "android.settings.NOTIFICATION_SETTINGS", "android.settings.ZEN_MODE_SETTINGS", "android.settings.CAST_SETTINGS",
         "android.settings.HOTSPOT_SETTINGS", "android.settings.VPN_SETTINGS", "android.settings.MANAGE_DEFAULT_APPS_SETTINGS",
     )
 
-    /** Refused schemes; the on-device test walks this table to check the shell side blocks them too. */
-    val BLOCKED_SCHEMES: Set<String> = setOf("intent", "file", "content", "javascript", "data", "about", "blob")
+    /**
+     * Refused schemes; the on-device test walks this table to check the shell side blocks them too.
+     * IMP-160: communication schemes a model link must never trigger
+     * (tel/sms/smsto/mms/sip initiate calls and messages) join the classic
+     * file/script/browser-internal schemes.
+     */
+    val BLOCKED_SCHEMES: Set<String> = setOf(
+        "intent", "file", "content", "javascript", "data", "about", "blob",
+        "tel", "sms", "smsto", "mms", "sip", "sips",
+    )
+
+    /**
+     * Settings actions a model link must never open (IMP-160): the
+     * accessibility-service page lets a link steer the user into enabling
+     * a malicious accessibility service, and the unknown-sources page is
+     * the install-anything gate. Opening either needs a human, not a model.
+     */
+    val BLOCKED_SETTINGS_ACTIONS: Set<String> = setOf(
+        "android.settings.ACCESSIBILITY_SETTINGS",
+        "android.settings.MANAGE_UNKNOWN_APP_SOURCES",
+        "android.settings.MANAGE_UNKNOWN_APP_SOURCE_SETTINGS",
+    )
     private val SCHEME = Regex("^([A-Za-z][A-Za-z0-9+.-]*):")
     /** Shape of an Android package name; the dispatcher uses it for the package / app arguments too. */
     val PACKAGE = Regex("^[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+$")
@@ -56,6 +76,7 @@ object LinkPolicy {
             return "uri must be at most $MAX_URI characters without spaces."
         }
         if (action != null) {
+            if (action in BLOCKED_SETTINGS_ACTIONS) return "$action cannot be opened by a model link."
             if (!SETTINGS_ACTION.matches(action)) return "action must be an Android settings action (android.settings.*), e.g. ${SETTINGS_ACTIONS.take(3).joinToString()}."
             if (pkg != null) return "package is not used with action."
             val target = uri?.takeIf { it.startsWith("package:") }?.removePrefix("package:")

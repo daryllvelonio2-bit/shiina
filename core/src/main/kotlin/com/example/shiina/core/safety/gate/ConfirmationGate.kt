@@ -191,7 +191,8 @@ class ConfirmationGate {
 
     /**
      * The declared amount is compared only with on-screen numbers carrying a
-     * currency (¥, yuan, $): "sold 25" and "spend 25 get 3 off" do not count;
+     * currency (yen/yuan, $, euro, pound, won, rupee, and trailing
+     * yuan/EUR/GBP/KRW/INR/USD codes, IMP-160): "sold 25" and "spend 25 get 3 off" do not count;
      * numbers in fields and hints do not count;
      * amounts right next to discount, reduction, deduction, shipping, coupon,
      * red-packet or saved wording (or a minus sign) do not count.
@@ -262,7 +263,14 @@ class ConfirmationGate {
         /** Send targets must be above this line (0-999): the title bar at roughly the top 15% of the screen. */
         const val TITLE_BAND = 150
         private val NUMBER = Regex("\\d+(\\.\\d+)?")
-        private val CURRENCY = Regex("(?i)[¥$]\\s*(\\d+(?:\\.\\d+)?)|(\\d+(?:\\.\\d+)?)\\s*yuan")
+        /**
+         * IMP-160 currencies: prefix symbols (yen/yuan, dollar, euro, pound,
+         * won, rupee; fullwidth included) capture group 1; trailing
+         * yuan/EUR/GBP/KRW/INR/USD capture group 2. [amounts] reads either.
+         */
+        private val CURRENCY = Regex(
+            "(?i)[¥￥$＄€£₩₹]\\s*(\\d+(?:\\.\\d+)?)|(\\d+(?:\\.\\d+)?)\\s*(?:yuan|eur|gbp|krw|inr|usd|元)[¥￥$＄€£₩₹]?",
+        )
         private val THOUSANDS = Regex("(?<=\\d),(?=\\d{3}(?!\\d))")
         private val TOTAL_LABELS = IrreversibleDetector.TOTAL_LABELS
         private val DISCOUNTS = listOf("discount", "minus", "reduction", "deduction", "shipping", "coupon", "red packet", "saved", "save")

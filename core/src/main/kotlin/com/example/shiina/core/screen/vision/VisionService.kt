@@ -1,5 +1,6 @@
 package com.example.shiina.core.screen.vision
 
+import com.example.shiina.core.agent.FailoverPolicy
 import com.example.shiina.core.model.Author
 import com.example.shiina.core.model.ChatModel
 import com.example.shiina.core.model.Message
@@ -38,6 +39,11 @@ class VisionService(
     /**
      * One call without tools.
      * When the primary vision model throws [ModelError], if the chain contains backup models, switch automatically and continue.
+     * IMP-159: switching is gated by [FailoverPolicy] — a budget error
+     * (task/proactive budget) or any error the policy refuses to fail over
+     * on (content refusal, context too long, a malformed request) is
+     * rethrown at once instead of looping through every backup and
+     * burning each one's budget on the same doomed call.
      */
     suspend fun ask(system: String, text: String, images: List<ByteArray>): String =
         askWithGrounding(system, text, images).text
@@ -58,10 +64,11 @@ class VisionService(
             } catch (e: ModelError) {
                 lastError = e
                 val next = chain.getOrNull(i + 1)
-                if (next != null) {
+                if (next != null && FailoverPolicy.canFailover(e)) {
                     onModelSwitch?.invoke(candidate, next, e)
                     continue
                 }
+                throw e
             }
         }
         throw lastError ?: ModelError.BadResponse("The vision model gave no answer")

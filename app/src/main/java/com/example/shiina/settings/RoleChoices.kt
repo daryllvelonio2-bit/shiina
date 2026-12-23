@@ -186,9 +186,12 @@ data class RunModels(
             },
         ): RunModels? {
             val mainPick = snapshot.main ?: return null
-            val built = mutableMapOf<Pair<String, String>, ChatModel>()
+            // IMP-159: reasoningEffort is part of the cache key — the same
+            // (provider, model) at a different effort is a different built
+            // model and must not reuse the first build.
+            val built = mutableMapOf<Triple<String, String, String?>, ChatModel>()
             fun build(pick: RolePick): ChatModel? {
-                val key = pick.provider.name.lowercase() to pick.model
+                val key = Triple(pick.provider.name.lowercase(), pick.model, pick.reasoningEffort)
                 built[key]?.let { return it }
                 val model = runCatching { buildModel(pick) }.getOrNull() ?: return null
                 built[key] = model

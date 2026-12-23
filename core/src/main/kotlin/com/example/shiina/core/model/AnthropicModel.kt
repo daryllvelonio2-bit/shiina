@@ -57,8 +57,11 @@ class AnthropicModel(
     private val keySupplier: (() -> String?)? = null,
     /** Each key's result is reported to the key pool for accounting: rejections (429/401/403) carry the HTTP status code, a success is reported too (see [KeyLedger]). */
     private val keyLedger: KeyLedger? = null,
+    /** Provider identity for rate-limit keying (IMP-159); empty keys by model name only. */
+    private val providerNameValue: String = "",
 ) : StreamingChatModel {
     override val name: String get() = model
+    override val providerName: String get() = providerNameValue
     // Strip a trailing /v1 from the endpoint (many compatible services' docs write it this way), so it does not become /v1/v1/messages
     private val endpoint = baseUrl.trim().trimEnd('/').removeSuffix("/v1") + "/v1/messages"
     /** The `thinking.type` actually sent: `adaptive`, `disabled`, or null (not sent). */

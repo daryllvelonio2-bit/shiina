@@ -6,6 +6,17 @@ interface ChatModel {
     /** The model name, for records only. */
     val name: String get() = ""
 
+    /**
+     * Provider identity for rate-limit keying (IMP-159): the same model name
+     * served by two providers (for example "gpt-4o" on two gateways) must
+     * not share one 429 cooldown. Empty (the default) keys the governor by
+     * the bare model name, exactly as before.
+     */
+    val providerName: String get() = ""
+
+    /** Governor key: "provider|model" when a provider is known, else the bare model name. */
+    val rateLimitKey: String get() = if (providerName.isBlank()) name else "$providerName\x00$name"
+
     /** Throws [ModelError] on failure. */
     suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply
 }

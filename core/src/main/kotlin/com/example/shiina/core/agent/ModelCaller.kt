@@ -222,7 +222,7 @@ internal class ModelCaller(
             // Same rule as the foreground ([ModelRetry.skipCooling]): it is still in rate-limit cooldown and the wait exceeds the switch threshold,
             // and among later unasked models some need a shorter wait, so ask those first; if none of them answer, come back to it
             val untried = (chainIndex + 1 until chain.size).filter { i -> trialLog.none { it.first == i } }
-            if (ModelRetry.skipCooling(current.name, untried.map { chain[it].name })) {
+            if (ModelRetry.skipCooling(current, untried.map { chain[it] })) {
                 skippedCooling += chainIndex
                 emit(RunEvent.State(now(), "model_switch", "${current.name} -> ${chain[untried.first()].name} cooling"))
                 chainIndex = untried.first()
@@ -378,7 +378,7 @@ internal class ModelCaller(
                 // When a diff's base was trimmed or folded away, the next write operation must send in full
                 if (tools.inlineScreen) tools.setVisibleObservations(visibleReads(sent.messages))
                 // After a 429, wait out the global cooldown window before sending (immediate return when not cooling, zero cost)
-                ModelRetry.beforeSend(using.name)
+                ModelRetry.beforeSend(using)
                 // Counted from the first request sent: failed requests, backoff, and member switches all count as retry waiting; preparation before the first send does not
                 val sentAt = now()
                 lastRetryWaitMs = clock.firstAttemptAt?.let { sentAt - it } ?: 0L
@@ -411,7 +411,7 @@ internal class ModelCaller(
                     trace.modelCall(step, using, tools::verb, change, sent.messages) { send() }
                 }
                 return reply.also { r ->
-                    ModelRetry.succeeded(using.name)
+                    ModelRetry.succeeded(using)
                     lastOverhead[using] = overhead
                     r.usage?.let { compressor.calibrate(sent.estimate + overhead, it.inputTokens) }
                 }
@@ -434,7 +434,7 @@ internal class ModelCaller(
                     sent.messages.any { m -> m.parts.any { it is Part.Image } }
                 ) throw e
                 // Rate limits go into global cooldown, the rest back off, sharing [ModelRetry] with the foreground
-                val wait = retrier.waitAfter(e, using.name, taskRetryWaitMs) ?: throw e
+                val wait = retrier.waitAfter(e, using, taskRetryWaitMs) ?: throw e
                 taskRetryWaitMs += wait
                 emit(RunEvent.State(now(), "model_retry", "${roleOf(using)} ${RetryPolicy.label(e)} #${retrier.retries} ${wait}ms${errorDetail(e)}"))
                 // Cancelling the task while waiting ends it here

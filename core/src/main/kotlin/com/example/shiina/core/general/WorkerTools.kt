@@ -82,14 +82,20 @@ internal object SendWorker : AgentTool {
                 ALLOW_THIS_TIME.lowercase() -> Unit
                 USE_TEMPORARY.lowercase() -> return temporary(ctx, job)
                 else -> {
+                    // IMP-160 fail-closed: only an explicit, unambiguous yes
+                    // sends. Anything else — a refusal in any language
+                    // (non-English "no" like 不要, 아니요, いいえ included),
+                    // an unrecognized free-text reply, or an empty answer —
+                    // sends nothing. The old free-text-as-allow default let
+                    // a refusal in another language execute the job.
                     val said = answer.trim().lowercase()
+                    if (isDecline(said)) {
+                        return failure("declined", "The user declined; nothing was sent.")
+                    }
                     when {
                         "temporary" in said -> return temporary(ctx, job)
                         "until" in said || "always" in said -> workers.setAllow(named.id, true)
-                        said.startsWith("no") || "don't" in said || "do not" in said || "cancel" in said ->
-                            return failure("declined", "The user declined; nothing was sent.")
-                        // Free-text reply at the prompt: treat as allow-this-time.
-                        else -> Unit
+                        else -> return failure("no_answer", "The user did not clearly allow this; nothing was sent.")
                     }
                 }
             }
@@ -112,6 +118,28 @@ internal object SendWorker : AgentTool {
 
         return sendTo(workers, named.id, named.name, job)
     }
+
+
+    /**
+     * IMP-160: refusal detection across languages. English checks stay;
+     * the common non-English refusals that previously fell through to
+     * "allow this time" are listed explicitly (Chinese, Japanese, Korean,
+     * Spanish, French, German). Anything not clearly a yes is handled by
+     * the caller as no-answer, so this only needs to catch clear refusals.
+     */
+    internal fun isDecline(said: String): Boolean {
+        if (said.isBlank()) return true
+        val t = said.trim()
+        return t.startsWith("no") || "don't" in t || "do not" in t || "cancel" in t ||
+            t in DECLINES || DECLINES.any { it in t }
+    }
+
+    private val DECLINES = setOf(
+        "不要", "别发", "不行", "不可以", "拒绝", "取消",
+        "いいえ", "だめ", "キャンセル",
+        "아니요", "안돼", "취소", "하지마",
+        "noenvies", "cancelar", "non", "annuler", "nein", "abbrechen", "keine",
+    )
 
     private fun sendTo(
         workers: com.example.shiina.core.run.WorkerPort, workerId: String, workerName: String, job: String,

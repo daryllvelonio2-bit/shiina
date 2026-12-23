@@ -58,13 +58,22 @@ class ChatGptTokens(
     private val save: (before: ChatGptSession, after: ChatGptSession) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
     private val refreshAheadMs: Long = 5 * 60_000L,
+    /** Shared lock for cross-instance serialization; null uses this instance's own. */
+    lock: Mutex? = null,
 ) : BearerToken {
-    private val lock = Mutex()
+    private val lock = lock ?: Mutex()
+    /** Access tokens the server rejected (401): a fresh get must not hand one back. */
+    @Volatile private var rejectedAccess: String = ""
     override val refreshable: Boolean get() = true
 
     override suspend fun get(fresh: Boolean): String = lock.withLock {
         val s = load()?.takeIf { it.signedIn } ?: throw ModelError.SignInExpired()
-        if (!fresh && s.accessToken.isNotEmpty() && now() < s.expiresAtMs - refreshAheadMs) return@withLock s.accessToken
+        // IMP-159 rejected-token check: the access token currently stored
+        // was rejected by the server (401) after we issued it — refresh
+        // instead of handing the dead token back. [fresh] is the same
+        // signal from the caller's own rejected attempt.
+        val rejected = fresh || (rejectedAccess.isNotEmpty() && s.accessToken == rejectedAccess)
+        if (!rejected && s.accessToken.isNotEmpty() && now() < s.expiresAtMs - refreshAheadMs) return@withLock s.accessToken
         if (s.refreshToken.isEmpty()) {
             save(s, s.signedOut())
             throw ModelError.SignInExpired()
@@ -80,6 +89,7 @@ class ChatGptTokens(
                     scopes = t.scopes.ifEmpty { s.scopes },
                 )
                 save(s, next)
+                rejectedAccess = s.accessToken
                 if (!next.planUsage) throw ModelError.ChatGptNotEligible()
                 next.accessToken
             }
@@ -93,6 +103,16 @@ class ChatGptTokens(
             }
             is TokenResult.Failed -> throw r.error
         }
+    }
+
+    companion object {
+        /** Lock every shared instance serializes on, so one refresh runs at a time process-wide. */
+        val SHARED_LOCK = Mutex()
+        private val instances = HashMap<String, ChatGptTokens>()
+
+        /** The one shared instance per [key] (IMP-159): a per-build instance would race rotating refresh tokens. */
+        fun shared(key: String, make: () -> ChatGptTokens): ChatGptTokens =
+            synchronized(instances) { instances.getOrPut(key) { make() } }
     }
 }
 

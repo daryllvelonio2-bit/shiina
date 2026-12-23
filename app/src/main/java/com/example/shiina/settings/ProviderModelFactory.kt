@@ -338,6 +338,7 @@ object ProviderModelFactory {
                 reasoningEffort = reasoningEffort,
                 keySupplier = poolSupplier(provider.name, poolKeys),
                 keyLedger = poolLedger(provider.name, poolKeys),
+                providerNameValue = provider.name,
             )
             KIND_GEMINI -> GeminiModel(
                 baseUrl, key, model, caps, http,
@@ -345,6 +346,7 @@ object ProviderModelFactory {
                 reasoningEffort = reasoningEffort,
                 keySupplier = poolSupplier(provider.name, poolKeys),
                 keyLedger = poolLedger(provider.name, poolKeys),
+                providerNameValue = provider.name,
             )
             KIND_OPENAI_RESPONSES -> ResponsesModel(
                 baseUrl, BearerToken.fixed(key.ifBlank { null }), model, caps, http,
@@ -352,6 +354,7 @@ object ProviderModelFactory {
                 reasoningEffort = reasoningEffort,
                 keySupplier = poolSupplier(provider.name, poolKeys),
                 keyLedger = poolLedger(provider.name, poolKeys),
+                providerNameValue = provider.name,
             )
             // NVIDIA NIM (and generic OpenAI-compatible endpoints) speak Chat Completions with a Bearer key.
             else -> OpenAiCompatModel(
@@ -364,6 +367,7 @@ object ProviderModelFactory {
                 // whole arguments (object/array values pass through a lossy state machine);
                 // the same endpoint's non-streamed parse is complete.
                 streamToolCalls = !(nimGlm(kind, baseUrl, model)),
+                providerNameValue = provider.name,
             )
         }
     }
@@ -571,50 +575,60 @@ object ProviderModelFactory {
         if (baseUrl.isBlank()) return null
         val caps = capabilitiesFor(kindOf(accountProvider(account)), baseUrl, model)
         return when (account.provider) {
+            // IMP-159: one shared token instance per provider (process-wide
+            // mutex + rejected-token check), so concurrent builds cannot race
+            // a rotating refresh token or resurrect a signed-out session.
+            // The save stays CAS: it writes only when the stored session still
+            // equals the pre-refresh one.
             PROVIDER_CHATGPT -> ResponsesModel(
                 baseUrl,
-                com.example.shiina.core.model.chatgpt.ChatGptTokens(
-                    com.example.shiina.core.model.chatgpt.ChatGptAuth(http),
-                    load = { AccountStore.loadByProvider(app, PROVIDER_CHATGPT)?.toChatGptSession() },
-                    save = { before, after ->
-                        // IMP-159 CAS: drop the save when the stored
-                        // session moved on (sign-out / newer sign-in)
-                        // instead of resurrecting cleared tokens.
-                        val current = AccountStore.loadByProvider(app, PROVIDER_CHATGPT)
-                        if (current != null &&
-                            current.refreshToken == before.refreshToken &&
-                            current.accessToken == before.accessToken) {
-                            AccountStore.save(app, StoredAccountSession.fromChatGpt(after))
-                        }
-                    },
-                ),
+                com.example.shiina.core.model.chatgpt.ChatGptTokens.shared(PROVIDER_CHATGPT) {
+                    com.example.shiina.core.model.chatgpt.ChatGptTokens(
+                        com.example.shiina.core.model.chatgpt.ChatGptAuth(http),
+                        load = { AccountStore.loadByProvider(app, PROVIDER_CHATGPT)?.toChatGptSession() },
+                        save = { before, after ->
+                            val current = AccountStore.loadByProvider(app, PROVIDER_CHATGPT)
+                            if (current != null &&
+                                current.toChatGptSession() == before) {
+                                AccountStore.save(app, StoredAccountSession.fromChatGpt(after))
+                            }
+                        },
+                        lock = com.example.shiina.core.model.chatgpt.ChatGptTokens.SHARED_LOCK,
+                    )
+                },
                 model, caps, http,
                 chatGptPlan = true,
                 headers = headers,
                 reasoningEffort = reasoningEffort,
+                providerNameValue = account.provider,
             )
             PROVIDER_XAI -> ResponsesModel(
                 baseUrl,
-                com.example.shiina.core.model.oauth.AccountTokens(
-                    account = "xAI",
-                    refresh = { session -> com.example.shiina.core.model.oauth.XaiAuth(http).refresh(session) },
-                    load = { AccountStore.loadByProvider(app, PROVIDER_XAI)?.toCoreAccountSession() },
-                    save = { before, after ->
-                        val current = AccountStore.loadByProvider(app, PROVIDER_XAI)?.toCoreAccountSession()
-                        if (current == before) {
-                            AccountStore.save(app, StoredAccountSession.fromCore(after))
-                        }
-                    },
-                ),
+                com.example.shiina.core.model.oauth.AccountTokens.shared(PROVIDER_XAI) {
+                    com.example.shiina.core.model.oauth.AccountTokens(
+                        account = "xAI",
+                        refresh = { session -> com.example.shiina.core.model.oauth.XaiAuth(http).refresh(session) },
+                        load = { AccountStore.loadByProvider(app, PROVIDER_XAI)?.toCoreAccountSession() },
+                        save = { before, after ->
+                            val current = AccountStore.loadByProvider(app, PROVIDER_XAI)?.toCoreAccountSession()
+                            if (current == before) {
+                                AccountStore.save(app, StoredAccountSession.fromCore(after))
+                            }
+                        },
+                        lock = com.example.shiina.core.model.oauth.AccountTokens.SHARED_LOCK,
+                    )
+                },
                 model, caps, http,
                 headers = headers,
                 accountLogin = "xAI",
                 reasoningEffort = reasoningEffort,
+                providerNameValue = account.provider,
             )
             PROVIDER_OPENROUTER -> OpenAiCompatModel(
                 baseUrl, account.accessToken.trim().ifBlank { null }, model, caps, http,
                 headers = headers,
                 reasoningEffort = reasoningEffort,
+                providerNameValue = account.provider,
             )
             else -> null
         }

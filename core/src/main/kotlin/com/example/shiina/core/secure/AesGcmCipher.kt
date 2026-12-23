@@ -25,11 +25,32 @@ class AesGcmCipher(private val key: () -> SecretKey) : SecretCipher {
         return iv + cipher.doFinal(plain)
     }
 
+    /**
+     * IMP-160: encrypt with GCM AAD. [aad] is authenticated but not stored;
+     * [SecretEnvelope] stores only a marker that AAD was used, and opening
+     * re-derives the same AAD from that context.
+     */
+    override fun encrypt(plain: ByteArray, aad: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
+        val iv = cipher.iv
+        check(iv.size == IV_BYTES) { "unexpected IV length ${iv.size}" }
+        if (aad.isNotEmpty()) cipher.updateAAD(aad)
+        return iv + cipher.doFinal(plain)
+    }
+
     override fun decrypt(data: ByteArray): ByteArray {
         // Shorter than an IV: not something written here; the caller treats it as "not ciphertext"
         require(data.size > IV_BYTES) { "ciphertext too short" }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, data, 0, IV_BYTES))
+        return cipher.doFinal(data, IV_BYTES, data.size - IV_BYTES)
+    }
+
+    override fun decrypt(data: ByteArray, aad: ByteArray): ByteArray {
+        require(data.size > IV_BYTES) { "ciphertext too short" }
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, data, 0, IV_BYTES))
+        if (aad.isNotEmpty()) cipher.updateAAD(aad)
         return cipher.doFinal(data, IV_BYTES, data.size - IV_BYTES)
     }
 

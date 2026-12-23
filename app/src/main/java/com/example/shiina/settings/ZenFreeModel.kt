@@ -51,6 +51,7 @@ class ZenFreeModel(
     override val capabilities: Capabilities get() = caps
 
     override val name: String get() = model
+    override val providerName: String get() = "Free"
 
     /** One stable Zen session id for this model's lifetime (one run), minted in v2 shape. */
     private val sessionId: String = ZenSessionIds.newSessionId()

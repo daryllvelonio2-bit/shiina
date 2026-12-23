@@ -21,6 +21,10 @@ object Redactor {
     /** Google Google's new-format auth key: starts with `AQ.`, followed by a long run of base64url characters. */
     private val GOOGLE_AUTH_KEY = Regex("""\bAQ\.[0-9A-Za-z_\-]{20,}""")
     private val GITHUB_TOKEN = Regex("""\bgh[pousr]_[A-Za-z0-9]{20,}""")
+    /** IMP-160: xAI API keys (`xai-...`, long base64url/alphanumeric run). */
+    private val XAI_KEY = Regex("""\bxai-[A-Za-z0-9_\-]{16,}""")
+    /** IMP-160: Telegram bot tokens (`<bot_id>:AA...`, id 8-12 digits, 35-char secret part). */
+    private val TELEGRAM_BOT = Regex("""\b\d{8,16}:[A-Za-z0-9_\-]{30,}""")
 
     /** [secretField]:[secretField]: the port reports this input's target is a password field. */
     /** [verb]:[verb]: the action the called tool performs (null for an unknown tool). */
@@ -114,13 +118,23 @@ object Redactor {
     private val TEMPLATE_HOLE = Regex("""\$\{[^}]*\}""")
     private val MEMORY_ARGS = setOf("content", "quote", "keywords")
 
-    /** Words for one-time codes and the like. */
-    private val CODE_WORD = Regex("""(?i:\b(?:verification|code|otp|passcode|pin|2fa|sms|password)\b)""")
+    /**
+     * Words for one-time codes and the like.
+     * IMP-160: CJK labels count too — Chinese (验证码, 短信验证码, 动态码),
+     * Japanese (認証コード, 確認コード), Korean (인증번호, 확인 코드) — so a
+     * CJK OTP message masks its digits like an English one. The CJK
+     * alternatives carry no word boundaries (CJK text has none); they are
+     * matched as substrings.
+     */
+    private val CODE_WORD = Regex(
+        """(?i:\b(?:verification|code|otp|passcode|pin|2fa|sms|password)\b)""" +
+            """|验证码|短信验证码|动态码|校验码|认证码|認証コード|確認コード|ワンタイム|認定番号|인증번호|확인.?코드|인증.?코드"""
+    )
     /** 4–8 4-8 digits, with an optional single space or hyphen between them ("4 8 2 9 1 3", "482-913"). */
     private val CODE_DIGITS = Regex(
-        """(?<![\d.¥$€£])(?<!\d,)(?<![¥$€£] )\d(?:[ \-]?\d){3,7}(?!\d)(?!\.\d)(?!,\d{3}(?!\d))""" +
+        """(?<![\d.¥$€£₩₹])(?<!\d,)(?<![¥$€£₩₹] )\d(?:[ \-]?\d){3,7}(?!\d)(?!\.\d)(?!,\d{3}(?!\d))""" +
             // followed by a unit, a year, or a currency means a quantity, not a code
-            """(?!\s*(?:years?|months?|days?|minutes?|hours?|seconds?|yuan|jin|items?|pieces?|people|times?|units?|meters?|metres?|kilometers?|kilometres?|grams?|kilograms?|tons?|degrees?|°C|°|%|‰|[¥$€£]|(?i:km|kg|mb|gb|kb|ms|cm|mm|mah|rmb|usd|cny)\b))""",
+            """(?!\s*(?:years?|months?|days?|minutes?|hours?|seconds?|yuan|jin|items?|pieces?|people|times?|units?|meters?|metres?|kilometers?|kilometres?|grams?|kilograms?|tons?|degrees?|°C|°|%|‰|[¥$€£₩₹]|(?i:km|kg|mb|gb|kb|ms|cm|mm|mah|rmb|usd|cny|eur|gbp|krw|inr)\b|원|円|元))""",
     )
     /** At most a few characters between a code and such a word (either side counts). */
     private const val CODE_WINDOW = 24
@@ -142,7 +156,7 @@ object Redactor {
 
     fun text(s: String): String {
         var out = s
-        for (re in listOf(SK_KEY, GOOGLE_KEY, GOOGLE_AUTH_KEY, GITHUB_TOKEN)) out = re.replace(out, MASK)
+        for (re in listOf(SK_KEY, XAI_KEY, TELEGRAM_BOT, GOOGLE_KEY, GOOGLE_AUTH_KEY, GITHUB_TOKEN)) out = re.replace(out, MASK)
         return BEARER.replace(out, "Bearer $MASK")
     }
 

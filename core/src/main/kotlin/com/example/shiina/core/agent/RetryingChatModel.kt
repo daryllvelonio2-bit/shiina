@@ -35,6 +35,9 @@ class RetryingChatModel(
     override val name: String
         get() = models.first().name
 
+    override val providerName: String
+        get() = models.first().providerName
+
     override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
         attempt(system, messages, tools, onText = null)
 
@@ -55,13 +58,13 @@ class RetryingChatModel(
             val again = ModelRetry(retry, hasNext = index < models.lastIndex)
             while (true) {
                 try {
-                    ModelRetry.beforeSend(model.name)
-                    return send(model, system, view, tools, onText).also { ModelRetry.succeeded(model.name) }
+                    ModelRetry.beforeSend(model)
+                    return send(model, system, view, tools, onText).also { ModelRetry.succeeded(model) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     onText?.invoke("")
-                    val wait = (e as? ModelError)?.let { again.waitAfter(it, model.name, waited) } ?: throw e
+                    val wait = (e as? ModelError)?.let { again.waitAfter(it, model, waited) } ?: throw e
                     waited += wait
                     again.pause(e as ModelError, wait)
                 }
@@ -71,7 +74,7 @@ class RetryingChatModel(
         val skipped = ArrayList<Int>()
         for (index in models.indices) {
             // This model is still in rate-limit cooldown past the switch threshold, and later models need less waiting: ask the later ones first
-            if (ModelRetry.skipCooling(models[index].name, models.drop(index + 1).map { it.name })) {
+            if (ModelRetry.skipCooling(models[index], models.drop(index + 1))) {
                 skipped += index
                 continue
             }

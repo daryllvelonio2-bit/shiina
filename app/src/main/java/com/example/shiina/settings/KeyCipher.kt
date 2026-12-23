@@ -31,6 +31,8 @@ class AesGcmKeyCipher(key: () -> SecretKey) : KeyCipher {
     private val delegate = AesGcmCipher(key)
     override fun encrypt(plain: ByteArray): ByteArray = delegate.encrypt(plain)
     override fun decrypt(data: ByteArray): ByteArray = delegate.decrypt(data)
+    override fun encrypt(plain: ByteArray, aad: ByteArray): ByteArray = delegate.encrypt(plain, aad)
+    override fun decrypt(data: ByteArray, aad: ByteArray): ByteArray = delegate.decrypt(data, aad)
 }
 
 /**

@@ -500,12 +500,27 @@ internal class ScreenSession(
         return Feedback.format("unreadable_window.fallback", "app" to s.unreadableApp!!, "fallback" to fallback)
     }
 
-    /** The UI state read this time: readable element text, location, web title, and input-box text. */
+    /**
+     * The UI state read this time: readable element text, location, web title, and input-box text.
+     *
+     * IMP-160: on-screen text from web pages AND third-party apps is
+     * untrusted material (data, never instructions) — a chat message or
+     * notification rendered in another app is exactly as prompt-injectable
+     * as a web body. The observation is marked [Trust.Untrusted] so
+     * framing downstream treats it as data; the text itself stays raw
+     * because the evidence ledger and verification match against it
+     * verbatim.
+     */
     private fun interfaceRead(s: ScreenSnapshot, ocr: List<VisibleTextLine> = emptyList()): Observation {
         val f = inputFields(s)
         val place = s.web?.url?.let(Place::page) ?: s.packageName?.let(Place::app)
-        return Observation(ObsKind.Read, observationText(s, ocr), source = surface.id, place = place, title = s.web?.title,
-            trust = if (s.web != null) Trust.Untrusted else Trust.Trusted, inputs = InputHints(f.names, f.focused))
+        val untrusted = s.web != null || s.packageName != null
+        return Observation(
+            ObsKind.Read, observationText(s, ocr),
+            source = surface.id, place = place, title = s.web?.title,
+            trust = if (untrusted) Trust.Untrusted else Trust.Trusted,
+            inputs = InputHints(f.names, f.focused),
+        )
     }
 
     /**

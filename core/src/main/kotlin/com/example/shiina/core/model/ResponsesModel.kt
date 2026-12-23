@@ -76,8 +76,11 @@ class ResponsesModel(
     private val keySupplier: (() -> String?)? = null,
     /** Each key's result is reported to the key pool for accounting: rejections (429/401/403) carry the HTTP status code, a success is reported too (see [KeyLedger]). */
     private val keyLedger: KeyLedger? = null,
+    /** Provider identity for rate-limit keying (IMP-159); empty keys by model name only. */
+    private val providerNameValue: String = "",
 ) : StreamingChatModel {
     override val name: String get() = model
+    override val providerName: String get() = providerNameValue
     private val endpoint = baseUrl.trim().trimEnd('/') + "/responses"
     private val json = ShiinaJson.lenientKeys
     private val maxOutputTokens = if (chatGptPlan) null else OutputLimit.known(capabilities)

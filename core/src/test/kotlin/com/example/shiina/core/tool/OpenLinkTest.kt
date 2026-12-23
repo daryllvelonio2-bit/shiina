@@ -16,6 +16,7 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,9 +56,14 @@ class OpenLinkTest {
         assertTrue(s.opened.isEmpty())
     }
 
+    // IMP-160: communication schemes a model link must never trigger are
+    // refused; mailto/geo (no call or message initiated) still pass.
     @Test fun communicationLinksPassPolicy() {
-        for (u in listOf("tel:10086", "sms:10086", "smsto:10086", "mailto:a@b.c", "mms:10086", "sip:a@b.c", "geo:0,0")) {
+        for (u in listOf("mailto:a@b.c", "geo:0,0")) {
             assertNull(u, LinkPolicy.check(null, u, null))
+        }
+        for (u in listOf("tel:10086", "sms:10086", "smsto:10086", "mms:10086", "sip:a@b.c")) {
+            assertNotNull(u, LinkPolicy.check(null, u, null))
         }
     }
 
@@ -116,7 +122,9 @@ class OpenLinkTest {
         }
         // Settings pages not in the examples, and a package: settings page of some app, open too
         assertNull(LinkPolicy.check("android.settings.APP_NOTIFICATION_SETTINGS", null, null))
-        assertNull(LinkPolicy.check("android.settings.MANAGE_UNKNOWN_APP_SOURCES", "package:com.x.y", null))
+        // IMP-160: accessibility and unknown-sources pages are refused to model links.
+        assertNotNull(LinkPolicy.check("android.settings.ACCESSIBILITY_SETTINGS", null, null))
+        assertNotNull(LinkPolicy.check("android.settings.MANAGE_UNKNOWN_APP_SOURCES", "package:com.x.y", null))
     }
 
     @Test fun appDetailsNeedsPackageUri() = runTest {

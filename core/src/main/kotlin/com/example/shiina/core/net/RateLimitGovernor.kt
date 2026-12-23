@@ -10,8 +10,12 @@ import java.util.concurrent.ConcurrentHashMap
  * Each key stores an absolute deadline on the monotonic clock. When a task is cancelled the deadline still expires naturally, so later tasks do not inherit an already-expired cooldown duration.
  * Multiple tasks each waiting for the same deadline approximates shared cooldown, avoiding concurrent tasks collectively overwhelming the provider.
  *
- * [providerKey] approximates with the model name for now: different models from the same provider each compute their own cooldown (conservative). Precise per-provider isolation
- * would require threading provider identity through everywhere, which the first version does not do.
+ * Keys are (provider, model) pairs (IMP-159): the model callers pass
+ * [com.example.shiina.core.model.ChatModel.rateLimitKey], so two providers
+ * serving the same model name (for example "gpt-4o" on gateway A and
+ * gateway B) carry independent cooldowns and a 429 on A never makes B
+ * wait. A key without a provider part falls back to the bare model name.
+ * Callers that hold only a model name keep working unchanged.
  */
 internal object RateLimitGovernor {
     private class State {
@@ -22,6 +26,10 @@ internal object RateLimitGovernor {
     private val states = ConcurrentHashMap<String, State>()
     private val systemMonotonicMs: () -> Long = { System.nanoTime() / 1_000_000L }
     @Volatile private var nowMs: () -> Long = systemMonotonicMs
+
+    /** Composes a (provider, model) governor key; a blank provider yields the bare model name. */
+    fun key(provider: String?, model: String): String =
+        if (provider.isNullOrBlank()) model else "$provider\x00$model"
 
     /** Call before sending a request: wait only until the current absolute deadline, clear it once expired; return immediately when not cooling down (zero overhead). */
     suspend fun awaitClear(providerKey: String) {

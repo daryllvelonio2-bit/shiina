@@ -18,4 +18,17 @@ package com.example.shiina.core.secure
 interface SecretCipher {
     fun encrypt(plain: ByteArray): ByteArray
     fun decrypt(data: ByteArray): ByteArray
+
+    /**
+     * Encrypt with additional authenticated data (IMP-160): [aad] is bound
+     * into the authentication tag but is not stored in the blob, so a blob
+     * sealed for one context cannot be spliced into another. The default
+     * ignores [aad] (legacy behaviour, no authentication of it); a cipher
+     * that supports AAD overrides both halves. Callers that seal WITH aad
+     * must never fall back to the no-aad form on failure.
+     */
+    fun encrypt(plain: ByteArray, aad: ByteArray): ByteArray = encrypt(plain)
+
+    /** Decrypt a blob sealed with [aad]; see [encrypt]. */
+    fun decrypt(data: ByteArray, aad: ByteArray): ByteArray = decrypt(data)
 }

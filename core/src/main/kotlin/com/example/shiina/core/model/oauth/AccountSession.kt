@@ -88,13 +88,22 @@ class AccountTokens(
     private val save: (before: AccountSession, after: AccountSession) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
     private val refreshAheadMs: Long = 5 * 60_000L,
+    /** Shared lock for cross-instance serialization; null uses this instance's own. */
+    lock: Mutex? = null,
 ) : BearerToken {
-    private val lock = Mutex()
+    private val lock = lock ?: Mutex()
+    /** Access tokens the server rejected (401): a fresh get must not hand one back. */
+    @Volatile private var rejectedAccess: String = ""
     override val refreshable: Boolean get() = true
 
     override suspend fun get(fresh: Boolean): String = lock.withLock {
         val s = load()?.takeIf { it.signedIn } ?: throw ModelError.SignInExpired(account)
-        if (!fresh && s.accessToken.isNotEmpty() && now() < s.expiresAtMs - refreshAheadMs) return@withLock s.accessToken
+        // IMP-159 rejected-token check: the stored access token was rejected
+        // by the server (401) after we issued it — refresh instead of
+        // handing the dead token back. [fresh] is the same signal from the
+        // caller's own rejected attempt.
+        val rejected = fresh || (rejectedAccess.isNotEmpty() && s.accessToken == rejectedAccess)
+        if (!rejected && s.accessToken.isNotEmpty() && now() < s.expiresAtMs - refreshAheadMs) return@withLock s.accessToken
         when (val r = refresh(s)) {
             is OauthTokenResult.Ok -> {
                 val t = r.tokens
@@ -106,6 +115,7 @@ class AccountTokens(
                     apiBase = t.apiBase ?: s.apiBase,
                 )
                 save(s, next)
+                rejectedAccess = s.accessToken
                 next.accessToken
             }
             is OauthTokenResult.Rejected -> {
@@ -117,5 +127,15 @@ class AccountTokens(
             }
             is OauthTokenResult.Failed -> throw r.error
         }
+    }
+
+    companion object {
+        /** Lock every shared instance serializes on, so one refresh runs at a time process-wide. */
+        val SHARED_LOCK = Mutex()
+        private val instances = HashMap<String, AccountTokens>()
+
+        /** The one shared instance per [key] (IMP-159): a per-build instance would race rotating refresh tokens. */
+        fun shared(key: String, make: () -> AccountTokens): AccountTokens =
+            synchronized(instances) { instances.getOrPut(key) { make() } }
     }
 }

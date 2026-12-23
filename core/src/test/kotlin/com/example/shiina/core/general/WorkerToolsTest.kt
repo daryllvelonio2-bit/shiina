@@ -137,6 +137,26 @@ class WorkerToolsTest {
         assertTrue(workers.sent.isEmpty())
     }
 
+    // IMP-160: a non-English refusal (不要) previously fell through to
+    // allow-this-time; now nothing is sent.
+    @Test fun chineseRefusalSendsNothing() {
+        val workers = FakeWorkers(WorkerPort.Info("w1", "coder", "", allowAuto = false))
+        val ask = FakeAsk("不要")
+        val out = runSend(ctx(workers, ask), "fix it", "coder")
+        assertFalse(out.b("ok"))
+        assertEquals("declined", out.s("error"))
+        assertTrue(workers.sent.isEmpty())
+    }
+
+    // IMP-160: an unclear free-text answer no longer counts as consent.
+    @Test fun unclearAnswerSendsNothing() {
+        val workers = FakeWorkers(WorkerPort.Info("w1", "coder", "", allowAuto = false))
+        val ask = FakeAsk("maybe later")
+        val out = runSend(ctx(workers, ask), "fix it", "coder")
+        assertFalse(out.b("ok"))
+        assertTrue(workers.sent.isEmpty())
+    }
+
     @Test fun allowedWorkerSkipsTheAsk() {
         val workers = FakeWorkers(WorkerPort.Info("w1", "coder", "", allowAuto = true))
         val ask = FakeAsk(null)

@@ -74,6 +74,10 @@ class ModelRouter(
             return main
         }
         val l = currentLight?.takeIf { active } ?: return main
+        // IMP-159: an image-carrying step never goes to a light model that
+        // cannot see images (maxImages <= 0) — it would refuse the images
+        // before seeing them. Falls back to main.
+        if (ctx.hasImages && l.capabilities.maxImages <= 0) return main
         val simple = ctx.step > 1 && !ctx.lastWasRecovery && !ctx.userSpoke && ctx.sameAppAsLast
         return if (simple) l else main
     }

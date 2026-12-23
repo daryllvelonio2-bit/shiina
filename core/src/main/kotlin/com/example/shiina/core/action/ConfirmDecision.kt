@@ -66,6 +66,9 @@ class ConfirmDecision(
             val target = tools.gateTarget(tool)
             if (IrreversibleDetector.needsCheck(target, args)) {
                 val aim = tools.interfacesOrNull?.actionTarget(tools.declared(tool), args)
+                // IMP-160: self-protection runs before the autonomous fast
+                // path — autonomous mode must never tap Shiina's own UI.
+                if (aim != null && ownApp(tool, args, aim.aimed)) return Decision.OwnApp
                 if (aim != null) outwardSite = outward(IrreversibleDetector.classify(target, aim.args, aim.aimed), aim.aimed)
             }
             return Decision.Clear
