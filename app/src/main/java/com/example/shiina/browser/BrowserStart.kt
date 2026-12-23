@@ -1001,7 +1001,7 @@ fun ReaderSheet(store: BrowserStore, onDismiss: () -> Unit) {
     val tab = store.currentTab
     val url = tab?.url?.collectAsState()?.value.orEmpty()
     val title = tab?.title?.collectAsState()?.value.orEmpty()
-    val sheetState = rememberModalBottomSheetState()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var loading by remember(tab?.id, url) { mutableStateOf(true) }
     var error by remember(tab?.id, url) { mutableStateOf<String?>(null) }
     var body by remember(tab?.id, url) { mutableStateOf("") }
