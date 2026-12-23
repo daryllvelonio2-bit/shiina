@@ -56,7 +56,16 @@ class ShiinaVoiceInteractionService : VoiceInteractionService() {
         /** Mirrors showSession: hides the currently shown assistant session, if any. */
         fun hideSession(): Boolean {
             val service = active ?: return false
-            service.hideSession()
+            return service.hideSessionFromPanel()
+        }
+
+        /** Service-side hide for the panel host: there is no public
+         *  VoiceInteractionService.hideSession() in the SDK (only the
+         *  session's hide()); hiding the Compose panel's visibility state
+         *  is what actually dismisses it, and the system session follows
+         *  via onHide()/onDestroy(). */
+        private fun ShiinaVoiceInteractionService.hideSessionFromPanel(): Boolean {
+            AssistPanelHolder.onSessionHidden()
             return true
         }
     }
