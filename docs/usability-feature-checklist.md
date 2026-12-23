@@ -140,13 +140,14 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: header space is limited — product choice on which two actions earn icons.
   - Priority: Med — discoverability cost on every chat.
 
-- [ ] 6. Chat drawer — `ChatWithDrawerHost` in `Route.Chat` (`chat/ChatDrawer.kt`, `chat/DrawerActions.kt`, `chat/DrawerGlass.kt`)
+- [x] 6. Chat drawer — `ChatWithDrawerHost` in `Route.Chat` (`chat/ChatDrawer.kt`, `chat/DrawerActions.kt`, `chat/DrawerGlass.kt`)
   - Purpose: switch/new/search conversations, projects, archived chats, and jump to tools.
-  - Current flow: 11 nav rows (main + More, persisted order + drag reorder, `DrawerNavPrefs`); conversation list with search; projects with create/rename; Archived view; long-press opens an 11-item `ConversationMenu` (pin, rename, archive, branch, resend, terminal, delete, memories, new memory, project assign).
-  - Friction: button cluster — nav, projects and conversation management compete in one surface; "Branch", "Resend last message" and "Terminal" are advanced actions at the same level as Rename; reorder-by-drag is undiscoverable.
-  - 1-step candidate: split "your chats" from "tools" visually (already partially done via More) and demote rare actions (Branch, Resend, Terminal) behind one "More" entry in the conversation menu.
-  - Risk/decision needed: none structural; preserve search, pin and archive semantics.
+  - Current flow: 11 nav rows (main + More, persisted order + long-press reorder, `DrawerNavPrefs`); conversation list with search; projects with create/rename/env/delete; Archived view; long-press opens `ConversationMenu` — Pin/Unpin, Rename, Archive/Unarchive, Delete, Memories/New memory and project assign at top level, Branch/Resend last message/Terminal one tap deeper under "More actions".
+  - Friction: menu button cluster — the three rare actions sat at the same level as Rename; the unreachable selection mode (long-press no longer enters it) still threaded `selecting`/`selectedIds` through every row and owned a dead batch bar + batch-delete dialog.
+  - 1-step candidate: elected for the menu half — demote Branch/Resend/Terminal behind one "More actions" entry (same actions when tapped); the chats/tools split is already the MAIN/More nav sections, left as-is.
+  - Risk/decision needed: none structural; search, pin and archive semantics preserved (same `handleAction` branches, host drag gesture and nav prefs untouched).
   - Priority: High — the drawer is the app's second home screen.
+  - Done (2026-12-23, local uncommitted on main): `ConversationMenu` demotes Branch/Resend/Terminal under an inline "More actions" expansion (identical `onAction` calls when tapped); unreachable selection mode deleted (`selecting`/`selectedIds` state and params on `ConversationEntry`/`ChatSearch`/`ProjectsSection`/`ArchiveEntry`/`ArchivedBody`, the row check circle, dead `SelectBar`, dead `DeleteSelectedDialog` + `deleteSelectedConfirm`, unused `settingsAttention`/`hasProjects`/`border` import) — it was never enterable: long-press only opens the menu and `SelectBar` had no call sites. `onOpenSessionMemory` now reaches project, search and archived rows too (the handler existed but was dropped there; the memory strip now works on all row surfaces). `DrawerGlass.kt`, `ChatWithDrawerHost`'s drag host, `DrawerNavPrefs` keys/formats and `orderedDrawerKeys` untouched; no new persistence keys/formats, no core change. No build verified locally (CI-only). Deferred: splitting nav/projects/chats into separate surfaces is a product call beyond this pass; the selection-mode deletion assumes batch archive/delete stays out (single-conversation actions cover it today).
 
 - [ ] 7. Composer & + sheet — `DockedComposer`/`PlusSheet`/`MainModelSheet`/`ThinkingLevelDialog`/`ContextWindowDialog` (`chat/ChatComposer.kt`)
   - Purpose: type/dictate, attach media/tasks, pick model, thinking effort and context size for the next turn.
@@ -156,13 +157,13 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: per-chat model/effort must not disturb a running task (already stated in copy) — preserve that guard.
   - Priority: High — touched on every single turn.
 
-- [ ] 8. Message actions — `MessageLongPress` (`chat/MessageActions.kt`)
+- [x] 8. Message actions — `MessageLongPress` (`chat/MessageActions.kt`)  <!-- done: collapse #8; the three ambiguous re-ask entries are now one "Try again from here" menu item opening a small chooser; same ChatState calls, same guards, no ChatModels/store change. User turn: "Send again here" -> retryMessage (in-place resend, history kept); "New chat, edit first" -> branchRetryMessage (copy up to just before this message, draft prefilled, never sends; hidden while working). Assistant turn: "New chat · send again" -> regenerateMessage (copy up to just before the answered turn, asks same question at once, opens new chat; hidden while working). "Branch from here" -> branchFromMessage unchanged as its own item (copy up to and including this answer, opens it, no send). Risk/decision matched: the three differ in history rewriting (in-place vs branch+send vs branch+draft), so semantics are kept and only labels/nesting changed — blank user text now explains "nothing to send" instead of silently hiding Retry; Edit (in-place prefill incl. queued withdraw-and-edit banner), queued "Edit", Quote, Copy, Select text, Pin/Unpin, Save as task (User non-blank gate) unchanged; no new persistence keys/formats -->
   - Purpose: quote, edit, regenerate or branch from any message.
-  - Current flow: long-press menu — Quote, Select text, Edit (with replace-draft banner), Regenerate, Branch from here, Retry, Re-ask from here, Save as task.
-  - Friction: ambiguous labels — "Regenerate", "Retry" and "Re-ask from here" read as the same action; three near-identical entries for one job (try again from this point).
-  - 1-step candidate: collapse to one "Try again from here" (with a small choice of keep-history vs branch) and keep Quote/Edit/Save as task.
-  - Risk/decision needed: confirm whether Regenerate/Retry/Re-ask differ in history rewriting before merging; do not silently change branch semantics.
-  - Priority: Med — confusion on a frequent action, but the menu works.
+  - Current flow: long-press menu — Copy, Quote, Select text, Pin/Unpin message, Edit (user, in-place prefill; queued bubble keeps its replace-draft banner), "Try again from here" → chooser ("Send again here" / "New chat, edit first" on your message; "New chat · send again" on an answer), Branch from here (answer only), queued Edit, Save as task.
+  - Friction: none remaining; the three look-alike entries are one entry, and blank text says why instead of disappearing.
+  - 1-step candidate: done — one "Try again from here" with the keep-history vs branch choice named in plain words.
+  - Risk/decision needed: none. The three paths were confirmed different before merging labels (in-place resend vs branch+immediate-send vs branch+draft-prefill); no branch semantics changed.
+  - Priority: Med — done.
 
 - [ ] 9. Run detail — `Route.RunDetail` → `RunDetailPage` (`chat/RunDetailPage.kt`)
   - Purpose: inspect a running/finished task step-by-step and intervene.

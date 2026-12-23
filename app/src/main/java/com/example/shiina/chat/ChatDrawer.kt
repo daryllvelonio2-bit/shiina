@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -542,8 +541,6 @@ fun DrawerContent(
                     query.isNotBlank() -> ChatSearch(
                         query = query,
                         hits = searchHits,
-                        selecting = selecting,
-                        selectedIds = selectedIds,
                         onRowClick = { onRowClick(it) },
                         onRowLongPress = { onRowLongPress(it) },
                         menuForId = menuForId,
@@ -552,10 +549,9 @@ fun DrawerContent(
                         onMenuDismiss = { menuForId = null },
                         onMenuAction = { row, action -> handleAction(row, action) },
                         onAssignProject = { row, projectId ->
-                            selecting = false
-                            selectedIds = emptySet()
                             projectsStore.assign(row.id, projectId)
                         },
+                        onOpenSessionMemory = onOpenSessionMemory,
                     )
                     sessions.isEmpty() -> {
                         Column(Modifier.padding(horizontal = 24.dp, vertical = 24.dp)) {
@@ -645,17 +641,6 @@ fun DrawerContent(
             onConfirm = {
                 deleteTarget = null
                 deleteConversations(listOf(row.id))
-            },
-        )
-    }
-
-    if (deleteSelectedConfirm) {
-        DeleteSelectedDialog(
-            count = selectedIds.size,
-            onDismiss = { deleteSelectedConfirm = false },
-            onConfirm = {
-                deleteSelectedConfirm = false
-                deleteConversations(selectedIds.toList())
             },
         )
     }
@@ -790,7 +775,6 @@ fun NewChatButton(onClick: () -> Unit) {
 fun DrawerNavList(
     expanded: Boolean,
     onExpanded: (Boolean) -> Unit,
-    hasProjects: Boolean,
     onNav: (String) -> Unit,
     onNewProject: () -> Unit,
 ) {
@@ -906,8 +890,6 @@ private fun ProjectsSection(
     onRenameProject: (ProjectRecord) -> Unit,
     onEnvProject: (ProjectRecord) -> Unit,
     onDeleteProject: (ProjectRecord) -> Unit,
-    selecting: Boolean,
-    selectedIds: Set<String>,
     onRowClick: (SessionRow) -> Unit,
     onRowLongPress: (SessionRow) -> Unit,
     menuForId: String?,
@@ -989,10 +971,9 @@ private fun ProjectsSection(
                             ConversationEntry(
                                 row = row.copy(projectId = project.id),
                                 currentId = currentSessionId,
-                                selecting = selecting,
-                                selected = row.id in selectedIds,
                                 onClick = { onRowClick(row) },
                                 onLongClick = { onRowLongPress(row) },
+                                onMemoryClick = { onOpenSessionMemory(row.id) },
                             )
                             if (menuForId == row.id) {
                                 ConversationMenu(
@@ -1023,8 +1004,6 @@ private fun ProjectsSection(
 fun ChatSearch(
     query: String,
     hits: List<SessionRow>,
-    selecting: Boolean = false,
-    selectedIds: Set<String> = emptySet(),
     onRowClick: (SessionRow) -> Unit,
     onRowLongPress: (SessionRow) -> Unit,
     menuForId: String? = null,
@@ -1052,8 +1031,6 @@ fun ChatSearch(
             ConversationEntry(
                 row = row,
                 currentId = currentSessionId,
-                selecting = selecting,
-                selected = row.id in selectedIds,
                 onClick = { onRowClick(row) },
                 onLongClick = { onRowLongPress(row) },
                 onMemoryClick = { onOpenSessionMemory(row.id) },
@@ -1077,18 +1054,15 @@ fun ChatSearch(
 // ------------------------------------------------------------------ rows
 
 /**
- * One conversation row: selection check while selecting, otherwise the
- * chat icon (accent dot while that chat is running), title with a pin
- * marker when pinned, an optional real subtitle/chip, and the real
- * relative time. Long-press is handled by the caller (menu + selection).
+ * One conversation row: an accent dot while that chat is running, title
+ * with a pin marker when pinned, an optional real subtitle/chip, and the
+ * real relative time. Long-press is handled by the caller (menu).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ConversationEntry(
     row: SessionRow,
     currentId: String,
-    selecting: Boolean = false,
-    selected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onMemoryClick: (() -> Unit)? = null,
@@ -1103,19 +1077,7 @@ fun ConversationEntry(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (selecting) {
-            Box(
-                Modifier.size(22.dp).clip(CircleShape)
-                    .background(if (selected) c.accent else androidx.compose.ui.graphics.Color.Transparent, CircleShape)
-                    .border(1.5.dp, if (selected) c.accent else c.ink3, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (selected) {
-                    Icon(ShiinaIcons.Check, contentDescription = "Selected", tint = c.surface, modifier = Modifier.size(14.dp))
-                }
-            }
-            Spacer(Modifier.width(10.dp))
-        } else if (row.running) {
+        if (row.running) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(c.accent))
             Spacer(Modifier.width(10.dp))
         }
@@ -1195,19 +1157,17 @@ fun ArchiveHeader(count: Int, onBack: () -> Unit) {
 @Composable
 fun ArchiveEntry(
     row: SessionRow,
-    selecting: Boolean = false,
-    selected: Boolean = false,
     currentId: String = "",
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onMemoryClick: (() -> Unit)? = null,
 ) {
     ConversationEntry(
         row = row,
         currentId = currentId,
-        selecting = selecting,
-        selected = selected,
         onClick = onClick,
         onLongClick = onLongClick,
+        onMemoryClick = onMemoryClick,
     )
 }
 
@@ -1224,8 +1184,6 @@ fun ArchiveEmpty() {
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.ArchivedBody(
     rows: List<SessionRow>,
-    selecting: Boolean,
-    selectedIds: Set<String>,
     onBack: () -> Unit,
     onRowClick: (SessionRow) -> Unit,
     onRowLongPress: (SessionRow) -> Unit,
@@ -1233,6 +1191,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ArchivedBody(
     onMenuDismiss: () -> Unit,
     onMenuAction: (SessionRow, ConversationAction) -> Unit,
     onAssignProject: (SessionRow, String?) -> Unit,
+    onOpenSessionMemory: (String) -> Unit = {},
     projects: List<ProjectRecord>,
     currentSessionId: String = "",
 ) {
@@ -1246,11 +1205,10 @@ private fun androidx.compose.foundation.layout.ColumnScope.ArchivedBody(
                     Box {
                         ArchiveEntry(
                             row = row,
-                            selecting = selecting,
-                            selected = row.id in selectedIds,
                             currentId = currentSessionId,
                             onClick = { onRowClick(row) },
                             onLongClick = { onRowLongPress(row) },
+                            onMemoryClick = { onOpenSessionMemory(row.id) },
                         )
                         if (menuForId == row.id) {
                             ConversationMenu(

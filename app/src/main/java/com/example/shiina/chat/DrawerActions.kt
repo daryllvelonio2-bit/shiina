@@ -194,22 +194,23 @@ fun ConversationMenu(
         // turns into a new conversation, resend replays its last user
         // message, terminal opens its Linux terminal.
         DrawerMenuDivider()
-        Box {
-            DropdownMenuItem(
-                text = { Text("More actions", style = ShiinaType.Body) },
-                leadingIcon = { Icon(ShiinaIcons.MoreDots, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
-                trailingIcon = { Icon(ShiinaIcons.ChevronRight, contentDescription = null, tint = c.ink3, modifier = Modifier.size(16.dp)) },
-                onClick = { moreExpanded = true },
-            )
-            DropdownMenu(
-                expanded = moreExpanded,
-                onDismissRequest = { moreExpanded = false },
-                modifier = Modifier.clip(RoundedCornerShape(16.dp)),
-            ) {
-                MenuItem(ShiinaIcons.Copy, "Branch") { moreExpanded = false; onDismiss(); onAction(ConversationAction.Branch) }
-                MenuItem(Icons.Filled.Refresh, "Resend last message") { moreExpanded = false; onDismiss(); onAction(ConversationAction.ResendLast) }
-                MenuItem(ShiinaIcons.Terminal, "Terminal") { moreExpanded = false; onDismiss(); onAction(ConversationAction.Terminal) }
-            }
+        DropdownMenuItem(
+            text = { Text("More actions", style = ShiinaType.Body) },
+            leadingIcon = { Icon(ShiinaIcons.MoreDots, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
+            trailingIcon = {
+                Icon(
+                    if (moreExpanded) ShiinaIcons.ChevronDown else ShiinaIcons.ChevronRight,
+                    contentDescription = if (moreExpanded) "Hide more actions" else "Show more actions",
+                    tint = c.ink3,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            onClick = { moreExpanded = !moreExpanded },
+        )
+        if (moreExpanded) {
+            MenuItem(ShiinaIcons.Copy, "Branch") { onDismiss(); onAction(ConversationAction.Branch) }
+            MenuItem(Icons.Filled.Refresh, "Resend last message") { onDismiss(); onAction(ConversationAction.ResendLast) }
+            MenuItem(ShiinaIcons.Terminal, "Terminal") { onDismiss(); onAction(ConversationAction.Terminal) }
         }
     }
 }
