@@ -1,7 +1,6 @@
 package com.example.shiina.calls
 
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,18 +47,52 @@ fun formatCallDuration(durationSeconds: Long): String {
     return if (m > 0) "${m}m ${"%02d".format(rem)}s" else "${rem}s"
 }
 
+private fun callDisplayNumber(record: CallSummaryRecord): String =
+    record.contactName.takeIf { it.isNotBlank() }
+        ?: record.number.takeIf { it.isNotBlank() }
+        ?: "Unknown number"
+
+private fun callSubtitle(record: CallSummaryRecord, dateFmt: SimpleDateFormat): String =
+    buildString {
+        append(dateFmt.format(Date(record.startedAtMillis)))
+        append(" · ")
+        append(if (record.direction == "incoming") "Incoming" else "Outgoing")
+        if (record.outcome.isNotBlank()) append(" · ").append(record.outcome)
+        append(" · ").append(formatCallDuration(record.durationSeconds))
+    }
+
 /**
- * Call history with summaries (P170): every row is a [CallSummaryRecord]
- * written at call end by the in-call service (real start/end/duration).
- * Summary text is shown when the host saved one (sealed at rest); the
- * transcript comes only from [transcriptProvider] (or the record's own
- * stored transcript when a host wrote it there) — otherwise the row says
- * "No transcript — no transcript source is connected", never a fabrication.
- *
- * "Draft a follow-up message" hands the host a callback with the record +
- * real fields; composing/sending that draft is host work (messaging), this
- * screen only starts the intent-shaped callback. When no
- * [onDraftFollowUp] is supplied the row is omitted.
+ * Transcript text for one record: the host provider's result wins over
+ * the record's own stored transcript (exactly as before), and a
+ * missing/blank result shows the honest no-source line — never a
+ * fabrication.
+ */
+private fun callTranscriptText(
+    record: CallSummaryRecord,
+    transcriptProvider: CallTranscriptProvider?,
+): String {
+    val storedTranscript = record.transcript.takeIf { it.isNotBlank() }
+    val hostTranscript = transcriptProvider?.let {
+        runCatching { it.transcriptFor(record) }.getOrNull()
+    }
+    val transcript = hostTranscript ?: storedTranscript
+    return transcript?.takeIf { it.isNotBlank() }
+        ?: "No transcript — no transcript source is connected for this call."
+}
+
+/**
+ * Call history with summaries (P170, simplified #42): a compact list of
+ * [CallSummaryRecord] rows (written at call end by the in-call service,
+ * real start/end/duration), newest first. Tapping a row opens the one
+ * call detail in this file: summary (when the host saved one, sealed at
+ * rest), transcript (only from [transcriptProvider] or the record's own
+ * stored transcript — otherwise the honest no-source line), recording
+ * playback when an audio file exists, "Draft a follow-up message", and
+ * Delete record. Draft follow-up hands the host a callback with the
+ * record + real fields; composing/sending that draft is host work
+ * (messaging), this screen only starts the intent-shaped callback.
+ * When no [onDraftFollowUp] is supplied the row is omitted. Delete-all
+ * stays on the list behind its confirm.
  */
 @Composable
 fun CallHistoryRoot(
@@ -72,10 +105,26 @@ fun CallHistoryRoot(
     val appContext = context.applicationContext
     var tick by remember { mutableStateOf(0) }
     var confirmingClear by remember { mutableStateOf(false) }
+    var selectedId by remember { mutableStateOf<String?>(null) }
+
+    val records = remember(tick) { CallSummariesStore.load(appContext) }
+    val selected = records.firstOrNull { it.id == selectedId }
+    if (selected != null) {
+        CallHistoryDetail(
+            record = selected,
+            transcriptProvider = transcriptProvider,
+            onDraftFollowUp = onDraftFollowUp,
+            onBack = { selectedId = null },
+            onDelete = {
+                CallSummariesStore.delete(appContext, selected.id)
+                tick++
+                selectedId = null
+            },
+        )
+        return
+    }
 
     PlainPage(title = "Call history", onBack = onBack) {
-        val records = remember(tick) { CallSummariesStore.load(appContext) }
-
         GroupLabel("Calls")
         if (records.isEmpty()) {
             GroupCard {
@@ -90,91 +139,14 @@ fun CallHistoryRoot(
             GroupCard {
                 val dateFmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
                 records.asReversed().forEachIndexed { index, record ->
-                    val displayNumber = record.contactName.takeIf { it.isNotBlank() }
-                        ?: record.number.takeIf { it.isNotBlank() }
-                        ?: "Unknown number"
                     ListRow(
-                        title = displayNumber,
-                        subtitle = buildString {
-                            append(dateFmt.format(Date(record.startedAtMillis)))
-                            append(" · ")
-                            append(if (record.direction == "incoming") "Incoming" else "Outgoing")
-                            if (record.outcome.isNotBlank()) append(" · ").append(record.outcome)
-                            append(" · ").append(formatCallDuration(record.durationSeconds))
-                        },
+                        title = callDisplayNumber(record),
+                        subtitle = callSubtitle(record, dateFmt),
                         first = index == 0,
                         showIcon = false,
                         value = formatCallDuration(record.durationSeconds),
-                        chevron = false,
-                    )
-                    if (record.summary.isNotBlank()) {
-                        Text(
-                            record.summary,
-                            style = ShiinaType.Caption,
-                            color = c.ink2,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                        )
-                    }
-                    val storedTranscript = record.transcript.takeIf { it.isNotBlank() }
-                    val hostTranscript = transcriptProvider?.let {
-                        runCatching { it.transcriptFor(record) }.getOrNull()
-                    }
-                    val transcript = hostTranscript ?: storedTranscript
-                    Text(
-                        transcript?.takeIf { it.isNotBlank() }
-                            ?: "No transcript — no transcript source is connected for this call.",
-                        style = ShiinaType.Caption,
-                        color = c.ink3,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                    if (record.audioPath.isNotBlank()) {
-                        ListRow(
-                            title = "Play call recording",
-                            subtitle = record.audioPath,
-                            showIcon = false,
-                            chevron = false,
-                            onClick = {
-                                val f = File(record.audioPath)
-                                if (f.isFile) {
-                                    // IMP-143: FileProvider URI — Uri.fromFile
-                                    // throws FileUriExposedException on API 24+.
-                                    val uri = runCatching {
-                                        androidx.core.content.FileProvider.getUriForFile(
-                                            appContext, appContext.packageName + ".fileprovider", f,
-                                        )
-                                    }.getOrNull()
-                                    if (uri != null) {
-                                        runCatching {
-                                            appContext.startActivity(
-                                                Intent(Intent.ACTION_VIEW).apply {
-                                                    setDataAndType(uri, "audio/*")
-                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            },
-                        )
-                    }
-                    if (onDraftFollowUp != null) {
-                        ListRow(
-                            title = "Draft follow-up message",
-                            subtitle = "Hands this call to the host to compose a message — nothing is sent from here.",
-                            showIcon = false,
-                            chevron = false,
-                            onClick = { onDraftFollowUp(record) },
-                        )
-                    }
-                    ListRow(
-                        title = "Delete record",
-                        showIcon = false,
-                        danger = true,
-                        chevron = false,
-                        onClick = {
-                            CallSummariesStore.delete(appContext, record.id)
-                            tick++
-                        },
+                        chevron = true,
+                        onClick = { selectedId = record.id },
                     )
                 }
             }
@@ -211,6 +183,106 @@ fun CallHistoryRoot(
                     large = false,
                 )
             }
+        }
+        FooterNote("Durations and times are recorded by Telecom at call end. Summaries and transcripts are shown only when a host actually produced them.")
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** One call's detail (#42): summary/transcript, playback, follow-up, delete. */
+@Composable
+private fun CallHistoryDetail(
+    record: CallSummaryRecord,
+    transcriptProvider: CallTranscriptProvider?,
+    onDraftFollowUp: ((CallSummaryRecord) -> Unit)?,
+    onBack: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val context = LocalContext.current
+    val c = LocalShiinaColors.current
+    val appContext = context.applicationContext
+
+    PlainPage(title = "Call details", onBack = onBack) {
+        val dateFmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+        GroupLabel("Call")
+        GroupCard {
+            ListRow(
+                title = callDisplayNumber(record),
+                subtitle = callSubtitle(record, dateFmt),
+                first = true,
+                showIcon = false,
+                value = formatCallDuration(record.durationSeconds),
+                chevron = false,
+            )
+            if (record.summary.isNotBlank()) {
+                Text(
+                    record.summary,
+                    style = ShiinaType.Caption,
+                    color = c.ink2,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+            Text(
+                callTranscriptText(record, transcriptProvider),
+                style = ShiinaType.Caption,
+                color = c.ink3,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        if (record.audioPath.isNotBlank()) {
+            GroupLabel("Recording")
+            GroupCard {
+                ListRow(
+                    title = "Play call recording",
+                    subtitle = record.audioPath,
+                    first = true,
+                    showIcon = false,
+                    chevron = false,
+                    onClick = {
+                        val f = File(record.audioPath)
+                        if (f.isFile) {
+                            // IMP-143: FileProvider URI — Uri.fromFile
+                            // throws FileUriExposedException on API 24+.
+                            val uri = runCatching {
+                                androidx.core.content.FileProvider.getUriForFile(
+                                    appContext, appContext.packageName + ".fileprovider", f,
+                                )
+                            }.getOrNull()
+                            if (uri != null) {
+                                runCatching {
+                                    appContext.startActivity(
+                                        Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(uri, "audio/*")
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+        }
+        GroupLabel("Actions")
+        GroupCard {
+            if (onDraftFollowUp != null) {
+                ListRow(
+                    title = "Draft follow-up message",
+                    subtitle = "Hands this call to the host to compose a message — nothing is sent from here.",
+                    first = true,
+                    showIcon = false,
+                    chevron = false,
+                    onClick = { onDraftFollowUp(record) },
+                )
+            }
+            ListRow(
+                title = "Delete record",
+                first = onDraftFollowUp == null,
+                showIcon = false,
+                danger = true,
+                chevron = false,
+                onClick = onDelete,
+            )
         }
         FooterNote("Durations and times are recorded by Telecom at call end. Summaries and transcripts are shown only when a host actually produced them.")
         Spacer(Modifier.height(8.dp))

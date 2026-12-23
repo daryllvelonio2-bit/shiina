@@ -443,13 +443,13 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: recording playback consent copy belongs here — keep.
   - Priority: Low — nothing to collapse.
 
-- [ ] 42. Call history — `Route.CallHistory` → `CallHistoryRoot` (`calls/CallHistoryRoot.kt`)
+- [x] 42. Call history — `Route.CallHistory` → `CallHistoryRoot` (`calls/CallHistoryRoot.kt`)  <!-- done: compact list (one row per call: number/contact, date · direction · outcome · duration, duration value) → tap opens the one in-file CallHistoryDetail (summary when saved, transcript from host provider/stored record or the honest no-source line, Play call recording via FileProvider when an audio file exists, Draft follow-up message, Delete record); back returns to the list; Delete-all + its confirm stay on the list; no route/store/persistence change -->
   - Purpose: review past AI calls.
-  - Current flow: history list under the calls family (route/file-traced; internals not line-read this pass).
-  - Friction: none found at route/file level.
-  - 1-step candidate: already minimal — leave alone; a call log is read-mostly by nature.
-  - Risk/decision needed: confirm delete affordances during implementation pass; none assumed here.
-  - Priority: Low — provisional, pending line-read.
+  - Current flow: "Calls" list, newest first, empty state when no finished calls are recorded; tap a row → "Call details" with the call's summary/transcript, recording playback when present, Draft follow-up (host callback, nothing sent from here), and Delete record; Delete all history (+ confirm) stays under the list.
+  - Friction: none remaining; the former every-row-inline expansion (summary + transcript + playback + follow-up + delete under each list row) is one detail tap now.
+  - 1-step candidate: done — list + one detail tap; no new route needed.
+  - Risk/decision needed: delete affordances confirmed during implementation — per-record Delete lives on the detail, Delete-all confirm kept on the list; transcript is never fabricated (host/stored only).
+  - Priority: Low — addressed.
 
 - [x] 43. New outgoing AI call — `OutgoingCallRoot` (`calls/OutgoingCallRoot.kt`, mounted via `OutgoingCallHostScreen` from the readiness page's Dial row, #38) + one pure evaluation surface (`calls/DialEvaluation.kt`: `evaluateDial`/`dialNumberBlocker`, #43 follow-up)  <!-- done: wire Dial row to OutgoingCallRoot (733dfce) + shared outgoing fields/SIM list (d08c4aa); follow-up: the port's inline gate (emergency/shape/AI-brief/readiness/SIM-selection) is extracted to pure evaluateDial with byte-identical messages and refusal order, TelecomCallPort.dial only supplies live checklist+SIM ids and dialler, dialBlocker kept as delegating entry point for TelecomCallPortTest, DialEvaluationTest covers order+messages; readiness-page Dial row now states the plain-vs-brief outcome honestly; Review step on the untouched form stays mandatory; no core/route/dep changes -->
   - Purpose: place a scripted outgoing AI call (number, SIM, goal, questions).
