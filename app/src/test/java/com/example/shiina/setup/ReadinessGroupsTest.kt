@@ -41,9 +41,11 @@ class ReadinessGroupsTest {
             groups.map { it.capability },
         )
         val chat = groups.first { it.capability == ReadinessCapability.Chat }
-        assertEquals(2, chat.total)
+        assertEquals(1, chat.total)
         assertEquals(1, chat.granted)
-        assertEquals(listOf("microphone"), chat.missing.map { it.requirement.id })
+        assertEquals(emptyList<String>(), chat.missing.map { it.requirement.id })
+        val calls = groups.first { it.capability == ReadinessCapability.AiCalls }
+        assertEquals(listOf("microphone"), calls.missing.map { it.requirement.id })
     }
 
     @Test

@@ -207,10 +207,11 @@ object EncryptedBackup {
         data.size >= MAGIC_BYTES.size && MAGIC_BYTES.indices.all { data[it] == MAGIC_BYTES[it] }
 
     private fun headerAad(header: ByteArray): ByteArray {
-        // tag slot zeroed: the tag itself is not AAD (it authenticates the ct).
+        // AAD = tag constant + header with the nonce+tag slots zeroed (both are
+        // outputs of the encryption, so they must not feed the tag input —
+        // at seal time they are still zero, at open time they are populated).
         val aad = header.copyOf()
-        val tagAt = HEADER_BYTES - TAG_BYTES
-        for (i in tagAt until HEADER_BYTES) aad[i] = 0
+        aad.fill(0, 12 + SALT_BYTES, aad.size)
         return AAD_TAG + aad
     }
 

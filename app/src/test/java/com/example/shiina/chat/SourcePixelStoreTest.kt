@@ -67,6 +67,9 @@ class SourcePixelStoreTest {
         SourcePixelStore.put("run-a", 1, byteArrayOf(1))
         SourcePixelStore.put("run-b", 1, byteArrayOf(2))
         SourcePixelStore.put(1, byteArrayOf(3))
+        // Disk writes are async (diskWriter executor): poll briefly.
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!java.io.File(dir, "run-a_1.png").isFile && System.currentTimeMillis() < deadline) Thread.sleep(25)
         assertArrayEquals(byteArrayOf(1), java.io.File(dir, "run-a_1.png").readBytes())
         assertArrayEquals(byteArrayOf(2), java.io.File(dir, "run-b_1.png").readBytes())
         assertArrayEquals(byteArrayOf(3), java.io.File(dir, "1.png").readBytes())

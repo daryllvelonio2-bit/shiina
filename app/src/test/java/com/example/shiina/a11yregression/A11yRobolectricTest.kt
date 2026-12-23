@@ -18,7 +18,6 @@ import org.robolectric.annotation.GraphicsMode
  * emulator job only adds real-device pixels.
  */
 @RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35])
 class A11yRobolectricTest {
 

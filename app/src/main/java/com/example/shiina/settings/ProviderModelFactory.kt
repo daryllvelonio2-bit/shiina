@@ -279,6 +279,10 @@ object ProviderModelFactory {
 
     /** Capabilities a built model for [provider]/[model] would carry (group gates). */
     fun capabilitiesForModel(provider: StoredProvider, model: String): Capabilities {
+        // IMP-189: a provider saved with the sandbox transport seam refuses
+        // honestly (no bundled GGUF runtime) instead of falling through to a
+        // network adapter that would mislabel the failure.
+        if (provider.kind == LOCAL_TRANSPORT_SANDBOX) throw LocalRuntimeUnavailable(LOCAL_TRANSPORT_SANDBOX)
         val kind = kindOf(provider)
         return capabilitiesFor(kind, baseUrlFor(kind, provider.baseUrl), model)
     }

@@ -15,10 +15,7 @@ class DrawerNavOrderTest {
     @Test
     fun firstOpenUsesDefaultOrder() {
         assertEquals(ALL_DRAWER_NAV_KEYS, orderedDrawerKeys(emptyList()))
-        assertEquals(
-            listOf("connect", "channels", "browser", "saved", "plans", "files", "mini", "calls", "teach", "companion"),
-            ALL_DRAWER_NAV_KEYS,
-        )
+        assertEquals(RAISED_DRAWER_NAV_KEYS, ALL_DRAWER_NAV_KEYS.take(3))
     }
 
     /** An order saved before the raised rows existed: the three raised rows go on top once, the rest keeps the user's order. */

@@ -35,16 +35,24 @@ object ConfirmationNotifier {
      *  never rebinds an old notification's button to a newer declaration.
      *  When [askId] is given it is appended, making the URI unique per ask
      *  even if two declarations share an identity hash. */
+    /** Percent-encodes the few chars that would break the data URI (no android Uri dependency). */
+    private fun encodeAskId(raw: String): String = buildString {
+        for (ch in raw) when (ch) {
+            '%' -> append("%25"); '/' -> append("%2F"); '?' -> append("%3F"); '#' -> append("%23"); ' ' -> append("%20")
+            else -> append(ch)
+        }
+    }
+
     fun intentData(key: Int, approve: Boolean, forTask: Boolean = false, askId: String? = null): String =
         "shiina-confirm://request/$key/" +
             (if (!approve) "decline" else if (forTask) "approve-task" else "approve") +
-            askId?.let { "/" + android.net.Uri.encode(it) }.orEmpty()
+            askId?.let { "/" + encodeAskId(it) }.orEmpty()
 
     /** IMP-129: per-ask data URI for the WaitingInput Reply action, so a
      *  superseded notification's reply PendingIntent is never rebound to a
      *  newer ask. Null askId yields a generic (unstamped) URI. */
     fun replyData(askId: String?): String =
-        "shiina-confirm://reply/" + (askId?.let { android.net.Uri.encode(it) } ?: "generic")
+        "shiina-confirm://reply/" + (askId?.let { encodeAskId(it) } ?: "generic")
 
     /** Stale-tap predicate: a stamped askId that is not the live askId is
      *  stale. Unstamped intents (legacy callers) pass. */

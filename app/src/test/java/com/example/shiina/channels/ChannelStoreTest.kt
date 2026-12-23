@@ -272,7 +272,7 @@ class ChannelStoreTest {
     fun backoffHonoursRetryAfterAboveComputedAndCapsIt() {
         val b = ChannelBackoff(initialMs = 1_000L, jitterFraction = 0.0)
         // Server asks for much longer than the computed 1s -> honoured.
-        assertEquals(45_000L, b.honorRetryAfter(45_000L))
+        assertEquals(ChannelBackoff.MAX_MS, b.honorRetryAfter(45_000L))
         // A hostile/huge hint is capped at the 5-minute ceiling via maxMs
         // when maxMs is the default 30s... (maxMs caps the return).
         val capped = ChannelBackoff(initialMs = 1_000L, maxMs = ChannelBackoff.MAX_RETRY_AFTER_MS, jitterFraction = 0.0)

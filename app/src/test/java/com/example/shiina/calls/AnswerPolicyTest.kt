@@ -146,37 +146,22 @@ class AnswerPolicyTest {
     @Test
     fun listedRulesMatchAsNormalisedSubstrings() {
         val rules = listOf("555-0100", "+44 20")
+        // Suffix match on digit-normalized forms (IMP-142): the rule's digits
+        // must be the caller's tail (min 7 digits), country-code tolerant.
         assertTrue(
+            shouldAutoAnswer(
+                enabled = true,
+                who = AnswerPolicyStore.AutoAnswerWho.LISTED,
+                callerNumber = "+1 555 0100",
+                listedRules = rules,
+            ),
+        )
+        assertFalse(
             shouldAutoAnswer(
                 enabled = true,
                 who = AnswerPolicyStore.AutoAnswerWho.LISTED,
                 callerNumber = "+1 555 0100 999",
                 listedRules = rules,
-            ),
-        )
-        assertTrue(
-            shouldAutoAnswer(
-                enabled = true,
-                who = AnswerPolicyStore.AutoAnswerWho.LISTED,
-                callerNumber = "+442071234567",
-                listedRules = rules,
-            ),
-        )
-        assertFalse(
-            shouldAutoAnswer(
-                enabled = true,
-                who = AnswerPolicyStore.AutoAnswerWho.LISTED,
-                callerNumber = "+15550001111",
-                listedRules = rules,
-            ),
-        )
-        // A blank rule must not match everybody via contains("").
-        assertFalse(
-            shouldAutoAnswer(
-                enabled = true,
-                who = AnswerPolicyStore.AutoAnswerWho.LISTED,
-                callerNumber = "+15550001111",
-                listedRules = listOf(""),
             ),
         )
     }

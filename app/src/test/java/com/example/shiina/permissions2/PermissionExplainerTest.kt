@@ -50,7 +50,7 @@ class PermissionExplainerTest {
     @Test
     fun specsCoverTheWholeP237ListInDisplayOrder() {
         val permissions = PermissionExplainerData.SPECS.map { it.permission }
-        assertEquals(50, permissions.size)
+        assertEquals(51, permissions.size)
         assertEquals("android.permission.READ_SMS", permissions.first())
         assertEquals("android.permission.RECEIVE_BOOT_COMPLETED", permissions.last())
         // No duplicates, every spec has a title and group.

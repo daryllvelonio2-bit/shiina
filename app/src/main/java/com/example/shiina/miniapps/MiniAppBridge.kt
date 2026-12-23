@@ -439,8 +439,13 @@ class MiniAppBridge(
         /** IMP-123: the only origin allowed to call the bridge. */
         fun isBridgeOrigin(url: String?): Boolean {
             if (url.isNullOrBlank()) return false
-            val u = runCatching { Uri.parse(url) }.getOrNull() ?: return false
-            return u.scheme == "https" && u.host == MiniAppWebSetup.APP_HOST
+            // Manual parse (android Uri is a stub on the JVM): scheme://host[:port]/...
+            val sep = url.indexOf("://")
+            if (sep <= 0) return false
+            val scheme = url.substring(0, sep)
+            val rest = url.substring(sep + 3)
+            val host = rest.substringBefore('/').substringBefore(':')
+            return scheme == "https" && host == APP_HOST
         }
         private val ACTIVE_EXT = setOf(
             "html", "htm", "xhtml", "xht", "shtml", "svg", "svgz", "xml", "xsl", "xslt", "mht", "mhtml", "hta",
