@@ -236,6 +236,7 @@ fun WorkerDetailPage(
                                 Text(
                                     w.description.ifBlank { "No description yet — Shiina won't know when to use this worker." },
                                     style = ShiinaType.Body, color = if (w.description.isBlank()) c.ink3 else c.ink,
+                                    modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { editingInfo = true },
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
@@ -295,9 +296,9 @@ fun WorkerDetailPage(
                             Text(text, style = ShiinaType.Hint, color = c.ink2, maxLines = 1, modifier = Modifier.weight(1f))
                             Icon(
                                 ShiinaIcons.Close, contentDescription = "Cancel queued job", tint = c.ink3,
-                                modifier = Modifier.size(16.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                modifier = Modifier.size(48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) {
                                     state.cancelQueuedWorkerJob(workerId, index)
-                                }.padding(2.dp),
+                                }.padding(16.dp),
                             )
                         }
                     }
