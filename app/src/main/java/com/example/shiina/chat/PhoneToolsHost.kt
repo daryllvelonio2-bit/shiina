@@ -562,7 +562,7 @@ class AndroidSelfConfig(private val context: Context) : SelfConfig {
             }
             KEY_THEME -> {
                 val mode = ThemeMode.entries.firstOrNull { it.name.equals(v, true) }
-                    ?: return "appearance is one of system, light, dark, custom"
+                    ?: return "appearance is one of system, light, dark, custom, gradient"
                 com.example.shiina.ui.theme.ThemeStore.saveMode(appContext, mode)
                 null
             }

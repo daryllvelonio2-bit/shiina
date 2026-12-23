@@ -1941,7 +1941,7 @@ fun NextTurnSheet(
                 style = ShiinaType.Caption, color = c.ink3,
             )
             Spacer(Modifier.height(12.dp))
-            // IMP-162: 1-tap model presets (Main+Light+Vision+effort+persona).
+            // IMP-162: 1-tap model presets (Main+Light+Vision+Decision+effort+persona).
             // Applying writes the whole preset atomically before this returns.
             val presetContext = LocalContext.current
             var presetTick by remember { mutableStateOf(0) }
@@ -1951,10 +1951,15 @@ fun NextTurnSheet(
                 Column {
                     val profiles = remember(presetTick) { ModelProfiles.load(presetContext) }
                     profiles.forEachIndexed { idx, profile ->
+                        val isPresetActive = remember(presetTick, profile.name) {
+                            ModelProfiles.isActive(presetContext, profile)
+                        }
                         val subtitle = listOfNotNull(
+                            profile.description,
                             profile.mainModel,
                             profile.lightModel,
                             profile.visionModel,
+                            profile.decisionModel,
                             profile.personaName,
                         ).joinToString(" · ").ifBlank { "Default picks" }
                         Row(
@@ -1970,6 +1975,10 @@ fun NextTurnSheet(
                             Column(Modifier.weight(1f)) {
                                 Text(profile.name, style = ShiinaType.Body, color = c.ink)
                                 Text(subtitle, style = ShiinaType.Caption, color = c.ink3)
+                            }
+                            if (isPresetActive) {
+                                Text("Active", style = ShiinaType.Body, color = c.accent)
+                                Spacer(Modifier.width(8.dp))
                             }
                             Text("Apply", style = ShiinaType.Body, color = c.accent)
                         }

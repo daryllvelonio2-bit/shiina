@@ -53,4 +53,31 @@ class AppearanceContrastTest {
         assertEquals(1f, Appearance.effectiveLuminance(1f, 0f, effectiveDark = true), 0.001f)
         assertEquals(0f, Appearance.effectiveLuminance(0f, 0.5f, effectiveDark = true), 0.001f)
     }
+
+    @Test fun gradientLuminanceAveragesEndpoints() {
+        assertEquals(0.5f, Appearance.gradientLuminance(255, 255, 255, 0, 0, 0)!!, 0.001f)
+        assertEquals(1f, Appearance.gradientLuminance(255, 255, 255, 255, 255, 255)!!, 0.001f)
+        assertNull(Appearance.gradientLuminance(null, 0, 0, 0, 0, 0))
+        assertNull(Appearance.gradientLuminance(0, 0, 0, 0, 0, null))
+        // gradient polarity follows the same threshold as a custom image
+        assertTrue(Appearance.isDarkImage(Appearance.gradientLuminance(0, 0, 0, 0, 0, 0)!!))
+        assertFalse(Appearance.isDarkImage(Appearance.gradientLuminance(255, 255, 255, 255, 255, 255)!!))
+    }
+
+    @Test fun gradientModeResolvesAndScrims() {
+        assertTrue(Appearance.resolveEffectiveDark(AppearanceMode.GRADIENT, systemDark = false, imageLuminance = 0.1f))
+        assertFalse(Appearance.resolveEffectiveDark(AppearanceMode.GRADIENT, systemDark = true, imageLuminance = 0.9f))
+        assertTrue(Appearance.resolveEffectiveDark(AppearanceMode.GRADIENT, systemDark = true, imageLuminance = null))
+        assertTrue(Appearance.scrimAlpha(AppearanceMode.GRADIENT, systemDark = false, imageLuminance = 0.5f) > 0f)
+        assertEquals(0f, Appearance.scrimAlpha(AppearanceMode.GRADIENT, systemDark = false, imageLuminance = null), 0.001f)
+    }
+
+    @Test fun cropPositionAndGradientAngleClamps() {
+        assertEquals(0f, Appearance.clampCropPosition(-0.5f), 0.001f)
+        assertEquals(1f, Appearance.clampCropPosition(1.5f), 0.001f)
+        assertEquals(0.5f, Appearance.clampCropPosition(0.5f), 0.001f)
+        assertEquals(0f, Appearance.clampGradientAngle(-10f), 0.001f)
+        assertEquals(360f, Appearance.clampGradientAngle(720f), 0.001f)
+        assertEquals(135f, Appearance.clampGradientAngle(135f), 0.001f)
+    }
 }

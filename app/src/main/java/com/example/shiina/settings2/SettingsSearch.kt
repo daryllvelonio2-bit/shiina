@@ -360,6 +360,11 @@ object SettingsSearchIndex {
         inPage(SettingsPage.Sandbox, SettingsFocusKey.SANDBOX_USAGE, "Sandbox usage", listOf("Advanced", "Sandbox"), SettingsRequirement.Sandbox),
         inPage(SettingsPage.Sandbox, SettingsFocusKey.SANDBOX_RESET, "Reset sandbox workspace", listOf("Advanced", "Sandbox"), SettingsRequirement.Sandbox),
         pageEntry(SettingsPage.SelfCheck),
+        SettingsSearchEntry(
+            "readiness", SettingsSearchDestination.Page(SettingsPage.SelfCheck),
+            "Readiness", listOf("Self-check"), SettingsRequirement.Recovery,
+            aliases = listOf("readiness score", "permission health", "transport health", "fix next", "wizard"),
+        ),
         pageEntry(SettingsPage.Developer),
         pageEntry(SettingsPage.RunStats),
 

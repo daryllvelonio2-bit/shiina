@@ -86,4 +86,70 @@ class ReadinessGroupsTest {
         assertEquals(1, groups.size)
         assertEquals(ReadinessCapability.Chat, groups.single().capability)
     }
+
+    // --- IMP-163 wizard: transport/health rows and the combined score ---
+
+    @Test
+    fun healthRowsCoverStorageTransportNetworkProvider() {
+        val rows = healthRows(
+            storageAvailable = 1024L * 1024 * 1024,
+            shizukuInstalled = true,
+            shizukuReady = false,
+            wirelessOn = true,
+            online = true,
+            providerSaved = true,
+        )
+        assertEquals(listOf("storage", "shizuku", "network", "provider"), rows.map { it.id })
+        // Wireless on counts the Shizuku/wireless row ready without Shizuku.
+        assertTrue(rows.all { it.ready })
+        assertEquals("Wireless debugging on", rows[1].detail)
+    }
+
+    @Test
+    fun healthRowsDistinguishShizukuInstallState() {
+        val notRunning = healthRows(
+            storageAvailable = -1,
+            shizukuInstalled = true,
+            shizukuReady = false,
+            wirelessOn = false,
+            online = false,
+            providerSaved = false,
+        )
+        assertEquals("Shizuku installed, not ready", notRunning[1].detail)
+        assertEquals(false, notRunning[1].ready)
+        assertEquals("Unknown", notRunning[0].detail)
+        val absent = healthRows(
+            storageAvailable = 0,
+            shizukuInstalled = false,
+            shizukuReady = false,
+            wirelessOn = null,
+            online = false,
+            providerSaved = false,
+        )
+        assertEquals("No wireless debugging here", absent[1].detail)
+    }
+
+    @Test
+    fun wizardScoreCountsPermissionsPlusHealth() {
+        val permissions = listOf(row("notifications", true), row("microphone", false))
+        val health = healthRows(
+            storageAvailable = 1,
+            shizukuInstalled = false,
+            shizukuReady = false,
+            wirelessOn = null,
+            online = false,
+            providerSaved = true,
+        )
+        // 1 of 2 permissions + 2 of 4 health = 3 of 6 = 50%.
+        assertEquals(50, wizardPercent(permissions, health))
+        assertEquals(3 to 6, wizardReadyCount(permissions, health))
+        assertEquals(0, wizardPercent(emptyList(), emptyList()))
+    }
+
+    @Test
+    fun storageLabelFormatsBytes() {
+        assertEquals("Unknown", storageLabel(-1))
+        assertEquals("512 B free", storageLabel(512))
+        assertEquals("1.00 MiB free", storageLabel(1024L * 1024))
+    }
 }

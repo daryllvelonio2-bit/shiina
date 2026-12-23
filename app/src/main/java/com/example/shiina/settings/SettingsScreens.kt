@@ -20,6 +20,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,7 +47,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -79,6 +83,8 @@ import com.example.shiina.ui.theme.ShiinaSpacing
 import com.example.shiina.ui.theme.ShiinaAccent
 import com.example.shiina.ui.theme.ShiinaType
 import com.example.shiina.ui.theme.ThemeMode
+import com.example.shiina.core.theme.Appearance
+import com.example.shiina.core.theme.BackgroundKind
 import com.example.shiina.core.model.ListFailure
 import com.example.shiina.core.model.ModelListResult
 import com.example.shiina.memory.MemoryRuntime
@@ -159,6 +165,17 @@ class SettingsState {
     fun bind(context: Context) {
         prefsContext = context.applicationContext
         _snapshot = SettingsPrefs.load(context)
+    }
+
+    /**
+     * IMP-162: re-read the persisted snapshot and main pick after a model
+     * profile was applied outside this state (chat quick switcher or the
+     * profiles section). Without it the Models hub rows kept showing the
+     * pre-preset picks until the next hydration.
+     */
+    fun refreshFromStore(context: Context) {
+        bind(context.applicationContext)
+        ProviderStore.loadMainModel(context)?.let { mainModel = it }
     }
 
     /** Single write path: updates Compose state and persists the new snapshot. */
@@ -362,6 +379,8 @@ fun SettingsHome(
             SettingsHomeRow("Phone operations", icon = ShiinaIcons.Shield) { onPlaceholder("PhoneOps") },
             SettingsHomeRow("Permissions", icon = ShiinaIcons.Grid) { onOpen(SettingsRoute.Permissions) },
             SettingsHomeRow("Self-check", icon = ShiinaIcons.Check) { onPlaceholder("SelfCheck") },
+            // IMP-163: the guided readiness wizard/score screen.
+            SettingsHomeRow("Readiness", icon = ShiinaIcons.Shield) { onPlaceholder("Readiness") },
             SettingsHomeRow("Search all settings", "Every settings page, searchable", icon = ShiinaIcons.Search) { onPlaceholder("SettingsShell") },
             SettingsHomeRow("MCP servers", McpServers.countLabel(mcpCount), icon = ShiinaIcons.Link) { onPlaceholder(Feature.MCP) },
             SettingsHomeRow(
@@ -600,7 +619,7 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
                 value = if (decisionPick == null) "Off" else null,
             ) { onOpenRole("Decision model") }
         }
-        ModelProfilesSection()
+        ModelProfilesSection(onApplied = { state.refreshFromStore(appContext) })
         GroupLabel("Generate")
         GroupCard {
             // A38: generation is real when a model is configured — ChatLoopRunner
@@ -1348,6 +1367,28 @@ fun AppearancePage(
     customEffectiveDark: Boolean = false,
     /** IMP-161: average luminance of the custom image (0..1), for the contrast guard. */
     customLuminance: Float? = null,
+    // IMP-161 studio state, hoisted by ShiinaRoot so edits apply live.
+    backgroundKind: BackgroundKind = BackgroundKind.IMAGE,
+    onBackgroundKind: (BackgroundKind) -> Unit = {},
+    gradientStartArgb: Int = DEFAULT_GRADIENT_START,
+    onGradientStart: (Int) -> Unit = {},
+    gradientEndArgb: Int = DEFAULT_GRADIENT_END,
+    onGradientEnd: (Int) -> Unit = {},
+    gradientAngle: Float = 135f,
+    onGradientAngle: (Float) -> Unit = {},
+    blurDp: Float = 0f,
+    onBlurDp: (Float) -> Unit = {},
+    cropZoom: Float = 1f,
+    onCropZoom: (Float) -> Unit = {},
+    cropX: Float = 0.5f,
+    onCropX: (Float) -> Unit = {},
+    cropY: Float = 0.5f,
+    onCropY: (Float) -> Unit = {},
+    scrimExtra: Float = 0f,
+    onScrimExtra: (Float) -> Unit = {},
+    dimExtra: Float = 0f,
+    onDimExtra: (Float) -> Unit = {},
+    gradientLuminance: Float = 0f,
     onPickImage: () -> Unit = {},
     onRemoveImage: () -> Unit = {},
     focusKey: String? = null,
@@ -1409,18 +1450,58 @@ fun AppearancePage(
             GroupCard(
                 modifier = Modifier.settingsFocus(SettingsFocusKey.BACKGROUND_SKIN, focusKey) { focusY = it },
             ) {
+                StudioBackgroundKindPicker(
+                    selected = backgroundKind,
+                    onSelect = { kind ->
+                        onBackgroundKind(kind)
+                        // Keep mode aligned with the picked kind so the root draws it.
+                        if (kind == BackgroundKind.GRADIENT) onMode(ThemeMode.Gradient)
+                        else onMode(ThemeMode.Custom)
+                    },
+                )
                 Column(Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg)) {
+                    // IMP-161 live preview: the chosen image under the current
+                    // blur, crop zoom/position and scrim, with sample ink text.
                     Box(
-                        modifier = Modifier.fillMaxWidth().height(132.dp)
+                        modifier = Modifier.fillMaxWidth().height(168.dp)
                             .clip(RoundedCornerShape(16.dp)).background(c.fill),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (customPreview != null) {
+                            val zoom = Appearance.clampCropZoom(cropZoom)
+                            var previewModifier = Modifier.fillMaxSize()
+                            if (blurDp > 0f) {
+                                previewModifier = previewModifier.blur(blurDp.dp)
+                            }
+                            if (zoom > 1f) {
+                                val focusX = Appearance.clampCropPosition(cropX)
+                                val focusY = Appearance.clampCropPosition(cropY)
+                                previewModifier = previewModifier.graphicsLayer {
+                                    scaleX = zoom
+                                    scaleY = zoom
+                                    translationX = -size.width * (zoom - 1f) * focusX
+                                    translationY = -size.height * (zoom - 1f) * focusY
+                                }
+                            }
                             Image(
                                 bitmap = customPreview,
                                 contentDescription = "Custom background preview",
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = previewModifier,
                                 contentScale = ContentScale.Crop,
+                            )
+                            val previewScrimAlpha = Appearance.combinedScrimAlpha(
+                                customLuminance?.let { Appearance.scrimAlpha(it, customEffectiveDark) } ?: 0f,
+                                Appearance.combinedScrimAlpha(dimExtra, scrimExtra),
+                            )
+                            Box(
+                                Modifier.fillMaxSize().background(
+                                    (if (customEffectiveDark) Color.Black else Color.White).copy(alpha = previewScrimAlpha),
+                                ),
+                            )
+                            Text(
+                                "Sample text Shiina",
+                                style = ShiinaType.Body, color = c.ink,
+                                modifier = Modifier.padding(horizontal = ShiinaSpacing.xl),
                             )
                         } else {
                             Text(
@@ -1431,93 +1512,68 @@ fun AppearancePage(
                         }
                     }
                     Spacer(Modifier.height(ShiinaSpacing.lg))
-                    // IMP-161: background blur (live on the root background).
-                    var blurDp by remember(context, hasCustomImage) {
-                        mutableStateOf(com.example.shiina.ui.theme.ThemeStore.loadBlurDp(context))
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Blur", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
-                        Text("${blurDp.toInt()}dp", style = ShiinaType.Caption, color = c.ink3)
-                    }
-                    androidx.compose.material3.Slider(
-                        value = blurDp,
-                        onValueChange = { v ->
-                            blurDp = v
-                            com.example.shiina.ui.theme.ThemeStore.saveBlurDp(context, v)
-                        },
-                        valueRange = 0f..24f,
-                        steps = 23,
+                    StudioSlider(
+                        label = "Blur",
+                        valueText = "${Appearance.clampBlurDp(blurDp).toInt()}dp",
+                        fraction = Appearance.clampBlurDp(blurDp) / 24f,
+                        onFraction = { onBlurDp(Appearance.clampBlurDp(it * 24f)) },
                     )
-                    // IMP-161 studio: crop zoom, dim and scrim sliders, all persisted.
-                    var cropZoom by remember(context, hasCustomImage) {
-                        mutableStateOf(com.example.shiina.ui.theme.ThemeStore.loadCropZoom(context))
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Crop", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
-                        Text(String.format(java.util.Locale.US, "%.1fx", cropZoom), style = ShiinaType.Caption, color = c.ink3)
-                    }
-                    androidx.compose.material3.Slider(
-                        value = cropZoom,
-                        onValueChange = { v ->
-                            cropZoom = v
-                            com.example.shiina.ui.theme.ThemeStore.saveCropZoom(context, v)
-                        },
-                        valueRange = 1f..3f,
-                        steps = 19,
+                    Spacer(Modifier.height(ShiinaSpacing.md))
+                    StudioSlider(
+                        label = "Crop zoom",
+                        valueText = String.format(java.util.Locale.US, "%.1fx", Appearance.clampCropZoom(cropZoom)),
+                        fraction = (Appearance.clampCropZoom(cropZoom) - 1f) / 2f,
+                        onFraction = { onCropZoom(Appearance.clampCropZoom(1f + it * 2f)) },
                     )
-                    var dimExtra by remember(context, hasCustomImage) {
-                        mutableStateOf(com.example.shiina.ui.theme.ThemeStore.loadDimExtra(context))
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Dim", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
-                        Text("${(dimExtra * 100).toInt()}%", style = ShiinaType.Caption, color = c.ink3)
-                    }
-                    androidx.compose.material3.Slider(
-                        value = dimExtra,
-                        onValueChange = { v ->
-                            dimExtra = v
-                            com.example.shiina.ui.theme.ThemeStore.saveDimExtra(context, v)
-                        },
-                        valueRange = 0f..1f,
-                        steps = 9,
+                    Spacer(Modifier.height(ShiinaSpacing.md))
+                    StudioSlider(
+                        label = "Position X",
+                        valueText = "${(Appearance.clampCropPosition(cropX) * 100).toInt()}%",
+                        fraction = Appearance.clampCropPosition(cropX),
+                        onFraction = { onCropX(Appearance.clampCropPosition(it)) },
                     )
-                    var scrimExtra by remember(context, hasCustomImage) {
-                        mutableStateOf(com.example.shiina.ui.theme.ThemeStore.loadScrimExtra(context))
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Scrim", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
-                        Text("${(scrimExtra * 100).toInt()}%", style = ShiinaType.Caption, color = c.ink3)
-                    }
-                    androidx.compose.material3.Slider(
-                        value = scrimExtra,
-                        onValueChange = { v ->
-                            scrimExtra = v
-                            com.example.shiina.ui.theme.ThemeStore.saveScrimExtra(context, v)
-                        },
-                        valueRange = 0f..1f,
-                        steps = 9,
+                    Spacer(Modifier.height(ShiinaSpacing.md))
+                    StudioSlider(
+                        label = "Position Y",
+                        valueText = "${(Appearance.clampCropPosition(cropY) * 100).toInt()}%",
+                        fraction = Appearance.clampCropPosition(cropY),
+                        onFraction = { onCropY(Appearance.clampCropPosition(it)) },
+                    )
+                    Spacer(Modifier.height(ShiinaSpacing.md))
+                    StudioSlider(
+                        label = "Dim",
+                        valueText = "${(dimExtra.coerceIn(0f, 1f) * 100).toInt()}%",
+                        fraction = dimExtra.coerceIn(0f, 1f),
+                        onFraction = { onDimExtra(it.coerceIn(0f, 1f)) },
+                    )
+                    Spacer(Modifier.height(ShiinaSpacing.md))
+                    StudioSlider(
+                        label = "Scrim",
+                        valueText = "${(scrimExtra.coerceIn(0f, 1f) * 100).toInt()}%",
+                        fraction = scrimExtra.coerceIn(0f, 1f),
+                        onFraction = { onScrimExtra(it.coerceIn(0f, 1f)) },
                     )
                     // IMP-161 contrast guard: warn when this image under the
                     // current scrim makes text unreadable (WCAG body-text
                     // ratio below 4.5:1), and offer a stronger scrim.
                     val inkArgb = c.ink.toArgb()
-                    val inkLuminance = com.example.shiina.core.theme.Appearance.relativeLuminance(
-                        android.graphics.Color.red(inkArgb),
-                        android.graphics.Color.green(inkArgb),
-                        android.graphics.Color.blue(inkArgb),
+                    val inkLuminance = Appearance.relativeLuminance(
+                        (inkArgb shr 16) and 0xFF,
+                        (inkArgb shr 8) and 0xFF,
+                        inkArgb and 0xFF,
                     )
                     val autoScrim = customLuminance?.let {
-                        com.example.shiina.core.theme.Appearance.scrimAlpha(it, customEffectiveDark)
+                        Appearance.scrimAlpha(it, customEffectiveDark)
                     } ?: 0f
-                    val combinedScrim = com.example.shiina.core.theme.Appearance.combinedScrimAlpha(
+                    val combinedScrim = Appearance.combinedScrimAlpha(
                         autoScrim,
-                        com.example.shiina.core.theme.Appearance.combinedScrimAlpha(dimExtra, scrimExtra),
+                        Appearance.combinedScrimAlpha(dimExtra, scrimExtra),
                     )
-                    val contrastWarning = com.example.shiina.core.theme.Appearance.contrastWarning(
+                    val contrastWarning = Appearance.contrastWarning(
                         customLuminance, combinedScrim, customEffectiveDark, inkLuminance,
                     )
                     if (contrastWarning && customLuminance != null) {
-                        val suggested = com.example.shiina.core.theme.Appearance.suggestedScrimAlpha(
+                        val suggested = Appearance.suggestedScrimAlpha(
                             customLuminance, customEffectiveDark, inkLuminance,
                         )
                         val bump = (suggested - autoScrim).coerceIn(0f, 1f)
@@ -1530,10 +1586,8 @@ fun AppearancePage(
                         Text(
                             "Use stronger scrim",
                             style = ShiinaType.Body, color = c.accent,
-                            modifier = Modifier.clickable {
-                                scrimExtra = bump
-                                com.example.shiina.ui.theme.ThemeStore.saveScrimExtra(context, bump)
-                            }.padding(vertical = ShiinaSpacing.md),
+                            modifier = Modifier.clickable { onScrimExtra(bump) }
+                                .padding(vertical = ShiinaSpacing.md),
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md), verticalAlignment = Alignment.CenterVertically) {
@@ -1564,6 +1618,103 @@ fun AppearancePage(
                         },
                         style = ShiinaType.Caption, color = c.ink3,
                     )
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = mode == ThemeMode.Gradient,
+            enter = fadeIn(tween(SettingsMotion.millis(140))) + expandVertically(tween(SettingsMotion.millis(200))),
+            exit = fadeOut(tween(SettingsMotion.millis(100))) + shrinkVertically(tween(SettingsMotion.millis(160))),
+        ) {
+            GroupLabel("Background gradient")
+            GroupCard(
+                modifier = Modifier.settingsFocus(SettingsFocusKey.BACKGROUND_SKIN, focusKey) { focusY = it },
+            ) {
+                StudioBackgroundKindPicker(
+                    selected = backgroundKind,
+                    onSelect = { kind ->
+                        onBackgroundKind(kind)
+                        if (kind == BackgroundKind.GRADIENT) onMode(ThemeMode.Gradient)
+                        else onMode(ThemeMode.Custom)
+                    },
+                )
+                Column(Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg)) {
+                    // IMP-161 live gradient preview with sample ink text.
+                    val previewInk = if (Appearance.isDarkImage(gradientLuminance)) Color.White else Color(0xFF111827)
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(132.dp)
+                            .clip(RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                Brush.linearGradient(
+                                    colors = listOf(Color(gradientStartArgb), Color(gradientEndArgb)),
+                                ),
+                            ),
+                        )
+                        Text(
+                            "Sample text Shiina",
+                            style = ShiinaType.Body, color = previewInk,
+                            modifier = Modifier.padding(horizontal = ShiinaSpacing.xl),
+                        )
+                    }
+                    Spacer(Modifier.height(ShiinaSpacing.md))
+                    StudioSlider(
+                        label = "Angle",
+                        valueText = "${Appearance.clampGradientAngle(gradientAngle).toInt()}°",
+                        fraction = Appearance.clampGradientAngle(gradientAngle) / 360f,
+                        onFraction = { onGradientAngle(Appearance.clampGradientAngle(it * 360f)) },
+                    )
+                    Spacer(Modifier.height(ShiinaSpacing.md))
+                    StudioColorEditor(
+                        label = "Start color",
+                        argb = gradientStartArgb,
+                        onArgb = onGradientStart,
+                    )
+                    Spacer(Modifier.height(ShiinaSpacing.md))
+                    StudioColorEditor(
+                        label = "End color",
+                        argb = gradientEndArgb,
+                        onArgb = onGradientEnd,
+                    )
+                    Spacer(Modifier.height(ShiinaSpacing.md))
+                    StudioSlider(
+                        label = "Scrim",
+                        valueText = "${(scrimExtra.coerceIn(0f, 1f) * 100).toInt()}%",
+                        fraction = scrimExtra.coerceIn(0f, 1f),
+                        onFraction = { onScrimExtra(it.coerceIn(0f, 1f)) },
+                    )
+                    // IMP-161 contrast guard for the gradient: compare the
+                    // preview ink against the endpoint-mean luminance.
+                    val inkLuminance = Appearance.relativeLuminance(
+                        (previewInk.toArgb() shr 16) and 0xFF,
+                        (previewInk.toArgb() shr 8) and 0xFF,
+                        previewInk.toArgb() and 0xFF,
+                    )
+                    val gradAutoScrim = Appearance.scrimAlpha(gradientLuminance, Appearance.isDarkImage(gradientLuminance))
+                    val gradCombined = Appearance.combinedScrimAlpha(gradAutoScrim, scrimExtra.coerceIn(0f, 1f))
+                    val gradWarning = Appearance.contrastWarning(
+                        gradientLuminance, gradCombined, Appearance.isDarkImage(gradientLuminance), inkLuminance,
+                    )
+                    if (gradWarning) {
+                        val suggested = Appearance.suggestedScrimAlpha(
+                            gradientLuminance, Appearance.isDarkImage(gradientLuminance), inkLuminance,
+                        )
+                        val bump = (suggested - gradAutoScrim).coerceIn(0f, 1f)
+                        Text(
+                            "Warning: text may be hard to read over this gradient. " +
+                                "Try a stronger scrim.",
+                            style = ShiinaType.Caption, color = c.warn,
+                            modifier = Modifier.padding(top = ShiinaSpacing.md),
+                        )
+                        Text(
+                            "Use stronger scrim",
+                            style = ShiinaType.Body, color = c.accent,
+                            modifier = Modifier.clickable { onScrimExtra(bump) }
+                                .padding(vertical = ShiinaSpacing.md),
+                        )
+                    }
                 }
             }
         }
@@ -1702,6 +1853,95 @@ fun AboutPage(version: String, build: String, onBack: () -> Unit, onLicenses: ()
             Spacer(Modifier.height(ShiinaSpacing.md))
             Text("Released under Apache-2.0 license", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onLicenses() }.padding(ShiinaSpacing.sm))
             Text("Shiina by xyn · © 2026", style = ShiinaType.Hint, color = c.ink3)
+        }
+    }
+}
+
+// IMP-161 studio gradient defaults, mirrored in ThemeStore.
+
+const val DEFAULT_GRADIENT_START: Int = 0xFF334155.toInt()
+const val DEFAULT_GRADIENT_END: Int = 0xFF0F766E.toInt()
+
+// Shared labelled slider row for the studio (blur, crop, dim, scrim, angle).
+
+@Composable
+fun StudioSlider(
+    label: String,
+    valueText: String,
+    fraction: Float,
+    onFraction: (Float) -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
+        Text(valueText, style = ShiinaType.Caption, color = c.ink3)
+    }
+    androidx.compose.material3.Slider(
+        value = fraction.coerceIn(0f, 1f),
+        onValueChange = onFraction,
+        valueRange = 0f..1f,
+    )
+}
+
+// Gradient endpoint editor: preset swatches plus R/G/B channel sliders.
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun StudioColorEditor(label: String, argb: Int, onArgb: (Int) -> Unit) {
+    val c = LocalShiinaColors.current
+    val presets = listOf(
+        0xFF334155.toInt(), 0xFF0F766E.toInt(), 0xFF7C3AED.toInt(),
+        0xFFDB2777.toInt(), 0xFFF59E0B.toInt(), 0xFF0A7CFF.toInt(),
+        0xFF111827.toInt(), 0xFFF8FAFC.toInt(),
+    )
+    Text(label, style = ShiinaType.Body, color = c.ink)
+    Spacer(Modifier.height(ShiinaSpacing.md))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md)) {
+        presets.forEach { preset ->
+            Box(
+                modifier = Modifier.size(36.dp).clip(CircleShape)
+                    .background(Color(preset))
+                    .clickable { onArgb(preset) },
+            )
+        }
+    }
+    Spacer(Modifier.height(ShiinaSpacing.md))
+    val red = (argb shr 16) and 0xFF
+    val green = (argb shr 8) and 0xFF
+    val blue = argb and 0xFF
+    StudioSlider(
+        label = "Red",
+        valueText = "$red",
+        fraction = red / 255f,
+        onFraction = { onArgb((0xFF shl 24) or ((it * 255f).toInt() shl 16) or ((green and 0xFF) shl 8) or (blue and 0xFF)) },
+    )
+    StudioSlider(
+        label = "Green",
+        valueText = "$green",
+        fraction = green / 255f,
+        onFraction = { onArgb((0xFF shl 24) or ((red and 0xFF) shl 16) or ((it * 255f).toInt() shl 8) or (blue and 0xFF)) },
+    )
+    StudioSlider(
+        label = "Blue",
+        valueText = "$blue",
+        fraction = blue / 255f,
+        onFraction = { onArgb((0xFF shl 24) or ((red and 0xFF) shl 16) or ((green and 0xFF) shl 8) or (it * 255f).toInt()) },
+    )
+}
+
+// Kind picker: photo vs gradient, kept inside the active mode card.
+
+@Composable
+fun StudioBackgroundKindPicker(selected: BackgroundKind, onSelect: (BackgroundKind) -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md),
+        modifier = Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg),
+    ) {
+        SelectChip("Photo", selected = selected == BackgroundKind.IMAGE) {
+            onSelect(BackgroundKind.IMAGE)
+        }
+        SelectChip("Gradient", selected = selected == BackgroundKind.GRADIENT) {
+            onSelect(BackgroundKind.GRADIENT)
         }
     }
 }

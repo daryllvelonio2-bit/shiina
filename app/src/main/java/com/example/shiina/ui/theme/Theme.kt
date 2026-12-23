@@ -46,6 +46,8 @@ data class ShiinaColors(
     /** Scrim colour (with alpha) drawn over a custom background image; transparent otherwise. */
     val customScrim: Color = Color.Transparent,
     val hasCustomBg: Boolean = false,
+    /** IMP-161: true when the root draws the studio gradient instead of an image. */
+    val hasGradientBg: Boolean = false,
 ) {
     /**
      * IMP-036: unified switch-thumb token, derived from [surface] rather than
@@ -89,6 +91,15 @@ data class ShiinaColors(
         answer = if (answer.alpha > 0.5f) answer.copy(alpha = 0.88f) else answer,
         customScrim = scrim,
         hasCustomBg = true,
+    )
+
+    /** IMP-161 gradient variant: page transparent, cards readable on 88% surface. */
+    fun withGradientBg(scrim: Color): ShiinaColors = copy(
+        bg = Color.Transparent,
+        surface = surface.copy(alpha = 0.88f),
+        answer = if (answer.alpha > 0.5f) answer.copy(alpha = 0.88f) else answer,
+        customScrim = scrim,
+        hasGradientBg = true,
     )
 
     val isDarkBg: Boolean get() = darkEffective
@@ -141,7 +152,7 @@ fun darkColors(accent: Color = Color(0xFF3D97FF)): ShiinaColors {
 
 enum class ThemeMode(val label: String) {
     System("Follow the system"), Light("Always light"), Dark("Always dark"),
-    Custom("Custom image")
+    Custom("Custom image"), Gradient("Custom gradient")
 }
 
 enum class ShiinaAccent(val label: String, val light: Color, val dark: Color) {
@@ -200,6 +211,7 @@ fun ShiinaTheme(
     chat: Boolean = false,
     hasCustomBg: Boolean = false,
     customScrim: Color = Color.Transparent,
+    hasGradientBg: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val base = if (darkTheme) darkColors(accent.dark) else lightColors(accent.light)
@@ -208,7 +220,11 @@ fun ShiinaTheme(
         plainList -> base.forPlainList()
         else -> base
     }
-    val colors = if (hasCustomBg) themed.withCustomBg(customScrim) else themed
+    val colors = when {
+        hasGradientBg -> themed.withGradientBg(customScrim)
+        hasCustomBg -> themed.withCustomBg(customScrim)
+        else -> themed
+    }
     val scheme = if (darkTheme) darkColorScheme(
         primary = colors.ink, onPrimary = colors.surface,
         secondary = colors.ink, onSecondary = colors.surface,

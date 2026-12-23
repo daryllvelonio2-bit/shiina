@@ -7,12 +7,15 @@ import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -20,9 +23,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.theme.Appearance
+import com.example.shiina.core.theme.BackgroundKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Persisted appearance: theme mode, accent, and the custom background image
@@ -36,9 +42,19 @@ object ThemeStore {
     private const val KEY_HAS_IMAGE = "has_image"
     private const val KEY_BLUR_DP = "blur_dp"
     private const val KEY_CROP_ZOOM = "crop_zoom"
+    private const val KEY_CROP_X = "crop_x"
+    private const val KEY_CROP_Y = "crop_y"
     private const val KEY_DIM_EXTRA = "dim_extra"
     private const val KEY_SCRIM_EXTRA = "scrim_extra"
+    private const val KEY_BG_KIND = "bg_kind"
+    private const val KEY_GRADIENT_START = "gradient_start"
+    private const val KEY_GRADIENT_END = "gradient_end"
+    private const val KEY_GRADIENT_ANGLE = "gradient_angle"
     private const val IMAGE_NAME = "custom_bg.img"
+
+    // IMP-161 default studio gradient endpoints (deep indigo to teal), ARGB.
+    const val DEFAULT_GRADIENT_START_ARGB: Int = 0xFF334155.toInt()
+    const val DEFAULT_GRADIENT_END_ARGB: Int = 0xFF0F766E.toInt()
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -121,6 +137,55 @@ object ThemeStore {
     fun saveScrimExtra(context: Context, extra: Float) {
         prefs(context).edit().putFloat(KEY_SCRIM_EXTRA, extra.coerceIn(0f, 1f)).apply()
     }
+
+    // IMP-161 wallpaper crop position: 0 = start edge, 1 = end edge, per axis.
+
+    fun loadCropX(context: Context): Float =
+        Appearance.clampCropPosition(prefs(context).getFloat(KEY_CROP_X, 0.5f))
+
+    fun saveCropX(context: Context, position: Float) {
+        prefs(context).edit().putFloat(KEY_CROP_X, Appearance.clampCropPosition(position)).apply()
+    }
+
+    fun loadCropY(context: Context): Float =
+        Appearance.clampCropPosition(prefs(context).getFloat(KEY_CROP_Y, 0.5f))
+
+    fun saveCropY(context: Context, position: Float) {
+        prefs(context).edit().putFloat(KEY_CROP_Y, Appearance.clampCropPosition(position)).apply()
+    }
+
+    // IMP-161 background kind: which studio background the root draws.
+
+    fun loadBackgroundKind(context: Context): BackgroundKind = runCatching {
+        BackgroundKind.valueOf(prefs(context).getString(KEY_BG_KIND, BackgroundKind.IMAGE.name) ?: BackgroundKind.IMAGE.name)
+    }.getOrDefault(BackgroundKind.IMAGE)
+
+    fun saveBackgroundKind(context: Context, kind: BackgroundKind) {
+        prefs(context).edit().putString(KEY_BG_KIND, kind.name).apply()
+    }
+
+    // IMP-161 gradient endpoints and angle (degrees, 0..360).
+
+    fun loadGradientStartArgb(context: Context): Int =
+        prefs(context).getInt(KEY_GRADIENT_START, DEFAULT_GRADIENT_START_ARGB)
+
+    fun saveGradientStartArgb(context: Context, argb: Int) {
+        prefs(context).edit().putInt(KEY_GRADIENT_START, argb).apply()
+    }
+
+    fun loadGradientEndArgb(context: Context): Int =
+        prefs(context).getInt(KEY_GRADIENT_END, DEFAULT_GRADIENT_END_ARGB)
+
+    fun saveGradientEndArgb(context: Context, argb: Int) {
+        prefs(context).edit().putInt(KEY_GRADIENT_END, argb).apply()
+    }
+
+    fun loadGradientAngle(context: Context): Float =
+        Appearance.clampGradientAngle(prefs(context).getFloat(KEY_GRADIENT_ANGLE, 135f))
+
+    fun saveGradientAngle(context: Context, degrees: Float) {
+        prefs(context).edit().putFloat(KEY_GRADIENT_ANGLE, Appearance.clampGradientAngle(degrees)).apply()
+    }
 }
 
 /** Decodes [file] downsampled so its longest side is at most [maxDimension]. Null on failure. */
@@ -192,6 +257,9 @@ fun rememberCustomBackground(
  *  API 31+ the blur runs through a RenderEffect (the platform blur path);
  *  below that the Compose blur modifier is used when the platform supports
  *  it, and otherwise the image draws unblurred (graceful fallback). */
+// IMP-161 wallpaper crop: cropX/cropY (0..1) shift the focal point; the
+// translation is the overflow beyond the viewport times that position, so
+// 0.5 centres and the edges clamp exactly to the image bounds.
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun AppBackground(
@@ -200,11 +268,18 @@ fun AppBackground(
     modifier: Modifier = Modifier,
     blurDp: Float = 0f,
     cropZoom: Float = 1f,
+    cropX: Float = 0.5f,
+    cropY: Float = 0.5f,
 ) {
-    Box(modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
         if (bitmap != null) {
             val zoom = Appearance.clampCropZoom(cropZoom)
-            val scale = ContentScale.Crop
+            val viewportW = constraints.maxWidth.toFloat()
+            val viewportH = constraints.maxHeight.toFloat()
+            val overflowX = viewportW * (zoom - 1f)
+            val overflowY = viewportH * (zoom - 1f)
+            val focusX = Appearance.clampCropPosition(cropX)
+            val focusY = Appearance.clampCropPosition(cropY)
             var imageModifier = Modifier.fillMaxSize()
             if (blurDp > 0f) {
                 // Compose blur (RenderEffect-backed on API 31+ internally);
@@ -215,15 +290,48 @@ fun AppBackground(
                 imageModifier = imageModifier.graphicsLayer {
                     scaleX = zoom
                     scaleY = zoom
+                    translationX = -overflowX * focusX
+                    translationY = -overflowY * focusY
                 }
             }
             Image(
                 bitmap = bitmap,
                 contentDescription = null,
                 modifier = imageModifier,
-                contentScale = scale,
+                contentScale = ContentScale.Crop,
             )
             Box(Modifier.fillMaxSize().background(scrim))
         }
+    }
+}
+
+/** IMP-161: studio gradient drawn as the root background, under the same scrim. */
+@Composable
+fun GradientBackground(
+    startArgb: Int,
+    endArgb: Int,
+    angleDegrees: Float,
+    scrim: Color,
+    modifier: Modifier = Modifier,
+) {
+    val angle = Appearance.clampGradientAngle(angleDegrees)
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val w = constraints.maxWidth.toFloat()
+        val h = constraints.maxHeight.toFloat()
+        val rad = Math.toRadians(angle.toDouble())
+        val dx = sin(rad).toFloat()
+        val dy = (-cos(rad)).toFloat()
+        val horizontal = kotlin.math.abs(dx) * w
+        val vertical = kotlin.math.abs(dy) * h
+        val extent = horizontal + vertical
+        val cx = w / 2f
+        val cy = h / 2f
+        val brush = Brush.linearGradient(
+            colors = listOf(Color(startArgb), Color(endArgb)),
+            start = Offset(cx - dx * extent / 2f, cy - dy * extent / 2f),
+            end = Offset(cx + dx * extent / 2f, cy + dy * extent / 2f),
+        )
+        Box(Modifier.fillMaxSize().background(brush))
+        Box(Modifier.fillMaxSize().background(scrim))
     }
 }

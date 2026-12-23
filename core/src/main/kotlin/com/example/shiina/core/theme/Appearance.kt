@@ -5,7 +5,10 @@ package com.example.shiina.core.theme
  * supplies the system-dark flag and the sampled image luminance (0..1,
  * Rec.601 luma) and renders the result.
  */
-enum class AppearanceMode { SYSTEM, LIGHT, DARK, CUSTOM }
+enum class AppearanceMode { SYSTEM, LIGHT, DARK, CUSTOM, GRADIENT }
+
+/** What the root background draws: a flat theme colour, the custom photo, or the studio gradient. */
+enum class BackgroundKind { IMAGE, GRADIENT }
 
 object Appearance {
 
@@ -44,6 +47,8 @@ object Appearance {
         AppearanceMode.DARK -> true
         AppearanceMode.CUSTOM ->
             if (imageLuminance == null) systemDark else isDarkImage(imageLuminance)
+        AppearanceMode.GRADIENT ->
+            if (imageLuminance == null) systemDark else isDarkImage(imageLuminance)
     }
 
     /**
@@ -63,7 +68,8 @@ object Appearance {
         systemDark: Boolean,
         imageLuminance: Float?,
     ): Float {
-        if (mode != AppearanceMode.CUSTOM || imageLuminance == null) return 0f
+        if (mode != AppearanceMode.CUSTOM && mode != AppearanceMode.GRADIENT) return 0f
+        if (imageLuminance == null) return 0f
         val dark = resolveEffectiveDark(mode, systemDark, imageLuminance)
         return scrimAlpha(imageLuminance, dark)
     }
@@ -146,4 +152,28 @@ object Appearance {
 
     /** Clamp a blur slider (dp) into its studio range. */
     fun clampBlurDp(dp: Float): Float = dp.coerceIn(0f, 24f)
+
+    // IMP-161 gradient studio: endpoint luminance drives polarity and scrim.
+    // Channels are plain 0..255 ints so the rules stay testable on the JVM.
+
+    /** Rec.601 luma of two endpoints, averaged; null when either is missing. */
+    fun gradientLuminance(
+        startRed: Int?,
+        startGreen: Int?,
+        startBlue: Int?,
+        endRed: Int?,
+        endGreen: Int?,
+        endBlue: Int?,
+    ): Float? {
+        if (startRed == null || startGreen == null || startBlue == null ||
+            endRed == null || endGreen == null || endBlue == null
+        ) return null
+        return (luminance(startRed, startGreen, startBlue) + luminance(endRed, endGreen, endBlue)) / 2f
+    }
+
+    /** Clamp a crop-position slider (0 = start, 1 = end) into range. */
+    fun clampCropPosition(position: Float): Float = position.coerceIn(0f, 1f)
+
+    /** Clamp a gradient-angle slider (degrees) into range. */
+    fun clampGradientAngle(degrees: Float): Float = degrees.coerceIn(0f, 360f)
 }

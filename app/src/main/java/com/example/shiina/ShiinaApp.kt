@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -143,7 +144,9 @@ import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.core.chat.ChatTitles
 import com.example.shiina.core.theme.Appearance
 import com.example.shiina.core.theme.AppearanceMode
+import com.example.shiina.core.theme.BackgroundKind
 import com.example.shiina.ui.theme.AppBackground
+import com.example.shiina.ui.theme.GradientBackground
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaAccent
 import com.example.shiina.ui.theme.ShiinaTheme
@@ -164,7 +167,7 @@ import kotlinx.coroutines.launch
 // (language picker inline as its Language group), so saved stacks and any
 // external Route.Language target keep resolving — to the same page, with
 // the APP_LANGUAGE focus param carried through. Canonical: Route.Appearance.
-enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, ActiveCall, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder, OutgoingCall, ModelsParity, Recommendations, Sandbox }
+enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Readiness, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, ActiveCall, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder, OutgoingCall, ModelsParity, Recommendations, Sandbox }
 
 /** Intents MainActivity hands to the root (share-in, self-screen): offered in onCreate/onNewIntent, consumed once each by the root's collector. A channel (not a polled slot) so the root never busy-polls and no intent arriving mid-handling is overwritten. */
 object PendingIntents {
@@ -176,7 +179,7 @@ data class NavEntry(val route: Route, val param: String = "")
 private val PLAIN_ROUTES = setOf(
     Route.Settings, Route.Advanced, Route.Models, Route.Providers, Route.AddProvider, Route.VendorDetail, Route.VendorForm, Route.FreeDownload,
     Route.RolePicker, Route.Permissions, Route.PhoneControl, Route.PhoneOps, Route.AppAccess, Route.AppPace,
-    Route.SelfCheck, Route.Appearance, Route.Language, Route.About, Route.Licenses,
+    Route.SelfCheck, Route.Readiness, Route.Appearance, Route.Language, Route.About, Route.Licenses,
     Route.PhoneSetup, Route.PermissionsSetup, Route.Feature,
     Route.SavedTasks, Route.Plans, Route.Files, Route.Browser, Route.MiniApps, Route.Calls, Route.Teach,
     Route.Terminal, Route.RunDetail, Route.HowItWent,
@@ -205,28 +208,107 @@ fun ShiinaRoot() {
     fun updateMode(m: ThemeMode) { themeMode = m; ThemeStore.saveMode(context, m) }
     fun updateAccent(a: ShiinaAccent) { accent = a; ThemeStore.saveAccent(context, a) }
 
+    // IMP-161: live studio state, hoisted so slider moves apply to the root
+    // background immediately (persisted via ThemeStore on every change).
+    var backgroundKind by remember {
+        mutableStateOf(ThemeStore.loadBackgroundKind(context))
+    }
+    var gradientStartArgb by remember {
+        mutableIntStateOf(ThemeStore.loadGradientStartArgb(context))
+    }
+    var gradientEndArgb by remember {
+        mutableIntStateOf(ThemeStore.loadGradientEndArgb(context))
+    }
+    var gradientAngle by remember {
+        mutableFloatStateOf(ThemeStore.loadGradientAngle(context))
+    }
+    var blurDp by remember { mutableFloatStateOf(ThemeStore.loadBlurDp(context)) }
+    var cropZoom by remember { mutableFloatStateOf(ThemeStore.loadCropZoom(context)) }
+    var cropX by remember { mutableFloatStateOf(ThemeStore.loadCropX(context)) }
+    var cropY by remember { mutableFloatStateOf(ThemeStore.loadCropY(context)) }
+    var scrimExtra by remember { mutableFloatStateOf(ThemeStore.loadScrimExtra(context)) }
+    var dimExtra by remember { mutableFloatStateOf(ThemeStore.loadDimExtra(context)) }
+
+    fun updateBackgroundKind(kind: BackgroundKind) {
+        backgroundKind = kind
+        ThemeStore.saveBackgroundKind(context, kind)
+    }
+    fun updateGradientStart(argb: Int) {
+        gradientStartArgb = argb
+        ThemeStore.saveGradientStartArgb(context, argb)
+    }
+    fun updateGradientEnd(argb: Int) {
+        gradientEndArgb = argb
+        ThemeStore.saveGradientEndArgb(context, argb)
+    }
+    fun updateGradientAngle(degrees: Float) {
+        gradientAngle = Appearance.clampGradientAngle(degrees)
+        ThemeStore.saveGradientAngle(context, gradientAngle)
+    }
+    fun updateBlur(dp: Float) {
+        blurDp = Appearance.clampBlurDp(dp)
+        ThemeStore.saveBlurDp(context, blurDp)
+    }
+    fun updateCropZoom(zoom: Float) {
+        cropZoom = Appearance.clampCropZoom(zoom)
+        ThemeStore.saveCropZoom(context, cropZoom)
+    }
+    fun updateCropX(position: Float) {
+        cropX = Appearance.clampCropPosition(position)
+        ThemeStore.saveCropX(context, cropX)
+    }
+    fun updateCropY(position: Float) {
+        cropY = Appearance.clampCropPosition(position)
+        ThemeStore.saveCropY(context, cropY)
+    }
+    fun updateScrimExtra(extra: Float) {
+        scrimExtra = extra.coerceIn(0f, 1f)
+        ThemeStore.saveScrimExtra(context, scrimExtra)
+    }
+    fun updateDimExtra(extra: Float) {
+        dimExtra = extra.coerceIn(0f, 1f)
+        ThemeStore.saveDimExtra(context, dimExtra)
+    }
+
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
     val coreMode = when (themeMode) {
         ThemeMode.System -> AppearanceMode.SYSTEM
         ThemeMode.Light -> AppearanceMode.LIGHT
         ThemeMode.Dark -> AppearanceMode.DARK
         ThemeMode.Custom -> AppearanceMode.CUSTOM
+        ThemeMode.Gradient -> AppearanceMode.GRADIENT
     }
-    val effectiveDark = Appearance.resolveEffectiveDark(coreMode, systemDark, bgLuminance)
-    val hasCustomBg = themeMode == ThemeMode.Custom && bgBitmap != null && bgLuminance != null
+    // IMP-161: gradient background luminance is the mean of its endpoint
+    // luminances; it drives polarity and the readability scrim like an image.
+    val gradientLuminance = Appearance.gradientLuminance(
+        Appearance.luminance(
+            (gradientStartArgb shr 16) and 0xFF,
+            (gradientStartArgb shr 8) and 0xFF,
+            gradientStartArgb and 0xFF,
+        ),
+        Appearance.luminance(
+            (gradientEndArgb shr 16) and 0xFF,
+            (gradientEndArgb shr 8) and 0xFF,
+            gradientEndArgb and 0xFF,
+        ),
+    )
+    val studioLuminance = when (backgroundKind) {
+        BackgroundKind.GRADIENT -> gradientLuminance
+        BackgroundKind.IMAGE -> bgLuminance
+    }
+    val effectiveDark = Appearance.resolveEffectiveDark(coreMode, systemDark, studioLuminance)
+    val hasCustomBg = themeMode == ThemeMode.Custom &&
+        backgroundKind == BackgroundKind.IMAGE && bgBitmap != null && bgLuminance != null
+    val hasGradientBg = themeMode == ThemeMode.Gradient &&
+        backgroundKind == BackgroundKind.GRADIENT
     // IMP-161: the studio dim/scrim sliders bump the automatic scrim; the
     // contrast guard in AppearancePage offers a stronger scrim when the
     // combined alpha still fails WCAG for the ink in use.
-    val studioScrimExtra = remember(context, bgVersion) {
-        Appearance.combinedScrimAlpha(
-            ThemeStore.loadDimExtra(context),
-            ThemeStore.loadScrimExtra(context),
-        )
-    }
+    val studioScrimExtra = Appearance.combinedScrimAlpha(dimExtra, scrimExtra)
     val scrimColor = (if (effectiveDark) Color.Black else Color.White)
         .copy(
             alpha = Appearance.combinedScrimAlpha(
-                Appearance.scrimAlpha(coreMode, systemDark, bgLuminance),
+                Appearance.scrimAlpha(coreMode, systemDark, studioLuminance),
                 studioScrimExtra,
             ),
         )
@@ -853,6 +935,7 @@ fun ShiinaRoot() {
         plainList = current.route in PLAIN_ROUTES,
         chat = current.route == Route.Chat,
         hasCustomBg = hasCustomBg,
+        hasGradientBg = hasGradientBg,
         customScrim = scrimColor,
     ) {
         val c = LocalShiinaColors.current
@@ -864,12 +947,27 @@ fun ShiinaRoot() {
                 w.navigationBarColor = c.bg.toArgb()
             }
         }
-        Box(Modifier.fillMaxSize().background(if (hasCustomBg) Color.Transparent else c.bg)) {
-            AppBackground(
-                bitmap = if (hasCustomBg) bgBitmap else null, scrim = scrimColor,
-                blurDp = remember(context, bgVersion) { ThemeStore.loadBlurDp(context) },
-                cropZoom = remember(context, bgVersion) { ThemeStore.loadCropZoom(context) },
-            )
+        Box(
+            Modifier.fillMaxSize().background(
+                if (hasCustomBg || hasGradientBg) Color.Transparent else c.bg,
+            ),
+        ) {
+            when {
+                hasGradientBg -> GradientBackground(
+                    startArgb = gradientStartArgb,
+                    endArgb = gradientEndArgb,
+                    angleDegrees = gradientAngle,
+                    scrim = scrimColor,
+                )
+                hasCustomBg -> AppBackground(
+                    bitmap = bgBitmap, scrim = scrimColor,
+                    blurDp = blurDp,
+                    cropZoom = cropZoom,
+                    cropX = cropX,
+                    cropY = cropY,
+                )
+                else -> Unit
+            }
             if (quitPrompt) {
                 QuitPrompt(
                     stopsWork = chat.working || chat.workingConversationIds.isNotEmpty(),
@@ -1180,6 +1278,7 @@ fun ShiinaRoot() {
                             when (key) {
                                 "PhoneOps" -> push(Route.PhoneOps)
                                 "SelfCheck" -> push(Route.SelfCheck)
+                                "Readiness" -> push(Route.Readiness)
                                 "SettingsShell" -> push(Route.SettingsShell)
                                 "AppPace" -> push(Route.AppPace)
                                 else -> push(Route.Feature, key)
@@ -1354,6 +1453,14 @@ fun ShiinaRoot() {
                     }
                     Route.AppAccess -> AppAccessScreen(onBack = { pop() })
                     Route.SelfCheck -> SelfCheckRoot(onBack = { pop() })
+                    // IMP-163: the guided readiness wizard/score screen. It reuses
+                    // the setup page's live permission rows plus the transport
+                    // checks (storage, Shizuku/wireless ADB, network, provider).
+                    Route.Readiness -> com.example.shiina.setup.ReadinessWizardRoot(
+                        onBack = { pop() },
+                        onOpenPhoneSetup = { push(Route.PhoneSetup, "settings") },
+                        onOpenModels = { push(Route.Models) },
+                    )
                     // Checklist #65/#66: one "Language & appearance" page —
                     // AppearancePage carries the language picker inline as
                     // its Language group (no separate route hop). The
@@ -1367,6 +1474,27 @@ fun ShiinaRoot() {
                         customPreview = bgBitmap,
                         customEffectiveDark = effectiveDark,
                         customLuminance = bgLuminance,
+                        backgroundKind = backgroundKind,
+                        onBackgroundKind = { updateBackgroundKind(it) },
+                        gradientStartArgb = gradientStartArgb,
+                        onGradientStart = { updateGradientStart(it) },
+                        gradientEndArgb = gradientEndArgb,
+                        onGradientEnd = { updateGradientEnd(it) },
+                        gradientAngle = gradientAngle,
+                        onGradientAngle = { updateGradientAngle(it) },
+                        blurDp = blurDp,
+                        onBlurDp = { updateBlur(it) },
+                        cropZoom = cropZoom,
+                        onCropZoom = { updateCropZoom(it) },
+                        cropX = cropX,
+                        onCropX = { updateCropX(it) },
+                        cropY = cropY,
+                        onCropY = { updateCropY(it) },
+                        scrimExtra = scrimExtra,
+                        onScrimExtra = { updateScrimExtra(it) },
+                        dimExtra = dimExtra,
+                        onDimExtra = { updateDimExtra(it) },
+                        gradientLuminance = gradientLuminance,
                         onPickImage = {
                             picker.launch(
                                 PickVisualMediaRequest.Builder()
@@ -1390,6 +1518,27 @@ fun ShiinaRoot() {
                         customPreview = bgBitmap,
                         customEffectiveDark = effectiveDark,
                         customLuminance = bgLuminance,
+                        backgroundKind = backgroundKind,
+                        onBackgroundKind = { updateBackgroundKind(it) },
+                        gradientStartArgb = gradientStartArgb,
+                        onGradientStart = { updateGradientStart(it) },
+                        gradientEndArgb = gradientEndArgb,
+                        onGradientEnd = { updateGradientEnd(it) },
+                        gradientAngle = gradientAngle,
+                        onGradientAngle = { updateGradientAngle(it) },
+                        blurDp = blurDp,
+                        onBlurDp = { updateBlur(it) },
+                        cropZoom = cropZoom,
+                        onCropZoom = { updateCropZoom(it) },
+                        cropX = cropX,
+                        onCropX = { updateCropX(it) },
+                        cropY = cropY,
+                        onCropY = { updateCropY(it) },
+                        scrimExtra = scrimExtra,
+                        onScrimExtra = { updateScrimExtra(it) },
+                        dimExtra = dimExtra,
+                        onDimExtra = { updateDimExtra(it) },
+                        gradientLuminance = gradientLuminance,
                         onPickImage = {
                             picker.launch(
                                 PickVisualMediaRequest.Builder()
