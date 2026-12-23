@@ -420,10 +420,10 @@ class ChatRemoteTasks private constructor(
 
     /**
      * Generated-media files recorded for this task: audio/video paths on its
-     * card plus on the assistant bubble that followed it. Generated photos
-     * ride the chat session (not the card/message), so they are not listed
-     * here — the files list never invents an entry it cannot resolve.
-     * Must run on Main (reads live chat state), like [stateOf].
+     * card plus on every assistant bubble that followed it, and generated
+     * photos from the chat session recorded after this card (IMP-153:
+     * photos were excluded entirely). Must run on Main (reads live chat
+     * state), like [stateOf].
      */
     private fun filesOf(record: Record): List<ExportedRemoteFile> {
         val card = cardOf(record) ?: return emptyList()
@@ -432,12 +432,26 @@ class ChatRemoteTasks private constructor(
         card.videos.forEach { paths += it.path }
         val idx = chat.items.indexOfFirst { it is ChatItem.Task && it.card.id == card.id }
         if (idx >= 0) {
-            val msg = chat.items.drop(idx + 1)
-                .filterIsInstance<ChatItem.Msg>()
-                .firstOrNull { it.msg.role == Role.Assistant }
-                ?.msg
-            msg?.audios?.forEach { paths += it.path }
-            msg?.videos?.forEach { paths += it.path }
+            // Every following assistant bubble until the next task card
+            // (was: first bubble only — multi-bubble reports lost media).
+            for (item in chat.items.drop(idx + 1)) {
+                if (item is ChatItem.Task) break
+                if (item is ChatItem.Msg && item.msg.role == Role.Assistant) {
+                    item.msg.audios.forEach { paths += it.path }
+                    item.msg.videos.forEach { paths += it.path }
+                }
+            }
+            // IMP-153: restored photos for this run's turn from the
+            // conversation store (photos ride the persisted Turn, not the
+            // live card). Matched by run id; run-less photo turns in this
+            // conversation are included so back-to-back generations stay
+            // downloadable.
+            runCatching {
+                val turns = com.example.shiina.chat.ConversationStore.of(shared.appContext)
+                    .turns(record.conversationId)
+                turns.filter { it.runId == record.id || (it.runId == null && it.photos.isNotEmpty()) }
+                    .forEach { t -> t.photos.forEach { paths += it.path } }
+            }
         }
         val root = SandboxWorkspaceDirs.dirFor(shared.appContext, record.conversationId)
         return paths.distinct().mapNotNull { path ->

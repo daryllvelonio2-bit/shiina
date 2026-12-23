@@ -56,9 +56,11 @@ object ChannelStore {
 
     private fun cipher(): KeyCipher = KeystoreKeyCipher(DEFAULT_KEY_ALIAS)
 
-    private fun seal(value: String): String {
+    private fun seal(value: String): String? {
         if (value.isBlank()) return ""
-        return runCatching { SecretEnvelope.sealText(cipher(), value) }.getOrDefault("")
+        // IMP-155: null on failure — writeAll aborts instead of wiping
+        // stored tokens to "" on a transient keystore error.
+        return runCatching { SecretEnvelope.sealText(cipher(), value) }.getOrNull()
     }
 
     private fun open(raw: String): String {
@@ -131,23 +133,26 @@ object ChannelStore {
     }.getOrDefault(emptyMap())
 
     private fun writeAll(context: Context, configs: List<ChannelConfig>) {
+        // IMP-155: abort the whole write if any token cannot be sealed.
+        val sealedRows = mutableListOf<JSONObject>()
+        for (c in configs) {
+            val tokenSealed = seal(c.token) ?: return
+            val appTokenSealed = seal(c.appToken) ?: return
+            sealedRows += JSONObject()
+                .put("id", c.id)
+                .put("label", c.label)
+                .put("tokenSealed", tokenSealed)
+                .put("appTokenSealed", appTokenSealed)
+                .put("ownerChatId", c.ownerChatId)
+                .put("connectEnabled", c.connectEnabled)
+                .put("lastProbeAtMs", c.lastProbeAtMs)
+                .put("lastProbeResult", c.lastProbeResult)
+                .put("lastSendAtMs", c.lastSendAtMs)
+                .put("lastSendResult", c.lastSendResult)
+        }
         runCatching {
             val arr = org.json.JSONArray()
-            configs.forEach { c ->
-                arr.put(
-                    JSONObject()
-                        .put("id", c.id)
-                        .put("label", c.label)
-                        .put("tokenSealed", seal(c.token))
-                        .put("appTokenSealed", seal(c.appToken))
-                        .put("ownerChatId", c.ownerChatId)
-                        .put("connectEnabled", c.connectEnabled)
-                        .put("lastProbeAtMs", c.lastProbeAtMs)
-                        .put("lastProbeResult", c.lastProbeResult)
-                        .put("lastSendAtMs", c.lastSendAtMs)
-                        .put("lastSendResult", c.lastSendResult),
-                )
-            }
+            sealedRows.forEach { arr.put(it) }
             file(context).writeText(JSONObject().put("channels", arr).toString())
         }
     }
