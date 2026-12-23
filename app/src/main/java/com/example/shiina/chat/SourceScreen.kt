@@ -383,10 +383,12 @@ fun SourceScreen(
 }
 
 /**
- * Full-res zoom dialog. Pixels are resolved + decoded off-Main (IO) via
- * [rememberSourceThumbImage] at [targetPx] <= 0 (full decode) or, when a
- * raw [png] is supplied directly, decoded in a [produceState] on IO too —
- * no `BitmapFactory` decode ever runs during composition.
+ * Full-res zoom dialog. Recorded frames go through
+ * [rememberSourceThumbImage] at [targetPx] <= 0 (full decode, cached under
+ * the stable (runId, mediaId, 0) key so tap-to-zoom reuses the decoded
+ * bitmap); a raw [png] supplied directly (live fallback) is decoded in a
+ * [produceState] on IO and cached under its content hash — no
+ * `BitmapFactory` decode ever runs during composition.
  */
 @Composable
 private fun SourceZoomDialog(
@@ -397,17 +399,28 @@ private fun SourceZoomDialog(
     png: ByteArray? = null,
     onClose: () -> Unit,
 ) {
-    val cacheKey = if (png != null) "png:${png.contentHashCode()}" else mediaId.toString()
-    val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+    val zoomBitmap = if (png == null && resolve != null) {
+        rememberSourceThumbImage(
+            runId = runId,
+            mediaId = mediaId,
+            targetPx = 0,
+            pixelVersion = pixelVersion,
+            resolve = resolve,
+        )
+    } else {
+        null
+    }
+    val cacheKey = if (png != null) "png:${png.contentHashCode()}" else sourceThumbKeyString(runId, mediaId, 0)
+    val pngBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
         initialValue = null, cacheKey,
     ) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                val bytes = png ?: resolve?.invoke()
-                bytes?.let { decodeFullPng(it)?.asImageBitmap() }
-            }.getOrNull()
+        if (png != null) {
+            value = withContext(Dispatchers.IO) {
+                runCatching { decodeFullPng(png)?.asImageBitmap() }.getOrNull()
+            }
         }
     }
+    val bmp = zoomBitmap ?: pngBitmap
     // P62 zoom gestures: pinch (and two-finger pan) via the same
     // transformable pattern as the file viewer, double-tap toggles
     // fit <-> 2.5x, and the Close affordance dismisses (back also works

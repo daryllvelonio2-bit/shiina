@@ -120,6 +120,10 @@ fun RunDetailPage(
     val tools = remember { ToolLabels() }
     val (header, steps) = remember(events, taskState) { buildTimeline(events, taskState, toolLabel = tools::label) }
     var zoomPng by remember { mutableStateOf<ByteArray?>(null) }
+    // IMP-012 zoom targets a (runId, mediaId) for recorded frames so the
+    // full-res decode reuses SourceThumbCache; live header frames keep the
+    // byte channel (decoded off-Main below) since they have no media id.
+    var zoomMediaId by remember(taskId) { mutableStateOf<Int?>(null) }
     // Expanded step details; failed steps start expanded so their output is visible.
     var expandedSteps by remember(taskId) {
         mutableStateOf(steps.filter { it.failed }.map { it.step }.toSet())
@@ -249,7 +253,7 @@ fun RunDetailPage(
                                 )
                             }
                             if (expanded) {
-                                StepExpandedDetail(s, resolveFrame, runIdForSources) { zoomPng = it }
+                                StepExpandedDetail(s, resolveFrame, runIdForSources) { zoomMediaId = it }
                             }
                         }
                     }
@@ -281,11 +285,37 @@ fun RunDetailPage(
         InteractiveOperationScreen(state = state, onClose = { takeOverVisible = false })
     }
     if (zoomPng != null) {
-        // IMP-012: full-screen zoom payload decodes off-Main.
-        val bmp by produceState<Bitmap?>(initialValue = null, zoomPng) {
-            value = decodeBitmap(zoomPng)
+        // IMP-012: live header zoom payload decodes off-Main.
+        val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+            initialValue = null, zoomPng,
+        ) {
+            value = decodeBitmapOffMain(zoomPng)
         }
-        AgentFullscreenDialog(bmp = bmp, awaitingUser = false, onClose = { zoomPng = null })
+        AgentFullscreenDialog(bitmap = bmp, awaitingUser = false, onClose = { zoomPng = null })
+    }
+    val zoomId = zoomMediaId
+    if (zoomId != null) {
+        // IMP-012: recorded-frame zoom resolves + full-decodes off-Main
+        // under (runId, mediaId, 0); reopening reuses the cached bitmap.
+        // `resolveFrame` is scoped inside PlainPage above, so re-resolve
+        // here via the same store+disk chain (still IO-only via the
+        // producer inside rememberSourceThumbImage).
+        val frameContext = LocalContext.current
+        val zoomResolve: (Int) -> ByteArray? = { id ->
+            val rid = runIdForSources
+            SourcePixelStore.get(rid, id)
+                ?: rid?.let { RunEventsStore.screenFile(frameContext, it, id)?.readBytes() }
+        }
+        val resolveNow by rememberUpdatedState(zoomResolve)
+        val pixelVersion by SourcePixelStore.version.collectAsState()
+        val zoomBmp = rememberSourceThumbImage(
+            runId = runIdForSources,
+            mediaId = zoomId,
+            targetPx = 0,
+            pixelVersion = pixelVersion,
+            resolve = { resolveNow(zoomId) },
+        )
+        AgentFullscreenDialog(bitmap = zoomBmp, awaitingUser = false, onClose = { zoomMediaId = null })
     }
 }
 
@@ -340,7 +370,7 @@ private fun StepExpandedDetail(
     s: TimelineStep,
     resolveFrame: (Int) -> ByteArray?,
     runId: String? = null,
-    onZoom: (ByteArray) -> Unit,
+    onZoom: (Int) -> Unit,
 ) {
     val c = LocalShiinaColors.current
     // Re-resolve thumbnails when a frame lands (e.g. the persisted-screen
@@ -429,24 +459,14 @@ private fun StepExpandedDetail(
             }
         }
     }
-    // IMP-012 step zoom: resolve bytes off-Main, then hand them through
-    // the existing onZoom byte channel (decoded off-Main by RunDetailPage).
+    // IMP-012 step zoom: hand the tapped media id to the parent dialog,
+    // which resolves + full-decodes off-Main under the stable
+    // (runId, mediaId, 0) cache key and reuses the decoded bitmap.
     val zoomId = zoomStepId
     if (zoomId != null) {
-        val zoomResolveNow by rememberUpdatedState(resolveFrame)
-        val zoomBytes by produceState<ByteArray?>(initialValue = null, zoomId) {
-            value = withContext(Dispatchers.IO) {
-                runCatching { zoomResolveNow(zoomId) }.getOrNull()
-            }
-        }
-        zoomBytes?.let { bytes ->
-            LaunchedEffect(bytes) { onZoom(bytes) }
-        }
-        // Dismiss handled by the parent dialog closing; clear the local
-        // target so a recomposition does not re-fire onZoom with the same
-        // bytes repeatedly (the parent retains the zoom until closed).
-        LaunchedEffect(zoomBytes) {
-            if (zoomBytes != null) zoomStepId = null
+        LaunchedEffect(zoomId) {
+            onZoom(zoomId)
+            zoomStepId = null
         }
     }
 }
