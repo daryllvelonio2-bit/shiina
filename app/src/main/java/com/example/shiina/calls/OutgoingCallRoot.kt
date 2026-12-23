@@ -1,6 +1,7 @@
 package com.example.shiina.calls
 
 import android.Manifest
+import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.example.shiina.remoteapp.TelecomCallPort
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -65,7 +67,11 @@ private class OutgoingCallDraft {
  * places a call itself — the host confirms and dials (via the core
  * PhoneCallPort adapter / Telecom), so a missing default-dialer role or
  * CALL_PHONE grant surfaces there as the honest blocker, not here as a fake
- * "calling…". [templateName] optionally pre-fills from a saved template row
+ * "calling…". The form previews that same verdict before Review via the
+ * one pure evaluation ([outgoingDialEvaluation]: region-aware emergency
+ * gate first, then [evaluateDial]'s number-shape/AI-brief/readiness/
+ * SIM-selection order); a refusal is shown in place and never dialled.
+ * [templateName] optionally pre-fills from a saved template row
  * (P168, wired by the host).
  */
 @Composable
@@ -88,6 +94,19 @@ fun OutgoingCallRoot(
         else "permission_missing: READ_PHONE_STATE — SIM list stays unavailable; the default SIM will be used if you dial."
     }
     val checklist = remember(draft.simTick) { CallStateHolder.checklist(appContext) }
+
+    val selectedSimLabel = sims.firstOrNull { it.simId == draft.selectedSimId }?.label ?: "default SIM"
+    val hasAiBrief = draft.goal.isNotBlank() || draft.questions.isNotEmpty()
+    // One evaluation surface (#43 follow-up): the form previews the same
+    // pure verdict the port enforces, with the region-aware emergency
+    // check first (TelecomCallPort.isEmergencyNumber), then number
+    // shape/AI-brief refusal/readiness/SIM selection via evaluateDial.
+    // Ready means "the host may be handed the dial" — never "calling…";
+    // placement is still the host's Telecom call via TelecomCallPort,
+    // which re-evaluates with fresh inputs before placing anything.
+    val evaluation = remember(draft.number, draft.selectedSimId, hasAiBrief, checklist, sims) {
+        outgoingDialEvaluation(appContext, draft.number, draft.selectedSimId, hasAiBrief, checklist, sims.map { it.simId })
+    }
 
     PlainPage(title = "New AI call", onBack = onBack) {
         if (templateName != null) {
@@ -152,10 +171,10 @@ fun OutgoingCallRoot(
         GroupLabel("Review")
         ReviewCard(
             number = draft.number,
-            simLabel = sims.firstOrNull { it.simId == draft.selectedSimId }?.label ?: "default SIM",
+            simLabel = selectedSimLabel,
             goal = draft.goal,
             questions = draft.questions,
-            checklist = checklist,
+            evaluation = evaluation,
         )
 
         draft.statusLine?.let { line ->
@@ -170,10 +189,15 @@ fun OutgoingCallRoot(
         ShiinaButton(
             text = "Review and dial",
             onClick = {
-                val n = draft.number.trim()
-                when {
-                    n.length < 3 -> draft.statusLine = "Enter a number first (at least 3 characters)."
-                    else -> onDial(n, draft.selectedSimId, draft.goal.trim(), draft.questions)
+                when (evaluation) {
+                    DialEvaluation.Ready -> onDial(
+                        draft.number.trim(),
+                        draft.selectedSimId,
+                        draft.goal.trim(),
+                        draft.questions,
+                    )
+
+                    is DialEvaluation.Refused -> draft.statusLine = evaluation.detail
                 }
             },
             large = true,
@@ -300,14 +324,36 @@ private fun SimPickerCard(
     }
 }
 
-/** Review summary (dial target + via-SIM line) and phone-readiness row. */
+/**
+ * The form's one evaluation, in the port's refusal order (#43 follow-up):
+ * the region-aware emergency check stays first — the same
+ * [TelecomCallPort.isEmergencyNumber] the port's live dial calls — ahead
+ * of the pure [evaluateDial] (number shape incl. its literal emergency
+ * fallback, AI-brief refusal, readiness, SIM selection). Never places a
+ * call; the host still re-evaluates inside [TelecomCallPort.dial].
+ */
+internal fun outgoingDialEvaluation(
+    context: Context,
+    number: String,
+    simId: String?,
+    hasAiBrief: Boolean,
+    checklist: CallStateHolder.Checklist,
+    knownSimIds: List<String>,
+): DialEvaluation {
+    if (TelecomCallPort.isEmergencyNumber(context, number)) {
+        return DialEvaluation.Refused(DialBlocker.EMERGENCY)
+    }
+    return evaluateDial(number, simId, hasAiBrief, checklist, knownSimIds)
+}
+
+/** Review summary (dial target + via-SIM line) and the one evaluation verdict. */
 @Composable
 private fun ReviewCard(
     number: String,
     simLabel: String,
     goal: String,
     questions: List<String>,
-    checklist: CallStateHolder.Checklist,
+    evaluation: DialEvaluation,
 ) {
     GroupCard {
         ListRow(
@@ -322,10 +368,28 @@ private fun ReviewCard(
             chevron = false,
         )
         ListRow(
-            title = "Phone readiness",
-            subtitle = checklist.firstBlocker ?: "Ready (default dialer, permissions and in-call service present).",
+            title = "Dialling check",
+            // One row, one verdict (#43 follow-up): the same pure
+            // evaluateDial result the port enforces. Ready still means
+            // "hand to the host after Review" — this is never a
+            // fabricated connection; readiness detail stays visible when
+            // the phone is not ready, exactly as the port will refuse.
+            subtitle = when (evaluation) {
+                DialEvaluation.Ready ->
+                    "Ready — the host confirms and dials after Review; this is not proof of connection."
+                is DialEvaluation.Refused -> evaluation.detail
+            },
             showIcon = false,
-            value = if (checklist.ready) "Ready" else "Not ready",
+            value = when (evaluation) {
+                DialEvaluation.Ready -> "Ready"
+                is DialEvaluation.Refused -> when (evaluation.blocker) {
+                    DialBlocker.NOT_READY -> "Not ready"
+                    DialBlocker.EMERGENCY -> "Emergency"
+                    DialBlocker.AI_BRIEF_NOT_WIRED -> "AI brief not wired"
+                    DialBlocker.EMPTY_NUMBER, DialBlocker.TOO_SHORT -> "Enter number"
+                    else -> "Cannot dial"
+                }
+            },
             chevron = false,
         )
     }

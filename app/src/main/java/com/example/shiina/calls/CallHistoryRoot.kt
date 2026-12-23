@@ -1,5 +1,6 @@
 package com.example.shiina.calls
 
+import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -61,6 +62,31 @@ private fun callSubtitle(record: CallSummaryRecord, dateFmt: SimpleDateFormat): 
         append(" · ").append(callOutcomeText(record))
         append(" · ").append(formatCallDuration(record.durationSeconds))
     }
+
+/**
+ * The one header row shared by the history list and the detail page
+ * (#42): contact/number title, date · direction · outcome · duration
+ * subtitle, and the duration value. Both screens show it identically —
+ * only the trailing chevron (list tap affordance) differs.
+ */
+@Composable
+private fun CallHeaderRow(
+    record: CallSummaryRecord,
+    dateFmt: SimpleDateFormat,
+    first: Boolean,
+    chevron: Boolean,
+    onClick: (() -> Unit)? = null,
+) {
+    ListRow(
+        title = callDisplayNumber(record),
+        subtitle = callSubtitle(record, dateFmt),
+        first = first,
+        showIcon = false,
+        value = formatCallDuration(record.durationSeconds),
+        chevron = chevron,
+        onClick = onClick,
+    )
+}
 
 /**
  * Outcome as recorded for one record, with an honest fallback for a
@@ -141,10 +167,12 @@ fun CallHistoryRoot(
     var selectedId by remember { mutableStateOf<String?>(null) }
 
     val records = remember(tick) { CallSummariesStore.load(appContext) }
+    val dateFmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
     val selected = records.firstOrNull { it.id == selectedId }
     if (selected != null) {
         CallHistoryDetail(
             record = selected,
+            dateFmt = dateFmt,
             transcriptProvider = transcriptProvider,
             onDraftFollowUp = onDraftFollowUp,
             onBack = { selectedId = null },
@@ -170,14 +198,11 @@ fun CallHistoryRoot(
             }
         } else {
             GroupCard {
-                val dateFmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
                 records.asReversed().forEachIndexed { index, record ->
-                    ListRow(
-                        title = callDisplayNumber(record),
-                        subtitle = callSubtitle(record, dateFmt),
+                    CallHeaderRow(
+                        record = record,
+                        dateFmt = dateFmt,
                         first = index == 0,
-                        showIcon = false,
-                        value = formatCallDuration(record.durationSeconds),
                         chevron = true,
                         onClick = { selectedId = record.id },
                     )
@@ -226,6 +251,7 @@ fun CallHistoryRoot(
 @Composable
 private fun CallHistoryDetail(
     record: CallSummaryRecord,
+    dateFmt: SimpleDateFormat,
     transcriptProvider: CallTranscriptProvider?,
     onDraftFollowUp: ((CallSummaryRecord) -> Unit)?,
     onBack: () -> Unit,
@@ -236,17 +262,9 @@ private fun CallHistoryDetail(
     val appContext = context.applicationContext
 
     PlainPage(title = "Call details", onBack = onBack) {
-        val dateFmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
         GroupLabel("Call")
         GroupCard {
-            ListRow(
-                title = callDisplayNumber(record),
-                subtitle = callSubtitle(record, dateFmt),
-                first = true,
-                showIcon = false,
-                value = formatCallDuration(record.durationSeconds),
-                chevron = false,
-            )
+            CallHeaderRow(record = record, dateFmt = dateFmt, first = true, chevron = false)
             if (record.summary.isNotBlank()) {
                 Text(
                     record.summary,
@@ -271,28 +289,7 @@ private fun CallHistoryDetail(
                     first = true,
                     showIcon = false,
                     chevron = false,
-                    onClick = {
-                        val f = File(record.audioPath)
-                        if (f.isFile) {
-                            // IMP-143: FileProvider URI — Uri.fromFile
-                            // throws FileUriExposedException on API 24+.
-                            val uri = runCatching {
-                                androidx.core.content.FileProvider.getUriForFile(
-                                    appContext, appContext.packageName + ".fileprovider", f,
-                                )
-                            }.getOrNull()
-                            if (uri != null) {
-                                runCatching {
-                                    appContext.startActivity(
-                                        Intent(Intent.ACTION_VIEW).apply {
-                                            setDataAndType(uri, "audio/*")
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    },
+                    onClick = { playCallRecording(appContext, record.audioPath) },
                 )
             }
         }
@@ -319,5 +316,24 @@ private fun CallHistoryDetail(
         }
         FooterNote("Durations and times are recorded by Telecom at call end. Summaries and transcripts are shown only when a host actually produced them.")
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** Play one recorded call file when it still exists (IMP-143 FileProvider URI). */
+private fun playCallRecording(context: Context, audioPath: String) {
+    val f = File(audioPath)
+    if (!f.isFile) return
+    val uri = runCatching {
+        androidx.core.content.FileProvider.getUriForFile(
+            context, context.packageName + ".fileprovider", f,
+        )
+    }.getOrNull() ?: return
+    runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "audio/*")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        )
     }
 }
