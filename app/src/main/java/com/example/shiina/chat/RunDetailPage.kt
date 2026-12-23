@@ -1112,8 +1112,9 @@ fun InteractiveOperationScreen(
                 // + FillBounds, squashing portrait screenshots).
                 Modifier.fillMaxWidth()
                     .then(
-                        if (touchBmp != null && touchBmp.height > 0) {
-                            Modifier.aspectRatio(touchBmp.width.toFloat() / touchBmp.height.toFloat())
+                        val tb = touchBmp
+                        if (tb != null && tb.height > 0) {
+                            Modifier.aspectRatio(tb.width.toFloat() / tb.height.toFloat())
                         } else {
                             Modifier.height(300.dp)
                         },

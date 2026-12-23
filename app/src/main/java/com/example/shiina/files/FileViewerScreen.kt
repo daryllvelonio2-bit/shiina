@@ -441,7 +441,7 @@ private fun ZipViewer(file: File) {
             runCatching { FileZip.inspectZip(file) }.getOrDefault(emptyList())
         }
     }
-    Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,

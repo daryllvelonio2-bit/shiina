@@ -146,11 +146,6 @@ data class RunModels(
     val chainProviderIds: List<String?> = listOf(null),
     val snapshot: TaskModelSnapshot,
     val session: ModelSession? = null,
-) {
-    /** The distinct, tools-capable light model [router] routes to, or null (mirrors ChatLoopRunner's `routedLight` gate). */
-    val routedLight: ChatModel?
-        get() = light?.takeIf { it.name != main.name && it.capabilities.toolCalls }
-
     /**
      * The run's decision client (Shiina parity: `RunModels.decision`).
      * Built by the runner from [TaskModelSnapshot.decision] through
@@ -159,7 +154,11 @@ data class RunModels(
      * snapshot carries no usable decision setting. Carried here so one
      * snapshot names every role surface the run built.
      */
-    val decision: com.example.shiina.core.model.decision.DecisionModel? = null
+    val decision: com.example.shiina.core.model.decision.DecisionModel? = null,
+) {
+    /** The distinct, tools-capable light model [router] routes to, or null (mirrors ChatLoopRunner's `routedLight` gate). */
+    val routedLight: ChatModel?
+        get() = light?.takeIf { it.name != main.name && it.capabilities.toolCalls }
 
     /** Stage-planner model: the light pick when present, else main (mirrors ChatLoopRunner). */
     val stagePlanner: ChatModel get() = light ?: main

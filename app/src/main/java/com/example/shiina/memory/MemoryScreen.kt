@@ -202,6 +202,7 @@ fun MemoryScreen(
     var showSearch by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showAdd by remember { mutableStateOf(false) }
+    var showNewFolder by remember { mutableStateOf(false) }
     // IMP-073: system Back closes inline search/add/new-folder instead of popping Memory.
     androidx.activity.compose.BackHandler(enabled = showAdd || showSearch || showNewFolder) {
         when {
@@ -1073,10 +1074,10 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                 Spacer(Modifier.height(6.dp))
                 Text(exportTitle, style = ShiinaType.Caption, color = colors.ink2)
                 Spacer(Modifier.height(4.dp))
-                MemoryInputBox("Export", exportText ?: "") { }
+                MemoryInputBox("Export", exportText ?: "", onValueChange = { _ -> })
             }
             Spacer(Modifier.height(8.dp))
-            MemoryInputBox("Paste JSON to import", importText) { importText = it }
+            MemoryInputBox("Paste JSON to import", importText, onValueChange = { importText = it })
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(

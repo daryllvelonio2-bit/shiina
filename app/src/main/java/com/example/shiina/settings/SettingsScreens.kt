@@ -382,8 +382,8 @@ fun SettingsHome(
             SettingsHomeRow("Language & appearance", state.language, icon = ShiinaIcons.Moon) { onOpen(SettingsRoute.Appearance) },
         ),
         listOf(
-            SettingsHomeRow("Backup & data", icon = ShiinaIcons.Data) { onOpen(SettingsRoute.Backup) }
-            SettingsHomeRow("Storage & cleanup", icon = ShiinaIcons.Data) { onPlaceholder(Feature.STORAGE) }
+            SettingsHomeRow("Backup & data", icon = ShiinaIcons.Data) { onOpen(SettingsRoute.Backup) },
+            SettingsHomeRow("Storage & cleanup", icon = ShiinaIcons.Data) { onPlaceholder(Feature.STORAGE) },
             SettingsHomeRow("Getting started tour", icon = ShiinaIcons.Sparkles) { onPlaceholder(Feature.TOUR) },
             SettingsHomeRow("Advanced", icon = ShiinaIcons.Sliders) { onOpen(SettingsRoute.Advanced) },
         ),

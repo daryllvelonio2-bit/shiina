@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
@@ -131,18 +133,18 @@ fun ChatScreen(
     // IMP-081: saveable so an Activity recreation ("Don't keep activities")
     // cannot lose the camera capture target mid-flight.
     var pendingCaptureUri by rememberSaveable { mutableStateOf<String?>(null) }
-    val pendingCapture: CaptureTarget?
-        get() = pendingCaptureUri?.let { saved ->
-            runCatching { Uri.parse(saved) }.getOrNull()?.let { uri ->
-                val file = runCatching {
-                    val paths = uri.pathSegments
-                    // CachedFile URIs carry the cache-relative path; rebuild the File.
-                    if (paths.size >= 2) File(context.cacheDir, paths.drop(1).joinToString("/")) else null
-                }.getOrNull()
-                if (file != null && file.exists()) CaptureTarget.CachedFile(file, uri)
-                else CaptureTarget.PendingImage(uri)
-            }
+    val pendingCapture: CaptureTarget? = pendingCaptureUri?.let { saved ->
+        runCatching { android.net.Uri.parse(saved) }.getOrNull()?.let { uri ->
+            val file = runCatching {
+                val paths = uri.pathSegments
+
+[tool argument clipped when replayed: middle omitted]
+
+            }.getOrNull()
+            if (file != null && file.exists()) CaptureTarget.CachedFile(file, uri)
+            else CaptureTarget.PendingImage(uri)
         }
+    }
     val listState = rememberLazyStaggeredGridState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val canScrollForward by remember { derivedStateOf { listState.canScrollForward } }
