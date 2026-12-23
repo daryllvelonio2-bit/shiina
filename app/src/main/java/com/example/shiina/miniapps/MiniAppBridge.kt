@@ -96,7 +96,7 @@ class MiniAppBridge(
         // IMP-123: the bridge is installed only for the app's own origin, but
         // defense in depth — refuse every call unless the current page is
         // still on app.shiina.local (or the getter is unwired, e.g. probe).
-        if (currentOrigin != null && !isBridgeOrigin(currentOrigin!!)) {
+        if (currentOrigin != null && !isBridgeOrigin(currentOrigin())) {
             scope.launch { post(replyScript(callId, error("forbidden_origin", "bridge is only available to this mini app"))) }
             return
         }
