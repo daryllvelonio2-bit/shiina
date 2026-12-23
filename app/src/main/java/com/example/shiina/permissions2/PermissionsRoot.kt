@@ -41,6 +41,7 @@ import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.components.settingsFocus
 import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.delay
 
@@ -74,6 +75,13 @@ import kotlinx.coroutines.delay
  * `readNotifications`), not an Android permission, and its only control
  * is the switch on the Proactive page — it is not duplicated here.
  *
+ * Checklist #74 exception: "Device directories" IS shown — as the one
+ * folder-grant door. A persisted SAF folder grant is a real device
+ * permission (the agent reads through it), unlike the sibling-page nav
+ * rows above, so its row lives here and opens the canonical page
+ * (`Route.DeviceDirectories`); the kept `Feature.FOLDER` alias lands on
+ * that same page/title, it is no longer a separate door.
+ *
  * The explainer door stays: it documents these permissions rather than
  * navigating to a sibling settings page.
  */
@@ -81,6 +89,8 @@ import kotlinx.coroutines.delay
 fun PermissionsRoot(
     onBack: () -> Unit,
     onOpenExplainer: () -> Unit = {},
+    /** Checklist #74: the one folder-grant door — opens Device directories (grant/revoke SAF folders). */
+    onOpenDeviceDirectories: () -> Unit = {},
     focusKey: String? = null,
 ) {
     val c = LocalShiinaColors.current
@@ -147,6 +157,17 @@ fun PermissionsRoot(
             defaultAssistant?.let { row ->
                 AccessListRow(row, first = true) { openAccess(context, row) { askPermission.launch(it) } }
             }
+            // Checklist #74: the one folder-grant door (#74 dedupe). Folder
+            // grants are a real permission (persisted SAF access the agent
+            // reads through), so this is a Permissions sub-row, not a
+            // sibling-page nav row like the ones #67 removed — it opens the
+            // canonical Device directories page, which owns grant/revoke.
+            ListRow(
+                "Device directories",
+                subtitle = "Folders Shiina can read — grant or remove access",
+                icon = ShiinaIcons.Folder,
+                first = defaultAssistant == null,
+            ) { onOpenDeviceDirectories() }
         }
         GroupLabel("Why Shiina asks")
         GroupCard {

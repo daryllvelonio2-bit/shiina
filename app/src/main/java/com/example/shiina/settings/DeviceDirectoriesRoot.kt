@@ -37,9 +37,11 @@ import java.io.File
  * mounts it as `Route.DeviceDirectories` in ShiinaApp (with an
  * `onOpenDirectory` that opens the row in Files) and as
  * `Feature.DEVICE_DIRECTORIES` ("Device directories") / `Feature.FOLDER`
- * ("Folder access") in `settings/FeaturePages.kt` (only `onBack`, so its
- * folder rows are display-only). Granting and removing a folder work on
- * both routes: this page owns the SAF tree picker entry below.
+ * ("Folder access") in `settings/FeaturePages.kt`. Checklist #74: the
+ * FOLDER key is a kept alias only — both keys mount this page under the
+ * one canonical "Device directories" title, and granting, removing and
+ * opening folders work on every door: this page owns the SAF tree picker
+ * entry below.
  *
  * Shiina mapping (`files/ui/DeviceDirectoriesScreen.kt` +
  * `files/ui/DeviceDirectoryRows.kt`):
@@ -105,7 +107,7 @@ import java.io.File
 fun DeviceDirectoriesRoot(
     onBack: () -> Unit,
     onOpenDirectory: ((String) -> Unit)? = null,
-    /** Page title; the "Folder access" route passes its own label. */
+    /** Page title; always the canonical "Device directories" (#74) — alias doors pass none. */
     title: String = "Device directories",
 ) {
     val context = LocalContext.current

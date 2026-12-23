@@ -38,7 +38,7 @@ open_developer-diagnostics-log-device-build
 open_developer-options
 open_device-directories
 open_devicedirectories
-open_directories-files-storage-paths-device
+open_directories-files-storage-paths-device-folder-access-granted-folders-saf
 open_discord
 open_discord-channel-messaging-bot
 open_download-sources
@@ -172,7 +172,7 @@ open_setting_computeraccess
 open_setting_developer
 open_setting_developer-diagnostics-log-device-build
 open_setting_devicedirectories
-open_setting_directories-files-storage-paths-device
+open_setting_directories-files-storage-paths-device-folder-access-granted-folders-saf
 open_setting_discord
 open_setting_discord-channel-messaging-bot
 open_setting_environment-variables-secrets-env-sealed

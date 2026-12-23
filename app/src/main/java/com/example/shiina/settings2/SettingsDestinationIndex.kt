@@ -48,7 +48,10 @@ fun SettingsPage.parent(): SettingsPage = when (this) {
     SettingsPage.Sandbox, SettingsPage.Plugins, SettingsPage.Root,
     SettingsPage.Developer -> SettingsPage.Advanced
     SettingsPage.EnvVars -> SettingsPage.Plugins
-    SettingsPage.DeviceDirectories, SettingsPage.AppAccess, SettingsPage.SelfCheck,
+    // Checklist #74: Device directories' canonical door is the Permissions
+    // sub-row, so its search path/parent is Permissions (was PhoneOps).
+    SettingsPage.DeviceDirectories -> SettingsPage.Permissions
+    SettingsPage.AppAccess, SettingsPage.SelfCheck,
     SettingsPage.AppPace -> SettingsPage.PhoneOps
     SettingsPage.RunStats, SettingsPage.ProactiveDiag -> SettingsPage.Developer
 }
@@ -293,9 +296,13 @@ private fun hostTarget(page: SettingsPage): Pair<String, String> = when (page) {
     SettingsPage.Wechat, SettingsPage.Telegram, SettingsPage.Discord,
     SettingsPage.Slack -> "Route.Feature:Messaging channels" to ""
     SettingsPage.CapsuleEntries -> "Route.Feature:Floating capsule" to ""
-    // ShiinaApp Route.DeviceDirectories mounts settings2/DeviceDirectoriesRoot
-    // (also reachable as Route.Feature:Device directories via FeaturePages);
-    // onOpenDirectory stays null there — no path-param Files destination exists.
+    // Checklist #74: one canonical door (Route.DeviceDirectories — the
+    // Permissions sub-row in PermissionsRoot) mounts
+    // settings2/DeviceDirectoriesRoot, and every row on it opens in Files
+    // (grant rows via the content:// param, app rows via the path param;
+    // see the Route.Files mount). The Feature keys are kept aliases only:
+    // Route.Feature:Folder access / :Device directories mount the same
+    // page under the same "Device directories" title (FeaturePages).
     SettingsPage.DeviceDirectories -> "Route.DeviceDirectories" to ""
     else -> "" to blockerFor(page)
 }
@@ -324,7 +331,7 @@ private val KEYWORDS = mapOf(
     SettingsPage.EnvVars to "environment variables secrets env sealed",
     SettingsPage.SelfCheck to "self check diagnostics device health compatibility",
     SettingsPage.Root to "root access su shell privileged",
-    SettingsPage.DeviceDirectories to "directories files storage paths device",
+    SettingsPage.DeviceDirectories to "directories files storage paths device folder access granted folders saf",
     SettingsPage.RunStats to "runs statistics task stats history records",
     SettingsPage.ProactiveDiag to "proactive diagnostics producer notifications log",
     SettingsPage.Recommendations to "recommendations saved tasks checklists recommended tasks",
