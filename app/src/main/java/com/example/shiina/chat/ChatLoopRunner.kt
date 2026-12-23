@@ -447,6 +447,7 @@ class ChatLoopRunner(
             val meterRaw = modelChain.meterRaw
             val sessionHeaders = modelChain.sessionHeaders
             val runSnapshot = modelChain.runSnapshot
+            val effectiveMainModelId = modelChain.effectiveMainModelId
             val decisionBuilt = modelChain.decisionBuilt
             val autoConfirm = modelChain.autoConfirm
             val basePrompt = SystemPrompt.withLanguage(
@@ -573,116 +574,36 @@ class ChatLoopRunner(
                     Redactor.text(personaName)
                 } else null
             }.getOrNull()
-            val childHost = ChildAgentRunner(
-                create = { childSpec, resources ->
-                    val childVport = com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context) as com.example.shiina.cap.phone.vdisplay.VirtualScreenPort
-                    childVport.askMainScreen = askMainScreenFn
-                    // Polish (child runs parity): forward child screenshot
-                    // frames to the run-scoped pixel store under the child's
-                    // own run id, exactly like the main loop's media sink
-                    // (IMP-136). Without this, child frames never reached
-                    // SourcePixelStore and child source rows fell back to
-                    // transcript excerpts.
-                    val childMediaSink = object : com.example.shiina.core.run.record.RunSink {
-                        override fun event(e: com.example.shiina.core.run.record.RunEvent) = Unit
-                        override fun media(runId: String?, mediaId: Int, png: ByteArray) {
-                            SourcePixelStore.put(runId ?: childSpec.id.value, mediaId, png)
-                        }
-                    }
-                    // IMP-135: per-child trace (gated like the main run's
-                    // runTrace below) + virtual-port marks discarded when
-                    // the child exits, via the child's ResourceScope.
-                    val childTraceStore = if (devOptions.recordRunHistory) {
-                        runCatching { TraceStore(OtlpExport.traceDirectory(context)) }.getOrNull()
-                    } else null
-                    val childTrace = childTraceStore?.let { store ->
-                        runCatching { store.start(childSpec.id.value) }.getOrNull()
-                    }
-                    resources.onClose {
-                        runCatching { childTraceStore?.finish(childTrace) }
-                        runCatching { childVport.discardAfterTaskMarks() }
-                    }
-                    val childTools = toolDispatcher(
-                        PhoneScreenPort(childVport, context, muter = runMuter),
-                        // P4: children share the main run's vision service (Shiina parity).
-                        vision = visionService,
-                        imageOps = com.example.shiina.media.BitmapImageOps,
-                        deepLinks = true,
-                        runSpec = childSpec,
-                        conversationId = effectiveConversationId,
-                        // Parallel children get no web port: BrowserStore has the
-                        // one shared port and no per-child port to hand out.
-                        web = if (childSpec.parallelChild) null else BrowserStore.of(context).webPort,
-                        sandbox = sandbox,
-                        workspace = ownWorkspaceWire,
-                        workspaceGate = appWorkspaceGate,
-                        workspaceSiblings = workspaceSiblings,
-                    )
-                    childTools.manualControl = runManualControl
-                    AgentLoop(
-                        effectiveModel, childTools, basePrompt,
-                        maxSteps = childSpec.stepBudget ?: AgentLoop.UNLIMITED_STEPS,
-                        confirmations = ConfirmationGate(),
-                        // Auto mode: children of an owner's task share the
-                        // run's decider (core only consults it on owner tasks).
-                        autoConfirm = autoConfirm,
-                        selfPackage = context.packageName,
-                        reviewFinalAnswer = false,
-                        storeDb = memoryDb,
-                        // Child parity (Shiina RunToolStage + main-run mirror):
-                        // same speed flags, plugin prompt hook, phone-seat
-                        // gate, outward pacing and persona label as the main
-                        // loop, plus the light router/routes/fallbacks so a
-                        // child fails over and routes light steps exactly
-                        // like its parent instead of a single bare model.
-                        flags = childSpeedFlags,
-                        promptTransform = promptHook?.let { hook ->
-                            val transform: suspend (String) -> String = { prompt -> hook.transform(prompt) }
-                            transform
-                        },
-                        gate = { setWaiting ->
-                            val owner = spec.id.value
-                            // sharedPhoneSeats is process-wide; resolve here
-                            // (the main run's val is declared below childHost).
-                            val seats = sharedPhoneSeats(context)
-                            if (!seats.holds(owner)) {
-                                seats.take(owner) {
-                                    setWaiting(TaskState.Held(GateReason.waitingSeat(seatWaitCopy(null), null)))
-                                }
-                            }
-                            setWaiting(null)
-                        },
-                        outwardPacing = AppPaceStore
-                            .plan(context, SettingsPrefs.getOperatingPace(context))
-                            .outwardPacing(),
-                        personaLabel = childPersonaLabel,
-                        // Child planner/fallbacks mirror the main loop's
-                        // attachment rule, computed from in-scope values:
-                        // an explicit-vision attachment run puts Vision first
-                        // (images ride every call), else Main + the direct
-                        // fallback chain. goalImages is not yet in scope at
-                        // this definition site, so presence is read from files.
-                        router = if (goalImageFiles.any { it.isFile } && visionExplicit) null else routedLight?.let { ModelRouter(effectiveModel, it, fallbacks = lightFallbacks) },
-                        routes = if (!guest && childSpeedFlags.replay && routeStore != null) {
-                            RouteMatcher(lightModel ?: effectiveModel, routeStore, knowledgeStore, decisionBuilt) { detail ->
-                                if (devOptions.verboseLoopLog) DiagLog.record("route_decision", detail)
-                            }
-                        } else null,
-                        stagePlanner = lightModel ?: effectiveModel,
-                        modelFallbacks = fallbackModels,
-                        // P13: same ToolLabels table as the main loop.
-                        stopLabel = com.example.shiina.ui.ToolLabels()::label,
-                        // IMP-135: child spans go to the child's own trace
-                        // archive (started above under childSpec.id).
-                        trace = childTrace,
-                        sink = childMediaSink,
-                        contextWindowOverride = sessionContextWindow,
-                    )
-                },
-                store = sharedChildRunStore(context),
-                ownerAlive = {
-                    handle?.phase?.value?.let { it != RunPhase.Ended && it != RunPhase.Interrupted } == true
-                },
+            // IMP-009 (decompose slice): the spawn_agent child host that
+            // used to be built inline here now lives in [createChildHost]
+            // below — same children, same parity captures, no behavior change.
+            val childHost = createChildHost(
+                spec = spec,
+                effectiveConversationId = effectiveConversationId,
+                appWorkspaceGate = appWorkspaceGate,
+                workspaceSiblings = workspaceSiblings,
+                ownWorkspaceWire = ownWorkspaceWire,
+                devOptions = devOptions,
+                runMuter = runMuter,
+                runManualControl = runManualControl,
+                visionService = visionService,
+                askMainScreenFn = askMainScreenFn,
+                effectiveModel = effectiveModel,
+                basePrompt = basePrompt,
+                autoConfirm = autoConfirm,
+                memoryDb = memoryDb,
+                promptHook = promptHook,
+                childSpeedFlags = childSpeedFlags,
+                childPersonaLabel = childPersonaLabel,
+                routedLight = routedLight,
+                lightModel = lightModel,
+                lightFallbacks = lightFallbacks,
+                fallbackModels = fallbackModels,
+                decisionBuilt = decisionBuilt,
+                routeStore = routeStore,
+                knowledgeStore = knowledgeStore,
+                sessionContextWindow = sessionContextWindow,
+                visionExplicit = visionExplicit,
             )
             // P14: screens the user sent from their main screen, for
             // view_user_screen (tools) and UserScreenTurns (loop below).
@@ -1449,6 +1370,157 @@ class ChatLoopRunner(
     }
 
     /**
+     * The spawn_agent child host for one run: children get a slim dispatcher
+     * (phone / web / sandbox only, no memory/self/media ports, no child host
+     * of their own) over the same model and screen/web ports, with the
+     * child-parity captures (speed flags, persona label) passed in already
+     * computed and the same latched main-screen ask the main run uses.
+     * Extracted verbatim from [start]; [start] calls this once on its IO
+     * setup coroutine and keeps the host it used to build inline.
+     * IMP-009 (decompose slice).
+     */
+    private fun createChildHost(
+        spec: RunSpec,
+        effectiveConversationId: String,
+        appWorkspaceGate: com.example.shiina.files.AppWorkspaceGate?,
+        workspaceSiblings: () -> List<String>,
+        ownWorkspaceWire: () -> String,
+        devOptions: com.example.shiina.diagnostics.DevOptions,
+        runMuter: com.example.shiina.keepalive.AppMuter,
+        runManualControl: ManualControl,
+        visionService: com.example.shiina.core.screen.vision.VisionService?,
+        askMainScreenFn: suspend (String) -> Boolean,
+        effectiveModel: ChatModel,
+        basePrompt: String,
+        autoConfirm: (suspend (ConfirmationRequest) -> ConfirmChoice?)?,
+        memoryDb: com.example.shiina.core.learn.memory.MemoryStoreDb?,
+        promptHook: com.example.shiina.pluginsapp.PluginPromptHook?,
+        childSpeedFlags: SpeedFlags,
+        childPersonaLabel: String?,
+        routedLight: ChatModel?,
+        lightModel: ChatModel?,
+        lightFallbacks: List<ChatModel>,
+        fallbackModels: List<ChatModel>,
+        decisionBuilt: com.example.shiina.core.model.decision.DecisionModel?,
+        routeStore: com.example.shiina.core.learn.replay.RouteStore?,
+        knowledgeStore: KnowledgeStore?,
+        sessionContextWindow: Int?,
+        visionExplicit: Boolean,
+    ): ChildAgentRunner {
+        return ChildAgentRunner(
+            create = { childSpec, resources ->
+                val childVport = com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context) as com.example.shiina.cap.phone.vdisplay.VirtualScreenPort
+                childVport.askMainScreen = askMainScreenFn
+                // Polish (child runs parity): forward child screenshot
+                // frames to the run-scoped pixel store under the child's
+                // own run id, exactly like the main loop's media sink
+                // (IMP-136). Without this, child frames never reached
+                // SourcePixelStore and child source rows fell back to
+                // transcript excerpts.
+                val childMediaSink = object : com.example.shiina.core.run.record.RunSink {
+                    override fun event(e: com.example.shiina.core.run.record.RunEvent) = Unit
+                    override fun media(runId: String?, mediaId: Int, png: ByteArray) {
+                        SourcePixelStore.put(runId ?: childSpec.id.value, mediaId, png)
+                    }
+                }
+                // IMP-135: per-child trace (gated like the main run's
+                // runTrace below) + virtual-port marks discarded when
+                // the child exits, via the child's ResourceScope.
+                val childTraceStore = if (devOptions.recordRunHistory) {
+                    runCatching { TraceStore(OtlpExport.traceDirectory(context)) }.getOrNull()
+                } else null
+                val childTrace = childTraceStore?.let { store ->
+                    runCatching { store.start(childSpec.id.value) }.getOrNull()
+                }
+                resources.onClose {
+                    runCatching { childTraceStore?.finish(childTrace) }
+                    runCatching { childVport.discardAfterTaskMarks() }
+                }
+                val childTools = toolDispatcher(
+                    PhoneScreenPort(childVport, context, muter = runMuter),
+                    // P4: children share the main run's vision service (Shiina parity).
+                    vision = visionService,
+                    imageOps = com.example.shiina.media.BitmapImageOps,
+                    deepLinks = true,
+                    runSpec = childSpec,
+                    conversationId = effectiveConversationId,
+                    // Parallel children get no web port: BrowserStore has the
+                    // one shared port and no per-child port to hand out.
+                    web = if (childSpec.parallelChild) null else BrowserStore.of(context).webPort,
+                    sandbox = sandbox,
+                    workspace = ownWorkspaceWire,
+                    workspaceGate = appWorkspaceGate,
+                    workspaceSiblings = workspaceSiblings,
+                )
+                childTools.manualControl = runManualControl
+                AgentLoop(
+                    effectiveModel, childTools, basePrompt,
+                    maxSteps = childSpec.stepBudget ?: AgentLoop.UNLIMITED_STEPS,
+                    confirmations = ConfirmationGate(),
+                    // Auto mode: children of an owner's task share the
+                    // run's decider (core only consults it on owner tasks).
+                    autoConfirm = autoConfirm,
+                    selfPackage = context.packageName,
+                    reviewFinalAnswer = false,
+                    storeDb = memoryDb,
+                    // Child parity (Shiina RunToolStage + main-run mirror):
+                    // same speed flags, plugin prompt hook, phone-seat
+                    // gate, outward pacing and persona label as the main
+                    // loop, plus the light router/routes/fallbacks so a
+                    // child fails over and routes light steps exactly
+                    // like its parent instead of a single bare model.
+                    flags = childSpeedFlags,
+                    promptTransform = promptHook?.let { hook ->
+                        val transform: suspend (String) -> String = { prompt -> hook.transform(prompt) }
+                        transform
+                    },
+                    gate = { setWaiting ->
+                        val owner = spec.id.value
+                        // sharedPhoneSeats is process-wide; resolve here
+                        // (the main run's val is declared below childHost).
+                        val seats = sharedPhoneSeats(context)
+                        if (!seats.holds(owner)) {
+                            seats.take(owner) {
+                                setWaiting(TaskState.Held(GateReason.waitingSeat(seatWaitCopy(null), null)))
+                            }
+                        }
+                        setWaiting(null)
+                    },
+                    outwardPacing = AppPaceStore
+                        .plan(context, SettingsPrefs.getOperatingPace(context))
+                        .outwardPacing(),
+                    personaLabel = childPersonaLabel,
+                    // Child planner/fallbacks mirror the main loop's
+                    // attachment rule, computed from in-scope values:
+                    // an explicit-vision attachment run puts Vision first
+                    // (images ride every call), else Main + the direct
+                    // fallback chain. goalImages is not yet in scope at
+                    // this definition site, so presence is read from files.
+                    router = if (goalImageFiles.any { it.isFile } && visionExplicit) null else routedLight?.let { ModelRouter(effectiveModel, it, fallbacks = lightFallbacks) },
+                    routes = if (!guest && childSpeedFlags.replay && routeStore != null) {
+                        RouteMatcher(lightModel ?: effectiveModel, routeStore, knowledgeStore, decisionBuilt) { detail ->
+                            if (devOptions.verboseLoopLog) DiagLog.record("route_decision", detail)
+                        }
+                    } else null,
+                    stagePlanner = lightModel ?: effectiveModel,
+                    modelFallbacks = fallbackModels,
+                    // P13: same ToolLabels table as the main loop.
+                    stopLabel = com.example.shiina.ui.ToolLabels()::label,
+                    // IMP-135: child spans go to the child's own trace
+                    // archive (started above under childSpec.id).
+                    trace = childTrace,
+                    sink = childMediaSink,
+                    contextWindowOverride = sessionContextWindow,
+                )
+            },
+            store = sharedChildRunStore(context),
+            ownerAlive = {
+                handle?.phase?.value?.let { it != RunPhase.Ended && it != RunPhase.Interrupted } == true
+            },
+        )
+    }
+
+    /**
      * Tool-assembly prep for one run: memory/profile/utterances, skills and
      * knowledge catalogs, route store, media ports, granted folders/device
      * files, mini-app port, run-records adapter, channel owner, plugins and
@@ -1476,10 +1548,10 @@ class ChatLoopRunner(
         val miniAppPort: com.example.shiina.core.miniapp.MiniAppPort?,
         val runRecords: RunRecords,
         val channelOwner: com.example.shiina.channels.AndroidChannelOwnerPort?,
-        val pluginTools: List<com.example.shiina.pluginsapp.PluginToolSpec>,
+        val pluginTools: List<com.example.shiina.core.tool.PluginToolSpec>,
         val pluginRunner: com.example.shiina.pluginsapp.PluginScriptRunner,
         val promptHook: com.example.shiina.pluginsapp.PluginPromptHook?,
-        val mcpConnections: com.example.shiina.mcpbridge.McpRunConnections?,
+        val mcpConnections: com.example.shiina.mcpbridge.McpConnections.McpRunConnections?,
     )
 
     private suspend fun prepareToolAssembly(
@@ -1667,6 +1739,9 @@ class ChatLoopRunner(
         val meterRaw: (ChatModel, String, String) -> ChatModel,
         val sessionHeaders: Map<String, String>,
         val runSnapshot: com.example.shiina.settings.TaskModelSnapshot,
+        /** The running main's model id (group = first member's id, account/caller = its own);
+         *  used by start()'s attachment-vision-first check. */
+        val effectiveMainModelId: String,
     )
 
     private fun resolveModelChain(
@@ -1933,6 +2008,7 @@ class ChatLoopRunner(
             meterRaw = ::meterRaw,
             sessionHeaders = sessionHeaders,
             runSnapshot = runSnapshot,
+            effectiveMainModelId = effectiveMainModelId,
         )
     }
 
