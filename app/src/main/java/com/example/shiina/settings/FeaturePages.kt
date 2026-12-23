@@ -297,6 +297,30 @@ private fun DeveloperOptionsHostPage(context: Context, onBack: () -> Unit) {
 
 @Composable
 private fun McpServersPage(context: Context, onBack: () -> Unit) {
+    // Checklist #76: one MCP home. The full editor (headers/OAuth/probe)
+    // lives in McpServerStore; servers saved by the old simple page are
+    // migrated once (id/name/url/enabled map losslessly) before showing
+    // the full editor, so nothing disappears on upgrade.
+    var migrated by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        runCatching {
+            val existing = com.example.shiina.mcpbridge.McpServerStore.load(context).map { it.id }.toSet()
+            val legacy = McpServers.load(context).filter { it.id !in existing }
+            legacy.forEach { s ->
+                com.example.shiina.mcpbridge.McpServerStore.upsert(
+                    context,
+                    com.example.shiina.mcpbridge.McpServerConfig(
+                        id = s.id, name = s.name, endpoint = s.url, enabled = s.enabled,
+                    ),
+                )
+            }
+        }
+        migrated = true
+    }
+    if (migrated) {
+        com.example.shiina.mcpbridge.McpServersRoot(onBack)
+        return
+    }
     var servers by remember { mutableStateOf(McpServers.load(context)) }
     var adding by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
