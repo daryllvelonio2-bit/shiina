@@ -273,7 +273,26 @@ class ConversationStore private constructor(context: Context) {
         // An older build kept one conversation as a bare array of turns. Keep
         // those real turns, give them the row they never had; invent nothing.
         val legacy = ConversationCodec.decodeLegacyTurns(raw)
-        if (!legacy.isNullOrEmpty()) importLegacy(legacy)
+        if (!legacy.isNullOrEmpty()) {
+            importLegacy(legacy)
+            return
+        }
+        // IMP-017/133: neither the current document nor the legacy array
+        // decoded. Quarantine the unreadable bytes before any later
+        // persist can overwrite them with an empty store, so a truncated
+        // or foreign write is recoverable instead of silently lost.
+        quarantineUnreadable()
+    }
+
+    /** Best-effort copy of an undecodable store file beside the live one.
+     *  Never throws; the in-memory empty index stays authoritative. */
+    private fun quarantineUnreadable() {
+        runCatching {
+            if (!file.isFile) return
+            val stamp = System.currentTimeMillis()
+            val dest = File(file.parentFile, "$FILE.corrupt-$stamp")
+            if (!dest.exists()) file.copyTo(dest, overwrite = false)
+        }
     }
 
     private fun importLegacy(turns: List<Turn>) {

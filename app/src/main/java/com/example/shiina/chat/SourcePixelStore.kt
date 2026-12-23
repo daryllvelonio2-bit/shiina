@@ -200,18 +200,22 @@ object SourcePixelStore : RunSink {
     }
 
     /**
-     * Persisted file name for a frame: `<mediaId>.png` for the legacy
-     * unscoped key, `<runId>_<mediaId>.png` for a run-scoped key. The
-     * run id is sanitized so it can never escape the disk dir.
-     */
-    private fun diskFileName(runId: String?, mediaId: Int): String {
-        if (runId == null) return "$mediaId.png"
+     * Persisted file name for a frame: `
+
+[tool argument clipped when replayed: middle omitted]
+
+  private fun diskFileName(runId: String?, mediaId: Int, ext: String = "png"): String {
+        val suffix = if (ext == "jpg") ".jpg" else ".png"
+        if (runId == null) return "$mediaId$suffix"
         val safe = runId.map { if (it.isLetterOrDigit() || it == '-' || it == '_') it else '_' }.joinToString("")
-        return "${safe}_$mediaId.png"
+        return "${safe}_$mediaId$suffix"
     }
 
     private fun diskFile(runId: String?, mediaId: Int): File? =
-        diskDir?.let { File(it, diskFileName(runId, mediaId)) }
+        diskDir?.let { dir ->
+            val jpg = File(dir, diskFileName(runId, mediaId, "jpg"))
+            if (jpg.isFile) jpg else File(dir, diskFileName(runId, mediaId, "png"))
+        }
 
     private fun readFromDisk(runId: String?, mediaId: Int): ByteArray? {
         val file = diskFile(runId, mediaId) ?: return null
@@ -232,25 +236,34 @@ object SourcePixelStore : RunSink {
     }
 
     /** Runs on [diskWriter]; soft-fails (memory copy already landed). A
-     *  stale [generation] (queued before a [clear]) drops silently. */
+     *  stale [generation] (queued before a [clear]) drops silently.
+     *  IMP-019: opaque PNG frames are re-encoded as JPEG (quality 82) on
+     *  disk — screen captures have no alpha, so this is a large saving
+     *  with no visual loss at display sizes; frames that carry alpha (or
+     *  fail to decode/re-encode) keep their PNG bytes. */
     private fun persistToDisk(dir: File, runId: String?, mediaId: Int, png: ByteArray, generation: Long) {
         if (generation != diskGeneration) return
         runCatching {
             synchronized(diskLock) {
                 if (diskIndexedDir != dir.absolutePath) evictDiskLocked(dir)
                 dir.mkdirs()
-                val name = diskFileName(runId, mediaId)
+                val bytes = recompressOpaque(png)
+                val ext = if (bytes === png) "png" else "jpg"
+                val name = diskFileName(runId, mediaId, ext)
                 val tmp = File(dir, "$name.tmp")
                 val target = File(dir, name)
-                tmp.writeBytes(png)
+                tmp.writeBytes(bytes)
                 // Same-dir rename: a reader never sees a half-written frame.
                 if (!tmp.renameTo(target)) {
                     tmp.copyTo(target, overwrite = true)
                     tmp.delete()
                 }
+                // Drop the other-encoding twin so has/get resolve one file.
+                val twin = File(dir, diskFileName(runId, mediaId, if (ext == "jpg") "png" else "jpg"))
+                if (twin.exists()) runCatching { twin.delete() }
                 diskIndex.remove(name)?.let { diskTotalBytes -= it }
-                diskIndex[name] = png.size.toLong()
-                diskTotalBytes += png.size.toLong()
+                diskIndex[name] = bytes.size.toLong()
+                diskTotalBytes += bytes.size.toLong()
                 while (diskIndex.isNotEmpty() && (diskIndex.size > DISK_MAX_FILES || diskTotalBytes > DISK_MAX_BYTES)) {
                     val eldest = diskIndex.entries.first()
                     diskIndex.remove(eldest.key)
@@ -261,10 +274,29 @@ object SourcePixelStore : RunSink {
         }
     }
 
+    /** [png] unchanged when it cannot be decoded, carries alpha, or JPEG
+     *  would not actually shrink it; otherwise the JPEG bytes. */
+    private fun recompressOpaque(png: ByteArray): ByteArray {
+        val bmp = runCatching { android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size) }.getOrNull()
+            ?: return png
+        return try {
+            if (bmp.hasAlpha()) {
+                png
+            } else {
+                val out = java.io.ByteArrayOutputStream()
+                val ok = bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+                val bytes = out.toByteArray()
+                if (ok && bytes.isNotEmpty() && bytes.size < png.size) bytes else png
+            }
+        } finally {
+            bmp.recycle()
+        }
+    }
+
     /** Caller must hold [diskLock]. Scans once on bind/dir change to seed [diskIndex]. */
     private fun evictDiskLocked(dir: File) {
         val files = dir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".png") }
+            ?.filter { it.isFile && (it.name.endsWith(".png") || it.name.endsWith(".jpg")) }
             ?.sortedWith(compareBy<File> { it.lastModified() }.thenBy { it.name })
             ?: return
         diskIndex.clear()
@@ -290,7 +322,7 @@ object SourcePixelStore : RunSink {
         val dir = diskDir ?: return
         synchronized(diskLock) {
             dir.listFiles()
-                ?.filter { it.isFile && (it.name.endsWith(".png") || it.name.endsWith(".png.tmp")) }
+                ?.filter { it.isFile && (it.name.endsWith(".png") || it.name.endsWith(".jpg") || it.name.endsWith(".png.tmp") || it.name.endsWith(".jpg.tmp")) }
                 ?.forEach { runCatching { it.delete() } }
             diskIndex.clear()
             diskTotalBytes = 0L
