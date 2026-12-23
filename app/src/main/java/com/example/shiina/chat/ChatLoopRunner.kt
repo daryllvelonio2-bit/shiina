@@ -1153,70 +1153,113 @@ class ChatLoopRunner(
                     onFinished(TaskState.Failed(e.message ?: "Model request failed.", FailKind.Model))
                 }
             } finally {
-                // IMP-137: the catch path publishes NeedsYou ("Model
-                // request failed.") — the finally owns it from here: keep
-                // it ONLY when this run actually ended in an unhandled
-                // failure, otherwise clear so a stale orange capsule
-                // never survives a finished/cancelled run. (The collect
-                // job is already cancelled above; nothing re-publishes.)
-                if (agent.state.value !is TaskState.Failed) {
-                    CapsuleStateHolder.clearNeedsYou()
-                }
-                runCatching { runWakeLocks.close() }
-                // Persisted above (or not recorded): release this run's retained
-                // pixels/events so finished tasks do not hold them for the
-                // process lifetime. Detail/playback views read the files.
-                synchronized(runFrames) { runFrames.clear() }
-                accumulatedEvents.clear()
-                // P32 task-end disposition: sort whatever this run left on
-                // the agent display off it (the model's keep/close marks, or
-                // the shell rules) BEFORE unmuting, so a finished task cannot
-                // leave its app sitting on the agent screen to shadow the
-                // next task's surface in the preview.
-                runCatching {
-                    val cfg = runVport
-                    if (cfg != null) {
-                        val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(context)
-                        val outcome = host.finishCurrentAtTaskEnd { shell, id ->
-                            com.example.shiina.keepalive.AppsAfterTaskEnd.finish(
-                                shell, id, cfg.afterTask,
-                            )
-                        }
-                        if (outcome) {
-                            com.example.shiina.keepalive.AppsAfterTaskEnd.lastLine
-                                ?.let {
-                                    DiagLog.record("apps_after_task", it)
-                                    AgentScreenLog.record("task_end_finish", it)
-                                }
-                        } else {
-                            AgentScreenLog.record("task_end_finish", "skipped (no display/helper); see finish_skipped above")
-                        }
-                        cfg.discardAfterTaskMarks()
-                    }
-                }
-                runCatching { runScreenPort?.stopMuterFeed() }
-                // IMP-145: restoration must complete even when this run's
-                // coroutine was cancelled — a cancelled shell call would
-                // strand apps muted. NonCancellable guarantees the ledger
-                // is unwound (the shell also recovers on next start).
-                runCatching {
-                    withContext(kotlinx.coroutines.NonCancellable) { runMuter.restoreAll() }
-                }
-                runCatching { runManualControl.close() }
-                // P238: close the trace archive on every terminal path
-                // (success, failure, cancellation). No-op when untraced.
-                runCatching { traceStore?.finish(runTrace) }
-                // Seat guarantee: the terminal paths above already release,
-                // but release once more here (idempotent) so no exit path —
-                // an error in onFinished, a racing cancellation — can strand
-                // the seat and leave the next session's task queued forever.
-                // Last in the finally, after task-end disposition, so a woken
-                // waiter cannot grab the display mid-disposition.
-                phoneSeats.release(spec.id.value)
+                // IMP-009 (decompose slice): the terminal teardown that
+                // used to be inlined in this finally now lives in
+                // [teardownRun] below - same order, same args, no behavior change.
+                teardownRun(
+                    agent = agent,
+                    runWakeLocks = runWakeLocks,
+                    runFrames = runFrames,
+                    accumulatedEvents = accumulatedEvents,
+                    runVport = runVport,
+                    runScreenPort = runScreenPort,
+                    runMuter = runMuter,
+                    runManualControl = runManualControl,
+                    traceStore = traceStore,
+                    runTrace = runTrace,
+                    phoneSeats = phoneSeats,
+                    spec = spec,
+                )
             }
         }
     }
 
+    /**
+     * Terminal teardown for one run: the former finally body of [start],
+     * moved verbatim with the run locals passed in explicitly (agent,
+     * wake locks, retained frames and events, virtual screen ports,
+     * muter, manual control, trace archive, phone seats, spec). Order
+     * unchanged: capsule NeedsYou clearing, wake-lock close, retained
+     * byte release, task-end display disposition, muter-feed stop,
+     * muted-app restoration under NonCancellable, manual-control and
+     * trace close, and the final idempotent seat release last.
+     * IMP-009 (decompose slice).
+     */
+    private suspend fun teardownRun(
+        agent: AgentLoop,
+        runWakeLocks: com.example.shiina.keepalive.TaskWakeLocks.RunWakeLocks,
+        runFrames: MutableMap<Int, ByteArray>,
+        accumulatedEvents: MutableList<RunEvent>,
+        runVport: com.example.shiina.cap.phone.vdisplay.VirtualScreenPort?,
+        runScreenPort: PhoneScreenPort?,
+        runMuter: com.example.shiina.keepalive.AppMuter,
+        runManualControl: ManualControl,
+        traceStore: TraceStore?,
+        runTrace: com.example.shiina.core.run.trace.RunTrace?,
+        phoneSeats: PhoneSeats,
+        spec: RunSpec,
+    ) {
+        // IMP-137: the catch path publishes NeedsYou ("Model
+        // request failed.") — the finally owns it from here: keep
+        // it ONLY when this run actually ended in an unhandled
+        // failure, otherwise clear so a stale orange capsule
+        // never survives a finished/cancelled run. (The collect
+        // job is already cancelled above; nothing re-publishes.)
+        if (agent.state.value !is TaskState.Failed) {
+            CapsuleStateHolder.clearNeedsYou()
+        }
+        runCatching { runWakeLocks.close() }
+        // Persisted above (or not recorded): release this run's retained
+        // pixels/events so finished tasks do not hold them for the
+        // process lifetime. Detail/playback views read the files.
+        synchronized(runFrames) { runFrames.clear() }
+        accumulatedEvents.clear()
+        // P32 task-end disposition: sort whatever this run left on
+        // the agent display off it (the model's keep/close marks, or
+        // the shell rules) BEFORE unmuting, so a finished task cannot
+        // leave its app sitting on the agent screen to shadow the
+        // next task's surface in the preview.
+        runCatching {
+            val cfg = runVport
+            if (cfg != null) {
+                val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(context)
+                val outcome = host.finishCurrentAtTaskEnd { shell, id ->
+                    com.example.shiina.keepalive.AppsAfterTaskEnd.finish(
+                        shell, id, cfg.afterTask,
+                    )
+                }
+                if (outcome) {
+                    com.example.shiina.keepalive.AppsAfterTaskEnd.lastLine
+                        ?.let {
+                            DiagLog.record("apps_after_task", it)
+                            AgentScreenLog.record("task_end_finish", it)
+                        }
+                } else {
+                    AgentScreenLog.record("task_end_finish", "skipped (no display/helper); see finish_skipped above")
+                }
+                cfg.discardAfterTaskMarks()
+            }
+        }
+        runCatching { runScreenPort?.stopMuterFeed() }
+        // IMP-145: restoration must complete even when this run's
+        // coroutine was cancelled — a cancelled shell call would
+        // strand apps muted. NonCancellable guarantees the ledger
+        // is unwound (the shell also recovers on next start).
+        runCatching {
+            withContext(kotlinx.coroutines.NonCancellable) { runMuter.restoreAll() }
+        }
+        runCatching { runManualControl.close() }
+        // P238: close the trace archive on every terminal path
+        // (success, failure, cancellation). No-op when untraced.
+        runCatching { traceStore?.finish(runTrace) }
+        // Seat guarantee: the terminal paths above already release,
+        // but release once more here (idempotent) so no exit path —
+        // an error in onFinished, a racing cancellation — can strand
+        // the seat and leave the next session's task queued forever.
+        // Last in the finally, after task-end disposition, so a woken
+        // waiter cannot grab the display mid-disposition.
+        phoneSeats.release(spec.id.value)
+    }
     /**
      * Attachment-routing vision pick and service for one run: whether the
      * Vision role is explicitly picked (different from Main) and the vision
