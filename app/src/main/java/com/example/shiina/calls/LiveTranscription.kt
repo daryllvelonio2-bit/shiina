@@ -177,8 +177,8 @@ class LiveCallTranscription(
         if (bytes.size <= 44) return emptyList()
         val pcmBytes = bytes.copyOfRange(44, bytes.size)
         val samples = ShortArray(pcmBytes.size / 2) { i ->
-            (pcmBytes[i * 2].toInt() and 0xFF) or (pcmBytes[i * 2 + 1].toInt() shl 8)
-                .let { if (it >= 32768) it - 65536 else it }.toShort()
+            val v = (pcmBytes[i * 2].toInt() and 0xFF) or (pcmBytes[i * 2 + 1].toInt() shl 8)
+            (if (v >= 32768) v - 65536 else v).toShort()
         }
         return transcribePcmSegmented(samples)
     }

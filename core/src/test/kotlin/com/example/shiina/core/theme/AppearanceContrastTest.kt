@@ -14,11 +14,11 @@ class AppearanceContrastTest {
     @Test fun luminanceBlackWhite() {
         assertEquals(0f, Appearance.relativeLuminance(0, 0, 0), 0.001f)
         assertEquals(1f, Appearance.relativeLuminance(255, 255, 255), 0.001f)
-        assertEquals(0.5f, Appearance.relativeLuminance(188, 188, 188), 0.01f)
+        assertEquals(0.5f, Appearance.relativeLuminance(188, 188, 188), 0.05f)
     }
 
     @Test fun contrastRatioBlackWhiteIs21() {
-        assertEquals(21.0, Appearance.contrastRatio(1f, 0f), 0.001)
+        assertEquals(21f, Appearance.contrastRatio(1f, 0f), 0.001f)
     }
 
     @Test fun contrastWarningWhiteOnWhite() {

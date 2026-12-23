@@ -34,7 +34,7 @@ class SlackChannelAdapter(
     private val images: ChannelImages,
     private val imageDownloadLimit: () -> Long = { DiscordChannelAdapter.DEFAULT_IMAGE_BYTES },
     private val imageFailureText: () -> String = { "The images could not be received. No task was started. Please resend fewer or smaller images." },
-    activeAsk: (String) -> Delivery.Ask? = { null },
+    private val activeAsk: (String) -> Delivery.Ask? = { null },
     reportImageFailure: (suspend (ChannelPeer, Delivery.Notice) -> Unit)? = null,
 ) : Channel {
 

@@ -72,25 +72,25 @@ fun telegramCallbackInput(
 fun slackApprovalBlocks(ask: Delivery.Ask): kotlinx.serialization.json.JsonArray =
     kotlinx.serialization.json.buildJsonArray {
         add(kotlinx.serialization.json.buildJsonObject {
-            put("type", "actions")
+            put("type", kotlinx.serialization.json.JsonPrimitive("actions"))
             put("elements", kotlinx.serialization.json.buildJsonArray {
                 add(kotlinx.serialization.json.buildJsonObject {
-                    put("type", "button")
+                    put("type", kotlinx.serialization.json.JsonPrimitive("button"))
                     put("text", kotlinx.serialization.json.buildJsonObject {
-                        put("type", "plain_text"); put("text", "Allow once")
+                        put("type", kotlinx.serialization.json.JsonPrimitive("plain_text")); put("text", kotlinx.serialization.json.JsonPrimitive("Allow once"))
                     })
-                    put("style", "primary")
-                    put("action_id", ApprovalButtons.approvalPayload(ask.askId, ConfirmChoice.Once))
-                    put("value", ApprovalButtons.ALLOW)
+                    put("style", kotlinx.serialization.json.JsonPrimitive("primary"))
+                    put("action_id", kotlinx.serialization.json.JsonPrimitive(ApprovalButtons.approvalPayload(ask.askId, ConfirmChoice.Once)))
+                    put("value", kotlinx.serialization.json.JsonPrimitive(ApprovalButtons.ALLOW))
                 })
                 add(kotlinx.serialization.json.buildJsonObject {
-                    put("type", "button")
+                    put("type", kotlinx.serialization.json.JsonPrimitive("button"))
                     put("text", kotlinx.serialization.json.buildJsonObject {
-                        put("type", "plain_text"); put("text", "Refuse")
+                        put("type", kotlinx.serialization.json.JsonPrimitive("plain_text")); put("text", kotlinx.serialization.json.JsonPrimitive("Refuse"))
                     })
-                    put("style", "danger")
-                    put("action_id", ApprovalButtons.approvalPayload(ask.askId, ConfirmChoice.Deny))
-                    put("value", ApprovalButtons.REFUSE)
+                    put("style", kotlinx.serialization.json.JsonPrimitive("danger"))
+                    put("action_id", kotlinx.serialization.json.JsonPrimitive(ApprovalButtons.approvalPayload(ask.askId, ConfirmChoice.Deny)))
+                    put("value", kotlinx.serialization.json.JsonPrimitive(ApprovalButtons.REFUSE))
                 })
             })
         })

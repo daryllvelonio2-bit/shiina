@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalMinimumInteractiveComponentEnforcement
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -374,6 +375,7 @@ fun DtmfKeypad(onDigit: (Char) -> Unit) {
 
 /** One big round in-call action (Answer/Mute/Hang up) with caption. */
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 private fun InCallButton(icon: ImageVector, label: String, tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
     val c = LocalShiinaColors.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {

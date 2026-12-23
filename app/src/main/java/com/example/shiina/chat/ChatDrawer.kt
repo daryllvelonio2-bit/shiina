@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -32,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -916,11 +918,8 @@ fun DrawerNavList(
                     Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(c.fill)
                         .clickable(role = androidx.compose.ui.semantics.Role.Button) { reorderKey = null }
                         .padding(horizontal = 16.dp),
-
-[tool argument clipped when replayed: middle omitted]
-
-er = c.ink, maxLines = 1),
-                    )
+                    ) {
+                        Text("Done", style = ShiinaType.Body, color = c.ink, maxLines = 1)
                 }
             }
         }

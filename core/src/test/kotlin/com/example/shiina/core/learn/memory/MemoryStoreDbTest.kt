@@ -106,7 +106,7 @@ class MemoryStoreDbTest {
         assertTrue(SecretScan.isSecret("my api_key is sk-abc123xyz"))
         assertTrue(SecretScan.isSecret("ghp_" + "A".repeat(36)))
         assertFalse(SecretScan.isSecret("the user likes spicy food"))
-        assertFalse(SecretScan.isSecret("password" in "the password policy meeting"))
+        assertTrue(!SecretScan.isSecret("password" in "the password policy meeting"))
         val redacted = SecretScan.redact("token sk-abcdefghij1234 here")
         assertFalse("sk-abcdefghij1234" in redacted)
         assertTrue("[REDACTED]" in redacted)

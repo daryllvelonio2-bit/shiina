@@ -77,6 +77,7 @@ import com.example.shiina.core.workspace.WorkspacePathCheck
 import com.example.shiina.files.SandboxPortImpl
 import com.example.shiina.files.SandboxWorkspaceDirs
 import com.example.shiina.settings.ProviderModelFactory
+import com.example.shiina.settings.SafetyPolicyStore
 import com.example.shiina.settings.ProviderStore
 import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.settings.AppPaceStore

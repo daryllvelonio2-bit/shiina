@@ -41,7 +41,7 @@ class CapsuleTileService : TileService() {
                 .setData(android.net.Uri.parse("package:$packageName"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val pending = PendingIntent.getActivity(
-                this, requestCode = 0, settings,
+                this, 0, settings,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             runCatching {
