@@ -375,10 +375,6 @@ class MiniAppBridge(
             .build()
     }
 
-    private companion object {
-        const val MAX_REDIRECTS = 5
-    }
-
     private fun ui(): Ui = ui ?: throw BridgeError("unsupported", "not available here")
 
     private fun filePath(path: String): String {
@@ -415,6 +411,7 @@ class MiniAppBridge(
 
     companion object {
         private const val SOURCE = "user"
+        const val MAX_REDIRECTS = 5
         const val ACTIVE_SNIFF = 512
 
         /** IMP-123: response cap for the page `http`/`download` bridge (8 MiB).
