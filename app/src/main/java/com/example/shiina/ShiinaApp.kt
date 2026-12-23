@@ -1313,6 +1313,20 @@ fun ShiinaRoot() {
                             onOpenAddProvider = { push(Route.AddProvider) },
                             onOpenFeature = { key -> push(Route.Feature, key) },
                             onOpenDirectory = { push(Route.Files, it) },
+                            // Checklist #85: Read notifications "Needs you"
+                            // rows open today's hint talk here (host owns
+                            // navigation + ChatState; runtime owns the talk).
+                            onOpenHints = {
+                                scope.launch {
+                                    val talkId = com.example.shiina.notifications.ProactiveRuntime.current()?.openHintTalk()
+                                    if (talkId != null) {
+                                        chat.openConversation(talkId)
+                                        popToChat()
+                                    } else {
+                                        CapsuleStateHolder.publishNote("Nothing flagged to open right now.")
+                                    }
+                                }
+                            },
                             // Connect hub: the Feature CONNECT/COMPUTER pages
                             // mount the same hub (with holder + task log).
                             remoteHost = remoteHost,

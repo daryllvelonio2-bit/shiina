@@ -41,6 +41,8 @@ internal object DiagnosticsFacts {
 /** The one diagnostics timestamp format: "Dec 15, 14:03:22", or [unknownLabel] at/below 0. Thread-confined formatter. */
 internal fun formatDiagTime(atMs: Long, unknownLabel: String = "unknown time"): String {
     if (atMs <= 0L) return unknownLabel
-    return ThreadLocal.withInitial { SimpleDateFormat("MMM d, HH:mm:ss", Locale.getDefault()) }
-        .get().format(Date(atMs))
+    return FORMATTER.get()!!.format(Date(atMs))
 }
+
+private val FORMATTER: ThreadLocal<SimpleDateFormat> =
+    ThreadLocal.withInitial { SimpleDateFormat("MMM d, HH:mm:ss", Locale.getDefault()) }

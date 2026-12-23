@@ -275,4 +275,22 @@ class SettingsSearchTest {
         assertEquals("Advanced › Developer options", byPage.getValue(SettingsPage.ProactiveDiag).path)
         assertEquals("Phone control", byPage.getValue(SettingsPage.SelfCheck).path)
     }
+
+    @Test
+    fun proactiveDiagLandsOnTheOneReadNotificationsPage() {
+        // Checklist #85: diagnostics are sections on the one mounted Read
+        // notifications page — both destinations resolve to the same host
+        // target, and the search entry for them keeps its own label/path.
+        val byPage = SETTINGS_DESTINATION_INDEX.associateBy { it.page }
+        assertEquals(
+            "Route.Feature:Read notifications",
+            byPage.getValue(SettingsPage.Proactive).hostTarget,
+        )
+        assertEquals(
+            byPage.getValue(SettingsPage.Proactive).hostTarget,
+            byPage.getValue(SettingsPage.ProactiveDiag).hostTarget,
+        )
+        assertEquals("Notification diagnostics", byPage.getValue(SettingsPage.ProactiveDiag).label)
+        assertEquals("Read notifications", byPage.getValue(SettingsPage.Proactive).label)
+    }
 }

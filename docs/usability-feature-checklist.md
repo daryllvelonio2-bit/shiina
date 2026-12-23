@@ -92,7 +92,7 @@ templates, #41 Call audio check, #42 Call history, #44 Assist panel,
 #60 Generate video, #64 Advanced hub, #66 Language picker, #68 Permission
 explainer, #73 Self-check, #77 Persona, #78 Network proxy, #79 Operating
 pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
-#92 Token usage, #93 Skip splash ads, #96 Root, #98 Source code, #99 Download sources,
+#93 Skip splash ads, #96 Root, #98 Source code, #99 Download sources,
 #100 Release notes, #102 Send feedback, #106 Computer task log,
 #107 Shared chrome, #108 Quit prompt. (40 sections.)
 
@@ -804,7 +804,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: copyable adb commands are the honest path on phones without pairing glue — keep them verbatim-available.
   - Priority: High — three surfaces teach the same setup three ways.
 
-- [ ] 85. Read notifications (Proactive) — `Feature.NOTIFICATIONS` → `ProactiveRoot` + internal `ProactiveDiagRoot` (`settings2/ProactiveRoots.kt`)
+- [x] 85. Read notifications (Proactive) — `Feature.NOTIFICATIONS` → `ProactiveRoot` (`settings2/ProactiveRoots.kt`): one scroll page (switch, Access deep-links, read-apps picker, producer, Diagnostics + Triage + Recent inbox sections, Needs you, Digest, While you were away, Rules, Recorded notifications)  <!-- done: dedupe #85 + IMP-065; before: diagnostics hid behind an in-page swap (`showDiag` → `ProactiveDiagRoot`), the fuller `NotificationCenterRoot` was orphaned/unreachable, and its `DigestPool()`/`ContactPool()` verdict-0 stub rows implied wired digests. After: one mounted page with diagnostics as sections (no swap; `SettingsPage.ProactiveDiag` row/search already targeted `Route.Feature:Read notifications`, so deep links land here directly — index unchanged), Notification access row deep-links to the system listener page (Post/App-notification/Battery rows on the same Access card, all re-read on ON_RESUME via one `refreshTick`), read-apps row opens an inline picker (candidates = whitelisted ∪ recorded packages, edits via `ProactiveRuntime.setAppReading` — its first UI caller), and `NotificationCenterRoot` is now a thin alias delegating to `ProactiveRoot` (same signature). Whitelist (`proactive-allow.json`), rules (`rules.json` read-time filter), watermarks (`watermarks.json`, now actually written by `mirrorWatermarks`), recorded list (`ShiinaNotificationListener.snapshot()` only) and the switch (persist + `setEnabled`, off = P193 cleanup, kept visible in the Triage card) are the unchanged single owners; no new keys/formats. Needs-you rows go through the new `FeaturePage(onOpenHints)` host callback (ShiinaApp opens the hint talk, same as the capsule). Privacy: gate-before-read, off-state cleanup and honest empty states untouched. -->
   - Purpose: opt into notification-reading digests and inspect its diagnostics.
   - Current flow: explanatory card; switches (Read notifications — requires system Notification access first, Notice producer); Read-apps whitelist ("None chosen"); Diagnostics entry swapping in `ProactiveDiagRoot` (listener state, counts, triage log, Retry failed triage, off-state cleanup); Recent inbox list.
   - Friction: diagnostics is a second screen hidden behind an in-page swap; "grant Notification access first" sends users to Permissions (#67) mid-flow; whitelist choice ("None chosen") has no entry affordance on the row itself in-page.
@@ -850,13 +850,13 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
 - [x] 91. Portable backup — `Feature.BACKUP_ZIP` (alias) → `BackupHubRoot` (`backup/BackupHubRoot.kt`), portable section (`PortableBackupSection`); `BackupScreen` retained as a thin alias mounting `BackupHubRoot`  <!-- done: hub dedupe #90/#91 with #90; Export/Share/Import rows are now the Portable file section of the one Backup page, Storage cleared in its own section below; "Nothing is overwritten until you confirm; sha256 is verified first" kept as the import gatekeeper copy, engine still refuses unverified zips before swapping -->
   - Priority: Med — rides with #90.
 
-- [ ] 92. Token usage — `Feature.TOKEN` → `TokenUsagePage` (`settings/FeaturePages.kt`)
+- [x] 92. Token usage — `Feature.TOKEN` → `TokenUsagePage` (`settings/FeaturePages.kt`)  <!-- done: dedupe #92; the third "Summary" row (usageLabel of the same two fields) restating Calls+Tokens verbatim is gone — the page now shows the two facts once (Calls / Tokens, thousands-formatted); the Models hub row and ConversationUsageSheet keep reading the same SettingsPrefs tally, usageLabel kept for them; writer (ChatModels.noteModelUsage → addUsage), keys, snapshot JSON and backup format untouched, no new persistence; core UsageLedger stays the proactive-only budget store (disjoint writer, 400-day prune) — unifying it with this all-time main-chat tally deferred as a format/semantics change, not a display dedupe -->
   - Purpose: local call/token tally (no billing server).
-  - Current flow: three read-only rows (Calls, Tokens, Summary) + honest footer.
-  - Friction: none found.
-  - 1-step candidate: already minimal — leave alone; three facts need no interaction.
-  - Risk/decision needed: none.
-  - Priority: Low — nothing to collapse.
+  - Current flow: two read-only rows (Calls, Tokens) + honest footer; hub row subtitle and chat usage sheet show the same tally.
+  - Friction: the Summary row duplicated the two rows above it verbatim — now one display.
+  - 1-step candidate: done — two labeled facts, footer keeps the no-billing-server scope.
+  - Risk/decision needed: none — read-only page; merging the core ledger needs its own owner decision (see deferred).
+  - Priority: Low — done.
 
 - [x] 93. Skip splash ads — `Feature.SKIP_ADS` → `phoneops/PhoneSplashAndScreenOffSection` under "Phone control" (`settings/FeaturePages.kt` alias door)
   - Purpose: auto-tap Skip on app splash screens Shiina opens.

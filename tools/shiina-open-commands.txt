@@ -2,7 +2,7 @@ close_drawer
 fill_draft <text>
 new_chat
 open_about
-open_access-notifications-accessibility-overlay-battery-grants-microphone-sms-call-contacts-calendar-location-media-photos-exact-alarms-usage-install-shizuku-root-folder-app-access-read-notifications-default-assistant
+open_access-notifications-accessibility-overlay-battery-grants-microphone-sms-call-contacts-calendar-location-media-photos-exact-alarms-usage-install-shizuku-root-folder-app-access-read-notifications-default-assistant-keep-alive-keepalive
 open_addprovider
 open_advanced
 open_advanced-model-settings
@@ -156,7 +156,7 @@ open_search-web-built-in-provider-endpoint
 open_self-check-diagnostics-device-health-compatibility
 open_selfcheck
 open_send-feedback
-open_setting_access-notifications-accessibility-overlay-battery-grants-microphone-sms-call-contacts-calendar-location-media-photos-exact-alarms-usage-install-shizuku-root-folder-app-access-read-notifications-default-assistant
+open_setting_access-notifications-accessibility-overlay-battery-grants-microphone-sms-call-contacts-calendar-location-media-photos-exact-alarms-usage-install-shizuku-root-folder-app-access-read-notifications-default-assistant-keep-alive-keepalive
 open_setting_advanced
 open_setting_appaccess
 open_setting_apppace

@@ -172,6 +172,11 @@ fun FeaturePage(
      *  AppearancePage invocation because theme mode/accent/background
      *  state live in ShiinaRoot; null keeps the standalone picker page. */
     onOpenLanguageAppearance: (() -> Unit)? = null,
+    /** Checklist #85 (#IMP-065): the one Read notifications page's "Needs you"
+     *  rows open today's hint talk through this host callback (ShiinaApp owns
+     *  navigation + ChatState, same as the capsule's onOpenHints). Null keeps
+     *  the rows inert (honest no-host state). */
+    onOpenHints: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     when (feature) {
@@ -237,9 +242,13 @@ fun FeaturePage(
             onOpenTaskLog = onOpenTaskLog,
             settingsState = state,
         )
-        // P227: ProactiveRoot supersets the old toggle (same persisted switch
-        // + runtime cleanup transition, live producer state, diagnostics).
-        Feature.NOTIFICATIONS -> com.example.shiina.settings2.ProactiveRoot(onBack = onBack)
+        // Checklist #85: ONE Read notifications page — switch, Access
+        // deep-links, read-apps picker, producer + diagnostics sections,
+        // Needs you / Digest / Catch-up / Rules / Recorded in one scroll.
+        // No in-page diag swap (the old showDiag -> ProactiveDiagRoot swap is
+        // gone; the sections are on this page) and no orphaned second page
+        // (NotificationCenterRoot is now a thin alias to ProactiveRoot).
+        Feature.NOTIFICATIONS -> com.example.shiina.settings2.ProactiveRoot(onBack = onBack, onOpenHints = onOpenHints)
         Feature.DEV -> DeveloperOptionsHostPage(context, onBack)
         Feature.DIAGNOSTICS -> DiagnosticsSheetRoot(onBack)
         Feature.RUN_RECORDS -> RunRecordsRoot(onBack)
@@ -699,12 +708,20 @@ private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: ()
 
 @Composable
 private fun TokenUsagePage(context: Context, onBack: () -> Unit) {
+    // Checklist #92: the former third "Summary" row restated these two
+    // rows verbatim via usageLabel(tokenCalls, tokenTotal) — the same
+    // numbers. One display of the facts now: Calls + Tokens. There is
+    // still one counter: this page, the Models hub Token usage row
+    // (SettingsScreens) and ConversationUsageSheet's saved totals all
+    // read the same SettingsPrefs tally (usageLabel keeps serving the
+    // hub row; below the numbers are formatted the same way).
     val s = SettingsPrefs.load(context)
+    val callsFmt = String.format(java.util.Locale.US, "%,d", s.tokenCalls)
+    val tokensFmt = String.format(java.util.Locale.US, "%,d", s.tokenTotal)
     PlainPage(title = Feature.TOKEN, onBack = onBack) {
         GroupCard {
-            ListRow("Calls", value = s.tokenCalls.toString(), chevron = false, first = true)
-            ListRow("Tokens", value = s.tokenTotal.toString(), chevron = false)
-            ListRow("Summary", subtitle = usageLabel(s.tokenCalls, s.tokenTotal), chevron = false)
+            ListRow("Calls", value = callsFmt, chevron = false, first = true)
+            ListRow("Tokens", value = tokensFmt, chevron = false)
         }
         FooterNote("A local tally only. Shiina has no billing or usage server.")
     }
