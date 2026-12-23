@@ -484,7 +484,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
 
 ## Models & providers
 
-- [ ] 47. Models hub — `Route.Models` → `ModelsHub` (`settings/SettingsScreens.kt`)
+- [x] 47. Models hub — `Route.Models` → `ModelsHub` (`settings/SettingsScreens.kt`)
   - Purpose: configure which models do what.
   - Current flow: Providers row; Token usage row; "All model settings" row (opens parity page #54 in-place); Recommendations row (opens #55 in-place); Main/Vision/Decision role rows (→ #53); Profiles (one-tap apply + "Save current as profile"); Image/Video model rows; Web search row; "Advanced settings" row ("Light model, thinking effort, backup models…").
   - Friction: button cluster — one job ("set up my models") is split across 4 sub-pages and 3 in-place state swaps (`showParity`, `showReco`) with no route of their own; role choices repeat inside #54.
@@ -500,7 +500,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: removal confirm must stay (sealed keys are deleted) — kept verbatim, main-model clearing preserved.
   - Priority: Med — works, but management dead-ends at remove.
 
-- [ ] 49. Add-provider directory — `Route.AddProvider` → `VendorDirectoryPage` (`settings/SettingsScreens.kt`)
+- [x] 49. Add-provider directory — `Route.AddProvider` → `VendorDirectoryPage` (`settings/SettingsScreens.kt`)
   - Purpose: choose a provider/vendor to connect.
   - Current flow: "Search providers" field + capability filter chips (All/Chat/Images/Video/Voice); rows for catalog vendors, "Local models" (Ollama · LM Studio), "Custom endpoint" ("enter the URL and key"); "Added" state per vendor.
   - Friction: minimal structural friction — one search field + chips; the cost is downstream in the vendor form (#51), not here.
@@ -509,7 +509,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Priority: Low — the directory itself is fine; fix #51 instead.
   - Classifier note: counted under #47's family simplifications via #51; this section's own friction is low.
 
-- [ ] 50. Vendor detail — `Route.VendorDetail` → `VendorDetailPage` (`settings/SettingsScreens.kt`)
+- [x] 50. Vendor detail — `Route.VendorDetail` → `VendorDetailPage` (`settings/SettingsScreens.kt`)
   - Purpose: confirm a vendor's capability, address choice and key needs before the form.
   - Current flow: capability row ("Can do"), "This key / Uses the chat key / Needs its own account", official-address capsules vs "Enter your own" Base URL field with validation, "Get an API key ↗", Continue → vendor form (#51); "Not in the catalogue" path opens the form directly.
   - Friction: navigate-away-and-back pattern — address is chosen here, then re-shown/editable in the form's chips and Base URL field (#51); two-step requirement (detail → form) for one credential entry.
@@ -533,7 +533,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Low — exemplary flow.
 
-- [ ] 53. Role picker — `Route.RolePicker` → `RolePickerPage` (`settings/SettingsScreens.kt`, role strings incl. Light model)
+- [x] 53. Role picker — `Route.RolePicker` → `RolePickerPage` (`settings/SettingsScreens.kt`, role strings incl. Light model)
   - Purpose: pick the model for a role (main / vision / decision / light).
   - Current flow: per-role intro line; "Type part of a model name" search field over connected providers' models; manual "Model name" field (e.g. gpt-5-mini) + Use; "+ Add provider" entry.
   - Friction: two inputs that could be one — searching and typing a raw name are the same "choose a model" job split across a filter and a fallback field; decision role also exists in specialized form inside #54.
@@ -565,7 +565,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: per-chat effort override precedence must be stated on the page before merging.
   - Priority: Med — three homes for one concept confuses power users most.
 
-- [ ] 57. Image model — `Feature.IMAGE_MODEL` → `ImageModelPage` (`media/MediaModelPages.kt`)
+- [x] 57. Image model — `Feature.IMAGE_MODEL` → `ImageModelPage` (`media/MediaModelPages.kt`)
   - Purpose: pick (or none) the image generation model/service.
   - Current flow: catalog rows filtered to image-capable services, ManualModelRow with Address + API Key fields ("Get an API key ↗"), Save, "Remove this service" (deletes saved key), "+ Add provider", "Open the generate page".
   - Friction: duplicates the #54 image-role picker and partially the #51 form (address+key again); "Other model / Use" manual path repeats the role-picker pattern.
@@ -573,7 +573,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: removing a service deletes its sealed key — keep that confirm-level explicitness.
   - Priority: Med — third copy of the same pick-a-model pattern.
 
-- [ ] 58. Video model — `Feature.VIDEO_MODEL` → `VideoModelPage` (`media/MediaModelPages.kt`)
+- [x] 58. Video model — `Feature.VIDEO_MODEL` → `VideoModelPage` (`media/MediaModelPages.kt`)
   - Purpose: pick (or none) the video generation model/service.
   - Current flow: same shape as #57 (catalog rows, manual address+key, remove-service, open generate page).
   - Friction: identical duplication to #57, one page over.
@@ -597,7 +597,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Low — nothing to collapse.
 
-- [ ] 61. Vision routing — `Feature.VISION_ROUTING` → `VisionRoutingRoot` (`media/VisionRoutingRoot.kt`)
+- [x] 61. Vision routing — `Feature.VISION_ROUTING` → `VisionRoutingRoot` (`media/VisionRoutingRoot.kt`)
   - Purpose: route vision requests across model groups with fallbacks.
   - Current flow: groups editor — Group id field, Primary model (host list or typed "Custom primary model id…"), Fallbacks comma-separated text field, Add/Remove group, Test routing; honest "host shared an empty model list" states.
   - Friction: free-text model lists (comma-separated fallbacks, typed custom ids) where pickers exist everywhere else (#53); group-id typing is a raw identifier field.
@@ -650,7 +650,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Priority: Low — page is minimal.
   - Done (2026-12-23, local uncommitted): picker content extracted to `LanguageSection` and mounted inline in the unified Appearance page (#65); `LanguagePickerPage` kept as a thin standalone host for the no-host Feature-alias case; unmounted `settings2/LanguageRoot.kt` twin deleted; no build verified locally (CI-only).
 
-- [ ] 67. Permissions — `Route.Permissions` → `PermissionsPage` (`settings/SettingsScreens.kt`)
+- [x] 67. Permissions — `Route.Permissions` → `PermissionsPage` (`settings/SettingsScreens.kt`)
   - Purpose: review/grant every Android permission and access family.
   - Current flow: grouped rows (needed grants, phone/personal data, access & device control) opening system settings; sub-rows jump to Phone control, App access, Folder access, Shizuku, Root, Read notifications; "Why Shiina asks" → explainer (#68).
   - Friction: long grouped list mixing real permission toggles with navigation rows to other settings pages; same destinations also reachable from Phone control (#69) and home (#62) — three doors, inconsistent groupings.
@@ -658,7 +658,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: permission rows must keep showing real state; never fake-grant in-app.
   - Priority: Med — trust surface; clarity matters more than brevity here.
 
-- [ ] 68. Permission explainer — `Route.PermissionExplainer` → `PermissionExplainerRoot` (`permissions2/PermissionExplainerRoot.kt`)
+- [x] 68. Permission explainer — `Route.PermissionExplainer` → `PermissionExplainerRoot` (`permissions2/PermissionExplainerRoot.kt`)
   - Purpose: explain what each permission is used for and what Shiina does not ask for.
   - Current flow: read-only rows with real declared/granted state per permission.
   - Friction: none found.
@@ -666,7 +666,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: claims must stay tied to manifest truth (already the design).
   - Priority: Low — nothing to collapse.
 
-- [ ] 69. Phone control (status) — `Route.PhoneControl` → `PhoneControlPage` (`settings/SettingsScreens.kt`)
+- [x] 69. Phone control (status) — `Route.PhoneControl` → `PhoneControlPage` (`settings/SettingsScreens.kt`)
   - Purpose: show whether Shiina can operate the phone and finish setup.
   - Current flow: status card ("can use this phone" / "can't yet"), Wireless debugging + USB-start cards, "Open setup" → PhoneSetup (#3), rows for Operating pace, Skip splash ads, Language & appearance.
   - Friction: duplicates #3's step content (debug cards) and #70/#93 toggles; status page and setup wizard split one job across two screens.
