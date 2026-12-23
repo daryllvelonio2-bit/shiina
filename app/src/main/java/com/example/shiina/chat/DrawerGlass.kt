@@ -25,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
@@ -98,7 +100,9 @@ fun DrawerGlass(
                 if (query.isNotEmpty()) {
                     Icon(
                         Icons.Filled.Close, contentDescription = "Clear search", tint = c.ink3,
-                        modifier = Modifier.size(18.dp).clickable { onCancelSearch() },
+                        modifier = Modifier.size(18.dp).testTag("drawer-search-clear")
+                            .semantics { role = Role.Button }
+                            .clickable(role = Role.Button) { onCancelSearch() },
                     )
                 }
             }
@@ -107,7 +111,8 @@ fun DrawerGlass(
             Text(
                 "Cancel", style = ShiinaType.Body, color = c.ink,
                 modifier = Modifier.testTag("drawer-search-cancel")
-                    .clickable { onCancelSearch() }.padding(8.dp),
+                    .semantics { role = Role.Button }
+                    .clickable(role = Role.Button) { onCancelSearch() }.padding(8.dp),
             )
         } else {
             SettingsButton(

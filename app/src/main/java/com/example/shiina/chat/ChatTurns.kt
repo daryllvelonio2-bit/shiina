@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
@@ -416,7 +417,12 @@ fun PendingSaveCard(item: ChatItem.PendingSave, onChoose: (String) -> Unit) {
     Column(
         Modifier.fillMaxWidth().padding(vertical = 6.dp)
             .testTag("chat/pending-save/${item.id}")
-            .semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }
+            // Non-merged, no Role.Button: this card is not itself tappable —
+            // its ChoiceButtons are. Merging made TalkBack/tools see ONE
+            // disabled "Button" swallowing all three choices and the detail.
+            .semantics {
+                stateDescription = if (item.decided == null) "Shiina wants to remember — awaiting your choice" else item.decided!!
+            }
             .clip(RoundedCornerShape(16.dp)).background(c.fill)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -450,7 +456,11 @@ fun PendingBranchCard(item: ChatItem.PendingBranch, onChoose: (String) -> Unit) 
     Column(
         Modifier.fillMaxWidth().padding(vertical = 6.dp)
             .testTag("chat/pending-branch/${item.id}")
-            .semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }
+            // Non-merged, no Role.Button — see PendingSaveCard: the three
+            // ChoiceButtons below own the Button role, not this container.
+            .semantics {
+                stateDescription = if (item.decided == null) "Branch awaiting review" else item.decided!!
+            }
             .clip(RoundedCornerShape(16.dp)).background(c.fill)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -476,8 +486,10 @@ private fun ChoiceButton(label: String, modifier: Modifier = Modifier, primary: 
     val c = LocalShiinaColors.current
     Box(
         modifier.height(42.dp)
-            .testTag("chat/choice/${label.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
-            .semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }
+            .testTag("chat/choice/${label.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "item" }}")
+            // Non-merged: keep the label as searchable text; role is also on
+            // the clickable below so the merged TalkBack node keeps it.
+            .semantics { role = androidx.compose.ui.semantics.Role.Button }
             .clip(RoundedCornerShape(12.dp))
             .background(if (primary) c.accent else c.surface)
             .border(0.5.dp, c.fill, RoundedCornerShape(12.dp))

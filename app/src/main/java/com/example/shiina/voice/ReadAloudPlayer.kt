@@ -8,6 +8,7 @@ import com.example.shiina.core.model.TtsCapabilities
 import com.example.shiina.core.model.TtsModel
 import com.example.shiina.core.model.TtsRequest
 import com.example.shiina.core.model.TtsResponse
+import com.example.shiina.core.net.NetProxy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
@@ -261,7 +262,7 @@ internal fun readAloudModel(context: Context): TtsModel? {
 
 /** One client for read-aloud synthesis: requests are short, sequential and never streamed by this path. */
 private val readAloudHttp: OkHttpClient by lazy {
-    OkHttpClient.Builder()
+    NetProxy.shared.base().newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .build()

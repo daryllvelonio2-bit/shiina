@@ -106,9 +106,14 @@ fun PlainPage(
     }
 }
 
-/** Slug for automation testTags (`settings/row|button|radio|chip/<slug>`). */
+/** Slug for automation testTags (`settings/row|button|radio|chip/<slug>`).
+ * Non-ASCII/emoji-only titles slug to empty; falls back to "item" so the
+ * tag never degenerates to a bare `settings/row/` prefix shared by every
+ * such row. Duplicate slugs within a screen stay possible by title design
+ * (e.g. repeated "On"/"Off" radio options) — tag lookups must not assume
+ * global uniqueness; use `onAllNodesWithTag` for those. */
 private fun testTagSlug(text: String): String =
-    text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+    text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "item" }
 
 /** Mark [key] as this [PlainPage]'s deep-link focus target when it equals [focusKey]. */
 fun Modifier.settingsFocus(key: String, focusKey: String?, onPosition: (Float) -> Unit): Modifier {
@@ -231,7 +236,11 @@ fun ListRow(
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 .testTag("settings/row/${testTagSlug(title)}")
                 .then(if (onClick != null && enabled) Modifier.clickable(role = Role.Button) { onClick() } else Modifier)
-                .semantics(mergeDescendants = true) { stateDescription = if (onClick == null) "Not clickable" else if (enabled) "Button" else "Button, disabled" }
+                // Role is set only on the clickable node itself (above):
+                // a merged semantics block here would swallow this row's
+                // title/value text into a contentDescription and hide the
+                // inner toggle/radio nodes that automation targets by tag.
+                .semantics { stateDescription = if (onClick == null) "Not clickable" else if (enabled) "Button" else "Button, disabled" }
                 .padding(horizontal = 16.dp, vertical = 11.dp),
             icon = {
                 if (icon != null && showIcon) {
@@ -319,9 +328,13 @@ fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: 
     Box(
         modifier = Modifier.size(width = 44.dp, height = 26.dp)
             .testTag("settings/switch")
-            .semantics(mergeDescendants = true) {
+            // mergeDescendants=false: the thumb Box has no text, but a
+            // merged node here would re-parent any future descendant label
+            // into this switch's description. State stays explicit.
+            .semantics {
                 role = Role.Switch
                 stateDescription = if (checked) "On" else "Off"
+                this.selected = checked
             }
             .clip(RoundedCornerShape(13.dp))
             // IMP-036: checked track is c.ink in both modes (light #1C1C1E,
@@ -374,7 +387,10 @@ fun ShiinaButton(
     Box(
         modifier = modifier.height(if (large) 52.dp else 42.dp)
             .testTag("settings/button/${testTagSlug(text)}")
-            .semantics(mergeDescendants = true) { role = Role.Button }
+            // Non-merged: role lives on the clickable below; merging here
+            // would fold the label text into a description instead of
+            // leaving it findable as text for uiautomator/Compose tests.
+            .semantics { role = Role.Button }
             .clip(RoundedCornerShape(if (large) 14.dp else 12.dp))
             .background(if (enabled) c.ink else c.ink.copy(alpha = 0.45f))
             .clickable(enabled = enabled, role = Role.Button) { onClick() },
@@ -407,7 +423,10 @@ fun RadioRow(title: String, subtitle: String? = null, selected: Boolean, enabled
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
             .testTag("settings/radio/${testTagSlug(title)}")
-            .semantics(mergeDescendants = true) {
+            // Non-merged for the same reason as ListRow: a merged node would
+            // swallow the title/subtitle text and the RadioDot into one
+            // description, hiding searchable text from automation.
+            .semantics {
                 role = Role.RadioButton
                 this.selected = selected
                 stateDescription = if (selected) "Selected" else "Not selected"
@@ -431,7 +450,8 @@ fun SelectChip(text: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(17.dp))
             .testTag("settings/chip/${testTagSlug(text)}")
-            .semantics(mergeDescendants = true) {
+            // Non-merged: keep the label as searchable text (see RadioRow).
+            .semantics {
                 role = Role.RadioButton
                 this.selected = selected
                 stateDescription = if (selected) "Selected" else "Not selected"
@@ -501,6 +521,10 @@ fun SearchField(
     val c = LocalShiinaColors.current
     Row(
         modifier = modifier.fillMaxWidth().height(40.dp)
+            .testTag("settings/search")
+            .semantics {
+                stateDescription = if (value.isEmpty()) "Search" else "Search, query present"
+            }
             .clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -515,7 +539,9 @@ fun SearchField(
             }
             androidx.compose.foundation.text.BasicTextField(
                 value = value, onValueChange = onValueChange,
-                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("settings/search-field")
+                .semantics { stateDescription = "Search field: $placeholder" },
+                singleLine = true,
                 textStyle = ShiinaType.Body.copy(color = c.ink),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
             )
@@ -523,7 +549,8 @@ fun SearchField(
         if (value.isNotEmpty()) {
             Icon(
                 com.example.shiina.ui.theme.ShiinaIcons.Close, contentDescription = stringResource(R.string.ui_clear),
-                tint = c.ink3, modifier = Modifier.size(18.dp).clickable { onValueChange("") },
+                tint = c.ink3, modifier = Modifier.size(18.dp).testTag("settings/search-clear")
+                    .clickable(role = Role.Button) { onValueChange("") },
             )
         }
     }
@@ -551,6 +578,8 @@ fun LabeledField(
             value = value, onValueChange = onValueChange, singleLine = true,
             textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default),
             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                .testTag("settings/field/${testTagSlug(label)}")
+                .semantics { stateDescription = label }
                 .clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
         )
     }
@@ -578,7 +607,12 @@ fun SecretField(
             Text(label, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.weight(1f))
             Text(
                 if (showValue) "Hide" else "Show", style = ShiinaType.Caption, color = c.accent,
-                modifier = Modifier.clickable(role = Role.Button) { showValue = !showValue }.padding(4.dp),
+                modifier = Modifier.testTag("settings/secret-toggle/${testTagSlug(label)}")
+                    .semantics {
+                        role = Role.Button
+                        stateDescription = if (showValue) "Shown" else "Hidden"
+                    }
+                    .clickable(role = Role.Button) { showValue = !showValue }.padding(4.dp),
             )
         }
         androidx.compose.foundation.text.BasicTextField(
@@ -586,6 +620,8 @@ fun SecretField(
             textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = if (showValue) FontFamily.Monospace else FontFamily.Default),
             visualTransformation = if (showValue) VisualTransformation.None else PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                .testTag("settings/secret-field/${testTagSlug(label)}")
+                .semantics { stateDescription = if (showValue) "$label, shown" else "$label, hidden" }
                 .clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
         )
     }
@@ -614,7 +650,9 @@ fun AlertCard(title: String, detail: String, buttonText: String, onButton: () ->
             }
             Box(
                 modifier = Modifier.height(34.dp).clip(RoundedCornerShape(12.dp)).background(c.fill)
-                    .clickable { onButton() }.padding(horizontal = 14.dp),
+                    .testTag("settings/button/${testTagSlug(buttonText)}")
+                    .semantics { role = Role.Button }
+                    .clickable(role = Role.Button) { onButton() }.padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

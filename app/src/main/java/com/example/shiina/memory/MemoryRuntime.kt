@@ -95,6 +95,36 @@ class MemoryRuntime(context: Context) {
     @Volatile private var itemsStarted = false
 
     /**
+     * IMP-023: warm the DB-backed stores in the background once per process.
+     * Construction itself reads nothing ([of] only stores the app context);
+     * the expensive part is first access — [storeDb] opens SQLite (schema,
+     * FTS rebuild, index reload via [MemoryStoreDb]'s init) and [store] then
+     * loads Global rows (legacy migration included). That must not run on
+     * the Main thread at app/chat startup, so [ShiinaApplication] calls this
+     * from its deferred IO block and the chat-drawer host calls it when the
+     * drawer first composes. [storeDb]/[store]/[taskMemory]/[items] stay
+     * synchronous + `@Synchronized` for callers already on IO (run prep,
+     * backup export, memory screens): a concurrent Main-thread warm-up and
+     * IO caller race only into the same synchronized lazy init, never two
+     * DB opens. Idempotent; a second call is a no-op. Failures are swallowed
+     * here — the next real caller retries the same lazy init and surfaces
+     * its own error.
+     */
+    @Volatile private var dbWarmStarted = false
+
+    fun ensureDbWarm(): Boolean {
+        if (dbWarmStarted) return false
+        synchronized(this) {
+            if (dbWarmStarted) return false
+            dbWarmStarted = true
+        }
+        scope.launch(Dispatchers.IO) {
+            runCatching { storeDb(); store(); taskMemory() }
+        }
+        return true
+    }
+
+    /**
      * Memory entries; result cards fetch notice text from it on demand. First access reads and decrypts from disk in the background, and it is empty until then;
      * afterwards it follows the store.All callers share one flow with one store collector:
      * previously every call minted a fresh flow and a fresh collector

@@ -83,6 +83,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -454,7 +455,7 @@ private fun ComposerField(state: ChatState, placeholder: String, modifier: Modif
         onValueChange = { state.draft = it },
         modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 8.dp)
             .testTag("chat/composer")
-            .semantics(mergeDescendants = true) { }
+            .semantics { stateDescription = "Message input" }
             .focusRequester(focusRequester)
             .onFocusChanged { state.focused = it.isFocused }
             // IMP-061: hardware-keyboard shortcuts — Ctrl+Enter sends,
@@ -515,7 +516,10 @@ private fun InlineSlot(visible: Boolean, content: @Composable () -> Unit) {
 private fun PlusButton(onClick: () -> Unit) {
     val c = LocalShiinaColors.current
     Box(
-        modifier = Modifier.size(40.dp).clip(CircleShape).clickable { onClick() },
+        modifier = Modifier.size(40.dp).clip(CircleShape)
+            .testTag("chat/attach")
+            .semantics { role = Role.Button; stateDescription = "Add attachment" }
+            .clickable(role = Role.Button) { onClick() },
         contentAlignment = Alignment.Center,
     ) { Icon(ShiinaIcons.Plus, contentDescription = "Add attachment", tint = c.ink, modifier = Modifier.size(20.dp)) }
 }
@@ -545,6 +549,8 @@ private fun MicButton(state: ChatState, voice: VoiceInputController, onRequestMi
     var routedSession: com.example.shiina.voice.VoiceSource.Session? by remember { mutableStateOf(null) }
     Box(
         modifier = Modifier.size(40.dp).clip(CircleShape)
+            .testTag("chat/mic")
+            .semantics { stateDescription = if (state.holding) "Hold to talk, listening — drag up to send, down to cancel" else "Hold to talk" }
             .pointerInput(Unit) {
                 val sendThresholdPx = 80.dp.toPx()
                 var dragY = 0f
@@ -619,7 +625,7 @@ private fun SendOrStop(state: ChatState) {
         Box(
             modifier = Modifier.size(48.dp).clip(CircleShape)
                 .testTag("chat/stop")
-                .semantics(mergeDescendants = true) { role = Role.Button }
+                .semantics { role = Role.Button; stateDescription = "Stop" }
                 .clickable(role = Role.Button) { state.stop() },
             contentAlignment = Alignment.Center,
         ) { Icon(ShiinaIcons.Stop, contentDescription = "Stop", tint = c.ink, modifier = Modifier.size(26.dp)) }
@@ -628,7 +634,7 @@ private fun SendOrStop(state: ChatState) {
         Box(
             modifier = Modifier.size(48.dp).clip(CircleShape)
                 .testTag("chat/send")
-                .semantics(mergeDescendants = true) { role = Role.Button }
+                .semantics { role = Role.Button; stateDescription = if (enabled) "Send" else "Send, disabled" }
                 .background(if (enabled) c.ink else c.neutralSoft)
                 .clickable(enabled = enabled, role = Role.Button) { state.send() },
             contentAlignment = Alignment.Center,

@@ -2,8 +2,8 @@ package com.example.shiina.mcpbridge
 
 import com.example.shiina.core.cap.mcp.HttpMcpEndpoint
 import com.example.shiina.core.cap.mcp.LegacySseMcpEndpoint
+import com.example.shiina.core.net.NetProxy
 import kotlinx.coroutines.CancellationException
-import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 /**
@@ -43,7 +43,7 @@ object McpProbe {
                 put("Authorization", "Bearer $token")
             }
         }
-        val http = OkHttpClient.Builder()
+        val http = NetProxy.shared.base().newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .callTimeout(TIMEOUT_SEC.toLong(), TimeUnit.SECONDS)
             .followRedirects(false)

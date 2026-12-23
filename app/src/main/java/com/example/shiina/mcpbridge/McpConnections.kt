@@ -7,13 +7,13 @@ import com.example.shiina.core.cap.mcp.McpConnection
 import com.example.shiina.core.cap.mcp.McpResultStore
 import com.example.shiina.core.cap.mcp.McpRpcEndpoint
 import com.example.shiina.core.cap.mcp.ResilientMcpEndpoint
+import com.example.shiina.core.net.NetProxy
 import com.example.shiina.core.workspace.SandboxPaths
 import com.example.shiina.diagnostics.DiagLog
 import com.example.shiina.files.AndroidFdSys
 import com.example.shiina.files.SandboxWorkspaceDirs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
 import java.io.Closeable
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -142,7 +142,7 @@ object McpConnections {
                 }
             }
         }
-        val http = OkHttpClient.Builder()
+        val http = NetProxy.shared.base().newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .callTimeout(20, TimeUnit.SECONDS)
             .followRedirects(false)

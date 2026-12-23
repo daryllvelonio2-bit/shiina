@@ -2,6 +2,8 @@ package com.example.shiina.core.model
 
 import com.example.shiina.core.net.NetProxy
 import com.example.shiina.core.net.ProxyFailure
+import com.example.shiina.core.net.readBoundedErrorString
+import com.example.shiina.core.net.readBoundedString
 import com.example.shiina.core.run.trace.TraceCall
 import com.example.shiina.core.model.usage.ModelHttpAttempts
 import kotlinx.coroutines.currentCoroutineContext
@@ -133,10 +135,19 @@ internal object HttpSupport {
                     response.use {
                         attempt?.httpStatus(it.code)
                         try {
-                            val raw = RawResponse(it.code, it.header("retry-after"), it.body?.counted(progress, bytes)?.string().orEmpty())
-                            if (cont.isActive) cont.resume(raw)
+                            val body = it.body?.counted(progress, bytes)
+                            val raw = if (it.code in 200..299) {
+                                body.readBoundedString()
+                                    ?: throw ModelError.BadResponse("Response body too large")
+                            } else {
+                                body.readBoundedErrorString()
+                            }
+                            val response = RawResponse(it.code, it.header("retry-after"), raw)
+                            if (cont.isActive) cont.resume(response)
                         } catch (e: IOException) {
                             if (cont.isActive) cont.resumeWithException(ModelError.Network(e))
+                        } catch (e: ModelError) {
+                            if (cont.isActive) cont.resumeWithException(e)
                         }
                     }
                 }
@@ -175,12 +186,14 @@ internal object HttpSupport {
                         attempt?.httpStatus(it.code)
                         try {
                             if (it.code !in 200..299) {
-                                val error = RawResponse(it.code, it.header("retry-after"), it.body?.counted(progress, bytes)?.string().orEmpty())
+                                val error = RawResponse(it.code, it.header("retry-after"), it.body?.counted(progress, bytes).readBoundedErrorString())
                                 if (cont.isActive) cont.resume(error)
                                 return
                             }
                             if (it.header("Content-Type")?.contains("application/json", ignoreCase = true) == true) {
-                                if (cont.isActive) cont.resume(RawResponse(it.code, it.header("retry-after"), it.body?.counted(progress, bytes)?.string().orEmpty()))
+                                val body = it.body?.counted(progress, bytes).readBoundedString()
+                                    ?: throw ModelError.BadResponse("Response body too large")
+                                if (cont.isActive) cont.resume(RawResponse(it.code, it.header("retry-after"), body))
                                 return
                             }
                             val source = it.body?.counted(progress, bytes)?.source() ?: throw ModelError.BadResponse("Streamed response has no body", inStream = true)
@@ -196,10 +209,17 @@ internal object HttpSupport {
                                 return onEvent(event)
                             }
                             while (cont.isActive) {
-                                val line = source.readUtf8Line() ?: break
+                                val line = try {
+                                    readBoundedLine(source, MAX_SSE_LINE_BYTES)
+                                } catch (e: ModelError.BadResponse) {
+                                    throw e
+                                } ?: break
                                 // Only data lines with content count as data; blank data events are keep-alive, like comment lines, used only to gauge stalls
                                 if (SseFramer.carriesData(line)) stall.onData() else stall.stalled()?.let { throw it }
                                 if (dispatch(framer.feed(line))) break
+                                if (events > MAX_SSE_EVENTS) {
+                                    throw ModelError.BadResponse("SSE event count exceeded", inStream = true)
+                                }
                             }
                             if (cont.isActive) {
                                 dispatch(framer.flush())
@@ -216,14 +236,48 @@ internal object HttpSupport {
         }
     }
 
+    /** Read one line without buffering past [maxBytes]; an over-long line is a stream error, never a silent truncation. */
+    private fun readBoundedLine(source: BufferedSource, maxBytes: Long): String? {
+        val buffer = Buffer()
+        var total = 0L
+        while (true) {
+            val index = source.indexOf(10.toByte())
+            if (index >= 0L) {
+                if (total + index > maxBytes) throw ModelError.BadResponse("SSE line too large", inStream = true)
+                source.read(buffer, index)
+                source.readByte()
+                // Strip trailing CR like readUtf8Line.
+                val text = buffer.readUtf8()
+                return text.removeSuffix("\r")
+            }
+            val available = source.buffer().size
+            if (available == 0L) {
+                if (total == 0L) return null
+                return buffer.readUtf8()
+            }
+            if (total + available > maxBytes + 1) throw ModelError.BadResponse("SSE line too large", inStream = true)
+            total += source.read(buffer, available)
+            if (buffer.size > maxBytes + 1) throw ModelError.BadResponse("SSE line too large", inStream = true)
+        }
+    }
+
     private val RETRY_AFTER_BODY = Regex("""(?:try again in|retry after|wait|retry in)\s+(\d+(?:\.\d+)?)\s*(?:s|sec|second)""", RegexOption.IGNORE_CASE)
 
+    const val MAX_RETRY_AFTER_MS = 120_000L
+    const val MAX_SSE_LINE_BYTES = 8L * 1024 * 1024
+    const val MAX_SSE_EVENTS = 100_000
+
     fun retryAfterMs(header: String?, body: String? = null): Long? {
-        header?.trim()?.toDoubleOrNull()?.let { return (it * 1000).toLong() }
+        header?.trim()?.toDoubleOrNull()?.let { return clampedRetryAfter(it) }
         if (body != null) {
-            RETRY_AFTER_BODY.find(body)?.groupValues?.get(1)?.toDoubleOrNull()?.let { return (it * 1000).toLong() }
+            RETRY_AFTER_BODY.find(body)?.groupValues?.get(1)?.toDoubleOrNull()?.let { return clampedRetryAfter(it) }
         }
         return null
+    }
+
+    private fun clampedRetryAfter(seconds: Double): Long? {
+        if (!seconds.isFinite() || seconds < 0) return null
+        return (seconds * 1000).toLong().coerceIn(0L, MAX_RETRY_AFTER_MS)
     }
 }
 

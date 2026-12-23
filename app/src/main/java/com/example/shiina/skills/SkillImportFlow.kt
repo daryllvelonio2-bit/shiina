@@ -19,8 +19,8 @@ import com.example.shiina.core.learn.skills.SkillImport
 import com.example.shiina.core.learn.skills.SkillImporter
 import com.example.shiina.core.learn.skills.SkillOrigin
 import com.example.shiina.core.learn.skills.SkillTree
+import com.example.shiina.core.net.NetProxy
 import com.example.shiina.core.tool.Verb
-import okhttp3.OkHttpClient
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -210,7 +210,7 @@ fun skillImportFlow(context: Context, store: PersonalSkills): SkillImportFlow {
     val bundled = runCatching { GuideCatalog.loadBundled() }.getOrNull()
     val builtinNames = bundled?.items?.filter { it.kind != PERSONAL_KIND }?.map { it.name }?.toSet().orEmpty()
     val runnable = bundled?.runnableScripts().orEmpty()
-    val http = OkHttpClient.Builder()
+    val http = NetProxy.shared.base().newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .build()

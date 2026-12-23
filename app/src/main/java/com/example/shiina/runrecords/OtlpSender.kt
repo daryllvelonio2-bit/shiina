@@ -76,7 +76,7 @@ internal sealed interface OtlpReceipt {
 internal object OtlpSender {
     private val protobuf = "application/x-protobuf".toMediaType()
 
-    private fun builder() = OkHttpClient.Builder()
+    private fun builder() = NetProxy.shared.base().newBuilder()
         .followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).callTimeout(15, TimeUnit.SECONDS)
 

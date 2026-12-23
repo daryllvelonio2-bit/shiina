@@ -45,6 +45,7 @@ import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
+import com.example.shiina.core.net.NetProxy
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.Base64
@@ -365,7 +366,7 @@ class MiniAppBridge(
      *  DownloadAddressPolicy) and no automatic redirects — [httpBytes]
      *  follows them manually so each hop is policy-checked. */
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        NetProxy.shared.base().newBuilder()
             .dns(com.example.shiina.core.cap.web.DownloadAddressPolicy.guardedDns())
             .followRedirects(false)
             .followSslRedirects(false)

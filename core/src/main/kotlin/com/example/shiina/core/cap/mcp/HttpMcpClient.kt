@@ -1,6 +1,7 @@
 package com.example.shiina.core.cap.mcp
 
 import com.example.shiina.core.net.awaitBody
+import com.example.shiina.core.net.readBoundedBodyString
 import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -127,7 +128,7 @@ class HttpMcpEndpoint private constructor(
         current.forEach { (k, v) -> if (!k.equals("Content-Type", true) && !k.equals("Accept", true)) builder.header(k, v) }
         val request = builder.post(body.toRequestBody(JSON_MEDIA)).build()
         return client.newCall(request).awaitBody(timeoutSec) { response ->
-            RawResponse(response.code, response.header("Mcp-Session-Id"), response.body?.string().orEmpty())
+            RawResponse(response.code, response.header("Mcp-Session-Id"), response.readBoundedBodyString())
         }
     }
 
@@ -416,7 +417,7 @@ class HttpMcpEndpoint private constructor(
                 .readTimeout(timeoutSec.toLong(), TimeUnit.SECONDS)
                 .followRedirects(false).followSslRedirects(false).build()
             return client.newCall(request).awaitBody(timeoutSec) { response ->
-                RawResponse(response.code, response.header("Mcp-Session-Id"), response.body?.string().orEmpty())
+                RawResponse(response.code, response.header("Mcp-Session-Id"), response.readBoundedBodyString())
             }
         }
 

@@ -116,7 +116,7 @@ object ProviderModelFactory {
      */
     private val http: OkHttpClient by lazy {
         NetProxy.shared.client(
-            OkHttpClient.Builder()
+            NetProxy.shared.base().newBuilder()
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS),
         )

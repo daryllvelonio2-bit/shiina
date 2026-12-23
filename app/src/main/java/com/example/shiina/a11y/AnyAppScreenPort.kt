@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.view.KeyEvent
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.graphics.Rect
 import androidx.core.content.FileProvider
@@ -85,6 +86,25 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
 
     private fun service(): AccessibilityService? = AnyAppAccessibilityService.current()
 
+    /**
+     * IMP-026: current main-display size (pixels) from [WindowManager],
+     * without a full accessibility [snapshot]. Used by per-touch input paths
+     * that only need dimensions. Returns 0x0 when the manager/size is
+     * unavailable; callers fail closed on non-positive size.
+     */
+    fun screenSize(): Pair<Int, Int> {
+        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            ?: return 0 to 0
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val m = wm.maximumWindowMetrics.bounds
+            (m.width() to m.height())
+        } else {
+            @Suppress("DEPRECATION")
+            val dm = appContext.resources.displayMetrics
+            (dm.widthPixels to dm.heightPixels)
+        }
+    }
+
     private fun unsupported(): ActionResult = ActionResult.Failed("unsupported")
 
     private fun noService(): ActionResult =
@@ -100,7 +120,7 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         val width = if (bounds.right > bounds.left) bounds.right - bounds.left else appContext.resources.displayMetrics.widthPixels
         val height = if (bounds.bottom > bounds.top) bounds.bottom - bounds.top else appContext.resources.displayMetrics.heightPixels
         val elements = mutableListOf<UiElement>()
-        walk(root, elements, width, height)
+        walk(root, elements, width, height, depth = 0, budget = intArrayOf(0))
         root.recycle()
         val id = "a${snapshotSeq.incrementAndGet()}"
         lastElements = elements
@@ -143,7 +163,7 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
                     val list = mutableListOf<UiTreeNode>()
                     // treeNode owns (recycles) the node it reads — do not
                     // recycle again here (IMP-139 double-recycle).
-                    treeNode(rootNode, elements, byBounds, width, height)?.let { list += it }
+                    treeNode(rootNode, elements, byBounds, width, height, depth = 0, budget = intArrayOf(0))?.let { list += it }
                     list
                 } else emptyList()
                 out += UiWindowTree(
@@ -176,7 +196,18 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         byBounds: Map<String, UiElement>,
         width: Int,
         height: Int,
+        depth: Int,
+        budget: IntArray,
     ): UiTreeNode? {
+        // IMP-026: cap depth/nodes so a deep WebView tree cannot ANR the
+        // accessibility callback thread. Every node read here is recycled
+        // below (this function owns the passed node) — when over budget we
+        // return null AFTER recycling, keeping the ownership contract.
+        budget[0]++
+        if (depth > MAX_TREE_DEPTH || budget[0] > MAX_TREE_NODES) {
+            node.recycle()
+            return null
+        }
         val b = Rect()
         node.getBoundsInScreen(b)
         val pxBounds = listOf(b.left, b.top, b.right, b.bottom)
@@ -192,10 +223,14 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         } else null
         val children = mutableListOf<UiTreeNode>()
         for (i in 0 until node.childCount) {
+            // Once over budget, do not even fetch children: stop expanding.
+            // (Children already fetched are handled by the recursive call,
+            // which recycles what it was handed.)
+            if (budget[0] > MAX_TREE_NODES) break
             val child = node.getChild(i) ?: continue
             // treeNode recycles the child it reads (IMP-139) — do not
             // recycle again here.
-            treeNode(child, elements, byBounds, width, height)?.let { children += it }
+            treeNode(child, elements, byBounds, width, height, depth + 1, budget)?.let { children += it }
         }
         node.recycle()
         val secret = node.isPassword
@@ -241,7 +276,22 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         return total >= 2 && numeric >= (total * 2) / 3
     }
 
-    private fun walk(node: AccessibilityNodeInfo, out: MutableList<UiElement>, width: Int, height: Int) {
+    private fun walk(
+        node: AccessibilityNodeInfo,
+        out: MutableList<UiElement>,
+        width: Int,
+        height: Int,
+        depth: Int,
+        budget: IntArray,
+    ) {
+        // IMP-026: cap depth/nodes so a deep WebView tree cannot ANR the
+        // accessibility callback thread. This function owns (recycles) the
+        // node it is handed, including when over budget.
+        budget[0]++
+        if (depth > MAX_TREE_DEPTH || budget[0] > MAX_TREE_NODES) {
+            node.recycle()
+            return
+        }
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
         val supported = node.isVisibleToUser || node.isClickable || node.isFocusable
@@ -278,7 +328,8 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
             )
         }
         for (i in 0 until node.childCount) {
-            node.getChild(i)?.let { walk(it, out, width, height) }
+            if (budget[0] > MAX_TREE_NODES) break
+            node.getChild(i)?.let { walk(it, out, width, height, depth + 1, budget) }
         }
         node.recycle()
     }
@@ -1488,13 +1539,78 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
     }
 
     companion object {
+        // IMP-026 caps: a deep WebView/accessibility tree must not walk
+        // unbounded on the accessibility thread (ANR). When over budget the
+        // walk stops expanding; nodes already handed in are still recycled.
+        private const val MAX_TREE_DEPTH = 50
+        private const val MAX_TREE_NODES = 1500
+
         private val changes = MutableSharedFlow<Unit>(replay = 0, extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
         private val changesLabelled = MutableSharedFlow<Unit>(replay = 0, extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
-        /** Called by the service on every accessibility event. */
-        fun onUiEvent() {
+        // IMP-026: trailing-edge coalescing. Accessibility events arrive in
+        // bursts (scroll/animation); consumers only need "something changed",
+        // so emit at most once per window and always emit the last event of
+        // a burst. A single isolated event still emits (no added latency
+        // beyond the window for the trailing one).
+        private val coalesceLock = Any()
+        private const val COALESCE_MS = 40L
+        private var lastEmitAtMs = 0L
+        private var pendingEmit = false
+
+        private fun emitChanges() {
             changes.tryEmit(Unit)
             changesLabelled.tryEmit(Unit)
+        }
+
+        /** Called by the service on every accessibility event. */
+        fun onUiEvent() {
+            val now = android.os.SystemClock.uptimeMillis()
+            var shouldEmit = false
+            var schedule: Boolean
+            synchronized(coalesceLock) {
+                if (now - lastEmitAtMs >= COALESCE_MS) {
+                    lastEmitAtMs = now
+                    pendingEmit = false
+                    shouldEmit = true
+                    schedule = false
+                } else {
+                    val firstInWindow = !pendingEmit
+                    pendingEmit = true
+                    schedule = firstInWindow
+                }
+            }
+            if (shouldEmit) {
+                emitChanges()
+                return
+            }
+            if (schedule) {
+                // Trailing edge: after the window, emit once if any event
+                // arrived during it. Runs on a daemon thread so it never
+                // blocks the accessibility callback thread.
+                Thread {
+                    try {
+                        val waitMs = synchronized(coalesceLock) {
+                            (COALESCE_MS - (android.os.SystemClock.uptimeMillis() - lastEmitAtMs)).coerceAtLeast(0L)
+                        }
+                        if (waitMs > 0) Thread.sleep(waitMs)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                    var emit = false
+                    synchronized(coalesceLock) {
+                        if (pendingEmit) {
+                            pendingEmit = false
+                            lastEmitAtMs = android.os.SystemClock.uptimeMillis()
+                            emit = true
+                        }
+                    }
+                    if (emit) emitChanges()
+                }.apply {
+                    isDaemon = true
+                    name = "shiina-a11y-coalesce"
+                }.start()
+            }
         }
     }
 }

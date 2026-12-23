@@ -56,6 +56,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -714,7 +717,10 @@ fun UpdateButton(onClick: () -> Unit) {
     val c = LocalShiinaColors.current
     Surface(
         color = c.ink, shape = CircleShape,
-        modifier = Modifier.height(40.dp).clickable { onClick() },
+        modifier = Modifier.height(40.dp)
+            .testTag("drawer-update-button")
+            .semantics { role = androidx.compose.ui.semantics.Role.Button }
+            .clickable(role = androidx.compose.ui.semantics.Role.Button) { onClick() },
     ) {
         Row(
             modifier = Modifier.padding(start = 12.dp, end = 16.dp),
@@ -738,7 +744,9 @@ fun SettingsButton(setupIncomplete: Boolean, onClick: () -> Unit) {
         Surface(
             color = c.glass, shape = CircleShape, shadowElevation = 4.dp,
             border = BorderStroke(0.5.dp, c.glassEdge),
-            modifier = Modifier.size(48.dp).testTag("drawer-settings-button").clickable { onClick() },
+            modifier = Modifier.size(48.dp).testTag("drawer-settings-button")
+                .semantics { role = androidx.compose.ui.semantics.Role.Button; stateDescription = "Settings" }
+                .clickable(role = androidx.compose.ui.semantics.Role.Button) { onClick() },
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(ShiinaIcons.Gear, contentDescription = "Settings", tint = c.ink, modifier = Modifier.size(20.dp))
@@ -761,7 +769,9 @@ fun NewChatButton(onClick: () -> Unit) {
     Surface(
         color = c.glass, shape = CircleShape, shadowElevation = 6.dp,
         border = BorderStroke(0.5.dp, c.glassEdge),
-        modifier = Modifier.size(48.dp).clickable { onClick() },
+        modifier = Modifier.size(48.dp).testTag("drawer-new-chat-button")
+            .semantics { role = androidx.compose.ui.semantics.Role.Button; stateDescription = "New chat" }
+            .clickable(role = androidx.compose.ui.semantics.Role.Button) { onClick() },
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(ShiinaIcons.Pencil, contentDescription = "New chat", tint = c.ink, modifier = Modifier.size(20.dp))

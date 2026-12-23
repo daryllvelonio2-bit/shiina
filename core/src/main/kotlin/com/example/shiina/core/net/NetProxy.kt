@@ -71,8 +71,13 @@ class NetProxy(private val source: () -> String) {
     }
 
     /** Build a client using [builder] that follows this proxy setting; its connection pool clears idle connections when the setting changes. */
-    fun client(builder: OkHttpClient.Builder = OkHttpClient.Builder()): OkHttpClient =
+    fun client(builder: OkHttpClient.Builder = base().newBuilder()): OkHttpClient =
         builder.proxySelector(selector).proxyAuthenticator(authenticator).build().also { pools += WeakReference(it.connectionPool) }
+
+    /** One process-wide base client: callers derive theirs via [base]`().newBuilder()` so Dispatcher/ConnectionPool threads are shared instead of leaked per construction. */
+    fun base(): OkHttpClient = sharedBase
+
+    private val sharedBase: OkHttpClient by lazy { OkHttpClient.Builder().build() }
 
     /** Setting changed: re-parse, disconnect all idle connections, and connect the next request with the new setting (in-flight requests finish as before). */
     fun changed() {

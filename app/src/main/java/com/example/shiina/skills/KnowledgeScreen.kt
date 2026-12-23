@@ -127,7 +127,15 @@ fun KnowledgeRoot(
     // is in-page (no host navigation change) — Memory opens on its Inbox
     // tab via [MemoryRoot]'s initialTab, and back returns here.
     var showMemoryInbox by remember { mutableStateOf(false) }
-    val taskItems by runtime.taskMemory().items.collectAsState(initial = emptyList())
+    // IMP-023: task-memory count must not decrypt on Main during composition.
+    // Load on IO instead; count stays 0 until the load lands (same degrade
+    // as the old blocking first read returning emptyList on failure).
+    var taskItems by remember(context) { mutableStateOf<List<com.example.shiina.core.learn.memory.TaskMemory>>(emptyList()) }
+    LaunchedEffect(context, runtime) {
+        withContext(Dispatchers.IO) {
+            taskItems = runCatching { runtime.taskMemory().items.value }.getOrDefault(emptyList())
+        }
+    }
     val openRequest by runtime.openRequest.collectAsState()
 
     LaunchedEffect(catalog) {

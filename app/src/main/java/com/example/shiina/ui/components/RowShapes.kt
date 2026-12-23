@@ -14,6 +14,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,7 +52,9 @@ fun RowPill(
     Box(
         modifier = modifier.heightIn(min = 30.dp).clip(RoundedCornerShape(15.dp))
             .background(c.fill)
-            .clickable(enabled = enabled) { onClick() }
+            .testTag("settings/pill/${text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "item" }}")
+            .semantics { role = Role.Button; stateDescription = if (enabled) "Button" else "Button, disabled" }
+            .clickable(enabled = enabled, role = Role.Button) { onClick() }
             .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -63,7 +70,10 @@ fun RowPill(
 fun RowDangerText(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = LocalShiinaColors.current
     Text(
-        text, modifier.padding(horizontal = 4.dp, vertical = 6.dp).clickable { onClick() },
+        text, modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+            .testTag("settings/danger/${text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "item" }}")
+            .semantics { role = Role.Button }
+            .clickable(role = Role.Button) { onClick() },
         style = ShiinaType.Caption.copy(fontWeight = FontWeight.Medium), color = c.bad, maxLines = 1,
     )
 }

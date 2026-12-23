@@ -1671,47 +1671,58 @@ class ChatState(
             // Single-writer fix: the talker persists directly after the tap.
             // Returns the stored record (or existing duplicate) so the desk
             // tool only reports saved_* after a real DB commit.
+            // IMP-023: the lambdas are non-suspend, so the DB open/write runs
+            // inline; runInterruptible(IO) (same idiom as recallMemory below)
+            // keeps a first-open block off whatever thread invokes them.
             rememberWriter = { scope, detail, quote ->
-                if (report) null else runCatching {
-                    val db = MemoryRuntime.of(appContext).storeDb()
-                    val subject = "user"
-                    val predicate = "preference"
-                    val obj = detail.trim().take(240)
-                    val scopes = listOf(
-                        com.example.shiina.core.learn.memory.RecordScope.Global,
-                        com.example.shiina.core.learn.memory.RecordScope.Session(conversationId),
-                    )
-                    // Already stored (talker/worker/saver/manual)? Return it —
-                    // never a second row, never a second prompt.
-                    db.findDuplicate(scopes, subject, predicate, obj)
-                        ?.let { existing ->
-                            db.readRecord(existing.scope, existing.id)
-                                ?: com.example.shiina.core.learn.memory.MemoryRecord(
-                                    id = existing.id, subject = existing.subject,
-                                    predicate = existing.predicate, obj = existing.obj,
+                if (report) null else kotlinx.coroutines.runBlocking {
+                    runInterruptible(Dispatchers.IO) {
+                        runCatching {
+                            val db = MemoryRuntime.of(appContext).storeDb()
+                            val subject = "user"
+                            val predicate = "preference"
+                            val obj = detail.trim().take(240)
+                            val scopes = listOf(
+                                com.example.shiina.core.learn.memory.RecordScope.Global,
+                                com.example.shiina.core.learn.memory.RecordScope.Session(conversationId),
+                            )
+                            // Already stored (talker/worker/saver/manual)? Return it —
+                            // never a second row, never a second prompt.
+                            db.findDuplicate(scopes, subject, predicate, obj)
+                                ?.let { existing ->
+                                    db.readRecord(existing.scope, existing.id)
+                                        ?: com.example.shiina.core.learn.memory.MemoryRecord(
+                                            id = existing.id, subject = existing.subject,
+                                            predicate = existing.predicate, obj = existing.obj,
+                                        )
+                                }
+                                ?: db.put(
+                                    scope,
+                                    com.example.shiina.core.learn.memory.MemoryRecord(
+                                        id = "", subject = subject, predicate = predicate, obj = obj,
+                                        category = "user_profile", sourceType = "user_said",
+                                        quote = quote.trim(), conversationId = conversationId,
+                                        body = detail.trim(),
+                                    ),
                                 )
-                        }
-                        ?: db.put(
-                            scope,
-                            com.example.shiina.core.learn.memory.MemoryRecord(
-                                id = "", subject = subject, predicate = predicate, obj = obj,
-                                category = "user_profile", sourceType = "user_said",
-                                quote = quote.trim(), conversationId = conversationId,
-                                body = detail.trim(),
-                            ),
-                        )
-                }.also { result ->
-                    result.exceptionOrNull()?.let {
-                        android.util.Log.w("ShiinaMemory", "talker remember write failed", it)
+                        }.also { result ->
+                            result.exceptionOrNull()?.let {
+                                android.util.Log.w("ShiinaMemory", "talker remember write failed", it)
+                            }
+                        }.getOrNull()
                     }
-                }.getOrNull()
+                }
             },
             onRememberDeny = { detail, _ ->
-                if (!report) runCatching {
-                    MemoryRuntime.of(appContext).storeDb().deny(
-                        com.example.shiina.core.learn.memory.RecordScope.Session(conversationId),
-                        "user", "preference", detail.trim().take(240),
-                    )
+                if (!report) kotlinx.coroutines.runBlocking {
+                    runInterruptible(Dispatchers.IO) {
+                        runCatching {
+                            MemoryRuntime.of(appContext).storeDb().deny(
+                                com.example.shiina.core.learn.memory.RecordScope.Session(conversationId),
+                                "user", "preference", detail.trim().take(240),
+                            )
+                        }
+                    }
                 }
             },
             // 15s timeout (no tap): save as ACTIVE memory in this
@@ -1720,44 +1731,48 @@ class ChatState(
             // where the user can move it to Global/Session, keep it
             // (untag), or deny it.
             rememberPark = { detail, quote ->
-                if (report) null else runCatching {
-                    val db = MemoryRuntime.of(appContext).storeDb()
-                    val obj = detail.trim().take(240)
-                    val scopes = listOf(
-                        com.example.shiina.core.learn.memory.RecordScope.Global,
-                        com.example.shiina.core.learn.memory.RecordScope.Session(conversationId),
-                    )
-                    // Denied or secret-shaped: never park (explicit deny wins).
-                    if (db.isDeniedAny(scopes, "user", "preference", obj)) return@runCatching null
-                    if (com.example.shiina.core.learn.memory.SecretScan.isSecret(detail) ||
-                        com.example.shiina.core.learn.memory.SecretScan.isSecret(quote)
-                    ) return@runCatching null
-                    // Already stored or already parked? Return the existing
-                    // row/value — never a second pending copy.
-                    db.findDuplicate(scopes, "user", "preference", obj)
-                        ?.let { existing ->
-                            db.readRecord(existing.scope, existing.id)
-                                ?: com.example.shiina.core.learn.memory.MemoryRecord(
-                                    id = existing.id, subject = existing.subject,
-                                    predicate = existing.predicate, obj = existing.obj,
+                if (report) null else kotlinx.coroutines.runBlocking {
+                    runInterruptible(Dispatchers.IO) {
+                        runCatching {
+                            val db = MemoryRuntime.of(appContext).storeDb()
+                            val obj = detail.trim().take(240)
+                            val scopes = listOf(
+                                com.example.shiina.core.learn.memory.RecordScope.Global,
+                                com.example.shiina.core.learn.memory.RecordScope.Session(conversationId),
+                            )
+                            // Denied or secret-shaped: never park (explicit deny wins).
+                            if (db.isDeniedAny(scopes, "user", "preference", obj)) return@runCatching null
+                            if (com.example.shiina.core.learn.memory.SecretScan.isSecret(detail) ||
+                                com.example.shiina.core.learn.memory.SecretScan.isSecret(quote)
+                            ) return@runCatching null
+                            // Already stored or already parked? Return the existing
+                            // row/value — never a second pending copy.
+                            db.findDuplicate(scopes, "user", "preference", obj)
+                                ?.let { existing ->
+                                    db.readRecord(existing.scope, existing.id)
+                                        ?: com.example.shiina.core.learn.memory.MemoryRecord(
+                                            id = existing.id, subject = existing.subject,
+                                            predicate = existing.predicate, obj = existing.obj,
+                                        )
+                                }
+                                ?: db.put(
+                                    com.example.shiina.core.learn.memory.RecordScope.Session(conversationId),
+                                    com.example.shiina.core.learn.memory.MemoryRecord(
+                                        id = java.util.UUID.randomUUID().toString(),
+                                        subject = "user", predicate = "preference", obj = obj,
+                                        category = "user_profile", sourceType = "auto_parked",
+                                        quote = quote.trim(), conversationId = conversationId,
+                                        body = detail.trim(), pending = false,
+                                        tags = listOf("auto-parked"),
+                                    ),
                                 )
-                        }
-                        ?: db.put(
-                            com.example.shiina.core.learn.memory.RecordScope.Session(conversationId),
-                            com.example.shiina.core.learn.memory.MemoryRecord(
-                                id = java.util.UUID.randomUUID().toString(),
-                                subject = "user", predicate = "preference", obj = obj,
-                                category = "user_profile", sourceType = "auto_parked",
-                                quote = quote.trim(), conversationId = conversationId,
-                                body = detail.trim(), pending = false,
-                                tags = listOf("auto-parked"),
-                            ),
-                        )
-                }.also { result ->
-                    result.exceptionOrNull()?.let {
-                        android.util.Log.w("ShiinaMemory", "talker remember park failed", it)
+                        }.also { result ->
+                            result.exceptionOrNull()?.let {
+                                android.util.Log.w("ShiinaMemory", "talker remember park failed", it)
+                            }
+                        }.getOrNull()
                     }
-                }.getOrNull()
+                }
             },
         )
         return synchronized(this) { cache[conversationId] ?: made.also { cache[conversationId] = it } }

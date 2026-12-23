@@ -70,6 +70,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.OkHttpClient
+import com.example.shiina.core.net.NetProxy
 import okhttp3.Request
 import okhttp3.Response
 import java.io.ByteArrayOutputStream
@@ -124,7 +125,7 @@ class WebPortImpl(private val store: BrowserStore) :
     private val json = ShiinaJson.lenientKeys
 
     private val downloadsClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        NetProxy.shared.base().newBuilder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .followRedirects(true)

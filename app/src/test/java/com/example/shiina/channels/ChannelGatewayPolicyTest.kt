@@ -113,13 +113,24 @@ class ChannelGatewayPolicyTest {
 
     @Test
     fun backoffDoublesToCapAndResets() {
-        val b = ChannelBackoff(initialMs = 1_000, maxMs = 4_000)
+        val b = ChannelBackoff(initialMs = 1_000, maxMs = 4_000, jitter = { 0.5 })
         assertEquals(1_000L, b.nextDelay())
         assertEquals(2_000L, b.nextDelay())
         assertEquals(4_000L, b.nextDelay())
         assertEquals(4_000L, b.nextDelay())
         b.reset()
         assertEquals(1_000L, b.nextDelay())
+    }
+
+    @Test
+    fun backoffJitterStaysWithinEnvelope() {
+        val b = ChannelBackoff(initialMs = 1_000, maxMs = 4_000, jitter = { 1.0 })
+        // +20% spread on the base, still capped at maxMs.
+        assertEquals(1_200L, b.nextDelay())
+        assertEquals(2_400L, b.nextDelay())
+        assertEquals(4_000L, b.nextDelay())
+        val low = ChannelBackoff(initialMs = 1_000, maxMs = 4_000, jitter = { 0.0 })
+        assertEquals(800L, low.nextDelay())
     }
 
     // --------------------------------------------------------------- outbox

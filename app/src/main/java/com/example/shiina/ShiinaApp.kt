@@ -1008,7 +1008,28 @@ fun ShiinaRoot() {
                             // Chats still working in the background keep their
                             // "Working" marker: leaving one no longer stops it.
                             val workingIds = chat.workingConversationIds
-                            val memoryDb = remember(context) { com.example.shiina.memory.MemoryRuntime.of(context).storeDb() }
+                            // IMP-023: drawer memory badges read the SQLite DB.
+                            // remember{} must not open it on Main — start the
+                            // idempotent IO warm-up instead and load counts on
+                            // IO (the effect runs on open; storeDb() there
+                            // blocks on the same synchronized lazy init if the
+                            // warm-up is still in flight). Counts stay empty
+                            // (badge 0) until the first load lands, same
+                            // honest-degrade as the old runCatching default.
+                            val memoryRuntime = remember(context) { com.example.shiina.memory.MemoryRuntime.of(context) }
+                            LaunchedEffect(memoryRuntime) { memoryRuntime.ensureDbWarm() }
+                            var memoryCounts by remember(context) { mutableStateOf<Map<String, Int>>(emptyMap()) }
+                            LaunchedEffect(drawerOpen, sessionsTick) {
+                                if (!drawerOpen) return@LaunchedEffect
+                                withContext(Dispatchers.IO) {
+                                    memoryCounts = runCatching {
+                                        val db = memoryRuntime.storeDb()
+                                        conversations.list().map { rec ->
+                                            rec.id to db.forScope(com.example.shiina.core.learn.memory.RecordScope.Session(rec.id)).size
+                                        }.toMap()
+                                    }.getOrDefault(emptyMap())
+                                }
+                            }
                             val rows = remember(drawerOpen, sessionsTick, openId, working, workingIds) {
                                 // Worker conversations live under Workers, not the chat list.
                                 val workerIds = WorkerStore.load(context).map { it.id }.toSet()
@@ -1031,9 +1052,7 @@ fun ShiinaRoot() {
                                         pinned = record.pinned,
                                         archived = record.archived,
                                         projectId = projectStore.projectOf(record.id),
-                                        memoryCount = runCatching {
-                                            memoryDb.forScope(com.example.shiina.core.learn.memory.RecordScope.Session(record.id)).size
-                                        }.getOrDefault(0),
+                                        memoryCount = memoryCounts[record.id] ?: 0,
                                     )
                                 }
                             }

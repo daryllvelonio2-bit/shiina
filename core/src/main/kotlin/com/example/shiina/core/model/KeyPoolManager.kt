@@ -149,7 +149,7 @@ class KeyPoolManager(
         val pool = providerPools[providerId] ?: return
         val entry = pool.keys.firstOrNull { it.key == key } ?: return
         val now = clock()
-        val cooldown = (retryAfterMs ?: defaultCooldownMs).coerceAtLeast(MIN_COOLDOWN_MS)
+        val cooldown = (retryAfterMs ?: defaultCooldownMs).coerceIn(MIN_COOLDOWN_MS, MAX_COOLDOWN_MS)
 
         entry.status = KeyStatus.RateLimited
         entry.resetAtMillis = now + cooldown
@@ -280,6 +280,7 @@ class KeyPoolManager(
     companion object {
         const val DEFAULT_COOLDOWN_MS = 60_000L // 60 seconds default backoff
         const val MIN_COOLDOWN_MS = 2_000L      // Minimum 2 seconds
+        const val MAX_COOLDOWN_MS = 300_000L    // 5 minutes: a hostile/huge Retry-After must not bench a key for hours
         private val DELIMITER_REGEX = Regex("[,;\n\r]+")
 
         /** Global singleton instance shared across providers and models. */

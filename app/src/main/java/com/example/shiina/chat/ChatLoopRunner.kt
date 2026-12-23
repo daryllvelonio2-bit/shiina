@@ -1844,9 +1844,9 @@ internal data class MediaPorts(
     val transcribe: AndroidTranscribePort?,
 )
 
-/** Shared HTTP client for media models (image/video downloads need long reads). */
+/** Shared HTTP client for media models (image/video downloads need long reads). Derived from the shared base so each timeout variant shares one Dispatcher/ConnectionPool. */
 internal fun mediaHttp(readTimeoutSec: Long): OkHttpClient =
-    OkHttpClient.Builder()
+    com.example.shiina.core.net.NetProxy.shared.base().newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
         .build()

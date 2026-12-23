@@ -70,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -481,10 +482,12 @@ fun ChatScreen(
                 color = c.glass, shape = CircleShape, shadowElevation = 8.dp,
                 border = androidx.compose.foundation.BorderStroke(0.5.dp, c.glassEdge),
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 140.dp).size(48.dp)
+                    .testTag("chat/scroll-bottom")
+                    .semantics { role = androidx.compose.ui.semantics.Role.Button }
                     // Offset trick: anchor the tail item's END to the viewport
                     // bottom — a plain animateScrollToItem parks its head at
                     // the top and leaves the end below the fold.
-                    .clickable {
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) {
                         scope.launch {
                             runCatching {
                                 listState.animateScrollToItem(
@@ -778,7 +781,9 @@ private fun ChatHeader(
         Surface(
             color = c.glass, shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp,
             border = androidx.compose.foundation.BorderStroke(0.5.dp, c.glassEdge),
-            modifier = Modifier.clickable { onTitleClick() },
+            modifier = Modifier.testTag("chat/title")
+                .semantics { role = androidx.compose.ui.semantics.Role.Button; stateDescription = "Shiina, usage" }
+                .clickable(role = androidx.compose.ui.semantics.Role.Button) { onTitleClick() },
         ) {
             Box(Modifier.height(44.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                 Text("Shiina", style = ShiinaType.Wordmark, color = c.ink)
@@ -823,12 +828,15 @@ private fun HeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, la
     val tag = when (label) {
         "Menu" -> "chat/menu"
         "New chat" -> "chat/new-chat"
-        else -> "chat/header/${label.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}"
+        else -> "chat/header/${label.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "item" }}"
     }
     Box(
         modifier = Modifier.size(48.dp)
             .testTag(tag)
-            .semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }
+            // Non-merged: the icon's contentDescription ("Menu", "New chat",
+            // …) must survive as its own description for uiautomator; merging
+            // here collapses it into this Box and TalkBack reads only the role.
+            .semantics { role = androidx.compose.ui.semantics.Role.Button }
             .clickable(role = androidx.compose.ui.semantics.Role.Button) { onClick() },
         contentAlignment = Alignment.Center,
     ) {

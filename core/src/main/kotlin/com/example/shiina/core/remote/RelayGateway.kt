@@ -76,8 +76,12 @@ class RelayGateway(val url: HttpUrl, private val http: OkHttpClient) {
             return u
         }
 
-        fun http(): OkHttpClient = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-            .callTimeout(java.time.Duration.ofSeconds(20)).build()
+        private val cachedHttp: OkHttpClient by lazy {
+            OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+                .callTimeout(java.time.Duration.ofSeconds(20)).build()
+        }
+
+        fun http(): OkHttpClient = cachedHttp.newBuilder().build()
 
         private const val REJECTED_PAIRING_CODE = "invalid_pairing_code"
         private const val ACCESS_DENIED = "access_denied"

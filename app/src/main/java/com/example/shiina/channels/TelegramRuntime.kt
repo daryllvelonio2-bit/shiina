@@ -33,7 +33,7 @@ class TelegramRuntime(
 ) : ChannelLinkRuntime(context) {
 
     private val http = client ?: NetProxy.shared.client(
-        OkHttpClient.Builder()
+        NetProxy.shared.base().newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS),

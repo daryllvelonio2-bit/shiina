@@ -11,8 +11,8 @@ import com.example.shiina.core.screen.uistate.ActionResult
  * P32 — app-side [ScreenControl] over the accessibility main-screen port
  * (Shiina's TaskRun implements the same interface over its virtual display;
  * Shiina's takeover UI drives the user's own screen, so the input size is
- * the live snapshot size and preview coordinates map through core
- * [controlPoint]).
+ * the live display size (WindowManager, IMP-026 — not a per-touch
+ * snapshot) and preview coordinates map through core [controlPoint]).
  *
  * Control ownership is exactly core [ManualControl]'s: [beginScreenControl]
  * takes a fresh session and hands the screen to the user (automatic
@@ -66,11 +66,13 @@ class A11yScreenControl(
         durationMs: Long,
         swipe: Boolean,
     ): Boolean {
-        val input = port.snapshot()
-        if (input.width <= 0 || input.height <= 0 || width <= 0 || height <= 0) return false
-        val (ix1, iy1) = runCatching { controlPoint(x1, y1, width, height, input.width, input.height) }
+        // IMP-026: dimensions only — never a full accessibility snapshot per
+        // touch. Non-positive display/preview size fails closed (false).
+        val (inputW, inputH) = port.screenSize()
+        if (inputW <= 0 || inputH <= 0 || width <= 0 || height <= 0) return false
+        val (ix1, iy1) = runCatching { controlPoint(x1, y1, width, height, inputW, inputH) }
             .getOrNull() ?: return false
-        val (ix2, iy2) = runCatching { controlPoint(x2, y2, width, height, input.width, input.height) }
+        val (ix2, iy2) = runCatching { controlPoint(x2, y2, width, height, inputW, inputH) }
             .getOrNull() ?: return false
         return manualControl.userInput(session) {
             val result = if (swipe) {

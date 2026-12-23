@@ -281,6 +281,14 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
         // ------------------------------------------------------------------
         val app = applicationContext
         deferredScope.launch {
+            // IMP-023: warm the SQLite memory DB off-Main after startup.
+            // storeDb()/store() construction opens the DB (schema/FTS/index)
+            // and loads/migrates Global rows; doing it here keeps that cost
+            // off Application.onCreate and first composition. Synchronous
+            // lazy init in MemoryRuntime still covers callers that arrive
+            // before this runs (chat run prep on IO, Main-thread talker
+            // writes) — same synchronized instance, no second open.
+            runCatching { com.example.shiina.memory.MemoryRuntime.of(app).ensureDbWarm() }
             runCatching { DeviceStateWatcher.start(app) }
             runCatching { SourcePixelStore.bindDisk(app) }
 

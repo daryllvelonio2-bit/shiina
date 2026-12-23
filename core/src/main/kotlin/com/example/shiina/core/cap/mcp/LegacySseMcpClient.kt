@@ -98,6 +98,8 @@ class LegacySseMcpEndpoint private constructor(
 
     companion object {
         const val PROTOCOL_VERSION = "2024-11-05"
+        const val MAX_SSE_LINE_BYTES = 4L * 1024 * 1024
+        const val MAX_SSE_DATA_BYTES = 4 * 1024 * 1024
         private val JSON_MEDIA = "application/json".toMediaType()
 
         suspend fun connect(
@@ -248,14 +250,18 @@ class LegacySseMcpEndpoint private constructor(
             }
             try {
                 while (true) {
-                    val line = source.readUtf8Line() ?: break
+                    val line = readBoundedLine(source, MAX_SSE_LINE_BYTES) ?: break
                     when {
                         line.isEmpty() -> dispatch()
                         line.startsWith(":") -> Unit
                         line.startsWith("event:") -> event = line.removePrefix("event:").trim()
                         line.startsWith("data:") -> {
+                            val payload = line.removePrefix("data:").trimStart()
+                            if (data.length + payload.length + 1 > MAX_SSE_DATA_BYTES) {
+                                throw IOException("MCP SSE event too large")
+                            }
                             if (data.isNotEmpty()) data.append('\n')
-                            data.append(line.removePrefix("data:").trimStart())
+                            data.append(payload)
                         }
                     }
                 }
@@ -280,6 +286,29 @@ class LegacySseMcpEndpoint private constructor(
             if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
             if (url.host != base.host) return null
             return url
+        }
+
+        /** Read one line without buffering past [maxBytes]; an over-long line ends the stream instead of being buffered whole. */
+        private fun readBoundedLine(source: okio.BufferedSource, maxBytes: Long): String? {
+            val buffer = okio.Buffer()
+            var total = 0L
+            while (true) {
+                val index = source.indexOf(10.toByte())
+                if (index >= 0L) {
+                    if (total + index > maxBytes) throw IOException("MCP SSE line too large")
+                    source.read(buffer, index)
+                    source.readByte()
+                    return buffer.readUtf8().removeSuffix("\r")
+                }
+                val available = source.buffer().size
+                if (available == 0L) {
+                    if (total == 0L) return null
+                    return buffer.readUtf8()
+                }
+                if (total + available > maxBytes + 1) throw IOException("MCP SSE line too large")
+                total += source.read(buffer, available)
+                if (buffer.size > maxBytes + 1) throw IOException("MCP SSE line too large")
+            }
         }
     }
 }

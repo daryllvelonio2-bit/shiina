@@ -1,6 +1,7 @@
 package com.example.shiina.voice
 
 import com.example.shiina.core.model.ModelError
+import com.example.shiina.core.net.NetProxy
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
@@ -27,7 +28,7 @@ import okio.ByteString.Companion.toByteString
  * Streaming recognition (Doubao, self-hosted Fun-ASR, Bailian) shares one client, and thus one connection pool.
  * A client independent of the chat model client: no redirect following (credentials go only to the entered address), no read timeout (a result may not arrive for a long time while speaking), no automatic retries.
  */
-internal val streamingAsrHttp: OkHttpClient = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
+internal val streamingAsrHttp: OkHttpClient = NetProxy.shared.base().newBuilder().connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(0, TimeUnit.MILLISECONDS).followRedirects(false).followSslRedirects(false)
     .retryOnConnectionFailure(false).build()
 
