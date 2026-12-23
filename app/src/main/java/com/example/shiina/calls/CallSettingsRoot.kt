@@ -77,8 +77,8 @@ fun CallSettingsRoot(
             // Phone settings gear (P162): opens the system phone-app settings
             // so the user can grant the default-dialer role — no fake toggle.
             Box(
-                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
-                    .clickable { openPhoneSettings(appContext) },
+                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) { openPhoneSettings(appContext) },
                 contentAlignment = androidx.compose.ui.Alignment.Center,
             ) {
                 Text("⚙", style = ShiinaType.Title, color = LocalShiinaColors.current.ink)
@@ -90,10 +90,10 @@ fun CallSettingsRoot(
             CallSettingsTab.entries.forEach { t ->
                 val selected = t == tab
                 Box(
-                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp).height(40.dp)
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp).heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .background(if (selected) LocalShiinaColors.current.ink else LocalShiinaColors.current.fill)
-                        .clickable { tab = t },
+                        .clickable(role = androidx.compose.ui.semantics.Role.Tab) { tab = t },
                     contentAlignment = androidx.compose.ui.Alignment.Center,
                 ) {
                     Text(

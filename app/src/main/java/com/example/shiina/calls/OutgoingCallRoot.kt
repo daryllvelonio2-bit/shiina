@@ -179,9 +179,9 @@ fun OutgoingCallRoot(
             Row(modifier = Modifier.fillMaxWidth()) {
                 Spacer(Modifier.weight(1f))
                 Box(
-                    modifier = Modifier.padding(4.dp).height(44.dp).weight(1f)
+                    modifier = Modifier.padding(4.dp).heightIn(min = 48.dp).weight(1f)
                         .clip(RoundedCornerShape(22.dp))
-                        .clickable { number = number.dropLast(1) },
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button) { number = number.dropLast(1) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text("Delete", style = ShiinaType.Caption, color = c.ink2)
