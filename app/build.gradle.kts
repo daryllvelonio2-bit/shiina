@@ -91,19 +91,20 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
-            // Robolectric downloads android-all-instrumented itself (outside Gradle's
-            // repositories), defaulting to Maven Central which rate-limits GitHub Actions.
-            // On CI use the same GCS Maven Central mirror as settings.gradle.kts (DELTA M40).
-            all {
-                if (System.getenv("CI") == "true") {
-                    systemProperty("robolectric.dependency.repo.id", "gcs-mirror")
-                    systemProperty(
-                        "robolectric.dependency.repo.url",
-                        "https://maven-central.storage-download.googleapis.com/maven2/",
-                    )
-                }
-            }
         }
+    }
+}
+
+// Robolectric downloads android-all-instrumented itself (outside Gradle's
+// repositories), defaulting to Maven Central which rate-limits GitHub Actions.
+// On CI use the same GCS Maven Central mirror as settings.gradle.kts (DELTA M40).
+tasks.withType<Test>().configureEach {
+    if (System.getenv("CI") == "true") {
+        systemProperty("robolectric.dependency.repo.id", "gcs-mirror")
+        systemProperty(
+            "robolectric.dependency.repo.url",
+            "https://maven-central.storage-download.googleapis.com/maven2/",
+        )
     }
 }
 
