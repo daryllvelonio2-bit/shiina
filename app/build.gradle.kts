@@ -87,6 +87,12 @@ android {
             }
         }
     }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 kotlin {
@@ -139,9 +145,4 @@ dependencies {
     androidTestImplementation(libs.androidx.compose.ui.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.compose.ui.test.junit4)
-    testOptions {
-        unitTests {
-            isIncludeAndroidResources = true
-        }
-    }
 }
