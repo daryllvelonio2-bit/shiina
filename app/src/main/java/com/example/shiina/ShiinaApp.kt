@@ -1096,9 +1096,10 @@ fun ShiinaRoot() {
                     )
                     Route.DeviceDirectories -> com.example.shiina.settings2.DeviceDirectoriesRoot(
                         onBack = { pop() },
-                        // P225: SAF rows carry a content:// tree URI and app
-                        // rows an absolute path; both open in Files (see the
-                        // Route.Files mount's param handling).
+                        // Checklist #74: canonical door (also the Permissions
+                        // sub-row). SAF rows carry a content:// tree URI and
+                        // app rows an absolute path; both open in Files (see
+                        // the Route.Files mount's param handling).
                         onOpenDirectory = { push(Route.Files, it) },
                     )
                     // Connect hub (checklist #84/#103/#104/#105): all four former
@@ -1211,9 +1212,11 @@ fun ShiinaRoot() {
                         state = settings, role = entry.param.ifBlank { "Main model" },
                         onBack = { pop() }, onAddProvider = { push(Route.AddProvider) },
                     )
-                    // Checklist #67: the Permissions page is real controls
+                    // Checklist #67/#74: the Permissions page is real controls
                     // only (permissions2/PermissionsRoot: rememberAccessRows
-                    // toggles + Default assistant + explainer). The old
+                    // toggles + Default assistant + explainer), plus (#74)
+                    // the one Device directories sub-row — folder grants are
+                    // a real permission. The old
                     // settings/SettingsScreens.kt PermissionsPage mixed in
                     // navigation rows to Phone control / App access / Folder
                     // access / Shizuku / Root / Read notifications; those
@@ -1221,7 +1224,7 @@ fun ShiinaRoot() {
                     // search shell and deep links, Shizuku also from the
                     // shizuku_setup intent. The settings/ copy is left
                     // untouched (concurrent subagent owns that tree).
-                    Route.Permissions -> com.example.shiina.permissions2.PermissionsRoot(onBack = { pop() }, onOpenExplainer = { push(Route.PermissionExplainer) }, focusKey = entry.param.takeIf { it.isNotBlank() })
+                    Route.Permissions -> com.example.shiina.permissions2.PermissionsRoot(onBack = { pop() }, onOpenExplainer = { push(Route.PermissionExplainer) }, onOpenDeviceDirectories = { push(Route.DeviceDirectories) }, focusKey = entry.param.takeIf { it.isNotBlank() })
                     Route.PermissionExplainer -> com.example.shiina.permissions2.PermissionExplainerRoot(onBack = { pop() })
                     Route.PhoneControl -> com.example.shiina.phonecontrol.PhoneControlRoot(settings, onBack = { pop() }, onOpenSetup = { push(Route.PhoneSetup, "settings") }, onOpenWireless = { push(Route.PhoneSetup, "settings") }, focusKey = entry.param.takeIf { it.isNotBlank() })
                     // Checklist #69/#70/#72 (integrated): Phone operations is

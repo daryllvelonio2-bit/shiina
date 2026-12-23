@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,9 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -274,10 +270,12 @@ fun FeaturePage(
         Feature.FEEDBACK -> LinkPage(Feature.FEEDBACK, SettingsLinks.sendFeedback(), onBack)
         Feature.PLUGINS -> PluginsPage(context, onBack)
         Feature.RUNTIME -> RuntimePage(context, onBack)
-        // One folder-grant owner: "Folder access" and "Device directories"
-        // both open the same page (grant a whole folder, remove access).
-        Feature.FOLDER -> com.example.shiina.settings2.DeviceDirectoriesRoot(onBack = onBack, title = Feature.FOLDER, onOpenDirectory = onOpenDirectory)
-        Feature.DEVICE_DIRECTORIES -> com.example.shiina.settings2.DeviceDirectoriesRoot(onBack = onBack, onOpenDirectory = onOpenDirectory)
+        // Checklist #74: one folder-grant owner, one canonical title.
+        // "Folder access" (FOLDER) stays as a resolvable alias key so saved
+        // stacks / deep links / open_* commands keep landing here, but both
+        // keys mount the same page under the canonical "Device directories"
+        // title (no per-key title override).
+        Feature.FOLDER, Feature.DEVICE_DIRECTORIES -> com.example.shiina.settings2.DeviceDirectoriesRoot(onBack = onBack, onOpenDirectory = onOpenDirectory)
         // Checklist #90/#91: one Backup page (BackupHubRoot) — the local
         // engine and the portable-zip engine are two sections in one
         // scroll, not an entry-step swap. BACKUP_ZIP stays as an alias
@@ -325,23 +323,16 @@ private fun DeveloperOptionsHostPage(context: Context, onBack: () -> Unit) {
 
 @Composable
 private fun McpServersPage(context: Context, onBack: () -> Unit) {
-    // Checklist #76: one MCP home. The full editor (headers/OAuth/probe)
-    // lives in McpServerStore; servers saved by the old simple page are
-    // migrated once (id/name/url/enabled map losslessly) before showing
-    // the full editor, so nothing disappears on upgrade.
+    // Checklist #76: one MCP home. The full editor (transport choice,
+    // sealed headers/OAuth token, real probe, delete confirm) in
+    // McpServersRoot/McpServerStore is the only editor; servers saved by
+    // the former simple name+URL page are migrated losslessly into that
+    // store once (see McpServerStore.migrateFromLegacy) before it shows,
+    // so nothing disappears on upgrade. The simple page body is gone.
     var migrated by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        runCatching {
-            val existing = com.example.shiina.mcpbridge.McpServerStore.load(context).map { it.id }.toSet()
-            val legacy = McpServers.load(context).filter { it.id !in existing }
-            legacy.forEach { s ->
-                com.example.shiina.mcpbridge.McpServerStore.upsert(
-                    context,
-                    com.example.shiina.mcpbridge.McpServerConfig(
-                        id = s.id, name = s.name, endpoint = s.url, enabled = s.enabled,
-                    ),
-                )
-            }
+        withContext(Dispatchers.IO) {
+            runCatching { com.example.shiina.mcpbridge.McpServerStore.migrateFromLegacy(context) }
         }
         migrated = true
     }
@@ -349,50 +340,12 @@ private fun McpServersPage(context: Context, onBack: () -> Unit) {
         com.example.shiina.mcpbridge.McpServersRoot(onBack)
         return
     }
-    var servers by remember { mutableStateOf(McpServers.load(context)) }
-    var adding by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    fun refresh() { servers = McpServers.load(context) }
-
     PlainPage(title = Feature.MCP, onBack = onBack) {
-        GroupLabel("Configured servers")
-        GroupCard {
-            if (servers.isEmpty()) ListRow("No servers yet", subtitle = "Add an http/https MCP endpoint", chevron = false, first = true)
-            servers.forEachIndexed { idx, s ->
-                ListRow(
-                    title = s.name, subtitle = s.url, value = if (s.enabled) "On" else "Off",
-                    first = idx == 0, chevron = false,
-                    trailing = {
-                        Icon(
-                            Icons.Filled.Close, contentDescription = "Remove server",
-                            modifier = Modifier.clickable { McpServers.remove(context, s.id); refresh() },
-                        )
-                    },
-                ) { McpServers.setEnabled(context, s.id, !s.enabled); refresh() }
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        if (adding) {
-            GroupCard {
-                PrefTextField("Name", name) { name = it }
-                PrefTextField("URL (http or https)", url) { url = it }
-                if (error != null) Text(error!!, style = ShiinaType.Caption, color = LocalShiinaColors.current.warn, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-            }
-            Spacer(Modifier.height(8.dp))
-            ShiinaButton("Add server", {
-                if (name.isBlank() || !McpServers.validUrl(url)) {
-                    error = "Enter a name and an http/https URL"
-                } else {
-                    McpServers.add(context, name.trim(), url.trim())
-                    name = ""; url = ""; error = null; adding = false; refresh()
-                }
-            }, large = false)
-        } else {
-            ShiinaButton("Add server", { adding = true }, large = false)
-        }
-        FooterNote("Servers are stored on this device. Shiina calls them when a task runs.")
+        Text(
+            "Loading servers\u2026", style = ShiinaType.Body,
+            color = LocalShiinaColors.current.ink3,
+            modifier = Modifier.padding(16.dp),
+        )
     }
 }
 

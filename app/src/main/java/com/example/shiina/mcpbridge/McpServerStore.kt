@@ -114,6 +114,38 @@ object McpServerStore {
 
     fun newId(): String = UUID.randomUUID().toString()
 
+    /**
+     * Checklist #76: one-time lossless migration of servers saved by the
+     * former simple editor ([com.example.shiina.settings.McpServers]
+     * SharedPreferences `shiina_mcp`/`servers_json`) into this store —
+     * id/name/url/enabled map to id/name/endpoint/enabled, transport
+     * defaults to "http" (the only transport the simple editor ever
+     * wrote). Idempotent: existing ids win, and the legacy list is
+     * cleared only after the migrated configs are written, so a failed
+     * write loses nothing (the caller then simply re-counts the union).
+     * Returns the number of servers migrated this call. No new
+     * persistence keys or formats: this writes the existing
+     * `servers.json` via [saveAll] and empties the existing legacy key.
+     */
+    fun migrateFromLegacy(context: Context): Int {
+        val legacy = runCatching { com.example.shiina.settings.McpServers.load(context) }
+            .getOrDefault(emptyList())
+        if (legacy.isEmpty()) return 0
+        val existing = load(context)
+        val existingIds = existing.map { it.id }.toSet()
+        val toMigrate = legacy.filter { it.id !in existingIds }
+        if (toMigrate.isEmpty()) return 0
+        val migrated = toMigrate.map { s ->
+            McpServerConfig(id = s.id, name = s.name, endpoint = s.url, enabled = s.enabled)
+        }
+        if (!saveAll(context, existing + migrated)) return 0
+        // Written: clear the legacy key so counts and the editor agree on
+        // the one store from here on. A clear failure only leaves the
+        // (already migrated) ids filtered out above on the next run.
+        runCatching { com.example.shiina.settings.McpServers.clear(context) }
+        return migrated.size
+    }
+
     // ---- Pure-ish codec (cipher injected for tests). Malformed entries skipped. ----
 
     fun fromJson(raw: String, cipher: KeyCipher): List<McpServerConfig> = runCatching {

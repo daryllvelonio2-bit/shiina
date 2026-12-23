@@ -153,7 +153,7 @@ somewhere testable.
 
 | Key (constant) | Mounted root |
 |----------------|--------------|
-| `MCP servers` | `McpServersPage` |
+| `MCP servers` | `mcpbridge/McpServersRoot` (full editor; `McpServersPage` migrates legacy then mounts it, #76) |
 | `Skills` | `skills/SkillsRoot` |
 | `Persona` | `PersonaPage` |
 | `Memory` | `memory/MemoryRoot` |
@@ -186,8 +186,8 @@ somewhere testable.
 | `App access` | `AppAccessPage` |
 | `Plugins` | `pluginsapp/PluginRegistryRoot` |
 | `Runtime` | `RuntimePage` (sandbox/workspace facts) |
-| `Folder access` | folder-access page |
-| `Device directories` | `settings/DeviceDirectoriesRoot` |
+| `Folder access` | alias key → `settings2/DeviceDirectoriesRoot` (canonical "Device directories" title) |
+| `Device directories` | `settings2/DeviceDirectoriesRoot` |
 | `Backup & data` | `BackupPage` |
 | `Start from a computer` | computer-start page |
 | `Shizuku` | shizuku setup page |
@@ -271,7 +271,8 @@ Capsule, Language, Recommendations, Proactive, Backup, WebSearch,
 ComputerAccess, McpServers, Permissions}; `MessagingChannels` → {Wechat,
 Telegram, Discord, Slack}; `Capsule` → CapsuleEntries; `Advanced` →
 {Sandbox, Plugins, Root, Developer}; `Plugins` → EnvVars; `PhoneOps` →
-{DeviceDirectories, AppAccess, SelfCheck, AppPace}; `Developer` →
+{AppAccess, SelfCheck, AppPace}; `Permissions` → DeviceDirectories
+(checklist #74: canonical door is the Permissions sub-row); `Developer` →
 {RunStats, ProactiveDiag}.
 
 **In-page focus keys** (`shiina://settings/<page>?focus=<key>`, 29 keys in

@@ -49,8 +49,7 @@ Source lists enumerated and cross-checked against the code:
 
 Dead/duplicate mounts found during the trace (evidence in the sections):
 `OutgoingCallRoot` (`calls/OutgoingCallRoot.kt:101`) has no call site;
-`McpServersRoot` (`mcpbridge/McpServersRoot.kt:73`) has no call site while
-the simpler `McpServersPage` is mounted; `settings2/AboutRoot.kt`,
+`settings2/AboutRoot.kt`,
 `settings2/LanguageRoot.kt`, `settings2/AppAccessRoot.kt` and
 `settings2/SettingsHomeRoot.kt` have no call sites; `Route.Calls` (canonical) and
 `Route.CallSettings` (kept legacy alias, #38) both mount the one
@@ -71,18 +70,16 @@ say so. Everything else below was read at the composable/string level.
    inert (`chevron = false`, no action) and `OutgoingCallRoot` is unmounted.
 4. **Models hub vs "All model settings" duplication** (#47, #54) — role
    picking exists in three places (hub rows, `RolePickerPage`, parity page).
-5. **MCP servers duplicate editors** (#76) — mounted name+URL page vs the
-   unmounted fuller editor with transport/headers/secrets.
-6. **Voice setup spread** (#30–#33) — hub + speech input + read aloud +
+5. **Voice setup spread** (#30–#33) — hub + speech input + read aloud +
    voice services re-ask endpoint/model/key in overlapping forms.
-7. **Memory root flows** (#45) — add/edit, category picker, pending-inbox
+6. **Memory root flows** (#45) — add/edit, category picker, pending-inbox
    approval, auto-saved review and clear-all share one crowded page.
-8. **Messaging channels editor** (#97) — credentials, connect toggle,
+7. **Messaging channels editor** (#97) — credentials, connect toggle,
    pairing, test and owner delivery all gate each other in one form.
-9. **Connect-from-computer cluster** (#84, #103, #105) — computer access,
+8. **Connect-from-computer cluster** (#84, #103, #105) — computer access,
    CLI companion and "Use from other AIs" repeat token/server/status jobs.
-10. **Teach two modes** (#26) — demonstration capture and write-it-down are
-    two full flows for the same "teach a skill" job.
+9. **Teach two modes** (#26) — demonstration capture and write-it-down are
+   two full flows for the same "teach a skill" job.
 
 ## Already minimal (leave alone)
 
@@ -711,31 +708,33 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Low — nothing to collapse.
 
-- [ ] 74. Device directories / Folder access — `Route.DeviceDirectories` + `Feature.FOLDER`/`Feature.DEVICE_DIRECTORIES` → `DeviceDirectoriesRoot` (`settings/DeviceDirectoriesRoot.kt`, package `settings2`)
+- [x] 74. Device directories / Folder access — `Route.DeviceDirectories` + `Feature.FOLDER`/`Feature.DEVICE_DIRECTORIES` → `DeviceDirectoriesRoot` (`settings/DeviceDirectoriesRoot.kt`, package `settings2`)  <!-- done: one canonical door + title; aliases kept resolvable (see Done note) -->
   - Purpose: grant/revoke whole-folder read access (SAF) and show app directories.
   - Current flow: "Grant a folder" (system picker), granted-folders list with "Remove access" (+ confirm), "App directories (filesDir)" list with remove access; reached via three aliases (route + two Feature keys).
   - Friction: three doors, one page (aliasing is invisible to users/deep links); granted folders don't open in Files from this route (index comment notes `onOpenDirectory` stays null here).
   - 1-step candidate: one door (Permissions sub-row, #67) + tap a granted folder to open it in Files.
   - Risk/decision needed: folder grants are broad permissions — the remove-access confirm must stay.
   - Priority: Med — alias cleanup plus one missing navigation link.
+  - Done (checklist #74): one canonical door and title. `permissions2/PermissionsRoot` gained the "Device directories" sub-row in "Access & device control" (`onOpenDeviceDirectories` → `Route.DeviceDirectories` in `ShiinaApp`); `Route.DeviceDirectories`, the Permissions row, and both Feature keys all mount the one `DeviceDirectoriesRoot` under the canonical "Device directories" title — the old per-key `title = Feature.FOLDER` override is gone (`FeaturePages` now branches `FOLDER, DEVICE_DIRECTORIES` to the same call). Every alias stays resolvable: `Feature.FOLDER`/`DEVICE_DIRECTORIES` remain in `Feature.all` (open_* commands, saved stacks, deep links), `Route.DeviceDirectories` stays, and the destination's search parent/keywords moved PhoneOps→Permissions with "folder access / granted folders / saf" added. Granted and app folders already opened in Files from every door (`onOpenDirectory = { push(Route.Files, it) }` at both mounts; `content://`/absolute-path params handled by the `Route.Files` mount) — verified, unchanged. The remove-access confirm dialog and SAF revoke (`TreeBrowser.revokePermission` + `RecentFolders.forget`, only from the dialog's confirm button) are untouched. No new persistence keys or formats.
 
-- [ ] 75. About — `Route.About` → `AboutPage` (`settings/SettingsScreens.kt`)
+- [x] 75. About — `Route.About` → `AboutPage` (`settings/SettingsScreens.kt`)
   - Purpose: version/build/device facts and project links.
   - Current flow: logo header, version/build, rows — Check for updates (→ #101), Device, Android, Storage, Shiina data, Download sources, Release notes; second card — Send feedback, Source code, Guide; license text link → #66-adjacent Licenses page.
   - Friction: duplicate About implementation exists unwired (`settings2/AboutRoot.kt` with `UpdateSheet`/`ChangelogSheet`/`FeedbackSheet`/`GroupSheet`) — two designs for one page; in the mounted page, three rows (Download sources/Release notes/Source code) all just leave the app via the same LinkPage pattern (#98–#100).
   - 1-step candidate: keep mounted page; retire the unwired twin; group external links under one "Project" card header.
   - Risk/decision needed: none.
   - Priority: Low — mounted page works; twin is code hygiene.
+  - Done (2026-12-23, local uncommitted): mounted `AboutPage` kept as the one page — facts card unchanged (Check for updates/Device/Android/Storage/Shiina data), then one `GroupLabel("Project")` card holding Download sources/Release notes/Send feedback/Source code/Guide (same `Feature.*` targets; Download-sources subtitle corrected from `SOURCE_URL` to its real `NIM_URL` target); unwired `settings2/AboutRoot.kt` twin (incl. `ShiinaLinks` + its four sheets) deleted, zero external references; `Route.About`, `SettingsRoute.About`, search `About`, settings-home row, `open_*` self-screen, and Licenses untouched; no build verified locally (CI-only).
 
 ## Feature settings pages
 
-- [ ] 76. MCP servers — `Feature.MCP` → `McpServersPage` (`settings/FeaturePages.kt`); fuller `McpServersRoot` (`mcpbridge/McpServersRoot.kt`) unmounted
+- [x] 76. MCP servers — `Feature.MCP` → `McpServersPage` migration shim (`settings/FeaturePages.kt`) mounting the one full editor `McpServersRoot` (`mcpbridge/McpServersRoot.kt`)  <!-- done: dedupe #76; the former simple name+URL editor body is gone — McpServersPage now runs McpServerStore.migrateFromLegacy on IO once (id/name/url/enabled → id/name/endpoint/enabled, transport "http", existing ids win, legacy shiina_mcp key cleared only after the servers.json write succeeds, idempotent) then mounts McpServersRoot as the only editor (transport chips, sealed headers/OAuth, real McpProbe handshake, delete confirm, enabled switch); Feature.MCP stays in Feature.all and the SettingsHome/SettingsHomeRoot rows keep working via McpServers.countLabel/count, now the id-union of legacy + McpServerStore so a not-yet-migrated server counts once and a migrated one is not double-counted; McpConnections/PhoneToolsHost already read McpServerStore, unchanged; no new persistence keys/formats (writes existing servers.json + existing legacy key), no core change -->
   - Purpose: connect MCP tool servers to Shiina.
-  - Current flow: list with On/Off toggle per server + remove (×); "Add server" expands inline Name + URL (http/https) fields with validation, then Add.
-  - Friction: duplicate editors — the mounted page lacks everything the unmounted root has (transport choice, sealed headers, presets, save-confirm), so users get the weaker editor; header secrets (the sensitive part) have no mounted UI.
-  - 1-step candidate: mount `McpServersRoot` as the single editor (it already has Editor + sealed-header fields) and retire `McpServersPage`.
-  - Risk/decision needed: confirm the fuller root reads/writes the same store before swapping mounts.
-  - Priority: High — functional gap hiding behind duplicate code.
+  - Current flow: Settings home "MCP servers" row / shell destination / `open_*` commands → `Feature.MCP` → migration shim → `McpServersRoot`: "+ Add MCP server" (Name, Endpoint URL, Streamable HTTP / Legacy SSE chips, sealed Headers lines, sealed OAuth token, Save/Cancel), per-server Probe (real core `HttpMcpEndpoint`/`LegacySseMcpEndpoint` initialize + tools/list, result persisted via `recordProbe`), Edit, Delete (confirm dialog), enabled switch read live from `McpServerStore` (`filesDir/mcp/servers.json`; enabled servers connect per run via `McpConnections`).
+  - Friction: none remaining; the duplicate editors are gone.
+  - 1-step candidate: done — mount `McpServersRoot` as the single editor and retire `McpServersPage`'s body (kept only as the migration shim so `Feature.MCP` still resolves).
+  - Risk/decision needed: the fuller root reads/writes the same logical servers — confirmed: `McpConnections` and `PhoneToolsHost` both read `McpServerStore`, and legacy servers migrate losslessly by id before the editor shows; sealed-header/OAuth values round-trip through `SecretEnvelope` unchanged.
+  - Priority: High — addressed; header secrets now have a mounted editor.
 
 - [ ] 77. Persona — `Feature.PERSONA` → `PersonaPage` (`settings/FeaturePages.kt`)
   - Purpose: name + instructions defining Shiina's identity in new chats.

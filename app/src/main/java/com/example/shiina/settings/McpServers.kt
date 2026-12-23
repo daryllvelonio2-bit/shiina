@@ -61,7 +61,33 @@ object McpServers {
         persist(context, load(context).map { if (it.id == id) it.copy(enabled = enabled) else it })
     }
 
-    fun count(context: Context): Int = load(context).size
+    /**
+     * Checklist #76: empties the legacy list once its servers have been
+     * migrated into `McpServerStore` (see `McpServerStore.migrateFromLegacy`).
+     * The persisted key is kept (written as an empty array) so no new
+     * persistence format is introduced.
+     */
+    fun clear(context: Context) {
+        persist(context, emptyList())
+    }
+
+    /**
+     * Checklist #76: the one count every home row shows — the union of the
+     * legacy list and the full editor's store by id, so a server migrated
+     * into McpServerStore (legacy not yet cleared) counts once, and a
+     * not-yet-migrated legacy server still counts. After migration the
+     * legacy list is empty and this equals the McpServerStore size.
+     */
+    fun count(context: Context): Int {
+        val legacyIds = load(context).map { it.id }.toSet()
+        if (legacyIds.isEmpty()) {
+            return runCatching { com.example.shiina.mcpbridge.McpServerStore.load(context).size }
+                .getOrDefault(0)
+        }
+        val storeIds = runCatching { com.example.shiina.mcpbridge.McpServerStore.load(context).map { it.id } }
+            .getOrDefault(emptyList()).toSet()
+        return (legacyIds + storeIds).size
+    }
 
     private fun persist(context: Context, servers: List<McpServer>) {
         prefs(context).edit().putString(KEY_SERVERS, toJson(servers)).apply()

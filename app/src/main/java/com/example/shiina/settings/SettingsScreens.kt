@@ -1491,11 +1491,19 @@ fun AboutPage(version: String, build: String, onBack: () -> Unit, onLicenses: ()
             ListRow("Android", subtitle = AppFacts.osLabel(AppFacts.osFacts()), chevron = false)
             ListRow("Storage", subtitle = storage?.let { AppFacts.storageLabel(it) } ?: "Reading…", chevron = false)
             ListRow("Shiina data", subtitle = dataUsage?.let { AppFacts.appDataLabel(it) } ?: "Reading…", chevron = false)
-            ListRow("Download sources", icon = ShiinaIcons.Globe, subtitle = SOURCE_URL) { onPlaceholder(Feature.DOWNLOAD) }
-            ListRow("Release notes", icon = ShiinaIcons.Book, subtitle = RELEASES_URL) { onPlaceholder(Feature.RELEASES) }
         }
+        // Checklist #75: one "Project" card for every row that leaves the app
+        // (external links + the in-app update/release surfaces), instead of
+        // the same rows split across two cards. Targets are unchanged:
+        // UPDATE/RELEASES mount in-app update pages, SOURCE/DOWNLOAD/FEEDBACK
+        // open external targets via LinkPage, GUIDE mounts the Knowledge
+        // browser. "Download sources" shows its real target (NIM_URL, via
+        // SettingsLinks.downloadSources()) — it previously showed SOURCE_URL.
+        GroupLabel("Project")
         GroupCard {
-            ListRow("Send feedback", icon = ShiinaIcons.Chats, first = true) { onPlaceholder(Feature.FEEDBACK) }
+            ListRow("Download sources", icon = ShiinaIcons.Globe, first = true, subtitle = NIM_URL) { onPlaceholder(Feature.DOWNLOAD) }
+            ListRow("Release notes", icon = ShiinaIcons.Book, subtitle = RELEASES_URL) { onPlaceholder(Feature.RELEASES) }
+            ListRow("Send feedback", icon = ShiinaIcons.Chats) { onPlaceholder(Feature.FEEDBACK) }
             ListRow("Source code", icon = ShiinaIcons.Link, subtitle = SOURCE_URL) { onPlaceholder(Feature.SOURCE) }
             ListRow("Guide", icon = ShiinaIcons.Book, subtitle = GUIDE_URL) { onPlaceholder(Feature.GUIDE) }
         }
