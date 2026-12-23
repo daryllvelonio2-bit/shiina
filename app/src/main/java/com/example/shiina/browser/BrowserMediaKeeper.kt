@@ -1,9 +1,10 @@
 package com.example.shiina.browser
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import androidx.core.content.ContextCompat
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -105,7 +106,7 @@ object BrowserMediaKeeper {
                     settled()
                 }
             } catch (t: Throwable) {
-                Log.w(TAG, "media probe failed", t)
+                DiagLog.warn(TAG, "media probe failed", t)
                 settled()
             }
         }
@@ -125,7 +126,7 @@ object BrowserMediaKeeper {
             // Background-start restriction (API 31+) or missing wiring: log
             // honestly, retry on the next check / next foreground.
             serviceStarted = false
-            Log.w(TAG, "could not start browser media service", t)
+            DiagLog.warn(TAG, "could not start browser media service", t)
         }
     }
 

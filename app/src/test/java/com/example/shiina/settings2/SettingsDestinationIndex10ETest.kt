@@ -50,9 +50,10 @@ class SettingsDestinationIndex10ETest {
         )
         assertTrue(byPage.getValue(SettingsPage.Wechat).mounted)
         assertEquals(
-            "Route.Feature:Messaging channels",
+            "Route.Feature:Messaging channels#wechat",
             byPage.getValue(SettingsPage.Wechat).hostTarget,
         )
+        assertEquals("Route.Sandbox", byPage.getValue(SettingsPage.Sandbox).hostTarget)
         assertTrue(byPage.getValue(SettingsPage.SelfCheck).mounted)
         assertEquals("Route.SelfCheck", byPage.getValue(SettingsPage.SelfCheck).hostTarget)
     }

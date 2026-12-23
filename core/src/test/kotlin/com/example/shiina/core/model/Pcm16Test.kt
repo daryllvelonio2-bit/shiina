@@ -111,6 +111,19 @@ class Pcm16Test {
     }
 
     @Test
+    fun fromFloatsScalesAndClamps() {
+        // M22: the one float-to-PCM16 conversion (VAD/STT paths share it).
+        val out = Pcm16.fromFloats(floatArrayOf(0f, 1f, -1f, 0.5f, 2f, -2f))
+        assertEquals(0.toShort(), out[0])
+        assertEquals(32767.toShort(), out[1])
+        assertEquals((-32767).toShort(), out[2])
+        assertEquals((0.5f * 32767f).toInt().toShort(), out[3])
+        assertEquals(32767.toShort(), out[4])
+        assertEquals((-32767).toShort(), out[5])
+        assertTrue(Pcm16.fromFloats(FloatArray(0)).isEmpty())
+    }
+
+    @Test
     fun parseWavRejectsWhatIsNotA16BitRiffWave() {
         assertNull(Pcm16.parseWav(ByteArray(0)))
         assertNull(Pcm16.parseWav("not a wave file at all".toByteArray()))

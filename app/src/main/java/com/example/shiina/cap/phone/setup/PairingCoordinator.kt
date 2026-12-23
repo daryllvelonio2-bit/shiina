@@ -1,5 +1,7 @@
 package com.example.shiina.cap.phone.setup
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.app.RemoteInput
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -133,7 +135,7 @@ class PairingCoordinator(context: Context, private val control: BuiltinShellCont
         if (!DeveloperOptionsNavigator.awaitSettingsAfterPairing(service)) return@withContext
         runCatching {
             service.startActivity(Intent(service, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }.onFailure { Log.w(TAG, "could not return to Shiina after pairing", it) }
+        }.onFailure { DiagLog.warn(TAG, "could not return to Shiina after pairing", it) }
     }
 
     /** Post [notice]; if ignored, post again after an interval, up to a cap. */

@@ -1,9 +1,10 @@
 package com.example.shiina.cap.phone.setup
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Process
-import android.util.Log
 import com.example.shiina.cap.phone.shell.HelperHub
 import com.example.shiina.core.device.shell.HelperHandoff
 import com.example.shiina.core.workspace.AtomicFiles
@@ -52,13 +53,13 @@ class UsbStartScript(context: Context, private val hub: HelperHub) {
                 connected, app.applicationInfo.sourceDir, app.packageName, Process.myUid(), { ownCertPin(app) }, hub::usbNonce, f.absolutePath,
             )
         }.getOrElse {
-            Log.w(TAG, "cannot build ${f.name}", it)
+            DiagLog.warn(TAG, "cannot build ${f.name}", it)
             return
         }
         // Write a temporary file first, then rename: a computer reading meanwhile never sees half a script
         runCatching {
             check(AtomicFiles.write(f, text, durable = false, move = AtomicFiles.Move.Rename, fallback = AtomicFiles.Fallback.DeleteAndRetry)) { "rename failed" }
-        }.onFailure { Log.w(TAG, "cannot write ${f.name}", it) }
+        }.onFailure { DiagLog.warn(TAG, "cannot write ${f.name}", it) }
     }
 
     private companion object {

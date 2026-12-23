@@ -1,5 +1,7 @@
 package com.example.shiina.cap.phone.shell
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.os.Build
@@ -40,7 +42,7 @@ internal fun ShellService.inject(event: InputEvent, displayId: Int, waitForFinis
         .invoke(manager, event, injectMode(event is KeyEvent, waitForFinish)) as Boolean)
         .also { if (it) keyInjected(event) }
 } catch (t: Throwable) {
-    Log.w(TAG, "injectInputEvent failed", t)
+    DiagLog.warn(TAG, "injectInputEvent failed", t)
     keyRefused(event, t)
     false
 }
@@ -69,7 +71,7 @@ internal fun ShellService.injectTo(event: InputEvent, displayId: Int, targetUid:
         .invoke(manager, event, INJECT_MODE_WAIT_FOR_FINISH, targetUid) as Boolean)
         .also { if (it) keyInjected(event) }
 } catch (t: Throwable) {
-    Log.w(TAG, "targeted injectInputEvent failed: ${(t.cause ?: t).javaClass.simpleName}")
+    DiagLog.warn(TAG, "targeted injectInputEvent failed: ${(t.cause ?: t).javaClass.simpleName}")
     keyRefused(event, t)
     false
 }
@@ -83,7 +85,7 @@ internal fun ShellService.inputManager(): Any = runCatching {
 internal fun ShellService.sendKey(displayId: Int, keyCode: Int): Boolean {
     // The same allowlist as press_key: even if a caller errs, whole-device keys such as volume, power, and Home never go out from here
     if (!PressKeys.isAllowed(keyCode)) {
-        Log.w(TAG, "refused key $keyCode")
+        DiagLog.warn(TAG, "refused key $keyCode")
         return false
     }
     val now = SystemClock.uptimeMillis()
@@ -129,7 +131,7 @@ internal fun ShellService.inputKeyevent(displayId: Int, keyCode: Int): Boolean {
 internal fun ShellService.sendCtrlKey(displayId: Int, keyCode: Int): Int {
     if (!ownDisplay(displayId)) return AsciiTextKeys.NOT_SENT
     if (keyCode != KeyEvent.KEYCODE_A && keyCode != KeyEvent.KEYCODE_V) {
-        Log.w(TAG, "refused ctrl key $keyCode")
+        DiagLog.warn(TAG, "refused ctrl key $keyCode")
         return AsciiTextKeys.NOT_SENT
     }
     val now = SystemClock.uptimeMillis()
@@ -149,7 +151,7 @@ internal fun ShellService.sendCtrlKey(displayId: Int, keyCode: Int): Int {
         if (modifierDown) {
             val up = event(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.ACTION_UP, 0)
             if (ownDisplay(displayId) && !inject(up, displayId) && !inject(up, displayId)) {
-                Log.w(TAG, "could not release Ctrl on display $displayId")
+                DiagLog.warn(TAG, "could not release Ctrl on display $displayId")
             }
         }
     }

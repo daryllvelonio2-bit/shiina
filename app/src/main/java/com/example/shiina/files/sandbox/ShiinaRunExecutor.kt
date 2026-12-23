@@ -1,8 +1,9 @@
 package com.example.shiina.files.sandbox
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.Context
 import android.net.ConnectivityManager
-import android.util.Log
 import com.example.shiina.cap.OutputCollector
 import com.example.shiina.chat.ProjectStore
 import com.example.shiina.core.cap.sandbox.CommandResult
@@ -183,7 +184,7 @@ class ShiinaRunExecutor internal constructor(
     suspend fun runWithPhone(workspace: String, argv: List<String>, cwd: String?, timeoutMs: Long, onProgress: (String) -> Unit,
         phone: PhoneCommandHandler?): CommandResult {
         if (phone != null) {
-            Log.w(TAG, "phone commands via the sandbox bridge are not available in this build; running without the bridge")
+            DiagLog.warn(TAG, "phone commands via the sandbox bridge are not available in this build; running without the bridge")
         }
         val network = (status() as? SandboxStatus.Ready)?.network == true
         // Re-check the caller's cwd: after normalisation it must still be inside the workspace
@@ -343,7 +344,7 @@ class ShiinaRunExecutor internal constructor(
     private fun freeBytes(): Long = dirs.root.takeIf { it.exists() }?.usableSpace ?: dirs.root.parentFile?.usableSpace ?: 0L
 
     suspend fun prepare() {
-        try { sync() } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "skill sync failed", e) }
+        try { sync() } catch (e: CancellationException) { throw e } catch (e: Exception) { DiagLog.warn(TAG, "skill sync failed", e) }
     }
 
     private val bundledClient: ByteArray? by lazy(clientScript)

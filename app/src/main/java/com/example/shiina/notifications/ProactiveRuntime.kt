@@ -327,7 +327,7 @@ class ProactiveRuntime(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "could not open the notice talk: ${e.javaClass.simpleName}")
+            DiagLog.warn(TAG, "could not open the notice talk: ${e.javaClass.simpleName}")
             null
         }
     }

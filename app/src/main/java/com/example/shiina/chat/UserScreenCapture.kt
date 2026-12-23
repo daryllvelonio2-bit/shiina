@@ -1,9 +1,10 @@
 package com.example.shiina.chat
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.Context
 import android.graphics.Rect
 import android.os.Build
-import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -91,7 +92,7 @@ object UserScreenCapture {
         val files = filesFor(appCtx, conversationId)
         return when (val shot = service.takeMainScreenshot()) {
             is ScreenAccessibility.MainShot.Failed -> {
-                Log.w(TAG, "main screenshot failed: code=${shot.code}")
+                DiagLog.warn(TAG, "main screenshot failed: code=${shot.code}")
                 null
             }
             ScreenAccessibility.MainShot.Secure -> {

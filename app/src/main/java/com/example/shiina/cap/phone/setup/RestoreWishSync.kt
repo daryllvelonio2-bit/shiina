@@ -1,6 +1,7 @@
 package com.example.shiina.cap.phone.setup
 
-import android.util.Log
+import com.example.shiina.diagnostics.DiagLog
+
 import com.example.shiina.cap.phone.shell.HelperHub
 import com.example.shiina.core.device.shell.A11yObservation
 import com.example.shiina.core.device.shell.RecoveryCapability
@@ -35,7 +36,7 @@ class RestoreWishSync(
 ) {
     private val sender = RestoreWishSender<IShiinaShell> { shell, wish ->
         runCatching { shell.setRestoreWish(wish.flags) }
-            .onFailure { Log.w(TAG, "cannot hand the restore wish to the helper", it) }
+            .onFailure { DiagLog.warn(TAG, "cannot hand the restore wish to the helper", it) }
             .isSuccess
     }
 

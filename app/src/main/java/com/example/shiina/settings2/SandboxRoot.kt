@@ -17,6 +17,7 @@ import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ShiinaSwitch
+import com.example.shiina.ui.components.settingsFocus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -38,7 +39,7 @@ import java.io.File
  * Off the main thread: a recursive walk is not free.
  */
 @Composable
-fun SandboxRoot(onBack: () -> Unit) {
+fun SandboxRoot(onBack: () -> Unit, focusKey: String? = null) {
     val context = LocalContext.current
     var workspaces by remember(context) { mutableStateOf<List<File>?>(null) }
     var workspaceBytes by remember(context) { mutableStateOf<Long?>(null) }
@@ -51,6 +52,8 @@ fun SandboxRoot(onBack: () -> Unit) {
     val sandboxPort = remember(context) { SandboxPortImpl(context.applicationContext) }
     var networkOn by remember(context) { mutableStateOf(sandboxPort.networkAllowed()) }
     val scope = rememberCoroutineScope()
+    // Polish (P225 in-page focus): deep-link focus scrolls to the networking row.
+    var focusY by remember { mutableStateOf<Float?>(null) }
 
     LaunchedEffect(context) {
         withContext(Dispatchers.IO) {
@@ -61,7 +64,7 @@ fun SandboxRoot(onBack: () -> Unit) {
         }
     }
 
-    PlainPage(title = "Sandbox", onBack = onBack) {
+    PlainPage(title = "Sandbox", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
         GroupLabel("Runtime")
         GroupCard {
             ListRow(
@@ -83,6 +86,7 @@ fun SandboxRoot(onBack: () -> Unit) {
                 title = "Allow sandbox networking",
                 subtitle = "Commands in the Linux sandbox can reach the internet (DNS, downloads, APIs).",
                 chevron = false,
+                modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SANDBOX_NETWORK, focusKey) { focusY = it },
                 trailing = {
                     ShiinaSwitch(
                         checked = networkOn,
@@ -113,6 +117,6 @@ fun SandboxRoot(onBack: () -> Unit) {
                 }
             }
         }
-        FooterNote("Sizes are read from this phone's filesDir. Port presence is probed live (files/SandboxPortImpl); this root itself is not mounted by the host yet — the Runtime page is the live destination.")
+        FooterNote("Sizes are read from this phone's filesDir. Port presence is probed live (files/SandboxPortImpl); this root is the Sandbox destination (Route.Sandbox). The Runtime page (Feature.RUNTIME) remains reachable for sandbox/workspace facts.")
     }
 }

@@ -1,8 +1,9 @@
 package com.example.shiina.keepalive
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.Context
 import android.os.PowerManager
-import android.util.Log
 import com.example.shiina.core.agent.TaskState
 import com.example.shiina.core.run.SharedWakeLock
 import com.example.shiina.core.run.WakeLockPort
@@ -34,18 +35,18 @@ class ScreenWakeLock(context: Context, tag: String = DEFAULT_TAG) : WakeLockPort
 
     override fun acquire() {
         val lock = wakeLock ?: run {
-            Log.w(TAG, "no PowerManager; screen wake lock unavailable")
+            DiagLog.warn(TAG, "no PowerManager; screen wake lock unavailable")
             return
         }
         runCatching {
             if (!lock.isHeld) lock.acquire(MAX_HOLD_MS)
-        }.onFailure { Log.w(TAG, "screen wake lock acquire failed", it) }
+        }.onFailure { DiagLog.warn(TAG, "screen wake lock acquire failed", it) }
     }
 
     override fun release() {
         val lock = wakeLock ?: return
         runCatching { if (lock.isHeld) lock.release() }
-            .onFailure { Log.w(TAG, "screen wake lock release failed", it) }
+            .onFailure { DiagLog.warn(TAG, "screen wake lock release failed", it) }
     }
 
     companion object {

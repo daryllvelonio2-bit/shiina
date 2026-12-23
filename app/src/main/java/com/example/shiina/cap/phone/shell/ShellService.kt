@@ -1,5 +1,7 @@
 package com.example.shiina.cap.phone.shell
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.annotation.SuppressLint
 import android.app.AppOpsManager
 import android.content.ClipData
@@ -105,16 +107,16 @@ class ShellService(
         createVirtualDisplay(surface, width, height, dpi, trusted = true)
     } catch (t: Throwable) {
         if (!retryWithoutTrust(t)) {
-            Log.e(TAG, "createDisplay failed", t)
+            DiagLog.error(TAG, "createDisplay failed", t)
             -1
         } else {
             // When shell lacks ADD_TRUSTED_DISPLAY (some systems do not grant it): drop the trusted-only flags and build again.
             // After falling back the display has no focus of its own; the self-check page reading its flags reports "own focus no" with a hint that the main screen's focus may be affected (Advice.FocusShared).
-            Log.w(TAG, "createDisplay without trusted display flags, retrying", t)
+            DiagLog.warn(TAG, "createDisplay without trusted display flags, retrying", t)
             try {
                 createVirtualDisplay(surface, width, height, dpi, trusted = false)
             } catch (t: Throwable) {
-                Log.e(TAG, "createDisplay failed", t)
+                DiagLog.error(TAG, "createDisplay failed", t)
                 -1
             }
         }
@@ -133,7 +135,7 @@ class ShellService(
             true
         } catch (e: Exception) {
             runCatching { vd.resize(oldMode.physicalWidth, oldMode.physicalHeight, old.densityDpi); vd.surface = oldSurface }
-            Log.w(TAG, "resizeDisplay failed", e)
+            DiagLog.warn(TAG, "resizeDisplay failed", e)
             false
         }
     }
@@ -164,7 +166,7 @@ class ShellService(
         runCatching {
             val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "power")
             Class.forName("android.os.IPowerManager\$Stub").getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)!!
-        }.onFailure { Log.w(TAG, "IPowerManager unavailable: ${it.message}") }.getOrNull()
+        }.onFailure { DiagLog.warn(TAG, "IPowerManager unavailable: ${it.message}") }.getOrNull()
     }
 
     /** IPowerManager and its per-display user-activity method; null when unavailable (logged once; the display works as usual, just with nobody keeping it awake). */
@@ -172,7 +174,7 @@ class ShellService(
         runCatching {
             val power = powerService ?: error("no IPowerManager")
             power to (DisplayAwake.userActivityMethod(power.javaClass) ?: error("no per-display userActivity"))
-        }.onFailure { Log.w(TAG, "display keep-awake unavailable: ${it.message}") }.getOrNull()
+        }.onFailure { DiagLog.warn(TAG, "display keep-awake unavailable: ${it.message}") }.getOrNull()
     }
 
     /** IPowerManager's per-display-number wake method, see [DisplayWake]; null when absent. */
@@ -208,7 +210,7 @@ class ShellService(
         runCatching {
             val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "launcherapps")
             Class.forName("android.content.pm.ILauncherApps\$Stub").getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)
-        }.onFailure { Log.w(TAG, "launcherapps service unavailable", it) }.getOrNull()
+        }.onFailure { DiagLog.warn(TAG, "launcherapps service unavailable", it) }.getOrNull()
     }
 
     /**
@@ -225,11 +227,11 @@ class ShellService(
         val usable = try {
             users()?.let { AppCopies.usable(myUser, it) }
         } catch (t: Throwable) {
-            Log.e(TAG, "cannot read users", t)
+            DiagLog.error(TAG, "cannot read users", t)
             null
         } ?: return START_ERROR
         if (userId !in usable) {
-            Log.w(TAG, "refused to start $packageName in user $userId")
+            DiagLog.warn(TAG, "refused to start $packageName in user $userId")
             return START_USER_NOT_ALLOWED
         }
         return if (cold) restart(displayId, packageName, userId) else start(displayId, packageName, userId)
@@ -243,7 +245,7 @@ class ShellService(
             }
         }
     } catch (t: Throwable) {
-        Log.e(TAG, "appCopyUsers failed", t)
+        DiagLog.error(TAG, "appCopyUsers failed", t)
         null
     }
 
@@ -279,7 +281,7 @@ class ShellService(
     override fun displayOfTask(taskId: Int): Int = try {
         task(taskId)?.let { TASK_INFO.getField("displayId").getInt(it) } ?: -1
     } catch (t: Throwable) {
-        Log.e(TAG, "displayOfTask failed", t)
+        DiagLog.error(TAG, "displayOfTask failed", t)
         -1
     }
 
@@ -288,7 +290,7 @@ class ShellService(
         val displayField = TASK_INFO.getField("displayId")
         allTasks().filter { packageName in packagesOf(it) }.map { displayField.getInt(it) }.firstOrNull { it in ours } ?: -1
     } catch (t: Throwable) {
-        Log.e(TAG, "displayOfPackage failed", t)
+        DiagLog.error(TAG, "displayOfPackage failed", t)
         -1
     }
 
@@ -297,7 +299,7 @@ class ShellService(
         val displayField = TASK_INFO.getField("displayId")
         allTasks().filter { isCopy(it, packageName, userId) }.map { displayField.getInt(it) }.firstOrNull { it in ours } ?: -1
     } catch (t: Throwable) {
-        Log.e(TAG, "displayOfPackageInUser failed", t)
+        DiagLog.error(TAG, "displayOfPackageInUser failed", t)
         -1
     }
 
@@ -306,7 +308,7 @@ class ShellService(
             listOf("topActivity", "baseActivity").firstNotNullOfOrNull { (TASK_INFO.getField(it).get(t) as? ComponentName)?.packageName }
         }
     } catch (t: Throwable) {
-        Log.e(TAG, "packageOfTask failed", t)
+        DiagLog.error(TAG, "packageOfTask failed", t)
         null
     }
 
@@ -326,14 +328,14 @@ class ShellService(
         if (current == null) intArrayOf()
         else intArrayOf(TASK_INFO.getField("taskId").getInt(current), display.getInt(current))
     } catch (e: Exception) {
-        Log.w(TAG, "findTaskForPackage failed", e)
+        DiagLog.warn(TAG, "findTaskForPackage failed", e)
         null
     }
 
     override fun topTaskId(displayId: Int): Int = try {
         tasksOn(displayId).firstOrNull()?.let { TASK_INFO.getField("taskId").getInt(it) } ?: -1
     } catch (t: Throwable) {
-        Log.e(TAG, "topTaskId failed", t)
+        DiagLog.error(TAG, "topTaskId failed", t)
         -1
     }
 
@@ -342,7 +344,7 @@ class ShellService(
             (TASK_INFO.getField("topActivity").get(it) as? ComponentName)?.className
         }
     } catch (t: Throwable) {
-        Log.e(TAG, "topActivity failed", t)
+        DiagLog.error(TAG, "topActivity failed", t)
         null
     }
 
@@ -360,7 +362,7 @@ class ShellService(
             .invoke(taskManager, taskId, displayId)
         true
     } catch (t: Throwable) {
-        Log.w(TAG, "moveRootTaskToDisplay unavailable, falling back to am", t)
+        DiagLog.warn(TAG, "moveRootTaskToDisplay unavailable, falling back to am", t)
         val stackId = stackIdForTask(taskId) ?: taskId
         exec("am", "display", "move-stack", "$stackId", "$displayId") == 0
     }
@@ -414,21 +416,21 @@ class ShellService(
     override fun watchMainScreen(windowMs: Int): Int = try {
         mainWatch.watch(windowMs)
     } catch (t: Throwable) {
-        Log.e(TAG, "watchMainScreen failed", t)
+        DiagLog.error(TAG, "watchMainScreen failed", t)
         -1
     }
 
     override fun mainArrivals(sinceUptimeMs: Long): Bundle? = try {
         mainWatch.arrivals(sinceUptimeMs)
     } catch (t: Throwable) {
-        Log.e(TAG, "mainArrivals failed", t)
+        DiagLog.error(TAG, "mainArrivals failed", t)
         null
     }
 
     override fun userOfTask(taskId: Int): Int = try {
         task(taskId)?.let { TASK_INFO.getField("userId").getInt(it) } ?: -1
     } catch (t: Throwable) {
-        Log.e(TAG, "userOfTask failed", t)
+        DiagLog.error(TAG, "userOfTask failed", t)
         -1
     }
 
@@ -528,7 +530,7 @@ class ShellService(
     override fun audibleApps(displayId: Int, keys: Array<String>?): Array<String>? = try {
         audibleKeysOn(displayId, keys)
     } catch (t: Throwable) {
-        Log.w(TAG, "cannot read audible apps", t)
+        DiagLog.warn(TAG, "cannot read audible apps", t)
         null
     }
 
@@ -538,7 +540,7 @@ class ShellService(
         return try {
             silenceApp(packageName, user)
         } catch (t: Throwable) {
-            Log.w(TAG, "cannot silence players", t)
+            DiagLog.warn(TAG, "cannot silence players", t)
             false
         }
     }
@@ -551,7 +553,7 @@ class ShellService(
         try {
             inUseOnMainScreen(packageName, userId)
         } catch (t: Throwable) {
-            Log.e(TAG, "cannot inspect main-screen tasks", t)
+            DiagLog.error(TAG, "cannot inspect main-screen tasks", t)
             true
         }
 
@@ -579,7 +581,7 @@ class ShellService(
         info.putAll(meta)
         fd
     } catch (t: Throwable) {
-        Log.w(TAG, "recordSystemAudio failed", t)
+        DiagLog.warn(TAG, "recordSystemAudio failed", t)
         info.putString("error", t.message ?: t.javaClass.simpleName)
         null
     }
@@ -661,7 +663,7 @@ class ShellService(
             p.outputStream.use { it.write(HelperHandoff.stdinLine(nonce)) }
             true
         } catch (t: Throwable) {
-            Log.w(TAG, "could not start a shell helper", t)
+            DiagLog.warn(TAG, "could not start a shell helper", t)
             false
         }
     }
@@ -697,7 +699,7 @@ class ShellService(
         // Connect only to Shiina's own process's debug socket: other apps' web pages do not go through here.
         val uid = runCatching { DevtoolsSocket.procUid(File("/proc/$pid/status").readText()) }.getOrNull()
         if (uid != allowedUid) {
-            Log.w(TAG, "devtools socket refused: pid $pid is not Shiina's (uid $uid)")
+            DiagLog.warn(TAG, "devtools socket refused: pid $pid is not Shiina's (uid $uid)")
             return null
         }
         val socket = LocalSocket()
@@ -705,7 +707,7 @@ class ShellService(
             socket.connect(LocalSocketAddress(name, LocalSocketAddress.Namespace.ABSTRACT))
             ParcelFileDescriptor.dup(socket.fileDescriptor)
         } catch (e: Exception) {
-            Log.w(TAG, "devtools socket $name: ${e.message}")
+            DiagLog.warn(TAG, "devtools socket $name: ${e.message}")
             null
         } finally {
             // What was handed out is a duplicated fd; close this copy.

@@ -42,6 +42,7 @@ import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.RowValue
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
+import com.example.shiina.ui.components.settingsFocus
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
@@ -129,7 +130,7 @@ fun CapsulePermissionRoot() {
  * nothing here starts the service directly.
  */
 @Composable
-fun CapsuleSettingsRoot(onBack: () -> Unit) {
+fun CapsuleSettingsRoot(onBack: () -> Unit, focusKey: String? = null) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     var enabled by remember(context) { mutableStateOf(CapsuleShortcutsPrefs.isCapsuleEnabled(context)) }
@@ -137,6 +138,8 @@ fun CapsuleSettingsRoot(onBack: () -> Unit) {
     var slots by remember(context) { mutableStateOf(CapsuleShortcutsPrefs.loadSlots(context)) }
     var granted by remember(context) { mutableStateOf(DeviceAccess.overlayGranted(context)) }
     var pickingSlot by remember(context) { mutableStateOf<Int?>(null) }
+    // Polish (P225 in-page focus): deep-link focus scrolls to the named row.
+    var focusY by remember { mutableStateOf<Float?>(null) }
 
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner, context) {
@@ -152,7 +155,7 @@ fun CapsuleSettingsRoot(onBack: () -> Unit) {
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
 
-    PlainPage(title = "Floating capsule", onBack = onBack) {
+    PlainPage(title = "Floating capsule", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
         // --- fixed top rows ---
         GroupLabel("Capsule")
         GroupCard {
@@ -197,6 +200,7 @@ fun CapsuleSettingsRoot(onBack: () -> Unit) {
                 subtitle = if (holdToTalk) "Press and hold the mic in the capsule card to talk."
                 else "Off — the capsule card is text-only; no listening starts.",
                 checked = holdToTalk,
+                modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.CAPSULE_HOLD_TO_TALK, focusKey) { focusY = it },
                 onCheckedChange = { next ->
                     holdToTalk = next
                     CapsuleShortcutsPrefs.setHoldToTalkEnabled(context, next)
@@ -265,10 +269,11 @@ private fun SwitchRow(
     subtitle: String,
     checked: Boolean,
     first: Boolean = false,
+    modifier: Modifier = Modifier,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val c = LocalShiinaColors.current
-    Column {
+    Column(modifier = modifier) {
         if (!first) {
             Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.hair))
         }

@@ -1,9 +1,10 @@
 package com.example.shiina.chat
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -1411,14 +1412,7 @@ class ChatState(
 
     fun send() {
         if (!canSend) return
-        // IMP-187: monthly token cap — refuse new sends once this month's
-        // ledger tokens reach the cap; the draft stays untouched.
-        val monthlyCap = SettingsPrefs.getMonthlyTokenBudget(appContext)
-        if (monthlyCap != null && runCatching {
-                com.example.shiina.notifications.ProactiveTriageHooks.sharedLedger(appContext).monthlyExhausted(monthlyCap)
-            }.getOrDefault(false)) {
-            return
-        }
+        // M14: no monthly token cap refuses sends.
         // IMP-065: light confirmation tick. ChatState is not Compose-aware;
         // the vibrator service is enough and never throws on main-safe path.
         runCatching {
@@ -1970,7 +1964,7 @@ class ChatState(
                                 )
                         }.also { result ->
                             result.exceptionOrNull()?.let {
-                                android.util.Log.w("ShiinaMemory", "talker remember write failed", it)
+                                DiagLog.warn("ShiinaMemory", "talker remember write failed", it)
                             }
                         }.getOrNull()
                     }
@@ -2031,7 +2025,7 @@ class ChatState(
                                 )
                         }.also { result ->
                             result.exceptionOrNull()?.let {
-                                android.util.Log.w("ShiinaMemory", "talker remember park failed", it)
+                                DiagLog.warn("ShiinaMemory", "talker remember park failed", it)
                             }
                         }.getOrNull()
                     }
@@ -2060,7 +2054,7 @@ class ChatState(
                 tasks = { ensureFrontDesk().active.value },
                 memory = { text -> recallMemory(text, conversationId) },
             ),
-            log = { Log.w("ShiinaDesk", it) },
+            log = { DiagLog.warn("ShiinaDesk", it) },
             judge = resolved.chatModel,
         )
     }
@@ -2639,7 +2633,7 @@ class ChatState(
                                     // Switched away while queued behind the lock: the
                                     // pending row send() stored is this turn's record;
                                     // never answer into the now-open conversation.
-                                    Log.w("ShiinaDesk", "desk turn skipped: conversation switched while queued (conv=$convId)")
+                                    DiagLog.warn("ShiinaDesk", "desk turn skipped: conversation switched while queued (conv=$convId)")
                                 }
                             }
                         } catch (e: CancellationException) {
@@ -2696,7 +2690,7 @@ class ChatState(
         val bubble = StreamBubble(conversationId, generation)
         var failure: String? = null
         currentWord = UserWords.saidToDesk(text).ifBlank { null }
-        Log.w("ShiinaDesk", "desk turn start (conv=$conversationId)")
+        DiagLog.warn("ShiinaDesk", "desk turn start (conv=$conversationId)")
         try {
             val finished = withTimeoutOrNull(DESK_TURN_TIMEOUT_MS) {
                 withContext(meterFor(conversationId) ?: EmptyCoroutineContext) {
@@ -2705,7 +2699,7 @@ class ChatState(
                 true
             }
             if (finished != true) {
-                Log.w("ShiinaDesk", "desk turn timed out after ${DESK_TURN_TIMEOUT_MS}ms (conv=$conversationId)")
+                DiagLog.warn("ShiinaDesk", "desk turn timed out after ${DESK_TURN_TIMEOUT_MS}ms (conv=$conversationId)")
                 failure = "No reply from the model in time. Check the provider or connection and try again."
             }
         } catch (e: CancellationException) {
@@ -2827,7 +2821,7 @@ class ChatState(
                 }
                 true
             }
-            if (finished != true) Log.w("ShiinaDesk", "notice timed out after ${DESK_TURN_TIMEOUT_MS}ms (conv=$convId)")
+            if (finished != true) DiagLog.warn("ShiinaDesk", "notice timed out after ${DESK_TURN_TIMEOUT_MS}ms (conv=$convId)")
         } catch (e: CancellationException) {
             val spoken = reply.toString()
             if (spoken.isNotBlank()) {
@@ -4302,7 +4296,7 @@ class ChatState(
             )
         )
         if (!ok) {
-            Log.e("ShiinaWorkers", "worker queue persist failed for $workerId; holding in RAM")
+            DiagLog.error("ShiinaWorkers", "worker queue persist failed for $workerId; holding in RAM")
             workerQueuedRam.getOrPut(workerId) { mutableListOf() } += words
         }
         bumpWorkerRevision()

@@ -151,6 +151,16 @@ data class RunModels(
     val routedLight: ChatModel?
         get() = light?.takeIf { it.name != main.name && it.capabilities.toolCalls }
 
+    /**
+     * The run's decision client (Shiina parity: `RunModels.decision`).
+     * Built by the runner from [TaskModelSnapshot.decision] through
+     * `DecisionModelStore.build` (specialized Google/SystemOne setting)
+     * and consumed by `RouteMatcher`/Auto-confirm there; null when the
+     * snapshot carries no usable decision setting. Carried here so one
+     * snapshot names every role surface the run built.
+     */
+    val decision: com.example.shiina.core.model.decision.DecisionModel? = null
+
     /** Stage-planner model: the light pick when present, else main (mirrors ChatLoopRunner). */
     val stagePlanner: ChatModel get() = light ?: main
 
@@ -178,6 +188,7 @@ data class RunModels(
             snapshot: TaskModelSnapshot,
             session: ModelSession? = null,
             sessionHeader: String? = null,
+            decision: com.example.shiina.core.model.decision.DecisionModel? = null,
             buildModel: (RolePick) -> ChatModel = { pick ->
                 ProviderModelFactory.build(
                     pick.provider, pick.model, pick.reasoningEffort,
@@ -221,6 +232,7 @@ data class RunModels(
                 lightFallbacks = lightFallbacks,
                 vision = vision,
                 visionFallbacks = visionFallbacks,
+                decision = decision,
                 chainProviderIds = listOf(mainPick.provider.name) + fallbackPairs.map { it.first.provider.name },
                 snapshot = snapshot,
                 session = session,

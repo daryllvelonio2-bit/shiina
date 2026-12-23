@@ -1,11 +1,12 @@
 package com.example.shiina.cap.phone.shell.adb
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.Context
 import android.net.ssl.SSLSockets
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.util.Log
 import com.example.shiina.core.device.adb.AdbIdentity
 import com.example.shiina.core.device.adb.AdbIdentitySource
 import com.example.shiina.core.device.adb.AdbKeyStore
@@ -36,7 +37,7 @@ object AndroidAdb {
 
     /** The single identity source for this process: pairing and connecting both take from here and get the same key. */
     fun identities(context: Context): AdbIdentitySource = source ?: synchronized(this) {
-        source ?: AdbIdentitySource(keyStore(context), { "shiina@${DeviceProfiles.identity.modelName}" }) { msg, e -> Log.w(TAG, msg, e) }.also { source = it }
+        source ?: AdbIdentitySource(keyStore(context), { "shiina@${DeviceProfiles.identity.modelName}" }) { msg, e -> DiagLog.warn(TAG, msg, e) }.also { source = it }
     }
 
     /** Identity for connecting; throws [com.example.shiina.core.device.adb.AdbKeyUnreadableException] when the stored key cannot be read. */

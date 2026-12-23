@@ -1,5 +1,7 @@
 package com.example.shiina.cap.phone.shell
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.Context
@@ -41,7 +43,7 @@ object HelperProcess {
     @JvmStatic
     fun main(args: Array<String>) {
         if (args.size < 3) {
-            Log.e(TAG, "usage: HelperMain <package> <uid> <cert-sha256> (nonce on stdin)")
+            DiagLog.error(TAG, "usage: HelperMain <package> <uid> <cert-sha256> (nonce on stdin)")
             exitProcess(2)
         }
         val packageName = args[0]
@@ -51,7 +53,7 @@ object HelperProcess {
         val launchNonce = runCatching { System.`in`.bufferedReader().readLine()?.trim() }.getOrNull()
         runCatching { System.`in`.close() }
         if (launchNonce.isNullOrEmpty()) {
-            Log.e(TAG, "no nonce on stdin")
+            DiagLog.error(TAG, "no nonce on stdin")
             exitProcess(2)
         }
         if (HelperHandoff.mustDropRoot(Process.myUid())) relaunchAsShell(packageName, appUid, certPin, launchNonce)
@@ -79,7 +81,7 @@ object HelperProcess {
                 .start()
             child.outputStream.use { it.write(HelperHandoff.stdinLine(nonce)) }
         } catch (t: Throwable) {
-            Log.e(TAG, "could not relaunch the helper as shell", t)
+            DiagLog.error(TAG, "could not relaunch the helper as shell", t)
             exitProcess(1)
         }
         exitProcess(0)
@@ -167,7 +169,7 @@ object HelperProcess {
             if (n == null) return Outcome.Rejected
             // The package name and uid may be taken over by a reinstalled other app: on a signature mismatch, do not hand over the Binder; undo changes and exit
             if (!signedAsPinned()) {
-                Log.e(TAG, "$packageName is missing or not signed with the pinned certificate; exiting")
+                DiagLog.error(TAG, "$packageName is missing or not signed with the pinned certificate; exiting")
                 runCatching { service.releaseAll() }
                 exitProcess(0)
             }
@@ -179,14 +181,14 @@ object HelperProcess {
                     IBinder::class.java, String::class.java,
                 ).invoke(am, authority, userId, token, TAG)
             } catch (t: Throwable) {
-                Log.w(TAG, "getContentProviderExternal failed", t)
+                DiagLog.warn(TAG, "getContentProviderExternal failed", t)
                 return Outcome.Failed
             } ?: return Outcome.Failed
             try {
                 // An authority name belongs to only one package; still verify, and never hand the Binder to an app other than Shiina
                 val info = holder.javaClass.getField("info").get(holder) as? ProviderInfo
                 if (info == null || info.packageName != packageName || info.applicationInfo?.uid != appUid) {
-                    Log.e(TAG, "provider $authority does not belong to $packageName/$appUid")
+                    DiagLog.error(TAG, "provider $authority does not belong to $packageName/$appUid")
                     return Outcome.Rejected
                 }
                 val extras = Bundle().apply {
@@ -212,11 +214,11 @@ object HelperProcess {
                 val result = try {
                     callHandoff(holder, authority, extras)
                 } catch (t: Throwable) {
-                    Log.w(TAG, "direct handoff call failed, using the resolver", t)
+                    DiagLog.warn(TAG, "direct handoff call failed, using the resolver", t)
                     context.contentResolver.call(authority, HelperHandoff.METHOD_ATTACH, null, extras)
                 }
                 if (result?.getBoolean(HelperHandoff.KEY_ACCEPTED) != true) {
-                    Log.w(TAG, "handoff rejected: ${result?.getString(HelperHandoff.KEY_REASON)}")
+                    DiagLog.warn(TAG, "handoff rejected: ${result?.getString(HelperHandoff.KEY_REASON)}")
                     return Outcome.Rejected
                 }
                 val appBinder = result.getBinder(HelperHandoff.KEY_TOKEN) ?: return Outcome.Rejected
@@ -230,7 +232,7 @@ object HelperProcess {
                 Log.i(TAG, "handed off to $packageName")
                 return Outcome.Accepted
             } catch (t: Throwable) {
-                Log.w(TAG, "handoff failed", t)
+                DiagLog.warn(TAG, "handoff failed", t)
                 return Outcome.Failed
             } finally {
                 runCatching {
@@ -245,7 +247,7 @@ object HelperProcess {
         private fun onAppDied(token: IBinder) {
             if (appToken !== token) return
             appToken = null
-            runCatching { service.releaseAll() }.onFailure { Log.w(TAG, "cleanup failed", it) }
+            runCatching { service.releaseAll() }.onFailure { DiagLog.warn(TAG, "cleanup failed", it) }
             if (!installed()) {
                 Log.i(TAG, "$packageName is gone; exiting")
                 exitProcess(0)
@@ -281,7 +283,7 @@ object HelperProcess {
             val info = context.packageManager.getApplicationInfo(packageName, 0)
             info.flags and android.content.pm.ApplicationInfo.FLAG_STOPPED != 0
         }.getOrElse { t ->
-            Log.w(TAG, "cannot read stopped state of $packageName", t)
+            DiagLog.warn(TAG, "cannot read stopped state of $packageName", t)
             false
         }
 
@@ -292,7 +294,7 @@ object HelperProcess {
             for (cmd in RestoreCommands.accessibility(current, me)) {
                 val r = service.runCommand(cmd)
                 if (r.getInt("exitCode", -1) != 0) {
-                    Log.w(TAG, "restore accessibility: '$cmd' failed: ${r.getString("output")?.trim()}")
+                    DiagLog.warn(TAG, "restore accessibility: '$cmd' failed: ${r.getString("output")?.trim()}")
                     return
                 }
             }
@@ -333,7 +335,7 @@ object HelperProcess {
                 }
                 ActivityManager::class.java.getMethod("addOnUidImportanceListener", listenerClass, Int::class.javaPrimitiveType)
                     .invoke(manager, listener, ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED)
-            }.onFailure { Log.w(TAG, "cannot watch $packageName; relying on the app to restart the helper", it) }
+            }.onFailure { DiagLog.warn(TAG, "cannot watch $packageName; relying on the app to restart the helper", it) }
         }
 
         private fun onUidImportance(uid: Int, importance: Int) {
@@ -366,7 +368,7 @@ object HelperProcess {
             val signers = info.signingInfo?.apkContentsSigners?.map { it.toByteArray() }
             info.applicationInfo?.uid == appUid && HelperHandoff.certPin(signers) == certPin
         }.getOrElse { t ->
-            Log.w(TAG, "cannot read signing info of $packageName", t)
+            DiagLog.warn(TAG, "cannot read signing info of $packageName", t)
             false
         }
 

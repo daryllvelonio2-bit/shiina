@@ -114,8 +114,10 @@ fun loadEmptyIdeas(context: Context, random: Random): List<Idea> {
         }
     }
     val starUrl = githubStarIdea.url ?: return picked
+    // M13: three example chips total; the star chip takes the third slot.
+    val capped = picked.take(EMPTY_IDEAS - 1)
     return if (handler(Intent(Intent.ACTION_VIEW, Uri.parse(starUrl))) != null) {
-        picked + githubStarIdea
+        capped + githubStarIdea
     } else {
         picked
     }

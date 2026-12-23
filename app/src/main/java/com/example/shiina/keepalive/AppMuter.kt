@@ -1,9 +1,10 @@
 package com.example.shiina.keepalive
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Process
-import android.util.Log
 import com.example.shiina.cap.phone.PhoneServices
 import com.example.shiina.cap.phone.shell.AppAudioKey
 import com.example.shiina.shell.IShiinaShell
@@ -339,7 +340,7 @@ class AppMuter(
             context: Context,
             failed: (packageName: String) -> Unit,
             onUnknown: (packageName: String) -> Unit = { pkg ->
-                Log.w(TAG, "mute visibility unknown for $pkg (no helper); skipping mute silently")
+                DiagLog.warn(TAG, "mute visibility unknown for $pkg (no helper); skipping mute silently")
             },
         ): AppMuter {
             val app = context.applicationContext

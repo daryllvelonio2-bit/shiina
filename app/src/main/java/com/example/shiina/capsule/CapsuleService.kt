@@ -1,5 +1,7 @@
 package com.example.shiina.capsule
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -10,7 +12,6 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
-import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -175,7 +176,7 @@ class CapsuleService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!DeviceAccess.overlayGranted(this)) {
             // Honest refusal: no window, no fake "running" state.
-            Log.w(TAG, "CapsuleService refused: overlay permission missing (Settings.canDrawOverlays=false).")
+            DiagLog.warn(TAG, "CapsuleService refused: overlay permission missing (Settings.canDrawOverlays=false).")
             CapsuleStateHolder.publishNote("Display over other apps is off — capsule not shown.")
             // IMP-130: do NOT publish Closed here. Closed is the user/host
             // "hide the capsule" signal this service collects to detach +
@@ -201,7 +202,7 @@ class CapsuleService : Service() {
                     // IMP-130: revoked overlay permission surfaces here as
                     // BadTokenException / SecurityException from addView —
                     // stop cleanly instead of leaving a zombie service.
-                    Log.e(TAG, "Capsule overlay failed to attach", e)
+                    DiagLog.error(TAG, "Capsule overlay failed to attach", e)
                     CapsuleStateHolder.publishNote("Capsule could not be shown: ${e.message ?: e.javaClass.simpleName}")
                     detachOverlay()
                     stopSelf()

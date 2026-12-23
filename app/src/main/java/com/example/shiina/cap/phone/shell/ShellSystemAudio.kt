@@ -1,5 +1,7 @@
 package com.example.shiina.cap.phone.shell
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
@@ -12,7 +14,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
-import android.util.Log
 import java.io.DataOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -30,7 +31,7 @@ internal class ShellSystemAudio(private val context: Context) {
         val secs = seconds.coerceIn(1, MAX_SECONDS)
         var source = "playback_capture"
         val record = runCatching { playbackCapture() }.getOrElse { e ->
-            Log.w(TAG, "playback capture unavailable, trying submix", e)
+            DiagLog.warn(TAG, "playback capture unavailable, trying submix", e)
             source = "submix"
             submix()
         }
@@ -54,7 +55,7 @@ internal class ShellSystemAudio(private val context: Context) {
                     while (left > 0) { val n = minOf(buf.size, left); buf.fill(0, 0, n); out.write(buf, 0, n); left -= n }
                 }
             } catch (t: Throwable) {
-                Log.w(TAG, "system audio capture stopped", t)
+                DiagLog.warn(TAG, "system audio capture stopped", t)
             } finally {
                 runCatching { record.stop() }
                 record.release()

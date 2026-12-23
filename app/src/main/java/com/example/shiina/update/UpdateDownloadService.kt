@@ -1,5 +1,7 @@
 package com.example.shiina.update
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,7 +13,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.shiina.MainActivity
@@ -89,7 +90,7 @@ class UpdateDownloadService : Service() {
                 try {
                     startForegroundCompat(progressNotification(release.tagName, 0L, asset.sizeBytes))
                 } catch (e: Exception) {
-                    Log.e(TAG, "startForeground failed for update download", e)
+                    DiagLog.error(TAG, "startForeground failed for update download", e)
                     UpdateDownloadBus.state.value = UpdateDownloadState(
                         phase = UpdateDownloadPhase.Failed,
                         tagName = release.tagName,
@@ -389,7 +390,7 @@ class UpdateDownloadService : Service() {
                 ContextCompat.startForegroundService(context.applicationContext, intent)
                 true
             }.getOrElse {
-                Log.e(TAG, "could not start update download service", it)
+                DiagLog.error(TAG, "could not start update download service", it)
                 false
             }
         }

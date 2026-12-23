@@ -173,9 +173,12 @@ class SettingsSearchTest {
     }
 
     @Test
-    fun recommendationsPageRoutesToSavedTasks() {
+    fun recommendationsPageRoutesToRecommendationsPage() {
+        // Polish (P225 coarse targets): the Recommendations destination now
+        // routes to the live provider Recommendations page (Route.Recommendations)
+        // instead of the saved-tasks list; SavedTasks stays drawer-reachable.
         val entry = SETTINGS_DESTINATION_INDEX.first { it.page == SettingsPage.Recommendations }
-        assertEquals("Route.SavedTasks", entry.hostTarget)
+        assertEquals("Route.Recommendations", entry.hostTarget)
         assertTrue(entry.mounted)
     }
 

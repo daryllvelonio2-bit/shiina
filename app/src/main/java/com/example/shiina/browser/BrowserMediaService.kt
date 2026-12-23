@@ -1,5 +1,7 @@
 package com.example.shiina.browser
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -9,7 +11,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
-import android.util.Log
 import androidx.core.app.NotificationCompat
 
 /**
@@ -38,7 +39,7 @@ class BrowserMediaService : Service() {
             if (type != 0) startForeground(NOTIFICATION_ID, buildNotification(), type)
             else startForeground(NOTIFICATION_ID, buildNotification())
         } catch (e: Exception) {
-            Log.e(TAG, "startForeground failed (manifest FGS type/permission missing?)", e)
+            DiagLog.error(TAG, "startForeground failed (manifest FGS type/permission missing?)", e)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -51,7 +52,7 @@ class BrowserMediaService : Service() {
         // of fighting the system for RAM (the keeper restarts us if media is
         // still playing once pressure eases).
         if (level >= TRIM_MEMORY_RUNNING_CRITICAL) {
-            Log.w(TAG, "Low-memory trim level=$level: stopping browser media service.")
+            DiagLog.warn(TAG, "Low-memory trim level=$level: stopping browser media service.")
             stopSelf()
         }
     }

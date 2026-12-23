@@ -1,5 +1,7 @@
 package com.example.shiina.cap.phone.vdisplay
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -10,7 +12,6 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -306,7 +307,7 @@ object FloatingAgentScreen {
             AgentScreenLog.record("floating_open", "${initialW}x${initialH}")
             true
         } catch (t: Throwable) {
-            Log.e(TAG, "failed to add floating agent screen", t)
+            DiagLog.error(TAG, "failed to add floating agent screen", t)
             cleanupRefs()
             false
         }

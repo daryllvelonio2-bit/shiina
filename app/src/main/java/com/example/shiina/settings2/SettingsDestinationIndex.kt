@@ -290,8 +290,9 @@ private fun hostTarget(page: SettingsPage): Pair<String, String> = when (page) {
     // Feature.FLOATING mounts CapsuleSettingsHostPage (capsule/CapsuleSettingsRoot).
     SettingsPage.Capsule -> "Route.Feature:Floating capsule" to ""
     SettingsPage.Plugins -> "Route.Feature:Plugins" to ""
-    // Feature.RUNTIME mounts RuntimePage (sandbox/workspace facts); settings2/SandboxRoot stays unwired.
-    SettingsPage.Sandbox -> "Route.Feature:Runtime" to ""
+    // Feature.RUNTIME mounts RuntimePage (sandbox/workspace facts); settings2/SandboxRoot
+    // is now mounted as its own destination below (Route.Sandbox).
+    SettingsPage.Sandbox -> "Route.Sandbox" to ""
     SettingsPage.EnvVars -> "Route.Feature:Environment variables" to ""
     SettingsPage.ProactiveDiag -> "Route.Feature:Read notifications" to ""
     // Shiina's Recommendations page is the saved-tasks list (RecommendedTasksScreen);
@@ -299,9 +300,21 @@ private fun hostTarget(page: SettingsPage): Pair<String, String> = when (page) {
     // provider-support RecommendationsRoot is a ModelsHub sub-row with its own
     // real route (Route.Recommendations, #47), indexed separately in
     // SettingsSearchIndex as "provider_recommendations" deep-linking there.
-    SettingsPage.Recommendations -> "Route.SavedTasks" to ""
-    SettingsPage.Wechat, SettingsPage.Telegram, SettingsPage.Discord,
-    SettingsPage.Slack -> "Route.Feature:Messaging channels" to ""
+    // Polish: this destination now routes to the provider Recommendations
+    // page instead (Route.Recommendations), which is the live page the
+    // search index already exposes as provider_recommendations; the
+    // saved-tasks list stays reachable from the drawer. Tests pinning the
+    // old SavedTasks target are updated with it.
+    SettingsPage.Recommendations -> "Route.Recommendations" to ""
+    // Per-channel destinations open the channel editor directly (P225 coarse
+    // targets): the host encodes the channel id in the Feature route param
+    // (`Messaging channels#<channelId>`); ChannelSetupRoot(channelId) opens
+    // that editor instead of the four-channel list. The generic
+    // MessagingChannels destination above stays list-first.
+    SettingsPage.Wechat -> "Route.Feature:Messaging channels#wechat" to ""
+    SettingsPage.Telegram -> "Route.Feature:Messaging channels#telegram" to ""
+    SettingsPage.Discord -> "Route.Feature:Messaging channels#discord" to ""
+    SettingsPage.Slack -> "Route.Feature:Messaging channels#slack" to ""
     SettingsPage.CapsuleEntries -> "Route.Feature:Floating capsule" to ""
     // Checklist #74: one canonical door (Route.DeviceDirectories — the
     // Permissions sub-row in PermissionsRoot) mounts

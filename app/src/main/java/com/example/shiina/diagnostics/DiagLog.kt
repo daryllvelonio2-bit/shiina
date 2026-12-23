@@ -80,6 +80,24 @@ object DiagLog {
     fun record(event: String, detail: String = "") =
         recordAt(System.currentTimeMillis(), event, detail)
 
+    /**
+     * M32: the one logger for warnings and errors. Every warning/error in the
+     * app routes here so it lands in the diagnostic bundle (the DiagLog ring)
+     * instead of only in logcat. [tag] is the caller's short tag, [message]
+     * the plain detail, [error] an optional throwable whose type and message
+     * are appended. Safe before [bind]: entries land in the in-memory ring
+     * and merge with stored ones on load.
+     */
+    fun warn(tag: String, message: String, error: Throwable? = null) =
+        record("warn:$tag", detailOf(message, error))
+
+    /** M32: see [warn]; for errors. */
+    fun error(tag: String, message: String, error: Throwable? = null) =
+        record("error:$tag", detailOf(message, error))
+
+    private fun detailOf(message: String, error: Throwable?): String =
+        if (error == null) message else "$message (${error::class.simpleName}: ${error.message ?: "no message"})"
+
     fun recordAt(atMs: Long, event: String, detail: String) {
         val ev = event.trim()
         if (ev.isEmpty()) return

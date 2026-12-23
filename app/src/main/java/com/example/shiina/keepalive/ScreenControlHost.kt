@@ -84,6 +84,22 @@ class A11yScreenControl(
         } ?: false
     }
 
+    override suspend fun longPressScreen(
+        width: Int,
+        height: Int,
+        x: Int,
+        y: Int,
+        holdMs: Long,
+    ): Boolean {
+        val (inputW, inputH) = port.screenSize()
+        if (inputW <= 0 || inputH <= 0 || width <= 0 || height <= 0) return false
+        val (ix, iy) = runCatching { controlPoint(x, y, width, height, inputW, inputH) }
+            .getOrNull() ?: return false
+        return manualControl.userInput(session) {
+            port.longPressXY(ix, iy, holdMs.coerceAtLeast(1L)) is ActionResult.Ok
+        } ?: false
+    }
+
     override suspend fun screenBack(width: Int, height: Int): Boolean =
         manualControl.userInput(session) {
             port.back() is ActionResult.Ok

@@ -1,5 +1,7 @@
 package com.example.shiina.cap.phone.shell
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.app.AppOpsManager
 import android.content.ClipData
 import android.content.pm.PackageManager
@@ -48,7 +50,7 @@ internal fun ShellService.putClipText(text: String): Int = synchronized(clipLock
         // Android can silently decline the write. Never paste a clipboard we didn't set.
         if (nowState(text) == ShellClip.Now.Ours) CLIP_SET else CLIP_FAILED
     } catch (t: Throwable) {
-        Log.w(TAG, "setClipText failed", t)
+        DiagLog.warn(TAG, "setClipText failed", t)
         CLIP_FAILED
     }
 }
@@ -93,7 +95,7 @@ internal fun ShellService.applyRestore(what: String, ours: String?, putBack: (()
     }
     val after = nowState(ours)
     after != ShellClip.Now.Ours && after != ShellClip.Now.Unreadable
-}.onFailure { Log.w(TAG, "$what failed", it) }.getOrDefault(false)
+}.onFailure { DiagLog.warn(TAG, "$what failed", it) }.getOrDefault(false)
 
 /** Whether the clipboard is currently Shiina's [ours]; unreadable (has content that cannot be fetched) never counts as empty. */
 internal fun ShellService.nowState(ours: String?): ShellClip.Now {

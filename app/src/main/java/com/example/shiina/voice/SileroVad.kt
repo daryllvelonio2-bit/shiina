@@ -368,9 +368,8 @@ class SherpaSileroVad(
         const val SAMPLE_RATE = 16_000
         const val WINDOW_SAMPLES = 512
 
-        /** Float samples in [-1, 1) to PCM16 (inverse of [SherpaOfflineStt.toFloat]). */
-        fun toPcm16(samples: FloatArray): ShortArray =
-            ShortArray(samples.size) { (samples[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
+        /** Float samples in [-1, 1) to PCM16 (inverse of [SherpaOfflineStt.toFloat]). M22: delegates to core [com.example.shiina.core.model.Pcm16.fromFloats]. */
+        fun toPcm16(samples: FloatArray): ShortArray = com.example.shiina.core.model.Pcm16.fromFloats(samples)
     }
 }
 

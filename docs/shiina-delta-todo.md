@@ -372,6 +372,11 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       `app/channels` is another agent's). A lint-style test enforcing the rule cannot land before the
       sweep, and a partial sweep leaves CI red, so this needs its own approved plan against the whole
       app, not a D6 slice.]
+      [2026-12-23: code-landed. `diagnostics/DiagLog.kt` gained `warn(tag, message, error)` /
+      `error(tag, message, error)` (M32 single logger, entries land in the diagnostic ring and
+      bundle). Every `Log.w`/`Log.e` call site in `app/src/main` now routes through it; bare
+      `Log.` warning/error calls remaining: 0 (verified by grep; `Log.i`/`Log.d` info/debug kept,
+      as upstream's rule covers warnings/errors).]
 
 - [ ] M33. Device identity single read. Upstream reads the build fields once and
       derives one model-name spelling used by feedback, diagnostics, self-check, and
@@ -437,6 +442,10 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       `core/run/ChannelPairing.kt` (commit ddc483130) plus edits in `app/channels/**` — a
       do-not-touch area here, as is the "!pair ${code}" copy in `app/settings2`. Hand this item to the
       channels owner with that commit as the source.]
+      [2026-12-23 audit: code-landed elsewhere — `core/run/ChannelPairing.kt` is the single
+      implementation (alphabet, generate, parse, matches, isPairingCommand, startPayload) and
+      Telegram/Discord/Slack runtimes + adapters all call it via `ChannelPairing as Pairing`;
+      no per-channel alphabet remains. No code change in this pass.]
 
 - [ ] M38. Guard codes and export contracts as enums. Upstream turned guard codes
       into an enum with stable wire names (single source for emitter and mapper) and

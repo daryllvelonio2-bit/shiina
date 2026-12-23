@@ -116,6 +116,11 @@ object Pcm16 {
     /** 16-bit full scale. */
     const val FULL_SCALE = 32768.0
 
+    /** Float samples in [-1, 1) to PCM16. M22: the one conversion, shared by VAD and STT paths. */
+    fun fromFloats(samples: FloatArray): ShortArray =
+        ShortArray(samples.size) { (samples[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
+
+
     /** Standard 44-byte WAV header: PCM, 16-bit, [channels] channels, [sampleRate], followed by [dataBytes] bytes. */
     fun wavHeader(dataBytes: Int, sampleRate: Int, channels: Int = 1): ByteArray {
         val block = channels * 2

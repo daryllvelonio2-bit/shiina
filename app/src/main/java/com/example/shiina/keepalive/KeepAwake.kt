@@ -1,8 +1,9 @@
 package com.example.shiina.keepalive
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.Context
 import android.os.PowerManager
-import android.util.Log
 import com.example.shiina.core.run.WakeLockPort
 
 /**
@@ -37,14 +38,14 @@ class KeepAwake(context: Context, tag: String = DEFAULT_TAG) : WakeLockPort {
     @Synchronized
     fun acquire(timeoutMs: Long = DEFAULT_TIMEOUT_MS): Boolean {
         val lock = wakeLock ?: run {
-            Log.w(TAG, "no PowerManager; KeepAwake unavailable")
+            DiagLog.warn(TAG, "no PowerManager; KeepAwake unavailable")
             return false
         }
         return runCatching {
             if (!lock.isHeld) lock.acquire(timeoutMs.coerceAtLeast(1L))
             true
         }.getOrElse {
-            Log.w(TAG, "wake lock acquire failed", it)
+            DiagLog.warn(TAG, "wake lock acquire failed", it)
             false
         }
     }
@@ -58,7 +59,7 @@ class KeepAwake(context: Context, tag: String = DEFAULT_TAG) : WakeLockPort {
     override fun release() {
         val lock = wakeLock ?: return
         runCatching { if (lock.isHeld) lock.release() }
-            .onFailure { Log.w(TAG, "wake lock release failed", it) }
+            .onFailure { DiagLog.warn(TAG, "wake lock release failed", it) }
     }
 
     @Synchronized

@@ -1,7 +1,8 @@
 package com.example.shiina.files.sandbox
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.Context
-import android.util.Log
 import com.example.shiina.core.cap.sandbox.SandboxStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -57,7 +58,7 @@ object RuntimePreparer {
                 throw e
             } catch (e: Exception) {
                 failed = true
-                Log.w(TAG, "runtime preparation failed", e)
+                DiagLog.warn(TAG, "runtime preparation failed", e)
             }
         }
         job = j

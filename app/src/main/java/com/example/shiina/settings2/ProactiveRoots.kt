@@ -55,6 +55,7 @@ import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
+import com.example.shiina.ui.components.settingsFocus
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
@@ -123,7 +124,7 @@ private fun startIntent(context: Context, intent: Intent) {
  * in plain copy instead of showing two `0` rows that imply wired digests.
  */
 @Composable
-fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null) {
+fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null, focusKey: String? = null) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
 
@@ -134,6 +135,9 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null) {
     var quietStart by remember { mutableStateOf(rules.quietStart.orEmpty()) }
     var quietEnd by remember { mutableStateOf(rules.quietEnd.orEmpty()) }
     var showReadApps by remember { mutableStateOf(false) }
+    // Polish (P225 in-page focus): ProactiveDiag deep links land here with
+    // the diagnostics focus key; the Diagnostics section is the target.
+    var focusY by remember { mutableStateOf<Float?>(null) }
     // IMP-073: system Back closes the inline Read-apps picker instead of popping Proactive.
     androidx.activity.compose.BackHandler(enabled = showReadApps) { showReadApps = false }
 
@@ -234,7 +238,7 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null) {
         refreshTick++
     }
 
-    PlainPage(title = "Read notifications", onBack = onBack) {
+    PlainPage(title = "Read notifications", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
         // ---------------------------------------------------------- what this is
         GroupLabel("What this is")
         GroupCard {
@@ -384,7 +388,7 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null) {
         }
 
         // ---------------------------------------------------------- diagnostics
-        GroupLabel("Diagnostics")
+        GroupLabel("Diagnostics", modifier = Modifier.settingsFocus("diagnostics", focusKey) { focusY = it })
         GroupCard {
             ListRow(
                 "Listener",

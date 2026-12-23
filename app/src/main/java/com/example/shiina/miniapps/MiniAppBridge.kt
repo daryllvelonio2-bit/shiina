@@ -1,5 +1,7 @@
 package com.example.shiina.miniapps
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -7,7 +9,6 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.SystemClock
-import android.util.Log
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -619,7 +620,7 @@ object MiniAppWebSetup {
             }
 
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
-                Log.w(TAG, "render process of $appId gone (crashed=${detail.didCrash()})")
+                DiagLog.warn(TAG, "render process of $appId gone (crashed=${detail.didCrash()})")
                 onRenderGone()
                 return true
             }
@@ -649,7 +650,7 @@ object MiniAppWebSetup {
         try {
             web.context.startActivity(intent)
         } catch (_: ActivityNotFoundException) {
-            Log.w(TAG, "no browser for an external link")
+            DiagLog.warn(TAG, "no browser for an external link")
         }
     }
 

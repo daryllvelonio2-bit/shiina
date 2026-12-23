@@ -1,5 +1,7 @@
 package com.example.shiina.cap.phone.setup
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -7,7 +9,6 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
-import android.util.Log
 import com.example.shiina.BuildConfig
 import com.example.shiina.cap.phone.shell.HelperHub
 import com.example.shiina.cap.phone.shell.ShizukuShellUserService
@@ -147,7 +148,7 @@ class ShizukuController internal constructor(
             bridge.addBinderDeadListener(binderDeadListener)
             bridge.addRequestPermissionResultListener(permissionResultListener)
         }.onFailure {
-            runCatching { Log.w(TAG, "failed to register Shizuku listeners", it) }
+            runCatching { DiagLog.warn(TAG, "failed to register Shizuku listeners", it) }
         }
     }
 
@@ -179,7 +180,7 @@ class ShizukuController internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            runCatching { Log.w(TAG, "Shizuku bindUserService failed", e) }
+            runCatching { DiagLog.warn(TAG, "Shizuku bindUserService failed", e) }
             synchronized(lock) {
                 if (bindGeneration == generation) {
                     bindRequested = false

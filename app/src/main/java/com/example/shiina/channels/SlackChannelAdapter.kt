@@ -1,6 +1,7 @@
 package com.example.shiina.channels
 
-import android.util.Log
+import com.example.shiina.diagnostics.DiagLog
+
 import com.example.shiina.core.agent.AttachmentLines
 import com.example.shiina.core.cap.slack.SLACK_MENTION
 import com.example.shiina.core.cap.slack.SlackApi
@@ -69,12 +70,12 @@ class SlackChannelAdapter(
                 when (delivery) {
                     is Delivery.Image -> {
                         if (!images.verify(peer, delivery)) {
-                            Log.w(TAG, "Skipping unverified outbound Slack image: ${delivery.uri}")
+                            DiagLog.warn(TAG, "Skipping unverified outbound Slack image: ${delivery.uri}")
                             return@withContext SendOutcome.Failed
                         }
                         val bytes = try { images.readWithExport(peer, delivery) } catch (e: CancellationException) { throw e }
                         catch (e: Exception) {
-                            Log.w(TAG, "Failed to read outbound Slack image", e)
+                            DiagLog.warn(TAG, "Failed to read outbound Slack image", e)
                             return@withContext SendOutcome.Failed
                         }
                         if (!state.accepts(peer)) return@withContext SendOutcome.Failed
@@ -92,7 +93,7 @@ class SlackChannelAdapter(
                 placeholders.retire(delivery) { api.deleteMessage(account.botToken, targetOf(peer), it) }
                 SendOutcome.Delivered
             } catch (e: Exception) {
-                sendOutcomeOf(e).also { Log.w(TAG, "Slack delivery send $it", e) }
+                sendOutcomeOf(e).also { DiagLog.warn(TAG, "Slack delivery send $it", e) }
             }
         }
     }

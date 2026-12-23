@@ -1,6 +1,7 @@
 package com.example.shiina.keepalive
 
-import android.util.Log
+import com.example.shiina.diagnostics.DiagLog
+
 import com.example.shiina.cap.phone.shell.AppsAfterTask
 import com.example.shiina.core.screen.uistate.AfterTaskMarks
 import com.example.shiina.diagnostics.AgentScreenLog
@@ -70,7 +71,7 @@ object AppsAfterTaskEnd {
         val result = try {
             shell.finishDisplay(displayId, keep, close)
         } catch (t: Throwable) {
-            Log.w(TAG, "finishDisplay failed; apps close with the display", t)
+            DiagLog.warn(TAG, "finishDisplay failed; apps close with the display", t)
             AgentScreenLog.record("finish_display", "display=$displayId keep=$keepKeys close=$closeKeys -> threw: ${t.message}")
             null
         }

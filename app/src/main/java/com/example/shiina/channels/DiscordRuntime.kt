@@ -1,5 +1,7 @@
 package com.example.shiina.channels
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.Context
 import com.example.shiina.core.cap.discord.DiscordApi
 import com.example.shiina.core.cap.discord.DiscordAuthException
@@ -86,7 +88,7 @@ class DiscordRuntime(
                     connected()
                     channel.replayPending()
                     try { channel.catchUp() } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { android.util.Log.w(tag, "Discord catch-up failed", e) }
+                    catch (e: Exception) { DiagLog.warn(tag, "Discord catch-up failed", e) }
                 }
                 is DiscordGateway.Event.Message -> channel.handleIncoming(event.message)
                 is DiscordGateway.Event.Interaction -> channel.handleInteraction(event.interaction)

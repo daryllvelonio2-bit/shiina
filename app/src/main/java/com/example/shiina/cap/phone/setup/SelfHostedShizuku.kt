@@ -1,10 +1,11 @@
 package com.example.shiina.cap.phone.setup
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.Context
 import android.content.pm.PackageManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.util.Log
 import com.example.shiina.core.device.adb.AdbPublicKey
 import com.example.shiina.core.device.adb.LocalAdbShell
 import com.example.shiina.core.workspace.AtomicFiles
@@ -100,7 +101,7 @@ class SelfHostedShizuku(
             val base64 = pubFile.readText().trim().substringBefore(' ').substringBefore('\t')
             private to base64
         }.getOrElse {
-            Log.w(TAG, "cannot read imported ADB key", it)
+            DiagLog.warn(TAG, "cannot read imported ADB key", it)
             null
         }
     }

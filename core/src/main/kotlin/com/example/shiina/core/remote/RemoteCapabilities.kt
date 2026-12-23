@@ -24,9 +24,16 @@ object RemoteCapabilities {
         history: Boolean,
     ): List<RemoteCapability> = listOf(
         RemoteCapability("tasks", "Start and follow tasks", true, "shiina_run_task, shiina_wait_task, shiina_answer and the file tools."),
+        RemoteCapability(
+            "desk", "Hand over an utterance from another AI", desk,
+            if (desk) {
+                "shiina_send, shiina_read, shiina_file go into the front desk of a conversation."
+            } else {
+                "Not wired into this build; the wide task tools are served instead."
+            },
+        ),
         RemoteCapability("files", "Send and fetch files", files, if (files) "Uploads in, exported task files out." else "Not wired into this build."),
         RemoteCapability("export", "Export a task's run record", records, if (records) "The export endpoint and shiina_export_task." else "Not wired into this build."),
-        RemoteCapability("desk", "Hand over an utterance from another AI", desk, if (desk) "shiina_send, shiina_read, shiina_file go into the front desk of a conversation." else "Needs a front-desk bridge; the wide task tools are served instead."),
         deviceRow(phone, "device_control", "Wake and unlock the phone"),
         deviceRow(phone, "calls", "Cellular calls"),
         deviceRow(phone, "miniapps", "Mini apps"),

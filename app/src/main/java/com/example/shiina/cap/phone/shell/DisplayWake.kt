@@ -1,6 +1,7 @@
 package com.example.shiina.cap.phone.shell
 
-import android.util.Log
+import com.example.shiina.diagnostics.DiagLog
+
 import java.lang.reflect.Method
 
 /**
@@ -55,7 +56,7 @@ internal object DisplayWake {
             method.invoke(power, now, WAKE_REASON_APPLICATION, "shiina:wake", opPackageName, displayId)
             true
         } catch (t: Throwable) {
-            Log.w(TAG, "wakeUpWithDisplayId($displayId) failed", t)
+            DiagLog.warn(TAG, "wakeUpWithDisplayId($displayId) failed", t)
             false
         }
     }

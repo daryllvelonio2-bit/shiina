@@ -1,5 +1,7 @@
 package com.example.shiina.keepalive
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.app.AlarmManager
 import android.app.KeyguardManager
 import android.app.PendingIntent
@@ -11,7 +13,6 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.example.shiina.core.trigger.MemoryTriggerStore
@@ -212,7 +213,7 @@ object TriggerRuntime {
         NotificationManagerCompat.from(app).notify(REMINDER_ID_BASE + (def.id.hashCode() and 0x3FF), notification)
         true
     }.getOrElse {
-        Log.w(TAG, "reminder post failed for ${def.id}", it)
+        DiagLog.warn(TAG, "reminder post failed for ${def.id}", it)
         false
     }
 
@@ -238,7 +239,7 @@ object TriggerRuntime {
             } else {
                 alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, flooredMs, pending)
             }
-        }.onFailure { Log.w(TAG, "alarm arm failed at=$atMs exact=$exact", it) }
+        }.onFailure { DiagLog.warn(TAG, "alarm arm failed at=$atMs exact=$exact", it) }
     }
 
     private fun alarmPendingIntent(app: Context): PendingIntent {

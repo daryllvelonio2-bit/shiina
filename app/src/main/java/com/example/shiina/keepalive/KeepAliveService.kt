@@ -1,5 +1,7 @@
 package com.example.shiina.keepalive
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.NotificationChannel
@@ -14,7 +16,6 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.provider.Settings
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
@@ -89,7 +90,7 @@ class KeepAliveService : Service() {
         } catch (e: Exception) {
             // Missing manifest type/permission on API 34+ lands here. Log it
             // honestly and stop — never claim the service is running.
-            Log.e(TAG, "startForeground failed (manifest FGS type/permission missing?)", e)
+            DiagLog.error(TAG, "startForeground failed (manifest FGS type/permission missing?)", e)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -103,7 +104,7 @@ class KeepAliveService : Service() {
         // Service inherits ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL —
         // there is no TRIM_MEMORY_CRITICAL constant.
         if (level >= TRIM_MEMORY_RUNNING_CRITICAL) {
-            Log.w(TAG, "Low-memory trim level=$level: stopping keep-alive; START_STICKY will recreate it if the system allows.")
+            DiagLog.warn(TAG, "Low-memory trim level=$level: stopping keep-alive; START_STICKY will recreate it if the system allows.")
             stopSelf()
         }
     }

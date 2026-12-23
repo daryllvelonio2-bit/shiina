@@ -57,6 +57,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -165,9 +166,16 @@ class WebPortImpl(private val store: BrowserStore) :
         }
 
     // P131: one network tracker per tab, keyed to the CDP session it was
-    // started on (same eviction rule as readRunners). Started lazily by
-    // captures/capture/NETWORK_IDLE; closed on tab close.
+    // started on (same eviction rule as readRunners). Polish: started
+    // eagerly at tab attach (see attachFor below) so navigate-settled and
+    // captures see traffic from the first load, not only from the first
+    // capture/wait call; closed on tab close. A failed eager start is
+    // swallowed here (the tab still works without DevTools) and retried
+    // lazily by trackerFor when a capture actually needs it.
     private val networkTrackers = HashMap<String, Pair<CdpSession, NetworkTracker>>()
+    private val trackerScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
+    )
 
     // P131: the helper relay (shell-uid `openDevtoolsSocket`, Shiina's second
     // route when the app sandbox refuses the direct abstract-socket connect)
@@ -193,7 +201,26 @@ class WebPortImpl(private val store: BrowserStore) :
     /** The one CDP attach used by every DevTools-backed path in this port. */
     private suspend fun attachFor(tab: BrowserTab): CdpSession? {
         ensureDevtoolsRelay()
-        return WebDevtoolsHost.attach(tab.id, tab.url.value.takeIf { it.isNotBlank() })
+        val session = WebDevtoolsHost.attach(tab.id, tab.url.value.takeIf { it.isNotBlank() })
+        if (session != null) startTrackerEagerly(tab, session)
+        return session
+    }
+
+    /**
+     * Polish (P131 lazy-start): start (or reuse) the tab's network tracker
+     * at attach time so the ledger covers the first navigation. Idempotent
+     * per session; a start failure is swallowed (honest `devtools_unavailable`
+     * still surfaces from lazy [trackerFor] when a capture needs it).
+     */
+    private fun startTrackerEagerly(tab: BrowserTab, session: CdpSession) {
+        val cached = synchronized(networkTrackers) { networkTrackers[tab.id] }
+        if (cached != null && cached.first === session && cached.second.alive) return
+        val tracker = NetworkTracker(session)
+        synchronized(networkTrackers) { networkTrackers[tab.id] = session to tracker }
+        cached?.second?.close()
+        trackerScope.launch {
+            runCatching { tracker.start() }
+        }
     }
 
     private suspend fun trackerFor(tab: BrowserTab): NetworkTracker {

@@ -12,6 +12,14 @@ interface ScreenControl {
     suspend fun continueAfterScreenControl()
     suspend fun resizeScreen(width: Int, height: Int): Boolean
     suspend fun touchScreen(width: Int, height: Int, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long, swipe: Boolean): Boolean
+    /**
+     * Long-press at a preview point (Polish P32 decision): the takeover UI
+     * keeps long-press by routing through this method instead of losing it
+     * to a plain tap. Default delegates to a held touch when the host does
+     * not override; hosts with a real long-press port override it.
+     */
+    suspend fun longPressScreen(width: Int, height: Int, x: Int, y: Int, holdMs: Long): Boolean =
+        touchScreen(width, height, x, y, x, y, holdMs, swipe = false)
     suspend fun screenBack(width: Int, height: Int): Boolean
     suspend fun screenText(width: Int, height: Int, text: String): Boolean
 }

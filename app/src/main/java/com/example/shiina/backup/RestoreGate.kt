@@ -1,5 +1,7 @@
 package com.example.shiina.backup
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -75,7 +77,7 @@ object RestoreGate {
                 .put("markedAtMs", System.currentTimeMillis())
                 .put("sourceZip", sourceZip ?: "")
             AtomicFiles.write(pendingFile(context), doc.toString(), durable = true)
-        }.onFailure { e -> Log.w(TAG, "markRestorePending failed: ${e.message}") }
+        }.onFailure { e -> DiagLog.warn(TAG, "markRestorePending failed: ${e.message}") }
     }
 
     /**
@@ -103,7 +105,7 @@ object RestoreGate {
             }
             val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(now))
             bootLogFile(context).appendText("[$stamp] boot-seen action=$action needsRestore=true\n")
-        }.onFailure { e -> Log.w(TAG, "recordBootSeen failed: ${e.message}") }
+        }.onFailure { e -> DiagLog.warn(TAG, "recordBootSeen failed: ${e.message}") }
         Log.i(TAG, "boot-seen action=$action pending=${pendingFile(context).exists()}")
     }
 

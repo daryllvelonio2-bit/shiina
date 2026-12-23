@@ -419,9 +419,8 @@ class ChatLoopRunner(
             guest = guest,
             // Persistent worker session: whole transcript, untrimmed (see ctor).
             fullHistory = fullHistory,
-            // IMP-187: the per-run token budget from Settings (null = unlimited);
-            // AgentLoop installs the tally so the 80% soft wrap-up applies.
-            tokenBudget = SettingsPrefs.getRunTokenBudget(context.applicationContext),
+            // M14: no per-run token budget is passed (null = unlimited).
+            tokenBudget = null,
         )
         // Memory wiring mirrors Shiina's RunPrepStages: the stores are read off
         // the main thread (first access decrypts the memory file), then the
@@ -571,6 +570,12 @@ class ChatLoopRunner(
             // settings › Decision) applies. Null when neither is usable —
             // RouteMatcher then keeps the light/main extraction path and
             // Auto mode stays Ask, exactly as core documents.
+            // Consumed from the run snapshot: [runSnapshot] is captured
+            // before this block (see below) and its `decision` setting is
+            // the specialized fallback input; the runner builds it here
+            // with the live HTTP client and carries the result on
+            // RunModels.decision for RouteMatcher/Auto-confirm below.
+            val runSnapshot = RoleChoices.taskSnapshot(appCtx)
             val decisionBuilt = runCatching {
                 val app = context.applicationContext
                 val providerPick = SettingsPrefs.getDecisionModel(app)
@@ -585,7 +590,10 @@ class ChatLoopRunner(
                     null
                 }
             }.getOrNull() ?: runCatching {
-                DecisionModelStore.build(context.applicationContext, ProviderModelFactory.httpClient())
+                DecisionModelStore.build(
+                    runSnapshot.decision ?: DecisionModelStore.load(context.applicationContext),
+                    ProviderModelFactory.httpClient(),
+                )
             }.getOrNull()
             // Auto mode (Models › Decision model › Auto): the decision
             // model answers confirmations instead of the user; a null
@@ -616,7 +624,6 @@ class ChatLoopRunner(
             // the light pick carries its per-role reasoning effort.
             // (model, provider name): the routed-light identity check below
             // compares the pair, not the bare model id (P4).
-            val runSnapshot = RoleChoices.taskSnapshot(appCtx)
             val lightBuilt: Pair<com.example.shiina.core.model.ChatModel, String>? = runCatching {
                 // Role→group binding: a bound usable Light group pools its
                 // members (sticky per conversation) instead of the single pick.
@@ -926,6 +933,18 @@ class ChatLoopRunner(
                 create = { childSpec, resources ->
                     val childVport = com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context) as com.example.shiina.cap.phone.vdisplay.VirtualScreenPort
                     childVport.askMainScreen = askMainScreenFn
+                    // Polish (child runs parity): forward child screenshot
+                    // frames to the run-scoped pixel store under the child's
+                    // own run id, exactly like the main loop's media sink
+                    // (IMP-136). Without this, child frames never reached
+                    // SourcePixelStore and child source rows fell back to
+                    // transcript excerpts.
+                    val childMediaSink = object : com.example.shiina.core.run.record.RunSink {
+                        override fun event(e: com.example.shiina.core.run.record.RunEvent) = Unit
+                        override fun media(runId: String?, mediaId: Int, png: ByteArray) {
+                            SourcePixelStore.put(runId ?: childSpec.id.value, mediaId, png)
+                        }
+                    }
                     // IMP-135: per-child trace (gated like the main run's
                     // runTrace below) + virtual-port marks discarded when
                     // the child exits, via the child's ResourceScope.
@@ -1012,6 +1031,7 @@ class ChatLoopRunner(
                         // IMP-135: child spans go to the child's own trace
                         // archive (started above under childSpec.id).
                         trace = childTrace,
+                        sink = childMediaSink,
                         contextWindowOverride = sessionContextWindow,
                     )
                 },

@@ -172,11 +172,11 @@ fun TopBar(title: String, onBack: (() -> Unit)? = null, right: @Composable () ->
 }
 
 @Composable
-fun GroupLabel(text: String) {
+fun GroupLabel(text: String, modifier: Modifier = Modifier) {
     val c = LocalShiinaColors.current
     Text(
         text, style = ShiinaType.Label.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
-        color = c.ink3, modifier = Modifier.padding(start = ShiinaSpacing.xl, top = ShiinaSpacing.sm, bottom = ShiinaSpacing.md),
+        color = c.ink3, modifier = modifier.padding(start = ShiinaSpacing.xl, top = ShiinaSpacing.sm, bottom = ShiinaSpacing.md),
     )
 }
 

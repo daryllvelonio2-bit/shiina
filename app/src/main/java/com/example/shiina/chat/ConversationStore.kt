@@ -1,5 +1,7 @@
 package com.example.shiina.chat
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -280,7 +282,7 @@ class ConversationStore private constructor(context: Context) {
             runCatching {
                 file.parentFile?.mkdirs()
                 AtomicFiles.write(file, ConversationCodec.encode(fileSnapshot).toByteArray(Charsets.UTF_8), durable = true, temp = tmp)
-            }.onFailure { android.util.Log.w(TAG, "persist failed (gen=$gen): ${it.message}") }
+            }.onFailure { DiagLog.warn(TAG, "persist failed (gen=$gen): ${it.message}") }
         }
     }
 

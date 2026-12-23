@@ -1,5 +1,7 @@
 package com.example.shiina.cap.phone.setup
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -211,9 +213,9 @@ object PairingNotifier {
         // The quietly prepared one: goes into the shade, silent and not popping up (even on a high-priority channel; minSdk 29 has no setSilent)
         if (notice is PairingNotice.EnterCode && notice.quiet) b.setOnlyAlertOnce(true).setGroup(QUIET_GROUP).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
         // Without notification permission the system drops it; the guide page asks the user to allow notifications at the pairing step first
-        runCatching { nm.notify(ID, b.build()) }.onFailure { Log.w(TAG, "pairing notification not posted", it) }
+        runCatching { nm.notify(ID, b.build()) }.onFailure { DiagLog.warn(TAG, "pairing notification not posted", it) }
         // Even after posting it may not pop up: log a line for the master switch and the channel importance (a vendor 'floating notifications' switch cannot be read)
-        if (!nm.areNotificationsEnabled()) Log.w(TAG, "notifications are off for Shiina; the pairing notice is dropped")
+        if (!nm.areNotificationsEnabled()) DiagLog.warn(TAG, "notifications are off for Shiina; the pairing notice is dropped")
         else nm.getNotificationChannel(channel)?.let { if (it.importance < NotificationManager.IMPORTANCE_HIGH) Log.i(TAG, "pairing channel importance ${it.importance}; it won't pop up") }
     }
 

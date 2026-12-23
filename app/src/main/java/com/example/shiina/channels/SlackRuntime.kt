@@ -1,5 +1,7 @@
 package com.example.shiina.channels
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.content.Context
 import com.example.shiina.core.cap.slack.SlackApi
 import com.example.shiina.core.cap.slack.SlackAuthException
@@ -83,7 +85,7 @@ class SlackRuntime(
                 var replayPending = true
                 for (signal in wakeInbox) {
                     if (replayPending) try { channel.catchUp(account, catchUpFrom) } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { android.util.Log.w(tag, "Slack catch-up failed", e) }
+                    catch (e: Exception) { DiagLog.warn(tag, "Slack catch-up failed", e) }
                     channel.drainIncoming(account, replayPending)
                     replayPending = false
                 }

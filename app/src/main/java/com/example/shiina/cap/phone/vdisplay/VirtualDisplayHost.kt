@@ -1,5 +1,7 @@
 package com.example.shiina.cap.phone.vdisplay
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -347,7 +349,7 @@ class VirtualDisplayHost private constructor(context: Context) {
             val image = try {
                 source.acquireLatestImage()
             } catch (t: Throwable) {
-                Log.w(TAG, "frame acquire failed", t)
+                DiagLog.warn(TAG, "frame acquire failed", t)
                 null
             } ?: return@setOnImageAvailableListener
             try {
@@ -427,7 +429,7 @@ class VirtualDisplayHost private constructor(context: Context) {
             }
         } catch (t: Throwable) {
             padded.recycle()
-            Log.w(TAG, "frame decode failed", t)
+            DiagLog.warn(TAG, "frame decode failed", t)
             null
         }
     }
@@ -439,7 +441,7 @@ class VirtualDisplayHost private constructor(context: Context) {
         else frame.compress(Bitmap.CompressFormat.PNG, 100, out)
         out.toByteArray()
     } catch (t: Throwable) {
-        Log.w(TAG, "frame encode failed", t)
+        DiagLog.warn(TAG, "frame encode failed", t)
         null
     }
 
@@ -914,7 +916,7 @@ class VirtualDisplayHost private constructor(context: Context) {
             runCatching { r.close() }
             missedAt = SystemClock.uptimeMillis()
             _error.value = CREATE_FAILED
-            Log.w(TAG, "createDisplay returned $id")
+            DiagLog.warn(TAG, "createDisplay returned $id")
             AgentScreenLog.record("display_create_failed", "helper refused: createDisplay=$id; error=$CREATE_FAILED")
             return null
         }

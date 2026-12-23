@@ -1,5 +1,7 @@
 package com.example.shiina.cap.phone.shell
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.media.AudioManager
@@ -105,7 +107,7 @@ internal fun ShellService.sortAndMove(displayId: Int, keep: Array<String>?, clos
             closed += AppsAfterTask.closedEntry(f)
         }
     } catch (t: Throwable) {
-        Log.e(TAG, "finishDisplay: cannot inspect tasks, closing the rest with the display", t)
+        DiagLog.error(TAG, "finishDisplay: cannot inspect tasks, closing the rest with the display", t)
         notes += "error ${t.javaClass.simpleName}"
     }
     return Sorting(moved, closed, notes, hidden)
@@ -124,7 +126,7 @@ internal fun ShellService.closeOut(displayId: Int, sorting: Sorting, settled: Se
         val ids = moved.mapTo(LinkedHashSet()) { it.task.id }
         val final = SettleBehind.closeOut(ids, settled.fallback, seenOnMain(ids))
         for (f in moved.filter { it.task.id in final.fallback }) {
-            Log.w(TAG, "task ${f.task.id} is still in front on the main screen, closing it with display $displayId")
+            DiagLog.warn(TAG, "task ${f.task.id} is still in front on the main screen, closing it with display $displayId")
             sendBackToClose(f.task.id, displayId)
             closed += AppsAfterTask.closedEntry(f.copy(keep = false, why = AppsAfterTask.Why.StillInFront))
         }
@@ -132,7 +134,7 @@ internal fun ShellService.closeOut(displayId: Int, sorting: Sorting, settled: Se
         if (final.gone.isNotEmpty()) Log.i(TAG, "tasks ${final.gone} left the main screen while settling; not keeping them")
         moved.removeAll { it.task.id !in final.kept }
     } catch (t: Throwable) {
-        Log.e(TAG, "finishDisplay: cannot recheck the main screen", t)
+        DiagLog.error(TAG, "finishDisplay: cannot recheck the main screen", t)
         notes += "error ${t.javaClass.simpleName}"
     }
     // Ones whose unhiding did not succeed: left on the main screen but invisible in recents; next time the same copy opens, resumeKept moves it back and unhides as a make-up.
@@ -189,7 +191,7 @@ internal fun ShellService.playingUids(): Map<Int, Set<String>>? {
         val rows = configs.map { (uidOf.invoke(it) as Int) to (stateOf.invoke(it) as Int) }
         if (rows.any { it.first < 0 }) null
         else rows.filter { it.second == AppsAfterTask.PLAYER_STATE_STARTED }.map { it.first }.toSet()
-    }.onFailure { Log.w(TAG, "playback configurations unavailable", it) }.getOrNull()
+    }.onFailure { DiagLog.warn(TAG, "playback configurations unavailable", it) }.getOrNull()
         ?: sh("dumpsys", "audio").takeIf { it.first == 0 }?.second?.let(AppsAfterTask::playingUids)
         ?: return null
     return uids.associateWith { uid ->
@@ -217,7 +219,7 @@ internal fun ShellService.keepBehind(row: Any): Behind {
     if (placed) return Behind.OK
     // Do not leave it hidden; after unhiding, ones on top go to settleBehind to be reordered to the back.
     if (transact { wct -> wctCall(wct, "setHidden", token, false) }) return Behind.OK
-    Log.w(TAG, "task $id is still hidden on the main screen; resumeKept will unhide it")
+    DiagLog.warn(TAG, "task $id is still hidden on the main screen; resumeKept will unhide it")
     return Behind.HIDDEN
 }
 
@@ -257,10 +259,10 @@ internal fun ShellService.settleBehind(moved: Set<Int>): SettleBehind.Plan.Done?
             }
         }
     }
-    if (done.fallback.isNotEmpty()) Log.w(TAG, "moved tasks ${done.fallback} are still visible on the main screen after ${SettleBehind.TIMEOUT_MS}ms")
+    if (done.fallback.isNotEmpty()) DiagLog.warn(TAG, "moved tasks ${done.fallback} are still visible on the main screen after ${SettleBehind.TIMEOUT_MS}ms")
     done
 } catch (t: Throwable) {
-    Log.e(TAG, "cannot watch moved tasks settle on the main screen", t)
+    DiagLog.error(TAG, "cannot watch moved tasks settle on the main screen", t)
     null
 }
 
@@ -270,7 +272,7 @@ internal fun ShellService.sendToBack(ids: Set<Int>) {
     for (row in tasksOn(Display.DEFAULT_DISPLAY)) {
         val id = idField.getInt(row)
         if (id !in ids) continue
-        Log.w(TAG, "moved task $id is still visible on the main screen, sending it back")
+        DiagLog.warn(TAG, "moved task $id is still visible on the main screen, sending it back")
         val token = runCatching { TASK_INFO.getField("token").get(row) }.getOrNull() ?: continue
         transact { wct -> wctCall(wct, "reorder", token, false) }
     }
@@ -307,7 +309,7 @@ private val TASK_LINE = Regex("""^\s+taskId=(\d+):""")
 internal fun ShellService.removeTask(taskId: Int): Boolean = try {
     taskManager.javaClass.getMethod("removeTask", Int::class.java).invoke(taskManager, taskId) as Boolean
 } catch (t: Throwable) {
-    Log.w(TAG, "removeTask unavailable, falling back to am", t)
+    DiagLog.warn(TAG, "removeTask unavailable, falling back to am", t)
     exec("am", "stack", "remove", "$taskId") == 0
 }
 
@@ -320,7 +322,7 @@ internal fun ShellService.transact(build: (Any) -> Unit): Boolean = try {
     controller.javaClass.methods.first { it.name == "applyTransaction" && it.parameterTypes.size == 1 }.invoke(controller, wct)
     true
 } catch (t: Throwable) {
-    Log.w(TAG, "window container transaction failed", t)
+    DiagLog.warn(TAG, "window container transaction failed", t)
     false
 }
 
@@ -361,7 +363,7 @@ internal fun ShellService.resumeKept(displayId: Int, packageName: String, userId
     // Ones that did not get unhidden at close-out: moving back makes up the unhide once more.
     val token = runCatching { TASK_INFO.getField("token").get(row) }.getOrNull()
     if (token != null && !transact { wct -> wctCall(wct, "setHidden", token, false) }) {
-        Log.w(TAG, "task $id is still hidden after moving it back to display $displayId")
+        DiagLog.warn(TAG, "task $id is still hidden after moving it back to display $displayId")
     }
     synchronized(kept) { kept.remove(id) }
     return true
@@ -406,6 +408,6 @@ internal fun ShellService.topTaskUid(displayId: Int): Int? = try {
             .invoke(pm, pkg, 0, user) as Int
     }
 } catch (t: Throwable) {
-    Log.w(TAG, "resolve top task uid on display $displayId failed", t)
+    DiagLog.warn(TAG, "resolve top task uid on display $displayId failed", t)
     null
 }

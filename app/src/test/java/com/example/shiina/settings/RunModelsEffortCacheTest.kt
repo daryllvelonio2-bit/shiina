@@ -6,10 +6,14 @@ import com.example.shiina.core.model.Message
 import com.example.shiina.core.model.ModelReply
 import com.example.shiina.core.model.ToolSpec
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** IMP-159: RunModels.fromSnapshot keys its build cache by reasoning effort too. */
+/** IMP-159: RunModels.fromSnapshot keys its build cache by reasoning effort too.
+ * Polish (P4 residuals): the snapshot decision setting is carried through
+ * to RunModels.decision when the runner builds it; a null decision stays null. */
 class RunModelsEffortCacheTest {
 
     private class FakeModel(override val name: String) : ChatModel {
@@ -45,5 +49,20 @@ class RunModelsEffortCacheTest {
         })
         assertEquals(1, builds)
         assertTrue(run!!.main === run.light)
+    }
+
+    @Test fun decisionIsCarriedThroughWhenSupplied() {
+        val decision = com.example.shiina.core.model.decision.DecisionModel { _, _, _, _ ->
+            com.example.shiina.core.model.decision.DecisionChoice("a", 1.0)
+        }
+        val snapshot = TaskModelSnapshot(main = pick("low"))
+        val run = RunModels.fromSnapshot(snapshot, decision = decision, buildModel = { FakeModel(it.model) })
+        assertSame(decision, run!!.decision)
+    }
+
+    @Test fun decisionStaysNullWhenNoneSupplied() {
+        val snapshot = TaskModelSnapshot(main = pick("low"))
+        val run = RunModels.fromSnapshot(snapshot, buildModel = { FakeModel(it.model) })
+        assertNull(run!!.decision)
     }
 }

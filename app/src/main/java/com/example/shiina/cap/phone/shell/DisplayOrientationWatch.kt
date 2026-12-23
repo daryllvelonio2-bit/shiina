@@ -1,12 +1,13 @@
 package com.example.shiina.cap.phone.shell
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.annotation.SuppressLint
 import android.os.Binder
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Parcel
-import android.util.Log
 
 /**
  * Watch task orientation and window-size changes only while a virtual display exists; never reads app content and never changes task focus.
@@ -33,7 +34,7 @@ internal class DisplayOrientationWatch(
     private val scan = CoalescedScan(
         schedule = { handler.postDelayed(it, 120) },
         cancel = { handler.removeCallbacks(it) },
-        scan = { runCatching(sync).onFailure { Log.w("ShiinaShell", "display orientation scan failed", it) } },
+        scan = { runCatching(sync).onFailure { DiagLog.warn("ShiinaShell", "display orientation scan failed", it) } },
     )
     private val requestedOrientationTransactions = setOfNotNull(
         transactionCode("onActivityRequestedOrientationChanged"),
@@ -47,7 +48,7 @@ internal class DisplayOrientationWatch(
                 runCatching {
                     data.enforceInterface(TASK_LISTENER)
                     onRequestedOrientation(data.readInt(), data.readInt())
-                }.onFailure { Log.w("ShiinaShell", "display orientation callback rejected", it) }
+                }.onFailure { DiagLog.warn("ShiinaShell", "display orientation callback rejected", it) }
                 scan.request()
                 return true
             }
@@ -55,7 +56,7 @@ internal class DisplayOrientationWatch(
                 runCatching {
                     data.enforceInterface(TASK_LISTENER)
                     onTaskRemoved(data.readInt())
-                }.onFailure { Log.w("ShiinaShell", "task removal callback rejected", it) }
+                }.onFailure { DiagLog.warn("ShiinaShell", "task removal callback rejected", it) }
                 scan.request()
                 return true
             }

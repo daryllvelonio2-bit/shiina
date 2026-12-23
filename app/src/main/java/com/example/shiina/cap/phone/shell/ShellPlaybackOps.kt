@@ -1,9 +1,10 @@
 package com.example.shiina.cap.phone.shell
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
 import android.media.VolumeShaper
-import android.util.Log
 import com.example.shiina.cap.phone.shell.ShellService.Companion.PER_USER_RANGE
 import com.example.shiina.cap.phone.shell.ShellService.Companion.TAG
 import com.example.shiina.cap.phone.shell.ShellService.Companion.TASK_INFO
@@ -22,7 +23,7 @@ internal fun ShellService.players(): List<AudiblePlayback.Player>? {
         activeConfigs().map { c ->
             AudiblePlayback.Player(c.piid(), clientUid(c), playerState(c) == AppsAfterTask.PLAYER_STATE_STARTED, mutedOf?.invoke(c) as Int?)
         }
-    }.onFailure { Log.w(TAG, "playback configurations unavailable", it) }.getOrNull()
+    }.onFailure { DiagLog.warn(TAG, "playback configurations unavailable", it) }.getOrNull()
     if (viaApi != null && viaApi.none { it.uid < 0 }) return viaApi
     return sh("dumpsys", "audio").takeIf { it.first == 0 }?.second?.let(AudiblePlayback::parseDumpsys)
 }
@@ -65,7 +66,7 @@ internal fun ShellService.silenceApp(packageName: String, user: Int?): Boolean {
 internal fun ShellService.unsilence(packageName: String, user: Int?) {
     val piids = synchronized(silencedPlayers) { silencedPlayers.remove(AppAudioKey.of(packageName, user)) } ?: return
     runCatching { activeConfigs().filter { it.piid() in piids }.forEach { applyShaper(it, 1f) } }
-        .onFailure { Log.w(TAG, "cannot lift player silencing", it) }
+        .onFailure { DiagLog.warn(TAG, "cannot lift player silencing", it) }
 }
 
 private fun ShellService.activeConfigs(): List<AudioPlaybackConfiguration> =
@@ -92,7 +93,7 @@ private fun applyShaper(c: AudioPlaybackConfiguration, volume: Float): Boolean =
     proxy.javaClass.getMethod("applyVolumeShaper", VolumeShaper.Configuration::class.java, VolumeShaper.Operation::class.java)
         .invoke(proxy, builder.build(), VolumeShaper.Operation.PLAY)
     true
-}.onFailure { Log.w(TAG, "cannot apply volume shaper", it) }.getOrDefault(false)
+}.onFailure { DiagLog.warn(TAG, "cannot apply volume shaper", it) }.getOrDefault(false)
 
 /** System VolumeShaper ids are 0..15 (1 ducks other apps, 2 fades out, 3 and 4 have uses too); take an unused one. */
 private const val SHAPER_ID = 13

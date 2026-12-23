@@ -1,5 +1,7 @@
 package com.example.shiina.a11y
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
@@ -169,7 +171,7 @@ open class ScreenAccessibility : AccessibilityService() {
                 if (!service.dispatchGesture(gesture, callback, null)) done(false)
             }
             if (result != null) return result
-            Log.w(TAG, "gesture result not reported within $waitMs ms; continuing as delivered")
+            DiagLog.warn(TAG, "gesture result not reported within $waitMs ms; continuing as delivered")
             return true
         }
         // Injection operates other apps on the user screen, not Shiina's own overlays; all single taps, double taps, and drags are isolated uniformly
@@ -221,7 +223,7 @@ open class ScreenAccessibility : AccessibilityService() {
             })
         }
         if (shot != null) return shot
-        Log.w(TAG, "screenshot result not reported within $SYSTEM_CALLBACK_GRACE_MS ms")
+        DiagLog.warn(TAG, "screenshot result not reported within $SYSTEM_CALLBACK_GRACE_MS ms")
         return MainShot.Failed(SHOT_TIMED_OUT)
     }
 

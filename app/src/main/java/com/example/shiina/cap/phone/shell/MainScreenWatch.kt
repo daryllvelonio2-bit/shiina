@@ -1,5 +1,7 @@
 package com.example.shiina.cap.phone.shell
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.annotation.SuppressLint
 import android.os.Binder
 import android.os.Bundle
@@ -69,7 +71,7 @@ internal class MainScreenWatch(
     }
 
     private fun scanLocked(now: Long, record: Boolean) {
-        val list = try { tasks() } catch (t: Throwable) { Log.w(TAG, "cannot list tasks", t); return }
+        val list = try { tasks() } catch (t: Throwable) { DiagLog.warn(TAG, "cannot list tasks", t); return }
         log.scan(list, now, record)
     }
 
@@ -101,7 +103,7 @@ internal class MainScreenWatch(
         Log.i(TAG, "task stack listener registered")
         true
     } catch (t: Throwable) {
-        Log.w(TAG, "task stack listener unavailable, polling instead", t)
+        DiagLog.warn(TAG, "task stack listener unavailable, polling instead", t)
         false
     }
 

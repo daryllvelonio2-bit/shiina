@@ -1,7 +1,6 @@
 package com.example.shiina.channels
 
 import android.content.Context
-import android.util.Log
 import com.example.shiina.core.cap.telegram.TelegramAccount
 import com.example.shiina.core.cap.telegram.TelegramApi
 import com.example.shiina.core.cap.telegram.TelegramApiException

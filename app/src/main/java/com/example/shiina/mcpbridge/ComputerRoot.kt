@@ -30,7 +30,6 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.RowPill
-import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 
@@ -148,7 +147,9 @@ fun ComputerSection() {
                 RowPill("Copy USB commands", onClick = { copyToClipboard(context, "adb commands", usbStartCommands()) })
             }
             Spacer(Modifier.height(6.dp))
-            ShiinaButton("Copy helper command", { copyToClipboard(context, "adb commands", usbCommand) }, large = false)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RowPill("Copy helper command", onClick = { copyToClipboard(context, "adb commands", usbCommand) })
+            }
             Spacer(Modifier.height(6.dp))
             Text(
                 "Run on a computer. Shiina does not run these itself, and pairing cannot be " +

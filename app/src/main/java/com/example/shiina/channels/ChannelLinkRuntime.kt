@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.util.Log
 import com.example.shiina.core.action.ConfirmChoice
 import com.example.shiina.core.run.Channel
 import com.example.shiina.core.run.ChannelGateway
@@ -314,14 +313,14 @@ abstract class ChannelLinkRuntime(protected val context: Context) {
                 throw e
             } catch (e: Exception) {
                 if (isRevoked(e)) {
-                    Log.w(tag, "Credentials rejected: ${e.message}")
+                    DiagLog.warn(tag, "Credentials rejected: ${e.message}")
                     saveEnabled(false)
                     setState(ChannelConnectionState.NeedsBinding)
                     mirrorSettingsPrefs()
                     runCatching { app.stopService(Intent(app, service)) }
                     return
                 }
-                Log.w(tag, "Connection failed", e)
+                DiagLog.warn(tag, "Connection failed", e)
                 onSessionFailure(e)
                 setState(ChannelConnectionState.Failed(failureMessage(e)))
                 mirrorSettingsPrefs()

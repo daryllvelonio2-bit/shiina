@@ -1,10 +1,11 @@
 package com.example.shiina.cap.phone.shell
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.annotation.SuppressLint
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.SystemClock
-import android.util.Log
 import android.view.Surface
 import com.example.shiina.cap.phone.shell.ShellService.Companion.TAG
 import com.example.shiina.cap.phone.shell.ShellService.Companion.TASK_INFO
@@ -31,7 +32,7 @@ internal fun ShellService.pokeDisplay(displayId: Int): Boolean {
         method.invoke(power, displayId, SystemClock.uptimeMillis(), DisplayAwake.EVENT_TOUCH, 0)
         true
     } catch (t: Throwable) {
-        Log.w(TAG, "userActivity failed, display keep-awake off", t)
+        DiagLog.warn(TAG, "userActivity failed, display keep-awake off", t)
         false
     }
 }
@@ -62,7 +63,7 @@ internal fun ShellService.ensureOrientationWatch() {
             onTaskRemoved = { taskId -> requestedOrientations.remove(taskId) },
             sync = ::syncDisplayOrientations,
         )
-    }.onFailure { Log.w(TAG, "display orientation watcher unavailable", it) }.getOrNull() ?: return
+    }.onFailure { DiagLog.warn(TAG, "display orientation watcher unavailable", it) }.getOrNull() ?: return
     val spare = synchronized(displays) {
         if (orientationWatch == null && displays.isNotEmpty()) { orientationWatch = watch; null } else watch
     }
@@ -129,7 +130,7 @@ internal fun ShellService.syncDisplayOrientations() {
             if (method.parameterTypes.size == 3) method.invoke(wm, id, rotation, "shiina") else method.invoke(wm, id, rotation)
         }.isSuccess
         if (!ok) exec("wm", "user-rotation", "-d", "$id", "lock", "$rotation")
-    }.onFailure { Log.w(TAG, "orientation sync failed on display $id", it) }
+    }.onFailure { DiagLog.warn(TAG, "orientation sync failed on display $id", it) }
 }
 
 /**
@@ -146,9 +147,9 @@ internal fun ShellService.setFullscreenWindowingMode(displayId: Int) {
         method.invoke(wm, displayId, 1)
     }.isSuccess
     if (!ok) {
-        Log.w(TAG, "setWindowingMode failed, falling back to wm")
+        DiagLog.warn(TAG, "setWindowingMode failed, falling back to wm")
         if (exec("wm", "set-display-windowing-mode", "-d", "$displayId", "1") != 0) {
-            Log.w(TAG, "could not set fullscreen windowing mode on display $displayId")
+            DiagLog.warn(TAG, "could not set fullscreen windowing mode on display $displayId")
         }
     }
 }
@@ -161,7 +162,7 @@ internal fun ShellService.homeDisplayOnScreen(displayId: Int): Boolean {
         for (task in tasksOn(displayId)) removeTask(idField.getInt(task))
         tasksOn(displayId).isEmpty()
     } catch (t: Throwable) {
-        Log.w(TAG, "homeDisplay failed", t)
+        DiagLog.warn(TAG, "homeDisplay failed", t)
         false
     }
 }
@@ -176,5 +177,5 @@ internal fun ShellService.setImePolicy(displayId: Int) {
     if (wm == null || method == null) return
     runCatching {
         method.invoke(wm, displayId, IME_POLICY)
-    }.onFailure { Log.w(TAG, "setDisplayImePolicy failed", it) }
+    }.onFailure { DiagLog.warn(TAG, "setDisplayImePolicy failed", it) }
 }

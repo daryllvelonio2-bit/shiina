@@ -1,9 +1,10 @@
 package com.example.shiina.a11y
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
-import android.util.Log
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -181,7 +182,7 @@ class OverlayHost internal constructor(private val service: ScreenAccessibility)
             window
         } catch (e: RuntimeException) {
             // The window token may already be invalid just after disconnect, or the system may reject this window type: treat as no overlay
-            Log.w(TAG, "overlay unavailable", e)
+            DiagLog.warn(TAG, "overlay unavailable", e)
             owners.destroy()
             null
         }

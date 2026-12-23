@@ -1,5 +1,7 @@
 package com.example.shiina.task
 
+import com.example.shiina.diagnostics.DiagLog
+
 import android.app.ActivityManager
 import android.app.Service
 import android.content.ComponentName
@@ -208,7 +210,7 @@ class TaskService : Service() {
         val glue = host?.let {
             FollowUpHostGlue(filesDir, it.outbox, TaskResultChannelPort { peer -> it.channelFor(peer) })
         } ?: run {
-            Log.w(TAG, "TaskHostPort not registered; follow-ups use a memory queue and runs cannot begin")
+            DiagLog.warn(TAG, "TaskHostPort not registered; follow-ups use a memory queue and runs cannot begin")
             null
         }
         followUpGlue = glue
@@ -276,7 +278,7 @@ class TaskService : Service() {
         // interrupted and settled once; runs this process already drives
         // (none at service create) are passed live so they are untouched.
         runCatching { recovery.recover(center.runs().map { RunId(it.key) }.toSet()) }
-            .onFailure { Log.w(TAG, "run recovery on create failed", it) }
+            .onFailure { DiagLog.warn(TAG, "run recovery on create failed", it) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -357,14 +359,14 @@ class TaskService : Service() {
         handlers.values.forEach { it.control?.cancel() }
         if (handlers.isNotEmpty()) {
             runCatching { center.store.interruptUnfinished() }
-                .onFailure { Log.w(TAG, "interruptUnfinished failed", it) }
+                .onFailure { DiagLog.warn(TAG, "interruptUnfinished failed", it) }
             // Settle now while the process lives (recoveryScope outlives
             // this service); the next onCreate recover() sweeps whatever
             // died with the process before finishing.
             // IMP-134: settle BEFORE cancelling the scope, so channel
             // delivery launched on serviceScope is not cancelled mid-flight.
             runCatching { kotlinx.coroutines.runBlocking { recovery.settleInterrupted() } }
-                .onFailure { Log.w(TAG, "settleInterrupted failed", it) }
+                .onFailure { DiagLog.warn(TAG, "settleInterrupted failed", it) }
             handlers.values.forEach { notifications?.cancelRunNotifications(it) }
         }
         serviceScope.cancel()
@@ -375,12 +377,12 @@ class TaskService : Service() {
 
     private fun beginFromIntent(intent: Intent, channel: Boolean) {
         val host = hostPort ?: run {
-            Log.e(TAG, "TaskHostPort not registered by the host; cannot start task (see TaskService KDoc)")
+            DiagLog.error(TAG, "TaskHostPort not registered by the host; cannot start task (see TaskService KDoc)")
             return
         }
         val goal = intent.getStringExtra(EXTRA_GOAL).orEmpty()
         if (goal.isBlank()) {
-            Log.w(TAG, "start intent without a goal; ignoring")
+            DiagLog.warn(TAG, "start intent without a goal; ignoring")
             return
         }
         val peer: ChannelPeer?
@@ -402,7 +404,7 @@ class TaskService : Service() {
             channelMessageId = null
         }
         if (conversationId.isBlank()) {
-            Log.w(TAG, "start intent without a conversation; ignoring")
+            DiagLog.warn(TAG, "start intent without a conversation; ignoring")
             return
         }
         when (val result = center.tryStart(conversationId, goal, channelPeer = peer, channelMessageId = channelMessageId)) {
@@ -427,7 +429,7 @@ class TaskService : Service() {
 
     private fun drainFollowUps(conversationId: String?) {
         val host = hostPort ?: run {
-            Log.w(TAG, "drain requested but TaskHostPort is not registered; items stay queued")
+            DiagLog.warn(TAG, "drain requested but TaskHostPort is not registered; items stay queued")
             return
         }
         if (handlers.isEmpty() && !enterForeground()) return
@@ -457,7 +459,7 @@ class TaskService : Service() {
         foregroundKey = run.key
         val begun = run.control?.begin(this, host) == true
         if (!begun) {
-            Log.e(TAG, "host supplied no runner/model for run ${run.key}; ending its registration")
+            DiagLog.error(TAG, "host supplied no runner/model for run ${run.key}; ending its registration")
             abortRun(run)
             return
         }
@@ -475,7 +477,7 @@ class TaskService : Service() {
 
     private fun beginPromoted(run: TaskRun) {
         val host = hostPort ?: run {
-            Log.e(TAG, "promoted run ${run.key} but TaskHostPort is gone; aborting it")
+            DiagLog.error(TAG, "promoted run ${run.key} but TaskHostPort is gone; aborting it")
             abortRun(run)
             return
         }
@@ -608,11 +610,8 @@ class TaskService : Service() {
                             decision = relockHost.evaluate(runsRemain = handlers.isNotEmpty())
                         } else {
                             idleGraceFailed = true
-                            Log.w(
-                                TAG,
-                                "relock deferred after task ${finished.key}: user interacted " +
-                                    "during idle grace; obligation kept, phone may still be unlocked",
-                            )
+                            DiagLog.warn(TAG, "relock deferred after task ${finished.key}: user interacted " +
+                                    "during idle grace; obligation kept, phone may still be unlocked")
                         }
                     }
                     if (!idleGraceFailed) {
@@ -620,11 +619,8 @@ class TaskService : Service() {
                             TaskRelock.Decision.LOCK ->
                                 Log.i(TAG, "phone relocked after task ${finished.key} finished (keyguard confirmed)")
                             TaskRelock.Decision.WARN, TaskRelock.Decision.WAIT_IDLE ->
-                                Log.w(
-                                    TAG,
-                                    "relock not confirmed after task ${finished.key}: obligation kept, " +
-                                        "phone may still be unlocked — check it yourself",
-                                )
+                                DiagLog.warn(TAG, "relock not confirmed after task ${finished.key}: obligation kept, " +
+                                        "phone may still be unlocked — check it yourself")
                             TaskRelock.Decision.WAIT ->
                                 Log.i(TAG, "relock deferred after task ${finished.key}: other runs remain; obligation kept")
                             TaskRelock.Decision.NONE -> Unit // already locked (core cleared it) or no obligation
@@ -640,7 +636,7 @@ class TaskService : Service() {
     private suspend fun deliverChannelResult(run: TaskRun, peer: ChannelPeer, state: TaskState, reply: String?): Boolean {
         val glue = followUpGlue
         if (glue == null) {
-            Log.w(TAG, "no FollowUpHostGlue for channel result of ${run.key}; posting locally instead")
+            DiagLog.warn(TAG, "no FollowUpHostGlue for channel result of ${run.key}; posting locally instead")
             return notifications?.postResult(run, state) == true
         }
         val result = Delivery.Result(
@@ -654,7 +650,7 @@ class TaskService : Service() {
             if (prepared) glue.sendResult(peer, result) else null
         }.getOrElse {
             if (it is kotlinx.coroutines.CancellationException) throw it
-            Log.w(TAG, "channel result delivery failed for ${run.key}", it)
+            DiagLog.warn(TAG, "channel result delivery failed for ${run.key}", it)
             null
         }
         if (deliveredNow == null) {
@@ -668,7 +664,7 @@ class TaskService : Service() {
             // told-checks read exactly those), so claiming delivery here
             // would end the run as if the user got the result. Leave it
             // Aftercare instead — same rule as RunRecovery.settle.
-            Log.w(TAG, "channel result for ${run.key} not delivered (state=$deliveredNow); result stays Aftercare")
+            DiagLog.warn(TAG, "channel result for ${run.key} not delivered (state=$deliveredNow); result stays Aftercare")
             return false
         }
         Log.i(TAG, "channel result for ${run.key} delivered as $deliveredNow")
@@ -695,7 +691,7 @@ class TaskService : Service() {
         )
         if (run.key == foregroundKey) {
             runCatching { startForegroundTyped(notifier.progressId(run), notification) }
-                .onFailure { Log.w(TAG, "foreground notification refresh failed for ${run.key}", it) }
+                .onFailure { DiagLog.warn(TAG, "foreground notification refresh failed for ${run.key}", it) }
         } else if (!notifier.isSilenced(run.conversationId)) {
             // IMP-191: grouped posting (summary kept alongside children).
             notifier.postProgress(run, notification, activeCount = center.running().size)
@@ -727,7 +723,7 @@ class TaskService : Service() {
             startForegroundTyped(TaskNotifications.ID_PROGRESS_FIRST, notifier.preparingNotification())
             true
         } catch (e: Exception) {
-            Log.e(TAG, "startForeground failed (manifest FGS type/permission missing?)", e)
+            DiagLog.error(TAG, "startForeground failed (manifest FGS type/permission missing?)", e)
             // IMP-134: structural refusal — nothing can be running or
             // delivering when foreground entry itself failed; stop for
             // this start only so a racing newer start survives.
@@ -743,7 +739,7 @@ class TaskService : Service() {
         try {
             if (type != 0) startForeground(id, notification, type) else startForeground(id, notification)
         } catch (e: Exception) {
-            Log.e(TAG, "typed startForeground failed", e)
+            DiagLog.error(TAG, "typed startForeground failed", e)
             throw e
         }
     }
@@ -933,7 +929,7 @@ class TaskService : Service() {
             ContextCompat.startForegroundService(context.applicationContext, intent)
             true
         }.getOrElse {
-            Log.e(TAG, "startForegroundService rejected (API 31+ background-start restriction?)", it)
+            DiagLog.error(TAG, "startForegroundService rejected (API 31+ background-start restriction?)", it)
             false
         }
 
@@ -943,7 +939,7 @@ class TaskService : Service() {
             context.applicationContext.startService(intent)
             true
         }.getOrElse {
-            Log.e(TAG, "startService rejected", it)
+            DiagLog.error(TAG, "startService rejected", it)
             false
         }
     }

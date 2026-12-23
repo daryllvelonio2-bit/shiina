@@ -152,6 +152,10 @@ fun FeaturePage(
     feature: String,
     state: SettingsState,
     onBack: () -> Unit,
+    /** Polish (P225): channel id from a `Messaging channels#<id>` deep link; opens that editor. */
+    channelId: String? = null,
+    /** Polish (P225 in-page focus): focus key from a `<feature>#focus:<key>` deep link. */
+    focusKey: String? = null,
     // P146 "write this down": host-supplied (chat context owner fills the
     // composer from the last user instruction); null keeps the honest
     // unavailable label on the Skills page.
@@ -239,8 +243,8 @@ fun FeaturePage(
                 LanguagePickerPage(state, onBack)
             }
         }
-        Feature.FLOATING -> CapsuleSettingsHostPage(onBack)
-        Feature.CAPSULE_SETTINGS -> CapsuleSettingsRoot(onBack)
+        Feature.FLOATING -> CapsuleSettingsHostPage(onBack, focusKey = focusKey)
+        Feature.CAPSULE_SETTINGS -> CapsuleSettingsRoot(onBack, focusKey = focusKey)
         Feature.CONNECT -> com.example.shiina.mcpbridge.ConnectHubRoot(
             onBack = onBack,
             remoteHost = remoteHost,
@@ -253,7 +257,7 @@ fun FeaturePage(
         // No in-page diag swap (the old showDiag -> ProactiveDiagRoot swap is
         // gone; the sections are on this page) and no orphaned second page
         // (NotificationCenterRoot is now a thin alias to ProactiveRoot).
-        Feature.NOTIFICATIONS -> com.example.shiina.settings2.ProactiveRoot(onBack = onBack, onOpenHints = onOpenHints)
+        Feature.NOTIFICATIONS -> com.example.shiina.settings2.ProactiveRoot(onBack = onBack, onOpenHints = onOpenHints, focusKey = focusKey)
         Feature.DEV -> DeveloperOptionsHostPage(context, onBack)
         Feature.DIAGNOSTICS -> DiagnosticsSheetRoot(onBack)
         Feature.RUN_RECORDS -> RunRecordsRoot(onBack)
@@ -342,7 +346,7 @@ fun FeaturePage(
         )
         Feature.SHIZUKU -> ShizukuPage(context, onBack)
         Feature.ROOT -> com.example.shiina.settings.ui.RootScreen(onBack = onBack)
-        Feature.MESSAGING -> com.example.shiina.channels.ChannelSetupRoot(onBack)
+        Feature.MESSAGING -> com.example.shiina.channels.ChannelSetupRoot(onBack, channelId = channelId)
         Feature.ADVANCED_MODEL -> AdvancedModelPage(context, state, onBack, onOpenPersona = { onOpenFeature?.invoke(Feature.PERSONA) ?: onBack() }, onOpenRole = onOpenRole)
         else -> HonestPage(feature.ifBlank { "Shiina" }, "This screen is not part of the Shiina build.", onBack)
     }
@@ -357,8 +361,8 @@ fun FeaturePage(
  * the switch now really starts/stops the overlay service.
  */
 @Composable
-private fun CapsuleSettingsHostPage(onBack: () -> Unit) {
-    CapsuleSettingsRoot(onBack)
+private fun CapsuleSettingsHostPage(onBack: () -> Unit, focusKey: String? = null) {
+    CapsuleSettingsRoot(onBack, focusKey = focusKey)
 }
 
 /**

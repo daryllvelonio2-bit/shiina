@@ -164,7 +164,7 @@ import kotlinx.coroutines.launch
 // (language picker inline as its Language group), so saved stacks and any
 // external Route.Language target keep resolving — to the same page, with
 // the APP_LANGUAGE focus param carried through. Canonical: Route.Appearance.
-enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, ActiveCall, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder, OutgoingCall, ModelsParity, Recommendations }
+enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, ActiveCall, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder, OutgoingCall, ModelsParity, Recommendations, Sandbox }
 
 /** Intents MainActivity hands to the root (share-in, self-screen): offered in onCreate/onNewIntent, consumed once each by the root's collector. A channel (not a polled slot) so the root never busy-polls and no intent arriving mid-handling is overwritten. */
 object PendingIntents {
@@ -181,7 +181,7 @@ private val PLAIN_ROUTES = setOf(
     Route.SavedTasks, Route.Plans, Route.Files, Route.Browser, Route.MiniApps, Route.Calls, Route.Teach,
     Route.Terminal, Route.RunDetail, Route.HowItWent,
     Route.MiniAppRun, Route.FileViewer, Route.CallHistory, Route.ActiveCall, Route.CallSettings, Route.CallPersona,
-    Route.CallTemplates, Route.CallAudioCheck, Route.VoiceCall, Route.PermissionExplainer, Route.SettingsShell, Route.DeviceDirectories, Route.Companion, Route.Relay, Route.Computer, Route.McpTaskLog, Route.Workers, Route.WorkerDetail, Route.MemoryFolder, Route.OutgoingCall, Route.ModelsParity, Route.Recommendations,
+    Route.CallTemplates, Route.CallAudioCheck, Route.VoiceCall, Route.PermissionExplainer, Route.SettingsShell, Route.DeviceDirectories, Route.Companion, Route.Relay, Route.Computer, Route.McpTaskLog, Route.Workers, Route.WorkerDetail, Route.MemoryFolder, Route.OutgoingCall, Route.ModelsParity, Route.Recommendations, Route.Sandbox,
 )
 
 @Composable
@@ -1197,6 +1197,11 @@ fun ShiinaRoot() {
                         // the Route.Files mount's param handling).
                         onOpenDirectory = { push(Route.Files, it) },
                     )
+                    // Polish (P225 coarse host targets): Sandbox has its own
+                    // route now (settings2/SandboxRoot) instead of landing on
+                    // the generic Runtime page. RuntimePage stays reachable
+                    // via its Feature key; this door opens the sandbox facts.
+                    Route.Sandbox -> com.example.shiina.settings2.SandboxRoot(onBack = { pop() })
                     // Connect hub (checklist #84/#103/#104/#105): all four former
                     // pages mount the one hub; the route enums stay as aliases
                     // so deep links / open_* commands keep resolving.
@@ -1396,9 +1401,24 @@ fun ShiinaRoot() {
                     Route.About -> AboutPage(BuildConfig.VERSION_NAME, BuildConfig.GIT_HASH, onBack = { pop() }, onLicenses = { push(Route.Licenses) }, onPlaceholder = { push(Route.Feature, it) })
                     Route.Licenses -> LicensesPage(onBack = { pop() })
                     Route.Feature -> {
-                        val feature = when (entry.param) {
+                        // Polish (P225 coarse host targets + in-page focus):
+                        // the param may carry a `#`-separated suffix:
+                        //  - channel id (`Messaging channels#telegram`) opens
+                        //    that channel editor directly;
+                        //  - a focus key (`<feature>#focus:<key>`) is consumed
+                        //    by the page via [featureFocus] below and by the
+                        //    dedicated mounts in ShiinaApp (Permissions/PhoneOps/
+                        //    Appearance already take focusKey params).
+                        val featureParam = entry.param
+                        val featureKey = featureParam.substringBefore('#')
+                        val featureChannel = featureParam.substringAfter('#', "")
+                            .takeUnless { it.startsWith("focus:") }
+                        val featureFocus = featureParam.substringAfterLast('#')
+                            .takeIf { it.startsWith("focus:") }
+                            ?.removePrefix("focus:")
+                        val feature = when (featureKey) {
                             "Update" -> "Update"
-                            else -> entry.param
+                            else -> featureKey
                         }
                         // A5: every key routes through FeaturePage; unknown keys get its
                         // honest "not part of this build" page (settings/FeaturePages.kt).
@@ -1413,6 +1433,8 @@ fun ShiinaRoot() {
                         FeaturePage(
                             feature, settings,
                             onBack = { pop() },
+                            channelId = featureChannel.takeIf { it.isNotBlank() },
+                            focusKey = featureFocus,
                             // P146 "write this down" from Settings > Skills:
                             // draft from the live chat's last user message
                             // and land on the chat page with it in the composer.
@@ -1471,6 +1493,8 @@ fun ShiinaRoot() {
                         } else {
                             FeaturePage(
                                 feature, settings, onBack = { pop() },
+                                channelId = featureChannel.takeIf { it.isNotBlank() },
+                                focusKey = featureFocus,
                                 onOpenAddProvider = { push(Route.AddProvider) },
                                 onOpenFeature = { key -> push(Route.Feature, key) },
                                 onOpenRole = { push(Route.RolePicker, it) },
