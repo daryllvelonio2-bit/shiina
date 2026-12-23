@@ -400,7 +400,7 @@ fun RadioRow(title: String, subtitle: String? = null, selected: Boolean, enabled
 fun SelectChip(text: String, selected: Boolean, onClick: () -> Unit) {
     val c = LocalShiinaColors.current
     Box(
-        modifier = Modifier.height(34.dp).clip(RoundedCornerShape(17.dp))
+        modifier = Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(17.dp))
             .testTag("settings/chip/${text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}")
             .semantics(mergeDescendants = true) {
                 role = Role.RadioButton
@@ -418,7 +418,12 @@ fun SelectChip(text: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 fun ProgressDots(current: Int, total: Int = 3) {
     val c = LocalShiinaColors.current
-    Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+    Row(
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+            stateDescription = "Step ${current + 1} of $total"
+        },
+    ) {
         repeat(total) { i ->
             Box(
                 Modifier.padding(horizontal = 3.dp)
@@ -444,14 +449,14 @@ fun StatusPill(text: String, tone: ValueTone = ValueTone.Plain) {
         ValueTone.Plain -> c.fill to c.ink2
     }
     Box(
-        modifier = Modifier.height(24.dp).clip(RoundedCornerShape(12.dp)).background(bg)
-            .padding(horizontal = 9.dp),
+        modifier = Modifier.heightIn(min = 24.dp).clip(RoundedCornerShape(12.dp)).background(bg)
+            .padding(horizontal = 9.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text,
             style = ShiinaType.Micro.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
-            color = fg, maxLines = 1,
+            color = fg,
         )
     }
 }
