@@ -46,6 +46,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -125,6 +126,7 @@ fun ChatScreen(
     var showUsage by rememberSaveable { mutableStateOf(false) }
     var showSkills by rememberSaveable { mutableStateOf(false) }
     var showDeskTasks by rememberSaveable { mutableStateOf(false) }
+    var showQueue by rememberSaveable { mutableStateOf(false) }
     var takeoverVisible by rememberSaveable { mutableStateOf(false) }
     var composerNote by rememberSaveable { mutableStateOf<String?>(null) }
     // P91/P92 replace guard: filling a saved task over a non-empty draft asks first.
@@ -313,10 +315,14 @@ fun ChatScreen(
     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
     var atEndBeforeIme by remember { mutableStateOf(false) }
     // IMP-164: in-chat full-text search + pinned filter. Pinned messages
-    // always stay visible; other items filter to text matches.
+    // always stay visible; other items filter to text matches. The search
+    // bar jumps between matching turns, highlights the current match, and
+    // the pinned chip in the header scrolls to the pinned message.
     var chatSearchOpen by rememberSaveable { mutableStateOf(false) }
     var chatSearchQuery by rememberSaveable { mutableStateOf("") }
     var chatPinsVersion by remember { mutableStateOf(0) }
+    var chatSearchIndex by remember { mutableStateOf(-1) }
+    var chatHighlightedId by remember { mutableStateOf<String?>(null) }
     val pinnedIds = remember(conversationId, chatPinsVersion) {
         ChatPins.load(context, conversationId)
     }
@@ -329,6 +335,44 @@ fun ChatScreen(
                 else -> false
             }
         }
+    }
+    // IMP-164: matching turns in visible order for the search bar jumps.
+    val searchMatches = remember(visibleItems, chatSearchQuery, pinnedIds) {
+        val pairs = visibleItems.map { item ->
+            when (item) {
+                is ChatItem.Msg -> item.msg.id to item.msg.text
+                is ChatItem.Task -> item.card.id to item.card.title
+                else -> "" to ""
+            }
+        }
+        ChatPins.matchingIndices(pairs, chatSearchQuery, pinnedIds)
+    }
+    fun jumpToMatch(visibleIndex: Int) {
+        if (visibleIndex < 0) return
+        chatSearchIndex = visibleIndex
+        val item = visibleItems.getOrNull(visibleIndex)
+        chatHighlightedId = when (item) {
+            is ChatItem.Msg -> item.msg.id
+            is ChatItem.Task -> item.card.id
+            else -> null
+        }
+        scope.launch {
+            runCatching { listState.animateScrollToItem(visibleIndex) }
+        }
+    }
+    fun jumpToNextMatch() {
+        val next = ChatPins.nextMatch(searchMatches, chatSearchIndex)
+        if (next >= 0) jumpToMatch(next)
+    }
+    fun jumpToPrevMatch() {
+        val prev = ChatPins.prevMatch(searchMatches, chatSearchIndex)
+        if (prev >= 0) jumpToMatch(prev)
+    }
+    fun jumpToPinned() {
+        val pinnedIndex = visibleItems.indexOfFirst {
+            it is ChatItem.Msg && it.msg.id in pinnedIds
+        }
+        if (pinnedIndex >= 0) jumpToMatch(pinnedIndex)
     }
     // IMP-011: precomputed per-visible-row derivations, keyed in the same
     // pass as the search filter so indices always refer to visibleItems
@@ -467,7 +511,13 @@ fun ChatScreen(
                     }
                     when (item) {
                         is ChatItem.Msg -> if (item.msg.role == Role.User) {
-                            Column {
+                            Column(
+                                Modifier.then(
+                                    if (item.msg.id == chatHighlightedId) {
+                                        Modifier.background(c.accentSoft.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                    } else Modifier,
+                                ),
+                            ) {
                                 // The attribution line names who handed this turn over:
                                 // a computer, a channel or a schedule (never a phone turn).
                                 UserTurn(item.msg, state, source = visibleSources[index])
@@ -484,7 +534,13 @@ fun ChatScreen(
                                 }
                                 ScreenMessageRows(enriched, workspaceDir)
                             }
-                        } else Column {
+                        } else Column(
+                            Modifier.then(
+                                if (item.msg.id == chatHighlightedId) {
+                                    Modifier.background(c.accentSoft.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                } else Modifier,
+                            ),
+                        ) {
                             AssistantTurn(item.msg, onUndoMemory = state::undoMemory, state = state, onOpenRunDetail = onOpenRunDetail)
                             // IMP-165: < n/m > alternative switcher for this answer.
                             AltSwitcherRow(state, altTurnIndex[index])
@@ -575,6 +631,7 @@ fun ChatScreen(
             onVoiceHistory = { (onOpenVoiceHistory ?: { onMenuAction("Voice chat history") })() },
             onVoiceSettings = { (onOpenVoiceSettings ?: { onMenuAction("Voice chat settings") })() },
             onTasksInChat = { showDeskTasks = true },
+            onQueue = { showQueue = true },
             onTerminal = { (onOpenTerminal ?: { onMenuAction("Terminal") })() },
             onExport = {
                 (onExportConversation ?: { exportConversationMarkdown(context, state.exportMarkdown()) })()
@@ -583,15 +640,74 @@ fun ChatScreen(
             modifier = Modifier.align(Alignment.TopCenter),
         )
         if (chatSearchOpen) {
-            // IMP-164: in-chat search field (pinned messages always shown).
-            Box(
+            // IMP-164: in-chat search bar with jump-between-matches. The
+            // pinned chip scrolls to the first pinned message; matches are
+            // counted and stepped with wrap-around, and the current match
+            // is highlighted in the list below.
+            Column(
                 Modifier.fillMaxWidth().statusBarsPadding().padding(top = 64.dp, start = 16.dp, end = 16.dp),
             ) {
                 com.example.shiina.ui.components.SearchField(
                     value = chatSearchQuery,
-                    onValueChange = { chatSearchQuery = it },
+                    onValueChange = { chatSearchQuery = it; chatSearchIndex = -1 },
                     placeholder = "Search in chat",
                 )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (pinnedIds.isNotEmpty()) {
+                        Surface(
+                            color = c.fill, shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.testTag("chat/pinned-chip")
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) { jumpToPinned() },
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    ShiinaIcons.Pin, contentDescription = null, tint = c.accent,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    "Pinned",
+                                    style = ShiinaType.Caption, color = c.ink2,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        if (searchMatches.isEmpty()) "No matches" else "${searchMatches.size} match${if (searchMatches.size == 1) "" else "es"}",
+                        style = ShiinaType.Caption, color = c.ink3,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "Prev", style = ShiinaType.Body, color = c.ink2,
+                        modifier = Modifier.clickable(
+                            enabled = searchMatches.isNotEmpty(),
+                            role = androidx.compose.ui.semantics.Role.Button,
+                        ) { jumpToPrevMatch() }.padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                    Text(
+                        "Next", style = ShiinaType.Body, color = c.ink2,
+                        modifier = Modifier.clickable(
+                            enabled = searchMatches.isNotEmpty(),
+                            role = androidx.compose.ui.semantics.Role.Button,
+                        ) { jumpToNextMatch() }.padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                    Icon(
+                        Icons.Filled.Close, contentDescription = "Close search", tint = c.ink3,
+                        modifier = Modifier.size(48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                            chatSearchOpen = false
+                            chatSearchQuery = ""
+                            chatSearchIndex = -1
+                            chatHighlightedId = null
+                        },
+                    )
+                }
             }
         }
 
@@ -815,6 +931,16 @@ fun ChatScreen(
             onOpenTask = { taskId -> showDeskTasks = false; onOpenRunDetail(taskId) },
         )
     }
+    if (showQueue) {
+        TaskQueueSheet(
+            state = state,
+            onDismiss = { showQueue = false },
+            onOpenConversation = { conversationId ->
+                showQueue = false
+                state.openConversation(conversationId)
+            },
+        )
+    }
 }
 
 @Composable
@@ -828,6 +954,7 @@ private fun ChatHeader(
     onVoiceHistory: () -> Unit = { onMenuAction("Voice chat history") },
     onVoiceSettings: () -> Unit = { onMenuAction("Voice chat settings") },
     onTasksInChat: () -> Unit = { onMenuAction("Tasks in this chat") },
+    onQueue: () -> Unit = { onMenuAction("Task queue") },
     onTerminal: () -> Unit = { onMenuAction("Terminal") },
     onExport: () -> Unit = { onMenuAction("Export conversation") },
     onSearchInChat: () -> Unit = {},
@@ -867,11 +994,13 @@ private fun ChatHeader(
             // the same entries for discoverability parity.
             HeaderIcon(ShiinaIcons.Terminal, "Terminal") { onTerminal() }
             HeaderIcon(ShiinaIcons.List, "Tasks in this chat") { onTasksInChat() }
+            HeaderIcon(ShiinaIcons.Clock, "Task queue") { onQueue() }
             ChatMoreMenu(
                 hasHistory = hasHistory,
                 onNewChat = onNewChat,
                 onVoiceHistory = onVoiceHistory,
                 onTasksInChat = onTasksInChat,
+                onQueue = onQueue,
                 onTerminal = onTerminal,
                 onVoiceSettings = onVoiceSettings,
                 onExport = onExport,
@@ -1048,6 +1177,167 @@ fun DeskTasksSheet(tasks: List<TaskCard>, onDismiss: () -> Unit, onOpenTask: (St
     }
 }
 
+/** IMP-169: Task Queue & Priority Manager sheet. Lists every queued
+ *  background/channel/scheduled/follow-up run across chats with
+ *  Inspect (tap -> open its conversation), Reorder (up/down within its
+ *  conversation), Promote (head of its conversation), Pause all, and
+ *  Cancel per entry. Claimed entries are already starting: shown with
+ *  no actions the core would refuse. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TaskQueueSheet(
+    state: ChatState,
+    onDismiss: () -> Unit,
+    onOpenConversation: (String) -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    val sheetState = rememberModalBottomSheetState()
+    // Recompose on worker queue edits (RAM jobs) and follow-up changes.
+    @Suppress("UNUSED_EXPRESSION") state.workerRevision
+    var entries by remember { mutableStateOf(state.queueEntries()) }
+    var expandedId by remember { mutableStateOf<String?>(null) }
+    var confirmPause by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf<String?>(null) }
+
+    fun refresh() { entries = state.queueEntries() }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = c.surface) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 640.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Task queue", style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
+                if (entries.isNotEmpty()) {
+                    TextButton(onClick = { confirmPause = true }) {
+                        Text("Pause all", color = c.bad)
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Queued work across chats. Promote puts an item first in its chat; reorder moves it one step.",
+                style = ShiinaType.Caption, color = c.ink3,
+            )
+            Spacer(Modifier.height(12.dp))
+            if (entries.isEmpty()) {
+                Text("Nothing is queued right now.", style = ShiinaType.Body, color = c.ink2)
+            } else {
+                entries.forEachIndexed { index, entry ->
+                    val expanded = expandedId == entry.id
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .clickable { expandedId = if (expanded) null else entry.id }
+                            .padding(vertical = 10.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    entry.title,
+                                    style = ShiinaType.Body, color = c.ink, maxLines = 1,
+                                )
+                                Text(
+                                    "${entry.kind} · ${entry.detail}" +
+                                        if (entry.claimed) " · starting…" else "",
+                                    style = ShiinaType.Caption, color = c.ink3, maxLines = 1,
+                                )
+                            }
+                            if (!entry.claimed) {
+                                QueueIconButton(
+                                    icon = ShiinaIcons.UpArrow,
+                                    label = "Move earlier",
+                                    enabled = index > 0,
+                                ) {
+                                    if (state.moveQueuedEntry(entry, -1)) refresh()
+                                    else note = "Could not move — it is already first in its chat."
+                                }
+                                QueueIconButton(
+                                    icon = ShiinaIcons.ChevronDown,
+                                    label = "Move later",
+                                    enabled = index < entries.lastIndex,
+                                ) {
+                                    if (state.moveQueuedEntry(entry, 1)) refresh()
+                                    else note = "Could not move — it is already last in its chat."
+                                }
+                                if (index > 0) {
+                                    TextButton(onClick = {
+                                        if (state.promoteQueuedEntry(entry)) refresh()
+                                        else note = "Could not promote — already first in its chat."
+                                    }) {
+                                        Text("Promote", color = c.accent)
+                                    }
+                                }
+                                IconButton(onClick = {
+                                    if (state.cancelQueuedEntry(entry)) refresh()
+                                    else note = "Could not cancel — it may have just started."
+                                }) {
+                                    Icon(ShiinaIcons.Close, contentDescription = "Cancel queued task", tint = c.bad)
+                                }
+                            } else {
+                                Text("Starting…", style = ShiinaType.Caption, color = c.ink3)
+                            }
+                        }
+                        if (expanded) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(entry.detail, style = ShiinaType.Caption, color = c.ink2)
+                            Spacer(Modifier.height(6.dp))
+                            TextButton(onClick = { onOpenConversation(entry.conversationId) }) {
+                                Text("Open chat", color = c.accent)
+                            }
+                        }
+                    }
+                }
+            }
+            if (note != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(note!!, style = ShiinaType.Caption, color = c.bad)
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+
+    if (confirmPause) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmPause = false },
+            containerColor = c.surface,
+            title = { Text("Pause the queue?", style = ShiinaType.Title, color = c.ink) },
+            text = {
+                Text(
+                    "This cancels every queued follow-up and worker job. Running tasks keep going.",
+                    style = ShiinaType.Body, color = c.ink2,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmPause = false
+                        val n = state.pauseAllQueued()
+                        refresh()
+                        note = "Paused $n queued item(s)."
+                    },
+                ) { Text("Pause all", color = c.bad) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmPause = false }) { Text("Keep queue", color = c.ink) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun QueueIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    IconButton(onClick = onClick, enabled = enabled) {
+        Icon(icon, contentDescription = label, tint = if (enabled) c.ink2 else c.ink3)
+    }
+}
+
 /** Minimal real export: share the markdown via the system share sheet. */
 fun exportConversationMarkdown(context: android.content.Context, markdown: String) {
     val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
@@ -1092,6 +1382,7 @@ fun ChatMoreMenu(
     onNewChat: () -> Unit,
     onVoiceHistory: () -> Unit,
     onTasksInChat: () -> Unit,
+    onQueue: () -> Unit = {},
     onTerminal: () -> Unit,
     onVoiceSettings: () -> Unit,
     onExport: () -> Unit,
@@ -1109,6 +1400,7 @@ fun ChatMoreMenu(
             ChatMoreMenuItem("Search in chat", ShiinaIcons.Search) { menuOpen = false; onSearchInChat() }
             ChatMoreMenuItem("Voice chat history", ShiinaIcons.Waveform) { menuOpen = false; onVoiceHistory() }
             ChatMoreMenuItem("Tasks in this chat", ShiinaIcons.List) { menuOpen = false; onTasksInChat() }
+            ChatMoreMenuItem("Task queue", ShiinaIcons.Clock) { menuOpen = false; onQueue() }
             ChatMoreMenuItem("Terminal", ShiinaIcons.Terminal) { menuOpen = false; onTerminal() }
             ChatMoreMenuItem("Voice chat settings", ShiinaIcons.Gear) { menuOpen = false; onVoiceSettings() }
             if (hasHistory) {

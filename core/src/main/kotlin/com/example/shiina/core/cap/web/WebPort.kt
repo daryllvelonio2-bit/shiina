@@ -30,8 +30,24 @@ data class NavResult(
 )
 
 /**
+ * IMP-170: one rendered reader block from the page's PageDigest parts.
+ * Pure data (no Compose): the reader overlay styles [heading] blocks
+ * larger, omits [folded] nav/link-list markers, and wraps [lines] as
+ * paragraphs. Produced by WebPortImpl from the same digest readPage
+ * already segments, so reader mode never re-reads the page.
+ */
+data class ReaderBlock(
+    val lines: List<String>,
+    val heading: Boolean = false,
+    val folded: Boolean = false,
+    val kind: String = "",
+)
+
+/**
  * One stretch of full-page text; [links] and [images] are (text or description, address); [nextOffset] is the next stretch's start, null when finished.
  * [quality] is the read-quality signal (present when read by [PageRead]); [netError] is the browser error code when opening the URL in a background tab failed.
+ * IMP-170: [blocks] carries the structured PageDigest parts for the
+ * reader overlay; empty for non-reader reads (rendered text is unchanged).
  */
 data class PageText(
     val url: String,
@@ -43,6 +59,7 @@ data class PageText(
     val nextOffset: Int?,
     val quality: ReadQuality? = null,
     val netError: String? = null,
+    val blocks: List<ReaderBlock> = emptyList(),
 )
 
 /** [file] is the sandbox path /workspace/downloads/<name>; [status] is done|failed|running. */

@@ -2386,6 +2386,193 @@ class ChatState(
     }
 
     /**
+     * IMP-169: one queued item for the Queue sheet. [kind] is the source
+     * in plain words ("Background", "Channel", "Scheduled", "Queued
+     * follow-up", "Worker job"). Worker jobs carry [workerId] + durable
+     * follow-up [id]; capacity-queued runs carry their registry [runKey].
+     */
+    data class QueueEntry(
+        val id: String,
+        val conversationId: String,
+        val title: String,
+        val detail: String,
+        val kind: String,
+        val workerId: String? = null,
+        val runKey: String? = null,
+        val claimed: Boolean = false,
+    )
+
+    /**
+     * IMP-169: every queued background/channel/scheduled/follow-up run
+     * across chats, in queue order: TaskService capacity queue first
+     * (the runs themselves), then pending durable follow-ups (including
+     * worker-owned next jobs), then RAM worker jobs. Claimed items are
+     * already starting — shown last with [QueueEntry.claimed] so the
+     * sheet never offers actions the core would refuse.
+     */
+    fun queueEntries(): List<QueueEntry> {
+        val out = mutableListOf<QueueEntry>()
+        TaskService.liveSnapshot()?.let { snapshot ->
+            snapshot.runs.filter { it.queued }.forEach { run ->
+                out += QueueEntry(
+                    id = run.runKey,
+                    conversationId = run.conversationId,
+                    title = run.goal.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank { "Task" },
+                    detail = run.phase,
+                    kind = "Background",
+                    runKey = run.runKey,
+                )
+            }
+        }
+        // Durable follow-ups queued behind a live run (per-conversation FIFO).
+        // The TaskCenter's queue is the one queue (FollowUpHostGlue owns the
+        // instance TaskService hands to the center); worker-owned items live
+        // in this state's own worker queue file and are appended below.
+        val followUps = TaskService.liveGlue?.queue ?: TaskService.liveCenter?.followUps
+        followUps?.changes?.value
+            ?.sortedBy { it.claimed }
+            ?.forEach { item ->
+                out += QueueEntry(
+                    id = item.id,
+                    conversationId = item.conversationId,
+                    title = item.text.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank { "Task" },
+                    detail = item.text,
+                    kind = when {
+                        item.workerOwned -> "Worker job"
+                        item.channelPeer != null -> "Channel"
+                        item.provenance.origin.name == "Trigger" -> "Scheduled"
+                        else -> "Queued follow-up"
+                    },
+                    workerId = item.conversationId.takeIf { item.workerOwned },
+                    claimed = item.claimed,
+                )
+            }
+        workerQueue().changes.value
+            .sortedBy { it.claimed }
+            .forEach { item ->
+                out += QueueEntry(
+                    id = item.id,
+                    conversationId = item.conversationId,
+                    title = item.text.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank { "Task" },
+                    detail = item.text,
+                    kind = "Worker job",
+                    workerId = item.conversationId,
+                    claimed = item.claimed,
+                )
+            }
+        // RAM worker jobs (persist-failed fallback) keep their order after
+        // the durable ones for that worker.
+        workerQueuedRam.forEach { (workerId, jobs) ->
+            jobs.forEachIndexed { index, text ->
+                out += QueueEntry(
+                    id = "ram:$workerId:$index",
+                    conversationId = workerId,
+                    title = text.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank { "Task" },
+                    detail = text,
+                    kind = "Worker job",
+                    workerId = workerId,
+                )
+            }
+        }
+        return out
+    }
+
+    /** IMP-169: cancel one queued entry by id (capacity run, follow-up, or RAM worker job). */
+    fun cancelQueuedEntry(entry: QueueEntry): Boolean {
+        val runKey = entry.runKey
+        if (runKey != null) {
+            return TaskService.cancel(appContext.applicationContext, runKey)
+        }
+        val workerId = entry.workerId
+        if (workerId != null) {
+            // Index spans durable-then-RAM, same as cancelQueuedWorkerJob.
+            val durable = workerQueue().pendingFor(workerId)
+            val durableIndex = durable.indexOfFirst { it.id == entry.id }
+            if (durableIndex >= 0) {
+                cancelQueuedWorkerJob(workerId, durableIndex)
+                return true
+            }
+            if (entry.id.startsWith("ram:")) {
+                val ramIndex = entry.id.substringAfterLast(':').toIntOrNull() ?: return false
+                cancelQueuedWorkerJob(workerId, durable.size + ramIndex)
+                return true
+            }
+            return false
+        }
+        val glue = TaskService.liveGlue
+        val cancelled = glue?.cancel(entry.id)
+        return if (cancelled != null) true else TaskService.liveCenter?.cancelFollowUp(entry.id) ?: false
+    }
+
+    /** IMP-169: move one queued entry within its conversation (delta -1 = earlier). */
+    fun moveQueuedEntry(entry: QueueEntry, delta: Int): Boolean {
+        val runKey = entry.runKey
+        if (runKey != null) {
+            return TaskService.moveQueued(appContext.applicationContext, runKey, delta)
+        }
+        val workerId = entry.workerId
+        if (workerId != null) {
+            if (entry.id.startsWith("ram:")) {
+                val ram = workerQueuedRam[workerId] ?: return false
+                val ramIndex = entry.id.substringAfterLast(':').toIntOrNull() ?: return false
+                val target = ramIndex + delta
+                if (ramIndex !in ram.indices || target !in ram.indices) return false
+                val item = ram.removeAt(ramIndex)
+                ram.add(target, item)
+                bumpWorkerRevision()
+                return true
+            }
+            val moved = workerQueue().move(entry.id, delta)
+            if (moved) bumpWorkerRevision()
+            return moved
+        }
+        val queue = TaskService.liveGlue?.queue ?: TaskService.liveCenter?.followUps ?: return false
+        return queue.move(entry.id, delta)
+    }
+
+    /** IMP-169: promote one queued entry to the head of its conversation's queue. */
+    fun promoteQueuedEntry(entry: QueueEntry): Boolean {
+        val runKey = entry.runKey
+        if (runKey != null) {
+            return TaskService.promoteQueued(appContext.applicationContext, runKey)
+        }
+        val workerId = entry.workerId
+        if (workerId != null) {
+            if (entry.id.startsWith("ram:")) {
+                val ram = workerQueuedRam[workerId] ?: return false
+                val ramIndex = entry.id.substringAfterLast(':').toIntOrNull() ?: return false
+                if (ramIndex !in ram.indices || ramIndex == 0) return false
+                val item = ram.removeAt(ramIndex)
+                ram.add(0, item)
+                bumpWorkerRevision()
+                return true
+            }
+            val promoted = workerQueue().promote(entry.id)
+            if (promoted) bumpWorkerRevision()
+            return promoted
+        }
+        val queue = TaskService.liveGlue?.queue ?: TaskService.liveCenter?.followUps ?: return false
+        return queue.promote(entry.id)
+    }
+
+    /** IMP-169: pause the whole queue — cancel every pending follow-up (capacity runs keep their registry rows; cancelling them is per-entry). */
+    fun pauseAllQueued(): Int {
+        var count = 0
+        val queue = TaskService.liveGlue?.queue ?: TaskService.liveCenter?.followUps
+        queue?.changes?.value?.filter { !it.claimed }?.forEach { item ->
+            if (queue.cancel(item.id) != null) count++
+        }
+        // Worker-owned durable items live in this state's worker queue.
+        workerQueue().changes.value.filter { !it.claimed }.forEach { item ->
+            if (workerQueue().cancel(item.id) != null) count++
+        }
+        workerQueuedRam.values.forEach { count += it.size }
+        workerQueuedRam.clear()
+        bumpWorkerRevision()
+        return count
+    }
+
+    /**
      * The most recent task card in this conversation, finished or not.
      * The agent-screen PiP falls back to this after a turn ends, so the
      * screen stays visible (and tappable into its run detail) while the

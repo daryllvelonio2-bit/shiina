@@ -92,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import com.example.shiina.core.ChatLogic
 import com.example.shiina.core.chat.AttachmentNames
 import com.example.shiina.settings.SkillsRegistry
+import com.example.shiina.settings.ModelProfiles
 import com.example.shiina.setup.VoiceInputController
 import com.example.shiina.ui.components.RadioRow
 import com.example.shiina.tasks.BlanksEngine
@@ -1403,6 +1404,45 @@ fun NextTurnSheet(
                 style = ShiinaType.Caption, color = c.ink3,
             )
             Spacer(Modifier.height(12.dp))
+            // IMP-162: 1-tap model presets (Main+Light+Vision+effort+persona).
+            // Applying writes the whole preset atomically before this returns.
+            val presetContext = LocalContext.current
+            var presetTick by remember { mutableStateOf(0) }
+            Text("PRESETS", style = ShiinaType.Label, color = c.ink3)
+            Spacer(Modifier.height(6.dp))
+            Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
+                Column {
+                    val profiles = remember(presetTick) { ModelProfiles.load(presetContext) }
+                    profiles.forEachIndexed { idx, profile ->
+                        val subtitle = listOfNotNull(
+                            profile.mainModel,
+                            profile.lightModel,
+                            profile.visionModel,
+                            profile.personaName,
+                        ).joinToString(" · ").ifBlank { "Default picks" }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                ModelProfiles.apply(presetContext, profile)
+                                presetTick++
+                                // Reflect the preset's main/effort in this sheet at once.
+                                onPickModel(profile.mainModel)
+                                profile.efforts[com.example.shiina.core.model.ModelRole.Main]?.let { onPickEffort(it) }
+                            }.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(profile.name, style = ShiinaType.Body, color = c.ink)
+                                Text(subtitle, style = ShiinaType.Caption, color = c.ink3)
+                            }
+                            Text("Apply", style = ShiinaType.Body, color = c.accent)
+                        }
+                        if (idx < profiles.lastIndex) {
+                            Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.hair))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
             Text("MODEL", style = ShiinaType.Label, color = c.ink3)
             Spacer(Modifier.height(6.dp))
             Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {

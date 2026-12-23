@@ -211,6 +211,34 @@ class TaskCenter<R : Any>(
     }
 
     @Synchronized fun cancelFollowUp(id: String): Boolean = followUps.cancel(id) != null
+
+    /**
+     * IMP-169 queue manager: move one queued run one step within the
+     * capacity queue (delta -1 = earlier). Running runs are never moved.
+     * Returns false when the run is not queued or the move would leave
+     * the queue bounds.
+     */
+    @Synchronized
+    fun moveQueued(run: R, delta: Int): Boolean {
+        if (delta == 0) return false
+        val from = queued.indexOfFirst { it === run }
+        if (from < 0) return false
+        val to = from + delta
+        if (to !in queued.indices) return false
+        queued.removeAt(from)
+        queued.add(to, run)
+        return true
+    }
+
+    /** IMP-169 queue manager: move one queued run to the head of the capacity queue. */
+    @Synchronized
+    fun promoteQueued(run: R): Boolean {
+        val from = queued.indexOfFirst { it === run }
+        if (from <= 0) return false
+        queued.removeAt(from)
+        queued.add(0, run)
+        return true
+    }
 }
 
 /** Legacy name from the migration period; existing callers and tests may still gradually move to TaskCenter. */

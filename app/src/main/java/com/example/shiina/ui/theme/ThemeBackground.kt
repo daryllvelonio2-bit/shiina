@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.theme.Appearance
@@ -34,6 +35,9 @@ object ThemeStore {
     private const val KEY_ACCENT = "accent"
     private const val KEY_HAS_IMAGE = "has_image"
     private const val KEY_BLUR_DP = "blur_dp"
+    private const val KEY_CROP_ZOOM = "crop_zoom"
+    private const val KEY_DIM_EXTRA = "dim_extra"
+    private const val KEY_SCRIM_EXTRA = "scrim_extra"
     private const val IMAGE_NAME = "custom_bg.img"
 
     private fun prefs(context: Context) =
@@ -84,10 +88,38 @@ object ThemeStore {
 
     /** IMP-161 background blur (dp, 0..24). */
     fun loadBlurDp(context: Context): Float =
-        prefs(context).getFloat(KEY_BLUR_DP, 0f).coerceIn(0f, 24f)
+        Appearance.clampBlurDp(prefs(context).getFloat(KEY_BLUR_DP, 0f))
 
     fun saveBlurDp(context: Context, dp: Float) {
-        prefs(context).edit().putFloat(KEY_BLUR_DP, dp.coerceIn(0f, 24f)).apply()
+        prefs(context).edit().putFloat(KEY_BLUR_DP, Appearance.clampBlurDp(dp)).apply()
+    }
+
+    /** IMP-161 studio sliders: extra independent UI dimension preference (persisted storage only). */
+    fun loadStudioFloat(context: Context, key: String, default: Float): Float =
+        prefs(context).getFloat(key, default)
+
+    /** IMP-161 crop zoom (1.0 fill .. 3.0), persisted. */
+    fun loadCropZoom(context: Context): Float =
+        Appearance.clampCropZoom(prefs(context).getFloat(KEY_CROP_ZOOM, 1f))
+
+    fun saveCropZoom(context: Context, zoom: Float) {
+        prefs(context).edit().putFloat(KEY_CROP_ZOOM, Appearance.clampCropZoom(zoom)).apply()
+    }
+
+    /** IMP-161 dim slider: extra scrim alpha on top of the automatic one (0..1). */
+    fun loadDimExtra(context: Context): Float =
+        prefs(context).getFloat(KEY_DIM_EXTRA, 0f).coerceIn(0f, 1f)
+
+    fun saveDimExtra(context: Context, dim: Float) {
+        prefs(context).edit().putFloat(KEY_DIM_EXTRA, dim.coerceIn(0f, 1f)).apply()
+    }
+
+    /** IMP-161 scrim slider: user bump applied over the automatic scrim (0..1). */
+    fun loadScrimExtra(context: Context): Float =
+        prefs(context).getFloat(KEY_SCRIM_EXTRA, 0f).coerceIn(0f, 1f)
+
+    fun saveScrimExtra(context: Context, extra: Float) {
+        prefs(context).edit().putFloat(KEY_SCRIM_EXTRA, extra.coerceIn(0f, 1f)).apply()
     }
 }
 
@@ -156,18 +188,49 @@ fun rememberCustomBackground(
 }
 
 /** Root background: cropped custom image under a readability scrim. Draws nothing without an image.
- *  IMP-161: [blurDp] softens the photo itself (live, from Appearance). */
+ *  IMP-161: [blurDp] softens the photo itself (live, from Appearance). On
+ *  API 31+ the blur runs through a RenderEffect (the platform blur path);
+ *  below that the Compose blur modifier is used when the platform supports
+ *  it, and otherwise the image draws unblurred (graceful fallback). */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-fun AppBackground(bitmap: ImageBitmap?, scrim: Color, modifier: Modifier = Modifier, blurDp: Float = 0f) {
+fun AppBackground(
+    bitmap: ImageBitmap?,
+    scrim: Color,
+    modifier: Modifier = Modifier,
+    blurDp: Float = 0f,
+    cropZoom: Float = 1f,
+) {
     Box(modifier.fillMaxSize()) {
         if (bitmap != null) {
+            val zoom = Appearance.clampCropZoom(cropZoom)
+            val scale = ContentScale.Crop
+            var imageModifier = Modifier.fillMaxSize()
+            if (blurDp > 0f) {
+                imageModifier = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    // API 31+: RenderEffect blur, the platform rendering path.
+                    imageModifier.graphicsLayer {
+                        renderEffect = android.graphics.RenderEffect.createBlurEffect(
+                            blurDp, blurDp, android.graphics.Shader.TileMode.CLAMP,
+                        )
+                    }
+                } else {
+                    // Below API 31: Compose blur where available; Modifier.blur
+                    // itself no-ops on unsupported platforms.
+                    imageModifier.blur(blurDp.dp)
+                }
+            }
+            if (zoom > 1f) {
+                imageModifier = imageModifier.graphicsLayer {
+                    scaleX = zoom
+                    scaleY = zoom
+                }
+            }
             Image(
                 bitmap = bitmap,
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize()
-                    .then(if (blurDp > 0f) Modifier.blur(blurDp.dp) else Modifier),
-                contentScale = ContentScale.Crop,
+                modifier = imageModifier,
+                contentScale = scale,
             )
             Box(Modifier.fillMaxSize().background(scrim))
         }

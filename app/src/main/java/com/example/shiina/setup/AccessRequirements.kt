@@ -235,3 +235,63 @@ fun essentialGrantedCount(rows: List<AccessRowState>): Int =
 
 fun essentialTotal(rows: List<AccessRowState>): Int =
     rows.count { it.requirement.group == AccessGroup.Essential }
+
+// --- IMP-163 Readiness Dashboard ---------------------------------------------
+// Pure grouping of the same access rows by the capability they enable, so
+// the setup page and the self-check page share one readiness model. Every
+// requirement belongs to exactly one capability; rows hidden by
+// evaluateAccessRows (not applicable on this device) never appear.
+
+/** Capability a group of access rows enables (IMP-163 dashboard headings). */
+enum class ReadinessCapability(val label: String) {
+    Chat("Chat"),
+    PhoneControl("Phone Control"),
+    AiCalls("AI Calls"),
+    BackgroundSchedules("Background Schedules"),
+}
+
+/** Capability for a requirement id; unknown ids fall back to Chat. Pure. */
+fun readinessCapability(requirementId: String): ReadinessCapability = when (requirementId) {
+    "notifications" -> ReadinessCapability.Chat
+    "microphone" -> ReadinessCapability.AiCalls
+    "exact_alarms", "battery" -> ReadinessCapability.BackgroundSchedules
+    "overlay", "notification_access", "usage_access", "install_apps", "accessibility" ->
+        ReadinessCapability.PhoneControl
+    "messages", "call_log", "contacts", "calendar", "location", "media", "phone_bluetooth" ->
+        ReadinessCapability.PhoneControl
+    else -> ReadinessCapability.Chat
+}
+
+/** What still works without a capability (shown in the Fix-next flow). Pure. */
+fun withoutCapabilityText(capability: ReadinessCapability): String = when (capability) {
+    ReadinessCapability.Chat ->
+        "Without these, chat still works — you just miss task progress and call notices."
+    ReadinessCapability.PhoneControl ->
+        "Without these, chat and answers still work; Shiina answers from what you type instead of doing it on the phone."
+    ReadinessCapability.AiCalls ->
+        "Without the microphone, typing chat and phone tasks still work; voice input and AI calls stay off."
+    ReadinessCapability.BackgroundSchedules ->
+        "Without these, scheduled tasks still run when Shiina is open; they may fire late or not at all in the background."
+}
+
+/** One capability's rows plus its ready count. Pure. */
+data class ReadinessGroup(val capability: ReadinessCapability, val rows: List<AccessRowState>) {
+    val granted: Int get() = rows.count { it.state == AccessState.On }
+    val total: Int get() = rows.size
+    val missing: List<AccessRowState> get() = rows.filter { it.state != AccessState.On }
+}
+
+/** Rows grouped by capability, in dashboard order; empty groups omitted. Pure. */
+fun readinessGroups(rows: List<AccessRowState>): List<ReadinessGroup> =
+    ReadinessCapability.entries.mapNotNull { capability ->
+        val groupRows = rows.filter { readinessCapability(it.requirement.id) == capability }
+        if (groupRows.isEmpty()) null else ReadinessGroup(capability, groupRows)
+    }
+
+/** Overall readiness as a percentage (0 when there are no visible rows). Pure. */
+fun readinessPercent(rows: List<AccessRowState>): Int =
+    if (rows.isEmpty()) 0 else (grantedCount(rows) * 100 / rows.size)
+
+/** Missing rows in Fix-next order (dashboard order, then row order). Pure. */
+fun fixNextRows(rows: List<AccessRowState>): List<AccessRowState> =
+    readinessGroups(rows).flatMap { it.missing }

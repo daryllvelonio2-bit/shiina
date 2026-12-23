@@ -28,9 +28,11 @@ class CapsuleShortcutsPrefsTest {
         assertEquals("VOICE_CALL", CapsuleShortcutsPrefs.SLOT_VOICE_CALL)
         assertEquals("TEACH", CapsuleShortcutsPrefs.SLOT_TEACH)
         assertEquals("OPEN_SHIINA", CapsuleShortcutsPrefs.SLOT_OPEN_SHIINA)
+        assertEquals("ASK_SCREEN", CapsuleShortcutsPrefs.SLOT_ASK_SCREEN)
+        assertEquals("CLIPBOARD_ASK", CapsuleShortcutsPrefs.SLOT_CLIPBOARD_ASK)
         assertEquals("HIDE", CapsuleShortcutsPrefs.SLOT_HIDE)
         assertEquals(
-            listOf("NEW_CHAT", "VOICE_CALL", "TEACH", "OPEN_SHIINA", "HIDE"),
+            listOf("NEW_CHAT", "VOICE_CALL", "TEACH", "OPEN_SHIINA", "ASK_SCREEN", "CLIPBOARD_ASK", "HIDE"),
             CapsuleShortcutsPrefs.FIXED_SLOT_IDS,
         )
     }
@@ -41,6 +43,8 @@ class CapsuleShortcutsPrefsTest {
         assertEquals("Voice call", CapsuleShortcutsPrefs.labelFor("VOICE_CALL"))
         assertEquals("Teach", CapsuleShortcutsPrefs.labelFor("TEACH"))
         assertEquals("Open Shiina", CapsuleShortcutsPrefs.labelFor("OPEN_SHIINA"))
+        assertEquals("Ask Screen", CapsuleShortcutsPrefs.labelFor("ASK_SCREEN"))
+        assertEquals("Clipboard Ask", CapsuleShortcutsPrefs.labelFor("CLIPBOARD_ASK"))
         assertEquals("Hide", CapsuleShortcutsPrefs.labelFor("HIDE"))
     }
 

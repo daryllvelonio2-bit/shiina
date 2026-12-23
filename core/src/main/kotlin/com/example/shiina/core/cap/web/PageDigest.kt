@@ -160,6 +160,44 @@ object PageDigest {
     /** Assembled result; [folded] counts blocks folded this round. */
     data class Rendered(val text: String, val links: List<Pair<String, String>>, val folded: Int)
 
+    /**
+     * IMP-170: the digest parts as reader blocks (paragraphs/headings),
+     * reusing the same fold decision as [render]. Folded landmark/link
+     * blocks become one [ReaderBlock] flagged folded (their lines hold
+     * the single collapsed marker line) so the reader overlay can omit
+     * them instead of printing `<<collapsed ...>>` into the article.
+     * Short standalone lines that read as headings (no terminal
+     * punctuation, under 90 chars) stay headings.
+     */
+    fun readerBlocks(d: Digest, unfold: Boolean): List<ReaderBlock> {
+        val folded = if (unfold) emptySet() else foldSet(d.parts)
+        val out = mutableListOf<ReaderBlock>()
+        var groupIndex = -1
+        for (p in d.parts) when (p) {
+            is Part.Line -> {
+                val text = p.text.trim()
+                if (text.isNotEmpty()) {
+                    val heading = text.length in 3..90 &&
+                        text.lastOrNull() !in charArrayOf('.', ',', ';', ':', '!', '?')
+                    out += ReaderBlock(listOf(text), heading = heading)
+                }
+            }
+            is Part.Group -> {
+                groupIndex++
+                if (groupIndex in folded) {
+                    out += ReaderBlock(listOf(collapsed(p)), folded = true, kind = p.kind)
+                } else if (p.lines.isNotEmpty()) {
+                    out += ReaderBlock(p.lines, kind = p.kind)
+                }
+            }
+        }
+        // Dialogs lead the rendered body; mirror them as folded blocks so
+        // the reader keeps the same opening (overlay text, not article).
+        val dialogs = d.dialogs.flatten().filter { it.isNotBlank() }
+        return if (dialogs.isEmpty()) out else
+            listOf(ReaderBlock(dialogs, folded = true, kind = "dialog")) + out
+    }
+
     // ---------- Parsing ----------
 
     fun parse(o: JsonObject): Digest {

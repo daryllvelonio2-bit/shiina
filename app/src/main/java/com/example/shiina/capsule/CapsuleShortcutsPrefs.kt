@@ -41,6 +41,8 @@ object CapsuleShortcutsPrefs {
         SLOT_VOICE_CALL,
         SLOT_TEACH,
         SLOT_OPEN_SHIINA,
+        SLOT_ASK_SCREEN,
+        SLOT_CLIPBOARD_ASK,
         SLOT_HIDE,
     )
 
@@ -175,6 +177,8 @@ object CapsuleShortcutsPrefs {
         slotId == SLOT_VOICE_CALL -> "Voice call"
         slotId == SLOT_TEACH -> "Teach"
         slotId == SLOT_OPEN_SHIINA -> "Open Shiina"
+        slotId == SLOT_ASK_SCREEN -> "Ask Screen"
+        slotId == SLOT_CLIPBOARD_ASK -> "Clipboard Ask"
         slotId == SLOT_HIDE -> "Hide"
         slotId.startsWith(SAVED_TASK_PREFIX) ->
             slotId.removePrefix(SAVED_TASK_PREFIX).trim().ifBlank { "Saved task" }
@@ -185,5 +189,7 @@ object CapsuleShortcutsPrefs {
     const val SLOT_VOICE_CALL = "VOICE_CALL"
     const val SLOT_TEACH = "TEACH"
     const val SLOT_OPEN_SHIINA = "OPEN_SHIINA"
+    const val SLOT_ASK_SCREEN = "ASK_SCREEN"
+    const val SLOT_CLIPBOARD_ASK = "CLIPBOARD_ASK"
     const val SLOT_HIDE = "HIDE"
 }

@@ -40,4 +40,45 @@ object ChatPins {
 
     fun isPinned(context: Context, conversationId: String, messageId: String): Boolean =
         messageId in load(context, conversationId)
+
+    /**
+     * IMP-164 pure search helpers (no Android types beyond the inputs):
+     * which visible turns match [query] (pinned turns stay visible), the
+     * next match after [current], and whether a turn contains the query.
+     */
+    fun matches(text: String, query: String): Boolean {
+        val q = query.trim().lowercase()
+        return q.isEmpty() || text.lowercase().contains(q)
+    }
+
+    /** Visible indices whose text matches a plain text list; pinned stays. Pure.
+
+[tool argument clipped when replayed: middle omitted]
+
+Matching visible indices when pairs are (id, text): pinned ids always
+     * included even when their text does not match. Pure. */
+    fun matchingIndices(
+        texts: List<Pair<String, String>>,
+        query: String,
+        pinnedIds: Set<String>,
+    ): List<Int> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return emptyList()
+        return texts.mapIndexedNotNull { index, (id, text) ->
+            // texts are (messageId, text) pairs in visible order.
+            if (id in pinnedIds || text.lowercase().contains(q)) index else null
+        }
+    }
+
+    /** Next match strictly after [current], wrapping at the end; -1 when none. Pure. */
+    fun nextMatch(matches: List<Int>, current: Int): Int {
+        if (matches.isEmpty()) return -1
+        return matches.firstOrNull { it > current } ?: matches.first()
+    }
+
+    /** Previous match strictly before [current], wrapping at the start; -1 when none. Pure. */
+    fun prevMatch(matches: List<Int>, current: Int): Int {
+        if (matches.isEmpty()) return -1
+        return matches.lastOrNull { it < current } ?: matches.last()
+    }
 }

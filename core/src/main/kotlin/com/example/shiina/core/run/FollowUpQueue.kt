@@ -227,6 +227,57 @@ class FollowUpQueue(private val store: FollowUpQueueStore = MemoryFollowUpQueueS
     fun pendingFor(conversationId: String): List<QueuedFollowUp> =
         _changes.value.filter { it.conversationId == conversationId && !it.claimed }
 
+    /**
+     * IMP-169 queue manager: move one unclaimed item within its own
+     * conversation's pending order (delta -1 = earlier). FIFO across
+     * conversations is untouched — claimNext still picks per-conversation
+     * heads. Persisted like every other mutation; false when the item is
+     * missing, claimed, or the move would leave its conversation.
+     */
+    @Synchronized
+    fun move(id: String, delta: Int): Boolean {
+        if (delta == 0) return false
+        val current = _changes.value
+        val from = current.indexOfFirst { it.id == id && !it.claimed }
+        if (from < 0) return false
+        val conversationId = current[from].conversationId
+        val pending = current.withIndex()
+            .filter { it.value.conversationId == conversationId && !it.value.claimed }
+            .map { it.index }
+        val position = pending.indexOf(from)
+        val targetPosition = position + delta
+        if (targetPosition !in pending.indices) return false
+        val to = pending[targetPosition]
+        val next = current.toMutableList()
+        val item = next.removeAt(from)
+        // Removing `from` shifts every later index down by one. Backward
+        // (delta < 0): insert at the neighbour's original index lands
+        // before it. Forward (delta > 0): insert at the neighbour's
+        // original index lands after it in the shortened list. Either
+        // way the item swaps exactly one pending neighbour.
+        next.add(to, item)
+        return publish(next)
+    }
+
+    /**
+     * IMP-169 queue manager: promote one unclaimed item to the head of
+     * its conversation's pending order (the next job to run there).
+     * Persisted; false when missing/claimed or already at the head.
+     */
+    @Synchronized
+    fun promote(id: String): Boolean {
+        val current = _changes.value
+        val from = current.indexOfFirst { it.id == id && !it.claimed }
+        if (from < 0) return false
+        val conversationId = current[from].conversationId
+        val head = current.indexOfFirst { it.conversationId == conversationId && !it.claimed }
+        if (head < 0 || head == from) return false
+        val next = current.toMutableList()
+        val item = next.removeAt(from)
+        next.add(head, item)
+        return publish(next)
+    }
+
     @Synchronized
     fun containsId(id: String): Boolean = _changes.value.any { it.id == id }
 

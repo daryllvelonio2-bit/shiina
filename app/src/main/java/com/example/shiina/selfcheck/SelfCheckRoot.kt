@@ -14,7 +14,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.runtime.DisposableEffect
+import com.example.shiina.setup.rememberAccessRows
+import com.example.shiina.setup.readinessGroups
+import com.example.shiina.setup.readinessPercent
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -53,6 +60,18 @@ fun SelfCheckRoot(
     var runId by remember { mutableStateOf(0) }
     val rows = remember(context, runId) { SelfCheckRunner.run(context) }
     var copiedNote by remember { mutableStateOf<String?>(null) }
+    // IMP-163: the readiness dashboard shares the setup page's live rows;
+    // re-reading on resume keeps the score current after returning from a
+    // system settings page.
+    val accessRows = rememberAccessRows()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, runId) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) runId++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     fun diagnosticsText(): String = SelfCheckRunner.reportText(rows)
 
@@ -78,6 +97,30 @@ fun SelfCheckRoot(
             style = ShiinaType.Caption, color = c.ink3,
             modifier = Modifier.padding(vertical = 8.dp),
         )
+        // IMP-163 Readiness Dashboard: score % plus checks grouped by the
+        // capability they enable, above the full self-check list.
+        val percent = readinessPercent(accessRows)
+        Text(
+            "Ready: $percent%",
+            style = ShiinaType.Title, color = c.ink, modifier = Modifier.padding(vertical = 4.dp),
+        )
+        readinessGroups(accessRows).forEach { group ->
+            GroupLabel("${group.capability.label} · ${group.granted} of ${group.total} ready")
+            GroupCard {
+                group.rows.forEachIndexed { idx, row ->
+                    val on = row.state == com.example.shiina.setup.AccessState.On
+                    ListRow(
+                        title = row.requirement.title,
+                        subtitle = row.requirement.subtitle,
+                        first = idx == 0,
+                        showIcon = false,
+                        chevron = false,
+                        value = if (on) "On" else "Off",
+                        valueTone = if (on) ValueTone.Ok else ValueTone.Warn,
+                    )
+                }
+            }
+        }
         GroupLabel("Checks")
         GroupCard {
             rows.forEachIndexed { idx, row ->

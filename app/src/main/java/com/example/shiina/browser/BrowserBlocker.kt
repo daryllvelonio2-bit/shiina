@@ -6,6 +6,12 @@ package com.example.shiina.browser
  * This is intentionally a small, auditable host list rather than a
  * general content-filter engine. Main-frame navigations are never blocked
  * here; only subresource requests whose host matches are refused.
+ *
+ * Per-site toggle (IMP-171): blocking is ON by default for every host;
+ * a site whose [SitePrefs.blockAds] is false is never blocked. The
+ * toggle lives in Site Settings (BrowserStart) and is read through
+ * [BrowserSitePrefs.isAdBlockingEnabled] at intercept time, so turning
+ * it off takes effect on the next subresource without a reload.
  */
 internal object BrowserBlocker {
     private val BLOCKED_SUFFIXES = listOf(
@@ -41,4 +47,21 @@ internal object BrowserBlocker {
         val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return false
         return isBlockedHost(host)
     }
+
+    /**
+     * IMP-171 per-site gate: should [pageHost]'s subresources be blocked
+     * when the request host matched the list? Pure, so the toggle policy
+     * (explicit false = off, anything else = on) is JVM-testable without
+     * SharedPreferences. [pageHost] null (unknown page) blocks — the
+     * default-on posture for a page we cannot identify.
+     */
+    fun shouldBlock(pageHost: String?, enabledForHost: (String) -> Boolean): Boolean {
+        if (pageHost.isNullOrBlank()) return true
+        return enabledForHost(pageHost)
+    }
+
+    /** Normalized host of [url], or null when unparseable. */
+    fun hostOf(url: String?): String? =
+        runCatching { java.net.URI(url).host }.getOrNull()
+            ?.trim()?.trimEnd('.')?.lowercase()?.removePrefix("[")?.removeSuffix("]")?.takeIf { it.isNotEmpty() }
 }

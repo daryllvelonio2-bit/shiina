@@ -38,8 +38,11 @@ sealed interface CapsuleVisualState {
     /** Idle half-circle docked at a screen edge; tap expands. */
     data object Idle : CapsuleVisualState
 
-    /** Work in progress; [label] is the host-published progress line. */
-    data class Working(val label: String = "") : CapsuleVisualState
+    /** Work in progress; [label] is the host-published progress line.
+     *  IMP-168: [progress] is the optional 0..1 fraction of the running
+     *  task (null = unknown, the ring spins); the capsule draws its
+     *  determinate arc only when the host publishes a fraction. */
+    data class Working(val label: String = "", val progress: Float? = null) : CapsuleVisualState
 
     /** Something needs the user; [count] is the host-published pending count. */
     data class NeedsYou(val count: Int = 1) : CapsuleVisualState

@@ -1159,6 +1159,14 @@ class ChatLoopRunner(
                     // origin, idle/terminal state) keeps the stage text.
                     val chip = loop?.state?.value?.let { TaskChip.chip(spec.provenance.origin, it, stage) }
                     CapsuleStateHolder.publishChipLabel(chip ?: stage.compact)
+                    // IMP-168: keep the progress ring's fraction live as
+                    // stages advance (republish Working, preserving label).
+                    val working = CapsuleStateHolder.visualState.value as? CapsuleVisualState.Working
+                    if (working != null && stage.total > 0) {
+                        CapsuleStateHolder.publishVisualState(
+                            working.copy(progress = (stage.number - 1).toFloat() / stage.total.toFloat()),
+                        )
+                    }
                 }
             }
             // P238 trace producer: archives this run's spans to
@@ -1487,7 +1495,13 @@ class ChatLoopRunner(
             // Capsule (P171): announce this run to the floating capsule holder
             // and keep its thread current with the real goal + activity lines.
             // Publishing only — the capsule never reads ChatState back.
-            CapsuleStateHolder.publishVisualState(CapsuleVisualState.Working(goal.take(80)))
+            // IMP-168: the stage ordinal (number/total) is the host's only
+            // honest fraction for the progress ring; no stages = null
+            // (indeterminate), never a guessed percentage.
+            val stageFraction = taskStages?.current?.let { st ->
+                if (st.total > 0) (st.number - 1).toFloat() / st.total.toFloat() else null
+            }
+            CapsuleStateHolder.publishVisualState(CapsuleVisualState.Working(goal.take(80), stageFraction))
             CapsuleStateHolder.publishChipLabel(goal.take(80))
             CapsuleStateHolder.appendLine(CapsuleLine("user", goal))
             capsuleThreadPublished = true

@@ -310,6 +310,22 @@ class TaskService : Service() {
                 if (run != null) serviceScope.launch { run.control?.confirm(choice, expectedKey, expectedAskId) }
             }
             ACTION_DRAIN_FOLLOWUPS -> drainFollowUps(intent.getStringExtra(EXTRA_CONVERSATION))
+            // IMP-169 queue manager: reorder the capacity queue / follow-ups.
+            ACTION_MOVE_QUEUED -> {
+                val runKey = intent.getStringExtra(EXTRA_RUN)
+                val delta = intent.getIntExtra(EXTRA_DELTA, 0)
+                val run = runKey?.let { center.byKey(it) }
+                if (run != null && center.moveQueued(run, delta)) {
+                    Log.i(TAG, "moved queued run $runKey by $delta (IMP-169)")
+                }
+            }
+            ACTION_PROMOTE_QUEUED -> {
+                val runKey = intent.getStringExtra(EXTRA_RUN)
+                val run = runKey?.let { center.byKey(it) }
+                if (run != null && center.promoteQueued(run)) {
+                    Log.i(TAG, "promoted queued run $runKey (IMP-169)")
+                }
+            }
         }
         if (handlers.isEmpty()) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -765,6 +781,8 @@ class TaskService : Service() {
         const val ACTION_CONFIRM = "com.example.shiina.task.CONFIRM"
         const val ACTION_STEER = "com.example.shiina.task.STEER"
         const val ACTION_DRAIN_FOLLOWUPS = "com.example.shiina.task.DRAIN_FOLLOWUPS"
+        const val ACTION_MOVE_QUEUED = "com.example.shiina.task.MOVE_QUEUED"
+        const val ACTION_PROMOTE_QUEUED = "com.example.shiina.task.PROMOTE_QUEUED"
 
         const val EXTRA_GOAL = "goal"
         const val EXTRA_CONVERSATION = "conversation"
@@ -777,6 +795,7 @@ class TaskService : Service() {
         const val EXTRA_PEER_GROUP = "peer_group"
         const val EXTRA_PEER_REPLY_REFERENCE = "peer_reply_reference"
         const val EXTRA_CHANNEL_MESSAGE_ID = "channel_message_id"
+        const val EXTRA_DELTA = "delta"
         const val KEY_REPLY = "reply"
 
         /**
@@ -847,6 +866,34 @@ class TaskService : Service() {
                 Intent(context, TaskService::class.java).setAction(ACTION_DRAIN_FOLLOWUPS)
                     .apply { if (conversationId != null) putExtra(EXTRA_CONVERSATION, conversationId) },
             )
+
+        /**
+         * IMP-169 queue manager: move one queued capacity run by [delta]
+         * (-1 = earlier). Applied directly to the live center when the
+         * service is up (same process), else dispatched as an intent.
+         */
+        fun moveQueued(context: Context, runKey: String, delta: Int): Boolean {
+            val center = liveCenter
+            val run = center?.byKey(runKey)
+            if (run != null && center.moveQueued(run, delta)) return true
+            return dispatchService(
+                context,
+                Intent(context, TaskService::class.java).setAction(ACTION_MOVE_QUEUED)
+                    .putExtra(EXTRA_RUN, runKey).putExtra(EXTRA_DELTA, delta),
+            )
+        }
+
+        /** IMP-169 queue manager: promote one queued capacity run to the head of the capacity queue. */
+        fun promoteQueued(context: Context, runKey: String): Boolean {
+            val center = liveCenter
+            val run = center?.byKey(runKey)
+            if (run != null && center.promoteQueued(run)) return true
+            return dispatchService(
+                context,
+                Intent(context, TaskService::class.java).setAction(ACTION_PROMOTE_QUEUED)
+                    .putExtra(EXTRA_RUN, runKey),
+            )
+        }
 
         /** Stop the service itself (running tasks are cancelled through their runners in onDestroy). */
         fun stop(context: Context) {

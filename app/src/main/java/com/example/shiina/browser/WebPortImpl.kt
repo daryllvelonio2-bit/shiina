@@ -442,6 +442,10 @@ class WebPortImpl(private val store: BrowserStore) :
             digest, rendered, checkScreenFor(tab, digest), tab.httpStatus,
         )
         val segment = reqSegment(rendered.text, maxChars.coerceAtLeast(1), offset.coerceAtLeast(0))
+        // IMP-170: carry the digest blocks for the reader overlay. The
+        // blocks describe the whole page read this round; segmentation
+        // (offset/maxChars) still slices [text] exactly as before.
+        val blocks = com.example.shiina.core.cap.web.PageDigest.readerBlocks(digest, unfold)
         return PageText(
             url = digest.url.ifBlank { tab.url.value },
             title = digest.title.ifBlank { tab.title.value },
@@ -452,6 +456,7 @@ class WebPortImpl(private val store: BrowserStore) :
             nextOffset = segment.nextOffset,
             quality = quality,
             netError = tab.lastNetError,
+            blocks = blocks,
         )
     }
 
@@ -674,7 +679,19 @@ class WebPortImpl(private val store: BrowserStore) :
                         store.updateDownload(rec.id, status = "failed", error = "empty response body")
                         return@Thread
                     }
+                    // IMP-171 progress bar: expected total from
+                    // Content-Length (fresh) or Content-Range's total
+                    // (resumed). Unknown (-1) leaves the bar indeterminate.
                     val append = resumeFrom > 0L && resp.code == 206
+                    val expectedTotal = when {
+                        append -> resp.header("Content-Range")
+                            ?.substringAfterLast('/')?.toLongOrNull()
+                            ?.takeIf { it > 0L }
+                        else -> body.contentLength().takeIf { it > 0L }
+                    }
+                    if (expectedTotal != null) {
+                        store.updateDownload(rec.id, totalBytes = expectedTotal)
+                    }
                     file.parentFile?.mkdirs()
                     java.io.FileOutputStream(file, append).use { out ->
                         val input = body.byteStream()

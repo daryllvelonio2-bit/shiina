@@ -155,10 +155,16 @@ data class DownloadRecord(
     val mime: String?,
     val path: String,
     @Volatile var bytes: Long = 0L,
+    /** IMP-171: expected total from Content-Length/Content-Range, 0 = unknown. */
+    @Volatile var totalBytes: Long = 0L,
     @Volatile var status: String = "running", // running | done | failed | cancelled
     @Volatile var error: String? = null,
     val startedAt: Long = System.currentTimeMillis(),
 ) {
+    /** IMP-171: 0..1 progress fraction, null when the total is unknown. */
+    fun progressFraction(): Float? =
+        if (totalBytes > 0L) (bytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else null
+
     fun toDownloadInfo() = com.example.shiina.core.cap.web.DownloadInfo(
         file = path, bytes = bytes, mime = mime, status = status, error = error,
     )
@@ -223,6 +229,12 @@ class BrowserStore private constructor(context: Context) {
 
     private val _downloads = MutableStateFlow<List<DownloadRecord>>(loadDownloads())
     val downloads: StateFlow<List<DownloadRecord>> = _downloads.asStateFlow()
+
+    /** IMP-171: subresources the host blocker refused this session (honest count for Site Settings). */
+    private val _blockedCount = MutableStateFlow(0)
+    val blockedCount: StateFlow<Int> = _blockedCount.asStateFlow()
+
+    fun noteBlockedRequest() { _blockedCount.value += 1 }
 
     private val _keptPage = MutableStateFlow<KeptPage?>(null)
     val keptPage: StateFlow<KeptPage?> = _keptPage.asStateFlow()
@@ -468,9 +480,10 @@ class BrowserStore private constructor(context: Context) {
         saveDownloads()
     }
 
-    fun updateDownload(id: String, bytes: Long? = null, status: String? = null, error: String? = null) {
+    fun updateDownload(id: String, bytes: Long? = null, totalBytes: Long? = null, status: String? = null, error: String? = null) {
         _downloads.value.firstOrNull { it.id == id }?.let { rec ->
             if (bytes != null) rec.bytes = bytes
+            if (totalBytes != null && totalBytes > 0L) rec.totalBytes = totalBytes
             if (status != null) rec.status = status
             if (error != null) rec.error = error
             // Re-emit so collectors see the mutated record.

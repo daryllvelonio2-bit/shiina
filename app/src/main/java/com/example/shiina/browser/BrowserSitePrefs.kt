@@ -31,6 +31,8 @@ data class SitePrefs(
     val pace: String? = null,
     /** true = desktop UA, false = mobile UA, null = default (desktop). */
     val desktopMode: Boolean? = null,
+    /** IMP-171: false = ad/tracker blocking off for this site; null = on (default). */
+    val blockAds: Boolean? = null,
 )
 
 object BrowserSitePrefs {
@@ -60,21 +62,37 @@ object BrowserSitePrefs {
     fun siteFor(context: Context, url: String): SitePrefs? =
         hostOf(url)?.let { site(context, it) }
 
-    /** Persists one host's pace/mode; blank pace or null mode clears that half. */
-    fun saveSite(context: Context, host: String, pace: String?, desktopMode: Boolean?) {
+    /** Persists one host's pace/mode/blocking; blank pace or null mode clears that half. */
+    fun saveSite(context: Context, host: String, pace: String?, desktopMode: Boolean?, blockAds: Boolean? = null) {
         val normalized = pace?.let { normalizePaceLabel(it) }
-        val json = siteJson(SitePrefs(host, normalized, desktopMode))
+        val json = siteJson(SitePrefs(host, normalized, desktopMode, blockAds))
         prefs(context).edit().putString(key(host), json).apply()
     }
 
     fun setPace(context: Context, host: String, pace: String?) {
         val current = site(context, host)
-        saveSite(context, host, pace, current.desktopMode)
+        saveSite(context, host, pace, current.desktopMode, current.blockAds)
     }
 
     fun setDesktopMode(context: Context, host: String, desktop: Boolean?) {
         val current = site(context, host)
-        saveSite(context, host, current.pace, desktop)
+        saveSite(context, host, current.pace, desktop, current.blockAds)
+    }
+
+    /** IMP-171: per-site ad/tracker blocking; null restores the default-on. */
+    fun setBlockAds(context: Context, host: String, blockAds: Boolean?) {
+        val current = site(context, host)
+        saveSite(context, host, current.pace, current.desktopMode, blockAds)
+    }
+
+    /** IMP-171: resolved blocking for [host] — explicit false = off, else on. */
+    fun isAdBlockingEnabled(context: Context, host: String): Boolean =
+        site(context, host).blockAds ?: true
+
+    /** IMP-171: resolved blocking for the page at [url]; unparseable host = on. */
+    fun isAdBlockingEnabledForUrl(context: Context, url: String?): Boolean {
+        val host = url?.let { hostOf(it) } ?: return true
+        return isAdBlockingEnabled(context, host)
     }
 
     /** Resolved pace label for [host]: the site's own, else the global default. */
@@ -120,6 +138,7 @@ object BrowserSitePrefs {
         val o = JSONObject()
         prefs.pace?.let { o.put("pace", it) }
         prefs.desktopMode?.let { o.put("desktop", it) }
+        prefs.blockAds?.let { o.put("blockAds", it) }
         return o.toString()
     }
 
@@ -132,6 +151,7 @@ object BrowserSitePrefs {
                 host = host,
                 pace = normalizePaceLabel(o.optString("pace").takeIf { it.isNotBlank() }),
                 desktopMode = if (o.has("desktop") && !o.isNull("desktop")) o.optBoolean("desktop") else null,
+                blockAds = if (o.has("blockAds") && !o.isNull("blockAds")) o.optBoolean("blockAds") else null,
             )
         }.getOrDefault(SitePrefs(host))
     }

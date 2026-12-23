@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +60,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -911,7 +914,8 @@ private fun DownloadsContent(store: BrowserStore) {
                                     "done" -> "${d.bytes} bytes · ${d.path}"
                                     "failed" -> "Failed${d.error?.let { ": $it" }.orEmpty()}"
                                     "cancelled" -> "Cancelled · ${d.bytes} bytes kept"
-                                    else -> "Downloading · ${d.bytes} bytes"
+                                    else -> "Downloading · ${d.bytes} bytes" +
+                                        if (d.totalBytes > 0L) " of ${d.totalBytes} bytes" else ""
                                 },
                                 style = ShiinaType.Caption, color = colors.ink3, maxLines = 2,
                             )
@@ -952,6 +956,27 @@ private fun DownloadsContent(store: BrowserStore) {
                             }
                         }
                     }
+                    // IMP-171 progress bar: determinate when the server
+                    // gave a total, indeterminate while unknown. Cancel/
+                    // Resume/Retry icons above stay the controls.
+                    if (d.status == "running" || d.status == "cancelled" || d.status == "failed") {
+                        Spacer(Modifier.height(6.dp))
+                        val fraction = d.progressFraction()
+                        if (fraction != null) {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier.fillMaxWidth().height(4.dp),
+                                color = colors.accent,
+                                trackColor = colors.fill,
+                            )
+                        } else {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().height(4.dp),
+                                color = colors.accent,
+                                trackColor = colors.fill,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -983,6 +1008,12 @@ fun SiteSettingsSheet(store: BrowserStore, onDismiss: () -> Unit) {
     var persistent by remember { mutableStateOf(store.persistentSession()) }
     var pace by remember(url) { mutableStateOf(host?.let { BrowserSitePrefs.paceFor(context, it) } ?: "Standard") }
     var desktop by remember(url) { mutableStateOf(host?.let { BrowserSitePrefs.isDesktop(context, it) } ?: true) }
+    // IMP-171 per-site blocker toggle (default on; off = this site's
+    // ad/tracker subresources pass through untouched).
+    var blockAds by remember(url) {
+        mutableStateOf(host?.let { BrowserSitePrefs.isAdBlockingEnabled(context, it) } ?: true)
+    }
+    val blockedCount by store.blockedCount.collectAsState()
     val sheetState = rememberModalBottomSheetState()
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = colors.surface) {
@@ -1003,6 +1034,26 @@ fun SiteSettingsSheet(store: BrowserStore, onDismiss: () -> Unit) {
                 androidx.compose.material3.Switch(
                     checked = persistent,
                     onCheckedChange = { persistent = it; store.setPersistentSession(it) },
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Block ads & trackers", style = ShiinaType.Body, color = colors.ink)
+                    Text(
+                        if (blockedCount > 0)
+                            "On for this site. $blockedCount request(s) blocked this session."
+                        else
+                            "On for this site — known ad/tracker hosts are refused before they load.",
+                        style = ShiinaType.Caption, color = colors.ink3,
+                    )
+                }
+                androidx.compose.material3.Switch(
+                    checked = blockAds,
+                    onCheckedChange = { value ->
+                        blockAds = value
+                        if (host != null) BrowserSitePrefs.setBlockAds(context, host, value)
+                    },
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -1059,11 +1110,15 @@ fun SiteSettingsSheet(store: BrowserStore, onDismiss: () -> Unit) {
 
 /** IMP-170: distraction-free article view from the current page's extracted
  *  text. Loads through [WebPortImpl.readPage] in pages; the page itself is
- *  never reloaded or mutated. */
+ *  never reloaded or mutated. Renders the read's PageDigest blocks
+ *  (paragraphs/headings, folded nav omitted) in a themed overlay with
+ *  font-size steps and a serif/sans toggle; falls back to plain text
+ *  when a read carries no blocks. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReaderSheet(store: BrowserStore, onDismiss: () -> Unit) {
     val colors = LocalShiinaColors.current
+    val context = LocalContext.current
     val tab = store.currentTab
     val url = tab?.url?.collectAsState()?.value.orEmpty()
     val title = tab?.title?.collectAsState()?.value.orEmpty()
@@ -1071,10 +1126,41 @@ fun ReaderSheet(store: BrowserStore, onDismiss: () -> Unit) {
     var loading by remember(tab?.id, url) { mutableStateOf(true) }
     var error by remember(tab?.id, url) { mutableStateOf<String?>(null) }
     var body by remember(tab?.id, url) { mutableStateOf("") }
+    var blocks by remember(tab?.id, url) {
+        mutableStateOf<List<com.example.shiina.core.cap.web.ReaderBlock>>(emptyList())
+    }
     var truncated by remember(tab?.id, url) { mutableStateOf(false) }
     var nextOffset by remember(tab?.id, url) { mutableStateOf<Int?>(null) }
     var loadingMore by remember(tab?.id, url) { mutableStateOf(false) }
     var reloadTick by remember(tab?.id, url) { mutableStateOf(0) }
+    // IMP-170 display prefs: font-size step + serif, persisted per device
+    // (not per site) so every article reads the way the user set it.
+    var fontStep by remember {
+        mutableIntStateOf(
+            context.getSharedPreferences("shiina_reader_prefs", android.content.Context.MODE_PRIVATE)
+                .getInt("font_step", 1).coerceIn(0, 2),
+        )
+    }
+    var serif by remember {
+        mutableStateOf(
+            context.getSharedPreferences("shiina_reader_prefs", android.content.Context.MODE_PRIVATE)
+                .getBoolean("serif", false),
+        )
+    }
+    fun saveReaderPrefs() {
+        context.getSharedPreferences("shiina_reader_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().putInt("font_step", fontStep).putBoolean("serif", serif).apply()
+    }
+    val bodySp = listOf(15.sp, 17.sp, 20.sp)[fontStep.coerceIn(0, 2)]
+    val bodyStyle = ShiinaType.Body.copy(
+        fontSize = bodySp,
+        lineHeight = (bodySp.value * 1.5f).sp,
+        fontFamily = if (serif) FontFamily.Serif else FontFamily.SansSerif,
+    )
+    val headingStyle = bodyStyle.copy(
+        fontSize = (bodySp.value * 1.25f).sp,
+        fontWeight = FontWeight.SemiBold,
+    )
 
     LaunchedEffect(tab?.id, url, reloadTick) {
         if (tab == null || url.isBlank()) {
@@ -1085,11 +1171,13 @@ fun ReaderSheet(store: BrowserStore, onDismiss: () -> Unit) {
         loading = true
         error = null
         body = ""
+        blocks = emptyList()
         truncated = false
         nextOffset = null
         runCatching {
             val page = store.webPort.readPage(READER_PAGE_CHARS, 0, scrollLazy = true)
             body = page.text
+            blocks = page.blocks
             truncated = page.truncated
             nextOffset = page.nextOffset
             if (page.netError != null) error = page.netError
@@ -1120,7 +1208,25 @@ fun ReaderSheet(store: BrowserStore, onDismiss: () -> Unit) {
                 Spacer(Modifier.height(2.dp))
                 Text(url, style = ShiinaType.Caption, color = colors.ink3, maxLines = 1)
             }
-            Spacer(Modifier.height(12.dp))
+            // IMP-170 font controls: smaller / larger steps + serif toggle.
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    enabled = fontStep > 0,
+                    onClick = { fontStep = (fontStep - 1).coerceAtLeast(0); saveReaderPrefs() },
+                ) { Text("A−", color = if (fontStep > 0) colors.accent else colors.ink3) }
+                TextButton(
+                    enabled = fontStep < 2,
+                    onClick = { fontStep = (fontStep + 1).coerceAtMost(2); saveReaderPrefs() },
+                ) { Text("A+", color = if (fontStep < 2) colors.accent else colors.ink3) }
+                TextButton(onClick = { serif = !serif; saveReaderPrefs() }) {
+                    Text(if (serif) "Serif ✓" else "Serif", color = colors.accent)
+                }
+                TextButton(onClick = { serif = false; saveReaderPrefs() }) {
+                    Text(if (!serif) "Sans ✓" else "Sans", color = colors.accent)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
             when {
                 loading -> {
                     Text("Reading this page…", style = ShiinaType.Body, color = colors.ink2)
@@ -1141,7 +1247,21 @@ fun ReaderSheet(store: BrowserStore, onDismiss: () -> Unit) {
                 }
                 else -> {
                     Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                        Text(body, style = ShiinaType.Body.copy(fontSize = 17.sp, lineHeight = 26.sp), color = colors.ink)
+                        val visibleBlocks = blocks.filter { !it.folded }
+                        if (visibleBlocks.isNotEmpty()) {
+                            // IMP-170: PageDigest blocks — headings styled,
+                            // each block's lines joined as one paragraph.
+                            visibleBlocks.forEach { block ->
+                                Text(
+                                    block.lines.joinToString("\n").trim(),
+                                    style = if (block.heading) headingStyle else bodyStyle,
+                                    color = colors.ink,
+                                )
+                                Spacer(Modifier.height(12.dp))
+                            }
+                        } else {
+                            Text(body, style = bodyStyle, color = colors.ink)
+                        }
                         if (truncated && nextOffset != null) {
                             Spacer(Modifier.height(16.dp))
                             TextButton(
@@ -1158,6 +1278,9 @@ fun ReaderSheet(store: BrowserStore, onDismiss: () -> Unit) {
                                             )
                                             withContext(Dispatchers.Main) {
                                                 body += "\n\n" + page.text
+                                                if (page.blocks.isNotEmpty()) {
+                                                    blocks = blocks.filter { !it.folded } + page.blocks.filter { !it.folded }
+                                                }
                                                 truncated = page.truncated
                                                 nextOffset = page.nextOffset
                                                 loadingMore = false

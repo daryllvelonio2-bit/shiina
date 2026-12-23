@@ -67,4 +67,83 @@ object Appearance {
         val dark = resolveEffectiveDark(mode, systemDark, imageLuminance)
         return scrimAlpha(imageLuminance, dark)
     }
+
+    // --- IMP-161 Theme and Wallpaper Studio -----------------------------------
+    // Pure helpers for the custom-background sliders and the contrast guard.
+    // The app layer supplies the sampled average luminance and the ink
+    // luminances; everything here stays plain JVM so the rules are testable.
+
+    /** WCAG 2.x relative luminance from sRGB channels 0..255 (linearised). */
+    fun relativeLuminance(red: Int, green: Int, blue: Int): Float {
+        fun channel(v: Int): Float {
+            val s = v.coerceIn(0, 255) / 255f
+            return if (s <= 0.03928f) s / 12.92f else ((s + 0.055f) / 1.055f).let { Math.pow(it.toDouble(), 2.4).toFloat() }
+        }
+        return 0.2126f * channel(red) + 0.7152f * channel(green) + 0.0722f * channel(blue)
+    }
+
+    /** WCAG contrast ratio (1..21) between two relative luminances. */
+    fun contrastRatio(luminanceA: Float, luminanceB: Float): Float {
+        val hi = maxOf(luminanceA, luminanceB).coerceAtLeast(0f)
+        val lo = minOf(luminanceA, luminanceB).coerceAtLeast(0f)
+        return (hi + 0.05f) / (lo + 0.05f)
+    }
+
+    /**
+     * Effective background luminance after a scrim of [scrimAlpha] (0..1)
+     * drawn over an image of average luminance [imageLuminance]: a dark
+     * treatment composites the image towards black, a light treatment
+     * towards white.
+     */
+    fun effectiveLuminance(imageLuminance: Float, scrimAlpha: Float, effectiveDark: Boolean): Float {
+        val l = imageLuminance.coerceIn(0f, 1f)
+        val a = scrimAlpha.coerceIn(0f, 1f)
+        return if (effectiveDark) l * (1f - a) else l * (1f - a) + a
+    }
+
+    /** Minimum WCAG contrast for body text (AA normal text). */
+    const val MIN_READABLE_CONTRAST: Float = 4.5f
+
+    /**
+     * Contrast guard: true when text in [inkLuminance] over the scr-immed
+     * image would fall below [MIN_READABLE_CONTRAST]. Null image luminance
+     * means no custom image, so no warning.
+     */
+    fun contrastWarning(
+        imageLuminance: Float?,
+        scrimAlpha: Float,
+        effectiveDark: Boolean,
+        inkLuminance: Float,
+    ): Boolean {
+        if (imageLuminance == null) return false
+        val bg = effectiveLuminance(imageLuminance, scrimAlpha, effectiveDark)
+        return contrastRatio(bg, inkLuminance) < MIN_READABLE_CONTRAST
+    }
+
+    /** Scrim alpha that reaches [MIN_READABLE_CONTRAST] for [inkLuminance]; clamped to 0..1. */
+    fun suggestedScrimAlpha(
+        imageLuminance: Float,
+        effectiveDark: Boolean,
+        inkLuminance: Float,
+    ): Float {
+        val ink = inkLuminance.coerceIn(0f, 1f)
+        // Contrast is monotonic in scrim alpha for a fixed treatment, so a
+        // short linear scan finds the first alpha that clears the guard.
+        var candidate = 0f
+        while (candidate <= 1f) {
+            if (!contrastWarning(imageLuminance, candidate, effectiveDark, ink)) return candidate
+            candidate += 0.05f
+        }
+        return 1f
+    }
+
+    /** Combined scrim: the automatic alpha plus the studio dim slider (0..1 extra). */
+    fun combinedScrimAlpha(autoAlpha: Float, dimExtra: Float): Float =
+        (autoAlpha.coerceIn(0f, 1f) + dimExtra.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+
+    /** Clamp a crop zoom slider (1.0 = fill, up to 3.0) into its studio range. */
+    fun clampCropZoom(zoom: Float): Float = zoom.coerceIn(1f, 3f)
+
+    /** Clamp a blur slider (dp) into its studio range. */
+    fun clampBlurDp(dp: Float): Float = dp.coerceIn(0f, 24f)
 }

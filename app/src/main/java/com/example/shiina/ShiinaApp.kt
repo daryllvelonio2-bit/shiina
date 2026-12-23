@@ -213,8 +213,22 @@ fun ShiinaRoot() {
     }
     val effectiveDark = Appearance.resolveEffectiveDark(coreMode, systemDark, bgLuminance)
     val hasCustomBg = themeMode == ThemeMode.Custom && bgBitmap != null && bgLuminance != null
+    // IMP-161: the studio dim/scrim sliders bump the automatic scrim; the
+    // contrast guard in AppearancePage offers a stronger scrim when the
+    // combined alpha still fails WCAG for the ink in use.
+    val studioScrimExtra = remember(context, bgVersion) {
+        Appearance.combinedScrimAlpha(
+            ThemeStore.loadDimExtra(context),
+            ThemeStore.loadScrimExtra(context),
+        )
+    }
     val scrimColor = (if (effectiveDark) Color.Black else Color.White)
-        .copy(alpha = Appearance.scrimAlpha(coreMode, systemDark, bgLuminance))
+        .copy(
+            alpha = Appearance.combinedScrimAlpha(
+                Appearance.scrimAlpha(coreMode, systemDark, bgLuminance),
+                studioScrimExtra,
+            ),
+        )
 
     SideEffect {
         val activity = context as? Activity
@@ -469,6 +483,24 @@ fun ShiinaRoot() {
                         slotId == CapsuleShortcutsPrefs.SLOT_VOICE_CALL -> push(Route.VoiceCall)
                         slotId == CapsuleShortcutsPrefs.SLOT_TEACH -> push(Route.Teach)
                         slotId == CapsuleShortcutsPrefs.SLOT_OPEN_SHIINA -> popToChat()
+                        // IMP-168 quick-action dock tiles: Ask Screen stages a
+                        // full-screen capture through the capsule host seam
+                        // (CapsuleService hides its window, host screenshots);
+                        // Clipboard Ask carries the clipboard text into chat.
+                        slotId == CapsuleShortcutsPrefs.SLOT_ASK_SCREEN ->
+                            CapsuleStateHolder.requestAskAboutScreen()
+                        slotId == CapsuleShortcutsPrefs.SLOT_CLIPBOARD_ASK -> {
+                            val clip = (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                as? android.content.ClipboardManager)
+                                ?.primaryClip?.takeIf { it.itemCount > 0 }
+                                ?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+                            if (clip.isNotBlank()) {
+                                chat.fillDraft(clip.take(4000))
+                                popToChat()
+                            } else {
+                                CapsuleStateHolder.publishNote("Clipboard is empty — nothing to ask.")
+                            }
+                        }
                         slotId.startsWith(CapsuleShortcutsPrefs.SAVED_TASK_PREFIX) -> {
                             val id = slotId.removePrefix(CapsuleShortcutsPrefs.SAVED_TASK_PREFIX).trim()
                             val task = runCatching {
@@ -827,6 +859,7 @@ fun ShiinaRoot() {
             AppBackground(
                 bitmap = if (hasCustomBg) bgBitmap else null, scrim = scrimColor,
                 blurDp = remember(context, bgVersion) { ThemeStore.loadBlurDp(context) },
+                cropZoom = remember(context, bgVersion) { ThemeStore.loadCropZoom(context) },
             )
             if (quitPrompt) {
                 QuitPrompt(
@@ -1307,6 +1340,7 @@ fun ShiinaRoot() {
                         hasCustomImage = bgBitmap != null,
                         customPreview = bgBitmap,
                         customEffectiveDark = effectiveDark,
+                        customLuminance = bgLuminance,
                         onPickImage = {
                             picker.launch(
                                 PickVisualMediaRequest.Builder()
@@ -1329,6 +1363,7 @@ fun ShiinaRoot() {
                         hasCustomImage = bgBitmap != null,
                         customPreview = bgBitmap,
                         customEffectiveDark = effectiveDark,
+                        customLuminance = bgLuminance,
                         onPickImage = {
                             picker.launch(
                                 PickVisualMediaRequest.Builder()

@@ -193,12 +193,20 @@ private class HostWebViewClient(
      * IMP-171: refuse known ad/tracker subresources before WebView fetches
      * them. Main-frame navigations always pass through; only document-
      * external request hosts on the focused [BrowserBlocker] list are
-     * returned an empty 204-style response.
+     * returned an empty 204-style response. Per-site: a host whose
+     * Site Settings turned blocking off is never blocked (the page host
+     * is the tab's current URL host, read at intercept time).
      */
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest?): WebResourceResponse? {
         if (request?.isForMainFrame != false) return null
         val url = request?.url?.toString() ?: return null
         if (!BrowserBlocker.isBlockedUrl(url)) return null
+        val pageHost = BrowserBlocker.hostOf(tab.url.value)
+        val enabled = BrowserBlocker.shouldBlock(pageHost) { host ->
+            BrowserSitePrefs.isAdBlockingEnabled(store.context(), host)
+        }
+        if (!enabled) return null
+        store.noteBlockedRequest()
         return WebResourceResponse("text/plain", "utf-8", "".byteInputStream())
     }
 

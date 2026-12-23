@@ -7,9 +7,9 @@ import org.json.JSONObject
 
 /**
  * IMP-162 — Model Profiles / Presets: a named snapshot of the role picks
- * (main/vision/light model ids + per-role reasoning efforts) that can be
- * applied in one tap. Built-ins ship empty picks (apply = clear to
- * defaults); user profiles capture the current picks.
+ * (main/vision/light model ids + per-role reasoning efforts + persona)
+ * that can be applied in one tap. Built-ins ship empty picks (apply =
+ * clear to defaults); user profiles capture the current picks.
  */
 data class ModelProfile(
     val name: String,
@@ -17,6 +17,8 @@ data class ModelProfile(
     val visionModel: String? = null,
     val lightModel: String? = null,
     val efforts: Map<ModelRole, String?> = emptyMap(),
+    /** IMP-162 persona name bundled with the preset; null = leave persona. */
+    val personaName: String? = null,
 )
 
 object ModelProfiles {
@@ -55,6 +57,7 @@ object ModelProfiles {
                             visionModel = o.optString("visionModel").takeIf { it.isNotBlank() },
                             lightModel = o.optString("lightModel").takeIf { it.isNotBlank() },
                             efforts = efforts,
+                            personaName = o.optString("personaName").takeIf { it.isNotBlank() },
                         ),
                     )
                 }
@@ -76,6 +79,7 @@ object ModelProfiles {
                     .put("mainModel", p.mainModel ?: "")
                     .put("visionModel", p.visionModel ?: "")
                     .put("lightModel", p.lightModel ?: "")
+                    .put("personaName", p.personaName ?: "")
                     .put("efforts", eo),
             )
         }
@@ -83,7 +87,7 @@ object ModelProfiles {
         return true
     }
 
-    /** Capture the current picks/efforts as a new custom profile. */
+    /** Capture the current picks/efforts/persona as a new custom profile. */
     fun captureCurrent(context: Context, name: String): Boolean {
         val snapshot = SettingsPrefs.load(context)
         return saveCustom(
@@ -94,20 +98,31 @@ object ModelProfiles {
                 visionModel = snapshot.visionChoice.takeIf { it.isNotBlank() && it != "Use main model" },
                 lightModel = snapshot.lightModel,
                 efforts = com.example.shiina.chat.ThinkingChoice.effortsByRole(context),
+                personaName = snapshot.personaName.takeIf { it.isNotBlank() },
             ),
         )
     }
 
-    /** Apply [profile]: writes role picks + efforts. Blank picks clear.
-     *  IMP-030: vision+light land in one SettingsPrefs save (one seal +
-     *  one editor) instead of two full-document re-seals; the main model
-     *  (ProviderStore file) and efforts (ThinkingChoice file) are separate
-     *  prefs files and stay as their own single-key writes. */
+    /**
+     * Apply [profile] atomically: main (ProviderStore), vision+light+
+     * persona (one SettingsPrefs save) and per-role efforts land together
+     * before this returns, so a 1-tap switch in the model sheet never
+     * leaves a half-applied preset. Blank picks clear; a null persona
+     * leaves the persona untouched.
+     *
+     * IMP-030: vision+light+persona land in one SettingsPrefs save (one
+     * seal + one editor) instead of separate full-document re-seals; the
+     * main model (ProviderStore file) and efforts (ThinkingChoice file)
+     * are separate prefs files and stay as their own single-key writes.
+     */
     fun apply(context: Context, profile: ModelProfile) {
         profile.mainModel?.takeIf { it.isNotBlank() }?.let { ProviderStore.saveMainModel(context, it) }
         val edits = mutableListOf<(SettingsSnapshot) -> SettingsSnapshot>()
         profile.visionModel?.let { v -> edits += { it.copy(visionChoice = v) } }
         edits += { it.copy(lightModel = profile.lightModel?.takeIf { v -> v.isNotBlank() }) }
+        profile.personaName?.takeIf { it.isNotBlank() }?.let { persona ->
+            edits += { it.copy(personaName = persona) }
+        }
         SettingsPrefs.updateMany(context, edits)
         profile.efforts.forEach { (role, effort) ->
             com.example.shiina.chat.ThinkingChoice.setEffortFor(context, role, effort)

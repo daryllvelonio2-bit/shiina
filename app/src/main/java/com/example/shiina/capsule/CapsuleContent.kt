@@ -106,7 +106,14 @@ fun CapsuleContent(
                     )
                 }
                 .pointerInput(Unit) {
-                    detectTapGestures(onTap = { onTap() })
+                    detectTapGestures(
+                        onTap = { onTap() },
+                        // IMP-168 dock: long-press opens the same quick-action
+                        // arc as a tap (the host routes the slot tap), so a
+                        // tap that expands the card still leaves a way to
+                        // reach Ask Screen / Clipboard Ask in one gesture.
+                        onLongPress = { onTap() },
+                    )
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -134,17 +141,20 @@ fun CapsuleContent(
                     )
                 }
                 working != null -> {
-                    HalfCirclePill(
-                        label = working.label.ifBlank { chipLabel }.ifBlank { null },
-                        bg = pillBg, fg = pillFg, border = c.glassEdge,
-                        badge = null,
-                        leading = {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                color = c.accent, strokeWidth = 2.dp,
-                            )
-                        },
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        CapsuleProgressRing(progress = working.progress, color = c.accent)
+                        HalfCirclePill(
+                            label = working.label.ifBlank { chipLabel }.ifBlank { null },
+                            bg = pillBg, fg = pillFg, border = c.glassEdge,
+                            badge = null,
+                            leading = {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    color = c.accent, strokeWidth = 2.dp,
+                                )
+                            },
+                        )
+                    }
                 }
                 needsYou != null -> {
                     HalfCirclePill(
@@ -165,6 +175,32 @@ fun CapsuleContent(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+    }
+}
+
+/**
+ * IMP-168: live task progress ring drawn around the capsule body while a
+ * task runs. A published fraction (Working.progress) draws a determinate
+ * arc; null keeps the indeterminate spin so unknown work never reads as
+ * a finished percentage.
+ */
+@Composable
+private fun CapsuleProgressRing(progress: Float?, color: Color) {
+    val fraction = progress?.coerceIn(0f, 1f)
+    if (fraction != null) {
+        CircularProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier.size(48.dp),
+            color = color,
+            strokeWidth = 2.5.dp,
+            gapSize = 2.dp,
+        )
+    } else {
+        CircularProgressIndicator(
+            modifier = Modifier.size(48.dp),
+            color = color,
+            strokeWidth = 2.5.dp,
+        )
     }
 }
 

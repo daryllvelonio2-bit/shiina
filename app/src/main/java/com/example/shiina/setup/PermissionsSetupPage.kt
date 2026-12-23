@@ -239,14 +239,53 @@ fun PermissionsSetupPage(
             style = ShiinaType.BodyStrong, color = c.ink, modifier = Modifier.padding(vertical = 8.dp),
         )
 
-        AccessGroupSection("Essential", rows, AccessGroup.Essential) { openRow(it) }
-        Spacer(Modifier.height(8.dp))
-        GroupLabel("Phone & personal data")
+        // IMP-163 Readiness Dashboard: overall score, checks grouped by the
+        // capability they enable, and a Fix-next flow for what is missing.
+        // Rows re-read on resume via rememberAccessRows, so returning from a
+        // system page updates the score live.
+        val percent = readinessPercent(rows)
+        val groups = readinessGroups(rows)
+        val fixNext = fixNextRows(rows)
+        var fixNextIndex by remember { mutableStateOf(0) }
         Text(
-            "Optional — also asked when a feature first needs it. Granting now means it works first time.",
-            style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(bottom = 8.dp),
+            "Ready: $percent%",
+            style = ShiinaType.Title, color = c.ink, modifier = Modifier.padding(vertical = 4.dp),
         )
-        AccessGroupSection(null, rows, AccessGroup.PhoneData) { openRow(it) }
+        if (fixNext.isNotEmpty()) {
+            val current = fixNext[fixNextIndex.coerceIn(0, fixNext.lastIndex)]
+            val capability = readinessCapability(current.requirement.id)
+            GroupLabel("Fix next")
+            GroupCard {
+                AccessRowUi(current, first = true) { openRow(current) }
+                Text(
+                    withoutCapabilityText(capability),
+                    style = ShiinaType.Caption, color = c.ink3,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Text(
+                        "Fix next (${fixNextIndex + 1} of ${fixNext.size})",
+                        style = ShiinaType.Body, color = c.accent,
+                        modifier = Modifier.clickable { openRow(current) }.padding(vertical = 8.dp),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (fixNextIndex < fixNext.lastIndex) {
+                        Text(
+                            "Next", style = ShiinaType.Body, color = c.ink2,
+                            modifier = Modifier.clickable { fixNextIndex++ }.padding(vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
+        groups.forEach { group ->
+            GroupLabel("${group.capability.label} · ${group.granted} of ${group.total} ready")
+            GroupCard {
+                group.rows.forEachIndexed { idx, row ->
+                    AccessRowUi(row, first = idx == 0) { openRow(row) }
+                }
+            }
+        }
 
         Spacer(Modifier.height(16.dp))
         ProgressDots(current = 3, total = 4)
@@ -258,21 +297,6 @@ fun PermissionsSetupPage(
             modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onSkip() }.padding(10.dp),
         )
         Spacer(Modifier.height(24.dp))
-    }
-}
-
-@Composable
-private fun AccessGroupSection(
-    label: String?,
-    rows: List<AccessRowState>,
-    group: AccessGroup,
-    onOpenRow: (AccessRowState) -> Unit,
-) {
-    if (label != null) GroupLabel(label)
-    GroupCard {
-        rows.filter { it.requirement.group == group }.forEachIndexed { idx, row ->
-            AccessRowUi(row, first = idx == 0) { onOpenRow(row) }
-        }
     }
 }
 

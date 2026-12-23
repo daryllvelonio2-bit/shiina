@@ -31,6 +31,19 @@ class BrowserSitePrefsTest {
     }
 
     @Test
+    fun siteJsonRoundTripsBlockAds() {
+        // IMP-171: explicit off and explicit on both survive the round trip;
+        // absent stays null (resolved on at read time).
+        val off = SitePrefs("example.com", blockAds = false)
+        assertEquals(off, BrowserSitePrefs.parseSiteJson("example.com", BrowserSitePrefs.siteJson(off)))
+        val on = SitePrefs("example.com", blockAds = true)
+        assertEquals(on, BrowserSitePrefs.parseSiteJson("example.com", BrowserSitePrefs.siteJson(on)))
+        val absent = BrowserSitePrefs.parseSiteJson("example.com", """{"pace":"Fast"}""")
+        assertNull(absent.blockAds)
+        assertEquals("Fast", absent.pace)
+    }
+
+    @Test
     fun parseSiteJsonDropsUnknownPaceAndKeepsMode() {
         val parsed = BrowserSitePrefs.parseSiteJson("example.com", """{"pace":"Zoom","desktop":true}""")
         assertNull(parsed.pace)

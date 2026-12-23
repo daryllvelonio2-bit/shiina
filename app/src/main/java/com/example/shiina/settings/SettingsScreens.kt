@@ -1241,6 +1241,8 @@ fun AppearancePage(
     hasCustomImage: Boolean = false,
     customPreview: ImageBitmap? = null,
     customEffectiveDark: Boolean = false,
+    /** IMP-161: average luminance of the custom image (0..1), for the contrast guard. */
+    customLuminance: Float? = null,
     onPickImage: () -> Unit = {},
     onRemoveImage: () -> Unit = {},
     focusKey: String? = null,
@@ -1339,6 +1341,94 @@ fun AppearancePage(
                         valueRange = 0f..24f,
                         steps = 23,
                     )
+                    // IMP-161 studio: crop zoom, dim and scrim sliders, all persisted.
+                    var cropZoom by remember(context, hasCustomImage) {
+                        mutableStateOf(com.example.shiina.ui.theme.ThemeStore.loadCropZoom(context))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Crop", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
+                        Text(String.format(java.util.Locale.US, "%.1fx", cropZoom), style = ShiinaType.Caption, color = c.ink3)
+                    }
+                    androidx.compose.material3.Slider(
+                        value = cropZoom,
+                        onValueChange = { v ->
+                            cropZoom = v
+                            com.example.shiina.ui.theme.ThemeStore.saveCropZoom(context, v)
+                        },
+                        valueRange = 1f..3f,
+                        steps = 19,
+                    )
+                    var dimExtra by remember(context, hasCustomImage) {
+                        mutableStateOf(com.example.shiina.ui.theme.ThemeStore.loadDimExtra(context))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Dim", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
+                        Text("${(dimExtra * 100).toInt()}%", style = ShiinaType.Caption, color = c.ink3)
+                    }
+                    androidx.compose.material3.Slider(
+                        value = dimExtra,
+                        onValueChange = { v ->
+                            dimExtra = v
+                            com.example.shiina.ui.theme.ThemeStore.saveDimExtra(context, v)
+                        },
+                        valueRange = 0f..1f,
+                        steps = 9,
+                    )
+                    var scrimExtra by remember(context, hasCustomImage) {
+                        mutableStateOf(com.example.shiina.ui.theme.ThemeStore.loadScrimExtra(context))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Scrim", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
+                        Text("${(scrimExtra * 100).toInt()}%", style = ShiinaType.Caption, color = c.ink3)
+                    }
+                    androidx.compose.material3.Slider(
+                        value = scrimExtra,
+                        onValueChange = { v ->
+                            scrimExtra = v
+                            com.example.shiina.ui.theme.ThemeStore.saveScrimExtra(context, v)
+                        },
+                        valueRange = 0f..1f,
+                        steps = 9,
+                    )
+                    // IMP-161 contrast guard: warn when this image under the
+                    // current scrim makes text unreadable (WCAG body-text
+                    // ratio below 4.5:1), and offer a stronger scrim.
+                    val inkArgb = c.ink.toArgb()
+                    val inkLuminance = com.example.shiina.core.theme.Appearance.relativeLuminance(
+                        android.graphics.Color.red(inkArgb),
+                        android.graphics.Color.green(inkArgb),
+                        android.graphics.Color.blue(inkArgb),
+                    )
+                    val autoScrim = customLuminance?.let {
+                        com.example.shiina.core.theme.Appearance.scrimAlpha(it, customEffectiveDark)
+                    } ?: 0f
+                    val combinedScrim = com.example.shiina.core.theme.Appearance.combinedScrimAlpha(
+                        autoScrim,
+                        com.example.shiina.core.theme.Appearance.combinedScrimAlpha(dimExtra, scrimExtra),
+                    )
+                    val contrastWarning = com.example.shiina.core.theme.Appearance.contrastWarning(
+                        customLuminance, combinedScrim, customEffectiveDark, inkLuminance,
+                    )
+                    if (contrastWarning && customLuminance != null) {
+                        val suggested = com.example.shiina.core.theme.Appearance.suggestedScrimAlpha(
+                            customLuminance, customEffectiveDark, inkLuminance,
+                        )
+                        val bump = (suggested - autoScrim).coerceIn(0f, 1f)
+                        Text(
+                            "Warning: text may be hard to read over this image. " +
+                                "Try a stronger scrim.",
+                            style = ShiinaType.Caption, color = c.warn,
+                            modifier = Modifier.padding(top = ShiinaSpacing.md),
+                        )
+                        Text(
+                            "Use stronger scrim",
+                            style = ShiinaType.Body, color = c.accent,
+                            modifier = Modifier.clickable {
+                                scrimExtra = bump
+                                com.example.shiina.ui.theme.ThemeStore.saveScrimExtra(context, bump)
+                            }.padding(vertical = ShiinaSpacing.md),
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md), verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier.height(40.dp).clip(RoundedCornerShape(12.dp)).background(c.ink)
