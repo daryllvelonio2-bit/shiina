@@ -201,10 +201,19 @@ class LlmBrain(
         // text follows round 1's directly, so without a separator "…now." and
         // "Still …" glue into "…now.Still …" on screen and in speech.
         var spokenAnything = false
+        var lastSpokenEndsWithSpace = true
         val sayJoined: suspend (String) -> Unit = { delta ->
             if (delta.isNotBlank()) {
-                if (spokenAnything) ctx.say(" ")
+                // IMP-157: only separate at a real boundary — a delta that
+                // continues a word (previous chunk ended mid-word, this one
+                // starts mid-word) must glue directly ("Hel" + "lo").
+                val needsSeparator = spokenAnything && !lastSpokenEndsWithSpace &&
+                    !delta.startsWith(" ") && !delta.startsWith(".") && !delta.startsWith(",") &&
+                    !delta.startsWith("!") && !delta.startsWith("?") && !delta.startsWith(":") &&
+                    !delta.startsWith(";") && !delta.startsWith(")")
+                if (needsSeparator) ctx.say(" ")
                 spokenAnything = true
+                lastSpokenEndsWithSpace = delta.endsWith(" ") || delta.endsWith("\n")
             }
             ctx.say(delta)
         }

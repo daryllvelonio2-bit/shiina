@@ -100,8 +100,10 @@ class RemoteAccess(
 
         /**
          * Whether to accept a connection from this address: loopback, LAN private ranges (10/8, 172.16/12, 192.168/16),
-         * the carrier-grade NAT range common for private networking (100.64/10), IPv4 link-local, and IPv6 unique local (fc00::/7) and link-local (fe80::/10).
+         * IPv4 link-local, and IPv6 unique local (fc00::/7) and link-local (fe80::/10).
          * Public addresses (for example on mobile data) are never accepted.
+         * IMP-154: carrier-grade NAT 100.64/10 is shared carrier space,
+         * NOT private — it must not auto-qualify for cleartext LAN HTTP.
          */
         fun privateAddress(a: InetAddress): Boolean {
             val v4 = when (a) {
@@ -116,7 +118,7 @@ class RemoteAccess(
                 val o0 = v4[0].toInt() and 0xff
                 val o1 = v4[1].toInt() and 0xff
                 return o0 == 127 || o0 == 10 || (o0 == 172 && o1 in 16..31) || (o0 == 192 && o1 == 168) ||
-                    (o0 == 100 && o1 in 64..127) || (o0 == 169 && o1 == 254)
+                    (o0 == 169 && o1 == 254)
             }
             if (a.isLoopbackAddress) return true
             val b0 = a.address[0].toInt() and 0xff

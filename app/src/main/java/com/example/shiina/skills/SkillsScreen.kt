@@ -167,13 +167,18 @@ fun skillMarkdownOf(entry: SkillEntry, autoLearned: List<AutoLearnedSkillUi>): S
         ?.takeIf { it.isNotBlank() }?.let { return it }
     return buildString {
         appendLine("---")
-        appendLine("name: ${entry.name}")
-        if (entry.description.isNotBlank()) appendLine("description: ${entry.description}")
+        appendLine("name: ${yamlHeaderValue(entry.name)}")
+        if (entry.description.isNotBlank()) appendLine("description: ${yamlHeaderValue(entry.description)}")
         appendLine("---")
         appendLine()
         appendLine(entry.description.ifBlank { "(No description recorded for this skill.)" })
     }.trimEnd()
 }
+
+/** IMP-156: single-line front-matter value — newlines and a leading
+ *  `---` would inject fake front-matter/end markers into the header. */
+fun yamlHeaderValue(raw: String): String =
+    raw.replace(Regex("[\\r\\n]+"), " ").trim().replace(Regex("^-{3,}\\s*$"), "-")
 
 /**
  * Read-only rendered view of a skill's markdown. `chat/MarkdownText.kt`'s
@@ -791,8 +796,8 @@ fun SkillEditDialog(
                 val preview = buildString {
                     val (_, body) = FrontMatter.parse(skillMarkdownOf(entry, emptyList()))
                     appendLine("---")
-                    appendLine("name: ${entry.name}")
-                    if (description.isNotBlank()) appendLine("description: $description")
+                    appendLine("name: ${yamlHeaderValue(entry.name)}")
+                    if (description.isNotBlank()) appendLine("description: ${yamlHeaderValue(description)}")
                     appendLine("---")
                     appendLine()
                     append(body)

@@ -85,9 +85,9 @@ fun buildTaughtMarkdown(title: String, instructions: String, steps: List<String>
     }.trimEnd()
     return buildString {
         appendLine("---")
-        appendLine("name: $name")
-        appendLine("display: ${cleanTitle.ifBlank { name }}")
-        if (description.isNotBlank()) appendLine("description: $description")
+        appendLine("name: ${yamlHeaderValue(name)}")
+        appendLine("display: ${yamlHeaderValue(cleanTitle.ifBlank { name })}")
+        if (description.isNotBlank()) appendLine("description: ${yamlHeaderValue(description)}")
         appendLine("source: ${PersonalSkill.SOURCE_USER}")
         appendLine("---")
         appendLine()
