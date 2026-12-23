@@ -874,8 +874,21 @@ fun VendorDetailPage(vendorName: String, onBack: () -> Unit, onContinue: (String
                 modifier = Modifier.padding(vertical = 8.dp).clickable { openBrowserUrl(context, site) },
             )
         }
-        Spacer(Modifier.height(8.dp))
-        ShiinaButton("Continue", { onContinue(vendor.name, baseUrl.trim()) })
+        // Checklist #50: validate a custom address here, on the screen
+        // where it is typed — Continue no longer passes a blank/invalid
+        // URL into the form to fail later.
+        val urlError = if (custom && baseUrl.isNotBlank() &&
+            !(baseUrl.trim().startsWith("http://", ignoreCase = true) ||
+                baseUrl.trim().startsWith("https://", ignoreCase = true))
+        ) "That address is not right — it must start with http:// or https://." else null
+        if (urlError != null) {
+            Text(urlError, style = ShiinaType.Caption, color = c.bad, modifier = Modifier.padding(vertical = 6.dp))
+        }
+        ShiinaButton(
+            "Continue",
+            { onContinue(vendor.name, baseUrl.trim()) },
+            enabled = urlError == null,
+        )
         FooterNote("Keys are stored only on this phone, encrypted.")
     }
 }
