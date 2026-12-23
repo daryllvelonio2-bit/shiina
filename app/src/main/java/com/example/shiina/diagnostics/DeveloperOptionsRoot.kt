@@ -116,7 +116,7 @@ fun DeveloperOptionsRoot(onBack: () -> Unit) {
         GroupCard(note = "Preference only — no code reads this today; Android mock-location providers are untouched.") {
             ListRow(
                 title = "Mock location",
-                subtitle = "Saved preference only (off by default).",
+                subtitle = "Preference only — saved, not read by any code path yet (off by default).",
                 first = true, chevron = false,
                 trailing = {
                     ShiinaSwitch(
@@ -127,7 +127,7 @@ fun DeveloperOptionsRoot(onBack: () -> Unit) {
             )
             ListRow(
                 title = "Capture screenshots for runs",
-                subtitle = "Would attach a screenshot to each stored run record.",
+                subtitle = "Preference only — saved, not read by any code path yet.",
                 chevron = false,
                 trailing = {
                     ShiinaSwitch(

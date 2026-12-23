@@ -980,13 +980,27 @@ private fun VoiceCatalogPage(context: Context, onBack: () -> Unit) {
 
 @Composable
 private fun AppAccessPage(context: Context, onBack: () -> Unit) {
+    // Checklist #71: the Feature key used to open this read-only 3-row
+    // stub while the real App access controls live on Route.AppAccess.
+    // One home now: link straight to the real screen.
     PlainPage(title = Feature.APP_ACCESS, onBack = onBack) {
         GroupCard {
             ListRow("Installed apps", value = DeviceExtras.appAccessLabel(DeviceExtras.installedAppCount(context)), chevron = false, first = true)
             ListRow("Accessibility service", value = if (DeviceAccess.granted(context, PhoneAccess.AccessibilityService)) "On" else "Off", chevron = false)
             ListRow("Display over other apps", value = if (DeviceAccess.granted(context, PhoneAccess.Overlay)) "On" else "Off", chevron = false)
         }
-        FooterNote("Counts come from Android; Shiina acts only where you grant access.")
+        Spacer(Modifier.height(12.dp))
+        ShiinaButton("Open App access controls", {
+            // Host routing lives in ShiinaApp; this page is feature-scoped,
+            // so dispatch the same deep link the shell uses.
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("shiina://prompt?text=open_appaccess&send=false"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        }, large = false)
+        FooterNote("Counts come from Android; Shiina acts only where you grant access. Blocked apps and pace live on the App access screen.")
     }
 }
 
