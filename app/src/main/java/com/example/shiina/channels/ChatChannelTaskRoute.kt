@@ -127,7 +127,7 @@ class ChatChannelTaskRoute(
             val before = chat.channelSnapshot(conversationId)
             val baselineAssistantId = before.assistants.lastOrNull()?.first
             val baselineCardId = before.cards.lastOrNull()?.first
-            if (!chat.sendInBackground(text, conversationId, channelPeer = peer)) return@withContext
+            if (!chat.sendInBackground(text, conversationId, remoteTaskId = null, channelPeer = peer)) return@withContext
             synchronized(pendingResults) {
                 pendingResults.getOrPut(conversationId) { java.util.ArrayDeque() }
                     .addLast(PendingResult(peer, messageId, baselineAssistantId, baselineCardId))
