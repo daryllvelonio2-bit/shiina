@@ -297,10 +297,10 @@ class TelegramApi(
     suspend fun answerCallbackQuery(botToken: String, callbackQueryId: String, text: String? = null) {
         val payload = buildString {
             append("{\"callback_query_id\":")
-            append(json.encodeToString(kotlinx.serialization.json.JsonPrimitive(callbackQueryId)))
+            append(json.encodeToString(kotlinx.serialization.json.JsonPrimitive.serializer(), kotlinx.serialization.json.JsonPrimitive(callbackQueryId)))
             if (!text.isNullOrBlank()) {
                 append(",\"text\":")
-                append(json.encodeToString(kotlinx.serialization.json.JsonPrimitive(text)))
+                append(json.encodeToString(kotlinx.serialization.json.JsonPrimitive.serializer(), kotlinx.serialization.json.JsonPrimitive(text)))
             }
             append("}")
         }
