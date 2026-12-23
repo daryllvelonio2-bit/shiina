@@ -48,6 +48,7 @@ import com.example.shiina.core.learn.teach.TeachTrace
 import com.example.shiina.core.learn.teach.teachGoalAccepted
 import com.example.shiina.a11y.AccessibilityTeachCapture
 import com.example.shiina.settings.SkillsRegistry
+import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.PlainPage
