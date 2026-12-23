@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -177,7 +178,7 @@ fun QuoteChip(state: ChatState) {
             }
             Icon(
                 Icons.Filled.Close, contentDescription = "Remove quote", tint = c.ink3,
-                modifier = Modifier.size(18.dp).combinedClickableCompat { state.cancelQuote() },
+                modifier = Modifier.size(48.dp).combinedClickableCompat { state.cancelQuote() },
             )
         }
     }
@@ -193,7 +194,7 @@ fun EditMessageBanner(state: ChatState) {
             Text("Editing message — sending replaces the queued one.", style = ShiinaType.Hint, color = c.ink, modifier = Modifier.weight(1f))
             Text(
                 "Cancel edit", style = ShiinaType.Caption, color = c.warn,
-                modifier = Modifier.padding(6.dp).combinedClickableCompat {
+                modifier = Modifier.heightIn(min = 48.dp).padding(6.dp).combinedClickableCompat {
                     state.cancelEdit()
                 },
             )
