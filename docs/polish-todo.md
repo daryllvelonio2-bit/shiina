@@ -37,15 +37,27 @@ P240, A45). Work top-down; each item names the exact missing piece.
       device or emulator; consider a connected CI job
       (`.github/workflows/build.yml` has none). The instrumented
       tests currently only round-trip stores.
+     [2026-12-23 audit: CI half already landed — build.yml `a11y-screenshot`
+     job runs connectedDebugAndroidTest for a11yregression.* + evalharness.*
+     (PRs + manual only; promote-to-push is a CI-cost decision). Remaining:
+     actual emulator/device execution + scripted end-to-end runner
+     (EvalTask -> ChatLoopRunner) with core/eval JVM tests. Blocked: needs device.]
 - [ ] Device screenshot pass: chat states (empty/streaming/Needs-you/
       done/failed), task cards, drawer (open/search), settings shell
       + sub-pages, run detail + sources zoom, takeover overlay,
       voice packs enable + offline Listen on arm64, SpeechModels
       vendor Listen row. Install the CI `shiina-debug-apk` artifact.
+     [2026-12-23 audit: emulator golden half already landed
+     (A11yScreenshotRegressionTest + ci/screenshot-regression/README.md).
+     Remaining is the physical-device pass (arm64 voice packs, takeover).
+     Blocked: needs device.]
 - [ ] P24: device-verify chat-send promotion (send from chat with
       screen off / app backgrounded; service run completes, card
       updates via the ChatRunSpec bridge; watchdog fallback when the
       service start is refused).
+     [2026-12-23 audit: code already landed (awaitServiceClaim +
+     ShiinaApplication.createRunner claim bridge + direct fallback).
+     Only device verification owed. Blocked: needs device.]
 
 ## P4 residuals (model routing)
 
@@ -90,7 +102,7 @@ P240, A45). Work top-down; each item names the exact missing piece.
       Add `ConfirmationNotifier.intentData`, stamp it on confirm
       intents in `TaskNotifications.serviceAction`, and check it in
       `TaskService` ACTION_CONFIRM against `requestKey(state)`.
-- [x] Unlock-drive gate [code-landed; Channel peer still has no producer] (Shiina `TaskGate` LOCKED): Shiina never emits
+- [x] Unlock-drive gate [code-landed; Channel peer producer now landed] (Shiina `TaskGate` LOCKED): Shiina never emits
       `GateReason.locked()`/WAITING_UNLOCK and nothing calls core
       `DeviceAccess.unlock*`. Wire: lock-state check at run start /
       screen-observe -> park at WAITING_UNLOCK ->
@@ -99,6 +111,16 @@ P240, A45). Work top-down; each item names the exact missing piece.
       relock obligation actually arms. Origin mapping: Ui=local
       levers, Mcp=RemoteUnlockStore, Trigger=core rule, Channel=
       per-channel check (`ShiinaChannels`).
+     [2026-12-23 audit: producer landed — `ChatState.channelUnlockProducer`
+     (owner-DM only: private chat + bound owner + phone-task allowed +
+     M29 switch on + stored credential) is stamped onto runners (direct
+     and service-claim via `ChatRunSpec`; worker/local runs keep null),
+     `ChatLoopRunner` carries Channel provenance when a peer is set, and
+     `ChatChannelTaskRoute.newTask` records the peer via
+     `sendInBackground(channelPeer=...)`. Pinned by
+     `ChannelUnlockProducerTest` + core `TaskRelockEvalHooksTest`.
+     Device verify (locked-phone channel task unlocks, then relocks)
+     still owed.]
 - [x] `AppsAfterTaskEnd.finish(...)` [code-landed, virtual-display path] needs the
       virtual-display host (shell + displayId + marks) that Shiina's
       main-screen a11y path does not have. Revisit with P131-style

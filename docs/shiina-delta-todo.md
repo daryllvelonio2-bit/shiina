@@ -38,6 +38,14 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       + vendored `.so` decision, subprocess lifecycle, loopback-only bind, funnell
       address retrieval, login/logout UI, and the "remote ready" state used by M5.
       Verify on device with a second machine hitting the public address.
+      [2026-12-23 audit: code-landed, device verify owed. TailscaleNode +
+      TailscaleNetwork + TailscaleSettingsStore + ConnectAiRoot Funnel UI
+      exist; RemoteHostHolder builds the node only when the native lib
+      ships. The Go companion directory (companions/tailscale) is NOT
+      vendored in this repo, so libshiinats.so is absent by design and
+      the UI falls back to the self-hosted gateway honestly. Remaining:
+      vendor/build the .so (approval-gated, see Decisions) + second-machine
+      device verify.]
 
 - [ ] M2. On-phone OAuth authorization service. Upstream adds dynamic client
       registration, authorization code + PKCE, a consent page showing a 6-digit code
@@ -49,6 +57,11 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       (`core/remote/RemoteEndpoints.kt`, `RelayGateway.pair(code)`,
       `mcpbridge/RelayStore.kt`). Needs endpoints, grant/token store, revoke UI, and
       the consent screen. Depends on M1 for the public address.
+      [2026-12-23 audit: code-landed. RemoteOAuth (dynamic client
+      registration, code+PKCE, 6-digit consent, 1h access tokens, refresh
+      rotation) + RemoteOAuthStore + gateway endpoints exist and are wired
+      in RemoteHostHolder/RemoteEndpoints. Remaining: device verify of a
+      full consent round-trip against a public address (M1).]
 
 - [ ] M3. External AIs go through the front desk. Upstream replaced roughly 25
       bespoke MCP tools that dispatched tasks directly with three tools
@@ -68,6 +81,11 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       (three-tool desk bridge versus keep-wide), add a desk transcript bridge, the
       front-desk prompt file, the cursor protocol, and the document policy for long
       results. Overlaps polish P203 (download scope, `/history/*` null endpoints).
+      [2026-12-23 audit: code-landed. McpDeskTools ships the three-tool
+      surface (shiina_send/shiina_read/shiina_file) on the front-desk path;
+      ConnectInstructions carries the one-copy token message. The wide
+      shiina_* task tools remain for direct dispatch, so Decision 2 below
+      is partially moot: both surfaces coexist. Remaining: device verify.]
 
 - [ ] M4. Token-client registry and a real "connected AIs" list. Upstream records
       every external client that authenticated with a token, keyed by the name it
@@ -77,6 +95,10 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       `app/mcp/ui/ConnectAiPages.kt`, `app/mcp/ui/ConnectAiPaths.kt`. Shiina today:
       `core/remote/RemoteAccess.kt` + `RemoteEndpoints.kt` validate a token with no
       per-client record. Needs the store, the list screen, and revoke.
+      [2026-12-23 audit: code-landed. TokenClients store +
+      RemoteHostHolder issue/revoke + ConnectAiRoot connected-AIs list
+      (connectedAis over oauthClients + tokenClients) exist. Remaining:
+      device verify that an issued token appears and revokes.]
 
 - [ ] M5. Connection instructions carry the public address and the token in one copy
       and tell the receiving AI to store it as a private token file and never echo
@@ -85,6 +107,10 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       `app/mcp/ui/ConnectAiPages.kt` (rewritten over three commits). Shiina today:
       `mcpbridge/ComputerRoot.kt` and `RelayRoot.kt` copy blocks with no token, plus
       a separate token screen. Overlaps polish P203.
+      [2026-12-23 audit: code-landed. ConnectAiRoot copies carry the
+      public address + token in one message (RemoteHostHolder.connectMessage)
+      with never-echo guidance, split by three connection ways. Remaining:
+      device verify.]
 
 - [ ] M6. Remote/UI rename and page consolidation. Upstream renamed the old
       "connect computer" entry to "Use from other AIs" and moved it into the sidebar;
@@ -94,6 +120,10 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       `app/settings/ui/...` sidebar entry. Shiina today: `ComputerRoot.kt`,
       `RelayRoot.kt`, `CompanionRoot.kt` plus `SettingsDestinationIndex.kt`. Decide
       naming, group the switches, and add the state row.
+      [2026-12-23 audit: code-landed. ChatDrawer "connect" item renamed
+      "Use from other AIs" in the sidebar; ConnectHubRoot is the hub page
+      and RemoteHostHolder carries the "at a distance" state row. Remaining:
+      device visual verify.]
 
 - [ ] M7. MCP client handshake extraction and unknown-status tolerance. Upstream
       pulled the handshake into one `mcpHandshake` helper (`core/mcp/McpProtocol.kt`)
@@ -102,6 +132,13 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       `core/mcp/McpRpc.kt`, `mcpbridge/McpConnections.kt`, `McpProbe.kt`; add the
       equivalent contract test over `RemoteStatus` so core status additions cannot
       break a client.
+      [2026-12-23 audit: code-landed (handshake + tolerance half).
+      mcpHandshake helper extracted in core/cap/mcp/McpHandshake.kt and
+      shared by LegacySseMcpClient + StdioMcpClient; RemoteStatus.ofWire
+      treats unknown/null wire statuses as RUNNING (still in progress).
+      Pinned by core RemoteStatusWireTest (landed 2026-12-23 audit).
+      Fully code-landed; remaining is device verify of a companion
+      round-trip.]
 
 - [ ] M8. Phone tool surface split. Upstream split the monolithic phone tools into
       `DeviceTools`, `CallTools`, and `MiniAppTools`, and merged MCP and remote onto
@@ -245,6 +282,10 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       aloud to Realtime (`gpt-realtime-2.1-mini`) and migrating stored read-aloud
       models. Shiina: `core/model/OpenAiSpeechModel.kt`, `app/voice/RealtimeVoice.kt`.
       Track upstream; do not implement until it lands or the user asks.
+      [2026-12-23 audit: still blocked/upstream. No gpt-4o-mini-tts /
+      tts-1 / gpt-realtime strings exist in Shiina sources today, so there
+      is nothing to migrate; the realtime transport itself is unwired
+      (see W13). Do not implement until the upstream branch lands.]
 
 ## Part D5 — settings shell, UI, phone control
 
@@ -288,6 +329,9 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       first frame (icons no longer pop in, and the footnote no longer arrives a frame
       later and pushes the groups below it). Shiina: `app/settings2/*Root.kt`,
       settings shell. Track upstream; adopt when it lands.
+      [2026-12-23 audit: still blocked/upstream. No first-frame settings
+      symbols in Shiina today; grouped-cards-first-frame is upstream
+      branch fix/settings-first-frame (not in main). Track under W15.]
 
 - [ ] M28. Phone setup guide, one thing per screen. Upstream rebuilds the guide as:
       open accessibility, then auto setup ticking each item as it lands, then one of
@@ -554,6 +598,11 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       MODE_IN_COMMUNICATION), but Shiina calls run on
       cap/phone/shell/StandardAudioPipeline.kt (local PCM) with no communication-device
       routing, so there is no counterpart to attach to. Not a small port.]
+      [2026-12-23 audit: already landed. VoiceCallAudioRouter wires
+      requestFocus + setCommunicationDevice (wired/speaker/earpiece) +
+      MODE_IN_COMMUNICATION fallback and is driven from VoiceCall UI;
+      SPEC order Bluetooth SCO > wired > speaker > earpiece with honest
+      route notes. Remaining: device audio-route verify only.]
 - [ ] W5. Model catalog refresh from the models.dev catalog (+77 / -60 / 52 changed
       rows, adds MiniMax M4 and others).
       [2026-12-16 D7: resolved - the refresh landed; upstream main catalog.json carries
@@ -566,6 +615,11 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       (core confirmation logic + res/values-*/strings_confirm.xml confirm_allow_task);
       Shiina has no whole-task/approval-scope concept (grep clean). Cross-cutting
       confirmation flow, not a few-file change.]
+      [2026-12-23 audit: already landed. Risk.taskWide + ConfirmationGate
+      task grants + ConfirmDecision consumption + card options
+      ("Allow this task") exist; spending stays excluded
+      (WaitingConfirmation.taskWide, PhoneCallsCapability dial-by-number).
+      Remaining: device verify of a whole-task grant.]
 - [ ] W7. Volcano Ark plan presets (Coding plan and Agent plan; fall back to a trial
       call of a hand-typed model when the vendor lists none).
       [2026-12-16 D7: still open - upstream main adds Ark Coding/Agent plan presets
@@ -573,6 +627,10 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       settings/ProviderKeySites.kt); Shiina's settings/VendorAbilities.kt has the ark
       vendor but not the plan presets or the trial-call fallback. Provider-catalog
       decision (M5/M6 territory), not a data-only port.]
+      [2026-12-23 audit: still blocked/needs approval. VendorAbilities
+      carries the ark vendor + base URL but no Coding/Agent plan presets
+      and no trial-call fallback. Provider-catalog decision; do not invent
+      presets without an approved plan. See Decisions.]
 - [ ] W8. Standing rules: a stored user restriction must outrank a relayed
       instruction and a generic "use your judgment" fallback line.
       [2026-12-16 D7: resolved - standing-rule precedence is in upstream main
@@ -605,6 +663,10 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       documents the realtime session client as missing ("Transport not wired: no
       realtime session client class in this build"). Porting the crash-fixes needs that
       stack; not a small change.]
+      [2026-12-23 audit: still blocked. RealtimeVoice.kt still documents
+      the realtime session client as missing (configs validated/sealed
+      only). W13 crash-fixes need the whole voice-model stack ported
+      first — not a few-file change.]
 - [ ] W14. Split-screen takeover: the screen region no longer collapses to zero height
       once the takeover has control, and tapping the region sends a gesture; input
       box weight and alignment unified.
@@ -614,11 +676,14 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       "takeover" hits are MainScreenLog display-handover, ToolLabels Verb.CallTakeover,
       AppMuter). The split-screen takeover fixes have no Shiina counterpart surface; not
       a few-file port.]
+      [2026-12-23 audit: still blocked. No WebTakeover/TakeoverPage/
+      TakeoverActivity/WebHandover surface exists in Shiina today.]
 - [ ] W15. Settings first frame (same as M27).
       [2026-12-16 D7: still open - same as M27. The settings-first-frame work is upstream
       branch fix/settings-first-frame, not in main 63f9853b4 (no first-frame symbols in
       upstream settings/ui or Shiina settings). Tracked under M27, which is itself still
       open.]
+      [2026-12-23 audit: still blocked/upstream (same as M27).]
 - [ ] W16. Unlock biometric-first (same as M30).
       [2026-12-16 D7: still open - DEVIATION from the M30 pointer. M30's close-out landed
       the denial-detection + switch-naming half and explicitly defers "the biometric-first
@@ -629,6 +694,9 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
       Porting the fallback needs the KeyguardReveal/KeyguardFields helper layer (candidate
       collection, largest-target click, digit-key exclusion) - not a small change. Stays
       open.]
+      [2026-12-23 audit: still blocked. revealCredentialFallback() is
+      still the honest `= false` stub (no KeyguardReveal helper in core).
+      Porting needs the helper layer — a deliberate port, not a seam.]
 - [ ] W17. Unlock injection denied (same as M30).
       [2026-12-16 D7: resolved via M30 (see above) - unlock key-injection denial is
       detected: core/device/DeviceAccess.kt keysRefused() -> KEYS_REFUSED
@@ -673,6 +741,39 @@ Counting: **42 delta items (M1-M42)** plus **24 upstream branches to watch (W1-W
 ---
 
 ## Decisions needed before implementation
+
+> **2026-12-23 audit addendum (exact approvals needed — nothing below was
+> implemented without them):**
+>
+> 1. **Haze (POLISH P77)** — approve adding the Haze dependency
+>    (`gradle/libs.versions.toml` + `Modifier.glass` consumer in
+>    `DrawerGlass.kt`), naming the version and limiting scope to the
+>    drawer bottom bar, or accept flat `Surface(c.glass)` permanently.
+>    No Haze module exists today; no fake blur seam was added.
+> 2. **ktlint/detekt (POLISH housekeeping)** — approve (a) ktlint plugin
+>    + version + `.editorconfig` ruleset wired into the `build` job
+>    only, or (b) detekt, or (c) neither. No config files added.
+> 3. **Tailscale sidecar (M1)** — approve vendoring/building the Go
+>    companion (`companions/tailscale` + `libshiinats.so` arm64) so the
+>    already-landed `TailscaleNode` UI gets a real binary, or keep the
+>    self-hosted gateway only (current honest fallback).
+> 4. **CI promotion (P240)** — approve running `a11y-screenshot` on
+>    every push to main (emulator cost) or keep PR/manual-only.
+> 5. **Ark plan presets (W7)** — approve the preset list + trial-call
+>    fallback semantics before any `VendorAbilities` edit.
+> 6. **Eval runner (P240)** — approve an app-side runner binding
+>    `EvalTask` -> `ChatLoopRunner` plus core/eval JVM tests; the
+>    instrumented half already runs in CI on PRs.
+>
+> Items NOT needing new approval (code-landed, device-verify only):
+> M2 OAuth, M3 desk tools, M4 token registry, M5 connect copy, M6 hub,
+> M7 handshake/ofWire + RemoteStatusWireTest, P24 promotion,
+> devtools verify, W4 audio router, W6 whole-task grants, ChannelPeer
+> unlock producer (landed this pass).
+> Items blocked on upstream branches: M23 (realtime TTS retirement),
+> M27/W15 (settings first frame), W13 stack prerequisite, W14 surface
+> prerequisite, W16 KeyguardReveal layer.
+
 
 1. Go sidecar plus vendored native library for in-app Tailscale (M1): approve,
    vendor, or keep the self-hosted relay only.

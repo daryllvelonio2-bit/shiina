@@ -225,7 +225,7 @@ class MemoryStoreDb(
             isActive = true,
         )
         return synchronized(lock) {
-            db.transaction {
+            val superseded = db.transaction {
                 // One active record per (scope, subject, predicate): every
                 // other active row for the same subject/predicate is
                 // superseded, including a same-id row (a re-save under the
@@ -259,7 +259,7 @@ class MemoryStoreDb(
                 // too, or forScope()/bySubjectPredicate() (index-backed) keep
                 // listing the old row as active. Scope the re-reads here.
                 olds.map { scope.wire to (it["id"] as String) }
-            }.let { superseded ->
+            }
             refreshIndexFor(scope, clean.id)
             if (superseded.isNotEmpty()) refreshIndexFor(superseded)
             clean

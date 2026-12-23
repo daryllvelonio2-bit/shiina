@@ -847,6 +847,56 @@ class ChatState(
     fun guestMemberId(conversationId: String?): String? =
         conversationId?.let { guestMemberIds[it] }
 
+    /**
+     * P32 channel-peer registry: conversationId -> originating channel
+     * peer, recorded by the channel route ([ChatChannelTaskRoute.newTask]
+     * via [sendInBackground]) until a task dispatch stamps it onto its
+     * runner. Mirrors the guest map above (Main-confined writes, read by
+     * the desk port off that thread). In-memory only: process death drops
+     * it, and the durable routes (TaskRun.channelPeer / outbox) keep
+     * delivery working — only the unlock producer needs the live peer.
+     */
+    private val channelPeersByConversation =
+        java.util.concurrent.ConcurrentHashMap<String, com.example.shiina.core.run.ChannelPeer>()
+
+    /** P32: record the originating peer for [conversationId]. Main-thread confined. */
+    fun recordChannelPeer(conversationId: String, peer: com.example.shiina.core.run.ChannelPeer) {
+        channelPeersByConversation[conversationId] = peer
+    }
+
+    /** P32: the recorded originating peer for [conversationId], or null for local runs. */
+    fun channelPeerFor(conversationId: String?): com.example.shiina.core.run.ChannelPeer? =
+        conversationId?.let { channelPeersByConversation[it] }
+
+    /**
+     * P32 channels-owned unlock producer (core `taskUnlockAuthorization`
+     * `channelUnlock` shape): a channel may unlock only for its bound
+     * owner in a private (owner-DM) chat — group peers never count, even
+     * when group phone tasks are allowed, because unlock uses the stored
+     * device credential (`TaskUnlockPolicy` local rule). The one M29
+     * switch is honoured here too: with it off, no channel verdict is
+     * offered. Unknown/unregistered channels get null = no unlock, and
+     * the verdict itself is re-read at dispatch time by core.
+     */
+    private val channelUnlockProducer: (String) -> ((com.example.shiina.core.run.ChannelPeer) -> Boolean)? = { channelId ->
+        val app = appContext.applicationContext
+        if (!com.example.shiina.device.UnlockSwitch.enabled(app)) {
+            null
+        } else {
+            val runtime = com.example.shiina.channels.ShiinaChannels.runtimeFor(app, channelId)
+            runtime?.let { rt ->
+                val check: (com.example.shiina.core.run.ChannelPeer) -> Boolean = { peer ->
+                    peer.channelId == channelId &&
+                        peer.group == null &&
+                        rt.isOwnerSender(peer) &&
+                        rt.allowsPhoneTasks(peer) &&
+                        com.example.shiina.settings.PhoneOpsPrefs.hasUnlockCredential(app)
+                }
+                check
+            }
+        }
+    }
+
     init {
         restoreConversation()
         collectRuntimeNotes()
@@ -1738,17 +1788,24 @@ class ChatState(
      * one. Main-thread confined, like [send]. False when the text is blank.
      */
     fun sendInBackground(rawText: String, conversationId: String): Boolean =
-        sendInBackground(rawText, conversationId, remoteTaskId = null)
+        sendInBackground(rawText, conversationId, remoteTaskId = null, channelPeer = null)
 
     /**
      * IMP-153: [sendInBackground] with the computer-dispatched task id stamped
      * on the persisted turns ([Turn.remoteTaskId]) so the remote bridge can
      * attribute this turn's desk outcome, dispatched task and generated
      * media to its Record after a chat switch. Null keeps legacy behaviour.
+     * P32: [channelPeer] stamps the originating channel peer so a task
+     * dispatched from this turn carries Channel provenance + the unlock
+     * producer (owner-DM only); null keeps local behaviour.
      */
-    fun sendInBackground(rawText: String, conversationId: String, remoteTaskId: String?): Boolean {
+    fun sendInBackground(
+        rawText: String, conversationId: String, remoteTaskId: String?,
+        channelPeer: com.example.shiina.core.run.ChannelPeer? = null,
+    ): Boolean {
         val text = rawText.trim()
         if (text.isEmpty()) return false
+        if (channelPeer != null) recordChannelPeer(conversationId, channelPeer)
         showBranchCards(conversationId, appendLive = conversationId == activeId)
         val atMs = System.currentTimeMillis()
         if (conversationId == activeId) {
@@ -3281,6 +3338,8 @@ class ChatState(
             guest = isGuestConversation(session.conversationId),
             guestMemberId = session.conversationId?.let { guestMemberIds[it] },
             attendance = session.attendance,
+            channelPeer = channelPeerFor(session.conversationId),
+            channelUnlock = channelUnlockProducer,
             onTaskUnlocked = { com.example.shiina.task.TaskService.onTaskUnlocked?.invoke() },
             // P117: generated media lands on this session (stamped at finish).
             onGeneratedAudio = { a -> session.audios = session.audios + a },
@@ -3318,6 +3377,8 @@ class ChatState(
             guest = isGuestConversation(session.conversationId),
             guestMemberId = session.conversationId?.let { guestMemberIds[it] },
             attendance = session.attendance,
+            channelPeer = channelPeerFor(session.conversationId),
+            channelUnlock = channelUnlockProducer,
             onTaskUnlocked = { com.example.shiina.task.TaskService.onTaskUnlocked?.invoke() },
             conversationMeter = meterFor(session.conversationId),
             // Persistent workers for the send/create tools (phone-owner main tasks only).

@@ -103,6 +103,15 @@ class ChatRunSpec(
     val guestMemberId: String? = null,
     /** Attendance at dispatch; default Present keeps scheduled/service claims unchanged. */
     val attendance: com.example.shiina.core.run.Attendance = com.example.shiina.core.run.Attendance.Present,
+    /**
+     * P32: originating channel peer for channel-dispatched tasks, or null
+     * for local runs. Travels with the spec so the service-claimed runner
+     * (built in ShiinaApplication.createRunner) carries Channel provenance
+     * and the same unlock producer the direct runner gets.
+     */
+    val channelPeer: com.example.shiina.core.run.ChannelPeer? = null,
+    /** P32: per-channel unlock verdict producer (see ChatLoopRunner.channelUnlock). */
+    val channelUnlock: (String) -> ((com.example.shiina.core.run.ChannelPeer) -> Boolean)? = { null },
     /** P32: fired when this run's gate performed a real task-driven unlock, so the
      *  service arms the relock obligation ([com.example.shiina.keepalive.TaskRelockHost.onUnlocked]). */
     val onTaskUnlocked: () -> Unit = {},

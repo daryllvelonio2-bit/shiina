@@ -171,6 +171,8 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
                             guest = spec.guest,
                             guestMemberId = spec.guestMemberId,
                             attendance = spec.attendance,
+                            channelPeer = spec.channelPeer,
+                            channelUnlock = spec.channelUnlock,
                             onTaskUnlocked = spec.onTaskUnlocked,
                             goalImageFiles = spec.goalImageFiles,
                             conversationMeter = spec.conversationMeter,

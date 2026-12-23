@@ -230,6 +230,23 @@ class ChatLoopRunner(
     private val guestMemberId: String? = null,
     /** Attendance at dispatch; Present = foreground chat send. */
     private val attendance: com.example.shiina.core.run.Attendance = com.example.shiina.core.run.Attendance.Present,
+    /**
+     * P32 channel-origin unlock producer: the channel peer this run was
+     * dispatched for, or null for every non-channel run. When set, the run
+     * carries [com.example.shiina.core.run.RunOrigin.Channel] provenance
+     * and the P32 gate asks [channelUnlock] (the channels-owned producer
+     * in ChatState, owner-DM only) instead of the local/remote switches.
+     * Null keeps the previous Ui/local behaviour exactly, so no run gains
+     * unlock authorization it did not have.
+     */
+    private val channelPeer: com.example.shiina.core.run.ChannelPeer? = null,
+    /**
+     * P32: per-channel unlock verdict producer, by channel id (see
+     * [com.example.shiina.core.run.taskUnlockAuthorization]). Null verdict
+     * = that channel does not support unlock. Consulted only for
+     * channel-origin runs; re-read at dispatch time by core.
+     */
+    private val channelUnlock: (String) -> ((com.example.shiina.core.run.ChannelPeer) -> Boolean)? = { null },
     /** P32: fired after this run's gate performs a real task-driven unlock, arming
      *  the service's relock obligation. No-op for direct/non-service runs. */
     private val onTaskUnlocked: () -> Unit = {},
@@ -413,7 +430,13 @@ class ChatLoopRunner(
             goal = goal,
             threadId = effectiveConversationId,
             priorTurns = priorTurns,
-            provenance = RunProvenance(attendance = attendance), // Ui + captured attendance: ask_user stays available
+            // P32: channel-origin runs carry the Channel origin so the
+            // gate asks the channels producer; every other run stays Ui.
+            provenance = RunProvenance(
+                origin = if (channelPeer != null) com.example.shiina.core.run.RunOrigin.Channel
+                else com.example.shiina.core.run.RunOrigin.Ui,
+                attendance = attendance,
+            ), // Channel when a peer was stamped, else Ui + captured attendance: ask_user stays available
             capabilities = null, // Shiina's default set; emptySet() would open nothing at all
             // P194: guest runs are chat-only — RunAssembler drops every
             // capability provider and keeps only GUEST_VERBS general tools.
@@ -1359,7 +1382,7 @@ class ChatLoopRunner(
                         setWaiting(TaskState.Held(GateReason.locked()))
                         val origin = spec.provenance.origin
                         val authorized = com.example.shiina.keepalive.TaskUnlockPolicy
-                            .authorization(context, origin)
+                            .authorization(context, origin, peer = channelPeer, channelUnlock = channelUnlock)
                         if (authorized != null && attendance == com.example.shiina.core.run.Attendance.Unattended) {
                             val local = origin == com.example.shiina.core.run.RunOrigin.Ui ||
                                 origin == com.example.shiina.core.run.RunOrigin.Trigger
