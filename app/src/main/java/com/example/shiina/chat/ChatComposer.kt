@@ -74,6 +74,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -430,7 +436,23 @@ private fun ComposerField(state: ChatState, placeholder: String, modifier: Modif
             .testTag("chat/composer")
             .semantics(mergeDescendants = true) { }
             .focusRequester(focusRequester)
-            .onFocusChanged { state.focused = it.isFocused },
+            .onFocusChanged { state.focused = it.isFocused }
+            // IMP-061: hardware-keyboard shortcuts — Ctrl+Enter sends,
+            // Esc drops focus (and the IME with it).
+            .onKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                when {
+                    event.key == Key.Escape -> {
+                        keyboard?.hide()
+                        false
+                    }
+                    event.isCtrlPressed && event.key == Key.Enter -> {
+                        if (state.draft.isNotBlank()) state.send()
+                        true
+                    }
+                    else -> false
+                }
+            },
         textStyle = ShiinaType.Body.copy(color = c.ink, fontSize = androidx.compose.ui.unit.TextUnit(15.5f, androidx.compose.ui.unit.TextUnitType.Sp)),
         cursorBrush = SolidColor(c.accent),
         maxLines = 5,

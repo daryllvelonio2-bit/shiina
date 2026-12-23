@@ -289,7 +289,7 @@ fun DrawerContent(
     val groupedIds = remember(projects) { projects.flatMap { it.conversationIds }.toSet() }
 
     var moreExpanded by remember { mutableStateOf(DrawerNavPrefs.loadExpanded(context)) }
-    var query by remember { mutableStateOf("") }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var archivedView by remember { mutableStateOf(false) }
 

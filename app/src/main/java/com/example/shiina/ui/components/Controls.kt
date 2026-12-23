@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
@@ -140,7 +141,8 @@ fun TopBar(title: String, onBack: (() -> Unit)? = null, right: @Composable () ->
         Text(
             title, style = ShiinaType.Title, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.align(Alignment.Center).padding(horizontal = 52.dp),
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = 52.dp)
+                .semantics { heading() },
         )
         Box(Modifier.align(Alignment.CenterEnd)) { right() }
     }
