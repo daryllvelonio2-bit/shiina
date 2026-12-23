@@ -527,7 +527,7 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: trial-call fallback spends provider quota — keep it user-triggered (or clearly labeled); never save an untested typed model silently.
   - Priority: High — the exact spot new users abandon setup.
 
-- [ ] 52. Free download — `Route.FreeDownload` → `FreeDownloadPage` (`settings/SettingsScreens.kt`)
+- [x] 52. Free download — `Route.FreeDownload` → `FreeDownloadPage` (`settings/SettingsScreens.kt`)
   - Purpose: set up the keyless sandbox "Free" provider in one tap.
   - Current flow: "Download" → progress ("Nothing to type — this finishes on its own", works in background) → "Saved · models read: N" → Done; failure state with Try again.
   - Friction: none found; zero-input automation with honest progress.
@@ -591,7 +591,7 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none. <!-- per-mount model choice stays with the #57 saved pick; adding count/edit/reference controls is deferred (no fake choices) -->
   - Priority: Low — addressed.
 
-- [ ] 60. Generate video — `Feature.VIDEO_GEN` → `VideoGenRoot` (`media/VideoGenRoot.kt`)
+- [x] 60. Generate video — `Feature.VIDEO_GEN` → `VideoGenRoot` (`media/VideoGenRoot.kt`)
   - Purpose: generate a video from a prompt.
   - Current flow: prompt, Duration, Aspect, Resolution, Generate; status stages; result player (platform VideoView); History; honest unconfigured gate.
   - Friction: none found beyond necessary parameters.
