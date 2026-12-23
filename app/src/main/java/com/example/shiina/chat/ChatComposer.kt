@@ -623,7 +623,7 @@ private fun SendOrStop(state: ChatState) {
     val busyStop = state.working && !state.canSend
     if (busyStop) {
         Box(
-            modifier = Modifier.size(40.dp).clip(CircleShape)
+            modifier = Modifier.size(48.dp).clip(CircleShape)
                 .testTag("chat/stop")
                 .semantics(mergeDescendants = true) { role = Role.Button }
                 .clickable(role = Role.Button) { state.stop() },
@@ -632,7 +632,7 @@ private fun SendOrStop(state: ChatState) {
     } else {
         val enabled = state.canSend
         Box(
-            modifier = Modifier.size(40.dp).clip(CircleShape)
+            modifier = Modifier.size(48.dp).clip(CircleShape)
                 .testTag("chat/send")
                 .semantics(mergeDescendants = true) { role = Role.Button }
                 .background(if (enabled) c.ink else c.neutralSoft)
