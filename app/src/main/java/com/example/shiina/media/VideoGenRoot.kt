@@ -8,7 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -137,35 +137,38 @@ fun VideoGenRoot(
                 }
             }
 
-            GroupLabel("Duration")
+            // One Options card for the three intrinsic video choices (#60):
+            // chips wrap (FlowRow) so long duration ranges stay reachable on
+            // narrow phones instead of clipping off-screen.
+            GroupLabel("Options")
             GroupCard {
-                Row(
+                Column(
                     Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    durations.toList().take(12).forEach { d ->
-                        SelectChip("${d}s", selected = durationSec == d) { durationSec = d }
+                    Text("Duration", style = ShiinaType.BodyStrong, color = c.ink)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        durations.toList().forEach { d ->
+                            SelectChip("${d}s", selected = durationSec == d) { durationSec = d }
+                        }
                     }
-                }
-            }
-
-            GroupLabel("Aspect")
-            GroupCard {
-                Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    aspects.forEach { a -> SelectChip(a, selected = aspect == a) { aspect = a } }
-                }
-            }
-
-            GroupLabel("Resolution")
-            GroupCard {
-                Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    resolutions.forEach { r -> SelectChip(r, selected = resolution == r) { resolution = r } }
+                    Text("Aspect", style = ShiinaType.BodyStrong, color = c.ink)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        aspects.forEach { a -> SelectChip(a, selected = aspect == a) { aspect = a } }
+                    }
+                    Text("Resolution", style = ShiinaType.BodyStrong, color = c.ink)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        resolutions.forEach { r -> SelectChip(r, selected = resolution == r) { resolution = r } }
+                    }
                 }
             }
 
@@ -282,7 +285,7 @@ fun VideoGenRoot(
             }
         }
         Text(
-            "History is read from filesDir/media/videos.json. No player library (ExoPlayer/Media3) is in app/build.gradle.kts, so playback uses the platform VideoView; otherwise use Open externally.",
+            "Your generated videos are saved on this device.",
             style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp),
         )
     }
@@ -344,7 +347,7 @@ private fun VideoPreview(result: VideoGenResult) {
         if (playUri != null) {
             Spacer(Modifier.height(6.dp))
             Text(
-                "Playing with the platform VideoView (no ExoPlayer/Media3 dependency in this build).",
+                "Use Open externally if playback doesn't start.",
                 style = ShiinaType.Hint, color = c.ink3,
             )
         }
