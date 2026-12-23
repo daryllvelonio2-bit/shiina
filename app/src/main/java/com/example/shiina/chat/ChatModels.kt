@@ -1927,6 +1927,15 @@ class ChatState(
     }
 
     private fun showBranchCards(conversationId: String, appendLive: Boolean = true) {
+        // Open/restore paints persisted cards in renderTurns(); gathering again
+        // here would duplicate them (and re-persist a fresh seen marker).
+        // Sends (appendLive on the open chat) still announce new branches.
+        if (appendLive && conversationId == activeId && items.any { it is ChatItem.PendingBranch }) {
+            // A card is already on screen: only announce if a NEW counts
+            // snapshot appeared since it was painted (gather filters decided).
+            val fresh = gatherBranchCards(conversationId)
+            if (fresh.isEmpty()) return
+        }
         val cards = gatherBranchCards(conversationId)
         if (cards.isEmpty()) return
         // Mark as seen so later sends/views do not re-announce the same counts.
@@ -2502,9 +2511,17 @@ class ChatState(
         val reportedTaskIds = prior.filter { it.status == DeskTurn.REPORT_STATUS }
             .flatMap { it.deskTasks }.toSet()
         val synthesizedTaskIds = mutableSetOf<String>()
+        // A branch can be re-announced later at new counts, but only the
+        // LAST marker turn per visitor is a live card; earlier markers for
+        // the same visitor are history (seen/decision stamps).
+        val lastBranchTurnByVisitor = prior.filter { it.status == DeskTurn.BRANCH_STATUS }
+            .mapNotNull { t -> parseBranchMarker(t)?.let { t to it } }
+            .groupBy { it.second.visitorConv }.mapValues { (_, list) -> list.last().first }
         for (t in prior) {
             if (t.status == DeskTurn.BRANCH_STATUS) {
-                parseBranchMarker(t)?.let { items += it }
+                if (lastBranchTurnByVisitor[parseBranchMarker(t)?.visitorConv] === t) {
+                    parseBranchMarker(t)?.let { items += it }
+                }
                 continue
             }
             if (t.userText.isNotBlank()) {

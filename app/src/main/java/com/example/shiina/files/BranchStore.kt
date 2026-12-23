@@ -33,7 +33,7 @@ data class BranchDiff(
  * host-side on branch content).
  */
 object BranchStore {
-    const val BRANCHES_DIR = ".branches"
+    const val BRANCHES_DIR = SandboxWorkspaceDirs.BRANCHES_DIR
     const val HANDOFFS_REL = ".shiina-handoffs"
     private const val MANIFEST_FILE = "manifest.json"
     private const val MAX_COPY_BYTES = 512L * 1024 * 1024
@@ -45,8 +45,17 @@ object BranchStore {
     fun branchWire(targetWire: String, visitorConv: String): String =
         "br:$targetWire:${visitorConv.take(8)}"
 
+    /**
+     * The branch copy directory. Delegates to [SandboxWorkspaceDirs.branchDirFor]
+     * so the sandbox port, the executor, and this store always agree on one path.
+     */
     fun branchDir(context: Context, targetWire: String, visitorConv: String): File =
-        File(branchesRoot(context), "${SandboxWorkspaceDirs.dirNameFor(targetWire)}/${visitorConv.take(8)}")
+        SandboxWorkspaceDirs.branchDirFor(context, branchWire(targetWire, visitorConv))
+            ?: File(branchesRoot(context), "${SandboxWorkspaceDirs.dirNameFor(targetWire)}/${visitorConv.take(8)}")
+
+    /** Directory-form branch dir (no Context): the `.branches/` copy for (target, visitor). */
+    fun branchDirIn(workspacesRoot: File, targetWire: String, visitorConv: String): File =
+        File(File(workspacesRoot, BRANCHES_DIR), "${SandboxWorkspaceDirs.dirNameFor(targetWire)}/${visitorConv.take(8)}")
 
     fun manifestFile(branchDir: File): File = File(branchDir.parentFile, "${branchDir.name}.manifest.json")
 
@@ -194,6 +203,21 @@ object BranchStore {
      */
     fun mergeBranch(context: Context, targetWire: String, targetDir: File, visitorConv: String): BranchDiff? {
         val branchDir = branchDir(context, targetWire, visitorConv)
+        val out = mergeBranchDirs(branchDir, targetDir) ?: return null
+        appendJournal(context, targetWire, visitorConv,
+            JSONObject().put("event", "merged").put("at", System.currentTimeMillis())
+                .put("applied", out.modified.size).put("added", out.added.size).put("deleted", out.deleted.size).put("conflicts", out.conflicts.size))
+        return out
+    }
+
+    /**
+     * Directory-form 3-way merge (no Context): [branchDir]'s changes since its
+     * base manifest applied into [targetDir]; paths both sides changed since
+     * base are conflicts, skipped and reported (never overwritten). Rebases
+     * the branch manifest to the post-merge owner state (conflicted paths
+     * keep their branch content as the divergence).
+     */
+    fun mergeBranchDirs(branchDir: File, targetDir: File): BranchDiff? {
         val base = readManifest(manifestFile(branchDir)) ?: return null
         val branchNow = scan(branchDir).associateBy { it.path }
         val ownerNow = scan(targetDir).associateBy { it.path }
@@ -236,11 +260,20 @@ object BranchStore {
             val e = branchNow[p]
             if (e != null) postBase[p] = e else postBase.remove(p)
         }
-        writeManifest(manifestFile(branchDir), targetWire, visitorConv, postBase.values.toList())
-        appendJournal(context, targetWire, visitorConv,
-            JSONObject().put("event", "merged").put("at", System.currentTimeMillis())
-                .put("applied", applied.size).put("added", added.size).put("deleted", deleted.size).put("conflicts", conflicts.size))
+        writeManifest(manifestFile(branchDir), manifestIdentity(branchDir), "", postBase.values.toList())
         return BranchDiff(added.sorted(), applied.sorted(), deleted.sorted(), conflicts.sorted())
+    }
+
+    /** Target/visitor labels recorded in a branch manifest (informational; diff/merge key off paths). */
+    private fun manifestIdentity(branchDir: File): String =
+        runCatching {
+            org.json.JSONObject(manifestFile(branchDir).readText()).optString("target")
+        }.getOrDefault("")
+
+    /** Discard a branch by directory (no Context): copy + manifest. Journals are Context-side. */
+    fun discardBranchDir(branchDir: File) {
+        runCatching { branchDir.deleteRecursively() }
+        runCatching { manifestFile(branchDir).delete() }
     }
 
     /** Discard a branch: delete copy + manifest + journal. */

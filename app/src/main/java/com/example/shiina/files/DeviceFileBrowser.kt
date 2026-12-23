@@ -105,6 +105,10 @@ object LibraryScanner {
         val wsRoot = workspacesRoot(app)
         if (wsRoot.isDirectory) {
             wsRoot.listFiles()?.forEach { convDir ->
+                // Branch copies (.branches/<target>/<visitor>) are review
+                // staging, not library files; the merged files surface under
+                // the owner workspace once merged.
+                if (convDir.name == SandboxWorkspaceDirs.BRANCHES_DIR) return@forEach
                 if (!convDir.isDirectory) return@forEach
                 val wsId = SandboxWorkspaceDirs.workspaceForDirName(convDir.name)
                 val label = wsId?.let { titles[it] } ?: convDir.name

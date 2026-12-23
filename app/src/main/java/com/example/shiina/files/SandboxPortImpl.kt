@@ -178,12 +178,20 @@ object SandboxWorkspaceDirs {
     const val ROOTFS_DIR = "rootfs"
     const val DOWNLOADS_DIR = "downloads"
     const val SHARED_DIR = "shared"
+    /** Cross-workspace branch copies live under `workspaces/.branches/` (see [branchPath]). */
+    const val BRANCHES_DIR = ".branches"
     /** Per-workspace terminal log (completed-run record), relative to the workspace dir. */
     const val TERMINAL_LOG_REL = ".shiina-terminal/log.txt"
 
     private val SAFE_ID = Regex("^[A-Za-z0-9_-]{1,100}$")
 
     fun workspacesRoot(context: Context): File = File(context.filesDir, WORKSPACES_DIR)
+
+    /** Root-form dir resolution (no Context): branch wires → `.branches/` copy, others → flat dir name. */
+    fun dirIn(root: File, workspace: String): File =
+        branchPath(workspace)?.let { (targetDir, visitorSlug) ->
+            File(File(root, BRANCHES_DIR), "$targetDir/$visitorSlug")
+        } ?: File(root, dirNameFor(workspace))
     fun skillsDir(context: Context): File = File(File(context.filesDir, SANDBOX_DIR), SKILLS_DIR)
     fun rootfsDir(context: Context): File = File(File(context.filesDir, SANDBOX_DIR), ROOTFS_DIR)
     fun downloadsDir(context: Context): File = File(context.filesDir, DOWNLOADS_DIR)
@@ -191,12 +199,30 @@ object SandboxWorkspaceDirs {
 
     /** The host directory backing sandbox [workspace] (`/workspace`); created on demand by callers that write. */
     fun dirFor(context: Context, workspace: String): File =
-        File(workspacesRoot(context), dirNameFor(workspace))
+        branchPath(workspace)?.let { (targetDir, visitorSlug) ->
+            File(File(workspacesRoot(context), BRANCHES_DIR), "$targetDir/$visitorSlug")
+        } ?: File(workspacesRoot(context), dirNameFor(workspace))
+
+    /**
+     * Branch wire `br:<targetWire>:<visitorSlug>` → (target dir name, visitor
+     * slug). Single parse shared by [dirFor] and BranchStore so sandbox tools
+     * and the reviewed branch copy are the SAME directory:
+     * `workspaces/.branches/<targetDir>/<visitorSlug>/`. Null for non-branch
+     * wires (or a malformed branch wire with no visitor slug).
+     */
+    fun branchPath(workspace: String): Pair<String, String>? {
+        if (!workspace.startsWith("br:")) return null
+        val rest = workspace.removePrefix("br:")
+        val slug = rest.substringAfterLast(":")
+        val target = rest.substringBeforeLast(":")
+        if (target.isBlank() || slug.isBlank() || target == rest) return null
+        return dirNameFor(target) to sanitize(slug)
+    }
 
     fun dirNameFor(workspace: String): String = when {
         workspace.startsWith("p:") -> "p-" + sanitize(workspace.removePrefix("p:"))
-        // Branch copies (cross-workspace gate): one isolated dir per
-        // (target workspace, visitor session). Wire "br:<targetWire>:<srcSlug>".
+        // Branch wires resolve to the .branches copy via dirFor()/branchPath();
+        // a bare name is only a fallback for callers that need a flat name.
         workspace.startsWith("br:") -> "br-" + sanitize(workspace.removePrefix("br:").replace(":", "-"))
         SAFE_ID.matches(workspace) -> "c-$workspace"
         else -> "h-" + sha256Hex(workspace.toByteArray(Charsets.UTF_8)).take(32)
@@ -206,9 +232,14 @@ object SandboxWorkspaceDirs {
     fun workspaceForDirName(dirName: String): String? = when {
         dirName.startsWith("c-") -> dirName.removePrefix("c-")
         dirName.startsWith("p-") -> "p:" + dirName.removePrefix("p-")
-        dirName.startsWith("br-") -> "br:" + dirName.removePrefix("br-").replaceFirst("-", ":")
         else -> null
     }
+
+    /** `workspaces/.branches/<targetDir>/<visitorSlug>` for a branch wire. */
+    fun branchDirFor(context: Context, workspace: String): File? =
+        branchPath(workspace)?.let { (targetDir, slug) ->
+            File(File(workspacesRoot(context), BRANCHES_DIR), "$targetDir/$slug")
+        }
 
     fun terminalLogFile(context: Context, workspace: String): File =
         File(dirFor(context, workspace), TERMINAL_LOG_REL)
@@ -332,13 +363,23 @@ class SandboxPortImpl(
      * quota readings don't report the pre-clear total.
      */
     fun clearWorkspace(workspace: String): Boolean {
-        val dir = SandboxWorkspaceDirs.dirFor(appContext, workspace)
+        // Branch wires clear only the isolated copy (how it was created);
+        // an owner workspace clear also drops its visitors' branch copies,
+        // manifests and handoff journals so nothing reviewed survives it.
+        val branchDir = SandboxWorkspaceDirs.branchDirFor(appContext, workspace)
+        val target = (branchDir ?: SandboxWorkspaceDirs.dirFor(appContext, workspace)).canonicalFile
         // IMP-122 guard: never delete outside the workspaces root (a crafted
         // workspace name must not escape via ../ segments).
         val root = SandboxWorkspaceDirs.workspacesRoot(appContext).canonicalFile
-        val target = dir.canonicalFile
         if (!target.path.startsWith(root.path + File.separator) && target != root) return false
         val gone = target.deleteRecursively()
+        if (branchDir == null) {
+            runCatching {
+                File(File(root, SandboxWorkspaceDirs.BRANCHES_DIR), SandboxWorkspaceDirs.dirNameFor(workspace)).deleteRecursively()
+            }
+        } else {
+            runCatching { BranchStore.manifestFile(target).delete() }
+        }
         sizes.remove(workspace)
         return gone && !target.exists()
     }

@@ -362,6 +362,7 @@ class ChatLoopRunner(
                 val titles = convs.associate { it.id to it.title }
                 root.listFiles()
                     ?.mapNotNull { f ->
+                        if (f.name == com.example.shiina.files.SandboxWorkspaceDirs.BRANCHES_DIR) return@mapNotNull null
                         val wire = com.example.shiina.files.SandboxWorkspaceDirs.workspaceForDirName(f.name) ?: return@mapNotNull null
                         if (wire == effectiveConversationId) return@mapNotNull null
                         val label = titles[wire] ?: wire
