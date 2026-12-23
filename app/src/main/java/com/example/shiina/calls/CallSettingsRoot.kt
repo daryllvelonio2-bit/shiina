@@ -281,7 +281,12 @@ private fun DialSection(onOpenTemplates: () -> Unit, onOpenPersona: () -> Unit, 
     GroupCard {
         ListRow(
             title = "New outgoing AI call",
-            subtitle = checklist.firstBlocker ?: "Ready to dial.",
+            // One evaluation (#43 follow-up): the row reports the same pure
+            // evaluateDial verdict the port enforces — a plain number on a
+            // ready phone, and the honest note that an AI brief (goal /
+            // questions) is refused by this build's port until a host call
+            // runtime exists. The Review step on the form stays mandatory.
+            subtitle = checklist.firstBlocker ?: "Ready to dial. An AI brief (goal/questions) will be refused until a host call runtime is wired — plain dialling works now.",
             first = true,
             showIcon = false,
             value = if (onOpenOutgoingCall != null) (if (checklist.ready) "Ready" else "Not ready") else "Not ready",

@@ -7,6 +7,9 @@ import android.telecom.TelecomManager
 import android.telecom.VideoProfile
 import android.telephony.TelephonyManager
 import com.example.shiina.calls.CallStateHolder
+import com.example.shiina.calls.DialBlocker
+import com.example.shiina.calls.DialEvaluation
+import com.example.shiina.calls.evaluateDial
 import com.example.shiina.calls.realSimList
 import com.example.shiina.core.calls.PhoneCallPort
 import com.example.shiina.core.calls.PhoneCallTask
@@ -51,31 +54,25 @@ class TelecomCallPort(context: Context) : PhoneCallPort {
         ownerConversationId: String?,
     ): JsonObject {
         // IMP-143: system emergency-number check (region-aware) in front
-        // of the pure shape blocker — 911/112/999 literals miss regional
+        // of the pure evaluation — 911/112/999 literals miss regional
         // codes (e.g. 117/110/000) and formatted variants.
         if (isEmergencyNumber(app, number)) {
-            return result(false, "Emergency numbers cannot be dialled from this tool")
+            return result(false, DialBlocker.EMERGENCY.message)
         }
-        dialBlocker(number)?.let { blocker ->
-            return result(false, blocker)
-        }
-        if (task != null) {
-            return result(
-                false,
-                "AI call briefs from remote calls are not wired yet (no host call runtime for " +
-                    "remote-originated calls); dial without a task from the phone's call screen instead.",
-            )
-        }
-        val checklist = CallStateHolder.checklist(app)
-        checklist.firstBlocker?.let { blocker ->
-            return result(false, "Not ready to dial: $blocker")
-        }
+        // One evaluation surface (#43 follow-up): number shape, AI-brief
+        // refusal, readiness and SIM selection are decided by the pure
+        // calls.evaluateDial; this port only supplies the live inputs
+        // (checklist + real SIM ids) and places the call when Ready.
         val sims = realSimList(app).first
-        if (simId != null && sims.size > 1 && sims.none { it.simId == simId }) {
-            return result(false, "Unknown sim_id $simId; pass one from shiina_call_state sims.")
-        }
-        if (simId != null && sims.size > 1) {
-            return result(false, "SIM selection is not supported by this build; omit sim_id when the default SIM is acceptable.")
+        val evaluation = evaluateDial(
+            number = number,
+            simId = simId,
+            hasAiBrief = task != null,
+            checklist = CallStateHolder.checklist(app),
+            knownSimIds = sims.map { it.simId },
+        )
+        if (evaluation is DialEvaluation.Refused) {
+            return result(false, evaluation.detail)
         }
         val telecom = app.getSystemService(TelecomManager::class.java)
             ?: return result(false, "TelecomManager unavailable on this phone.")
@@ -169,27 +166,14 @@ class TelecomCallPort(context: Context) : PhoneCallPort {
 
     companion object {
         /**
-         * Pure dial-number gate (unit-tested): rejects blanks, letters,
-         * USSD/MMI codes (anything containing `*`, or a `#` that is not a
-         * single trailing pause marker), and emergency numbers. Returns
-         * the refusal reason, or null when the number may be dialled.
-         * The agent-facing tools already bound length; this is the port's
-         * own safety line, applied before any Telecom call.
+         * Pure dial-number gate (unit-tested): delegates to the one pure
+         * evaluation in [com.example.shiina.calls.dialNumberBlocker]
+         * (#43 follow-up) and returns its refusal message, or null when
+         * the number may be dialled. Kept as the tested entry point;
+         * live placement still goes through [evaluateDial].
          */
-        internal fun dialBlocker(number: String): String? {
-            val trimmed = number.trim()
-            if (trimmed.isEmpty()) return "number is required"
-            if (trimmed.any { it.isLetter() }) return "number must be a phone number, not text"
-            if ('*' in trimmed) return "USSD/MMI codes cannot be dialled"
-            val withoutTrailingHash = trimmed.removeSuffix("#")
-            if ('#' in withoutTrailingHash) return "number contains an unexpected '#'"
-            val digits = withoutTrailingHash.filter { it.isDigit() }
-            if (digits.length < 3) return "number is too short"
-            if (digits == "911" || digits == "112" || digits == "999") {
-                return "Emergency numbers cannot be dialled from this tool"
-            }
-            return null
-        }
+        internal fun dialBlocker(number: String): String? =
+            com.example.shiina.calls.dialNumberBlocker(number)?.message
 
         /** Region-aware emergency check (IMP-143): TelephonyManager on
          *  API 26+, literal fallbacks below. Service/context problems
