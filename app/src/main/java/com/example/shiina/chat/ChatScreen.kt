@@ -806,6 +806,11 @@ private fun ChatHeader(
         Spacer(Modifier.weight(1f))
         GlassBlock {
             HeaderIcon(ShiinaIcons.Waveform, "Voice chat") { onVoiceHistory() }
+            // Checklist #5: the two hunted-for destinations earn header
+            // icons (Terminal, Tasks in this chat); the More menu keeps
+            // the same entries for discoverability parity.
+            HeaderIcon(ShiinaIcons.Terminal, "Terminal") { onTerminal() }
+            HeaderIcon(ShiinaIcons.List, "Tasks in this chat") { onTasksInChat() }
             ChatMoreMenu(
                 hasHistory = hasHistory,
                 onNewChat = onNewChat,
@@ -840,7 +845,7 @@ private fun HeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, la
         else -> "chat/header/${label.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')}"
     }
     Box(
-        modifier = Modifier.size(44.dp)
+        modifier = Modifier.size(48.dp)
             .testTag(tag)
             .semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }
             .clickable(role = androidx.compose.ui.semantics.Role.Button) { onClick() },
