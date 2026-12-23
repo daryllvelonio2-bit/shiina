@@ -162,13 +162,13 @@ fun DockedComposer(
                     .padding(bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                templates.take(8).forEach { task ->
+                templates.filter { it.enabled }.take(8).forEach { task ->
                     Surface(
                         color = c.fill, shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.clickable { state.draft = task.instructions },
                     ) {
                         Text(
-                            task.name.ifBlank { task.instructions.take(24) },
+                            task.title.ifBlank { task.instructions.take(24) },
                             style = ShiinaType.Caption, color = c.ink,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             maxLines = 1,
