@@ -607,6 +607,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - 1-step candidate: primary/fallbacks become ordered picker chips from the shared model list; group id auto-derived from the primary pick with edit on demand.
   - Risk/decision needed: when the host supplies no model list, typing is the only path — keep the manual field as fallback, not the default UI.
   - Priority: Med — power feature with spreadsheet-era inputs.
+  - Done (2026-12-23, local diff — CI pending, not committed): when a model list exists, primary is the existing radio rows, fallbacks are ordered picker chips (`FlowRow`, tap-to-add / re-tap-to-remove, fallback-order readout), and Add-group is pick-a-model with `suggestedVisionGroupId` auto-deriving (and allowing edit of) the group id; pickers commit immediately like the old radio rows. Typed primary/fallback fields render only when `modelIds` is empty (typing is then the only path). No persistence change (`{groupId, primaryModelId, fallbackModelIds}` JSON untouched); `routeVision` untouched. Chip cap (6 rows) kept for parity with the old editor.
 
 ## Settings home & pages
 

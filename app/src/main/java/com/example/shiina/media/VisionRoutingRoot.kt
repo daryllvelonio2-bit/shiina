@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -77,6 +79,20 @@ data class VisionRouteDecision(
 data class AvailableVisionModel(
     val id: String,
 )
+
+/**
+ * #61: auto-derived group id suggestion for a primary model pick. Pure and
+ * total: blank model -> "main"; else the id before the first '-'/'_'
+ * (e.g. "gpt-5-mini" -> "gpt", "vision_1" -> "vision"), so the default
+ * path never needs typed group ids. Falls back to "main" when the prefix
+ * is blank. The user can still rename after creation (plain text field).
+ */
+fun suggestedVisionGroupId(primaryModelId: String): String {
+    val clean = primaryModelId.trim()
+    if (clean.isBlank()) return "main"
+    val prefix = clean.substringBefore('-').substringBefore('_').trim()
+    return prefix.ifBlank { "main" }
+}
 
 object VisionGroupsStore {
     fun load(context: Context): List<VisionGroupAssignment> {
@@ -196,7 +212,13 @@ fun availableModelsFromProviderStore(context: Context): List<AvailableVisionMode
  *   read; a non-null (even empty) list is authoritative and suppresses it.
  * - [groups]: host-supplied group ids to edit. When null/empty the screen
  *   shows whatever groups are already persisted in vision-groups.json and
- *   offers to add one by id — it never invents model groups.
+ *   offers to add one by picking a model (group id auto-derived, editable
+ *   on demand) — it never invents model groups.
+ *
+ * #61 inputs: when a model list exists, primary and fallbacks are pickers
+ * (radio rows / ordered chips) and commit immediately; group ids are
+ * auto-derived from the primary pick. Typed id fields remain only when
+ * the host shared no model list — typing is then the only path.
  * Edits persist immediately to `filesDir/media/vision-groups.json`
  * ({groupId, primaryModelId, fallbackModelIds}).
  */
@@ -237,6 +259,7 @@ fun VisionRoutingRoot(
     }
 
     var newGroupId by remember { mutableStateOf("") }
+    var newGroupPrimary by remember { mutableStateOf("") }
     var testHasImage by remember { mutableStateOf(true) }
     var testGroupId by remember(knownGroupIds) { mutableStateOf(knownGroupIds.firstOrNull().orEmpty()) }
 
@@ -315,6 +338,30 @@ fun VisionRoutingRoot(
         GroupLabel("Add group")
         GroupCard {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                // #61: default path is pick-a-model; the group id is
+                // auto-derived from the pick and editable on demand below.
+                // Typing a group id directly still works (renaming a
+                // suggested id, or adding a group before any model).
+                if (modelIds.isNotEmpty()) {
+                    Text("Primary model", style = ShiinaType.Label, color = c.ink2)
+                    Spacer(Modifier.height(4.dp))
+                    modelIds.forEach { id ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                newGroupPrimary = id
+                                newGroupId = suggestedVisionGroupId(id)
+                            }.padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (newGroupPrimary == id) "● " else "○ ",
+                                style = ShiinaType.Body, color = if (newGroupPrimary == id) c.accent else c.ink3,
+                            )
+                            Text(id, style = ShiinaType.Body, color = c.ink)
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
                 BasicTextField(
                     value = newGroupId,
                     onValueChange = { newGroupId = it },
@@ -335,8 +382,14 @@ fun VisionRoutingRoot(
                     onClick = {
                         val gid = newGroupId.trim()
                         if (gid.isNotBlank()) {
-                            persist(VisionGroupAssignment(gid))
+                            persist(
+                                VisionGroupAssignment(
+                                    groupId = gid,
+                                    primaryModelId = newGroupPrimary.trim(),
+                                )
+                            )
                             newGroupId = ""
+                            newGroupPrimary = ""
                         }
                     },
                 )
@@ -397,6 +450,7 @@ private fun ChoicePill(text: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VisionGroupEditor(
     assignment: VisionGroupAssignment,
@@ -409,15 +463,25 @@ private fun VisionGroupEditor(
     var primary by remember(assignment.groupId, assignment.primaryModelId) {
         mutableStateOf(assignment.primaryModelId)
     }
-    var fallbacksText by remember(assignment.groupId, assignment.fallbackModelIds) {
-        mutableStateOf(assignment.fallbackModelIds.joinToString(", "))
-    }
-    var customPrimary by remember(assignment.groupId) { mutableStateOf("") }
-    var customFallback by remember(assignment.groupId) { mutableStateOf("") }
+    var pendingFallback by remember(assignment.groupId) { mutableStateOf("") }
 
-    fun commit() {
-        val fb = fallbacksText.split(',').map { it.trim() }.filter { it.isNotBlank() }
-        onChange(assignment.copy(primaryModelId = primary.trim(), fallbackModelIds = fb))
+    // #61: pickers commit immediately (same as the old radio rows), so
+    // there is no pending free-text fallbacks buffer to parse or save.
+    // Fallbacks are ordered chips: tap a model to append, tap a chip to
+    // remove it. Typed ids only appear when the host shared no model
+    // list at all — then typing is the only path, kept as the fallback.
+    fun setPrimary(id: String) {
+        primary = id
+        onChange(assignment.copy(primaryModelId = id.trim()))
+    }
+
+    fun toggleFallback(id: String) {
+        val next = if (id in assignment.fallbackModelIds) {
+            assignment.fallbackModelIds - id
+        } else {
+            assignment.fallbackModelIds + id
+        }
+        onChange(assignment.copy(fallbackModelIds = next))
     }
 
     GroupCard {
@@ -435,11 +499,34 @@ private fun VisionGroupEditor(
             Spacer(Modifier.height(4.dp))
             if (modelIds.isEmpty()) {
                 Text("Model list not shared by host — type a model id below.", style = ShiinaType.Caption, color = c.ink3)
+                Spacer(Modifier.height(4.dp))
+                BasicTextField(
+                    value = primary,
+                    onValueChange = { primary = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                    textStyle = ShiinaType.Body.copy(color = c.ink),
+                    decorationBox = { inner ->
+                        if (primary.isEmpty()) {
+                            Text("Primary model id…", style = ShiinaType.Body, color = c.ink3)
+                        }
+                        inner()
+                    },
+                )
+                ShiinaButton(
+                    text = "Use typed primary",
+                    large = false,
+                    enabled = primary.isNotBlank(),
+                    onClick = { setPrimary(primary.trim()) },
+                )
             } else {
-                // Chip rows (first 6) + free text for the rest.
+                // Chip rows (first 6) — same cap as before; a typed id
+                // that arrived via the old UI still shows as selected
+                // only if it is in the shared list, otherwise it stays
+                // assigned (routeVision names it in the honest none
+                // reason) until a row is tapped.
                 modelIds.take(6).forEach { id ->
                     Row(
-                        Modifier.fillMaxWidth().clickable { primary = id; commit() }.padding(vertical = 6.dp),
+                        Modifier.fillMaxWidth().clickable { setPrimary(id) }.padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -450,54 +537,75 @@ private fun VisionGroupEditor(
                     }
                 }
             }
-            BasicTextField(
-                value = customPrimary,
-                onValueChange = { customPrimary = it },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                textStyle = ShiinaType.Body.copy(color = c.ink),
-                decorationBox = { inner ->
-                    if (customPrimary.isEmpty()) {
-                        Text("Custom primary model id…", style = ShiinaType.Body, color = c.ink3)
-                    }
-                    inner()
-                },
-            )
-            ShiinaButton(
-                text = "Use custom primary",
-                large = false,
-                enabled = customPrimary.isNotBlank(),
-                onClick = {
-                    primary = customPrimary.trim()
-                    customPrimary = ""
-                    commit()
-                },
-            )
 
             Spacer(Modifier.height(10.dp))
-            Text("Fallbacks (comma-separated)", style = ShiinaType.Label, color = c.ink2)
+            Text("Fallbacks", style = ShiinaType.Label, color = c.ink2)
             Spacer(Modifier.height(4.dp))
-            BasicTextField(
-                value = fallbacksText,
-                onValueChange = { fallbacksText = it },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                textStyle = ShiinaType.Body.copy(color = c.ink),
-                decorationBox = { inner ->
-                    if (fallbacksText.isEmpty()) {
-                        Text("model-a, model-b", style = ShiinaType.Body, color = c.ink3)
+            if (modelIds.isEmpty()) {
+                BasicTextField(
+                    value = pendingFallback,
+                    onValueChange = { pendingFallback = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                    textStyle = ShiinaType.Body.copy(color = c.ink),
+                    decorationBox = { inner ->
+                        if (pendingFallback.isEmpty()) {
+                            Text("Fallback model id…", style = ShiinaType.Body, color = c.ink3)
+                        }
+                        inner()
+                    },
+                )
+                Spacer(Modifier.height(4.dp))
+                ShiinaButton(
+                    text = "Add typed fallback",
+                    large = false,
+                    enabled = pendingFallback.isNotBlank() && pendingFallback.trim() !in assignment.fallbackModelIds,
+                    onClick = {
+                        toggleFallback(pendingFallback.trim())
+                        pendingFallback = ""
+                    },
+                )
+            } else {
+                // Picker chips: tap to append in tap order; re-tap
+                // removes. Ordered — routeVision tries them in order.
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    modelIds.filter { it != primary }.forEach { id ->
+                        val selected = id in assignment.fallbackModelIds
+                        Box(
+                            Modifier.height(34.dp).clip(RoundedCornerShape(17.dp))
+                                .background(if (selected) c.ink else c.fill)
+                                .border(0.5.dp, c.hair, RoundedCornerShape(17.dp))
+                                .clickable { toggleFallback(id) }
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                if (selected) "$id ×" else id,
+                                style = ShiinaType.Caption,
+                                color = if (selected) c.surface else c.ink,
+                                maxLines = 1,
+                            )
+                        }
                     }
-                    inner()
-                },
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Fallbacks are tried in order after the primary, only if available and (for images) vision-capable.",
-                style = ShiinaType.Hint, color = c.ink3,
-            )
-            Spacer(Modifier.height(8.dp))
-            ShiinaButton(text = "Save fallbacks", large = false, onClick = { commit() })
+                }
+            }
+            if (assignment.fallbackModelIds.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Fallback order: ${assignment.fallbackModelIds.joinToString(" → ")}",
+                    style = ShiinaType.Hint, color = c.ink3,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Tap a selected chip again to remove it. Fallbacks are tried in order after the primary, only if available and (for images) vision-capable.",
+                    style = ShiinaType.Hint, color = c.ink3,
+                )
+            }
 
             Spacer(Modifier.height(8.dp))
-            val decision = routeVision(assignment.copy(primaryModelId = primary.trim(), fallbackModelIds = fallbacksText.split(',').map { it.trim() }.filter { it.isNotBlank() }), hasImage = true, availableVisionModels = models)
+            val decision = routeVision(assignment, hasImage = true, availableVisionModels = models)
             Text(
                 if (decision.modelId != null) "Would choose: ${decision.modelId}" else "Would choose: none",
                 style = ShiinaType.Caption, color = c.ink2,

@@ -160,6 +160,21 @@ class MediaPortsTest {
     }
 
     @Test
+    fun suggestedVisionGroupIdDerivesPrefixFromModelId() {
+        assertEquals("gpt", suggestedVisionGroupId("gpt-5-mini"))
+        assertEquals("vision", suggestedVisionGroupId("vision_1"))
+        assertEquals("gpt", suggestedVisionGroupId("  gpt-5  "))
+        assertEquals("single", suggestedVisionGroupId("single"))
+    }
+
+    @Test
+    fun suggestedVisionGroupIdFallsBackToMain() {
+        assertEquals("main", suggestedVisionGroupId(""))
+        assertEquals("main", suggestedVisionGroupId("   "))
+        assertEquals("main", suggestedVisionGroupId("-leading-dash"))
+    }
+
+    @Test
     fun historyRowsCarryTheirFieldsVerbatim() {
         val image = ImageHistoryRow(id = "i1", prompt = "a cat", path = "/tmp/cat.png", createdAtMs = 42L)
         assertEquals("a cat", image.prompt)
