@@ -134,7 +134,6 @@ fun ModelSetupPage(
     ) {
         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Set up a model", style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
-            Text("Skip setup", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onSkipSetup() }.padding(8.dp))
             Text("Back", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onBack() }.padding(8.dp))
         }
         Text(
@@ -175,8 +174,9 @@ fun ModelSetupPage(
         Spacer(Modifier.height(12.dp))
         ShiinaButton("Next", onNext, enabled = state.mainModel != null)
         Spacer(Modifier.height(8.dp))
-        // M18: no key and no account still gets you into the app — "Later" walks on
-        // like "Next" does, and chat then warns that a model is still missing.
+        // IMP-002 (checklist #2): one exit only. "Later" both skips the
+        // requirement and walks on like "Next"; chat warns a model is
+        // still missing. The duplicate "Skip setup" header action is gone.
         Text(
             "Later", style = ShiinaType.Body, color = c.ink2,
             modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onSkipSetup() }.padding(10.dp),

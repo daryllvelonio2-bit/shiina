@@ -192,13 +192,6 @@ fun SettingsShellRoot(
             ListRow("Storage", subtitle = storageUsed, chevron = false)
         }
         SearchField(query, { query = it }, "Search settings", Modifier.padding(top = 12.dp, bottom = 12.dp))
-        if (!wired) {
-            Text(
-                "Search only — navigation not wired. The host has not connected these destinations yet.",
-                style = ShiinaType.Caption, color = c.ink3,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        }
         if (query.isBlank()) {
             // Landing list: the 29-page index, blocker-honest for any
             // unmounted row (none today — see SettingsDestinationIndex).

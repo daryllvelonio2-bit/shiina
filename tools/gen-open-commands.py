@@ -54,6 +54,13 @@ def commands():
     result["open_file <path>"] = None
     result["open_chat <id-or-title>"] = None
     result["switch_chat <id-or-title>"] = None
+    # Action commands accepted by UiCommands.resolve (tap-free chat actions).
+    # Keep in sync with UiCommands.allCommands().
+    for action in (
+        "new_chat", "send", "stop", "open_drawer", "close_drawer", "toggle_drawer",
+        "fill_draft <text>", "send_in <chat-id-or-title> <text>", "status",
+    ):
+        result[action] = None
     return sorted(result)
 
 

@@ -79,6 +79,8 @@ import com.example.shiina.calls.CallHistoryRoot
 import com.example.shiina.calls.CallPersonaRoot
 import com.example.shiina.calls.CallSettingsRoot
 import com.example.shiina.calls.CallTemplatesRoot
+import com.example.shiina.calls.OutgoingCallHostScreen
+import com.example.shiina.remoteapp.TelecomCallPort
 import com.example.shiina.files.FileLibraryRoot
 import com.example.shiina.files.FileViewerRoot
 import com.example.shiina.files.SandboxPortImpl
@@ -154,7 +156,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder }
+enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder, OutgoingCall }
 
 /** Intents MainActivity hands to the root (share-in, self-screen): offered in onCreate/onNewIntent, consumed once each by the root's collector. A channel (not a polled slot) so the root never busy-polls and no intent arriving mid-handling is overwritten. */
 object PendingIntents {
@@ -171,7 +173,7 @@ private val PLAIN_ROUTES = setOf(
     Route.SavedTasks, Route.Plans, Route.Files, Route.Browser, Route.MiniApps, Route.Calls, Route.Teach,
     Route.Terminal, Route.RunDetail, Route.HowItWent,
     Route.MiniAppRun, Route.FileViewer, Route.CallHistory, Route.CallSettings, Route.CallPersona,
-    Route.CallTemplates, Route.CallAudioCheck, Route.VoiceCall, Route.PermissionExplainer, Route.SettingsShell, Route.DeviceDirectories, Route.Companion, Route.Relay, Route.Computer, Route.McpTaskLog, Route.Workers, Route.WorkerDetail, Route.MemoryFolder,
+    Route.CallTemplates, Route.CallAudioCheck, Route.VoiceCall, Route.PermissionExplainer, Route.SettingsShell, Route.DeviceDirectories, Route.Companion, Route.Relay, Route.Computer, Route.McpTaskLog, Route.Workers, Route.WorkerDetail, Route.MemoryFolder, Route.OutgoingCall,
 )
 
 @Composable
@@ -1385,6 +1387,7 @@ fun ShiinaRoot() {
                         onOpenTemplates = { push(Route.CallTemplates) },
                         onOpenAudioCheck = { push(Route.CallAudioCheck) },
                         onOpenHistory = { push(Route.CallHistory) },
+                        onOpenOutgoingCall = { push(Route.OutgoingCall) },
                     )
                     Route.CallHistory -> CallHistoryRoot(
                         onBack = { pop() },
@@ -1404,8 +1407,12 @@ fun ShiinaRoot() {
                         onOpenTemplates = { push(Route.CallTemplates) },
                         onOpenAudioCheck = { push(Route.CallAudioCheck) },
                         onOpenHistory = { push(Route.CallHistory) },
+                        onOpenOutgoingCall = { push(Route.OutgoingCall) },
                     )
                     Route.CallPersona -> CallPersonaRoot(onBack = { pop() })
+                    Route.OutgoingCall -> OutgoingCallHostScreen(
+                        onBack = { pop() },
+                    )
                     Route.CallTemplates -> CallTemplatesRoot(onBack = { pop() })
                     Route.CallAudioCheck -> CallAudioCheckRoot(onBack = { pop() })
                     Route.VoiceCall -> VoiceCallRoot(onBack = { pop() }, host = ChatVoiceCallHost(chat))

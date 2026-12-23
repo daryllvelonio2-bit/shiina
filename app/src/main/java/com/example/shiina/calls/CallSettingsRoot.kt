@@ -65,6 +65,7 @@ fun CallSettingsRoot(
     onOpenTemplates: () -> Unit = {},
     onOpenAudioCheck: () -> Unit = {},
     onOpenHistory: (() -> Unit)? = null,
+    onOpenOutgoingCall: (() -> Unit)? = null,
     transcriptProvider: CallTranscriptProvider? = null,
 ) {
     val context = LocalContext.current
@@ -114,6 +115,7 @@ fun CallSettingsRoot(
             CallSettingsTab.DIAL -> DialTab(
                 onOpenTemplates = onOpenTemplates,
                 onOpenPersona = onOpenPersona,
+                onOpenOutgoingCall = onOpenOutgoingCall,
             )
             CallSettingsTab.HISTORY -> {
                 if (onOpenHistory != null) {
@@ -299,7 +301,7 @@ private fun AnswerTab(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> Unit) {
 }
 
 @Composable
-private fun DialTab(onOpenTemplates: () -> Unit, onOpenPersona: () -> Unit) {
+private fun DialTab(onOpenTemplates: () -> Unit, onOpenPersona: () -> Unit, onOpenOutgoingCall: (() -> Unit)? = null) {
     val context = LocalContext.current
     val appContext = context.applicationContext
     val checklist = remember { CallStateHolder.checklist(appContext) }
@@ -313,8 +315,9 @@ private fun DialTab(onOpenTemplates: () -> Unit, onOpenPersona: () -> Unit) {
             subtitle = checklist.firstBlocker ?: "Ready to dial.",
             first = true,
             showIcon = false,
-            value = if (checklist.ready) "Ready" else "Not ready",
-            chevron = false,
+            value = if (onOpenOutgoingCall != null) (if (checklist.ready) "Ready" else "Not ready") else "Not ready",
+            chevron = onOpenOutgoingCall != null,
+            onClick = onOpenOutgoingCall,
         )
         ListRow(title = "Call templates", subtitle = if (templates.isEmpty()) "None saved yet." else "${templates.size} saved.", showIcon = false, onClick = onOpenTemplates)
         ListRow(title = "Call persona", subtitle = personas.firstOrNull()?.name ?: "None saved yet.", showIcon = false, onClick = onOpenPersona)

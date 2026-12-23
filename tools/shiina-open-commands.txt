@@ -1,3 +1,6 @@
+close_drawer
+fill_draft <text>
+new_chat
 open_about
 open_access-notifications-accessibility-overlay-battery-grants-microphone-sms-call-contacts-calendar-location-media-photos-exact-alarms-usage-install-shizuku-root-folder-app-access-read-notifications-default-assistant
 open_addprovider
@@ -39,6 +42,7 @@ open_directories-files-storage-paths-device
 open_discord
 open_discord-channel-messaging-bot
 open_download-sources
+open_drawer
 open_environment-variables
 open_environment-variables-secrets-env-sealed
 open_envvars
@@ -114,6 +118,7 @@ open_modelsetup
 open_network-proxy
 open_notifications-read-proactive-digest
 open_operating-pace
+open_outgoingcall
 open_pace-speed-careful-slow-standard-per-app
 open_permissionexplainer
 open_permissions
@@ -242,4 +247,9 @@ open_wechat-channel-messaging
 open_welcome
 open_workerdetail
 open_workers
+send
+send_in <chat-id-or-title> <text>
+status
+stop
 switch_chat <id-or-title>
+toggle_drawer
