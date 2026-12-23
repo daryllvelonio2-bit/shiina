@@ -175,6 +175,7 @@ fun BrowserSurface(
                             if (pageDialog.kind == "prompt") {
                                 Spacer(Modifier.height(8.dp))
                                 BasicTextField(
+                                    cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accent),
                                     value = promptText,
                                     onValueChange = { promptText = it },
                                     singleLine = true,

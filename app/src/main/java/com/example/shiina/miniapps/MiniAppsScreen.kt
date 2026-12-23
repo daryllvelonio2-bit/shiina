@@ -491,6 +491,7 @@ internal fun MiniAppTextField(label: String, value: String, onChange: (String) -
         Text(label, style = ShiinaType.Caption, color = c.ink3)
         Spacer(Modifier.height(4.dp))
         BasicTextField(
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
             value = value, onValueChange = onChange, singleLine = true,
             textStyle = ShiinaType.Body.copy(color = c.ink),
             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)

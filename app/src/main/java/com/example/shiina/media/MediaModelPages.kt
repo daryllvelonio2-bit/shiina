@@ -331,6 +331,7 @@ private fun ManualModelRow(group: MediaGroup, onUse: (String) -> Unit) {
     ) {
         Text("Other model", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(104.dp))
         BasicTextField(
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
             value = typed, onValueChange = { typed = it }, modifier = Modifier.weight(1f), singleLine = true,
             textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
             decorationBox = { inner ->
@@ -464,6 +465,7 @@ fun MediaServiceKeyPage(vendorId: String, onBack: () -> Unit, onSaved: () -> Uni
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("API Key", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(84.dp))
                 BasicTextField(
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                     value = key, onValueChange = { key = it }, modifier = Modifier.weight(1f), singleLine = true,
                     textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
                     decorationBox = { inner -> Box { if (key.isEmpty()) Text("sk-…", style = ShiinaType.Body, color = c.ink3); inner() } },

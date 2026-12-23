@@ -399,6 +399,7 @@ private fun FindBar(
             contentAlignment = Alignment.CenterStart,
         ) {
             androidx.compose.foundation.text.BasicTextField(
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                 value = query,
                 onValueChange = onQuery,
                 textStyle = ShiinaType.Value.copy(color = c.ink),
@@ -627,6 +628,7 @@ private fun TextViewer(file: File, markdown: Boolean) {
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 BasicTextField(
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                     value = draft,
                     onValueChange = { draft = it },
                     textStyle = ShiinaType.Body.copy(

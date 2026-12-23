@@ -123,6 +123,7 @@ fun VideoGenRoot(
             GroupCard {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                     BasicTextField(
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                         value = prompt,
                         onValueChange = { prompt = it },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),

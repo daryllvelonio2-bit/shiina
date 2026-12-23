@@ -61,6 +61,7 @@ internal fun TaskTextField(
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
             modifier = Modifier.fillMaxWidth(),
             textStyle = ShiinaType.Body.copy(color = c.ink),
             minLines = minLines,
@@ -176,6 +177,7 @@ fun SavedTaskDialog(
                     val c2 = c
                     BoxField {
                         BasicTextField(
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(c2.accent),
                             value = instructions,
                             onValueChange = { instructions = it },
                             modifier = Modifier.fillMaxWidth(),
@@ -209,6 +211,7 @@ fun SavedTaskDialog(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         BoxField(Modifier.weight(1f)) {
                             BasicTextField(
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                                 value = fieldName,
                                 onValueChange = { fieldName = it },
                                 singleLine = true,

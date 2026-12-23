@@ -402,6 +402,7 @@ private fun WorkerComposer(
     ) {
         Surface(color = c.surface, shape = RoundedCornerShape(20.dp), modifier = Modifier.weight(1f)) {
             BasicTextField(
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                 value = draft,
                 onValueChange = onDraft,
                 textStyle = ShiinaType.Body.copy(color = c.ink),
@@ -453,6 +454,7 @@ private fun WorkerNameDialog(
         title = { Text(title) },
         text = {
             BasicTextField(
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(LocalShiinaColors.current.accent),
                 value = value,
                 onValueChange = { value = it },
                 textStyle = ShiinaType.Body.copy(color = LocalShiinaColors.current.ink),
@@ -495,6 +497,7 @@ private fun WorkerDescriptionField(
     }
     Column {
         BasicTextField(
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
             value = value,
             onValueChange = { value = it },
             textStyle = ShiinaType.Body.copy(color = c.ink),

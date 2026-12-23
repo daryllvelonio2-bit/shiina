@@ -158,6 +158,7 @@ fun FileLibraryRoot(
                 .padding(horizontal = 12.dp, vertical = 12.dp),
         ) {
             BasicTextField(
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                 value = query,
                 onValueChange = { query = it },
                 textStyle = ShiinaType.Value.copy(color = c.ink),

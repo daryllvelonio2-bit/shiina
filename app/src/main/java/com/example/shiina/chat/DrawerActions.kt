@@ -261,6 +261,7 @@ fun RenameConversationDialog(initial: String, onDismiss: () -> Unit, onSave: (St
         title = { Text("Rename chat") },
         text = {
             BasicTextField(
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                 value = name, onValueChange = { name = it }, singleLine = true,
                 modifier = androidx.compose.ui.Modifier.focusRequester(nameFocus),
                 textStyle = ShiinaType.Body.copy(color = c.ink),
@@ -406,6 +407,7 @@ fun ProjectEnvDialog(project: ProjectRecord, onDismiss: () -> Unit, onSave: (Map
                 rows.forEachIndexed { index, value ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                         BasicTextField(
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                             value = value,
                             onValueChange = { rows[index] = it },
                             singleLine = true,

@@ -287,6 +287,7 @@ fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     androidx.compose.foundation.text.BasicTextField(
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                         value = takeoverText,
                         onValueChange = { takeoverText = it },
                         modifier = Modifier.weight(1f)

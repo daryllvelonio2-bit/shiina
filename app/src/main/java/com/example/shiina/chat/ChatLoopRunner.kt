@@ -643,124 +643,29 @@ class ChatLoopRunner(
             // IMP-158: publish child host + run id so stop() cancels live children.
             this@ChatLoopRunner.childHost = childHost
             this@ChatLoopRunner.runId = spec.id
-            val runScope = conversationMeter?.let { CoroutineScope(scope.coroutineContext + it) } ?: scope
-            val runHandle = agent.start(runScope, spec)
-            handle = runHandle
-            _handleFlow.value = runHandle
-            withContext(Dispatchers.Main.immediate) { onRunId(runHandle.id.value) }
-            subscription?.close()
-            subscription = agent.events.subscribe(object : RunSink {
-                // P238+P62: frames arrive on the media channel just before
-                // their Media event. Publish to the in-memory source store
-                // the chat source rows read, and keep them (bounded) for
-                // the persisted playback file at terminal. The delivered
-                // array is a fresh capture encoding that is never mutated
-                // afterwards, so it is kept as-is instead of copied.
-                override fun media(runId: String?, mediaId: Int, png: ByteArray) {
-                    // IMP-136: publish ONLY under the run-scoped key. The
-                    // old dual put also wrote the legacy unscoped (null-run)
-                    // bucket, so a frame from one run leaked into another
-                    // run's source row / firstFor(null, ...) resolution.
-                    // Chat source rows resolve scoped by session run id;
-                    // run detail resolves by (runId, mediaId) — both hit
-                    // the scoped key. Unscoped puts remain only for the
-                    // genuinely run-less legacy callers of the store API.
-                    SourcePixelStore.put(runId ?: spec.id.value, mediaId, png)
-                    synchronized(runFrames) {
-                        runFrames[mediaId] = png
-                        while (runFrames.size > MAX_RUN_FRAMES) {
-                            runFrames.remove(runFrames.keys.first())
-                        }
-                    }
-                }
-
-                override fun event(e: RunEvent) {
-                    accumulatedEvents += e
-                    onEvent(e)
-                    // CHAT-DEBUG: ordered per-conversation transcript (run-start switch snapshot).
-                    if (devOptions.recordChatDebug) {
-                        ChatDebugRecorder.appendRunEvent(context, effectiveConversationId, e)
-                    }
-                    // P234 verbose loop log: mirror every event (type + tool)
-                    // into DiagLog only when the dev switch is on.
-                    if (devOptions.verboseLoopLog) {
-                        val tool = when (e) {
-                            is RunEvent.Activity -> e.label
-                            is RunEvent.ModelReply -> e.tool
-                            is RunEvent.ToolResult -> e.tool
-                            is RunEvent.TaskPlayback -> e.tool
-                            is RunEvent.ActionTarget -> e.tool
-                            is RunEvent.Approval -> e.tool
-                            else -> null
-                        }
-                        DiagLog.record(
-                            "run_event",
-                            e.javaClass.simpleName + if (tool != null) " $tool" else "",
-                        )
-                    }
-                    if (e is RunEvent.Activity) {
-                        toolNames += e.label
-                        // Capsule thread: one real line per tool activity.
-                        if (capsuleThreadPublished) {
-                            CapsuleStateHolder.appendLine(
-                                CapsuleLine("system", e.label.take(120)),
-                            )
-                            CapsuleStateHolder.publishChipLabel(e.label.take(80))
-                        }
-                    }
-                    if (e is RunEvent.Activity) onActivity(e)
-                }
-            })
-            val collectJob = launch(Dispatchers.Main.immediate) {
-                agent.state.collect { state ->
-                    // Capsule: Waiting* states are the run paused on the user
-                    // (core FrontDesk maps exactly these to NeedsYou), so the
-                    // capsule goes orange with the real prompt; any other
-                    // state clears that.
-                    when (state) {
-                        is TaskState.WaitingInput -> {
-                            // IMP-084: carry the question's choice options to the Capsule pills.
-                            CapsuleStateHolder.publishNeedsYou(state.prompt.take(200), options = state.options.orEmpty())
-                            // Paused on the user (a question is open, no write is
-                            // in flight): free the phone seat so another
-                            // session's task can use the one display meanwhile.
-                            // The next gated write re-takes it via the gate.
-                            // (WaitingConfirmation keeps its seat: a confirmed
-                            // write is already past the gate.)
-                            phoneSeats.release(spec.id.value)
-                        }
-                        is TaskState.WaitingConfirmation -> CapsuleStateHolder.publishNeedsYou(
-                            "Confirm an action to continue.",
-                            options = if (state.taskWide) listOf("Allow once", "Allow this task") else listOf("Allow", "Deny"),
-                        )
-                        is TaskState.WaitingTakeover -> {
-                            CapsuleStateHolder.publishNeedsYou(state.message.take(200))
-                            // Handed back to the user: same as WaitingInput —
-                            // not operating the phone, so free the seat.
-                            phoneSeats.release(spec.id.value)
-                        }
-                        is TaskState.Running -> {
-                            CapsuleStateHolder.clearNeedsYou()
-                            // Collapsed chip text is core TaskChip's (stage
-                            // compact wins while running); the narration /
-                            // reason / note line stays only when no chip
-                            // applies (non-Ui origin, idle/terminal).
-                            val chip = TaskChip.chip(spec.provenance.origin, state, taskStages?.current)
-                            val label = chip ?: (state.narration ?: state.reason ?: state.note)
-                            if (!label.isNullOrBlank()) CapsuleStateHolder.publishChipLabel(label.take(80))
-                        }
-                        // IMP-137: Idle/Held (and any other non-waiting,
-                        // non-running state) must NOT wipe a live NeedsYou:
-                        // a Held transition (seat/lock wait) between two
-                        // Waiting* asks used to clear the orange capsule
-                        // even though the user still owes an answer. Only
-                        // Running (the ask was answered) clears it above.
-                        else -> Unit
-                    }
-                    runWakeLocks.onState(state)
-                    onState(state)
-                }
-            }
+            // IMP-009 (decompose slice): handle publication, the event
+            // subscription and the state collection that used to be
+            // inlined here now live in [publishRunFeed] below - same
+            // values, same order, no behavior change. The loop, child
+            // host and run id publication above stays here, verbatim.
+            val (runHandle, collectJob) = publishRunFeed(
+                agent = agent,
+                spec = spec,
+                onRunId = onRunId,
+                onEvent = onEvent,
+                onActivity = onActivity,
+                onState = onState,
+                onStateCollected = { state -> runWakeLocks.onState(state) },
+                phoneSeats = phoneSeats,
+                taskStages = taskStages,
+                goal = goal,
+                devOptions = devOptions,
+                effectiveConversationId = effectiveConversationId,
+                runFrames = runFrames,
+                accumulatedEvents = accumulatedEvents,
+                toolNames = toolNames,
+                capsuleThreadPublished = { capsuleThreadPublished },
+            )
             // Capsule (P171): announce this run to the floating capsule holder
             // and keep its thread current with the real goal + activity lines.
             // Publishing only — the capsule never reads ChatState back.
@@ -2376,12 +2281,172 @@ class ChatLoopRunner(
         CapsuleStateHolder.publishChipLabel("")
     }
 
+    /**
+     * Publishes the built run and wires its live feed: the run handle and
+     * its flow, the previous event subscription close, the RunSink event
+     * subscription (frames, accumulated events, capsule thread lines,
+     * caller onEvent/onActivity) and the Main state collection (capsule
+     * NeedsYou and chip state, phone-seat release on waiting states, the
+     * collected hook, then the caller's onState). The capsule Working
+     * publish that follows in [start] also flips the run-local
+     * capsule-thread flag this sink reads, so that flag is passed as a
+     * reader lambda; the state-collection job is returned so [start]
+     * can cancel it on every terminal path exactly as inline. Values
+     * and order are the inline original's. IMP-009 (decompose slice).
+     */
+    private fun publishRunFeed(
+        agent: AgentLoop,
+        spec: RunSpec,
+        onRunId: (String) -> Unit,
+        onEvent: (RunEvent) -> Unit,
+        onActivity: (RunEvent.Activity) -> Unit,
+        onState: (TaskState) -> Unit,
+        onStateCollected: (TaskState) -> Unit,
+        phoneSeats: PhoneSeats,
+        taskStages: TaskStages?,
+        goal: String,
+        devOptions: com.example.shiina.diagnostics.DevOptions,
+        effectiveConversationId: String,
+        runFrames: MutableMap<Int, ByteArray>,
+        accumulatedEvents: MutableList<RunEvent>,
+        toolNames: MutableList<String>,
+        capsuleThreadPublished: () -> Boolean,
+    ): Pair<RunHandle, Job> {
+        val runScope = conversationMeter?.let { CoroutineScope(scope.coroutineContext + it) } ?: scope
+        val runHandle = agent.start(runScope, spec)
+        handle = runHandle
+        _handleFlow.value = runHandle
+        withContext(Dispatchers.Main.immediate) { onRunId(runHandle.id.value) }
+        closePreviousSubscription()
+        publishSubscription(agent.events.subscribe(object : RunSink {
+            // P238+P62: frames arrive on the media channel just before
+            // their Media event. Publish to the in-memory source store
+            // the chat source rows read, and keep them (bounded) for
+            // the persisted playback file at terminal. The delivered
+            // array is a fresh capture encoding that is never mutated
+            // afterwards, so it is kept as-is instead of copied.
+            override fun media(runId: String?, mediaId: Int, png: ByteArray) {
+                // IMP-136: publish ONLY under the run-scoped key. The
+                // old dual put also wrote the legacy unscoped (null-run)
+                // bucket, so a frame from one run leaked into another
+                // run's source row / firstFor(null, ...) resolution.
+                // Chat source rows resolve scoped by session run id;
+                // run detail resolves by (runId, mediaId) — both hit
+                // the scoped key. Unscoped puts remain only for the
+                // genuinely run-less legacy callers of the store API.
+                SourcePixelStore.put(runId ?: spec.id.value, mediaId, png)
+                synchronized(runFrames) {
+                    runFrames[mediaId] = png
+                    while (runFrames.size > MAX_RUN_FRAMES) {
+                        runFrames.remove(runFrames.keys.first())
+                    }
+                }
+            }
+
+            override fun event(e: RunEvent) {
+                accumulatedEvents += e
+                onEvent(e)
+                // CHAT-DEBUG: ordered per-conversation transcript (run-start switch snapshot).
+                if (devOptions.recordChatDebug) {
+                    ChatDebugRecorder.appendRunEvent(context, effectiveConversationId, e)
+                }
+                // P234 verbose loop log: mirror every event (type + tool)
+                // into DiagLog only when the dev switch is on.
+                if (devOptions.verboseLoopLog) {
+                    val tool = when (e) {
+                        is RunEvent.Activity -> e.label
+                        is RunEvent.ModelReply -> e.tool
+                        is RunEvent.ToolResult -> e.tool
+                        is RunEvent.TaskPlayback -> e.tool
+                        is RunEvent.ActionTarget -> e.tool
+                        is RunEvent.Approval -> e.tool
+                        else -> null
+                    }
+                    DiagLog.record(
+                        "run_event",
+                        e.javaClass.simpleName + if (tool != null) " $tool" else "",
+                    )
+                }
+                if (e is RunEvent.Activity) {
+                    toolNames += e.label
+                    // Capsule thread: one real line per tool activity.
+                    if (capsuleThreadPublished()) {
+                        CapsuleStateHolder.appendLine(
+                            CapsuleLine("system", e.label.take(120)),
+                        )
+                        CapsuleStateHolder.publishChipLabel(e.label.take(80))
+                    }
+                }
+                if (e is RunEvent.Activity) onActivity(e)
+            }
+        }))
+        val collectJob = runScope.launch(Dispatchers.Main.immediate) {
+            agent.state.collect { state ->
+                // Capsule: Waiting* states are the run paused on the user
+                // (core FrontDesk maps exactly these to NeedsYou), so the
+                // capsule goes orange with the real prompt; any other
+                // state clears that.
+                when (state) {
+                    is TaskState.WaitingInput -> {
+                        // IMP-084: carry the question's choice options to the Capsule pills.
+                        CapsuleStateHolder.publishNeedsYou(state.prompt.take(200), options = state.options.orEmpty())
+                        // Paused on the user (a question is open, no write is
+                        // in flight): free the phone seat so another
+                        // session's task can use the one display meanwhile.
+                        // The next gated write re-takes it via the gate.
+                        // (WaitingConfirmation keeps its seat: a confirmed
+                        // write is already past the gate.)
+                        phoneSeats.release(spec.id.value)
+                    }
+                    is TaskState.WaitingConfirmation -> CapsuleStateHolder.publishNeedsYou(
+                        "Confirm an action to continue.",
+                        options = if (state.taskWide) listOf("Allow once", "Allow this task") else listOf("Allow", "Deny"),
+                    )
+                    is TaskState.WaitingTakeover -> {
+                        CapsuleStateHolder.publishNeedsYou(state.message.take(200))
+                        // Handed back to the user: same as WaitingInput —
+                        // not operating the phone, so free the seat.
+                        phoneSeats.release(spec.id.value)
+                    }
+                    is TaskState.Running -> {
+                        CapsuleStateHolder.clearNeedsYou()
+                        // Collapsed chip text is core TaskChip's (stage
+                        // compact wins while running); the narration /
+                        // reason / note line stays only when no chip
+                        // applies (non-Ui origin, idle/terminal).
+                        val chip = TaskChip.chip(spec.provenance.origin, state, taskStages?.current)
+                        val label = chip ?: (state.narration ?: state.reason ?: state.note)
+                        if (!label.isNullOrBlank()) CapsuleStateHolder.publishChipLabel(label.take(80))
+                    }
+                    // IMP-137: Idle/Held (and any other non-waiting,
+                    // non-running state) must NOT wipe a live NeedsYou:
+                    // a Held transition (seat/lock wait) between two
+                    // Waiting* asks used to clear the orange capsule
+                    // even though the user still owes an answer. Only
+                    // Running (the ask was answered) clears it above.
+                    else -> Unit
+                }
+                onStateCollected(state)
+                onState(state)
+            }
+        }
+        return runHandle to collectJob
+    }
+
     suspend fun send(input: RunInput): InputReceipt =
         handle?.send(input) ?: InputReceipt.Closed
 
     fun activeAskId(): String? = loop?.activeAsk?.askId
 
     fun currentState(): TaskState? = loop?.state?.value
+
+    private fun closePreviousSubscription() {
+        subscription?.close()
+    }
+
+    private fun publishSubscription(next: AutoCloseable) {
+        subscription = next
+    }
 
     private fun closeSubscription() {
         runCatching { subscription?.close() }

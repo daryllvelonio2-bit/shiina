@@ -981,6 +981,7 @@ private fun PrefTextField(label: String, value: String, singleLine: Boolean = tr
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(label, style = ShiinaType.Caption, color = c.ink3)
         BasicTextField(
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
             value = value, onValueChange = onChange, singleLine = singleLine,
             textStyle = ShiinaType.Body.copy(color = c.ink),
             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)

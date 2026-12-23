@@ -240,6 +240,7 @@ fun TerminalPackagesSheet(
                 Column(Modifier.weight(1f)) {
                     Text("Package name", style = ShiinaType.Caption, color = c.ink3)
                     androidx.compose.foundation.text.BasicTextField(
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                         value = newPkg,
                         onValueChange = { newPkg = it },
                         singleLine = true,

@@ -568,6 +568,7 @@ fun TeachCaptureSection(
                 if (!recording && step.kind == TeachKind.Type) {
                     var vname by remember(absIndex) { mutableStateOf(varNames[absIndex] ?: "") }
                     BasicTextField(
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accent),
                         value = vname, onValueChange = { vname = it; varNames = varNames + (absIndex to it) },
                         singleLine = true,
                         textStyle = ShiinaType.Caption.copy(color = colors.ink3),
@@ -590,6 +591,7 @@ fun TeachCaptureSection(
                 if (!recording) {
                     var note by remember(absIndex) { mutableStateOf(annotations[absIndex] ?: "") }
                     BasicTextField(
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accent),
                         value = note, onValueChange = { note = it; annotations = annotations + (absIndex to it) },
                         singleLine = true,
                         textStyle = ShiinaType.Caption.copy(color = colors.ink3),
@@ -611,6 +613,7 @@ fun TeachCaptureSection(
             vars.forEach { name ->
                 var value by remember(name) { mutableStateOf(replayValues[name] ?: "") }
                 BasicTextField(
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accent),
                     value = value, onValueChange = { value = it; replayValues = replayValues + (name to it) },
                     singleLine = true,
                     textStyle = ShiinaType.Caption.copy(color = colors.ink3),

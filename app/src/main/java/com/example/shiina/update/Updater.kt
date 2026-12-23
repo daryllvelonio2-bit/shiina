@@ -1075,6 +1075,7 @@ fun UpdateMirrorsRoot(onBack: () -> Unit) {
                     )
                     Spacer(Modifier.height(8.dp))
                     BasicTextField(
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                         value = draft, onValueChange = { draft = it },
                         singleLine = false,
                         textStyle = ShiinaType.Body.copy(color = c.ink),

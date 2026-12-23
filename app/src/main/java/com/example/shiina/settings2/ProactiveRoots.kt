@@ -847,6 +847,7 @@ private fun RulesTextField(label: String, value: String, onChange: (String) -> U
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
         Text(label, style = ShiinaType.Caption, color = c.ink3)
         BasicTextField(
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
             value = value,
             onValueChange = onChange,
             singleLine = true,

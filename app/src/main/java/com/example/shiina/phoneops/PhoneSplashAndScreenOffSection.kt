@@ -249,6 +249,7 @@ private fun UnlockCredentialDialog(
                 Spacer(Modifier.height(8.dp))
                 // IMP-112: the lock credential is masked while typed.
                 BasicTextField(
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                     value = draft,
                     onValueChange = onDraft,
                     singleLine = true,

@@ -205,6 +205,7 @@ fun CompanionSection(
                 Text("1024\u201365535; applies on next start (restart if running).", style = ShiinaType.Caption, color = c.ink3)
             }
             androidx.compose.foundation.text.BasicTextField(
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                 value = portText,
                 onValueChange = { portText = it.filter { ch -> ch.isDigit() }.take(5); portError = null },
                 singleLine = true,

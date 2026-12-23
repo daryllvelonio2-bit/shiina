@@ -363,6 +363,7 @@ fun VisionRoutingRoot(
                     Spacer(Modifier.height(4.dp))
                 }
                 BasicTextField(
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                     value = newGroupId,
                     onValueChange = { newGroupId = it },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -501,6 +502,7 @@ private fun VisionGroupEditor(
                 Text("Model list not shared by host — type a model id below.", style = ShiinaType.Caption, color = c.ink3)
                 Spacer(Modifier.height(4.dp))
                 BasicTextField(
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                     value = primary,
                     onValueChange = { primary = it },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
@@ -543,6 +545,7 @@ private fun VisionGroupEditor(
             Spacer(Modifier.height(4.dp))
             if (modelIds.isEmpty()) {
                 BasicTextField(
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                     value = pendingFallback,
                     onValueChange = { pendingFallback = it },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
