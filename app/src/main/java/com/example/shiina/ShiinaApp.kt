@@ -114,7 +114,9 @@ import com.example.shiina.settings.FeaturePage
 import com.example.shiina.settings.LicensesPage
 import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.settings.ModelsHub
-import com.example.shiina.settings.PermissionsPage
+// Checklist #67: Route.Permissions mounts permissions2/PermissionsRoot
+// (real controls only); this settings/ PermissionsPage body is no longer
+// mounted and is kept only until the settings/ owner removes it.
 import com.example.shiina.settings.PhoneControlPage
 import com.example.shiina.settings.PhoneOpsScreen
 import com.example.shiina.settings.AppAccessScreen
@@ -1212,7 +1214,17 @@ fun ShiinaRoot() {
                         state = settings, role = entry.param.ifBlank { "Main model" },
                         onBack = { pop() }, onAddProvider = { push(Route.AddProvider) },
                     )
-                    Route.Permissions -> PermissionsPage(settings, onBack = { pop() }, onPlaceholder = { push(Route.Feature, it) }, onOpenExplainer = { push(Route.PermissionExplainer) }, onOpenPhoneControl = { push(Route.PhoneControl) }, onOpenAppAccess = { push(Route.AppAccess) }, focusKey = entry.param.takeIf { it.isNotBlank() })
+                    // Checklist #67: the Permissions page is real controls
+                    // only (permissions2/PermissionsRoot: rememberAccessRows
+                    // toggles + Default assistant + explainer). The old
+                    // settings/SettingsScreens.kt PermissionsPage mixed in
+                    // navigation rows to Phone control / App access / Folder
+                    // access / Shizuku / Root / Read notifications; those
+                    // destinations stay reachable from Settings home, the
+                    // search shell and deep links, Shizuku also from the
+                    // shizuku_setup intent. The settings/ copy is left
+                    // untouched (concurrent subagent owns that tree).
+                    Route.Permissions -> com.example.shiina.permissions2.PermissionsRoot(onBack = { pop() }, onOpenExplainer = { push(Route.PermissionExplainer) }, focusKey = entry.param.takeIf { it.isNotBlank() })
                     Route.PermissionExplainer -> com.example.shiina.permissions2.PermissionExplainerRoot(onBack = { pop() })
                     Route.PhoneControl -> PhoneControlPage(settings, onBack = { pop() }, onPlaceholder = { push(Route.Feature, it) }, onOpenSetup = { push(Route.PhoneSetup, "settings") }, focusKey = entry.param.takeIf { it.isNotBlank() })
                     Route.PhoneOps -> PhoneOpsScreen(
