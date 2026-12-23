@@ -200,9 +200,10 @@ object SourcePixelStore : RunSink {
     }
 
     /**
-     * Persisted file name for a frame: `
-
-[tool argument clipped when replayed: middle omitted]
+     * Persisted file name for a frame: `<mediaId>.<ext>` for the legacy
+     * unscoped key, `<runId>_<mediaId>.<ext>` for a run-scoped key. The
+     * run id is sanitized so it can never escape the disk dir.
+     */
 
   private fun diskFileName(runId: String?, mediaId: Int, ext: String = "png"): String {
         val suffix = if (ext == "jpg") ".jpg" else ".png"
