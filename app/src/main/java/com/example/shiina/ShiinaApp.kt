@@ -161,7 +161,7 @@ import kotlinx.coroutines.launch
 // "Route.CallSettings"/"open_callsettings"), saved back stacks, and any
 // external Route.* target keep resolving to the one Phone calls page.
 // Canonical for new code: Route.Calls.
-enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder, OutgoingCall }
+enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder, OutgoingCall, ModelsParity, Recommendations }
 
 /** Intents MainActivity hands to the root (share-in, self-screen): offered in onCreate/onNewIntent, consumed once each by the root's collector. A channel (not a polled slot) so the root never busy-polls and no intent arriving mid-handling is overwritten. */
 object PendingIntents {
@@ -178,7 +178,7 @@ private val PLAIN_ROUTES = setOf(
     Route.SavedTasks, Route.Plans, Route.Files, Route.Browser, Route.MiniApps, Route.Calls, Route.Teach,
     Route.Terminal, Route.RunDetail, Route.HowItWent,
     Route.MiniAppRun, Route.FileViewer, Route.CallHistory, Route.CallSettings, Route.CallPersona,
-    Route.CallTemplates, Route.CallAudioCheck, Route.VoiceCall, Route.PermissionExplainer, Route.SettingsShell, Route.DeviceDirectories, Route.Companion, Route.Relay, Route.Computer, Route.McpTaskLog, Route.Workers, Route.WorkerDetail, Route.MemoryFolder, Route.OutgoingCall,
+    Route.CallTemplates, Route.CallAudioCheck, Route.VoiceCall, Route.PermissionExplainer, Route.SettingsShell, Route.DeviceDirectories, Route.Companion, Route.Relay, Route.Computer, Route.McpTaskLog, Route.Workers, Route.WorkerDetail, Route.MemoryFolder, Route.OutgoingCall, Route.ModelsParity, Route.Recommendations,
 )
 
 @Composable
@@ -1115,8 +1115,16 @@ fun ShiinaRoot() {
                     Route.Models -> ModelsHub(
                         state = settings, onBack = { pop() },
                         onOpenRole = { push(Route.RolePicker, it) },
-                        onProviders = { push(Route.Providers) },
+                        onProviders = { push(Route.ModelsParity) },
                         onPlaceholder = { push(Route.Feature, it) },
+                        onOpenRecommendations = { push(Route.Recommendations) },
+                    )
+                    Route.ModelsParity -> com.example.shiina.settings2.ModelsParityRoot(
+                        onBack = { pop() },
+                        onAddProvider = { push(Route.Providers) },
+                    )
+                    Route.Recommendations -> com.example.shiina.settings2.RecommendationsRoot(
+                        onBack = { pop() },
                     )
                     Route.Providers -> ProvidersPage(settings, onBack = { pop() }, onAddProvider = { push(Route.AddProvider) }, onPlaceholder = { push(Route.Feature, it) })
                     Route.AddProvider -> VendorDirectoryPage(

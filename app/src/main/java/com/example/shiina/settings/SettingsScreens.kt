@@ -425,36 +425,15 @@ fun AdvancedSettings(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
 }
 
 @Composable
-fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> Unit, onProviders: () -> Unit, onPlaceholder: (String) -> Unit) {
+fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> Unit, onProviders: () -> Unit, onPlaceholder: (String) -> Unit, onOpenRecommendations: () -> Unit = {}) {
     val connectedKeys = state.providers.size
     val appContext = LocalContext.current
     val prefs = SettingsPrefs.load(appContext)
-    // P42/P38/P39/P37: the parity root (provider detail, groups, decision
-    // model, account sign-in) mounts from here until it gets its own route.
-    var showParity by remember { mutableStateOf(false) }
-    if (showParity) {
-        com.example.shiina.settings2.ModelsParityRoot(
-            onBack = { showParity = false },
-            onAddProvider = onProviders,
-        )
-        return
-    }
-    var showReco by remember { mutableStateOf(false) }
-    if (showReco) {
-        com.example.shiina.settings2.RecommendationsRoot(
-            onBack = { showReco = false },
-        )
-        return
-    }
     PlainPage(title = "Model", onBack = onBack) {
         GroupCard {
-            // Checklist #54: one provider home. "Providers" used to hop to
-            // the simple list page while groups/decision/accounts lived
-            // behind "All model settings". Both now open the full parity
-            // editor inline (same screen, no extra navigation level).
-            ListRow("Providers", icon = ShiinaIcons.Link, value = "$connectedKeys providers", first = true, subtitle = "Groups, keys, decision model, accounts") { showParity = true }
+            ListRow("Providers", icon = ShiinaIcons.Link, value = "$connectedKeys providers", first = true, subtitle = "Groups, keys, decision model, accounts") { onProviders() }
             ListRow("Token usage", icon = ShiinaIcons.Chart, subtitle = usageLabel(prefs.tokenCalls, prefs.tokenTotal)) { onPlaceholder(Feature.TOKEN) }
-            ListRow("Recommendations", subtitle = "What your saved providers support", icon = Icons.Filled.Star) { showReco = true }
+            ListRow("Recommendations", subtitle = "What your saved providers support", icon = Icons.Filled.Star) { onOpenRecommendations() }
         }
         GroupCard {
             if (state.mainModel != null) {
