@@ -181,7 +181,11 @@ fun BrowserStartPage(
                                 .background(colors.surface)
                                 .clickable {
                                     when {
-                                        isAdd -> { favoriteUrl = ""; addFavoriteOpen = true }
+                                        // Checklist #20: preselect the newest
+                                        // visited page — the common case is
+                                        // pinning where you just were, not
+                                        // typing a URL from memory.
+                                        isAdd -> { favoriteUrl = history.firstOrNull()?.url.orEmpty(); addFavoriteOpen = true }
                                         editFavorites -> Unit
                                         else -> onOpenUrl(tile.url)
                                     }
