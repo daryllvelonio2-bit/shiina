@@ -126,6 +126,7 @@ class SlackSocket(
      * Plain channel message events (from an extra user subscription to message.channels at most) are all rejected: the mentioned message already arrived as app_mention.
      */
     private fun messageOf(envelope: JsonObject, includeMentions: Boolean): SlackMessage? {
+        val payload = envelope["payload"]?.let { it as? JsonObject } ?: envelope
         val event = payload["event"] as? JsonObject ?: return null
         val channelId = event["channel"]?.jsonPrimitive?.contentOrNull ?: return null
         val eventId = payload["event_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -136,5 +137,26 @@ class SlackSocket(
             event["channel_type"]?.jsonPrimitive?.contentOrNull == "im" -> slackImMessageOf(json, event, channelId, eventId, teamId)
             else -> null
         }
+    }
+
+    /** IMP-182: first block_actions action (buttons row) → interaction; null when malformed. */
+    private fun interactionOf(envelope: JsonObject): SlackInteraction? {
+        val payload = envelope["payload"]?.let { it as? JsonObject } ?: return null
+        val actions = payload["actions"] as? JsonArray ?: return null
+        val action = actions.firstOrNull() as? JsonObject ?: return null
+        val channel = (payload["channel"] as? JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull ?: return null
+        val userId = (payload["user"] as? JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull ?: return null
+        val message = payload["message"] as? JsonObject
+        val threadTs = (payload["message.ts"]?.jsonPrimitive?.contentOrNull)
+            ?: (message?.get("thread_ts")?.jsonPrimitive?.contentOrNull)
+            ?: message?.get("ts")?.jsonPrimitive?.contentOrNull
+        return SlackInteraction(
+            actionId = action["action_id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            value = action["value"]?.jsonPrimitive?.contentOrNull,
+            userId = userId,
+            channelId = channel,
+            threadTs = threadTs,
+            messageTs = message?.get("ts")?.jsonPrimitive?.contentOrNull,
+        )
     }
 }

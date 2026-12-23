@@ -15,7 +15,7 @@ interface ChatModel {
     val providerName: String get() = ""
 
     /** Governor key: "provider|model" when a provider is known, else the bare model name. */
-    val rateLimitKey: String get() = if (providerName.isBlank()) name else "$providerName\x00$name"
+    val rateLimitKey: String get() = if (providerName.isBlank()) name else "$providerName\u0000$name"
 
     /** Throws [ModelError] on failure. */
     suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply

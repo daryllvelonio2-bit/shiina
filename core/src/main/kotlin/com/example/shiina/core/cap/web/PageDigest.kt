@@ -178,7 +178,7 @@ object PageDigest {
                 val text = p.text.trim()
                 if (text.isNotEmpty()) {
                     val heading = text.length in 3..90 &&
-                        text.lastOrNull() !in charArrayOf('.', ',', ';', ':', '!', '?')
+                        text.lastOrNull() !in listOf('.', ',', ';', ':', '!', '?')
                     out += ReaderBlock(listOf(text), heading = heading)
                 }
             }

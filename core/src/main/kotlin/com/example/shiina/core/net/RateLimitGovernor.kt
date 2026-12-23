@@ -29,7 +29,7 @@ internal object RateLimitGovernor {
 
     /** Composes a (provider, model) governor key; a blank provider yields the bare model name. */
     fun key(provider: String?, model: String): String =
-        if (provider.isNullOrBlank()) model else "$provider\x00$model"
+        if (provider.isNullOrBlank()) model else "$provider\u0000$model"
 
     /** Call before sending a request: wait only until the current absolute deadline, clear it once expired; return immediately when not cooling down (zero overhead). */
     suspend fun awaitClear(providerKey: String) {

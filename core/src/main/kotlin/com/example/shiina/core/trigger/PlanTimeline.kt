@@ -1,5 +1,6 @@
 package com.example.shiina.core.trigger
 
+import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter

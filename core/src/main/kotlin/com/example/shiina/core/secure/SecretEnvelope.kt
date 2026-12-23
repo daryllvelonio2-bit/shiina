@@ -61,7 +61,7 @@ object SecretEnvelope {
     private val aadTextBytes: ByteArray = TEXT_PREFIX_AAD.toByteArray(Charsets.UTF_8)
 
     /** AAD context for file values: derived from the v2 magic, never stored separately. */
-    private val aadBytesBytes: ByteArray = FILE_MAGIC_AAD.toByteArray(Charsets.US_ASCII)
+    private val aadBytesBytes: ByteArray = "SH$VERSION_AAD".toByteArray(Charsets.US_ASCII)
 
     /** Outcome of opening a sealed value (IMP-160): distinguishes absent, legacy, and unreadable. */
     sealed interface OpenResult<out T> {
