@@ -39,10 +39,10 @@ import com.example.shiina.ui.theme.ShiinaType
 
 /**
  * A13: state-bound entry to the read-only "How it went" page. Reads the
- * task's real run events/state snapshots (ChatState.runEvents/runState —
- * the A17 consumers) through [buildTimeline] and renders [HowItWentPage].
- * "See how it went ›" (WorkBlock) routes here; "See process ›" routes to
- * the live RunDetailPage instead.
+ * task's real run events/state snapshots (ChatState.runEventsFlow/
+ * runStateFlow — the A17 consumers) through [buildTimeline] and renders
+ * [HowItWentPage]. "See how it went ›" (WorkBlock) routes here; "See
+ * process ›" routes to the live RunDetailPage instead.
  */
 @Composable
 fun HowItWentRoute(state: ChatState, taskId: String, onBack: () -> Unit) {
@@ -57,8 +57,7 @@ fun HowItWentRoute(state: ChatState, taskId: String, onBack: () -> Unit) {
  * Read-only "How it went" page for one run. Layout copied from Shiina's
  * `RunTimelineScreen`: result summary card, criteria card, collapsed
  * "More details" card, then the step list. Shiina has no run-record
- * export/share, trace or screenshots, so none of Shiina's are shown, and
- * `said` is plain text (Shiina rendered it as Markdown).
+ * export/share, trace or screenshots, so none of Shiina's are shown.
  */
 @Composable
 fun HowItWentPage(header: TimelineHeader, steps: List<TimelineStep>, onBack: () -> Unit) {
@@ -67,16 +66,12 @@ fun HowItWentPage(header: TimelineHeader, steps: List<TimelineStep>, onBack: () 
     PlainPage(title = "How it went", onBack = onBack) {
         // Result summary: status circle + status + goal, divider, 3 stats.
         GroupCard {
-            val (bg, fg) = when (header.outcomeTone) {
-                TimelineOutcomeTone.Ok -> c.okSoft to c.ok
-                TimelineOutcomeTone.Warn -> c.warnSoft to c.warn
-                TimelineOutcomeTone.Bad -> c.badSoft to c.bad
-                TimelineOutcomeTone.Neutral -> c.neutralSoft to c.ink
-            }
-            val icon = when (header.outcomeTone) {
-                TimelineOutcomeTone.Ok -> ShiinaIcons.Check
-                TimelineOutcomeTone.Bad -> ShiinaIcons.Close
-                else -> ShiinaIcons.Info
+            // One tone table: outcome colour pair + status icon, kept identical to StatusPill's tones.
+            val (bg, fg, icon) = when (header.outcomeTone) {
+                TimelineOutcomeTone.Ok -> Triple(c.okSoft, c.ok, ShiinaIcons.Check)
+                TimelineOutcomeTone.Warn -> Triple(c.warnSoft, c.warn, ShiinaIcons.Info)
+                TimelineOutcomeTone.Bad -> Triple(c.badSoft, c.bad, ShiinaIcons.Close)
+                TimelineOutcomeTone.Neutral -> Triple(c.neutralSoft, c.ink, ShiinaIcons.Info)
             }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),

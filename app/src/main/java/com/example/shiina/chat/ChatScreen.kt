@@ -119,15 +119,10 @@ fun ChatScreen(
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     var showPlus by rememberSaveable { mutableStateOf(false) }
-    var showModel by rememberSaveable { mutableStateOf(false) }
+    var showNextTurn by rememberSaveable { mutableStateOf(false) }
     var showUsage by rememberSaveable { mutableStateOf(false) }
     var showSkills by rememberSaveable { mutableStateOf(false) }
     var showDeskTasks by rememberSaveable { mutableStateOf(false) }
-    // P58: this chat's thinking-level dialog; levels resolved from the
-    // resolved model's provider list (declared, else manual for the
-    // manual protocols, none for Anthropic/Gemini without a declaration).
-    var showThinking by rememberSaveable { mutableStateOf(false) }
-    var showContextWindow by rememberSaveable { mutableStateOf(false) }
     var takeoverVisible by rememberSaveable { mutableStateOf(false) }
     var composerNote by rememberSaveable { mutableStateOf<String?>(null) }
     // P91/P92 replace guard: filling a saved task over a non-empty draft asks first.
@@ -593,8 +588,7 @@ fun ChatScreen(
                 note = composerNote,
                 onDismissNote = { composerNote = null },
                 onShowPlus = { showPlus = true },
-                onShowModel = { showModel = true },
-                onShowThinking = { showThinking = true },
+                onShowNextTurn = { showNextTurn = true },
             )
         }
 
@@ -674,15 +668,9 @@ fun ChatScreen(
     }
 
     if (showPlus) {
-        // P58 levels for the resolved model: declared levels win; without a
-        // declaration the manual protocols offer Shiina's manual levels.
-        val thinkingLevels = remember(state.chatModel, showPlus) {
-            thinkingLevelsFor(context, state.chatModel)
-        }.first
         PlusSheet(
             state = state,
             onDismiss = { showPlus = false },
-            onChangeModel = { showModel = true },
             onOpenSkills = { showSkills = true },
             onCamera = { takePhoto() },
             onPhotos = { pickPhotos() },
@@ -691,35 +679,39 @@ fun ChatScreen(
             onGrantFolder = { grantFolderLauncher() },
             onClipboard = { pasteClipboard() },
             onFillDraft = { text -> fillDraftGuarded(text) },
-            onShowThinking = { showThinking = true },
-            thinkingLevels = thinkingLevels,
-            contextWindowOverride = state.contextWindowOverride,
-            modelContextTokens = state.contextWindowTokens(),
-            onShowContextWindow = { showContextWindow = true },
         )
     }
-    if (showContextWindow) {
-        ContextWindowDialog(
-            current = state.contextWindowOverride,
+    if (showNextTurn) {
+        // Checklist #7: the one Next-turn sheet. Effort levels resolve from the
+        // currently selected model (declared, else manual for the manual
+        // protocols, none for Anthropic/Gemini without a declaration); the
+        // options are the models the saved providers really hold. Picks apply
+        // in place through the same writes the three old dialogs made.
+        val (levels, fromProvider) = remember(showNextTurn, state.chatModel) {
+            thinkingLevelsFor(context, state.chatModel)
+        }
+        val providers = remember { ProviderStore.load(context) }
+        NextTurnSheet(
+            state = state,
+            defaultModel = ProviderStore.loadMainModel(context),
+            options = providers.flatMap { p ->
+                p.models.map { ModelOption(model = it, provider = com.example.shiina.settings.FreeProvider.tag(p)) }
+            },
+            thinkingLevels = levels,
+            thinkingFromProvider = fromProvider,
+            globalEffort = ThinkingChoice.globalEffort(context),
             modelTokens = state.contextWindowTokens(),
-            onPick = { tokens ->
+            onPickModel = { model ->
+                state.chatModel = model
+                ChatModelChoice.save(context, conversationId, model)
+            },
+            onPickEffort = { effort -> state.thinkingEffort = effort },
+            onPickContext = { tokens ->
                 state.contextWindowOverride = tokens
                 ChatContextChoice.save(context, conversationId, tokens)
             },
-            onDismiss = { showContextWindow = false },
-        )
-    }
-    if (showThinking) {
-        val (levels, fromProvider) = remember(showThinking, state.chatModel) {
-            thinkingLevelsFor(context, state.chatModel)
-        }
-        ThinkingLevelDialog(
-            state = state,
-            levels = levels,
-            fromProvider = fromProvider,
-            globalEffort = ThinkingChoice.globalEffort(context),
-            onPick = { state.thinkingEffort = it },
-            onDismiss = { showThinking = false },
+            onMoreModels = { onMenuAction("Models") },
+            onDismiss = { showNextTurn = false },
         )
     }
     state.pendingReplaceDraft?.let { text ->
@@ -732,23 +724,6 @@ fun ChatScreen(
                 TextButton(onClick = { state.confirmReplaceDraft() }) { Text("Replace draft", color = c.accent) }
             },
             dismissButton = { TextButton(onClick = { state.cancelReplaceDraft() }) { Text("Cancel", color = c.ink) } },
-        )
-    }
-    if (showModel) {
-        // The options are the models the saved providers really hold.
-        val providers = remember { ProviderStore.load(context) }
-        MainModelSheet(
-            state = state,
-            defaultModel = ProviderStore.loadMainModel(context),
-            options = providers.flatMap { p ->
-                p.models.map { ModelOption(model = it, provider = com.example.shiina.settings.FreeProvider.tag(p)) }
-            },
-            onDismiss = { showModel = false },
-            onPick = { model ->
-                state.chatModel = model
-                ChatModelChoice.save(context, conversationId, model)
-            },
-            onMoreModels = { onMenuAction("Models") },
         )
     }
     if (showUsage) {

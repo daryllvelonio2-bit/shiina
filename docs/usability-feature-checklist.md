@@ -173,13 +173,13 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: manual takeover pauses the agent — keep the explicit Hand back step; do not auto-resume.
   - Priority: Med — power surface used mainly when a task stalls.
 
-- [ ] 10. How it went — `Route.HowItWent` → `HowItWentPage` (`chat/HowItWentPage.kt`)
+- [x] 10. How it went — `Route.HowItWent` → `HowItWentPage` (`chat/HowItWentPage.kt`)  <!-- done: 2026-12-23, local diff — CI pending, not committed; already-minimal read-only page (one route, one "More details" expansion, no inputs) simplified in place: the two duplicate outcome-tone whens (colour pair + icon) merge into one exhaustive tone table with identical mapping; two stale KDoc claims corrected (route reads runEventsFlow/runStateFlow, said renders via MarkdownText). Flow unchanged: summary card → criteria (only when recorded) → collapsed More details (model calls, check verdict, memory used) → step list with per-step expansion; Route.HowItWent mount, buildTimeline/RunTimelineModel fields (detail/output/changes/argumentLines/mediaIds/observed consumed by RunDetailPage), PlainPage/ListRow/StatusPill chrome and rememberSaveable expansion state untouched; no new persistence keys/formats. Deferred: sharing SummaryStat/DetailStat and the step/plural labels with RunDetailPage (#9) — cross-page extraction, not a page edit -->
   - Purpose: plain-language summary of a finished run (steps, model calls, memory used).
   - Current flow: read-only timeline rows, "More details" expansion; no inputs.
-  - Friction: none found.
-  - 1-step candidate: already minimal — leave alone; it is a read-only report with a single expansion.
+  - Friction: none remaining — single expansion on a read-only report; only the duplicate tone mapping and stale docs were removed.
+  - 1-step candidate: done — already minimal; leave alone beyond the in-place cleanup.
   - Risk/decision needed: none.
-  - Priority: Low — nothing to collapse.
+  - Priority: Low — addressed.
 
 - [ ] 11. Sources — `SourceScreen` (`chat/SourceScreen.kt`, shown from chat tool output)
   - Purpose: view the screenshot evidence behind a step.

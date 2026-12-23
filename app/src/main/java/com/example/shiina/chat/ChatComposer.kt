@@ -115,9 +115,8 @@ fun DockedComposer(
     note: String?,
     onDismissNote: () -> Unit,
     onShowPlus: () -> Unit,
-    onShowModel: () -> Unit,
-    /** P58: open this chat's thinking-level dialog. */
-    onShowThinking: () -> Unit = {},
+    /** Checklist #7: open the one Next-turn sheet (model + effort + context). */
+    onShowNextTurn: () -> Unit,
     /** P59: conversation the per-chat model override is persisted under. */
     conversationId: String = ChatModelChoice.SINGLE_CONVERSATION,
 ) {
@@ -221,7 +220,7 @@ fun DockedComposer(
         AnimatedVisibility(state.holding) {
             ListeningCard(state, voiceState)
         }
-        ComposerBar(state, onShowPlus, onShowModel, voice, { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }, onShowThinking, conversationId)
+        ComposerBar(state, onShowPlus, onShowNextTurn, voice, { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }, conversationId)
     }
 }
 
@@ -406,16 +405,15 @@ private fun WaveformBars(amplitude: Float) {
 private fun ComposerBar(
     state: ChatState,
     onShowPlus: () -> Unit,
-    onShowModel: () -> Unit,
+    /** Checklist #7: open the one Next-turn sheet (model + effort + context). */
+    onShowNextTurn: () -> Unit,
     voice: VoiceInputController,
     onRequestMic: () -> Unit,
-    /** P58: thinking-level entry, shown only when the model offers levels. */
-    onShowThinking: () -> Unit = {},
     /** P59: conversation the per-chat model override is persisted under. */
     conversationId: String = ChatModelChoice.SINGLE_CONVERSATION,
 ) {
     val c = LocalShiinaColors.current
-    val twoLines = state.focused || state.draft.isNotEmpty() || state.working || state.chatModel != null
+    val twoLines = state.focused || state.draft.isNotEmpty() || state.working || state.chatModel != null || state.thinkingEffort != null || state.contextWindowOverride != null
     val placeholder = ChatLogic.placeholder(state.hasHistory, state.working, state.needsAnswer, hasVoice = true)
     Surface(
         color = c.surface, shape = RoundedCornerShape(24.dp), shadowElevation = 10.dp,
@@ -435,10 +433,7 @@ private fun ComposerBar(
             if (twoLines) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
                     PlusButton(onShowPlus)
-                    if (state.chatModel != null) {
-                        ModelChip(state, conversationId)
-                    }
-                    ThinkingChip(state, onShowThinking)
+                    NextTurnChip(state, conversationId, onShowNextTurn)
                     Spacer(Modifier.weight(1f))
                     MicButton(state, voice, onRequestMic)
                     SendOrStop(state)
@@ -649,37 +644,49 @@ private fun SendOrStop(state: ChatState) {
     }
 }
 
+/**
+ * Checklist #7: the one next-turn chip. Shown whenever this chat departs from
+ * the persisted defaults (model override, thinking effort, or manual context
+ * window); tapping the label opens [NextTurnSheet], where all three are
+ * picked. The × resets this chat to the defaults — the same writes the old
+ * per-chip resets made ([ChatModelChoice.save] null for the model).
+ */
 @Composable
-private fun ModelChip(state: ChatState, conversationId: String = ChatModelChoice.SINGLE_CONVERSATION) {
+private fun NextTurnChip(
+    state: ChatState,
+    conversationId: String,
+    onShowNextTurn: () -> Unit,
+) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
-    Surface(color = c.neutralSoft, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(start = 4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp, end = 2.dp).height(28.dp)) {
-            Text("✦", style = ShiinaType.Hint, color = c.ink2)
-            Spacer(Modifier.width(4.dp))
-            Text(state.chatModel ?: "", style = ShiinaType.Hint, color = c.ink2, maxLines = 1, modifier = Modifier.widthIn(max = 120.dp))
-            Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button) { state.chatModel = null; ChatModelChoice.save(context, conversationId, null) }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Close, contentDescription = "Reset model", tint = c.ink2, modifier = Modifier.size(14.dp))
-            }
-        }
-    }
-}
-
-/** P58 chip: this chat's thinking choice; tap opens [ThinkingLevelDialog]. */
-@Composable
-private fun ThinkingChip(state: ChatState, onShowThinking: () -> Unit) {
-    val c = LocalShiinaColors.current
-    val chosen = state.thinkingEffort ?: return
+    val hasOverride = state.chatModel != null || state.thinkingEffort != null || state.contextWindowOverride != null
+    if (!hasOverride) return
+    val label = listOfNotNull(
+        state.chatModel,
+        state.thinkingEffort?.let { thinkingEffortLabel(it).lowercase() },
+        state.contextWindowOverride?.let { contextWindowLabel(it, 0) },
+    ).joinToString(" · ")
     Surface(color = c.neutralSoft, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(start = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp, end = 2.dp).height(28.dp)) {
             Text("✦", style = ShiinaType.Hint, color = c.ink2)
             Spacer(Modifier.width(4.dp))
             Text(
-                thinkingEffortLabel(chosen), style = ShiinaType.Hint, color = c.ink2, maxLines = 1,
-                modifier = Modifier.clickable { onShowThinking() },
+                label, style = ShiinaType.Hint, color = c.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 180.dp)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) { onShowNextTurn() },
             )
-            Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button) { state.thinkingEffort = null }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Close, contentDescription = "Reset thinking effort", tint = c.ink2, modifier = Modifier.size(14.dp))
+            Box(
+                Modifier.size(48.dp).clip(CircleShape)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                        state.chatModel = null
+                        ChatModelChoice.save(context, conversationId, null)
+                        state.thinkingEffort = null
+                        state.contextWindowOverride = null
+                        ChatContextChoice.save(context, conversationId, null)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = "Reset next-turn settings", tint = c.ink2, modifier = Modifier.size(14.dp))
             }
         }
     }
@@ -695,7 +702,6 @@ private fun ThinkingChip(state: ChatState, onShowThinking: () -> Unit) {
  *   (the launcher also lives in [ChatScreen]); Shiina can then read files
  *   inside that folder, and the row shows how many folders are granted;
  * - Clipboard pastes the clipboard's own text into the message field;
- * - "Change model" opens the model sheet for this chat;
  * - "Skills" shows the real count in the local skills registry and opens the
  *   real skills page.
  *
@@ -707,7 +713,6 @@ private fun ThinkingChip(state: ChatState, onShowThinking: () -> Unit) {
 fun PlusSheet(
     state: ChatState,
     onDismiss: () -> Unit,
-    onChangeModel: () -> Unit,
     onOpenSkills: () -> Unit,
     onCamera: () -> Unit,
     onPhotos: () -> Unit,
@@ -720,16 +725,6 @@ fun PlusSheet(
     /** Fill [text] into the composer for editing (P92 baseline); ChatScreen
      *  wraps this with the replace-draft confirm and the blanks dialog. */
     onFillDraft: (String) -> Unit = {},
-    /** P58: open this chat's thinking-level dialog. */
-    onShowThinking: () -> Unit = {},
-    /** P58: this model's effort levels (declared, else manual); empty hides the row. */
-    thinkingLevels: List<String> = emptyList(),
-    /** Per-session manual context window for this chat (tokens); null = Auto. */
-    contextWindowOverride: Int? = null,
-    /** The resolved model's own declared window (0 = unknown), shown on the Auto row. */
-    modelContextTokens: Int = 0,
-    /** Open this chat's context-window dialog. */
-    onShowContextWindow: () -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
@@ -824,17 +819,8 @@ fun PlusSheet(
             Spacer(Modifier.height(8.dp))
             Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
                 Column {
-                    PlusRowImage(ShiinaIcons.Sparkles, "Change model", state.chatModel ?: "Default") { onDismiss(); onChangeModel() }
-                    PlusRowImage(
-                        ShiinaIcons.Maximize, "Context window",
-                        contextWindowLabel(contextWindowOverride, modelContextTokens),
-                    ) { onDismiss(); onShowContextWindow() }
-                    if (thinkingLevels.isNotEmpty()) {
-                        PlusRowImage(
-                            ShiinaIcons.Sliders, "Thinking effort",
-                            thinkingEffortLabel(state.thinkingEffort ?: ThinkingChoice.globalEffort(context)),
-                        ) { onDismiss(); onShowThinking() }
-                    }
+                    // Checklist #7: model / thinking effort / context window moved to the
+                    // one Next-turn sheet (the composer's ✦ chip); the + sheet is attachments only.
                     PlusRowImage(ShiinaIcons.Cube, "Skills", skillLabel) { onDismiss(); onOpenSkills() }
                     PlusRowImage(ShiinaIcons.FolderPlus, "Grant folder", grantedFolderLabel) { onDismiss(); onGrantFolder() }
                     PlusRowImage(ShiinaIcons.Star, "Saved tasks", if (savedTasks.isEmpty()) "None yet" else "${savedTasks.size}") { showSavedTasks = true }
@@ -1233,36 +1219,139 @@ fun contextWindowLabel(overrideTokens: Int?, modelTokens: Int): String {
 val contextWindowPresets: List<Int> = listOf(32_000, 64_000, 128_000, 200_000, 256_000, 500_000)
 
 /**
- * This chat's manual context window: Auto (the model's own size), a preset
- * up to 500k, or a custom number of tokens (clamped to 500k). Applies to
- * the next task in this chat; a running task keeps the window it started
- * with. Choosing above the model's declared window is allowed — the
- * provider still enforces its real limit and the loop compacts harder
- * when it answers context-too-long.
+ * Checklist #7: the one "Next turn" sheet — model, thinking effort and context
+ * window for this chat in a single place (they used to be three separate
+ * dialogs reached from three rows/chips). Picks apply in place and never
+ * dismiss the sheet, so several can be set in one visit; the writes are the
+ * same ones the old dialogs made ([ChatModelChoice] for the model,
+ * `ChatState.thinkingEffort` for the effort, [ChatContextChoice] via
+ * [onPickContext] for the window). Model presets first (Default + the saved
+ * providers' models), then thinking effort, then the context presets with
+ * the custom token field last. Effort comes from the currently selected
+ * model ([state.chatModel]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ContextWindowDialog(
-    current: Int?,
+fun NextTurnSheet(
+    state: ChatState,
+    defaultModel: String?,
+    options: List<ModelOption>,
+    thinkingLevels: List<String>,
+    thinkingFromProvider: Boolean,
+    globalEffort: String?,
     modelTokens: Int,
-    onPick: (Int?) -> Unit,
+    onPickModel: (String?) -> Unit,
+    onPickEffort: (String?) -> Unit,
+    onPickContext: (Int?) -> Unit,
+    onMoreModels: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val c = LocalShiinaColors.current
     val sheetState = rememberModalBottomSheetState()
+    val chosenMissing = state.chatModel?.takeIf { chosen -> options.none { it.model == chosen } }
+    val follow = "Default" + (globalEffort?.let { " · ${thinkingEffortLabel(it)}" } ?: "")
+    val chosenEffort = state.thinkingEffort
     var custom by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = c.surface) {
         Column(
-            Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState())
+            Modifier.fillMaxWidth().heightIn(max = 640.dp).verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
-            Text("Context window", style = ShiinaType.Title, color = c.ink)
+            Text("Next turn", style = ShiinaType.Title, color = c.ink)
             Spacer(Modifier.height(4.dp))
             Text(
-                "How much conversation this chat plans around before compacting. Applies from the next task in this chat. A running task keeps its window.",
+                "Model, thinking effort and context for the next task in this chat. A running task keeps what it started with.",
                 style = ShiinaType.Caption, color = c.ink3,
             )
             Spacer(Modifier.height(12.dp))
+            Text("MODEL", style = ShiinaType.Label, color = c.ink3)
+            Spacer(Modifier.height(6.dp))
+            Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
+                Column {
+                    if (options.isEmpty()) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            Text("No models configured — add one in Settings", style = ShiinaType.Body, color = c.ink)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Providers and their models are saved in Settings › Model.",
+                                style = ShiinaType.Caption, color = c.ink3,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { onDismiss(); onMoreModels() }.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Open Settings › Model", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
+                            Text("  ›", style = ShiinaType.Caption, color = c.ink3)
+                        }
+                    } else {
+                        RadioRow("Default", "Main model: ${defaultModel ?: "No main model selected"}", selected = state.chatModel == null) {
+                            onPickModel(null)
+                        }
+                        if (chosenMissing != null) {
+                            // A saved choice whose provider is gone: say so instead of marking a model that is not offered.
+                            RadioRow(chosenMissing, "Saved choice — no saved provider offers it now", selected = true) { }
+                        }
+                        options.forEach { option ->
+                            RadioRow(option.model, option.provider, selected = state.chatModel == option.model) {
+                                onPickModel(option.model)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { onDismiss(); onMoreModels() }.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("More models", style = ShiinaType.Body, color = c.ink)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("THINKING EFFORT", style = ShiinaType.Label, color = c.ink3)
+            Spacer(Modifier.height(6.dp))
+            Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
+                Column {
+                    RadioRow(follow, null, selected = chosenEffort == null) {
+                        onPickEffort(null)
+                    }
+                    if (thinkingLevels.isEmpty()) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Text(
+                                "This model declares no thinking levels, so no effort is sent.",
+                                style = ShiinaType.Caption, color = c.ink3,
+                            )
+                        }
+                    } else {
+                        thinkingLevels.forEach { level ->
+                            RadioRow(thinkingEffortLabel(level), null, selected = chosenEffort == level) {
+                                onPickEffort(level)
+                            }
+                        }
+                        if (!thinkingFromProvider) {
+                            Text(
+                                "Levels are not from the provider — the server decides what it accepts.",
+                                style = ShiinaType.Caption, color = c.ink3,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                    if (chosenEffort != null && thinkingLevels.isNotEmpty() && chosenEffort !in thinkingLevels) {
+                        Text(
+                            "Saved choice is not offered by this model now.",
+                            style = ShiinaType.Caption, color = c.warn,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("CONTEXT WINDOW", style = ShiinaType.Label, color = c.ink3)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "How much conversation this chat plans around before compacting. Applies from the next task in this chat.",
+                style = ShiinaType.Caption, color = c.ink3,
+            )
+            Spacer(Modifier.height(8.dp))
             Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
                 Column {
                     val autoLabel = if (modelTokens > 0) {
@@ -1270,12 +1359,12 @@ fun ContextWindowDialog(
                     } else {
                         "Auto (model's own size)"
                     }
-                    RadioRow(autoLabel, null, selected = current == null) {
-                        onPick(null); onDismiss()
+                    RadioRow(autoLabel, null, selected = state.contextWindowOverride == null) {
+                        onPickContext(null)
                     }
                     contextWindowPresets.forEach { tokens ->
-                        RadioRow(contextWindowLabel(tokens, modelTokens), null, selected = current == tokens) {
-                            onPick(tokens); onDismiss()
+                        RadioRow(contextWindowLabel(tokens, modelTokens), null, selected = state.contextWindowOverride == tokens) {
+                            onPickContext(tokens)
                         }
                     }
                 }
@@ -1302,7 +1391,7 @@ fun ContextWindowDialog(
                             style = ShiinaType.Body,
                             color = if (clamped != null) c.accent else c.ink3,
                             modifier = Modifier.clip(RoundedCornerShape(10.dp))
-                                .then(if (clamped != null) Modifier.clickable { onPick(clamped); onDismiss() } else Modifier)
+                                .then(if (clamped != null) Modifier.clickable { onPickContext(clamped) } else Modifier)
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                         )
                     }
@@ -1338,140 +1427,4 @@ fun thinkingEffortLabel(effort: String?): String = when (effort) {
     "xhigh" -> "Extra high"
     "max" -> "Max"
     else -> effort
-}
-
-/**
- * P58 ThinkingLevelDialog: this chat's effort. "Default" follows the global
- * ([ThinkingChoice]); the other rows are the current model's declared
- * levels, or — when the provider declared none — the manual levels Shiina
- * offers for the manual protocols, labelled as not-from-provider.
- * Applies to the next task only ([ChatState.consumeNextTaskEffort]).
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ThinkingLevelDialog(
-    state: ChatState,
-    levels: List<String>,
-    fromProvider: Boolean,
-    globalEffort: String?,
-    onPick: (String?) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val c = LocalShiinaColors.current
-    val follow = "Default" + (globalEffort?.let { " · ${thinkingEffortLabel(it)}" } ?: "")
-    val sheetState = rememberModalBottomSheetState()
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = c.surface) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text("Thinking effort", style = ShiinaType.Title, color = c.ink)
-            Spacer(Modifier.height(4.dp))
-            Text("Applies to the next task in this chat only.", style = ShiinaType.Caption, color = c.ink3)
-            Spacer(Modifier.height(12.dp))
-            Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
-                Column {
-                    RadioRow(follow, null, selected = state.thinkingEffort == null) {
-                        onPick(null); onDismiss()
-                    }
-                    if (levels.isEmpty()) {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            Text(
-                                "This model declares no thinking levels, so no effort is sent.",
-                                style = ShiinaType.Caption, color = c.ink3,
-                            )
-                        }
-                    } else {
-                        levels.forEach { level ->
-                            RadioRow(thinkingEffortLabel(level), null, selected = state.thinkingEffort == level) {
-                                onPick(level); onDismiss()
-                            }
-                        }
-                        if (!fromProvider) {
-                            Text(
-                                "Levels are not from the provider — the server decides what it accepts.",
-                                style = ShiinaType.Caption, color = c.ink3,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
-                    val chosen = state.thinkingEffort
-                    if (chosen != null && levels.isNotEmpty() && chosen !in levels) {
-                        Text(
-                            "Saved choice is not offered by this model now.",
-                            style = ShiinaType.Caption, color = c.warn,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(24.dp))
-        }
-    }
-}
-
-/**
- * The in-chat model sheet: "Default" plus the models the saved providers really
- * hold ([ModelOption]s built from ProviderStore). With no provider saved it says
- * so and offers the real Settings › Model page instead of a list of invented ids.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun MainModelSheet(
-    state: ChatState,
-    defaultModel: String?,
-    options: List<ModelOption>,
-    onDismiss: () -> Unit,
-    onPick: (String?) -> Unit,
-    onMoreModels: () -> Unit,
-) {
-    val c = LocalShiinaColors.current
-    val sheetState = rememberModalBottomSheetState()
-    val chosenMissing = state.chatModel?.takeIf { chosen -> options.none { it.model == chosen } }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = c.surface) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text("Main model for this chat", style = ShiinaType.Title, color = c.ink)
-            Spacer(Modifier.height(4.dp))
-            Text("Applies to the next task in this chat. A running task keeps its model.", style = ShiinaType.Caption, color = c.ink3)
-            Spacer(Modifier.height(12.dp))
-            Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
-                Column {
-                    if (options.isEmpty()) {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                            Text("No models configured — add one in Settings", style = ShiinaType.Body, color = c.ink)
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Providers and their models are saved in Settings › Model.",
-                                style = ShiinaType.Caption, color = c.ink3,
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { onDismiss(); onMoreModels() }.padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Open Settings › Model", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
-                            Text("  ›", style = ShiinaType.Caption, color = c.ink3)
-                        }
-                    } else {
-                        RadioRow("Default", "Main model: ${defaultModel ?: "No main model selected"}", selected = state.chatModel == null) {
-                            onPick(null); onDismiss()
-                        }
-                        if (chosenMissing != null) {
-                            // A saved choice whose provider is gone: say so instead of marking a model that is not offered.
-                            RadioRow(chosenMissing, "Saved choice — no saved provider offers it now", selected = true) { onDismiss() }
-                        }
-                        options.forEach { option ->
-                            RadioRow(option.model, option.provider, selected = state.chatModel == option.model) {
-                                onPick(option.model); onDismiss()
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { onDismiss(); onMoreModels() }.padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("More models", style = ShiinaType.Body, color = c.ink)
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(24.dp))
-        }
-    }
 }
