@@ -1079,6 +1079,7 @@ fun ShiinaRoot() {
                             }
                         },
                         onOpenSavedTasks = { push(Route.SavedTasks, "") },
+                        onOpenSettingsSearch = { q -> push(Route.SettingsShell, q) },
                     )
                     Route.SettingsShell -> com.example.shiina.settings2.SettingsShellRoot(
                         onBack = { pop() },

@@ -827,20 +827,10 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Low — nothing to collapse.
 
-- [ ] 90. Backup & data — `Feature.BACKUP` → `BackupPage` (`settings/FeaturePages.kt`)
-  - Purpose: local backups of conversations/settings/sealed memory.
-  - Current flow: backups list (Create backup, Restore with confirm "overwrites live…", Delete), RestoreGate pending banner ("Restored backup needs attention"), entry swapping in the portable-zip screen (#91) via internal state.
-  - Friction: two backup systems (local engine vs portable zip) presented on one page via an in-page swap an entry-step deep; restore confirmations repeat per entry.
-  - 1-step candidate: one Backup page with two sections (On this phone / Portable file) as real sections, not a swap; single restore-confirm pattern for both.
-  - Risk/decision needed: restore overwrite + sha256 verify copy must stay prominent in both paths.
+- [x] 90. Backup & data — `Feature.BACKUP` and `Feature.BACKUP_ZIP` (alias key) → `BackupHubRoot` (`backup/BackupHubRoot.kt`): one page, `RestoreGate` pending banner, Portable file (.zip) section, On this phone section, Storage section in one scroll  <!-- done: hub dedupe #90/#91; former `BackupPage` entry-step swap (`showPortable` → `BackupScreen`) removed, both engines are sections now; single `RestoreOverwriteDialog` for both restores; overwrite/sha256/sealed copy kept prominent in both paths; storage sizes/clear kept as its own section; engines/formats/storage untouched, no new persistence -->
   - Priority: Med — data-safety screen; clarity over brevity.
 
-- [ ] 91. Portable backup — `Feature.BACKUP_ZIP` → `BackupScreen` (`backup/BackupScreen.kt`)
-  - Purpose: export/import a full backup zip via share/picker.
-  - Current flow: Create/Share backup (FileProvider share), Import backup (zip picker → sha256 verify → restore confirm), "Storage on this phone" section (per-target sizes, Clear with confirm).
-  - Friction: export and import are separate button clusters; storage clearing mixes with backup jobs on one scrolling page (three sections, one scroll).
-  - 1-step candidate: segmented Export/Import/Storage view within the page (same #90 fix) — presentational only.
-  - Risk/decision needed: "Nothing is overwritten until you confirm" is the safety core — keep it as the import gatekeeper copy.
+- [x] 91. Portable backup — `Feature.BACKUP_ZIP` (alias) → `BackupHubRoot` (`backup/BackupHubRoot.kt`), portable section (`PortableBackupSection`); `BackupScreen` retained as a thin alias mounting `BackupHubRoot`  <!-- done: hub dedupe #90/#91 with #90; Export/Share/Import rows are now the Portable file section of the one Backup page, Storage cleared in its own section below; "Nothing is overwritten until you confirm; sha256 is verified first" kept as the import gatekeeper copy, engine still refuses unverified zips before swapping -->
   - Priority: Med — rides with #90.
 
 - [ ] 92. Token usage — `Feature.TOKEN` → `TokenUsagePage` (`settings/FeaturePages.kt`)

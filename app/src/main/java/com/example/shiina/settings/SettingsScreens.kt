@@ -296,6 +296,8 @@ fun SettingsHome(
     onPlaceholder: (String) -> Unit,
     /** P87 settings entry: opens the saved-tasks (RecommendedTasks) screen. */
     onOpenSavedTasks: () -> Unit = {},
+    /** Checklist #62/#63: home search opens the shell search pre-filled. */
+    onOpenSettingsSearch: (String) -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     val appContext = LocalContext.current
@@ -366,18 +368,14 @@ fun SettingsHome(
     )
 
     PlainPage(title = "Settings", onBack = onBack) {
-        SearchField(query, { query = it }, "Search settings", Modifier.padding(bottom = 12.dp))
-        if (query.isNotBlank()) {
-            val hits = cards.flatten().filter { it.title.contains(query, ignoreCase = true) }
-            if (hits.isEmpty()) {
-                Text("No matching settings", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.padding(16.dp))
-            } else {
-                GroupCard {
-                    hits.forEachIndexed { idx, r -> SettingsRowView(r, first = idx == 0) }
-                }
-            }
-            return@PlainPage
-        }
+        // Checklist #62/#63: ONE settings search. The home field filters
+        // nothing itself — it opens the shell search pre-filled, which
+        // indexes all 29 destinations plus in-page items. (The old local
+        // filter dead-ended on any page not promoted to a home row.)
+        SearchField(query, { q ->
+            query = q
+            if (q.isNotBlank()) onOpenSettingsSearch(q)
+        }, "Search all settings", Modifier.padding(bottom = 12.dp))
         if (!state.phoneReady) {
             AlertCard(
                 title = "Phone control unavailable",

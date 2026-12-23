@@ -31,10 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.example.shiina.backup.BackupEngine
-import com.example.shiina.backup.BackupInfo
-import com.example.shiina.backup.BackupScreen
-import com.example.shiina.backup.RestoreGate
+import com.example.shiina.backup.BackupHubRoot
 import com.example.shiina.capsule.CapsuleSettingsRoot
 import com.example.shiina.diagnostics.DeveloperOptionsRoot
 import com.example.shiina.diagnostics.DiagnosticsSheetRoot
@@ -67,10 +64,6 @@ import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -231,7 +224,11 @@ fun FeaturePage(
         Feature.DIAGNOSTICS -> DiagnosticsSheetRoot(onBack)
         Feature.RUN_RECORDS -> RunRecordsRoot(onBack)
         Feature.KEEPALIVE -> KeepAliveRoot(onBack)
-        Feature.BACKUP_ZIP -> BackupScreen(onBack)
+        // Checklist #90/#91: one Backup page (BackupHubRoot) — the local
+        // engine and the portable-zip engine are two sections in one
+        // scroll, not an entry-step swap. BACKUP_ZIP stays as an alias
+        // key so deep links keep resolving to the same page.
+        Feature.BACKUP_ZIP -> BackupHubRoot(onBack)
         Feature.SKIP_ADS -> TogglePage(
             Feature.SKIP_ADS, "When you open an app yourself, Shiina taps Skip. Phone control must be on.",
             SettingsPrefs.getSkipSplashAds(context),
@@ -261,7 +258,11 @@ fun FeaturePage(
         // both open the same page (grant a whole folder, remove access).
         Feature.FOLDER -> com.example.shiina.settings2.DeviceDirectoriesRoot(onBack = onBack, title = Feature.FOLDER, onOpenDirectory = onOpenDirectory)
         Feature.DEVICE_DIRECTORIES -> com.example.shiina.settings2.DeviceDirectoriesRoot(onBack = onBack, onOpenDirectory = onOpenDirectory)
-        Feature.BACKUP -> BackupPage(context, onBack)
+        // Checklist #90/#91: one Backup page (BackupHubRoot) — the local
+        // engine and the portable-zip engine are two sections in one
+        // scroll, not an entry-step swap. BACKUP_ZIP stays as an alias
+        // key so deep links keep resolving to the same page.
+        Feature.BACKUP -> BackupHubRoot(onBack)
         Feature.COMPUTER -> com.example.shiina.mcpbridge.ConnectHubRoot(
             onBack = onBack,
             remoteHost = remoteHost,
@@ -685,191 +686,16 @@ private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: ()
 // removed (dead duplicate) — CONNECT/COMPUTER mount ConnectHubRoot above,
 // whose ComputerSection carries these facts and commands.
 
+// Backup hub (#90/#91): the former BackupPage body is removed — BACKUP and
+// BACKUP_ZIP both mount BackupHubRoot (backup/BackupHubRoot.kt), whose
+// On-this-phone / Portable-file sections carry the local-engine list and
+// actions and the portable-zip export/import, with RestoreGate + storage
+// as their own sections on the same page.
+
 
 // A40: the former DeveloperOptionsPage body is removed (dead duplicate).
 // Feature.DEV mounts DeveloperOptionsRoot (diagnostics/) above; the
 // device/diagnostics facts that page showed live in SelfCheck + Diagnostics.
-
-private fun dirBytes(dir: File): Long =
-    dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-
-private fun humanBytes(bytes: Long): String = when {
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
-    bytes < 1024 * 1024 * 1024 -> "${bytes / (1024 * 1024)} MB"
-    else -> "${bytes / (1024 * 1024 * 1024)} GB"
-}
-
-@Composable
-private fun BackupPage(context: Context, onBack: () -> Unit) {
-    // A42: real local backups via BackupEngine — create/list/restore/delete.
-    // Restore asks first (AlertDialog below); import itself replaces the
-    // conversations file + settings + sealed memory bytes.
-    // Host integration (P220): a portable-zip import marks RestoreGate
-    // pending; this page surfaces it with a clear action (the host's
-    // follow-up), and offers the portable-zip screen alongside these
-    // local backups instead of replacing them.
-    var showPortable by remember { mutableStateOf(false) }
-    if (showPortable) {
-        BackupScreen(onBack = { showPortable = false })
-        return
-    }
-    var restorePending by remember(context) { mutableStateOf(RestoreGate.needsRestore(context)) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var backups by remember(context) { mutableStateOf<List<BackupInfo>>(emptyList()) }
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var pendingRestore by remember { mutableStateOf<BackupInfo?>(null) }
-    var pendingDelete by remember { mutableStateOf<BackupInfo?>(null) }
-
-    fun refresh() {
-        scope.launch(Dispatchers.IO) {
-            val list = withContext(Dispatchers.IO) { BackupEngine.list(context) }
-            backups = list
-        }
-    }
-    LaunchedEffect(context) { refresh() }
-
-    PlainPage(title = Feature.BACKUP, onBack = onBack) {
-        if (restorePending) {
-            GroupLabel("Restored backup needs attention")
-            GroupCard {
-                ListRow(
-                    "Portable backup restored",
-                    subtitle = "A zip restore finished and is waiting for you to confirm the follow-up (re-enter provider keys sealed to the old keystore, then clear).",
-                    chevron = false, first = true,
-                    trailing = {
-                        Text(
-                            "Clear", style = ShiinaType.Caption, color = LocalShiinaColors.current.accent,
-                            modifier = Modifier.clickable {
-                                RestoreGate.clearPending(context)
-                                restorePending = false
-                            }.padding(6.dp),
-                        )
-                    },
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-        GroupLabel("Portable backup (zip file)")
-        GroupCard {
-            ListRow(
-                "Export / import zip",
-                subtitle = "Move a full backup to or from a file you choose, with storage sections.",
-                first = true,
-            ) { showPortable = true }
-        }
-        Spacer(Modifier.height(12.dp))
-        GroupLabel("Backups on this phone")
-        GroupCard {
-            if (backups.isEmpty()) {
-                ListRow("No backups yet", subtitle = "Create one below; it stores conversations, settings and sealed memory on this device.", chevron = false, first = true)
-            } else {
-                backups.forEachIndexed { idx, b ->
-                    val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(b.createdAtMs))
-                    ListRow(
-                        b.name,
-                        subtitle = "$stamp · ${b.conversationCount} conversations · ${humanBytes(b.sizeBytes)}" +
-                            if (b.hasEncryptedMemory) " · sealed memory included" else "",
-                        value = if (busy) "…" else null,
-                        chevron = false, first = idx == 0,
-                        trailing = {
-                            Row {
-                                Text(
-                                    "Restore", style = ShiinaType.Caption, color = LocalShiinaColors.current.accent,
-                                    modifier = Modifier.clickable(enabled = !busy) { pendingRestore = b }.padding(6.dp),
-                                )
-                                Text(
-                                    "Delete", style = ShiinaType.Caption, color = LocalShiinaColors.current.bad,
-                                    modifier = Modifier.clickable(enabled = !busy) { pendingDelete = b }.padding(6.dp),
-                                )
-                            }
-                        },
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        ShiinaButton("Create backup", {
-            if (!busy) {
-                busy = true
-                scope.launch(Dispatchers.IO) {
-                    val info = withContext(Dispatchers.IO) { BackupEngine.export(context) }
-                    withContext(Dispatchers.Main) {
-                        busy = false
-                        message = if (info != null) "Backup saved: ${info.name}" else "Backup failed; nothing was written."
-                        refresh()
-                    }
-                }
-            }
-        }, large = false)
-        if (message != null) {
-            Spacer(Modifier.height(8.dp))
-            Text(message!!, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2, modifier = Modifier.padding(horizontal = 16.dp))
-        }
-        FooterNote("Backups stay in app storage (filesDir/backups). Sealed memory travels encrypted — it opens only with this phone's keystore key.")
-    }
-
-    val restoreTarget = pendingRestore
-    if (restoreTarget != null) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { pendingRestore = null },
-            title = { Text(restoreTarget.name, style = ShiinaType.BodyStrong, color = LocalShiinaColors.current.ink) },
-            text = {
-                Text(
-                    "Restoring replaces the current conversations and settings with this backup (${restoreTarget.conversationCount} conversations). Sealed memory files in the backup are written back encrypted. Continue?",
-                    style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2,
-                )
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    pendingRestore = null
-                    busy = true
-                    scope.launch(Dispatchers.IO) {
-                        val ok = withContext(Dispatchers.IO) { BackupEngine.import(context, restoreTarget.name) }
-                        withContext(Dispatchers.Main) {
-                            busy = false
-                            message = if (ok) "Restored ${restoreTarget.name}." else "Restore failed; the backup file was not readable."
-                            refresh()
-                        }
-                    }
-                }) { Text("Restore", color = LocalShiinaColors.current.bad) }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { pendingRestore = null }) {
-                    Text("Cancel", color = LocalShiinaColors.current.ink)
-                }
-            },
-        )
-    }
-    val deleteTarget = pendingDelete
-    if (deleteTarget != null) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text(deleteTarget.name, style = ShiinaType.BodyStrong, color = LocalShiinaColors.current.ink) },
-            text = {
-                Text(
-                    "Delete this backup file from this phone? This cannot be undone.",
-                    style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2,
-                )
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    pendingDelete = null
-                    scope.launch(Dispatchers.IO) {
-                        withContext(Dispatchers.IO) { BackupEngine.delete(context, deleteTarget.name) }
-                        withContext(Dispatchers.Main) { refresh() }
-                    }
-                }) { Text("Delete", color = LocalShiinaColors.current.bad) }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { pendingDelete = null }) {
-                    Text("Cancel", color = LocalShiinaColors.current.ink)
-                }
-            },
-        )
-    }
-}
 
 @Composable
 private fun TogglePage(title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit, onBack: () -> Unit) {
