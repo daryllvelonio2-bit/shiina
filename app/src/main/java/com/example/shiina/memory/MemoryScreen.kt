@@ -226,7 +226,10 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit) {
                 }
             }
             notice?.let { FooterNote(it) }
-            FooterNote("Memories are stored only on this device, encrypted.")
+            // IMP-151 honesty: live records are plaintext SQLite inside the
+            // backup-excluded memory/ directory; sealed blobs beside them
+            // are AES-GCM. Do not claim the whole store is encrypted.
+            FooterNote("Memories stay on this device only (excluded from cloud backup).")
         }
     }
 
