@@ -41,15 +41,23 @@ class MemoryStoreDbTest {
     @Test fun resaveSupersedesSameSubjectPredicate() {
         val s = store()
         s.put(RecordScope.Global, card("user.name"))
-        s.put(RecordScope.Global, card("user.name", obj = "New", body = "The user's name is New."))
+        // Re-save under a distinct id (the edit path): the old row is
+        // superseded, not deleted (audit trail), and exactly one row stays active.
+        s.put(RecordScope.Global, card("user.name2", obj = "New", body = "The user's name is New."))
         val active = s.forScope(RecordScope.Global)
         assertEquals(1, active.size)
         assertEquals("New", active.single().obj)
-        // The old row is superseded, not deleted (audit trail).
         val old = s.readRecord(RecordScope.Global, "user.name")
         assertNotNull(old)
         assertFalse(old!!.isActive)
-        assertEquals("user.name", old.supersededBy)
+        assertEquals("user.name2", old.supersededBy)
+        // Re-save under the same derived id updates in place: still exactly
+        // one active row, carrying the new value (no audit twin: same PK row).
+        s.put(RecordScope.Global, card("user.name2", obj = "Newest", body = "The user's name is Newest."))
+        val after = s.forScope(RecordScope.Global)
+        assertEquals(1, after.size)
+        assertEquals("Newest", after.single().obj)
+        assertTrue(s.readRecord(RecordScope.Global, "user.name2")!!.isActive)
     }
 
     @Test fun sessionScopeIsIsolated() {

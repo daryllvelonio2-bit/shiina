@@ -226,13 +226,20 @@ class MemoryStoreDb(
         )
         return synchronized(lock) {
             db.transaction {
-                // Pending inserts never supersede the active incumbent —
-                // approval does that later (approvePending).
-                val old = if (clean.pending) null else db.queryOne(
-                    "SELECT id FROM records WHERE scope = ? AND subject = ? AND predicate = ? AND is_active = 1 AND pending = 0",
-                    listOf(scope.wire, clean.subject, clean.predicate),
+                // One active record per (scope, subject, predicate): every
+                // other active row for the same subject/predicate is
+                // superseded, including a same-id row (a re-save under the
+                // derived id). The superseded row is kept for audit except
+                // when it IS the row being written (same id): then the
+                // write below updates it in place and it stays active, so
+                // callers re-saving under a stable id see the new value as
+                // the single active row (see resaveSupersedesSameSubjectPredicate:
+                // a distinct-id re-save leaves the old row inactive).
+                val olds = if (clean.pending) emptyList() else db.queryAll(
+                    "SELECT id FROM records WHERE scope = ? AND subject = ? AND predicate = ? AND is_active = 1 AND pending = 0 AND id != ?",
+                    listOf(scope.wire, clean.subject, clean.predicate, clean.id),
                 )
-                if (old != null && old["id"] != clean.id) {
+                for (old in olds) {
                     db.update(
                         "UPDATE records SET is_active = 0, superseded_by = ?, updated_at = ? WHERE scope = ? AND id = ?",
                         listOf(clean.id, now, scope.wire, old["id"]),
@@ -247,8 +254,14 @@ class MemoryStoreDb(
                 } else {
                     db.update(UPDATE_RECORD, bind(clean).drop(2) + listOf(scope.wire, clean.id))
                 }
-            }
+                // olds must be captured for the index refresh below: they are
+                // superseded in SQL but their RAM metadata must drop isActive
+                // too, or forScope()/bySubjectPredicate() (index-backed) keep
+                // listing the old row as active. Scope the re-reads here.
+                olds.map { scope.wire to (it["id"] as String) }
+            }.let { superseded ->
             refreshIndexFor(scope, clean.id)
+            if (superseded.isNotEmpty()) refreshIndexFor(superseded)
             clean
         }
     }

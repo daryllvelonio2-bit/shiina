@@ -44,6 +44,9 @@ class ToolLabels(tools: () -> ToolIndex = ::knownTools, legacy: () -> LegacyName
         /** Tools where the same verb is phrased differently on different surfaces, looked up by tool name. */
         val BY_NAME: Map<String, String> = mapOf(
             "web_wait_for" to "Wait for web page change",
+            // run_command shares Verb.RunCommand with background-job views only in the table below via BY_VERB;
+            // the declared label for the command entry itself is Handle files (core SandboxGroup).
+            "run_command" to "Handle files",
         )
 
         /** Verb -> UI text (the values of the corresponding Shiina `values-zh` resources); the Chinese resource text matched each tool declaration's label exactly (ToolLabelsTest checks every tool that declares a label). */
@@ -76,7 +79,7 @@ class ToolLabels(tools: () -> ToolIndex = ::knownTools, legacy: () -> LegacyName
             Verb.PhoneExtract to "Extract UI data",
             Verb.PhoneDialog to "Inspect dialog",
             Verb.PhoneGesture to "Multi-point gesture",
-            Verb.PhoneCommand to "Run phone shell command",
+            Verb.PhoneCommand to "System command",
             Verb.RootCommand to "root command",
             Verb.CallState to "Call status",
             Verb.CallDial to "Dial call",

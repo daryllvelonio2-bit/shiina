@@ -44,9 +44,6 @@ internal class SandboxCapability(
 
     override val folds = true
 
-    /** Device support is read live (status can change from preparing to ready mid-task), so the registry re-checks sandbox tools on every call instead of freezing the opening catalogue. */
-    override val dynamicAvailability: Boolean get() = true
-
     override fun status(): CapabilityStatus = when (val s = port?.status()) {
         null -> CapabilityStatus.Unavailable("no sandbox")
         is SandboxStatus.Ready -> CapabilityStatus.Available

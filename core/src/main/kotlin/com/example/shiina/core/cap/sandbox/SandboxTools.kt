@@ -187,7 +187,6 @@ internal class SandboxTools(
     /** Run [op] in this task's workspace once the runtime is ready; note separately in the result if networking changed mid-task. */
     suspend fun run(op: suspend SandboxTools.(ws: String, ready: SandboxStatus.Ready) -> ToolExecution): ToolExecution {
         var status = sandbox.status()
-        println("DIAG2 run() status=" + status + " port=" + System.identityHashCode(sandbox))
         if (status !is SandboxStatus.Ready && status !is SandboxStatus.Unsupported) {
             onPreparing()
             status = sandbox.awaitReady(prepareWaitMs)

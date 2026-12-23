@@ -268,15 +268,26 @@ class AgentLoopMemoryTest {
         val s = memStore()
         s.add(MemoryKind.fact, "The user often orders from that takeout place on Zhangjiang Road", listOf("takeout"),
             MemorySource(com.example.shiina.core.learn.memory.MemoryContext.INFERRED, "Summarise a few on your own and save them to memory", atMs = 1)).getOrThrow()
+        // The opening injected block comes from the DB store (P4 L0/L1/L2);
+        // the legacy store above only backs memory_search. Seed the same
+        // inferred fact in the DB so the opening block carries the marker.
+        val db = com.example.shiina.core.learn.memory.MemoryStoreDb(com.example.shiina.core.learn.memory.JdbcMemoryDb())
+        db.put(com.example.shiina.core.learn.memory.RecordScope.Global, com.example.shiina.core.learn.memory.MemoryRecord(
+            id = "user.takeout", subject = "user", predicate = "takeout",
+            obj = "often orders from that takeout place on Zhangjiang Road", category = "fact",
+            body = "The user often orders from that takeout place on Zhangjiang Road",
+            sourceType = com.example.shiina.core.learn.memory.MemoryContext.INFERRED,
+        ))
         val events = mutableListOf<RunEvent>()
         val model = FakeModel(
             ModelReply(listOf(Part.ToolCall("s1", "memory_search", """{"query":"takeout"}""")), StopReason.ToolUse, null),
             finishReply,
         )
         val end = runBlocking {
-            AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances()), "B",
-                sink = object : RunSink { override fun event(e: RunEvent) { events += e } }, memory = s).run("Which takeout place do I usually order from")
+            AgentLoop(model, toolDispatcher(FakeScreen(), memory = s, utterances = UserUtterances(), memoryDb = db), "B",
+                sink = object : RunSink { override fun event(e: RunEvent) { events += e } }, memory = s, storeDb = db).run("Which takeout place do I usually order from")
         }
+        db.close()
         assertTrue(end.toString(), end is com.example.shiina.core.agent.TaskState.Succeeded)
         val seen = events.filterIsInstance<RunEvent.Observed>().single { "Zhangjiang Road" in it.text }
         assertEquals("fact", seen.kind)

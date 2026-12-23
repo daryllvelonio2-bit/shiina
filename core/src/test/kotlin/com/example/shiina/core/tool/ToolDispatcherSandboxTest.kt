@@ -34,7 +34,7 @@ import com.example.shiina.core.screen.vision.says
 
 private var seq = 0
 private fun call(name: String, args: JsonObject) = Part.ToolCall("c${++seq}", name, args.toString())
-private fun JsonObject.s(k: String): String { val v = this[k]; check(v != null) { "missing key $k in content: $this" }; return v!!.jsonPrimitive.content }
+private fun JsonObject.s(k: String) = this[k]!!.jsonPrimitive.content
 private val SANDBOX_NAMES = setOf("run_command", "run_bundled_script", "read_file", "write_file", "search_files", "share_file")
 
 class ToolDispatcherSandboxTest {
@@ -70,9 +70,7 @@ class ToolDispatcherSandboxTest {
         val d = toolDispatcher(FakeScreen(), sandbox = sb, workspace = { "conv1" }, onSandboxPreparing = { preparing++ })
         sb.status = SandboxStatus.Installing(10, "unpacking")
         sb.afterWait = SandboxStatus.Ready(network = false)
-        println("DIAG status before execute: " + sb.status() + " port=" + System.identityHashCode(sb))
         val r = d.execute(call("run_command", buildJsonObject { put("command", "ls") })).content
-        println("DIAG result: " + r + " waits=" + sb.waits + " status=" + sb.status())
         assertEquals("true", r.s("ok"))
         assertEquals(1, sb.waits)
         assertEquals(1, preparing)

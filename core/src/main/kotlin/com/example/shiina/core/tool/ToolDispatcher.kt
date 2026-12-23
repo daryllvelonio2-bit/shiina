@@ -324,6 +324,9 @@ class ToolDispatcher internal constructor(
                 throw e
             } catch (e: ArgError) {
                 invalid(e)
+            } catch (e: com.example.shiina.core.workspace.SandboxError) {
+                // Sandbox domain errors keep their code verbatim (e.g. not_a_file, invalid_arguments); never mask them as a generic failure.
+                fail(e.code, e.message ?: e.code, e.recoverable)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
