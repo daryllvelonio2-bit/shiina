@@ -60,7 +60,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.shiina.settings.ProviderModelFactory
 import androidx.compose.ui.unit.sp
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -145,7 +146,7 @@ fun ChatScreen(
     }
     val listState = rememberLazyStaggeredGridState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val canScrollForward by remember { derivedStateOf { listState.canScrollForward } }
+    val canScrollForward by remember { snapshotFlow { listState.canScrollForward } }.collectAsState(initial = false)
     // P92 host fill: empty draft fills directly; a non-empty draft asks first
     // (Shiina pendingExample parity) and cancel leaves the draft untouched.
     fun fillDraftGuarded(text: String) {
@@ -319,14 +320,14 @@ fun ChatScreen(
     // item's slack) rather than the last two items — a tall streamed reply
     // no longer drags a reader who scrolled up back down.
     val atEnd by remember {
-        androidx.compose.runtime.derivedStateOf {
+        snapshotFlow {
             val info = listState.layoutInfo
             if (info.totalItemsCount == 0) true else {
                 val last = info.visibleItemsInfo.lastOrNull()
                 last != null && last.index >= info.totalItemsCount - 1 && !listState.canScrollForward
             }
         }
-    }
+    }.collectAsState(initial = true)
     LaunchedEffect(state.items.size, state.thinking, tail) {
         if (state.items.isNotEmpty() && atEnd) {
             // Offset trick: the huge offset is clamped, anchoring the item's
@@ -764,8 +765,8 @@ fun ChatScreen(
             state.runningTaskCard()?.let { card ->
                 val cardIndex = state.items.indexOfFirst { it is ChatItem.Task && it.card.id == card.id }
                 val cardVisible by remember(cardIndex) {
-                    derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.index == cardIndex } }
-                }
+                    snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.index == cardIndex } }
+                }.collectAsState(initial = false)
                 if (!cardVisible) {
                     DeskPill(card, elapsedSeconds = { if (card.phase == TaskPhase.Running || card.phase == TaskPhase.NeedsYou) state.elapsed else card.elapsedSeconds }, onStop = { state.stopTask(card.id) }, onSeeProcess = { onOpenRunDetail(card.id) },
                         onTakeOver = { state.takeoverRequested = true },
