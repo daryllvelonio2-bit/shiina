@@ -805,7 +805,10 @@ fun ShiinaRoot() {
             }
         }
         Box(Modifier.fillMaxSize().background(if (hasCustomBg) Color.Transparent else c.bg)) {
-            AppBackground(bitmap = if (hasCustomBg) bgBitmap else null, scrim = scrimColor)
+            AppBackground(
+                bitmap = if (hasCustomBg) bgBitmap else null, scrim = scrimColor,
+                blurDp = remember(context, bgVersion) { ThemeStore.loadBlurDp(context) },
+            )
             if (quitPrompt) {
                 QuitPrompt(
                     stopsWork = chat.working,

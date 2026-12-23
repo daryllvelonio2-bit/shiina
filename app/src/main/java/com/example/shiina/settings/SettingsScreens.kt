@@ -1647,6 +1647,23 @@ fun AppearancePage(
                         }
                     }
                     Spacer(Modifier.height(12.dp))
+                    // IMP-161: background blur (live on the root background).
+                    var blurDp by remember(context, hasCustomImage) {
+                        mutableStateOf(com.example.shiina.ui.theme.ThemeStore.loadBlurDp(context))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Blur", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
+                        Text("${blurDp.toInt()}dp", style = ShiinaType.Caption, color = c.ink3)
+                    }
+                    androidx.compose.material3.Slider(
+                        value = blurDp,
+                        onValueChange = { v ->
+                            blurDp = v
+                            com.example.shiina.ui.theme.ThemeStore.saveBlurDp(context, v)
+                        },
+                        valueRange = 0f..24f,
+                        steps = 23,
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier.height(40.dp).clip(RoundedCornerShape(12.dp)).background(c.ink)

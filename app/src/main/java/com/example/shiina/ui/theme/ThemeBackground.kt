@@ -12,10 +12,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
 import com.example.shiina.core.theme.Appearance
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,6 +33,7 @@ object ThemeStore {
     private const val KEY_MODE = "mode"
     private const val KEY_ACCENT = "accent"
     private const val KEY_HAS_IMAGE = "has_image"
+    private const val KEY_BLUR_DP = "blur_dp"
     private const val IMAGE_NAME = "custom_bg.img"
 
     private fun prefs(context: Context) =
@@ -77,6 +80,14 @@ object ThemeStore {
     fun removeImage(context: Context) {
         runCatching { imageFile(context).delete() }
         prefs(context).edit().putBoolean(KEY_HAS_IMAGE, false).apply()
+    }
+
+    /** IMP-161 background blur (dp, 0..24). */
+    fun loadBlurDp(context: Context): Float =
+        prefs(context).getFloat(KEY_BLUR_DP, 0f).coerceIn(0f, 24f)
+
+    fun saveBlurDp(context: Context, dp: Float) {
+        prefs(context).edit().putFloat(KEY_BLUR_DP, dp.coerceIn(0f, 24f)).apply()
     }
 }
 
@@ -144,15 +155,18 @@ fun rememberCustomBackground(
     value = if (decoded == null) Pair(null, null) else Pair(decoded.first.asImageBitmap(), decoded.second)
 }
 
-/** Root background: cropped custom image under a readability scrim. Draws nothing without an image. */
+/** Root background: cropped custom image under a readability scrim. Draws nothing without an image.
+ *  IMP-161: [blurDp] softens the photo itself (live, from Appearance). */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-fun AppBackground(bitmap: ImageBitmap?, scrim: Color, modifier: Modifier = Modifier) {
+fun AppBackground(bitmap: ImageBitmap?, scrim: Color, modifier: Modifier = Modifier, blurDp: Float = 0f) {
     Box(modifier.fillMaxSize()) {
         if (bitmap != null) {
             Image(
                 bitmap = bitmap,
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize()
+                    .then(if (blurDp > 0f) Modifier.blur(blurDp.dp) else Modifier),
                 contentScale = ContentScale.Crop,
             )
             Box(Modifier.fillMaxSize().background(scrim))
