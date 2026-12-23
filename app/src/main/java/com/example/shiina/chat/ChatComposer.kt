@@ -192,6 +192,32 @@ fun DockedComposer(
         if (note != null) {
             ComposerNote(note, onDismissNote)
         }
+        // IMP-097: queued steers held for the next task — visible, with a
+        // 48dp cancel per steer (previously invisible until interpreted).
+        if (state.queuedSteers.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                state.queuedSteers.forEach { steer ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fill)
+                            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Queued steer · ${steer.text}", style = ShiinaType.Hint, color = c.ink2,
+                            maxLines = 2, modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            modifier = Modifier.size(48.dp).clip(CircleShape)
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) { state.cancelSteer(steer.id) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Cancel queued steer", tint = c.ink2, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+        }
         AnimatedVisibility(state.holding) {
             ListeningCard(state, voiceState)
         }
