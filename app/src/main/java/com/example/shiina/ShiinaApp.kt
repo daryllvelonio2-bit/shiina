@@ -1312,6 +1312,7 @@ fun ShiinaRoot() {
                             // add-provider catalogue and the generation roots.
                             onOpenAddProvider = { push(Route.AddProvider) },
                             onOpenFeature = { key -> push(Route.Feature, key) },
+                            onOpenRole = { push(Route.RolePicker, it) },
                             onOpenDirectory = { push(Route.Files, it) },
                             // Checklist #85: Read notifications "Needs you"
                             // rows open today's hint talk here (host owns

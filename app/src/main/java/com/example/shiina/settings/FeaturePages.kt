@@ -176,6 +176,10 @@ fun FeaturePage(
      *  navigation + ChatState, same as the capsule's onOpenHints). Null keeps
      *  the rows inert (honest no-host state). */
     onOpenHints: (() -> Unit)? = null,
+    /** Checklist #56: Advanced model settings opens the shared role picker
+     *  (Vision / Light) through this host callback; the host owns the
+     *  RolePicker route. Null keeps those rows inert (honest no-host state). */
+    onOpenRole: ((String) -> Unit)? = null,
     /** Checklist #98/#99/#102: host override for the external-link Feature
      *  keys (SOURCE/DOWNLOAD/FEEDBACK). Null keeps the fallback in
      *  [ExternalLinkRedirect]: SettingsLinks.open once, then onBack. */
@@ -339,7 +343,7 @@ fun FeaturePage(
         Feature.SHIZUKU -> ShizukuPage(context, onBack)
         Feature.ROOT -> com.example.shiina.settings.ui.RootScreen(onBack = onBack)
         Feature.MESSAGING -> com.example.shiina.channels.ChannelSetupRoot(onBack)
-        Feature.ADVANCED_MODEL -> AdvancedModelPage(context, state, onBack) { onOpenFeature?.invoke(Feature.PERSONA) ?: onBack() }
+        Feature.ADVANCED_MODEL -> AdvancedModelPage(context, state, onBack, onOpenPersona = { onOpenFeature?.invoke(Feature.PERSONA) ?: onBack() }, onOpenRole = onOpenRole)
         else -> HonestPage(feature.ifBlank { "Shiina" }, "This screen is not part of the Shiina build.", onBack)
     }
 }
@@ -644,20 +648,32 @@ private const val PhoneSetupCopyShizukuPermNeeded = "Running · Permission neede
 private const val PhoneSetupCopyShizukuReady = "Running · Permission granted"
 
 @Composable
-private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: () -> Unit, onOpenPersona: () -> Unit) {
+private fun AdvancedModelPage(
+    context: Context,
+    state: SettingsState,
+    onBack: () -> Unit,
+    onOpenPersona: () -> Unit,
+    onOpenRole: ((String) -> Unit)? = null,
+) {
     // A37: only persisted fields that are actually consumed show controls.
-    // Consumed: operating pace (persisted via
-    // SettingsPrefs; ChatLoopRunner does not read it yet, so it is labelled),
-    // vision choice (settings row, not consumed by the runner either), and
-    // the global thinking effort (P58: consumed by ProviderModelFactory build
-    // via ThinkingChoice; each chat may override for its next task).
+    // Consumed: operating pace (persisted via SettingsPrefs; ChatLoopRunner
+    // does not read it yet, so it stays labelled), and the global thinking
+    // effort (P58: consumed at build via ThinkingChoice; each chat may
+    // override for its next task — precedence stated on the page below).
     // Checklist #77: persona used to be edited here too (name-only, Save
-    // persona button) — a second editor for the same SettingsPrefs key with
-    // a blank→"Default" normalization the canonical page lacked (it wrote
-    // the raw value). One editor now: PersonaPage (name + instructions)
-    // owns the save via savePersona above; this page only links to it.
+    // persona button) — a second editor for the same SettingsPrefs key.
+    // One editor now: PersonaPage (name + instructions) owns the save via
+    // savePersona above; this page only links to it.
+    // Checklist #56: vision/light used to be split here — vision as only
+    // Use-main/None radios, light with no row at all (temperature row claimed
+    // "light/backup models" but showed no controls) — while the role system
+    // already owns both picks. One picker now: Vision model / Light model
+    // ListRows link to RolePickerPage (full provider list, group binding,
+    // per-role effort, Use main model / None), same rows as the Models hub.
+    // No persistence change: vision (SettingsPrefs.visionChoice) and light
+    // (SettingsPrefs.lightModel) keep their keys/formats; temperature still
+    // has no key and no consumer, so it stays explained, not faked.
     var pace by remember { mutableStateOf(SettingsPrefs.getOperatingPace(context)) }
-    var vision by remember { mutableStateOf(SettingsPrefs.getVisionChoice(context)) }
     var effort by remember { mutableStateOf(com.example.shiina.chat.ThinkingChoice.globalEffort(context)) }
     PlainPage(title = Feature.ADVANCED_MODEL, onBack = onBack) {
         GroupLabel("Persona")
@@ -670,6 +686,24 @@ private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: ()
                 first = true,
             ) { onOpenPersona() }
         }
+        GroupLabel("Models")
+        GroupCard {
+            // Vision: same live value/display as the Models hub row.
+            if (state.visionChoice == "None" || state.visionChoice == "Use main model" || state.visionChoice.isBlank()) {
+                ListRow("Vision model", icon = ShiinaIcons.Visibility, value = state.visionChoice.ifBlank { "Use main model" }, first = true) { onOpenRole?.invoke("Vision model") }
+            } else {
+                ListRow("Vision model", subtitle = state.visionChoice, icon = ShiinaIcons.Visibility, first = true) { onOpenRole?.invoke("Vision model") }
+            }
+            // Light: SettingsPrefs.lightModel (no SettingsState field);
+            // null = follow main, shown exactly as RolePickerPage does.
+            val lightPick = SettingsPrefs.getLightModel(context)
+            ListRow(
+                "Light model",
+                subtitle = "Fast, cheap tasks (routing, summaries)",
+                icon = ShiinaIcons.Sparkles,
+                value = lightPick ?: "Use main model",
+            ) { onOpenRole?.invoke("Light model") }
+        }
         GroupLabel("Operating pace")
         GroupCard {
             listOf("Standard", "Careful", "Slow").forEachIndexed { idx, p ->
@@ -677,14 +711,11 @@ private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: ()
             }
         }
         FooterNote("Saved on this device. ChatLoopRunner does not read pace yet, so it does not change run speed today.")
-        GroupLabel("Vision")
-        GroupCard {
-            listOf("Use main model", "None").forEachIndexed { idx, v ->
-                RadioRow(v, null, selected = vision == v, plain = true) { vision = v; SettingsPrefs.setVisionChoice(context, v); state.visionChoice = v }
-            }
-        }
         // P58 global thinking effort: the default every chat follows; the
         // in-chat dialog (+ sheet) overrides it for the next task only.
+        // Checklist #56 precedence (stated on the page before merging):
+        // per-chat choice > this global default > model's own default;
+        // per-role effort (Vision/Light pickers) overrides for that role.
         GroupLabel("Thinking effort")
         GroupCard {
             val levels = listOf<String?>(
@@ -702,7 +733,12 @@ private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: ()
                 }
             }
         }
-        FooterNote("Applies to the main model by default. A chat can pick a different effort for its next task from the + sheet; Anthropic/Gemini models only take levels their provider declares.")
+        FooterNote(
+            "Precedence: this chat's pick (from the + sheet) wins for its next task only, " +
+                "then this global default applies; with neither set, the model uses its own default. " +
+                "Vision and Light use the effort set in their model pickers. " +
+                "Applies to the main model by default; Anthropic/Gemini models only take levels their provider declares."
+        )
         GroupCard {
             ListRow(
                 "Temperature · light/backup models",
