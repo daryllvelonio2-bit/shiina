@@ -94,19 +94,31 @@ object SourcePixelStore : RunSink {
 
     /**
      * Wire the disk layer: persist future [put]s under [dir] (created if
-     * needed) and enforce the disk budget there immediately. Idempotent
-     * for the same dir; switching dirs ticks [version] so already-composed
-     * rows re-resolve against the new backing. Never throws — a dir that
-     * cannot be created simply stays unwritable and puts keep working
-     * memory-only. Intended one-line wiring: `SourcePixelStore.bindDisk(appContext)`
-     * once at process start (e.g. `ShiinaApplication.onCreate`).
+     * needed) and enforce the disk budget there.
+     *
+     * IMP-005: cheap on the caller thread by design — only the dir field
+     * write + [version] tick happen synchronously, so a [put] that lands
+     * before the deferred startup runs still persists (closing the window
+     * where the old fully-deferred bind dropped frames' disk copies).
+     * The `mkdirs` + budget eviction scan run on [diskWriter]; [get]/[has]
+     * read the dir directly regardless, so frames are resolvable even
+     * before the eviction scan completes. Idempotent for the same dir;
+     * switching dirs ticks [version] so already-composed rows re-resolve
+     * against the new backing. Never throws — a dir that cannot be created
+     * simply stays unwritable and puts keep working memory-only. Intended
+     * one-line wiring: `SourcePixelStore.bindDisk(appContext)` once at
+     * process start (e.g. `ShiinaApplication.onCreate`).
      */
     fun bindDisk(dir: File) {
         val changed = diskDir?.absolutePath != dir.absolutePath
         diskDir = dir
-        runCatching { dir.mkdirs() }
-        synchronized(diskLock) { evictDiskLocked(dir) }
         if (changed) _version.update { it + 1 }
+        runCatching {
+            diskWriter.execute {
+                runCatching { dir.mkdirs() }
+                synchronized(diskLock) { evictDiskLocked(dir) }
+            }
+        }
     }
 
     /** [bindDisk] against the app-private `source-pixels/` dir under filesDir. */
@@ -194,6 +206,10 @@ object SourcePixelStore : RunSink {
             pixels.clear()
             totalBytes = 0
         }
+        // Queued persists check this generation and drop after the wipe.
+        // The async bind eviction needs no guard of its own: it and
+        // [clearDisk] both take [diskLock], so a scan landing after the
+        // wipe just re-seeds the index from the (already empty) dir.
         diskGeneration++
         clearDisk()
         _version.update { it + 1 }

@@ -45,6 +45,14 @@ object AgentScreenLog {
     private var boundContext: Context? = null
     private var loaded = false
 
+    /**
+     * IMP-005: true once the stored lines have been merged in ([loadStored]
+     * on the writer thread, or an implicit load on a now-blocking read).
+     * Exposed so hosts can tell a pre-bind empty ring from a loaded one.
+     */
+    val isLoaded: Boolean
+        get() = synchronized(lock) { loaded }
+
     private val writer = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "shiina-agent-log").apply { isDaemon = true }
     }
@@ -55,10 +63,19 @@ object AgentScreenLog {
     fun file(context: Context): File =
         File(File(context.applicationContext.filesDir, DiagLog.DIR_NAME).apply { mkdirs() }, FILE_NAME)
 
-    /** Bind once with an application context; loads any stored lines first. Call at process start (and from any entry point that may run first). */
+    /** Bind once with an application context; loads any stored lines first. Call at process start (and from any entry point that may run first).
+     *  IMP-005: never reads the file on the caller's thread — the merge runs
+     *  on the writer thread; until it lands, reads return the in-memory ring
+     *  only (see [ensureLoadedLocked]) and [isLoaded] stays false. */
     fun bind(context: Context) {
         boundContext = context.applicationContext
+        writer.execute { loadStored() }
+    }
+
+    /** Merge the stored lines into memory; runs on [writer], never on Main. */
+    private fun loadStored() {
         synchronized(lock) { ensureLoadedLocked() }
+        scheduleFlush()
     }
 
     /** Record one agent-screen event. [detail] may be long; it is capped. Never throws. */
@@ -67,15 +84,19 @@ object AgentScreenLog {
         if (ev.isEmpty()) return
         val line = formatLine(System.currentTimeMillis(), ev, detail.take(MAX_DETAIL_CHARS))
         runCatching { Log.i(TAG, line) }
+        // IMP-005: record never blocks on the stored-file load — append to
+        // the in-memory ring only; the async merge (queued by [bind])
+        // prepends stored lines ahead of these on completion.
         synchronized(lock) {
-            ensureLoadedLocked()
             ring.addLast(line)
             while (ring.size > MAX_LINES) ring.removeFirst()
         }
         scheduleFlush()
     }
 
-    /** Newest [n] lines (oldest first); all stored lines when n <= 0. */
+    /** Newest [n] lines (oldest first); all stored lines when n <= 0.
+     *  IMP-005: a read is allowed to block on the stored-file load (the
+     *  Diagnostics sheet's open/click paths) — [record]/[bind] never do. */
     fun recent(n: Int = 0): List<String> = synchronized(lock) {
         ensureLoadedLocked()
         val all = ring.toList()
@@ -89,7 +110,12 @@ object AgentScreenLog {
 
     fun clear() {
         synchronized(lock) {
-            ensureLoadedLocked()
+            // IMP-005: mark the (async) stored-load consumed so a clear
+            // issued before it lands cannot resurrect stored lines when
+            // the merge runs. The queued merge then no-ops. Note the stored
+            // file is not deleted here — the next [flushNow] overwrites it
+            // with the (empty) ring, so the pre-load wipe is sticky.
+            loaded = true
             ring.clear()
         }
         flushNow()

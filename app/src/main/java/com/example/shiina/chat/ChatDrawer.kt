@@ -64,7 +64,10 @@ import com.example.shiina.core.chat.ChatTitles
 import com.example.shiina.core.chat.ConversationRecord
 import com.example.shiina.core.chat.ProjectRecord
 import com.example.shiina.update.UpdateReadyStore
+import com.example.shiina.ui.components.MenuGestureActions
 import com.example.shiina.ui.components.ShiinaLogo
+import com.example.shiina.ui.components.menuTapGestures
+import com.example.shiina.ui.components.rememberMenuGestureActions
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
@@ -292,8 +295,13 @@ fun DrawerContent(
     var searching by remember { mutableStateOf(false) }
     var archivedView by remember { mutableStateOf(false) }
 
-    // Long-press menu anchor + dialogs.
-    var menuForId by remember { mutableStateOf<String?>(null) }
+    // IMP-010: one shared menu anchor for every drawer surface (main list,
+    // projects, search, archived). Long-press opens it; item taps dismiss
+    // before acting via ConversationMenu's onDismiss (DrawerActions).
+    val menuActions = rememberMenuGestureActions()
+    // Back-compat projections for the secondary surfaces (search/archived/
+    // projects) that still receive the anchor as a plain String? param.
+    val menuForId = menuActions.openId
     var renameTarget by remember { mutableStateOf<SessionRow?>(null) }
     var deleteTarget by remember { mutableStateOf<SessionRow?>(null) }
 
@@ -302,7 +310,8 @@ fun DrawerContent(
     var renameProject by remember { mutableStateOf<ProjectRecord?>(null) }
     var envProject by remember { mutableStateOf<ProjectRecord?>(null) }
     var deleteProject by remember { mutableStateOf<ProjectRecord?>(null) }
-    var projectMenuForId by remember { mutableStateOf<String?>(null) }
+    val projectMenuActions = rememberMenuGestureActions()
+    val projectMenuForId = projectMenuActions.openId
     var expandedProjectIds by remember { mutableStateOf(DrawerNavPrefs.loadExpandedProjects(context)) }
 
     var undoBar by remember { mutableStateOf<UndoBarState?>(null) }
@@ -396,7 +405,7 @@ fun DrawerContent(
         // Long-press opens only the conversation menu. The bottom batch bar
         // (Archive/Delete/Done) that used to spawn alongside it is removed,
         // and long-press no longer enters selection mode.
-        menuForId = row.id
+        menuActions.open(row.id)
     }
 
     fun onRowClick(row: SessionRow) {
@@ -409,16 +418,17 @@ fun DrawerContent(
             ConversationEntry(
                 row = row,
                 currentId = currentSessionId,
+                menuActions = menuActions,
                 onClick = { onRowClick(row) },
-                onLongClick = { onRowLongPress(row) },
+                onLongClick = { menuActions.open(row.id) },
                 onMemoryClick = { onOpenSessionMemory(row.id) },
             )
-            if (menuForId == row.id) {
+            if (menuActions.isOpen(row.id)) {
                 ConversationMenu(
                     row = row,
                     expanded = true,
                     projects = projects,
-                    onDismiss = { menuForId = null },
+                    onDismiss = { menuActions.dismiss() },
                     onAction = { handleAction(row, it) },
                     onAssignProject = { projectId ->
                         projectsStore.assign(row.id, projectId)
@@ -487,8 +497,7 @@ fun DrawerContent(
                 onBack = { archivedView = false },
                 onRowClick = { onRowClick(it) },
                 onRowLongPress = { onRowLongPress(it) },
-                menuForId = menuForId,
-                onMenuDismiss = { menuForId = null },
+                menuActions = menuActions,
                 onMenuAction = { row, action -> handleAction(row, action) },
                 onAssignProject = { row, projectId ->
                     projectsStore.assign(row.id, projectId)
@@ -519,16 +528,13 @@ fun DrawerContent(
                         },
                         currentSessionId = currentSessionId,
                         onNewProject = { createProjectOpen = true },
-                        projectMenuForId = projectMenuForId,
-                        onProjectMenuOpen = { projectMenuForId = it },
-                        onProjectMenuDismiss = { projectMenuForId = null },
+                        projectMenuActions = projectMenuActions,
                         onRenameProject = { renameProject = it },
                         onEnvProject = { envProject = it },
                         onDeleteProject = { deleteProject = it },
                         onRowClick = { onRowClick(it) },
                         onRowLongPress = { onRowLongPress(it) },
-                        menuForId = menuForId,
-                        onMenuDismiss = { menuForId = null },
+                        menuActions = menuActions,
                         onMenuAction = { row, action -> handleAction(row, action) },
                         onAssignProject = { row, projectId ->
                             projectsStore.assign(row.id, projectId)
@@ -543,10 +549,11 @@ fun DrawerContent(
                         hits = searchHits,
                         onRowClick = { onRowClick(it) },
                         onRowLongPress = { onRowLongPress(it) },
+                        menuActions = menuActions,
                         menuForId = menuForId,
                         projects = projects,
                         currentSessionId = currentSessionId,
-                        onMenuDismiss = { menuForId = null },
+                        onMenuDismiss = { menuActions.dismiss() },
                         onMenuAction = { row, action -> handleAction(row, action) },
                         onAssignProject = { row, projectId ->
                             projectsStore.assign(row.id, projectId)
@@ -884,16 +891,15 @@ private fun ProjectsSection(
     expandedProjectIds: Set<String>,
     onToggleProject: (String) -> Unit,
     onNewProject: () -> Unit,
-    projectMenuForId: String?,
-    onProjectMenuOpen: (String) -> Unit,
-    onProjectMenuDismiss: () -> Unit,
+    // IMP-010: shared holders replace the raw menuForId/projectMenuForId
+    // strings + open/dismiss lambdas threaded through every drawer surface.
+    projectMenuActions: MenuGestureActions,
     onRenameProject: (ProjectRecord) -> Unit,
     onEnvProject: (ProjectRecord) -> Unit,
     onDeleteProject: (ProjectRecord) -> Unit,
     onRowClick: (SessionRow) -> Unit,
     onRowLongPress: (SessionRow) -> Unit,
-    menuForId: String?,
-    onMenuDismiss: () -> Unit,
+    menuActions: MenuGestureActions,
     onMenuAction: (SessionRow, ConversationAction) -> Unit,
     onAssignProject: (SessionRow, String?) -> Unit,
     onOpenSessionMemory: (String) -> Unit = {},
@@ -941,12 +947,12 @@ private fun ProjectsSection(
                 }
                 Text("${members.size}", style = ShiinaType.Hint, color = c.ink3)
                 Box {
-                    ProjectMenuButton(onClick = { onProjectMenuOpen(project.id) })
-                    if (projectMenuForId == project.id) {
+                    ProjectMenuButton(onClick = { projectMenuActions.open(project.id) })
+                    if (projectMenuActions.isOpen(project.id)) {
                         ProjectMenu(
                             project = project,
                             expanded = true,
-                            onDismiss = onProjectMenuDismiss,
+                            onDismiss = { projectMenuActions.dismiss() },
                             onRename = { onRenameProject(project) },
                             onEnv = { onEnvProject(project) },
                             onDelete = { onDeleteProject(project) },
@@ -971,16 +977,17 @@ private fun ProjectsSection(
                             ConversationEntry(
                                 row = row.copy(projectId = project.id),
                                 currentId = currentSessionId,
+                                menuActions = menuActions,
                                 onClick = { onRowClick(row) },
-                                onLongClick = { onRowLongPress(row) },
+                                onLongClick = { menuActions.open(row.id) },
                                 onMemoryClick = { onOpenSessionMemory(row.id) },
                             )
-                            if (menuForId == row.id) {
+                            if (menuActions.isOpen(row.id)) {
                                 ConversationMenu(
                                     row = row.copy(projectId = project.id),
                                     expanded = true,
                                     projects = projects,
-                                    onDismiss = onMenuDismiss,
+                                    onDismiss = { menuActions.dismiss() },
                                     onAction = { onMenuAction(row, it) },
                                     onAssignProject = { onAssignProject(row, it) },
                                 )
@@ -1006,6 +1013,10 @@ fun ChatSearch(
     hits: List<SessionRow>,
     onRowClick: (SessionRow) -> Unit,
     onRowLongPress: (SessionRow) -> Unit,
+    // IMP-010: shared holder (one open menu across drawer surfaces);
+    // menuForId/onMenuDismiss remain as the legacy fallback for callers
+    // that predate the holder.
+    menuActions: MenuGestureActions? = null,
     menuForId: String? = null,
     projects: List<ProjectRecord> = emptyList(),
     currentSessionId: String = "",
@@ -1031,18 +1042,20 @@ fun ChatSearch(
             ConversationEntry(
                 row = row,
                 currentId = currentSessionId,
+                menuActions = menuActions,
                 onClick = { onRowClick(row) },
                 onLongClick = { onRowLongPress(row) },
                 onMemoryClick = { onOpenSessionMemory(row.id) },
             )
             // Long-press in search must show the same menu as elsewhere;
-            // anchoring it here is what onRowLongPress's menuForId drives.
-            if (menuForId == row.id) {
+            // anchoring it here is what the shared holder (or legacy
+            // menuForId) drives.
+            if ((menuActions?.isOpen(row.id) ?: false) || menuForId == row.id) {
                 ConversationMenu(
                     row = row,
                     expanded = true,
                     projects = projects,
-                    onDismiss = onMenuDismiss,
+                    onDismiss = { menuActions?.dismiss(); onMenuDismiss() },
                     onAction = { onMenuAction(row, it) },
                     onAssignProject = { onAssignProject(row, it) },
                 )
@@ -1063,17 +1076,26 @@ fun ChatSearch(
 fun ConversationEntry(
     row: SessionRow,
     currentId: String,
+    menuActions: MenuGestureActions? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onMemoryClick: (() -> Unit)? = null,
 ) {
     val c = LocalShiinaColors.current
     val isCurrent = row.id == currentId
+    // IMP-010: when the caller supplies the shared holder, the row binds
+    // its long-press straight to it; otherwise the caller's onLongClick
+    // keeps driving (legacy search/archived call sites pass onLongClick).
+    val tapModifier = if (menuActions != null) {
+        Modifier.menuTapGestures(menuActions, row.id, onTap = onClick)
+    } else {
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    }
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (isCurrent) c.fill else androidx.compose.ui.graphics.Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .then(tapModifier)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1187,8 +1209,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ArchivedBody(
     onBack: () -> Unit,
     onRowClick: (SessionRow) -> Unit,
     onRowLongPress: (SessionRow) -> Unit,
-    menuForId: String?,
-    onMenuDismiss: () -> Unit,
+    menuActions: MenuGestureActions,
     onMenuAction: (SessionRow, ConversationAction) -> Unit,
     onAssignProject: (SessionRow, String?) -> Unit,
     onOpenSessionMemory: (String) -> Unit = {},
@@ -1210,12 +1231,12 @@ private fun androidx.compose.foundation.layout.ColumnScope.ArchivedBody(
                             onLongClick = { onRowLongPress(row) },
                             onMemoryClick = { onOpenSessionMemory(row.id) },
                         )
-                        if (menuForId == row.id) {
+                        if (menuActions.isOpen(row.id)) {
                             ConversationMenu(
                                 row = row,
                                 expanded = true,
                                 projects = projects,
-                                onDismiss = onMenuDismiss,
+                                onDismiss = { menuActions.dismiss() },
                                 onAction = { onMenuAction(row, it) },
                                 onAssignProject = { onAssignProject(row, it) },
                             )

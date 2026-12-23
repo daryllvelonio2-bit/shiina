@@ -48,6 +48,11 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
     val c = LocalShiinaColors.current
 
     var tick by remember { mutableStateOf(0) }
+    // IMP-005: bind() itself no longer reads files on this (Main) thread —
+    // the stored merge runs on each log's writer thread. recent()/size()
+    // below still complete that load inline if it has not landed yet, so
+    // the sheet keeps showing the full stored rings, just off the
+    // process-start path. `isLoaded` reads stay explicit for future gating.
     val entries = remember(context, tick) {
         DiagLog.bind(context)
         DiagLog.recent(RECENT_LIMIT)

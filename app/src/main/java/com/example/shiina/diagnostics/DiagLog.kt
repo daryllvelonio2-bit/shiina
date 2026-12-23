@@ -21,7 +21,9 @@ data class DiagEntry(val atMs: Long, val event: String, val detail: String)
  * `diag.log.json.1` (one generation kept) and oldest entries are dropped
  * until the live file fits. Empty until the host records.
  * [bind] once with an application context; pre-bind entries merge after
- * stored ones on first load.
+ * stored ones on first load. IMP-005: [bind] never reads the file on the
+ * caller's thread — the merge runs on the writer thread, and a read
+ * ([recent]/[size]/[exportText]) that arrives first completes it inline.
  */
 object DiagLog {
     const val DIR_NAME = "diag"
@@ -40,6 +42,14 @@ object DiagLog {
     private var boundContext: Context? = null
     private var loaded = false
 
+    /**
+     * IMP-005: true once the stored ring has been merged in ([loadStored]
+     * on the writer thread, or an implicit load on a now-blocking read).
+     * Exposed so hosts can tell a pre-bind empty ring from a loaded one.
+     */
+    val isLoaded: Boolean
+        get() = synchronized(lock) { loaded }
+
     private val writer = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "shiina-diag-log").apply { isDaemon = true }
     }
@@ -54,7 +64,17 @@ object DiagLog {
 
     fun bind(context: Context) {
         boundContext = context.applicationContext
+        // IMP-005: never read the stored file on the caller's thread
+        // (onCreate used to do exactly that). The merge runs on the
+        // writer thread; until it lands, reads return the in-memory
+        // ring only (see [ensureLoadedLocked]) and [isLoaded] stays false.
+        writer.execute { loadStored() }
+    }
+
+    /** Merge the stored ring into memory; runs on [writer], never on Main. */
+    private fun loadStored() {
         synchronized(lock) { ensureLoadedLocked() }
+        scheduleFlush()
     }
 
     fun record(event: String, detail: String = "") =
@@ -63,8 +83,10 @@ object DiagLog {
     fun recordAt(atMs: Long, event: String, detail: String) {
         val ev = event.trim()
         if (ev.isEmpty()) return
+        // IMP-005: record never blocks on the stored-file load — append to
+        // the in-memory ring only; the async merge (already queued by
+        // [bind]) prepends stored entries ahead of these on completion.
         synchronized(lock) {
-            ensureLoadedLocked()
             ring.addLast(DiagEntry(atMs, ev, detail.take(MAX_DETAIL_CHARS)))
             trimLocked()
             while (ring.size > MAX_ENTRIES) ring.removeFirst()
@@ -72,7 +94,9 @@ object DiagLog {
         scheduleFlush()
     }
 
-    /** Newest [n] entries, newest first; empty when [n] <= 0. */
+    /** Newest [n] entries, newest first; empty when [n] <= 0.
+     *  IMP-005: a read is allowed to block on the stored-file load (the
+     *  Diagnostics sheet's open/click paths) — [recordAt]/[bind] never do. */
     fun recent(n: Int): List<DiagEntry> {
         if (n <= 0) return emptyList()
         return synchronized(lock) {
@@ -88,7 +112,12 @@ object DiagLog {
 
     fun clear() {
         synchronized(lock) {
-            ensureLoadedLocked()
+            // IMP-005: mark the (async) stored-load consumed so a clear
+            // issued before it lands cannot resurrect stored entries when
+            // the merge runs. The queued merge then no-ops. Note the stored
+            // file is not deleted here — the next [flushNow] overwrites it
+            // with the (empty) ring, so the pre-load wipe is sticky.
+            loaded = true
             ring.clear()
         }
         flushNow()

@@ -66,17 +66,28 @@ object CapsuleShortcutsPrefs {
      * (needs a Context for the initial persisted value); [setCapsuleEnabled]
      * and [isCapsuleEnabled] keep it current thereafter, and
      * [ensureCapsuleEnabledFlow] re-seeds it from disk on host (re)start.
+     *
+     * All seeding/toggle writes go through [capsuleLock]: [isCapsuleEnabled],
+     * [setCapsuleEnabled] and [ensureCapsuleEnabledFlow] race legitimately
+     * (Main-thread Settings toggle, tile service, deferred IO startup), and
+     * an unsynchronized `capsuleEnabledSeeded` flag could let a stale
+     * first-read seed overwrite a newer toggle. Every mutator also re-syncs
+     * the flow from the persisted value, so a toggle written behind this
+     * object's back (direct prefs edit, backup restore) still surfaces on
+     * the next read instead of leaving a stale value frozen in the flow.
      */
     private val _capsuleEnabled = MutableStateFlow(false)
+    private val capsuleLock = Any()
     private var capsuleEnabledSeeded = false
 
     val capsuleEnabledFlow: StateFlow<Boolean> = _capsuleEnabled.asStateFlow()
 
     /** (Re)seed [capsuleEnabledFlow] from the persisted value; called by the host at process start. */
     fun ensureCapsuleEnabledFlow(context: Context): StateFlow<Boolean> {
-        val persisted = prefs(context).getBoolean(KEY_ENABLED, false)
-        capsuleEnabledSeeded = true
-        _capsuleEnabled.value = persisted
+        synchronized(capsuleLock) {
+            _capsuleEnabled.value = prefs(context).getBoolean(KEY_ENABLED, false)
+            capsuleEnabledSeeded = true
+        }
         return capsuleEnabledFlow
     }
 
@@ -119,17 +130,24 @@ object CapsuleShortcutsPrefs {
 
     fun isCapsuleEnabled(context: Context): Boolean {
         val persisted = prefs(context).getBoolean(KEY_ENABLED, false)
-        if (!capsuleEnabledSeeded) {
-            capsuleEnabledSeeded = true
-            _capsuleEnabled.value = persisted
+        synchronized(capsuleLock) {
+            // Re-sync on first seed AND whenever the flow has drifted from
+            // disk (an out-of-band toggle must not stay frozen in the flow
+            // that RestoreWishSync collects).
+            if (!capsuleEnabledSeeded || _capsuleEnabled.value != persisted) {
+                capsuleEnabledSeeded = true
+                _capsuleEnabled.value = persisted
+            }
         }
         return persisted
     }
 
     fun setCapsuleEnabled(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_ENABLED, value).apply()
-        capsuleEnabledSeeded = true
-        _capsuleEnabled.value = value
+        synchronized(capsuleLock) {
+            capsuleEnabledSeeded = true
+            _capsuleEnabled.value = value
+        }
     }
 
     fun isHoldToTalkEnabled(context: Context): Boolean =

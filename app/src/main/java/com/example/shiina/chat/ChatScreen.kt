@@ -34,9 +34,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -127,7 +128,7 @@ fun ChatScreen(
     var composerNote by rememberSaveable { mutableStateOf<String?>(null) }
     // P91/P92 replace guard: filling a saved task over a non-empty draft asks first.
     var pendingCapture by remember { mutableStateOf<CaptureTarget?>(null) }
-    val listState = rememberLazyListState()
+    val listState = rememberLazyStaggeredGridState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val canScrollForward by remember { derivedStateOf { listState.canScrollForward } }
     // P92 host fill: empty draft fills directly; a non-empty draft asks first
@@ -393,7 +394,8 @@ fun ChatScreen(
         if (state.items.isEmpty() && !state.thinking) {
             EmptyChat(state)
         } else {
-            LazyColumn(
+            LazyVerticalStaggeredGrid(
+                columns = StaggeredGridCells.Fixed(1),
                 state = listState,
                 modifier = Modifier.fillMaxSize().alpha(if (state.holding) 0.45f else 1f),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 76.dp, bottom = listBottomPadding),

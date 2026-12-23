@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.shiina.ui.components.clickOnlyGesture
+import com.example.shiina.ui.components.rememberMenuGestureActions
 import com.example.shiina.tasks.SaveAsTaskDialog
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
@@ -76,7 +77,6 @@ fun MessageLongPress(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    var menuOpen by remember(msg.id) { mutableStateOf(false) }
     var selecting by remember(msg.id) { mutableStateOf(false) }
     var savingTask by remember(msg.id) { mutableStateOf(false) }
     // #8: the one "Try again from here" entry opens this small chooser.
@@ -84,33 +84,37 @@ fun MessageLongPress(
     // IMP-092: transient Copy feedback (menu closes on tap, so the label
     // state lives on the long-press host until the next open).
     var copied by remember(msg.id) { mutableStateOf(false) }
+    // IMP-010: the menu anchor is the shared MenuGestureActions holder;
+    // long-press opens it, every item dismisses before acting (below).
+    val menuActions = rememberMenuGestureActions()
     val branchBlocked = state.working
     Box {
         Box(
-            Modifier.combinedClickable(
+            Modifier.menuTapGestures(
+                actions = menuActions,
+                id = msg.id,
                 // A tap while select-text is active exits it; otherwise no-op.
-                onClick = { if (selecting) selecting = false },
-                onLongClick = { menuOpen = true },
+                onTap = { if (selecting) selecting = false },
             ),
         ) {
             if (selecting) SelectionContainer { content() } else content()
         }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+        DropdownMenu(expanded = menuActions.isOpen(msg.id), onDismissRequest = { menuActions.dismiss() }) {
             DropdownMenuItem(
                 text = { Text(if (copied) "Copied" else "Copy") },
                 onClick = {
-                    menuOpen = false
+                    menuActions.dismiss()
                     copyToClipboard(context, msg.text)
                     copied = true
                 },
             )
             DropdownMenuItem(
                 text = { Text("Quote") },
-                onClick = { menuOpen = false; state.setQuote(msg.text) },
+                onClick = { menuActions.dismiss(); state.setQuote(msg.text) },
             )
             DropdownMenuItem(
                 text = { Text("Select text") },
-                onClick = { menuOpen = false; selecting = true },
+                onClick = { menuActions.dismiss(); selecting = true },
             )
             // IMP-164: bookmark/pin this message (persisted per conversation).
             val conversationId = state.conversationId ?: "shiina-chat"
@@ -118,14 +122,14 @@ fun MessageLongPress(
             DropdownMenuItem(
                 text = { Text(if (pinned) "Unpin message" else "Pin message") },
                 onClick = {
-                    menuOpen = false
+                    menuActions.dismiss()
                     ChatPins.toggle(context, conversationId, msg.id)
                 },
             )
             if (msg.role == Role.User) {
                 DropdownMenuItem(
                     text = { Text("Edit") },
-                    onClick = { menuOpen = false; state.editMessage(msg) },
+                    onClick = { menuActions.dismiss(); state.editMessage(msg) },
                 )
             }
             // #8: one entry for every re-ask path. Which buttons the dialog
@@ -137,26 +141,26 @@ fun MessageLongPress(
             if (canTryAgain) {
                 DropdownMenuItem(
                     text = { Text("Try again from here") },
-                    onClick = { menuOpen = false; showTryAgain = true },
+                    onClick = { menuActions.dismiss(); showTryAgain = true },
                 )
             }
             if (msg.role == Role.Assistant && !branchBlocked) {
                 DropdownMenuItem(
                     text = { Text("Branch from here") },
-                    onClick = { menuOpen = false; state.branchFromMessage(msg) },
+                    onClick = { menuActions.dismiss(); state.branchFromMessage(msg) },
                 )
             }
             if (msg.role == Role.User && pendingEditAvailable(state, msg)) {
                 DropdownMenuItem(
                     text = { Text("Edit") },
-                    onClick = { menuOpen = false; state.editPendingMessage(msg.id) },
+                    onClick = { menuActions.dismiss(); state.editPendingMessage(msg.id) },
                 )
             }
             // P89: only the user's own words can become a saved task (Shiina gate).
             if (msg.role == Role.User && msg.text.isNotBlank()) {
                 DropdownMenuItem(
                     text = { Text("Save as task") },
-                    onClick = { menuOpen = false; savingTask = true },
+                    onClick = { menuActions.dismiss(); savingTask = true },
                 )
             }
         }
@@ -236,7 +240,7 @@ fun QuoteChip(state: ChatState) {
             }
             Icon(
                 Icons.Filled.Close, contentDescription = "Remove quote", tint = c.ink3,
-                modifier = Modifier.size(48.dp).combinedClickableCompat { state.cancelQuote() },
+                modifier = Modifier.size(48.dp).clickOnlyGesture { state.cancelQuote() },
             )
         }
     }
@@ -252,7 +256,7 @@ fun EditMessageBanner(state: ChatState) {
             Text("Editing message — sending replaces the queued one.", style = ShiinaType.Hint, color = c.ink, modifier = Modifier.weight(1f))
             Text(
                 "Cancel edit", style = ShiinaType.Caption, color = c.warn,
-                modifier = Modifier.heightIn(min = 48.dp).padding(6.dp).combinedClickableCompat {
+                modifier = Modifier.heightIn(min = 48.dp).padding(6.dp).clickOnlyGesture {
                     state.cancelEdit()
                 },
             )
@@ -260,7 +264,3 @@ fun EditMessageBanner(state: ChatState) {
         Spacer(Modifier.height(2.dp))
     }
 }
-
-@OptIn(ExperimentalFoundationApi::class)
-private fun Modifier.combinedClickableCompat(onClick: () -> Unit): Modifier =
-    this.combinedClickable(onClick = onClick, onLongClick = {})

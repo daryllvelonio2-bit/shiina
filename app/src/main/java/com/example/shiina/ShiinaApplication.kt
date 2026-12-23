@@ -48,8 +48,8 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
     // runs here instead of synchronously in onCreate() on the Main thread.
     // Order inside the block is preserved from the old synchronous sequence;
     // the registrations the system can reach before this runs (TaskService
-    // host port, TriggerRuntime handlers + DeviceStateWatcher, NetProxy
-    // source) stay synchronous in onCreate() below.
+    // host port, TriggerRuntime handlers, NetProxy source) stay synchronous
+    // in onCreate() below.
     private val deferredScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Whether a phone task is running (restore-wish + proactive triage busy gate).
@@ -64,13 +64,16 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
     override fun onCreate() {
         super.onCreate()
         // IMP-005: only cheap, race-sensitive registrations stay synchronous
-        // here (see the deferred block at the bottom): the log bind is two
-        // field writes + a lazy file load on first record, the sandbox
-        // rootfs kick is already a launch, ZenFreeTransport.bind is a field
-        // write, the TaskService host port + TriggerRuntime handlers must
-        // exist before any start intent/notification action can arrive, and
-        // NetProxy.sharedSource only installs a supplier lambda (the decrypt
-        // happens on the IO thread that first builds a client).
+        // here (see the deferred block at the bottom): the log bind only
+        // stores the context and queues the stored-ring merge on each
+        // log's writer thread (no file read on Main), ZenFreeTransport.bind
+        // is a field write, the TaskService host port + TriggerRuntime
+        // handlers must exist before any start intent/notification action
+        // can arrive, and NetProxy.sharedSource only installs a supplier
+        // lambda (the decrypt happens on the IO thread that first builds a
+        // client, never here). DeviceStateWatcher's receiver registration
+        // is deferred with the rest of startup (no
+        // onStateChanged consumer is installed anywhere yet).
         //
         // Bind both debug logs at process start so the agent-screen log and
         // the diagnostics ring are live from the first event (helper connect,
@@ -78,16 +81,25 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
         DiagLog.bind(applicationContext)
         AgentScreenLog.bind(applicationContext)
         AgentScreenLog.record("process_start", "app process started; agent-screen log bound")
-        // IMP-005: SourcePixelStore.bindDisk (mkdirs + disk eviction) moved to
-        // the deferred IO block below — it is file IO on the Main thread.
+        // IMP-005: SourcePixelStore.bindDisk only wires the dir field (+ a
+        // version tick) synchronously so an early put still persists; the
+        // mkdirs + disk eviction scan run on its disk writer thread.
         // Bind the Zen free-tier transport's context once; the forwarder process itself
         // starts lazily on the first free-model call (and needs the sandbox ready then).
         ZenFreeTransport.bind(applicationContext)
+        // IMP-005: wire the pixel store's disk dir synchronously (field write
+        // + version tick only; mkdirs/eviction run on its writer thread) so
+        // a frame put before the deferred block runs still persists.
+        runCatching { SourcePixelStore.bindDisk(applicationContext) }
         // P48: wire the persisted network proxy (SettingsPrefs.networkProxy,
         // sealed at rest) into core NetProxy.shared once at process start;
         // clients built via NetProxy.shared.client(...) then honour it.
         // Settings-page changes re-read through the same supplier on the
         // next client build (NetProxy caches by raw string).
+        // IMP-005: the supplier lambda is installed synchronously (the
+        // decrypt happens on whichever thread first builds a client, not
+        // here), and installSocksAuth only registers the Authenticator —
+        // it reads no settings itself.
         runCatching {
             NetProxy.sharedSource = {
                 SettingsPrefs.getNetworkProxy(this@ShiinaApplication) ?: ""
@@ -235,7 +247,10 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
         // flow ShiinaApp flips from ChatState.working — deliberately NOT
         // ScreenAccessibility.mainInteractionCount(), a monotonic counter
         // with no baseline at this seam (it feeds TaskRelockHost instead).
-        // DeviceStateWatcher.start is itself idempotent (@Synchronized).
+        // DeviceStateWatcher.start is itself idempotent (@Synchronized);
+        // IMP-005 deferred it into the IO block below with the rest of
+        // startup — its receiver registration is a Binder call, and no
+        // onStateChanged consumer is installed before that block runs.
         runCatching {
             if (TriggerRuntime.dispatchHandler == null) {
                 TriggerRuntime.dispatchHandler = TriggerRuntime.defaultTaskHandler()
@@ -243,7 +258,6 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
             if (TriggerRuntime.idleProvider == null) {
                 TriggerRuntime.idleProvider = { !taskBusy.value }
             }
-            DeviceStateWatcher.start(applicationContext)
         }
         // Boot restore also runs from the receiver; nothing else to kick here.
         BootRestoreHandler::class.java
@@ -267,6 +281,7 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
         // ------------------------------------------------------------------
         val app = applicationContext
         deferredScope.launch {
+            runCatching { DeviceStateWatcher.start(app) }
             runCatching { SourcePixelStore.bindDisk(app) }
 
             runCatching { phone.shellManager.start() }
