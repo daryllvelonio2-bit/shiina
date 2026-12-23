@@ -419,21 +419,21 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: auto-answer and default-phone-app changes are high-consequence — explicit controls and system chooser kept, no confirm added/removed.
   - Priority: High — addressed; the Dial row now sits on the same page and wires to OutgoingCall (#43).
 
-- [ ] 39. Call persona — `Route.CallPersona` → `CallPersonaRoot` (`calls/CallPersonaTemplatesRoot.kt`)
+- [x] 39. Call persona — `Route.CallPersona` → `CallPersonaRoot` (`calls/CallPersonaTemplatesRoot.kt`)  <!-- done: #39/#40 both screens share one private CallListCrud list-CRUD shell (label/list-or-empty/per-item rows/Add/Edit/Delete/form slot with tick+editing+showForm owned by the shell); PersonaForm moved verbatim (save gate name.isNotBlank(), trim name/voice/callName/details, enabled switch) and the Turn on/off toggle stays in the persona item rows with its refresh; sealed callName/details still stored only via CallPersonaStore.save and shown only in the form; no store/route/persistence change -->
   - Purpose: name/voice/details Shiina uses when speaking on calls.
-  - Current flow: personas list, Add persona, per-item Edit/Delete, Turn on/Turn off switch rows.
-  - Friction: none found; standard list-CRUD at appropriate size.
-  - 1-step candidate: already minimal — leave alone; CRUD matches the job.
-  - Risk/decision needed: sealed personal details stay in the edit form only.
-  - Priority: Low — nothing to collapse.
+  - Current flow: personas list, Add persona, per-item Edit/Delete, Turn on/Turn off switch rows — now the shared shell over PersonaForm.
+  - Friction: none remaining; the duplicated tick/editing/showForm + list/Add/form shell is gone.
+  - 1-step candidate: done — one CRUD shell for #39/#40, each form kept verbatim.
+  - Risk/decision needed: sealed personal details stay in the edit form only — preserved; CallListCrud is generic over the item type and never touches the sealed fields.
+  - Priority: Low — addressed.
 
-- [ ] 40. Call templates — `Route.CallTemplates` → `CallTemplatesRoot` (`calls/CallPersonaTemplatesRoot.kt`)
+- [x] 40. Call templates — `Route.CallTemplates` → `CallTemplatesRoot` (`calls/CallPersonaTemplatesRoot.kt`)  <!-- done: same one private CallListCrud shell as #39 (see #39 note); TemplateForm moved verbatim (save gate name+task non-blank, trim name/task/number/contact, scene picker incl. No scene clears sceneId, saved number/contact plain as before) and the standing-instructions editor (load once, Save instructions row → CallInstructionsStore.save, footer note that template numbers only dial after confirmation) stays on the page outside the CRUD shell; toCoreTemplates() and both stores untouched, no persistence change -->
   - Purpose: save repeatable call scripts (number + scene).
-  - Current flow: templates list, Add/Edit/Delete; rows show scene and number.
-  - Friction: none found.
-  - 1-step candidate: already minimal — leave alone; single-purpose list.
-  - Risk/decision needed: none.
-  - Priority: Low — nothing to collapse.
+  - Current flow: templates list, Add/Edit/Delete; rows show scene and number; standing instructions editor below — now the shared shell over TemplateForm.
+  - Friction: none remaining; the duplicated CRUD shell is gone.
+  - 1-step candidate: done — one CRUD shell for #39/#40, each form kept verbatim.
+  - Risk/decision needed: none — no dial/confirmation behaviour here changed; saving still never calls anyone.
+  - Priority: Low — addressed.
 
 - [ ] 41. Call audio check — `Route.CallAudioCheck` → `CallAudioCheckRoot` (`calls/CallAudioCheckRoot.kt`)
   - Purpose: verify mic/TTS/recording before trusting calls.
