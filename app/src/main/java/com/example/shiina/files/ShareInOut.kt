@@ -224,7 +224,7 @@ object ShareFileExporter {
     /**
      * Multi-file variant for the Files selection Share (#18/IMP-088): one
      * ACTION_SEND_MULTIPLE chooser carrying every file's content URI.
-     * Type is the shared MIME when all files agree, else "*\/*"; files the
+     * Type is the shared MIME when all files agree, else any-type; files the
      * provider cannot grant are dropped, and null is returned when none
      * remain (caller states sharing is unavailable instead).
      */

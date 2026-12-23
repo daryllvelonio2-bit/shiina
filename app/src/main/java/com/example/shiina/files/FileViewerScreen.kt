@@ -72,15 +72,18 @@ private val IMAGE_EXTS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
 fun viewerKindFor(file: File): ViewerKind {
     val ext = file.name.substringAfterLast('.', "").lowercase()
     val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext).orEmpty()
-    return when {
-        ext == "md" || ext == "markdown" || mime == "text/markdown" -> ViewerKind.Markdown
-        ext == "html" || ext == "htm" || mime == "text/html" -> ViewerKind.Html
-        ext == "pdf" || mime == "application/pdf" -> ViewerKind.Pdf
-        ext in IMAGE_EXTS || mime.startsWith("image/") -> ViewerKind.Image
-        ext in TEXT_EXTS || mime.startsWith("text/") ||
-            mime in setOf("application/json", "application/xml") -> ViewerKind.Text
-        else -> ViewerKind.Unsupported
-    }
+    return viewerKindFor(ext, mime)
+}
+
+/** Pure routing core (extension/mime only) so JVM tests need no Android APIs. */
+fun viewerKindFor(ext: String, mime: String): ViewerKind = when {
+    ext == "md" || ext == "markdown" || mime == "text/markdown" -> ViewerKind.Markdown
+    ext == "html" || ext == "htm" || mime == "text/html" -> ViewerKind.Html
+    ext == "pdf" || mime == "application/pdf" -> ViewerKind.Pdf
+    ext in IMAGE_EXTS || mime.startsWith("image/") -> ViewerKind.Image
+    ext in TEXT_EXTS || mime.startsWith("text/") ||
+        mime in setOf("application/json", "application/xml") -> ViewerKind.Text
+    else -> ViewerKind.Unsupported
 }
 
 /**
@@ -570,8 +573,10 @@ private fun ImageViewer(file: File) {
             runCatching {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(file.absolutePath, bounds)
-                // Same downsample helper as the row thumbnails, at viewer size.
-                val sample = thumbnailSampleSize(bounds.outWidth, bounds.outHeight, 2048)
+                // Viewer bound is per-dimension (either axis over target), unlike
+                // the thumbnail helper which requires both axes large.
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) > 2048 || bounds.outHeight / (sample * 2) > 2048) sample *= 2
                 BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
             }.getOrNull()
         }
