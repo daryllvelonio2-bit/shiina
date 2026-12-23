@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.shiina.ui.components.clickOnlyGesture
+import com.example.shiina.ui.components.menuTapGestures
 import com.example.shiina.ui.components.rememberMenuGestureActions
 import com.example.shiina.tasks.SaveAsTaskDialog
 import com.example.shiina.ui.theme.LocalShiinaColors
