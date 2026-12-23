@@ -518,7 +518,6 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
 fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAddProvider: () -> Unit) {
     val c = LocalShiinaColors.current
     var query by remember { mutableStateOf("") }
-    var manual by remember { mutableStateOf("") }
     val intro = when (role) {
         "Main model" -> "Pick a model with tool calling so tasks go reliably."
         "Vision model" -> "Optional: without it Shiina reads the screen as text."
@@ -644,16 +643,22 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
                 Spacer(Modifier.height(12.dp))
             }
         }
-        // A30: the search field is for a list long enough to need it, so it is keyed on the
-        // real choice count (provider models first, then the catalog) — no always-true condition.
+        // A30/#53: one field does both jobs. It appears when the choice
+        // list is long enough to need searching; typing filters provider
+        // models, and the same text can be picked exactly as a manual
+        // model id (honest label: not from a connected provider).
         val choices = rolePickerChoices(state.providers)
-        if (choices.size > MODEL_SEARCH_THRESHOLD) {
+        if (choices.isEmpty() || choices.size > MODEL_SEARCH_THRESHOLD) {
             Surface(color = c.surface, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                 Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Search, contentDescription = null, tint = c.ink3, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     BasicTextField(value = query, onValueChange = { query = it }, modifier = Modifier.weight(1f), singleLine = true, textStyle = ShiinaType.Body.copy(color = c.ink),
                         decorationBox = { inner -> Box { if (query.isEmpty()) Text("Type part of a model name", style = ShiinaType.Body, color = c.ink3); inner() } })
+                    if (query.isNotBlank()) {
+                        Text("Use typed name", style = ShiinaType.Body, color = c.accent,
+                            modifier = Modifier.clickable { pick(query.trim()) }.padding(8.dp))
+                    }
                 }
             }
         }
@@ -666,14 +671,6 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
                     if (idx > 0) Box(Modifier.fillMaxWidth().padding(start = 60.dp).height(0.5.dp).background(c.hair))
                     RadioRow(m.id, m.tags, selected = current == m.id) { pick(m.id) }
                 }
-            }
-            // manual entry row
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Model name", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(110.dp))
-                BasicTextField(value = manual, onValueChange = { manual = it }, modifier = Modifier.weight(1f), singleLine = true, textStyle = ShiinaType.Body.copy(color = c.ink),
-                    decorationBox = { inner -> Box { if (manual.isEmpty()) Text("e.g. gpt-5-mini", style = ShiinaType.Body, color = c.ink3); inner() } })
-                Text("Use", style = ShiinaType.Body, color = if (manual.isNotBlank()) c.accent else c.ink3,
-                    modifier = Modifier.clickable(enabled = manual.isNotBlank()) { pick(manual.trim()) }.padding(8.dp))
             }
         }
         GroupCard {
