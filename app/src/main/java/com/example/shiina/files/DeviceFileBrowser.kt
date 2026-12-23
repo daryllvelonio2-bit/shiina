@@ -267,9 +267,11 @@ object TreeBrowser {
      * (breadcrumb segments). Falls back to the trailing document-id segment.
      */
     fun rootName(context: Context, treeUri: Uri): String {
-        val docId = if (DocumentsContract.isDocumentUri(context, treeUri)) {
+        val docId: String = (if (DocumentsContract.isDocumentUri(context, treeUri)) {
             runCatching { DocumentsContract.getDocumentId(treeUri) }.getOrNull()
-        } else null ?: runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return treeUri.toString()
+        } else {
+            null
+        }) ?: runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return treeUri.toString()
         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
         runCatching {
             context.contentResolver.query(
