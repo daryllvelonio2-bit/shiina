@@ -450,9 +450,12 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
     }
     PlainPage(title = "Model", onBack = onBack) {
         GroupCard {
-            ListRow("Providers", icon = ShiinaIcons.Link, value = "$connectedKeys providers", first = true) { onProviders() }
+            // Checklist #54: one provider home. "Providers" used to hop to
+            // the simple list page while groups/decision/accounts lived
+            // behind "All model settings". Both now open the full parity
+            // editor inline (same screen, no extra navigation level).
+            ListRow("Providers", icon = ShiinaIcons.Link, value = "$connectedKeys providers", first = true, subtitle = "Groups, keys, decision model, accounts") { showParity = true }
             ListRow("Token usage", icon = ShiinaIcons.Chart, subtitle = usageLabel(prefs.tokenCalls, prefs.tokenTotal)) { onPlaceholder(Feature.TOKEN) }
-            ListRow("All model settings", subtitle = "Groups, decision model, accounts, provider detail", icon = ShiinaIcons.Sliders) { showParity = true }
             ListRow("Recommendations", subtitle = "What your saved providers support", icon = Icons.Filled.Star) { showReco = true }
         }
         GroupCard {
