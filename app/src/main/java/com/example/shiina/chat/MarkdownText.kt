@@ -44,6 +44,10 @@ import androidx.compose.ui.unit.sp
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import android.content.Context
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.testTag
 
 /**
  * P72: minimal Markdown renderer with no new dependencies.
@@ -81,11 +85,32 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = nu
                         linkAt(block.text, offset)?.let { url -> openLink(context, url) }
                     },
                 )
-                is MdBlock.Code -> Surface(color = c.fill, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    Text(
-                        block.text, style = ShiinaType.Hint.copy(fontFamily = FontFamily.Monospace, color = c.ink2),
-                        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(10.dp),
-                    )
+                is MdBlock.Code -> {
+                    var previewOpen by remember { mutableStateOf(false) }
+                    Surface(color = c.fill, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Column {
+                            Text(
+                                block.text, style = ShiinaType.Hint.copy(fontFamily = FontFamily.Monospace, color = c.ink2),
+                                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(10.dp),
+                            )
+                            // IMP-166: HTML/SVG artifacts preview in a
+                            // sandboxed WebView sheet (scripts disabled).
+                            if (artifactKind(block.lang, block.text) != null) {
+                                Text(
+                                    "Preview", style = ShiinaType.Caption, color = c.accent,
+                                    modifier = Modifier.clickable { previewOpen = true }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (previewOpen) {
+                        ArtifactPreviewSheet(
+                            kind = artifactKind(block.lang, block.text) ?: "html",
+                            body = block.text,
+                            onDismiss = { previewOpen = false },
+                        )
+                    }
                 }
                 is MdBlock.Quote -> Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Box(Modifier.width(3.dp).height(18.dp).background(c.accent, RoundedCornerShape(2.dp)))
@@ -120,7 +145,7 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = nu
 private sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
     data class Paragraph(val text: String) : MdBlock
-    data class Code(val text: String) : MdBlock
+    data class Code(val text: String, val lang: String = "") : MdBlock
     data class Quote(val text: String) : MdBlock
     data class ListItem(val text: String, val ordered: Boolean, val index: Int) : MdBlock
     data class Table(val rows: List<List<String>>) : MdBlock
@@ -138,11 +163,12 @@ private fun parseBlocks(text: String): List<MdBlock> {
         when {
             trimmed.isEmpty() -> { out += MdBlock.Spacer; orderedIndex = 0; i++ }
             trimmed.startsWith("```") -> {
+                val lang = trimmed.removePrefix("```").trim().lowercase()
                 val code = StringBuilder()
                 i++
                 while (i < lines.size && !lines[i].trim().startsWith("```")) { code.append(lines[i]).append('\n'); i++ }
                 if (i < lines.size) i++
-                out += MdBlock.Code(code.toString().trimEnd('\n'))
+                out += MdBlock.Code(code.toString().trimEnd('\n'), lang)
                 orderedIndex = 0
             }
             trimmed.startsWith("### ") -> { out += MdBlock.Heading(3, trimmed.removePrefix("### ").trim()); orderedIndex = 0; i++ }
@@ -245,6 +271,54 @@ private fun inlineAnnotated(text: String, base: Color, linkColor: Color): Annota
             }
             val end = match.range.last + 1
             rest = if (end <= rest.length) rest.substring(end) else ""
+        }
+    }
+}
+
+/** IMP-166: previewable artifact kinds from a fenced block's language/body. */
+internal fun artifactKind(lang: String, body: String): String? {
+    val l = lang.lowercase().trim()
+    val b = body.trimStart().lowercase()
+    return when {
+        l == "svg" || b.startsWith("<svg") -> "svg"
+        l == "html" || l == "htm" || b.startsWith("<!doctype html") || b.startsWith("<html") -> "html"
+        else -> null
+    }
+}
+
+/** IMP-166: sandboxed artifact preview — JavaScript disabled, no file
+ *  access, loads the snippet as a data document. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ArtifactPreviewSheet(kind: String, body: String, onDismiss: () -> Unit) {
+    val c = LocalShiinaColors.current
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(kind.uppercase(), style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
+                Icon(
+                    Icons.Filled.Close, contentDescription = "Close preview", tint = c.ink3,
+                    modifier = Modifier.size(22.dp).clickable { onDismiss() },
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            AndroidView(
+                factory = { ctx ->
+                    android.webkit.WebView(ctx).apply {
+                        settings.javaScriptEnabled = false
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.domStorageEnabled = false
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        val doc = if (kind == "svg") {
+                            "<html><body style=\"margin:0\">$body</body></html>"
+                        } else body
+                        loadDataWithBaseURL(null, doc, "text/html", "utf-8", null)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(420.dp).testTag("chat/artifact-preview"),
+            )
+            Spacer(Modifier.height(16.dp))
         }
     }
 }
