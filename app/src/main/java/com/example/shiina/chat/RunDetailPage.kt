@@ -1111,10 +1111,10 @@ fun InteractiveOperationScreen(
                 // IMP-083: portrait frames keep their aspect (was fixed 300dp
                 // + FillBounds, squashing portrait screenshots).
                 Modifier.fillMaxWidth()
+                    )
                     .then(
-                        val tb = touchBmp
-                        if (tb != null && tb.height > 0) {
-                            Modifier.aspectRatio(tb.width.toFloat() / tb.height.toFloat())
+                        if (touchBmp != null && touchBmp!!.height > 0) {
+                            Modifier.aspectRatio(touchBmp!!.width.toFloat() / touchBmp!!.height.toFloat())
                         } else {
                             Modifier.height(300.dp)
                         },

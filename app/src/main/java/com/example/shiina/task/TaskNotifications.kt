@@ -411,7 +411,7 @@ class TaskNotifications(private val context: Context) {
 
         fun describeTitle(state: TaskState): String = when (state) {
             TaskState.Idle -> "Task"
-            is TaskState.Running -> state.title.ifBlank { "Task running" }
+            is TaskState.Running -> "Task running"
             is TaskState.Held -> "Task held"
             is TaskState.WaitingTakeover -> "Your turn"
             is TaskState.WaitingInput -> "Answer needed"
@@ -419,15 +419,6 @@ class TaskNotifications(private val context: Context) {
             is TaskState.Succeeded -> "done"
             is TaskState.Failed -> "Task failed"
             TaskState.Cancelled -> "Task stopped"
-            else -> "Shiina task"
         }
     }
 
-[tool argument clipped when replayed: middle omitted]
-
-      }
-            TaskState.Cancelled -> "Task stopped"
-            else -> "Shiina task"
-        }
-    }
-}

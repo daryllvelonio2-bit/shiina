@@ -137,9 +137,7 @@ fun ChatScreen(
         runCatching { android.net.Uri.parse(saved) }.getOrNull()?.let { uri ->
             val file = runCatching {
                 val paths = uri.pathSegments
-
-[tool argument clipped when replayed: middle omitted]
-
+                    if (paths.size >= 2) java.io.File(context.cacheDir, paths.drop(1).joinToString("/")) else nullnull
             }.getOrNull()
             if (file != null && file.exists()) CaptureTarget.CachedFile(file, uri)
             else CaptureTarget.PendingImage(uri)
@@ -918,7 +916,7 @@ fun ChatScreen(
             onGrantFolder = { grantFolderLauncher() },
             onClipboard = { pasteClipboard() },
             // IMP-192: clipboard history + quick-ask chips in the + sheet.
-            clipboardHistory = remember { ClipboardHistory.load(context) },
+            clipboardHistory = remember { ClipboardHistory.items(context) },
             onQuickAsk = { instruction, text -> quickAskSend(instruction, text) },
             onFillDraft = { text -> fillDraftGuarded(text) },
         )

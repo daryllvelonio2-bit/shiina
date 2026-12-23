@@ -93,7 +93,7 @@ fun TimeMarkLine(ms: Long) {
         when (fmt) {
             ClockFormat.H24 -> true
             ClockFormat.H12 -> false
-            ClockFormat.SYSTEM -> DateFormat.is24HourFormat(context)
+            ClockFormat.SYSTEM -> android.text.format.DateFormat.is24HourFormat(context)
         }
     }
     Text(

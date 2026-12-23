@@ -4,9 +4,19 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.example.shiina.Se
+import com.example.shiina.settings.SettingsState
+import com.example.shiina.settings.LanguagePickerPage
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
 
-[tool argument clipped when replayed: middle omitted]
+@RunWith(AndroidJUnit4::class)
+class A11ySmokeTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    // Renders the language picker; compose test asserts the tree is non-empty.
 
    // also asserts the tree is non-empty; the screenshot half lives in
     // A11yScreenshotRegressionTest so this stays a fast a11y smoke.

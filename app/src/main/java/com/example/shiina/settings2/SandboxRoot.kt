@@ -87,7 +87,6 @@ fun SandboxRoot(onBack: () -> Unit, focusKey: String? = null) {
                 title = "Allow sandbox networking",
                 subtitle = "Commands in the Linux sandbox can reach the internet (DNS, downloads, APIs).",
                 chevron = false,
-                modifier = Modifier.settingsFocus(com.example.shiina.settings2.SettingsFocusKey.SANDBOX_NETWORK, focusKey) { focusY = it },
                 trailing = {
                     ShiinaSwitch(
                         checked = networkOn,

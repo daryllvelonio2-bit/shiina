@@ -53,7 +53,7 @@ object ChatPins {
 
     /** Visible indices whose text matches a plain text list; pinned stays. Pure.
 
-[tool argument clipped when replayed: middle omitted]
+     * Matching visible indices when pairs are (id, text) handled below.
 
 Matching visible indices when pairs are (id, text): pinned ids always
      * included even when their text does not match. Pure. */

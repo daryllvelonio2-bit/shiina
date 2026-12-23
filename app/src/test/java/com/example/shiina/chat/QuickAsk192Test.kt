@@ -13,10 +13,7 @@ class QuickAsk192Test {
         assertTrue(chips.first().instruction.contains("error"))
     }
 
-    @
-
-[tool argument clipped when replayed: middle omitted]
-
+    @Test fun plainTextGetsSummarizeAndUrlGetsOpenLink() {
    assertTrue(QuickAsk.chips("hello world").any { it.label == "Summarize" })
         assertTrue(QuickAsk.chips("see https://example.com/page").any { it.label == "Open link" })
     }

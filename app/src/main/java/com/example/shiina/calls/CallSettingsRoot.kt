@@ -90,6 +90,7 @@ fun CallSettingsRoot(
         ReadinessSection(
             onOpenPersona = onOpenPersona,
             onOpenAudioCheck = onOpenAudioCheck,
+            onOpenActiveCall = onOpenActiveCall,
         )
         DialSection(
             onOpenTemplates = onOpenTemplates,
@@ -129,7 +130,7 @@ fun telDialIntent(number: String): Intent =
     Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(number.trim())}"))
 
 @Composable
-private fun ReadinessSection(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> Unit) {
+private fun ReadinessSection(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> Unit, onOpenActiveCall: (() -> Unit)? = null) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
     val appContext = context.applicationContext
