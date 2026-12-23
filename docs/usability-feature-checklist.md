@@ -451,12 +451,12 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: confirm delete affordances during implementation pass; none assumed here.
   - Priority: Low — provisional, pending line-read.
 
-- [x] 43. New outgoing AI call — `OutgoingCallRoot` (`calls/OutgoingCallRoot.kt:101`, no call site found)
+- [x] 43. New outgoing AI call — `OutgoingCallRoot` (`calls/OutgoingCallRoot.kt`, mounted via `OutgoingCallHostScreen` from the readiness page's Dial row, #38) + one pure evaluation surface (`calls/DialEvaluation.kt`: `evaluateDial`/`dialNumberBlocker`, #43 follow-up)  <!-- done: wire Dial row to OutgoingCallRoot (733dfce) + shared outgoing fields/SIM list (d08c4aa); follow-up: the port's inline gate (emergency/shape/AI-brief/readiness/SIM-selection) is extracted to pure evaluateDial with byte-identical messages and refusal order, TelecomCallPort.dial only supplies live checklist+SIM ids and dialler, dialBlocker kept as delegating entry point for TelecomCallPortTest, DialEvaluationTest covers order+messages; readiness-page Dial row now states the plain-vs-brief outcome honestly; Review step on the untouched form stays mandatory; no core/route/dep changes -->
   - Purpose: place a scripted outgoing AI call (number, SIM, goal, questions).
-  - Current flow: the screen itself is a complete form (Number, SIM picker, Call task goal, questions one-per-line up to 8, Review, "Dial $number"), but nothing navigates to it — the Dial row that should open it was inert (now wired: the readiness page's "New outgoing AI call" row pushes `Route.OutgoingCall`, #38).
-  - Friction: dead-end — the primary row of the Dial tab reports readiness but does nothing; a finished screen is unreachable.
-  - 1-step candidate: wire the Dial row to `OutgoingCallRoot` (one navigation change) and keep its Review step before dialing.
-  - Risk/decision needed: dialing costs money/places real calls — the Review/confirm step must remain mandatory.
+  - Current flow: the readiness page's "New outgoing AI call" row pushes `Route.OutgoingCall` → `OutgoingCallHostScreen` → `OutgoingCallRoot` (Number + dial pad, SIM picker, Call task goal/questions up to 8, Review, "Review and dial"); the host dials through `TelecomCallPort`, which evaluates via the one pure `evaluateDial` (region-aware emergency gate first, then shape/AI-brief/readiness/SIM-selection) and refuses AI briefs honestly in this build (no host runtime yet) — plain dialling proceeds only when the verdict is Ready.
+  - Friction: none remaining on the navigation path; the former three divergent pre-dial checks (readiness page, form Review, port gate) are one surface now.
+  - 1-step candidate: done — wire the Dial row (kept) and evaluate every dial in one pure function before placement.
+  - Risk/decision needed: dialing costs money/places real calls — the Review/confirm step must remain mandatory (preserved, form untouched).
   - Priority: High — a headline action is currently a dead end.
 
 - [ ] 44. Assist panel — `AssistPanelRoot` overlay (`assistant/AssistPanelRoot.kt`, rendered over the current route in `ShiinaApp.kt`)
