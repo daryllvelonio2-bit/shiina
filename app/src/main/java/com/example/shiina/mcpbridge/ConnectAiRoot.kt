@@ -3,7 +3,6 @@ package com.example.shiina.mcpbridge
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.material3.Text
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -29,17 +29,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.remote.ConnectInstructions
 import com.example.shiina.core.remote.OAuthClientInfo
-import com.example.shiina.core.remote.RemoteStage
 import com.example.shiina.core.remote.TailscaleNode
 import com.example.shiina.core.remote.TokenClientInfo
 import com.example.shiina.core.remote.TokenClients
 import com.example.shiina.remoteapp.RemoteHostHolder
 import com.example.shiina.setup.copyToClipboard
-import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
-import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.RowDangerText
 import com.example.shiina.ui.components.RowPill
 import com.example.shiina.ui.components.ShiinaButton
@@ -49,11 +46,12 @@ import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 
 /**
- * "Use from other AIs" (the old "computer access" page, renamed): another AI connects over MCP, and the
- * remote path is the built-in Tailscale node while the USB and Wi-Fi switches live on the computer page.
- * One level per page: the top row is the remote path (one word once it is ready, with the next action
- * until then), then adding a new AI, then the AIs already connected, then what a connected AI can really
- * do in this build.
+ * "Use from other AIs" section of the Connect hub (checklist #84/#103/#104/#105):
+ * another AI connects over MCP. The remote path is the built-in Tailscale node;
+ * the USB/Wi-Fi and gateway sections sit further down the same hub page, and the
+ * capabilities list is shared with the Computer section (shown once, by the hub).
+ *
+ * Holder-null state is the hub's job: this section is only called with a holder.
  *
  * M26 — one interaction language (upstream `mcp/ui/ConnectAiPages.kt`): a row that goes somewhere carries a
  * chevron, an action on a row is a grey pill ([RowPill]), an action that ends a connection is red text
@@ -63,23 +61,12 @@ import com.example.shiina.ui.theme.ShiinaType
  * Every copy block carries the address and the token together, and the pasted paragraph tells the other AI
  * to keep the token in a private token file and never echo it. A token is recorded only when it is actually
  * copied ([RemoteHostHolder.issueToken]); the next copy gets a fresh one.
+ *
+ * Emits into a plain column (the hub owns the [com.example.shiina.ui.components.PlainPage]);
+ * [onMessage] surfaces this section's feedback line on the hub.
  */
 @Composable
-fun ConnectAiRoot(onBack: () -> Unit, holder: RemoteHostHolder? = null, onOpenComputer: (() -> Unit)? = null) {
-    if (holder == null) {
-        PlainPage(title = "Use from other AIs", onBack = onBack) {
-            GroupCard {
-                ListRow(
-                    "No server holder was passed to this page",
-                    subtitle = "The host (ShiinaApp) holds the one RemoteHostHolder over the live chat; " +
-                        "when it mounts it here, the connection ways and the connected-AI list appear.",
-                    first = true,
-                    chevron = false,
-                )
-            }
-        }
-        return
-    }
+fun ConnectAiSection(holder: RemoteHostHolder, onMessage: (String?) -> Unit) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
     var token by remember(holder) { mutableStateOf<String?>(holder.newToken()) }
@@ -103,197 +90,168 @@ fun ConnectAiRoot(onBack: () -> Unit, holder: RemoteHostHolder? = null, onOpenCo
         }
     }
 
-    PlainPage(title = "Use from other AIs", onBack = onBack) {
-        Column(
-            Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                .clip(RoundedCornerShape(22.dp)).background(c.surface)
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(ShiinaIcons.Globe, contentDescription = null, tint = c.ink2, modifier = Modifier.size(24.dp))
-                Spacer(Modifier.width(12.dp))
-                Text("Connect the AI you already use", style = ShiinaType.BodyStrong, color = c.ink)
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "AIs like Claude Code, claude.ai, Manus and Today can hand tasks to Shiina on this phone, " +
-                    "follow the progress and get the results. First turn on remote connection: with your own free " +
-                    "Tailscale account, they can reach Shiina from anywhere.",
-                style = ShiinaType.Body, color = c.ink2,
+    androidx.compose.runtime.LaunchedEffect(message) { onMessage(message) }
+
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            .clip(RoundedCornerShape(22.dp)).background(c.surface)
+            .padding(horizontal = 20.dp, vertical = 18.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(ShiinaIcons.Globe, contentDescription = null, tint = c.ink2, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(12.dp))
+            Text("Connect the AI you already use", style = ShiinaType.BodyStrong, color = c.ink)
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "AIs like Claude Code, claude.ai, Manus and Today can hand tasks to Shiina on this phone, " +
+                "follow the progress and get the results. First turn on remote connection: with your own free " +
+                "Tailscale account, they can reach Shiina from anywhere.",
+            style = ShiinaType.Body, color = c.ink2,
+        )
+        Spacer(Modifier.height(16.dp))
+        when {
+            holder.tailscale == null -> Text(
+                "Self-hosted gateway: this build has no built-in Tailscale program, so the remote path is the gateway.",
+                style = ShiinaType.Caption, color = c.ink3,
             )
-            Spacer(Modifier.height(16.dp))
-            when {
-                holder.tailscale == null -> Text(
-                    "Self-hosted gateway: this build has no built-in Tailscale program, so the remote path is the gateway.",
-                    style = ShiinaType.Caption, color = c.ink3,
+            holder.remoteMode != RemoteHostHolder.TAILSCALE_MODE -> ShiinaButton(
+                "Use Tailscale",
+                { holder.setRemoteMode(RemoteHostHolder.TAILSCALE_MODE) },
+            )
+            else -> when (val ts = tailscaleState) {
+                TailscaleNode.State.Off -> ShiinaButton(
+                    "Sign in to Tailscale",
+                    { message = startMessage(holder.setTailscaleEnabled(true)) },
                 )
-                holder.remoteMode != RemoteHostHolder.TAILSCALE_MODE -> ShiinaButton(
-                    "Use Tailscale",
-                    { holder.setRemoteMode(RemoteHostHolder.TAILSCALE_MODE) },
+                TailscaleNode.State.Starting -> Text(
+                    "Starting Tailscale\u2026", style = ShiinaType.Body, color = c.ink2,
                 )
-                else -> when (val ts = tailscaleState) {
-                    TailscaleNode.State.Off -> ShiinaButton(
-                        "Sign in to Tailscale",
-                        { message = startMessage(holder.setTailscaleEnabled(true)) },
+                is TailscaleNode.State.Login -> ShiinaButton(
+                    "Open sign-in",
+                    { open(context, ts.url) },
+                )
+                is TailscaleNode.State.Funnel -> {
+                    Text(
+                        "Signed in as ${ts.user}. Turn on Funnel for this machine in the Tailscale admin UI.",
+                        style = ShiinaType.Body, color = c.ink2,
                     )
-                    TailscaleNode.State.Starting -> Text(
-                        "Starting Tailscale…", style = ShiinaType.Body, color = c.ink2,
-                    )
-                    is TailscaleNode.State.Login -> ShiinaButton(
-                        "Open sign-in",
-                        { open(context, ts.url) },
-                    )
-                    is TailscaleNode.State.Funnel -> {
-                        Text(
-                            "Signed in as ${ts.user}. Turn on Funnel for this machine in the Tailscale admin UI.",
-                            style = ShiinaType.Body, color = c.ink2,
-                        )
-                        if (ts.url.isNotEmpty()) {
-                            Spacer(Modifier.height(12.dp))
-                            ShiinaButton("Open Funnel", { open(context, ts.url) })
-                        }
+                    if (ts.url.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        ShiinaButton("Open Funnel", { open(context, ts.url) })
                     }
-                    is TailscaleNode.State.Ready -> {
-                        Text("Public address", style = ShiinaType.Caption, color = c.ink3)
-                        Text(ts.url, style = ShiinaType.Body, color = c.ink)
-                    }
-                    is TailscaleNode.State.Failed -> Text(
-                        ts.message, style = ShiinaType.Body, color = c.bad,
-                    )
                 }
-            }
-            if (holder.tailscale != null &&
-                holder.remoteMode == RemoteHostHolder.TAILSCALE_MODE &&
-                tailscaleState != TailscaleNode.State.Off
-            ) {
-                Text(
-                    "Sign out of Tailscale",
-                    style = ShiinaType.Body, color = c.bad,
-                    modifier = Modifier.padding(top = 12.dp).clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            holder.logoutTailscale()
-                            message = "Signed out; grants given to that address were revoked."
-                        }.padding(horizontal = 8.dp, vertical = 6.dp),
+                is TailscaleNode.State.Ready -> {
+                    Text("Public address", style = ShiinaType.Caption, color = c.ink3)
+                    Text(ts.url, style = ShiinaType.Body, color = c.ink)
+                }
+                is TailscaleNode.State.Failed -> Text(
+                    ts.message, style = ShiinaType.Body, color = c.bad,
                 )
             }
         }
-
-        GroupCard {
-            ListRow(
-                title = "Other ways to connect",
-                subtitle = "USB, Wi-Fi, self-hosted gateway",
-                icon = ShiinaIcons.Link,
-                first = true,
-                chevron = true,
-                onClick = onOpenComputer,
+        if (holder.tailscale != null &&
+            holder.remoteMode == RemoteHostHolder.TAILSCALE_MODE &&
+            tailscaleState != TailscaleNode.State.Off
+        ) {
+            Text(
+                "Sign out of Tailscale",
+                style = ShiinaType.Body, color = c.bad,
+                modifier = Modifier.padding(top = 12.dp).clip(RoundedCornerShape(10.dp))
+                    .clickable {
+                        holder.logoutTailscale()
+                        message = "Signed out; grants given to that address were revoked."
+                    }.padding(horizontal = 8.dp, vertical = 6.dp),
             )
         }
+    }
 
-        GroupLabel("Add a new AI")
-        val url = remoteMcp ?: localMcp
-        GroupCard(note = "Fill these into the AI's MCP settings. The token is recorded only when you copy it.") {
-            if (url == null) {
-                ListRow(
-                    title = "No address yet",
-                    subtitle = "Sign in above to get a public address, or start the local server on the computer page.",
-                    first = true,
-                    chevron = false,
-                )
-            } else {
-                ValueRow("Server URL", url, { copy("Server URL", url) })
-                ValueRow("Header name", ConnectInstructions.HEADER, { copy("Header name", ConnectInstructions.HEADER) })
-                ValueRow(
-                    title = "Header value",
-                    value = masked(token),
-                    onCopy = { token?.let { copy("Header value", ConnectInstructions.bearer(it), TokenClients.FROM_HEADER) } },
-                )
-                ValueRow("MCP config", "Address plus the Authorization header", {
-                    token?.let { copy("MCP config", holder.clientConfig(url, it), TokenClients.FROM_CONFIG) }
-                })
-            }
-        }
-        GroupCard(note = "The AI opens the address, signs in with this code and comes back authorized.") {
-            if (remoteMcp == null) {
-                ListRow(
-                    title = "Authorization code",
-                    subtitle = "This path needs the public address, so it needs remote access on.",
-                    first = true,
-                    chevron = false,
-                )
-            } else {
-                ValueRow("MCP address", remoteMcp, { copy("MCP address", remoteMcp) })
-                ListRow(
-                    title = "Authorization code",
-                    value = code.chunked(3).joinToString(" "),
-                    first = false,
-                    chevron = false,
-                    trailing = {
-                        RowPill("New code", {
-                            holder.oauth.newCode()
-                            message = "A new code is shown; the previous one no longer works."
-                        })
-                    },
-                )
-            }
-        }
-        GroupCard(note = "For AIs you talk to in a chat window.") {
+    GroupLabel("Add a new AI")
+    val url = remoteMcp ?: localMcp
+    GroupCard(note = "Fill these into the AI's MCP settings. The token is recorded only when you copy it.") {
+        if (url == null) {
+            ListRow(
+                title = "No address yet",
+                subtitle = "Sign in above to get a public address, or start the local server below.",
+                first = true,
+                chevron = false,
+            )
+        } else {
+            ValueRow("Server URL", url, { copy("Server URL", url) })
+            ValueRow("Header name", ConnectInstructions.HEADER, { copy("Header name", ConnectInstructions.HEADER) })
             ValueRow(
-                title = "Connection instructions",
-                value = "Address, token, and the rule to keep the token in a private file",
-                onCopy = {
-                    token?.let { copy("Connection instructions", holder.connectMessage(it), TokenClients.FROM_MESSAGE) }
+                title = "Header value",
+                value = masked(token),
+                onCopy = { token?.let { copy("Header value", ConnectInstructions.bearer(it), TokenClients.FROM_HEADER) } },
+            )
+            ValueRow("MCP config", "Address plus the Authorization header", {
+                token?.let { copy("MCP config", holder.clientConfig(url, it), TokenClients.FROM_CONFIG) }
+            })
+        }
+    }
+    GroupCard(note = "The AI opens the address, signs in with this code and comes back authorized.") {
+        if (remoteMcp == null) {
+            ListRow(
+                title = "Authorization code",
+                subtitle = "This path needs the public address, so it needs remote access on.",
+                first = true,
+                chevron = false,
+            )
+        } else {
+            ValueRow("MCP address", remoteMcp, { copy("MCP address", remoteMcp) })
+            ListRow(
+                title = "Authorization code",
+                value = code.chunked(3).joinToString(" "),
+                first = false,
+                chevron = false,
+                trailing = {
+                    RowPill("New code", {
+                        holder.oauth.newCode()
+                        message = "A new code is shown; the previous one no longer works."
+                    })
                 },
             )
         }
-        if (message != null) {
-            Text(
-                message!!, style = ShiinaType.Caption, color = c.ink2,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            )
-        }
-
-        GroupLabel("Connected AIs")
-        GroupCard(note = "Removing an AI revokes its access on this phone; it has to connect again.") {
-            val ais = connectedAis(oauthClients, tokenClients)
-            if (ais.isEmpty()) {
-                ListRow("No AI has connected yet", first = true, chevron = false)
-            } else {
-                ais.forEachIndexed { i, ai ->
-                    ListRow(
-                        title = ai.label,
-                        subtitle = ai.detail,
-                        first = i == 0,
-                        chevron = false,
-                        trailing = {
-                            RowDangerText("Remove", {
-                                when (ai.kind) {
-                                    ConnectedAiKind.Oauth -> {
-                                        holder.oauth.remove(ai.id)
-                                        message = "That AI's grant was revoked; it has to authorize again."
-                                    }
-                                    ConnectedAiKind.Token -> {
-                                        holder.removeTokenClient(ai.id)
-                                        message = "That AI's token no longer works. An AI using the old shared token disconnects everyone using it."
-                                    }
-                                }
-                            })
-                        }
-                    )
-                }
-            }
-        }
-
-        GroupLabel("What a connected AI can do here")
-        GroupCard {
-            holder.capabilities().filter { it.served }.forEachIndexed { i, row ->
-                ListRow(row.label, subtitle = row.detail, first = i == 0, chevron = false)
-            }
-        }
-
-        FooterNote(
-            "Capabilities come from the tools this build really serves; a capability that is not wired in is not " +
-                "listed. The USB and Wi-Fi switches live on the computer page.",
+    }
+    GroupCard(note = "For AIs you talk to in a chat window.") {
+        ValueRow(
+            title = "Connection instructions",
+            value = "Address, token, and the rule to keep the token in a private file",
+            onCopy = {
+                token?.let { copy("Connection instructions", holder.connectMessage(it), TokenClients.FROM_MESSAGE) }
+            },
         )
+    }
+
+    GroupLabel("Connected AIs")
+    GroupCard(note = "Removing an AI revokes its access on this phone; it has to connect again.") {
+        val ais = connectedAis(oauthClients, tokenClients)
+        if (ais.isEmpty()) {
+            ListRow("No AI has connected yet", first = true, chevron = false)
+        } else {
+            ais.forEachIndexed { i, ai ->
+                ListRow(
+                    title = ai.label,
+                    subtitle = ai.detail,
+                    first = i == 0,
+                    chevron = false,
+                    trailing = {
+                        RowDangerText("Remove", {
+                            when (ai.kind) {
+                                ConnectedAiKind.Oauth -> {
+                                    holder.oauth.remove(ai.id)
+                                    message = "That AI's grant was revoked; it has to authorize again."
+                                }
+                                ConnectedAiKind.Token -> {
+                                    holder.removeTokenClient(ai.id)
+                                    message = "That AI's token no longer works. An AI using the old shared token disconnects everyone using it."
+                                }
+                            }
+                        })
+                    }
+                )
+            }
+        }
     }
 }
 

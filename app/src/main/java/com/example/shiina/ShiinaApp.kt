@@ -1027,7 +1027,6 @@ fun ShiinaRoot() {
                                         "mini" -> pushFromDrawer(Route.MiniApps, "")
                                         "calls" -> pushFromDrawer(Route.Calls, "")
                                         "teach" -> pushFromDrawer(Route.Teach, "")
-                                        "companion" -> pushFromDrawer(Route.Companion, "")
                                         // A5: unknown drawer keys land on Settings instead of a placeholder page.
                                         else -> pushFromDrawer(Route.Settings, "")
                                     }
@@ -1093,27 +1092,16 @@ fun ShiinaRoot() {
                         // Route.Files mount's param handling).
                         onOpenDirectory = { push(Route.Files, it) },
                     )
-                    Route.Companion -> com.example.shiina.companion.CompanionRoot(
-                        onBack = { pop() },
-                        remoteHost = remoteHost,
-                        onOpenRelay = { push(Route.Relay) },
-                        onOpenComputer = { push(Route.Computer) },
-                    )
-                    Route.Relay -> com.example.shiina.mcpbridge.RelayRoot(
-                        onBack = { pop() },
-                        remoteHost = remoteHost,
-                    )
-                    Route.Computer -> com.example.shiina.mcpbridge.ComputerRoot(
-                        onBack = { pop() },
-                        onOpenTaskLog = { push(Route.McpTaskLog) },
-                        remoteHost = remoteHost,
-                        onOpenConnectAi = { push(Route.ConnectAi) },
-                    )
-                    Route.ConnectAi -> com.example.shiina.mcpbridge.ConnectAiRoot(
-                        onBack = { pop() },
-                        holder = remoteHost,
-                        onOpenComputer = { push(Route.Computer) },
-                    )
+                    // Connect hub (checklist #84/#103/#104/#105): all four former
+                    // pages mount the one hub; the route enums stay as aliases
+                    // so deep links / open_* commands keep resolving.
+                    Route.Companion, Route.Relay, Route.Computer, Route.ConnectAi ->
+                        com.example.shiina.mcpbridge.ConnectHubRoot(
+                            onBack = { pop() },
+                            remoteHost = remoteHost,
+                            onOpenTaskLog = { push(Route.McpTaskLog) },
+                            settingsState = settings,
+                        )
                     Route.McpTaskLog -> com.example.shiina.mcpbridge.McpTaskLogRoot(
                         onBack = { pop() },
                     )
@@ -1259,6 +1247,10 @@ fun ShiinaRoot() {
                             onOpenAddProvider = { push(Route.AddProvider) },
                             onOpenFeature = { key -> push(Route.Feature, key) },
                             onOpenDirectory = { push(Route.Files, it) },
+                            // Connect hub: the Feature CONNECT/COMPUTER pages
+                            // mount the same hub (with holder + task log).
+                            remoteHost = remoteHost,
+                            onOpenTaskLog = { push(Route.McpTaskLog) },
                         )
                     }
                     // Drawer destinations whose screens are built by other

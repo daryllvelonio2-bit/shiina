@@ -779,7 +779,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Low — nothing to collapse.
 
-- [ ] 84. Connect a computer / Computer access — `Feature.CONNECT`/`Feature.COMPUTER` → `ConnectComputerPage` (`settings/FeaturePages.kt`) and `Route.Computer` → `ComputerRoot` (`mcpbridge/ComputerRoot.kt`)
+- [x] 84. Connect a computer / Computer access — `Feature.CONNECT`/`Feature.COMPUTER` and `Route.Computer` → `ConnectHubRoot` (`mcpbridge/ConnectHubRoot.kt`), Computer section (`mcpbridge/ComputerRoot.kt` `ComputerSection`)  <!-- done: hub dedupe #84/#103/#104/#105; former `ConnectComputerPage`/`ComputerRoot` pages removed, facts+commands now hub sections -->
   - Purpose: prepare phone-side computer control (debug state, pairing, manual commands).
   - Current flow: two screens — Feature page (device debug states, pairing commands, copy helpers) and ComputerRoot (preference-only banner "gates nothing", "Use from other AIs" entry, developer-option status cards, manual `adb pair`/`adb connect` commands, link to task log); both repeat PhoneSetup (#3) and Developer options (#86) facts.
   - Friction: triple placement — debug/pairing guidance exists in #3, here, and #86; ComputerRoot honestly says its preference gates nothing while presenting as a control page (dead-end-feeling).
@@ -933,7 +933,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
 
 ## Companion, relay, connect-AI
 
-- [ ] 103. CLI companion — `Route.Companion` → `CompanionRoot` (`companion/CompanionRoot.kt`)
+- [x] 103. CLI companion — `Route.Companion` → `ConnectHubRoot` (`mcpbridge/ConnectHubRoot.kt`), companion section (`companion/CompanionRoot.kt` `CompanionSection`)  <!-- done: hub dedupe #84/#103/#104/#105; standalone page removed, token/LAN/port/probe/install now hub sections; drawer item removed -->
   - Purpose: expose this phone's task API to a computer CLI/skill.
   - Current flow: Access token (masked, Rotate), LAN-access switch, Port field (1024–65535, applies next start) + Set, LAN URL + Copy connect command, transport-health/probe status, install section (CLI + Skill folder copy/layout), local server Start/Stop with bound-port/recent-clients facts, links to Relay and Computer pages.
   - Friction: button cluster — token, network, port, copy, install, server controls and two outbound links share one page; port change needs a restart caveat mid-form; "No server holder was passed" honest-but-dead states appear when host wiring is absent.
@@ -941,7 +941,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: token rotation invalidates clients — keep its confirm/visibility; LAN bind warning copy must stay.
   - Priority: High — developer-facing but the densest button cluster outside #54.
 
-- [ ] 104. Relay — `Route.Relay` → `RelayRoot` (`mcpbridge/RelayRoot.kt`)
+- [x] 104. Relay — `Route.Relay` → `ConnectHubRoot` (`mcpbridge/ConnectHubRoot.kt`), relay section (`mcpbridge/RelayRoot.kt` `RelaySection`)  <!-- done: hub dedupe #84/#103/#104/#105; duplicate Local-server card removed, hub carries the one card -->
   - Purpose: pair this phone with a self-hosted gateway.
   - Current flow: Gateway field, Pair token field, Device name, Pair action (gateway pair call, sealed result), status/probe facts, local-server facts repeated from #103.
   - Friction: overlaps #103's server-status section verbatim in purpose; pairing code entry is a bare field with failure text as the only guidance.
@@ -949,7 +949,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: pair tokens are credentials — keep sealed handling and explicit Pair action.
   - Priority: Med — merge candidate with #103.
 
-- [ ] 105. Use from other AIs — `Route.ConnectAi` (drawer "connect") → `ConnectAiRoot` (`mcpbridge/ConnectAiRoot.kt`)
+- [x] 105. Use from other AIs — `Route.ConnectAi` (drawer "connect") → `ConnectHubRoot` (`mcpbridge/ConnectHubRoot.kt`), connect-AI section (`mcpbridge/ConnectAiRoot.kt` `ConnectAiSection`)  <!-- done: hub dedupe #84/#103/#104/#105; drawer "connect" is now the one hub page; route enum retained as alias -->
   - Purpose: let external AIs (Claude Code, claude.ai, etc.) hand tasks to this phone.
   - Current flow: Tailscale path (Sign in / Open sign-in / Open Funnel / Sign out, public address shown), "Other ways" (USB/Wi-Fi/gateway), Add-a-new-AI form (header value, Authorization code; needs public address + remote access on), Connection instructions, Connected AIs list with Remove, capabilities list; repeated "No server holder was passed" caveats.
   - Friction: three connection paths (Tailscale, USB/Wi-Fi, gateway) presented as parallel full flows; the add-AI form's prerequisites are stated after the fields; capabilities list appears on both this page and ComputerRoot (#84).

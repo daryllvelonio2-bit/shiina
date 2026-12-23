@@ -218,7 +218,9 @@ val DRAWER_NAV_MORE = listOf(
     DrawerNavItem("mini", "Mini apps", ShiinaIcons.Cube),
     DrawerNavItem("calls", "AI calls", ShiinaIcons.Handset),
     DrawerNavItem("teach", "Teach Shiina", ShiinaIcons.Hand),
-    DrawerNavItem("companion", "CLI companion", ShiinaIcons.Monitor),
+    // Connect hub (#84/#103/#104/#105): "CLI companion" left the drawer; the
+    // "connect" item (Use from other AIs) is now the one hub page. Saved
+    // orders containing "companion" drop it safely (unknown keys drop out).
 )
 
 private val DRAWER_NAV_BY_KEY: Map<String, DrawerNavItem> =

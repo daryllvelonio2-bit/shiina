@@ -30,10 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import com.example.shiina.backup.BackupEngine
 import com.example.shiina.backup.BackupInfo
 import com.example.shiina.backup.BackupScreen
@@ -64,11 +61,7 @@ import com.example.shiina.skills.SkillsRoot
 import com.example.shiina.update.UpdateMirrorsRoot
 import com.example.shiina.update.UpdateAppPage
 import com.example.shiina.update.UpdateRootSection
-import com.example.shiina.setup.PhoneSetupPorts
-import com.example.shiina.setup.copyToClipboard
 import com.example.shiina.setup.developerOptionsOn
-import com.example.shiina.setup.readPhoneChecks
-import com.example.shiina.setup.usbStartCommands
 import com.example.shiina.setup.wirelessDebuggingState
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.Dispatchers
@@ -181,6 +174,10 @@ fun FeaturePage(
     onOpenFeature: ((String) -> Unit)? = null,
     /** DeviceDirectories rows open in Files (SAF tree URI / absolute path); null = rows inert. */
     onOpenDirectory: ((String) -> Unit)? = null,
+    /** Connect hub (#84/#103/#104/#105): the holder the hub's server card and sections read; null = honest no-holder state. */
+    remoteHost: com.example.shiina.remoteapp.RemoteHostHolder? = null,
+    /** Connect hub: the computer task-log entry; null = entry hidden. */
+    onOpenTaskLog: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     when (feature) {
@@ -221,7 +218,12 @@ fun FeaturePage(
         Feature.LANGUAGE -> LanguagePickerPage(state, onBack)
         Feature.FLOATING -> CapsuleSettingsHostPage(onBack)
         Feature.CAPSULE_SETTINGS -> CapsuleSettingsRoot(onBack)
-        Feature.CONNECT -> ConnectComputerPage(context, state, onBack)
+        Feature.CONNECT -> com.example.shiina.mcpbridge.ConnectHubRoot(
+            onBack = onBack,
+            remoteHost = remoteHost,
+            onOpenTaskLog = onOpenTaskLog,
+            settingsState = state,
+        )
         // P227: ProactiveRoot supersets the old toggle (same persisted switch
         // + runtime cleanup transition, live producer state, diagnostics).
         Feature.NOTIFICATIONS -> com.example.shiina.settings2.ProactiveRoot(onBack = onBack)
@@ -260,7 +262,12 @@ fun FeaturePage(
         Feature.FOLDER -> com.example.shiina.settings2.DeviceDirectoriesRoot(onBack = onBack, title = Feature.FOLDER, onOpenDirectory = onOpenDirectory)
         Feature.DEVICE_DIRECTORIES -> com.example.shiina.settings2.DeviceDirectoriesRoot(onBack = onBack, onOpenDirectory = onOpenDirectory)
         Feature.BACKUP -> BackupPage(context, onBack)
-        Feature.COMPUTER -> ConnectComputerPage(context, state, onBack)
+        Feature.COMPUTER -> com.example.shiina.mcpbridge.ConnectHubRoot(
+            onBack = onBack,
+            remoteHost = remoteHost,
+            onOpenTaskLog = onOpenTaskLog,
+            settingsState = state,
+        )
         Feature.SHIZUKU -> ShizukuPage(context, onBack)
         Feature.ROOT -> com.example.shiina.settings.ui.RootScreen(onBack = onBack)
         Feature.MESSAGING -> com.example.shiina.channels.ChannelSetupRoot(onBack)
@@ -674,86 +681,10 @@ private fun AdvancedModelPage(context: Context, state: SettingsState, onBack: ()
     }
 }
 
-@Composable
-private fun ConnectComputerPage(context: Context, state: SettingsState, onBack: () -> Unit) {
-    // A40: real device pairing state from PhoneSetupFlow's live checks; the
-    // pairing-code flow itself needs the built-in helper (P202), so this page
-    // shows the honest state plus the copyable manual commands PhoneSetupFlow
-    // already owns (usbStartCommands/copyToClipboard) — not duplicates.
-    var checks by remember(context) { mutableStateOf(readPhoneChecks(context)) }
-    val owner = LocalLifecycleOwner.current
-    DisposableEffect(owner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) checks = readPhoneChecks(context)
-        }
-        owner.lifecycle.addObserver(observer)
-        onDispose { owner.lifecycle.removeObserver(observer) }
-    }
-    var on by remember(context) { mutableStateOf(SettingsPrefs.getConnectComputer(context)) }
-    val pairingPort = remember(context) { PhoneSetupPorts.lastPairingPort(context) }
-    val connectPort = remember(context) { PhoneSetupPorts.lastConnectPort(context) }
-    val phone = remember(context) { com.example.shiina.cap.phone.PhoneServices.of(context) }
-    val usbCommand = remember(context) { phone.shellManager.usbScript.command() }
-    val shellStatus by phone.shellManager.engine.status.collectAsState()
-    PlainPage(title = Feature.CONNECT, onBack = onBack) {
-        GroupCard {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(Feature.CONNECT, style = ShiinaType.Body, color = LocalShiinaColors.current.ink)
-                    Text(
-                        "Preference only; the helper connects over wireless debugging, root, Shizuku, or the USB command below.",
-                        style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
-                    )
-                }
-                ShiinaSwitch(on, { on = it; SettingsPrefs.setConnectComputer(context, it); state.connectComputer = it })
-            }
-        }
-        GroupLabel("This phone")
-        GroupCard {
-            ListRow("Developer options", value = if (checks.developerOptions) "On" else "Off", chevron = false, first = true)
-            ListRow("USB debugging", value = if (checks.usbDebugging) "On" else "Off", chevron = false)
-            ListRow(
-                "Wireless debugging",
-                value = when (checks.wirelessDebugging) {
-                    true -> "On"
-                    false -> "Off"
-                    null -> "Unknown"
-                },
-                chevron = false,
-            )
-            ListRow("Accessibility service", value = if (checks.accessibility) "On" else "Off", chevron = false)
-            if (pairingPort != null) ListRow("Last pairing port", value = pairingPort.toString(), chevron = false)
-            if (connectPort != null) ListRow("Last connect port", value = connectPort.toString(), chevron = false)
-            ListRow(
-                "Pairing",
-                subtitle = when (shellStatus) {
-                    com.example.shiina.core.device.shell.BuiltinShellStatus.Running -> "Paired and connected. Pair again from Phone control setup if needed."
-                    com.example.shiina.core.device.shell.BuiltinShellStatus.NotPaired -> "Not paired yet. Open Phone control setup to pair with a code, or run the USB start command below."
-                    else -> "Pairing happens in Phone control setup (code via notification or auto-read). Manual path: Wireless debugging › Pair device with pairing code."
-                },
-                value = when (shellStatus) {
-                    com.example.shiina.core.device.shell.BuiltinShellStatus.Running -> "Paired"
-                    else -> "Not paired"
-                },
-                chevron = false,
-            )
-        }
-        GroupLabel("Start from a computer (USB)")
-        GroupCard {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(usbCommand, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink)
-                Spacer(Modifier.height(10.dp))
-                ShiinaButton("Copy commands", { copyToClipboard(context, "adb commands", usbCommand) }, large = false)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Run on a computer with the phone connected by cable. After “Allow USB debugging?” (tick “Always allow”), Shiina restarts the helper by itself until the phone restarts.",
-                    style = ShiinaType.Hint, color = LocalShiinaColors.current.ink3,
-                )
-            }
-        }
-        FooterNote("Switches tell the truth: they are re-read from the device whenever this page resumes.")
-    }
-}
+// Connect hub (#84/#103/#104/#105): the former ConnectComputerPage body is
+// removed (dead duplicate) — CONNECT/COMPUTER mount ConnectHubRoot above,
+// whose ComputerSection carries these facts and commands.
+
 
 // A40: the former DeveloperOptionsPage body is removed (dead duplicate).
 // Feature.DEV mounts DeveloperOptionsRoot (diagnostics/) above; the

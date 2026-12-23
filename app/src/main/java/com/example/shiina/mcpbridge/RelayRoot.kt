@@ -30,12 +30,9 @@ import com.example.shiina.core.remote.RelayGateway
 import com.example.shiina.core.remote.RelayPairing
 import com.example.shiina.core.remote.RelayState
 import com.example.shiina.remoteapp.RemoteHostHolder
-import com.example.shiina.remoteapp.RemoteHostStart
-import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
-import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.RowPill
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
@@ -47,12 +44,11 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * P205: relay/companion config CRUD + real reachability probe.
- *
- * Start/stop: ShiinaApp holds the one [RemoteHostHolder] over the live
- * ChatState (auto-start attempt at composition) and mounts it here as
- * [remoteHost]; the Local server card then shows real status with
- * Start/Stop.
+ * Gateway-pairing section of the Connect hub (checklist #104, folded into
+ * the hub with #84/#103/#105): relay/companion config CRUD + real
+ * reachability probe. The standalone Relay page wrapper is gone (all four
+ * routes mount the hub); on-disk format, sealed handling, and the Pair
+ * action are unchanged.
  *
  * Pairing + forwarding (host wiring): the Pair button calls core
  * `RelayGateway.pair(code)` with the gateway origin + code typed here
@@ -60,12 +56,18 @@ import java.util.Locale
  * pair-token field stays a saved-config view, not a pairing input).
  * The core relay client forwarding requests into
  * `remoteHost.handle(...)` is owned by the holder (app lifetime, not
- * this page's composition); this page re-syncs it on Save/Pair and
+ * this page's composition); this section re-syncs it on Save/Pair and
  * shows its real [RelayState] in Status. Without a mounted holder the
- * client never starts and both cards say so.
+ * client never starts and Status says so.
+ *
+ * The duplicate Local server card is gone — the hub owns the one shared
+ * card over the same [RemoteHostHolder].
+ *
+ * Emits into a plain column; [onMessage] surfaces this section's feedback
+ * on the hub.
  */
 @Composable
-fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
+fun RelaySection(remoteHost: RemoteHostHolder?, onMessage: (String?) -> Unit) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
     val scope = rememberCoroutineScope()
@@ -75,14 +77,12 @@ fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
     var token by remember(context) { mutableStateOf(config.pairToken.orEmpty()) }
     var probing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    var hostTick by remember { mutableStateOf(0) }
-    var hostBusy by remember { mutableStateOf(false) }
     var pairCode by remember { mutableStateOf("") }
     var pairingBusy by remember { mutableStateOf(false) }
     var relayState by remember { mutableStateOf(RelayState.Off) }
     // P203: the forwarding client is holder-owned (app lifetime, started
     // by ShiinaApp from the saved config and re-synced on Save/Pair
-    // below); this page only observes its state.
+    // below); this section only observes its state.
     androidx.compose.runtime.LaunchedEffect(remoteHost) {
         remoteHost?.relayState?.collect { relayState = it }
     }
@@ -101,264 +101,182 @@ fun RelayRoot(onBack: () -> Unit, remoteHost: RemoteHostHolder? = null) {
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
 
-    PlainPage(title = "Relay", onBack = onBack) {
-        GroupLabel("Gateway")
-        GroupCard {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                RelayField("Gateway URL", gateway, "https://relay.example.com") { gateway = it }
-                RelayField("Device name", deviceName, "This phone") { deviceName = it }
-                RelayField("Pair token (sealed)", token, "Paste the device token", password = true) {
-                    token = it
-                }
-                RelayField("Pairing code", pairCode, "Code shown by the gateway") { pairCode = it }
-                Text(
-                    "Pairing calls the gateway with this code (core RelayGateway.pair) and seals " +
-                        "the returned device token on this phone (SecretEnvelope + AndroidKeyStore). " +
-                        "The pair-token field above is the saved config view; the code is never stored.",
-                    style = ShiinaType.Hint, color = c.ink3,
-                    modifier = Modifier.padding(top = 4.dp),
+    androidx.compose.runtime.LaunchedEffect(message) { onMessage(message) }
+
+    GroupLabel("Self-hosted gateway (relay)")
+    GroupCard {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            RelayField("Gateway URL", gateway, "https://relay.example.com") { gateway = it }
+            RelayField("Device name", deviceName, "This phone") { deviceName = it }
+            RelayField("Pair token (sealed)", token, "Paste the device token", password = true) {
+                token = it
+            }
+            RelayField("Pairing code", pairCode, "Code shown by the gateway") { pairCode = it }
+            Text(
+                "Pairing calls the gateway with this code (core RelayGateway.pair) and seals " +
+                    "the returned device token on this phone (SecretEnvelope + AndroidKeyStore). " +
+                    "The pair-token field above is the saved config view; the code is never stored.",
+                style = ShiinaType.Hint, color = c.ink3,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            Spacer(Modifier.height(10.dp))
+            Row {
+                RowPill(
+                    "Save",
+                    {
+                        val next = RelayConfig(
+                            gatewayUrl = gateway.trim(),
+                            deviceName = deviceName.trim(),
+                            pairToken = token.trim().takeIf { it.isNotBlank() },
+                            lastProbeAtMs = config.lastProbeAtMs,
+                            lastProbeResult = config.lastProbeResult,
+                        )
+                        val ok = RelayStore.save(context, next)
+                        config = if (ok) next else config
+                        // P203: re-sync the holder-owned relay client.
+                        if (ok) remoteHost?.syncRelay(
+                            next.pairToken?.let { RelayPairing(next.gatewayUrl, it) },
+                        )
+                        message = if (ok) "Saved relay config." else "Could not seal the token; nothing was written."
+                    },
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.height(10.dp))
-                Row {
-                    RowPill(
-                        "Save",
-                        {
-                            val next = RelayConfig(
-                                gatewayUrl = gateway.trim(),
-                                deviceName = deviceName.trim(),
-                                pairToken = token.trim().takeIf { it.isNotBlank() },
-                                lastProbeAtMs = config.lastProbeAtMs,
-                                lastProbeResult = config.lastProbeResult,
-                            )
-                            val ok = RelayStore.save(context, next)
-                            config = if (ok) next else config
-                            // P203: re-sync the holder-owned relay client.
-                            if (ok) remoteHost?.syncRelay(
-                                next.pairToken?.let { RelayPairing(next.gatewayUrl, it) },
-                            )
-                            message = if (ok) "Saved relay config." else "Could not seal the token; nothing was written."
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    RowPill(
-                        if (pairingBusy) "Pairing\u2026" else "Pair",
-                        {
-                            val code = pairCode.trim()
-                            val origin = gateway.trim()
-                            if (origin.isBlank() || code.length !in 8..64) {
-                                message = "Enter the gateway URL and a pairing code (8\u201364 characters)."
-                                return@RowPill
-                            }
-                            pairingBusy = true
-                            scope.launch {
-                                val outcome = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        RelayGateway(RelayGateway.parse(origin), RelayGateway.http())
-                                            .pair(code)
-                                    }
+                Spacer(Modifier.width(8.dp))
+                RowPill(
+                    if (pairingBusy) "Pairing\u2026" else "Pair",
+                    {
+                        val code = pairCode.trim()
+                        val origin = gateway.trim()
+                        if (origin.isBlank() || code.length !in 8..64) {
+                            message = "Enter the gateway URL and a pairing code (8\u201364 characters)."
+                            return@RowPill
+                        }
+                        pairingBusy = true
+                        scope.launch {
+                            val outcome = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    RelayGateway(RelayGateway.parse(origin), RelayGateway.http())
+                                        .pair(code)
                                 }
-                                pairingBusy = false
-                                outcome.fold(
-                                    onSuccess = { paired ->
-                                        val next = RelayConfig(
-                                            gatewayUrl = paired.gateway,
-                                            deviceName = deviceName.trim(),
-                                            pairToken = paired.deviceToken,
-                                            lastProbeAtMs = config.lastProbeAtMs,
-                                            lastProbeResult = config.lastProbeResult,
-                                        )
-                                        if (RelayStore.save(context, next)) {
-                                            config = RelayStore.load(context)
-                                            gateway = config.gatewayUrl
-                                            deviceName = config.deviceName
-                                            token = config.pairToken.orEmpty()
-                                            pairCode = ""
-                                            // P203: start the holder-owned relay client now.
-                                            remoteHost?.syncRelay(RelayPairing(paired.gateway, paired.deviceToken))
-                                            message = "Paired with the gateway; the relay connection is starting."
-                                        } else {
-                                            message = "Paired, but the device token could not be sealed — nothing was saved. Pair again."
-                                        }
-                                    },
-                                    onFailure = { e ->
-                                        if (e is kotlinx.coroutines.CancellationException) throw e
-                                        message = when (e) {
-                                            is RelayGateway.Failure -> when {
-                                                e.unauthorized -> "The gateway rejected that pairing code."
-                                                e.rateLimited -> "The gateway rate-limited pairing; wait, then retry."
-                                                else -> "Pairing failed: the gateway request failed."
-                                            }
-                                            is IllegalArgumentException ->
-                                                "Pairing failed: ${e.message ?: "bad gateway URL or code"}"
-                                            else -> "Pairing failed: ${e.message ?: e.javaClass.simpleName}"
-                                        }
-                                    },
-                                )
                             }
-                        },
-                        enabled = !pairingBusy && gateway.isNotBlank() && pairCode.trim().length in 8..64,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                            pairingBusy = false
+                            outcome.fold(
+                                onSuccess = { paired ->
+                                    val next = RelayConfig(
+                                        gatewayUrl = paired.gateway,
+                                        deviceName = deviceName.trim(),
+                                        pairToken = paired.deviceToken,
+                                        lastProbeAtMs = config.lastProbeAtMs,
+                                        lastProbeResult = config.lastProbeResult,
+                                    )
+                                    if (RelayStore.save(context, next)) {
+                                        config = RelayStore.load(context)
+                                        gateway = config.gatewayUrl
+                                        deviceName = config.deviceName
+                                        token = config.pairToken.orEmpty()
+                                        pairCode = ""
+                                        // P203: start the holder-owned relay client now.
+                                        remoteHost?.syncRelay(RelayPairing(paired.gateway, paired.deviceToken))
+                                        message = "Paired with the gateway; the relay connection is starting."
+                                    } else {
+                                        message = "Paired, but the device token could not be sealed \u2014 nothing was saved. Pair again."
+                                    }
+                                },
+                                onFailure = { e ->
+                                    if (e is kotlinx.coroutines.CancellationException) throw e
+                                    message = when (e) {
+                                        is RelayGateway.Failure -> when {
+                                            e.unauthorized -> "The gateway rejected that pairing code."
+                                            e.rateLimited -> "The gateway rate-limited pairing; wait, then retry."
+                                            else -> "Pairing failed: the gateway request failed."
+                                        }
+                                        is IllegalArgumentException ->
+                                            "Pairing failed: ${e.message ?: "bad gateway URL or code"}"
+                                        else -> "Pairing failed: ${e.message ?: e.javaClass.simpleName}"
+                                    }
+                                },
+                            )
+                        }
+                    },
+                    enabled = !pairingBusy && gateway.isNotBlank() && pairCode.trim().length in 8..64,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row {
+                RowPill(
+                    if (probing) "Probing\u2026" else "Probe gateway",
+                    {
+                        if (probing) return@RowPill
+                        probing = true
+                        message = null
+                        val url = gateway.trim()
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) { RelayProbe.probe(url) }
+                            val at = System.currentTimeMillis()
+                            withContext(Dispatchers.IO) {
+                                RelayStore.recordProbe(context, at, result)
+                            }
+                            config = RelayStore.load(context)
+                            probing = false
+                            message = result
+                        }
+                    },
+                    enabled = !probing,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (message != null) {
                 Spacer(Modifier.height(8.dp))
-                Row {
-                    RowPill(
-                        if (probing) "Probing\u2026" else "Probe gateway",
-                        {
-                            if (probing) return@RowPill
-                            probing = true
-                            message = null
-                            val url = gateway.trim()
-                            scope.launch {
-                                val result = withContext(Dispatchers.IO) { RelayProbe.probe(url) }
-                                val at = System.currentTimeMillis()
-                                withContext(Dispatchers.IO) {
-                                    RelayStore.recordProbe(context, at, result)
-                                }
-                                config = RelayStore.load(context)
-                                probing = false
-                                message = result
-                            }
-                        },
-                        enabled = !probing,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (message != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(message!!, style = ShiinaType.Caption, color = c.ink2)
-                }
+                Text(message!!, style = ShiinaType.Caption, color = c.ink2)
             }
         }
+    }
 
-        GroupLabel("Status")
-        GroupCard {
-            ListRow(
-                "Gateway",
-                value = gateway.ifBlank { "Not configured" },
-                chevron = false, first = true,
-            )
-            ListRow(
-                "Device name",
-                value = deviceName.ifBlank { "—" },
-                chevron = false,
-            )
-            ListRow(
-                "Pair token",
-                value = if (token.isBlank()) "Not saved" else "Saved (sealed)",
-                chevron = false,
-            )
-            ListRow(
-                "Relay connection",
-                value = when {
-                    remoteHost == null -> "No server holder mounted"
-                    config.pairToken.isNullOrBlank() -> "Not paired"
-                    else -> when (relayState) {
-                        RelayState.Off -> "Off"
-                        RelayState.Connecting -> "Connecting"
-                        RelayState.Online -> "Online"
-                        RelayState.Offline -> "Offline (reconnecting)"
-                        RelayState.Unauthorized -> "Unauthorized — pair again"
-                        RelayState.Incompatible -> "Incompatible gateway"
-                    }
-                },
-                chevron = false,
-            )
-            ListRow(
-                "Last probe",
-                value = config.lastProbeAtMs?.let { formatRelayTime(it) } ?: "Not probed",
-                chevron = false,
-            )
-            if (!config.lastProbeResult.isNullOrBlank()) {
-                Text(
-                    config.lastProbeResult!!, style = ShiinaType.Caption, color = c.ink3,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-        }
-
-        GroupLabel("Local server")
-        GroupCard {
-            if (remoteHost == null) {
-                Text(
-                    "No server holder was passed to this page, so nothing is " +
-                        "started or stopped from here. The host (ShiinaApp) holds " +
-                        "the one RemoteHostHolder over the live chat; when it " +
-                        "mounts it here, Start/Stop and live status appear below.",
-                    style = ShiinaType.Body, color = c.ink3,
-                    modifier = Modifier.padding(16.dp),
-                )
-            } else {
-                @Suppress("UNUSED_EXPRESSION") hostTick
-                ListRow(
-                    "Server",
-                    value = if (remoteHost.running) "Running" else "Stopped",
-                    first = true, chevron = false,
-                )
-                ListRow(
-                    "Bound port",
-                    value = if (remoteHost.running) remoteHost.boundPort.toString() else "—",
-                    chevron = false,
-                )
-                ListRow(
-                    "Recent clients (10 min)",
-                    value = remoteHost.activity.recentClients.toString(),
-                    chevron = false,
-                )
-                ListRow(
-                    "Last request",
-                    value = remoteHost.activity.lastRequestAtMs?.let { formatRelayTime(it) } ?: "None yet",
-                    chevron = false,
-                )
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Row {
-                        RowPill(
-                            "Start server",
-                            {
-                                if (hostBusy) return@RowPill
-                                hostBusy = true
-                                scope.launch {
-                                    val result = withContext(Dispatchers.IO) { remoteHost.start() }
-                                    message = when (result) {
-                                        is RemoteHostStart.Started ->
-                                            "Server started on port ${result.port}."
-                                        is RemoteHostStart.AlreadyRunning ->
-                                            "Server already running on port ${result.port}."
-                                        is RemoteHostStart.Refused ->
-                                            "Not started: ${result.message}"
-                                        is RemoteHostStart.BindFailed ->
-                                            "Bind failed: ${result.message}"
-                                    }
-                                    hostTick++
-                                    hostBusy = false
-                                }
-                            },
-                            enabled = !hostBusy && !remoteHost.running,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        RowPill(
-                            "Stop server",
-                            {
-                                if (hostBusy) return@RowPill
-                                hostBusy = true
-                                scope.launch {
-                                    withContext(Dispatchers.IO) { remoteHost.stop() }
-                                    message = "Server stopped."
-                                    hostTick++
-                                    hostBusy = false
-                                }
-                            },
-                            enabled = !hostBusy && remoteHost.running,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+    GroupLabel("Gateway status")
+    GroupCard {
+        ListRow(
+            "Gateway",
+            value = gateway.ifBlank { "Not configured" },
+            chevron = false, first = true,
+        )
+        ListRow(
+            "Device name",
+            value = deviceName.ifBlank { "\u2014" },
+            chevron = false,
+        )
+        ListRow(
+            "Pair token",
+            value = if (token.isBlank()) "Not saved" else "Saved (sealed)",
+            chevron = false,
+        )
+        ListRow(
+            "Relay connection",
+            value = when {
+                remoteHost == null -> "No server holder mounted"
+                config.pairToken.isNullOrBlank() -> "Not paired"
+                else -> when (relayState) {
+                    RelayState.Off -> "Off"
+                    RelayState.Connecting -> "Connecting"
+                    RelayState.Online -> "Online"
+                    RelayState.Offline -> "Offline (reconnecting)"
+                    RelayState.Unauthorized -> "Unauthorized \u2014 pair again"
+                    RelayState.Incompatible -> "Incompatible gateway"
                 }
-            }
+            },
+            chevron = false,
+        )
+        ListRow(
+            "Last probe",
+            value = config.lastProbeAtMs?.let { formatRelayTime(it) } ?: "Not probed",
+            chevron = false,
+        )
+        if (!config.lastProbeResult.isNullOrBlank()) {
+            Text(
+                config.lastProbeResult!!, style = ShiinaType.Caption, color = c.ink3,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
         }
-
-        FooterNote("Probe is a real HTTP GET to the gateway origin; the result code or error is shown verbatim.")
     }
 }
 
