@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.PlainPage
@@ -207,7 +208,9 @@ fun VideoGenRoot(
             )
 
             // Progress text comes ONLY from provider.stage. No % is ever shown.
-            if (busy || stage == VideoGenStage.Submitted || stage == VideoGenStage.Queued || stage == VideoGenStage.Running) {
+            // Queued is also the idle stage (the port starts there), so it is
+            // meaningful only while a generation is actually running.
+            if (busy || stage == VideoGenStage.Submitted || stage == VideoGenStage.Running) {
                 Text(
                     "Status: ${stageLabel(stage)}",
                     style = ShiinaType.Caption, color = c.ink2,
@@ -236,7 +239,6 @@ fun VideoGenRoot(
                         val meta = buildList {
                             result.durationMs?.let { add("${it / 1000}s") }
                             if (result.width > 0 && result.height > 0) add("${result.width}×${result.height}")
-                            result.file?.let { add(it.name) }
                         }
                         if (meta.isNotEmpty()) {
                             Spacer(Modifier.height(6.dp))
@@ -286,10 +288,7 @@ fun VideoGenRoot(
                 }
             }
         }
-        Text(
-            "Your generated videos are saved on this device.",
-            style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp),
-        )
+        FooterNote("Your generated videos are saved on this device.")
     }
 }
 
@@ -364,18 +363,21 @@ private fun VideoHistoryRowView(row: VideoHistoryRow) {
     val date = remember(row.createdAtMs) {
         if (row.createdAtMs > 0) SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(row.createdAtMs)) else ""
     }
+    // One lightweight row per history entry (#59 parity): prompt + date and
+    // the intrinsic video choices it was made with. The file itself plays in
+    // the Result card above (the newest result already autoplays there), so
+    // embedding a VideoView per row only duplicated playback; Open externally
+    // stays for older rows. The device path is never shown — "missing" says
+    // everything it said.
     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
         Text(row.prompt.ifBlank { "(video)" }, style = ShiinaType.Body, color = c.ink, maxLines = 2)
         Text(
-            listOf(date, "${row.durationSec}s", row.aspect, row.resolution, row.path)
+            listOf(date, "${row.durationSec}s", row.aspect, row.resolution)
                 .filter { it.isNotBlank() }.joinToString(" · "),
             style = ShiinaType.Hint, color = c.ink3, maxLines = 1,
         )
         Spacer(Modifier.height(6.dp))
         if (file.isFile) {
-            Spacer(Modifier.height(8.dp))
-            VideoPreview(VideoGenResult(file = file))
-            Spacer(Modifier.height(6.dp))
             ShiinaButton(
                 text = "Open externally",
                 large = false,

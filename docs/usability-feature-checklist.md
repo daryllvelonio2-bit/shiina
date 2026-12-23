@@ -591,13 +591,13 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none. <!-- per-mount model choice stays with the #57 saved pick; adding count/edit/reference controls is deferred (no fake choices) -->
   - Priority: Low — addressed.
 
-- [x] 60. Generate video — `Feature.VIDEO_GEN` → `VideoGenRoot` (`media/VideoGenRoot.kt`)
+- [x] 60. Generate video — `Feature.VIDEO_GEN` → `VideoGenRoot` (`media/VideoGenRoot.kt`)  <!-- done: 2026-12-23, local diff — CI pending, not committed; already-minimal page (prompt + Duration/Aspect/Resolution + Generate) simplified in place to one wrapping Options card (chips wrap in FlowRows so long duration ranges stay reachable on narrow phones instead of clipping); follow-up (#59 parity): history rows become lightweight — prompt + date · duration · aspect · resolution + Open externally / "File missing on device." — instead of embedding an autoplaying VideoView per row (the newest result already plays in the Result card) and printing the full device path; the result meta drops the raw filename, the footer uses the shared FooterNote, and "Status: queued" no longer shows permanently (Queued is the port's idle stage). Honest no-provider gate kept exactly (Connect a video provider card, Generate unreachable, nothing generated/saved); provider.stage remains the only progress source (no percent/timer) and provider.generate(prompt, durationSec, aspect, resolution), persistVideoResult → MediaHistoryStore.appendVideo (filesDir/media/videos.json {id,prompt,path,durationSec,aspect,resolution,createdAtMs}) and MediaGallerySaver save-to-movies are untouched; platform VideoView kept (no ExoPlayer/Media3 dep); no new persistence keys/formats. Deferred: nothing — intrinsic video parameters stay as the three wrapping chip groups; per-mount provider choice is a #57 decision, not a page edit -->
   - Purpose: generate a video from a prompt.
-  - Current flow: prompt, Duration, Aspect, Resolution, Generate; status stages; result player (platform VideoView); History; honest unconfigured gate.
-  - Friction: none found beyond necessary parameters.
-  - 1-step candidate: already minimal — leave alone; parameters are intrinsic to video.
+  - Current flow: prompt, Duration, Aspect, Resolution (one Options card, wrapping chips), Generate; status stages; result player (platform VideoView); lightweight History rows; honest unconfigured gate.
+  - Friction: none remaining — prompt + intrinsic parameters + generate is the job.
+  - 1-step candidate: done — one Options card; history rows no longer embed a player per row or leak device paths.
   - Risk/decision needed: none.
-  - Priority: Low — nothing to collapse.
+  - Priority: Low — addressed.
 
 - [x] 61. Vision routing — `Feature.VISION_ROUTING` → `VisionRoutingRoot` (`media/VisionRoutingRoot.kt`)
   - Purpose: route vision requests across model groups with fallbacks.
