@@ -160,6 +160,11 @@ enum class ShiinaAccent(val label: String, val light: Color, val dark: Color) {
     Graphite("Graphite", Color(0xFF3A3A3C), Color(0xFFE5E5EA)),
 }
 
+/**
+ * IMP-022: the scale values are constants; marking the holder immutable
+ * lets Compose skip recomposition for callers that only read styles.
+ */
+@androidx.compose.runtime.Immutable
 object ShiinaType {
     val Display = TextStyle(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
     val LargeTitle = TextStyle(fontSize = 28.sp, lineHeight = 35.sp, fontWeight = FontWeight.Bold)
