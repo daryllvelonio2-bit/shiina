@@ -576,13 +576,15 @@ object ProviderModelFactory {
                 com.example.shiina.core.model.chatgpt.ChatGptTokens(
                     com.example.shiina.core.model.chatgpt.ChatGptAuth(http),
                     load = { AccountStore.loadByProvider(app, PROVIDER_CHATGPT)?.toChatGptSession() },
-    
-
-[tool argument clipped when replayed: middle omitted]
-
-er)
-                        if (current != null && current.toChatGptSession() == session) {
-                            AccountStore.save(app, StoredAccountSession.fromChatGpt(session))
+                    save = { before, after ->
+                        // IMP-159 CAS: drop the save when the stored
+                        // session moved on (sign-out / newer sign-in)
+                        // instead of resurrecting cleared tokens.
+                        val current = AccountStore.loadByProvider(app, PROVIDER_CHATGPT)
+                        if (current != null &&
+                            current.refreshToken == before.refreshToken &&
+                            current.accessToken == before.accessToken) {
+                            AccountStore.save(app, StoredAccountSession.fromChatGpt(after))
                         }
                     },
                 ),
