@@ -137,6 +137,7 @@ fun DockedComposer(
         runCatching { com.example.shiina.settings.SkillsRegistry.load(context) }.getOrDefault(emptyList())
     }
     var fillTask167 by remember { mutableStateOf<com.example.shiina.tasks.SavedTask?>(null) }
+    var manageTemplates167 by remember { mutableStateOf(false) }
     // IMP-167: the composer owns its TextFieldValue so a palette pick can
     // land the cursor after the inserted text (or on its first blank).
     // state.draft stays the single source for the text itself; every write
@@ -398,7 +399,6 @@ fun DockedComposer(
     // IMP-167: create/edit a prompt template. Opened from the palette's
     // manage row; saving writes through PromptTemplates and refreshes
     // the palette list.
-    var manageTemplates167 by remember { mutableStateOf(false) }
     if (manageTemplates167) {
         PromptTemplateEditorDialog(
             existing = null,
