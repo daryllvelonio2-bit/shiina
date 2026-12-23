@@ -100,43 +100,47 @@ fun SelfCheckRoot(
             }
         }
         Spacer(Modifier.height(8.dp))
-        ShiinaButton(text = "Run again", onClick = {
-            runId += 1
-            copiedNote = null
-        }, large = false)
-        Spacer(Modifier.height(8.dp))
-        ShiinaButton(text = "Copy diagnostics", onClick = { copyDiagnostics() }, large = false)
-        if (copiedNote != null) {
+        // Checklist #73: one card for the three page actions (was three
+        // stacked full-width buttons). Handlers/copy unchanged.
+        GroupCard {
+            ShiinaButton(text = "Run again", onClick = {
+                runId += 1
+                copiedNote = null
+            }, large = false)
+            Spacer(Modifier.height(8.dp))
+            ShiinaButton(text = "Copy diagnostics", onClick = { copyDiagnostics() }, large = false)
+            if (copiedNote != null) {
+                Text(
+                    copiedNote!!, style = ShiinaType.Caption, color = c.ink2,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            ShiinaButton(
+                text = "Report on GitHub",
+                onClick = {
+                    if (onReport != null) {
+                        onReport.invoke(diagnosticsText())
+                    } else {
+                        val url = SelfCheckRunner.githubIssueUrl(diagnosticsText())
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(url),
+                                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    }
+                },
+                large = false,
+            )
             Text(
-                copiedNote!!, style = ShiinaType.Caption, color = c.ink2,
+                "Opens the Shiina repository's new-issue page with this report prefilled. Nothing is posted until you submit it there.",
+                style = ShiinaType.Caption, color = c.ink3,
                 modifier = Modifier.padding(vertical = 8.dp),
             )
         }
-        Spacer(Modifier.height(8.dp))
-        ShiinaButton(
-            text = "Report on GitHub",
-            onClick = {
-                if (onReport != null) {
-                    onReport.invoke(diagnosticsText())
-                } else {
-                    val url = SelfCheckRunner.githubIssueUrl(diagnosticsText())
-                    runCatching {
-                        context.startActivity(
-                            android.content.Intent(
-                                android.content.Intent.ACTION_VIEW,
-                                android.net.Uri.parse(url),
-                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }
-                }
-            },
-            large = false,
-        )
-        Text(
-            "Opens the Shiina repository's new-issue page with this report prefilled. Nothing is posted until you submit it there.",
-            style = ShiinaType.Caption, color = c.ink3,
-            modifier = Modifier.padding(vertical = 8.dp),
-        )
         FooterNote("Checks read this app's own state only (PackageManager, ProviderStore count, DeviceAccess booleans, StatFs, Settings.Secure, installed TTS engines). No keys, messages, or network are involved.")
     }
 }
