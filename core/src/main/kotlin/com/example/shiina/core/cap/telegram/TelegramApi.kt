@@ -2,6 +2,7 @@ package com.example.shiina.core.cap.telegram
 
 import com.example.shiina.core.run.ChannelMarkup
 import com.example.shiina.core.run.ChannelText
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
@@ -199,7 +200,7 @@ class TelegramApi(
     private val http: OkHttpClient,
     private val baseUrl: String = DEFAULT_BASE_URL,
 ) {
-    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+    private val json = ShiinaJson.lenientKeysNoNulls
 
     suspend fun getMe(botToken: String): TelegramBotInfo {
         val body = executeGet(botToken, "getMe")

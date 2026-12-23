@@ -7,6 +7,7 @@ import com.example.shiina.core.trigger.TriggerSnapshot
 import com.example.shiina.core.trigger.TriggerWindow
 import com.example.shiina.core.trigger.TriggerWindowState
 import com.example.shiina.core.trigger.canToggle
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -148,7 +149,7 @@ object PlanStore {
     const val DIR = "tasks"
     const val FILE = "plans.json"
 
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = ShiinaJson.lenientKeysEncodeDefaults
     private val lock = Any()
 
     fun file(context: Context): File = File(File(context.applicationContext.filesDir, DIR), FILE)

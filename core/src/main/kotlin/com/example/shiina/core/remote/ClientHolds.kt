@@ -1,6 +1,7 @@
 package com.example.shiina.core.remote
 
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -17,7 +18,7 @@ import java.io.IOException
  * learn it again; a null [file] keeps it in memory only.
  */
 class ClientHolds(private val file: File? = null) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
     private val serializer = MapSerializer(String.serializer(), Long.serializer())
     private val gaveUpAfter: MutableMap<String, Long> by lazy {
         file?.takeIf { it.isFile }?.let { runCatching { json.decodeFromString(serializer, it.readText()).toMutableMap() }.getOrNull() } ?: mutableMapOf()

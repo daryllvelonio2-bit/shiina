@@ -3,6 +3,7 @@ package com.example.shiina.core.model.chatgpt
 import com.example.shiina.core.model.BearerToken
 import com.example.shiina.core.model.oauth.LoopbackCallback
 import com.example.shiina.core.model.ModelError
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -36,7 +37,7 @@ data class ChatGptSession(
     fun toJson(): String = JSON.encodeToString(serializer(), this)
 
     companion object {
-        private val JSON = Json { ignoreUnknownKeys = true }
+        private val JSON = ShiinaJson.lenientKeys
 
         fun fromJson(text: String?): ChatGptSession? =
             text?.takeIf { it.isNotBlank() }?.let { runCatching { JSON.decodeFromString(serializer(), it) }.getOrNull() }

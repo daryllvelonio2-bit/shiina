@@ -1,6 +1,7 @@
 package com.example.shiina.core.model
 
 import com.example.shiina.core.net.jsonObjectOrNull
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -103,7 +104,7 @@ object ModelHttp {
         RegexOption.IGNORE_CASE,
     )
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     /**
      * Gemini replies to a dead Key with HTTP 400 (INVALID_ARGUMENT), the reason written in the body: `error.details[*].reason` is

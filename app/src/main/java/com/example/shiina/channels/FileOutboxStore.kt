@@ -6,6 +6,7 @@ import com.example.shiina.core.run.DeliveryRecord
 import com.example.shiina.core.run.DeliveryState
 import com.example.shiina.core.run.LEDGER_MAX_ENDED
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -53,7 +54,7 @@ class FileOutboxStore(private val file: File) : com.example.shiina.core.run.Outb
     @Serializable
     private data class RecordDto(val peer: PeerDto, val delivery: DeliveryDto, val state: String)
 
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = ShiinaJson.lenientKeysEncodeDefaults
     private val serializer = kotlinx.serialization.builtins.ListSerializer(RecordDto.serializer())
 
     private val lock = Any()

@@ -1,6 +1,7 @@
 package com.example.shiina.core.trigger
 
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -18,7 +19,7 @@ import java.io.File
  */
 class FileTriggerStore(
     private val file: File,
-    private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
+    private val json: Json = ShiinaJson.lenientKeysEncodeDefaults,
 ) : TriggerStore {
     private val memory = MemoryTriggerStore(load())
 

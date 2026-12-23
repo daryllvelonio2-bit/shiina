@@ -1,5 +1,6 @@
 package com.example.shiina.core.cap.discord
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +42,7 @@ class DiscordGateway(
     /** Supplied by the caller: NetProxy proxy settings, readTimeout 0, with ping (long-lived connection). */
     private val http: OkHttpClient,
 ) {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+    private val json = ShiinaJson.lenientKeysNoDefaults
 
     data class ResumeState(
         val sessionId: String? = null,

@@ -1,5 +1,6 @@
 package com.example.shiina.core.learn.skills
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -54,7 +55,7 @@ data class SkillOrigin(
         const val KIND_CHAT = "chat"
         const val FORMAT_STANDARD = "standard"
         const val FORMAT_SHIINA = "shiina"
-        private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+        private val json = ShiinaJson.lenientKeysNoDefaults
 
         fun decode(text: String): SkillOrigin? = runCatching { json.decodeFromString(serializer(), text) }.getOrNull()
     }

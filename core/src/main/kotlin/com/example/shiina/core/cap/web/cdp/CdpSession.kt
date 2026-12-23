@@ -1,5 +1,6 @@
 package com.example.shiina.core.cap.web.cdp
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -186,7 +187,7 @@ class CdpSession(
         const val DEFAULT_EVENT_BUFFER = 1024
         private const val CLOSE_GRACE_MS = 1_000L
         private val EMPTY = JsonObject(emptyMap())
-        private val json = Json { ignoreUnknownKeys = true }
+        private val json = ShiinaJson.lenientKeys
 
         /** Open the transport, do the WebSocket handshake, return the session. [path] comes from the target's webSocketDebuggerUrl. Timeout throws [CdpTimeoutException]. */
         suspend fun connect(

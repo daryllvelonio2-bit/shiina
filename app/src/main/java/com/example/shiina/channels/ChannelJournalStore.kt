@@ -2,6 +2,7 @@ package com.example.shiina.channels
 
 import com.example.shiina.core.run.ChannelPeer
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -22,7 +23,7 @@ import java.io.File
  */
 class ChannelJournalStore(private val file: File) {
 
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = ShiinaJson.lenientKeysEncodeDefaults
     private val serializer = ListSerializer(PendingChannelMessage.serializer())
 
     @Volatile var readable: Boolean = true

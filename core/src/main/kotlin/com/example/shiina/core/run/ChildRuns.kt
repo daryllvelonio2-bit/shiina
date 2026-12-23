@@ -7,6 +7,7 @@ import com.example.shiina.core.run.RunId
 import com.example.shiina.core.run.RunInbox
 import com.example.shiina.core.run.RunSpec
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -47,7 +48,7 @@ class FileChildRunStore(
     private val maxEnded: Int = LEDGER_MAX_ENDED,
 ) : ChildRunStore {
     private val records = linkedMapOf<String, ChildRecord>()
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     init {
         if (file.isFile) runCatching { json.decodeFromString<List<ChildRecord>>(file.readText()) }.onSuccess { loaded ->

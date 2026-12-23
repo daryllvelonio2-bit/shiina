@@ -257,15 +257,16 @@ fun DrawerContent(
 
     // P77 red-dot state, both real: setup incomplete (host-supplied
     // `setupIncomplete`, from the live settings) OR a downloaded update
-    // waiting to install in UpdateReadyStore. Read unremembered so the
-    // dot appears/clears as the store changes while the drawer is open.
-    val pendingUpdate = UpdateReadyStore.ready(context) != null
+    // waiting to install in UpdateReadyStore. IMP-004: keyed by the
+    // store tick below so recompositions don't re-read prefs + stat the
+    // file on every pass; store changes still refresh it via tick.
+    var tick by remember { mutableIntStateOf(0) }
+    val pendingUpdate = remember(context, tick) { UpdateReadyStore.ready(context) != null }
     val settingsAttention = drawerSettingsNeedsDot(setupIncomplete, pendingUpdate)
 
     // Re-read the stores on every change (both post to the main thread), so
     // project membership and search hits stay fresh without the caller
     // having to rebuild this composable.
-    var tick by remember { mutableIntStateOf(0) }
     DisposableEffect(store, projectsStore) {
         val listener: () -> Unit = { tick++ }
         store.observe(listener)
@@ -276,6 +277,14 @@ fun DrawerContent(
         }
     }
     val projects = remember(tick) { projectsStore.list() }
+    // IMP-004: one membership map for the whole drawer build. The old
+    // search-row path called projectsStore.projectOf(id) per hit, each
+    // re-scanning every project under the store lock (N+1).
+    val projectIdByConversation = remember(projects) {
+        buildMap<String, String> {
+            projects.forEach { project -> project.conversationIds.forEach { put(it, project.id) } }
+        }
+    }
     val hasProjects = projects.isNotEmpty()
     val groupedIds = remember(projects) { projects.flatMap { it.conversationIds }.toSet() }
 
@@ -461,7 +470,7 @@ fun DrawerContent(
                     chip = if (record.archived) "Archived" else null,
                     pinned = record.pinned,
                     archived = record.archived,
-                    projectId = projectsStore.projectOf(record.id),
+                    projectId = projectIdByConversation[record.id],
                 )
             }
         }

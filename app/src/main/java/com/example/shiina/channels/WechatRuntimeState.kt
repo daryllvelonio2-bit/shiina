@@ -5,6 +5,7 @@ import com.example.shiina.BuildConfig
 import com.example.shiina.core.cap.wechat.WechatAccount
 import com.example.shiina.core.run.ChannelPeer
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -26,7 +27,7 @@ class WechatRuntimeState(context: Context) {
 
     private val app = context.applicationContext
     private val file = File(File(app.filesDir, "channels"), "wechat-state.json")
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = ShiinaJson.lenientKeysEncodeDefaults
 
     val journal = ChannelJournalStore(ChannelJournalStore.fileIn(app.filesDir, WechatChannelAdapter.ID))
 

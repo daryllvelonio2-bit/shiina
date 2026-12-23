@@ -1,5 +1,6 @@
 package com.example.shiina.core.screen.map
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -84,7 +85,7 @@ data class ScreenGraph(val app: String, val nodes: Map<String, ScreenNode>) {
 }
 
 object ScreenGraphCodec {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = ShiinaJson.lenientKeysEncodeDefaults
     fun encode(g: ScreenGraph): String = json.encodeToString(ScreenGraph.serializer(), g)
     fun decode(s: String): ScreenGraph = json.decodeFromString(ScreenGraph.serializer(), s)
 }

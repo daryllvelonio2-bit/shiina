@@ -1,5 +1,6 @@
 package com.example.shiina.core.model
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -67,7 +68,7 @@ class AnthropicModel(
         else -> "adaptive"
     }?.takeIf { thinkingTypes == null || it in thinkingTypes }
     private val maxTokens = maxTokens ?: OutputLimit.of(capabilities)
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
     private val ephemeral = buildJsonObject { put("type", "ephemeral") }
     /**
      * The thinking blocks ([Part.Thinking.opaque]) carried by the rejected request; they stay in the history, but later requests no longer carry them.
@@ -325,7 +326,7 @@ private class AnthropicStream(
         val signature: StringBuilder = StringBuilder(), val data: String = "",
     )
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
     private val blocks = sortedMapOf<Int, Block>()
     private val visible = StringBuilder()
     private var usage: JsonObject? = null

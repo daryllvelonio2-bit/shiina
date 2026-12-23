@@ -12,6 +12,7 @@ import com.example.shiina.core.export.ExportPhase
 import com.example.shiina.core.export.ExportPresentation
 import com.example.shiina.core.export.ExportProgress
 import com.example.shiina.core.export.ExportSink
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -76,7 +77,7 @@ class JsonExportBackend : ExportBackend {
                 document.warnings.forEach { w -> add(buildJsonObject { put("code", w.code.wire); put("detail", w.detail) }) }
             })
         }
-        sink.open("document.json").bufferedWriter(Charsets.UTF_8).use { it.write(Json { prettyPrint = true }.encodeToString(JsonElement.serializer(), root)) }
+        sink.open("document.json").bufferedWriter(Charsets.UTF_8).use { it.write(ShiinaJson.pretty.encodeToString(JsonElement.serializer(), root)) }
     }
 
     private fun blockJson(block: ExportBlock): JsonObject = when (block) {

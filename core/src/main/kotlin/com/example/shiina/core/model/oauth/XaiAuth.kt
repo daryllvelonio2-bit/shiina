@@ -3,6 +3,7 @@ package com.example.shiina.core.model.oauth
 import com.example.shiina.core.net.str
 import com.example.shiina.core.model.HttpSupport
 import com.example.shiina.core.model.ModelError
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -30,7 +31,7 @@ class XaiAuth(
     private val verifyHosts: Set<String> = setOf(HOST, "accounts.x.ai"),
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     /** Read the OIDC discovery document, keeping only host-checked device-code and token endpoints. */
     suspend fun discover(): XaiEndpoints {
@@ -185,7 +186,7 @@ class XaiAuth(
                 java.util.Base64.getUrlDecoder().decode(payload.trimEnd('='))
             }.getOrNull() ?: return "" to ""
             val obj = runCatching {
-                Json { ignoreUnknownKeys = true }.parseToJsonElement(String(bytes, Charsets.UTF_8)) as? JsonObject
+                ShiinaJson.lenientKeys.parseToJsonElement(String(bytes, Charsets.UTF_8)) as? JsonObject
             }.getOrNull() ?: return "" to ""
             val email = obj.str("email") ?: (obj["https://api.x.ai/profile"] as? JsonObject)?.str("email") ?: ""
             return obj.str("sub").orEmpty() to email

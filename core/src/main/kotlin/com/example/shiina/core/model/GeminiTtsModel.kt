@@ -1,5 +1,6 @@
 package com.example.shiina.core.model
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -33,7 +34,7 @@ class GeminiTtsModel(
     override val name: String get() = model
     // Strip a trailing /v1beta from the endpoint, so it does not become /v1beta/v1beta/models/...
     private val endpoint = baseUrl.trim().trimEnd('/').removeSuffix("/v1beta") + "/v1beta/models/$model:generateContent"
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     private fun resolveKey(): String = keySupplier?.invoke()?.takeIf { it.isNotBlank() } ?: apiKey
 

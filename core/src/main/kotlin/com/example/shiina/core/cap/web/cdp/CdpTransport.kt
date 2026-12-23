@@ -1,5 +1,6 @@
 package com.example.shiina.core.cap.web.cdp
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +52,7 @@ data class CdpBrowserVersion(
 
 /** DevTools' HTTP discovery endpoints: `/json/version`, `/json/list`. Each request opens its own connection. */
 object CdpDiscovery {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     suspend fun version(transport: CdpTransport, endpoint: String, host: String = DEFAULT_HOST, timeoutMs: Long = DEFAULT_TIMEOUT_MS): CdpBrowserVersion =
         parseVersion(get(transport, endpoint, "/json/version", host, timeoutMs))

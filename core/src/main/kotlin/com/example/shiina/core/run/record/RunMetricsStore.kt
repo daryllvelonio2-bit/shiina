@@ -1,6 +1,7 @@
 package com.example.shiina.core.run.record
 
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -68,11 +69,11 @@ class RunMetricsStore(private val file: File, private val keep: Int = DEFAULT_KE
     companion object {
         const val DEFAULT_KEEP = 500
         const val FILE_NAME = "run-metrics.jsonl"
-        val JSON = Json { ignoreUnknownKeys = true }
+        val JSON = ShiinaJson.lenientKeys
 
         /** Exported for human analysis: one JSON array, oldest first. */
         fun export(list: List<RunMetrics>): String = EXPORT.encodeToString(ListSerializer(RunMetrics.serializer()), list)
 
-        private val EXPORT = Json { encodeDefaults = true }
+        private val EXPORT = ShiinaJson.encodeDefaults
     }
 }

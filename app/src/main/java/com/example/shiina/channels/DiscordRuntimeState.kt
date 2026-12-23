@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.shiina.core.cap.discord.DiscordApi
 import com.example.shiina.core.run.ChannelPeer
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -36,7 +37,7 @@ class DiscordRuntimeState(context: Context) {
 
     private val app = context.applicationContext
     private val file = File(File(app.filesDir, "channels"), "discord-state.json")
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = ShiinaJson.lenientKeysEncodeDefaults
 
     val journal = ChannelJournalStore(ChannelJournalStore.fileIn(app.filesDir, DiscordChannelAdapter.ID))
     val groups = ChannelGroups(

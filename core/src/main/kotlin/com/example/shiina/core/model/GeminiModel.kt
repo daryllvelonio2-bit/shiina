@@ -1,5 +1,6 @@
 package com.example.shiina.core.model
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -52,7 +53,7 @@ class GeminiModel(
     private val base = baseUrl.trim().trimEnd('/').removeSuffix("/v1beta")
     private val endpoint = "$base/v1beta/models/$model:generateContent"
     private val streamEndpoint = "$base/v1beta/models/$model:streamGenerateContent?alt=sse"
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
     private val maxOutputTokens = maxOutputTokens ?: OutputLimit.known(capabilities)
 
     private fun resolveKey(): String = keySupplier?.invoke()?.takeIf { it.isNotBlank() } ?: apiKey
@@ -367,7 +368,7 @@ private class GeminiStream(
     private val parseChunk: (String) -> ModelReply,
     private val usageOf: (JsonElement?) -> Usage?,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
     private val visible = StringBuilder()
     private val thinking = StringBuilder()
     private val calls = mutableListOf<Part.ToolCall>()

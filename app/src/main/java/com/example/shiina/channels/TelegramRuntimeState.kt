@@ -8,6 +8,7 @@ import com.example.shiina.core.cap.telegram.TelegramUpdate
 import com.example.shiina.core.run.ChannelPeer
 import com.example.shiina.core.secure.SecretEnvelope
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import com.example.shiina.settings.DEFAULT_KEY_ALIAS
 import com.example.shiina.settings.KeystoreKeyCipher
 import kotlinx.serialization.Serializable
@@ -30,7 +31,7 @@ class TelegramRuntimeState(context: Context) {
 
     private val app = context.applicationContext
     private val file = File(File(app.filesDir, "channels"), "telegram-state.json")
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = ShiinaJson.lenientKeysEncodeDefaults
 
     val journal = ChannelJournalStore(ChannelJournalStore.fileIn(app.filesDir, TelegramChannelAdapter.ID))
     val groups = ChannelGroups(

@@ -455,6 +455,7 @@ class ChatState(
                     }
                     val used = latest
                     if (used != null) {
+                        synchronized(conversationMetersLock) { conversationContextCache[conversationId] = used }
                         ChatConversationContext.save(appContext, conversationId, used)
                         if (conversationId == activeId) {
                             main.post { if (conversationId == activeId) conversationContextTokens = used }
@@ -467,11 +468,29 @@ class ChatState(
 
     private val conversationMeterTotals = mutableMapOf<String, ConversationUsage>()
 
+    // IMP-021: in-memory per-conversation context-token cache, kept in
+    // sync by the meter callback on save/load, so switching back does
+    // not re-read SharedPreferences on the main thread each time.
+    private val conversationContextCache = mutableMapOf<String, Int?>()
+
     private fun meterFor(conversationId: String?): ConversationMeter? =
         conversationId?.let { conversationMeter(it) }
 
     private fun loadConversationContext(conversationId: String?) {
-        conversationContextTokens = conversationId?.let { ChatConversationContext.load(appContext, it) }
+        if (conversationId.isNullOrBlank()) {
+            conversationContextTokens = null
+            return
+        }
+        val cached = synchronized(conversationMetersLock) {
+            if (conversationContextCache.containsKey(conversationId)) {
+                conversationContextCache[conversationId]
+            } else {
+                ChatConversationContext.load(appContext, conversationId).also {
+                    conversationContextCache[conversationId] = it
+                }
+            }
+        }
+        conversationContextTokens = cached
     }
 
     private fun noteModelUsage(usage: Usage?) {

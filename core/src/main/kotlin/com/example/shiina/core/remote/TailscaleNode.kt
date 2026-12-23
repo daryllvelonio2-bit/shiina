@@ -1,5 +1,6 @@
 package com.example.shiina.core.remote
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -189,6 +190,6 @@ class TailscaleNode(
 
         /** The child process connects to 127.0.0.1; Android's getLoopbackAddress() gives ::1, so this is spelled out. */
         private val LOOPBACK = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
-        private val json = Json { ignoreUnknownKeys = true }
+        private val json = ShiinaJson.lenientKeys
     }
 }

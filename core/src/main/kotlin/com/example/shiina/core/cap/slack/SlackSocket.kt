@@ -1,5 +1,6 @@
 package com.example.shiina.core.cap.slack
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +28,7 @@ import java.util.concurrent.atomic.AtomicReference
 class SlackSocket(
     private val http: OkHttpClient,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     sealed interface Event {
         data object Connected : Event

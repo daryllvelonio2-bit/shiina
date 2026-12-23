@@ -2,6 +2,7 @@ package com.example.shiina.core.model.oauth
 
 import com.example.shiina.core.model.HttpSupport
 import com.example.shiina.core.model.ModelError
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
@@ -33,7 +34,7 @@ class OpenRouterAuth(
     private val authUrl: String = AUTH_URL,
     private val keysUrl: String = KEYS_URL,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     fun newAttempt(callbackUrl: String) = OpenRouterAttempt(Pkce.state(), Pkce.verifier(), callbackUrl)
 

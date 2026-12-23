@@ -5,6 +5,7 @@ import com.example.shiina.core.learn.memory.TaskMemory
 import com.example.shiina.core.learn.memory.TaskMemoryPersistence
 import com.example.shiina.core.secure.SecretEnvelope
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import com.example.shiina.settings.KeyCipher
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -26,7 +27,7 @@ class TaskMemoryFile(
     private val memDir = File(dir, "task_memory")
     private val file = File(memDir, FILE)
     private val tmp = File(memDir, "$FILE.tmp")
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
     private val serializer = ListSerializer(TaskMemory.serializer())
 
     @Synchronized

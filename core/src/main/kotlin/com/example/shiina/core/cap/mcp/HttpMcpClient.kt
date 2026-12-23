@@ -1,6 +1,7 @@
 package com.example.shiina.core.cap.mcp
 
 import com.example.shiina.core.net.awaitBody
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
@@ -59,7 +60,7 @@ class HttpMcpEndpoint private constructor(
     override val instructions: String?,
     @Volatile private var lastHeaders: Map<String, String>,
 ) : McpRpcEndpoint {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
     // MCP endpoints must not rely on redirects; redirects are forbidden so requests (including auth headers) cannot be carried to another host.
     // Read timeout follows the server's timeoutSec, not the shared client's, or slow tools fail early.
     private val client = http.newBuilder().readTimeout(timeoutSec.toLong(), TimeUnit.SECONDS)
@@ -164,7 +165,7 @@ class HttpMcpEndpoint private constructor(
     companion object {
         const val PROTOCOL_VERSION = "2025-03-26"
         private const val MAX_TOOL_PAGES = 20
-        private val json = Json { ignoreUnknownKeys = true }
+        private val json = ShiinaJson.lenientKeys
 
         /**
          * Connect and read the tool catalog. The returned endpoint is initialized; failures carry [McpClientException] in [Result.failure].

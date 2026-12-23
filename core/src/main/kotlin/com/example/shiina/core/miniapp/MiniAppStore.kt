@@ -1,6 +1,7 @@
 package com.example.shiina.core.miniapp
 
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -596,7 +597,7 @@ class MiniAppStore(
         /** An id made by [newId]: a lowercase alphanumeric hyphenated string plus 4 hex digits. */
         val ID = Regex("^[a-z0-9]+(-[a-z0-9]+)*-[0-9a-f]{4}$")
         private val PATH = Regex("^[a-zA-Z0-9_\\-./]+$")
-        private val JSON = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+        private val JSON = ShiinaJson.lenientKeysNoDefaults
 
         /** What is non-compliant about a version file path; null means fine. app.json is written by the manifest and note.json is the version note; neither is accepted. */
         fun pathIssue(path: String): String? = when {

@@ -47,6 +47,7 @@ import com.example.shiina.core.screen.uistate.ScreenSnapshot
 import com.example.shiina.core.screen.uistate.UiElement
 import com.example.shiina.core.screen.uistate.Verification
 import com.example.shiina.core.screen.uistate.WebInfo
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -120,7 +121,7 @@ class WebPortImpl(private val store: BrowserStore) :
     com.example.shiina.core.cap.web.WebPort {
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     private val downloadsClient: OkHttpClient by lazy {
         OkHttpClient.Builder()

@@ -2,6 +2,7 @@ package com.example.shiina.core.model
 
 import com.example.shiina.core.net.jsonObjectOrNull
 import com.example.shiina.core.net.str
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -78,7 +79,7 @@ class ResponsesModel(
 ) : StreamingChatModel {
     override val name: String get() = model
     private val endpoint = baseUrl.trim().trimEnd('/') + "/responses"
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
     private val maxOutputTokens = if (chatGptPlan) null else OutputLimit.known(capabilities)
     /** The server rejected `parallel_tool_calls` once: never send it again. */
     @Volatile private var parallelRejected = false
@@ -273,7 +274,7 @@ private class ResponsesStream(
     private val onText: (String) -> Unit,
     private val errorOf: (String?, String, String?) -> ModelError?,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
     private val visible = StringBuilder()
     private val items = mutableListOf<JsonObject>()
     private var final: JsonObject? = null

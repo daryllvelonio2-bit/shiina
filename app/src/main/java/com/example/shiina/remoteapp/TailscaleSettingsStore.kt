@@ -1,6 +1,7 @@
 package com.example.shiina.remoteapp
 
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,6 +38,6 @@ class TailscaleSettingsStore(private val dir: File) {
     companion object {
         const val TAILSCALE = "tailscale"
         const val GATEWAY = "gateway"
-        private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        private val json = ShiinaJson.lenientKeysEncodeDefaults
     }
 }

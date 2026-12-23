@@ -1,5 +1,6 @@
 package com.example.shiina.core.remote
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -339,7 +340,7 @@ class RemoteOAuth(
         const val REFRESH_TTL = 90 * DAY
         private const val CODE_TTL = 5 * 60_000L
         private const val MAX_PENDING = 20
-        private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+        private val json = ShiinaJson.lenientKeysNoDefaults
 
         /** What the gateway and the phone only pass through and only answer: these paths. */
         fun owns(path: String) = path.startsWith(RESOURCE_METADATA) || path == SERVER_METADATA || path.startsWith("/oauth/")

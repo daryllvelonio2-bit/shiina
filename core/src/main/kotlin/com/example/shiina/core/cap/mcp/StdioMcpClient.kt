@@ -1,5 +1,6 @@
 package com.example.shiina.core.cap.mcp
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -110,7 +111,7 @@ class StdioMcpEndpoint private constructor(
     companion object {
         const val PROTOCOL_VERSION = "2025-03-26"
         private const val MAX_LINE_CHARS = 4 * 1024 * 1024
-        private val json = Json { ignoreUnknownKeys = true }
+        private val json = ShiinaJson.lenientKeys
 
         /**
          * Start and complete the initialize / tools/list handshake. Commands run as argv directly (no shell),

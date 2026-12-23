@@ -4,6 +4,7 @@ import com.example.shiina.core.net.str
 import com.example.shiina.core.model.HttpSupport
 import com.example.shiina.core.model.ModelError
 import com.example.shiina.core.model.oauth.Pkce
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -77,7 +78,7 @@ class ChatGptAuth(
     private val now: () -> Long = System::currentTimeMillis,
     private val random: SecureRandom = SecureRandom(),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
     private val tokenUrl = "$issuer/api/accounts/oauth/token"
     private val revokeUrl = "$issuer/api/accounts/oauth/revoke"
     private val jwksUrl = "$issuer/.well-known/jwks.json"

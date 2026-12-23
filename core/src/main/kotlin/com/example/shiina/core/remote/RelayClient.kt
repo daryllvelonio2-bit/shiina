@@ -1,5 +1,6 @@
 package com.example.shiina.core.remote
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -171,7 +172,7 @@ class RelayClient(private val scope: CoroutineScope, private val handle: (HttpRe
         const val PROTOCOL = "shiina-relay.v2"
         const val MAX_BODY = 1_048_576
         private const val MAX_FRAME = 2 * MAX_BODY
-        private val json = Json { encodeDefaults = false }
+        private val json = ShiinaJson.noDefaults
         private val REQUEST_HEADERS = setOf("authorization", "origin", "x-shiina-client", "content-type", "accept", "mcp-protocol-version", "mcp-method", "mcp-name", "mcp-session-id", "last-event-id")
         private val RESPONSE_HEADERS = setOf("content-type", "allow", "retry-after", "www-authenticate", "mcp-protocol-version")
         /** The caller as seen by the gateway: an IPv4 address or the /64 prefix of an IPv6 address; empty when the gateway does not provide it, and those callers share one cooldown. */

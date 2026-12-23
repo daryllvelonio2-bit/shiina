@@ -2,6 +2,7 @@ package com.example.shiina.core.model.oauth
 
 import com.example.shiina.core.model.BearerToken
 import com.example.shiina.core.model.ModelError
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -68,7 +69,7 @@ data class AccountSession(
     fun toJson(): String = JSON.encodeToString(serializer(), this)
 
     companion object {
-        private val JSON = Json { ignoreUnknownKeys = true }
+        private val JSON = ShiinaJson.lenientKeys
 
         fun fromJson(text: String?): AccountSession? =
             text?.takeIf { it.isNotBlank() }?.let { runCatching { JSON.decodeFromString(serializer(), it) }.getOrNull() }

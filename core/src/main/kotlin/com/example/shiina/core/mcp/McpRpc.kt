@@ -4,6 +4,7 @@ import com.example.shiina.core.remote.RemoteAccess
 import com.example.shiina.core.remote.HttpResponse
 import com.example.shiina.core.remote.HttpRequest
 import com.example.shiina.core.remote.RemoteToolError
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -223,7 +224,7 @@ class McpRpc(
         const val META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
         const val META_SERVER = "io.modelcontextprotocol/serverInfo"
 
-        private val json = Json { ignoreUnknownKeys = true }
+        private val json = ShiinaJson.lenientKeys
 
         private fun error(status: Int, id: JsonElement?, code: Int, message: String) = HttpResponse.json(status, buildJsonObject {
             put("jsonrpc", "2.0")

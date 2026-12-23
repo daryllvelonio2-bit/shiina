@@ -3,6 +3,7 @@ package com.example.shiina.core.remote
 import com.example.shiina.core.model.takeWhole
 import com.example.shiina.core.run.record.Redactor
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -27,7 +28,7 @@ data class RemoteTaskLogEntry(
  * Goal text goes through [Redactor] and is then truncated, and like run records it keeps no key-like strings.
  */
 class RemoteTaskLog(private val file: File, private val max: Int = MAX, private val clock: () -> Long = System::currentTimeMillis) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
     private val serializer = ListSerializer(RemoteTaskLogEntry.serializer())
 
     /** Newest first. */

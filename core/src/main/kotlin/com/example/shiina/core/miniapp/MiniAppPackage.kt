@@ -1,5 +1,6 @@
 package com.example.shiina.core.miniapp
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
@@ -65,7 +66,7 @@ object MiniAppPackage {
     private val TOP_FILES = setOf(APP_JSON, META_JSON, ICON, DATA_DB)
 
     /** meta.json is first checked for format version, then parsed as the current format; unknown keys do not error, the format version is the gatekeeper. */
-    private val META_CODEC = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val META_CODEC = ShiinaJson.lenientKeysEncodeDefaults
 
     /**
      * Packs. Entry order is fixed (app.json, meta.json, icon.png, ui/ and scripts/ sorted by path, data.db last),

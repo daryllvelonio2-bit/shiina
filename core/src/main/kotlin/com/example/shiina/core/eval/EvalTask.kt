@@ -1,5 +1,6 @@
 package com.example.shiina.core.eval
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -208,7 +209,7 @@ val PROBE_ALLOWLIST: Map<String, String> = mapOf(
 )
 
 object EvalTasks {
-    private val json = Json { explicitNulls = false }
+    private val json = ShiinaJson.noNulls
     private val ID = Regex("^[a-z0-9]+(-[a-z0-9]+)*$")
     private val SPLITS = setOf("train", "test")
     /** Values of [EvalTask.partition]. */

@@ -1,6 +1,7 @@
 package com.example.shiina.chat
 
 import com.example.shiina.core.agent.Turn
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -24,7 +25,7 @@ object PersonalHistoryImport {
     @Serializable internal data class Message(val role: String, val text: String, val at: Long = 0)
     @Serializable internal data class State(val messages: List<Message> = emptyList())
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     /** Moved → true. An unreadable old file stays untouched (returns false, nothing deleted). */
     fun run(filesDir: File, store: ConversationStore, title: String): Boolean {

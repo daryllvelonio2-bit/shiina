@@ -12,6 +12,7 @@ import com.example.shiina.core.learn.skills.PersonalSkill
 import com.example.shiina.core.learn.skills.PersonalSkills
 import com.example.shiina.core.learn.skills.SkillDrafter
 import com.example.shiina.core.learn.skills.SkillStatus
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -478,7 +479,7 @@ private fun plain(s: String) = s.replace('`', '\'').replace(Regex("\\s+"), " ").
 private fun yaml(s: String) = "\"" + plain(s).replace("\\", "\\\\").replace("\"", "'") + "\""
 
 object TeachCodec {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = ShiinaJson.lenientKeysEncodeDefaults
     fun encode(session: TeachSession): String = json.encodeToString(TeachSession.serializer(), session)
     fun decode(text: String): TeachSession = json.decodeFromString(TeachSession.serializer(), text)
 }

@@ -1,5 +1,6 @@
 package com.example.shiina.core.remote
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -144,7 +145,7 @@ class TokenClients(
     }
 
     companion object {
-        private val json = Json { ignoreUnknownKeys = true }
+        private val json = ShiinaJson.lenientKeys
         private const val SAVE_EVERY_MS = 10 * 60_000L
 
         /** How long a copied token nobody used stays valid. */

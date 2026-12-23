@@ -1,5 +1,6 @@
 package com.example.shiina.core.model
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -32,7 +33,7 @@ abstract class AsyncVideoModel(
 ) : VideoModel {
     override val name: String get() = endpoint.model
     protected val model: String get() = endpoint.model
-    protected val json = Json { ignoreUnknownKeys = true }
+    protected val json = ShiinaJson.lenientKeys
     private val submitHttp = endpoint.http.newBuilder().retryOnConnectionFailure(false).build()
 
     /** One step read by polling. */

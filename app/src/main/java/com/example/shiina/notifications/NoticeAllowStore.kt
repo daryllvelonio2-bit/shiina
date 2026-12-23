@@ -2,6 +2,7 @@ package com.example.shiina.notifications
 
 import com.example.shiina.core.proactive.NoticeFilter
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,7 +29,7 @@ class NoticeAllowStore(private val file: File) {
     @Serializable
     private data class AllowFile(val version: Int = 1, val allowed: List<String> = emptyList())
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     /** True when the list was really read (no file counts as read: it is empty). */
     @Volatile var readable: Boolean = true

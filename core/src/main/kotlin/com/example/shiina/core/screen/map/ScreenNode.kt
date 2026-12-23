@@ -1,5 +1,6 @@
 package com.example.shiina.core.screen.map
 
+import com.example.shiina.core.ShiinaJson
 import java.security.MessageDigest
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -53,7 +54,7 @@ object ScreenId {
 }
 
 object ScreenNodeCodec {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = ShiinaJson.lenientKeysEncodeDefaults
     fun encode(n: ScreenNode): String = json.encodeToString(ScreenNode.serializer(), n)
     fun decode(s: String): ScreenNode = json.decodeFromString(ScreenNode.serializer(), s)
 }

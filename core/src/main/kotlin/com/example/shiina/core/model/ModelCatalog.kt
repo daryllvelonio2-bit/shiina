@@ -3,6 +3,7 @@ package com.example.shiina.core.model
 import com.example.shiina.core.net.jsonObjectOrNull
 import com.example.shiina.core.net.str
 import com.example.shiina.core.net.ProxyFailure
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -155,7 +156,7 @@ sealed interface ModelListResult {
  */
 class ModelCatalog(private val http: OkHttpClient) {
     // Headers per method: sent with every request (see [ClientHeaders]); the Key header is added here
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     suspend fun openAiCompat(baseUrl: String, apiKey: String?, headers: Map<String, String> = emptyMap()): ModelListResult = run {
         if (isCloudflareWorkersAi(baseUrl)) {

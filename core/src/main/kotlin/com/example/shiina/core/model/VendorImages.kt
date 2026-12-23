@@ -1,5 +1,6 @@
 package com.example.shiina.core.model
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -61,7 +62,7 @@ class VendorImageModel(
     override val name: String get() = model
     private val root = baseUrl.trim().trimEnd('/')
     private val origin = root.toHttpUrlOrNull()?.newBuilder()?.encodedPath("/")?.build()?.toString()?.trimEnd('/') ?: root
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     override suspend fun generate(request: ImageRequest): ImageResponse {
         if (request.prompt.isBlank()) throw ImageError.Unsupported("prompt is empty")

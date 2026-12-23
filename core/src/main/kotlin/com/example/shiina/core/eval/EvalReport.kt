@@ -2,6 +2,7 @@ package com.example.shiina.core.eval
 
 import com.example.shiina.core.run.record.RunMetrics
 import com.example.shiina.core.run.record.RunStats
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -201,7 +202,7 @@ object EvalReport {
         o.metrics?.let { m -> JsonObject(mapOf("id" to JsonPrimitive(s.id), "metrics" to METRICS_JSON.encodeToJsonElement(RunMetrics.serializer(), m))) }
     }).toString()
 
-    private val METRICS_JSON = Json { encodeDefaults = true }
+    private val METRICS_JSON = ShiinaJson.encodeDefaults
 
     private fun secs(ms: Long) = num(Math.round(ms / 100.0) / 10.0)
 

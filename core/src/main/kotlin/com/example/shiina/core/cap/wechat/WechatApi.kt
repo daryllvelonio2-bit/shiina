@@ -2,6 +2,7 @@ package com.example.shiina.core.cap.wechat
 
 import com.example.shiina.core.run.ChannelMarkup
 import com.example.shiina.core.run.ChannelText
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -26,7 +27,7 @@ private const val DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com"
 
 /** Split cap for one WeChat text message: split by 2000 characters, long replies sent as several messages. */
 const val WECHAT_TEXT_MAX_CHARS = 2000
-private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+private val json = ShiinaJson.lenientKeysNoNulls
 private val jsonBody = "application/json; charset=utf-8".toMediaType()
 
 private object FlexibleStringSerializer : KSerializer<String> {

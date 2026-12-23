@@ -2,6 +2,7 @@ package com.example.shiina.core.cap.discord
 
 import com.example.shiina.core.run.ChannelMarkup
 import com.example.shiina.core.run.ChannelText
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.coroutines.Dispatchers
@@ -114,7 +115,7 @@ class DiscordApi(
     private val http: OkHttpClient,
     private val baseUrl: String = DEFAULT_BASE_URL,
 ) {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+    private val json = ShiinaJson.lenientKeysNoDefaults
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
     suspend fun verifyBot(rawToken: String): DiscordBotIdentity = withContext(Dispatchers.IO) {

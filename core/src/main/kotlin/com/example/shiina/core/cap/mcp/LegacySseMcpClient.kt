@@ -1,5 +1,6 @@
 package com.example.shiina.core.cap.mcp
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -220,7 +221,7 @@ class LegacySseMcpEndpoint private constructor(
             pending: ConcurrentHashMap<Long, CompletableDeferred<JsonObject>>,
             link: McpLinkState,
         ) {
-            val json = Json { ignoreUnknownKeys = true }
+            val json = ShiinaJson.lenientKeys
             val source = body.source()
             var event = ""
             val data = StringBuilder()

@@ -2,6 +2,7 @@ package com.example.shiina.core.cap.slack
 
 import com.example.shiina.core.run.ChannelMarkup
 import com.example.shiina.core.run.ChannelText
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -123,7 +124,7 @@ class SlackApi(
     private val http: OkHttpClient,
     private val baseUrl: String = DEFAULT_BASE_URL,
 ) {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+    private val json = ShiinaJson.lenientKeysNoDefaults
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val formMedia = "application/x-www-form-urlencoded; charset=utf-8".toMediaType()
     private val octetMedia = "application/octet-stream".toMediaType()

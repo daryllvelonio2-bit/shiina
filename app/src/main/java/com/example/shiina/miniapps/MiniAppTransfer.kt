@@ -18,6 +18,7 @@ import com.example.shiina.core.miniapp.PackageException
 import com.example.shiina.core.miniapp.PackageMeta
 import com.example.shiina.core.miniapp.PackageProblem
 import com.example.shiina.core.miniapp.SaveOutcome
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -275,7 +276,7 @@ object MiniAppMarket {
     private val repoPattern = Regex("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
     private val namePattern = Regex("[a-z0-9]+(-[a-z0-9]+)*")
     private val hash = Regex("[0-9a-f]{64}")
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     fun validRepo(value: String) = repoPattern.matches(value.trim()) &&
         value.substringAfter('/').trim('.').isNotEmpty()

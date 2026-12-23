@@ -5,6 +5,7 @@ import com.example.shiina.core.learn.memory.MemoryItem
 import com.example.shiina.core.learn.memory.MemoryPersistence
 import com.example.shiina.core.secure.SecretEnvelope
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import com.example.shiina.settings.KeyCipher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,7 +34,7 @@ class EncryptedMemoryFile(
     private val memDir = File(dir, "memory")
     private val file = File(memDir, FILE)
     private val tmp = File(memDir, "$FILE.tmp")
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
     private val serializer = ListSerializer(MemoryItem.serializer())
 
     private val _brokenNotice = MutableStateFlow<String?>(null)

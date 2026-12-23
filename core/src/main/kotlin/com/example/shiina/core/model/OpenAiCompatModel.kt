@@ -1,5 +1,6 @@
 package com.example.shiina.core.model
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -60,7 +61,7 @@ class OpenAiCompatModel(
     override val name: String get() = model
     private val endpoint = baseUrl.trimEnd('/') + "/chat/completions"
     private val declaredVia = ReasoningVia.ofField(reasoningField)
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
     private val maxTokens = OutputLimit.known(capabilities)
     /** Optional fields ([OPTIONAL_FIELDS]) the server rejected; never sent again. One model is built per task and may be used by several coroutines at once. */
     private val rejectedFields: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -434,7 +435,7 @@ private class OpenAiStream(
     private data class Call(val id: StringBuilder = StringBuilder(), val name: StringBuilder = StringBuilder(),
         val args: StringBuilder = StringBuilder())
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
     private val visible = StringBuilder()
     private val thinking = StringBuilder()
     private var thinkingVia: ReasoningVia? = null

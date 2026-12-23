@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import com.example.shiina.core.workspace.SandboxPaths
+import com.example.shiina.core.ShiinaJson
 
 /**
  * One item in a skill script manifest (`scripts/manifest.json`); [file] is a path relative to the skill directory.
@@ -21,7 +22,7 @@ data class ScriptEntry(
  */
 object ScriptManifest {
     const val NEEDS_NETWORK = "needs network access: the user can turn on \"Allow scripts to go online\" (allow scripts to go online) in Shiina's settings"
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+    private val json = ShiinaJson.lenientKeysNoDefaults
 
     fun encode(entries: List<ScriptEntry>): String = json.encodeToString(kotlinx.serialization.builtins.ListSerializer(ScriptEntry.serializer()), entries)
     private val INTERPRETERS = mapOf("py" to "/usr/bin/python3", "mjs" to "/usr/bin/node", "js" to "/usr/bin/node", "sh" to "/bin/sh", "bash" to "/bin/bash", "cjs" to "/usr/bin/node")

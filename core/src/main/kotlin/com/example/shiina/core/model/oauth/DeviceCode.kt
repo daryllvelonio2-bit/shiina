@@ -3,6 +3,7 @@ package com.example.shiina.core.model.oauth
 import com.example.shiina.core.net.str
 import com.example.shiina.core.model.HttpSupport
 import com.example.shiina.core.model.ModelError
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
@@ -56,7 +57,7 @@ class DeviceCodeClient(
     private val allowedHosts: Set<String>,
     private val extraDeviceForm: Map<String, String> = emptyMap(),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     suspend fun start(): DeviceGrant {
         val url = OauthUrls.check(deviceUrl, allowedHosts)

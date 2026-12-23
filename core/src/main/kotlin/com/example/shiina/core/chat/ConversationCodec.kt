@@ -1,6 +1,7 @@
 package com.example.shiina.core.chat
 
 import com.example.shiina.core.agent.Turn
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.decodeFromString
@@ -38,10 +39,7 @@ data class ConversationFile(
  * null and the caller starts from an empty store instead of inventing rows.
  */
 object ConversationCodec {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json = ShiinaJson.lenientKeysEncodeDefaults
     private val turnsSerializer = ListSerializer(Turn.serializer())
 
     fun encode(file: ConversationFile): String = json.encodeToString(ConversationFile.serializer(), file)

@@ -1,6 +1,7 @@
 package com.example.shiina.core.cap.web
 
 import com.example.shiina.core.safety.guard.JsSource
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -82,7 +83,7 @@ object PageScriptProtocol {
     /** Lines before line 1 of the model code in the compiled source (`(async function anonymous(...`, `) {`, `'use strict';`, `return (async () => {`). */
     private const val LINE_OFFSET = 4
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     private fun js(v: List<String>): String = v.joinToString(",", "[", "]") { JsonPrimitive(it).toString() }
 

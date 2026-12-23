@@ -1,6 +1,7 @@
 package com.example.shiina.core.model
 
 import com.example.shiina.core.net.str
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -26,7 +27,7 @@ import kotlinx.serialization.json.contentOrNull
  * "doesn't have a free quota tier", ..., see [QUOTA_ZERO]) does it count as this model being unusable, giving [ModelError.ModelNotAvailable]: no amount of waiting helps; only another model works.
  */
 object ModelAccessErrors {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     private val TOOLS_UNSUPPORTED = listOf(
         "does not support tools", "does not support tool", "doesn't support tools", "tools is not supported", "tools are not supported",

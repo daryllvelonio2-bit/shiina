@@ -1,5 +1,6 @@
 package com.example.shiina.core.chat
 
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -39,10 +40,7 @@ data class ProjectFile(
  * test pins down.
  */
 object ProjectCodec {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json = ShiinaJson.lenientKeysEncodeDefaults
 
     fun encode(file: ProjectFile): String = json.encodeToString(ProjectFile.serializer(), file)
 

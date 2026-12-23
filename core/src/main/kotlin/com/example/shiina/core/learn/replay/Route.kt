@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import com.example.shiina.core.tool.LegacyNames
 import com.example.shiina.core.tool.ToolIndex
 import com.example.shiina.core.tool.Verb
+import com.example.shiina.core.ShiinaJson
 
 /**
  * How a route recognises an element: ids are only valid within one screen read, so they are replaced by role, name, resource id, position (0-999) and index among its kind.
@@ -70,7 +71,7 @@ fun Route.withCurrentToolNames(legacy: LegacyNames, tools: ToolIndex): Route {
 }
 
 object RouteCodec {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = ShiinaJson.lenientKeysEncodeDefaults
     fun encode(r: Route): String = json.encodeToString(Route.serializer(), r)
     fun decode(s: String): Route = json.decodeFromString(Route.serializer(), s)
 }

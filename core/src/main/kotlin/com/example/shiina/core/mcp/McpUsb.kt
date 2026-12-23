@@ -3,6 +3,7 @@ package com.example.shiina.core.mcp
 import com.example.shiina.core.remote.RemoteAccess
 import kotlinx.serialization.json.Json
 import com.example.shiina.core.remote.RemoteTaskApi
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -18,7 +19,7 @@ object McpUsb {
     /** The script file name run on the computer, kept alongside the "start from the computer" script. */
     const val SCRIPT = "connect-computer.sh"
 
-    private val pretty = Json { prettyPrint = true }
+    private val pretty = ShiinaJson.pretty
 
     /**
      * Connection information: the address and request headers the MCP client on the computer must fill in, plus the port forwarding to run first.

@@ -274,9 +274,15 @@ fun ShiinaRoot() {
                 .getBoolean("done", false)
         )
     }
+    // IMP-004: persist only when the flag actually changes. The old
+    // SideEffect rewrote the same boolean on every recomposition.
+    var lastPersistedOnboardingDone by remember { mutableStateOf(onboardingDone) }
     SideEffect {
-        context.getSharedPreferences("shiina_onboarding", Context.MODE_PRIVATE)
-            .edit().putBoolean("done", onboardingDone).apply()
+        if (onboardingDone != lastPersistedOnboardingDone) {
+            lastPersistedOnboardingDone = onboardingDone
+            context.getSharedPreferences("shiina_onboarding", Context.MODE_PRIVATE)
+                .edit().putBoolean("done", onboardingDone).apply()
+        }
     }
 
     val stack = remember { mutableStateListOf(if (onboardingDone) NavEntry(Route.Chat) else NavEntry(Route.Welcome)) }

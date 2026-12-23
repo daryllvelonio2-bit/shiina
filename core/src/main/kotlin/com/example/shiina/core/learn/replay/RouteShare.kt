@@ -2,6 +2,7 @@ package com.example.shiina.core.learn.replay
 
 import com.example.shiina.core.miniapp.PageValues
 import com.example.shiina.core.tool.ToolIndex
+import com.example.shiina.core.ShiinaJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -32,7 +33,7 @@ data class RouteShare(
 
     companion object {
         const val SCHEMA = 1
-        private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        private val json = ShiinaJson.lenientKeysEncodeDefaults
 
         /** What leaves the app in a share is the original text: miniapp page-value markers in the template (see [PageValues]) are removed. */
         fun of(route: Route, title: String, summary: String = ""): RouteShare {
@@ -105,7 +106,7 @@ object RouteShareLint {
     fun touchedPackages(share: RouteShare): Set<String> =
         share.route.steps.flatMap { listOfNotNull(it.before.packageName, it.after.packageName) }.toSet()
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
 
     private fun jsonObject(s: String): JsonObject? = try {
         Json.parseToJsonElement(s.ifBlank { "{}" }) as? JsonObject

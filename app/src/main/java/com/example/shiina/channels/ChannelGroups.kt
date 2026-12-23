@@ -2,6 +2,7 @@ package com.example.shiina.channels
 
 import com.example.shiina.core.run.ChannelPeer
 import com.example.shiina.core.workspace.AtomicFiles
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,7 +44,7 @@ data class ChannelGroupPolicy(
 
 /** One channel's group switches + who counts as owner inside a group. */
 class ChannelGroups(private val file: File, private val ownerId: () -> String?) {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = ShiinaJson.lenientKeysEncodeDefaults
     private val _policy = MutableStateFlow(read())
     val policy: StateFlow<ChannelGroupPolicy> = _policy.asStateFlow()
 

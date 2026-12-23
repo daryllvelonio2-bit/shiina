@@ -1,6 +1,7 @@
 package com.example.shiina.core.cap.mcp
 
 import com.example.shiina.core.model.oauth.Pkce
+import com.example.shiina.core.ShiinaJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -69,7 +70,7 @@ class McpOAuth(
     private val http: OkHttpClient,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = ShiinaJson.lenientKeys
     private val client = http.newBuilder()
         .callTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
         .followRedirects(false)
