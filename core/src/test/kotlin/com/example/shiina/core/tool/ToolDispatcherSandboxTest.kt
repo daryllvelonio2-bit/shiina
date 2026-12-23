@@ -39,6 +39,14 @@ private val SANDBOX_NAMES = setOf("run_command", "run_bundled_script", "read_fil
 
 class ToolDispatcherSandboxTest {
     private val sb = FakeSandbox()
+
+    @org.junit.Before fun resetFake() {
+        sb.status = SandboxStatus.Ready(network = false)
+        sb.afterWait = null
+        sb.waits = 0
+        sb.runs.clear()
+        sb.next = { com.example.shiina.core.cap.sandbox.CommandResult(0, false, false, 10, "", 0, false) }
+    }
     private fun dispatcher(vision: Boolean = false) = toolDispatcher(FakeScreen(), sandbox = sb, workspace = { "conv1" })
     private val ws get() = sb.workspaceDir("conv1")
 

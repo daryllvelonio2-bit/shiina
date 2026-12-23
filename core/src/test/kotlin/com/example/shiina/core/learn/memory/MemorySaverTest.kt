@@ -95,8 +95,9 @@ class MemorySaverTest {
         assertTrue(s.tryBegin(0L))
         assertFalse(s.tryBegin(1L)) // single flight
         s.end()
-        assertFalse(s.noteTurn()) // reset
-        assertTrue(s.noteTurn())
+        assertFalse(s.noteTurn()) // reset: turn 1
+        assertFalse(s.noteTurn()) // turn 2
+        assertTrue(s.noteTurn()) // turn 3 due again
         assertTrue(s.idleDue(20_000L))
     }
 }

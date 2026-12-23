@@ -103,7 +103,7 @@ object IrreversibleDetector {
         "pay" to IrrevAction.pay, "donate" to IrrevAction.pay,
         "delete" to IrrevAction.delete, "remove" to IrrevAction.delete, "clear all" to IrrevAction.delete,
         "place order" to IrrevAction.order, "buy now" to IrrevAction.order, "checkout" to IrrevAction.order,
-        "withdraw" to IrrevAction.pay, "withdraw money" to IrrevAction.pay, "cash out" to IrrevAction.pay, "payout" to IrrevAction.pay,
+        "withdraw" to IrrevAction.delete, "withdraw money" to IrrevAction.delete, "cash out" to IrrevAction.pay, "payout" to IrrevAction.pay,
     )
 
     /** Generic confirm on dialogs and bottom sheets: counts only with strong words or an amount on the same screen. */

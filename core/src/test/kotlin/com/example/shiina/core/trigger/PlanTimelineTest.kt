@@ -24,7 +24,7 @@ class PlanTimelineTest {
     )
 
     @Test fun timelineSortsEnabledSoonestFirstAndCountsOverdue() {
-        val now = 100_000L
+        val now = 1_000_000L
         val soon = def("soon", now + 10_000, intervalMs = 60_000)
         val later = def("later", now + 600_000, intervalMs = 60_000)
         val overdue = def("overdue", now - 130_000, intervalMs = 60_000)
@@ -41,7 +41,7 @@ class PlanTimelineTest {
     }
 
     @Test fun catchUpCountsFollowPolicy() {
-        val now = 100_000L
+        val now = 1_000_000L
         val overdue = def("o", now - 130_000, intervalMs = 60_000)
         // 2 full intervals past + current slot = 3 missed slots.
         assertEquals(1, catchUpRunCount(overdue, now, CatchUpPolicy.CATCH_UP_ONCE))

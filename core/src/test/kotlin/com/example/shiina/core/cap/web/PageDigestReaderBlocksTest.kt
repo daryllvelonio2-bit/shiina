@@ -74,6 +74,6 @@ class PageDigestReaderBlocksTest {
         val navBlock = blocks.first { it.kind == "navigation" }
         assertTrue(navBlock.folded)
         assertTrue(navBlock.lines.single().startsWith("<<collapsed"))
-        assertEquals("Article body sentence one.", blocks.last { !it.folded }.lines.single())
+        assertEquals(listOf("Article body sentence one.", "Article body sentence two."), blocks.filter { !it.folded }.map { it.lines.single() })
     }
 }

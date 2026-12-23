@@ -78,7 +78,7 @@ class SandboxWorkspaceGateTest {
         val gate = FakeGate()
         val d = dispatcher(sb, gate)
         val out = d.execute(Part.ToolCall("c1", "write_file", buildJsonObject {
-            put("workspace", "br:other:conv1"); put("path", "x.txt"); put("content", "from branch")
+            put("workspace", "other"); put("path", "x.txt"); put("content", "from branch")
         }.toString())).content
         assertEquals("true", out.s("ok"))
         // The mutation landed in the branch wire's own dir, never the owner dir.

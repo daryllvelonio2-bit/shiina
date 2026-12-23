@@ -52,7 +52,11 @@ class ToolNamesInTextTest {
         val byFileName = runnable.map { it.substringAfterLast('/') }.toSet()
         val allowed = known + allTools().flatMap { it.def.props.keys } + KnowledgeIndex.KEYS
         val bad = mutableListOf<String>()
+        // Host-tooling skills document the repo-root tools/ helpers (shiina-open.sh,
+        // luna-ask.sh) for an external host agent; they are not sandbox commands.
+        val hostTooling = setOf("skills/shiina-ui-trigger", "skills/shiina-ui-automation")
         for (dir in listOf("knowledge", "skills")) for (f in File(resources, dir).walkTopDown().filter { it.isFile && it.extension == "md" }) {
+            if (hostTooling.any { f.invariantSeparatorsPath.contains(it) }) continue
             val rel = f.relativeTo(resources).invariantSeparatorsPath
             // Entry directory, same spelling as the skill parameter of run_bundled_script: skills/documents, skills/documents
             val entry = rel.removePrefix("knowledge/").split('/').take(2).joinToString("/")

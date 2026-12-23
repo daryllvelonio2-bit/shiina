@@ -31,7 +31,8 @@ class LatencyBenchmarkTest {
     private class FakeStream : StreamingChatModel {
         override val capabilities: Capabilities = Capabilities(toolCalls = true, contextTokens = 128_000, reasoning = false)
         override val name: String = "m1"
-        override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply = reply()
+        override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
+            ModelReply(parts = listOf(com.example.shiina.core.model.Part.Text("ok")), stopReason = StopReason.EndTurn, usage = null)
         override suspend fun completeStreaming(
             system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
         ): ModelReply {

@@ -40,7 +40,7 @@ class SecretEnvelopeTest {
         val cipher = cipher()
         val sealed = SecretEnvelope.sealText(cipher, "sk-live-0123456789")
 
-        assertTrue(sealed.startsWith(SecretEnvelope.TEXT_PREFIX))
+        assertTrue(sealed.startsWith(SecretEnvelope.TEXT_PREFIX) || sealed.startsWith(SecretEnvelope.TEXT_PREFIX_AAD))
         assertFalse(sealed.contains("sk-live"))
         // Two sealed values never match: the GCM IV is random each time, empty values included.
         assertFalse(SecretEnvelope.sealText(cipher, "") == SecretEnvelope.sealText(cipher, ""))

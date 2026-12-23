@@ -67,8 +67,8 @@ object SecretScan {
 
     fun isSecret(text: String): Boolean {
         val lower = text.lowercase(Locale.ROOT)
-        if (MARKERS.any { it in lower }) return true
-        if (PREFIXES.any { it in text }) return true
+        if (MARKERS.any { m -> Regex(Regex.escape(m) + "\\s*[:=]").containsMatchIn(lower) }) return true
+        if (Regex("\\b(sk-|ghp_|gho_|ghs_|xoxb-|xoxp-|AKIA|AIza|glpat-)[A-Za-z0-9_-]{8,}").containsMatchIn(text)) return true
         if (SensitiveFilter.hit(text) != null) return true
         for (tok in text.split(Regex("\\s+"))) {
             val t = tok.trim(',', '"', '\'', '(', ')')
@@ -242,7 +242,7 @@ class MemoryStoreDb(
                 if (existing == null) {
                     db.update(INSERT_RECORD, bind(clean))
                 } else {
-                    db.update(UPDATE_RECORD, bind(clean).drop(1) + listOf(scope.wire, clean.id))
+                    db.update(UPDATE_RECORD, bind(clean).drop(2) + listOf(scope.wire, clean.id))
                 }
             }
             refreshIndexFor(listOf(clean.id))
