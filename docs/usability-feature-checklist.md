@@ -635,21 +635,23 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Low — nothing to collapse.
 
-- [ ] 65. Appearance — `Route.Appearance` → `AppearancePage` (`settings/SettingsScreens.kt`)
+- [x] 65. Appearance — `Route.Appearance` → `AppearancePage` (`settings/SettingsScreens.kt`)
   - Purpose: theme mode, accent, custom background image and blur.
   - Current flow: mode/accent choices, background preview, image picker (Replace/Choose image), blur control; reached from home row "Language & appearance" and from Phone control.
   - Friction: split with Language (#66) under one home label — users land on Appearance from a row named "Language & appearance" and must hunt for locale; image replacement is a multi-tap picker flow for a cosmetic choice (acceptable, but discoverability of reset is low).
   - 1-step candidate: one "Language & appearance" page with two sections (Appearance card on top, Language below) instead of two routes.
   - Risk/decision needed: none — cosmetic grouping only.
   - Priority: Low — cosmetic surface, minor hunt cost.
+  - Done (2026-12-23, local uncommitted): one page — `AppearancePage` now carries the language picker inline as its Language group (`LanguageSection` in `settings/LanguagePicker.kt`, plain column content, no nested page/scroll); `Route.Language` and `Feature.LANGUAGE` are kept as aliases landing on the same page (language group focused); no build verified locally (CI-only).
 
-- [ ] 66. Language picker — `Route.Language`/`Feature.LANGUAGE` → `LanguagePickerPage` (`settings/LanguagePicker.kt`)
+- [x] 66. Language picker — `Route.Language`/`Feature.LANGUAGE` → `LanguagePickerPage` (`settings/LanguagePicker.kt`)
   - Purpose: choose shipped locale and clock format.
   - Current flow: radio list of shipped locales + clock-format choice; also reachable inside Appearance flow; `settings2/LanguageRoot.kt` is an unmounted duplicate.
   - Friction: none in the mounted page itself (one radio list); duplication is the unwired twin.
   - 1-step candidate: already minimal — leave alone; delete-the-twin is code hygiene, not a UX flow change.
   - Risk/decision needed: none.
   - Priority: Low — page is minimal.
+  - Done (2026-12-23, local uncommitted): picker content extracted to `LanguageSection` and mounted inline in the unified Appearance page (#65); `LanguagePickerPage` kept as a thin standalone host for the no-host Feature-alias case; unmounted `settings2/LanguageRoot.kt` twin deleted; no build verified locally (CI-only).
 
 - [ ] 67. Permissions — `Route.Permissions` → `PermissionsPage` (`settings/SettingsScreens.kt`)
   - Purpose: review/grant every Android permission and access family.

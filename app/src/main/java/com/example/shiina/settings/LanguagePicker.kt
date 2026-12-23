@@ -114,16 +114,69 @@ fun applyLanguage(context: Context, tag: String): Boolean {
 }
 
 /**
+ * The language picker content (checklist #65/#66): the explanatory caption,
+ * the radio list of device-supported languages, the recreate hint, and the
+ * "All languages & clock format" row. Emits plain column content with NO
+ * `PlainPage` of its own, so it can sit inside another page's scroll column
+ * (AppearancePage's Language group) without nesting two vertical scrolls —
+ * the nesting that crashed when the picker page was composed inline there.
+ *
+ * State is hoisted: [selected]/[hint] are created by the caller (so an inline
+ * mount keeps them across recomposition) and [onPick] is the single write
+ * path. [onShowAll] reports the "all languages" row; the standalone page
+ * swaps in `LocalePickerRoot` in place, the inline mount leaves the swap to
+ * its host page. [cardModifier] lets the host page attach its deep-link
+ * focus marker to the radio card.
+ */
+@Composable
+fun LanguageSection(
+    selected: String,
+    onPick: (String) -> Unit,
+    hint: String?,
+    onShowAll: () -> Unit,
+    cardModifier: Modifier = Modifier,
+) {
+    val c = LocalShiinaColors.current
+    val choices = remember { languageChoices() }
+    Text(
+        "Picking a language switches Shiina's resources when the activity recreates (Filipino, Arabic and Persian ship subsets today; other languages fall back to English per-string until their folders land) and sets the locale used for speech and dates.",
+        style = ShiinaType.Caption, color = c.ink3,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+    GroupCard(modifier = cardModifier) {
+        choices.forEachIndexed { idx, choice ->
+            RadioRow(
+                choice.label, choice.tag,
+                selected = selected.equals(choice.tag, ignoreCase = true),
+                plain = true,
+            ) { onPick(choice.tag) }
+        }
+    }
+    if (hint != null) {
+        Spacer(Modifier.height(8.dp))
+        Text(hint!!, style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.padding(horizontal = 16.dp))
+    }
+    FooterNote("Saved on this device. Layout direction follows the language automatically (RTL languages mirror).")
+    Spacer(Modifier.height(12.dp))
+    GroupCard {
+        ListRow("All languages & clock format", subtitle = "Shipped locales and clock format", chevron = true, first = true) { onShowAll() }
+    }
+}
+
+/**
  * Real language picker (A28): lists the device-supported languages, persists
  * the pick in [SettingsPrefs] (bumping [SettingsState.language] so the home
  * row changes), applies it immediately via [applyLanguage], and shows the
  * honest recreate hint when no activity could be recreated from here.
+ *
+ * Checklist #65/#66: this standalone page is kept only as a thin host for
+ * [LanguageSection]; the canonical mount is the Language group inside
+ * AppearancePage (one "Language & appearance" page). Callers that still
+ * route here (legacy aliases) should prefer AppearancePage.
  */
 @Composable
 fun LanguagePickerPage(state: SettingsState, onBack: () -> Unit) {
-    val c = LocalShiinaColors.current
     val context = LocalContext.current
-    val choices = remember { languageChoices() }
     var selected by remember { mutableStateOf(SettingsPrefs.getLanguageTag(context)) }
     var hint by remember { mutableStateOf<String?>(null) }
     var showAll by remember { mutableStateOf(false) }
@@ -145,28 +198,6 @@ fun LanguagePickerPage(state: SettingsState, onBack: () -> Unit) {
     }
 
     PlainPage(title = "Language", onBack = onBack) {
-        Text(
-            "Picking a language switches Shiina's resources when the activity recreates (Filipino, Arabic and Persian ship subsets today; other languages fall back to English per-string until their folders land) and sets the locale used for speech and dates.",
-            style = ShiinaType.Caption, color = c.ink3,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
-        GroupCard {
-            choices.forEachIndexed { idx, choice ->
-                RadioRow(
-                    choice.label, choice.tag,
-                    selected = selected.equals(choice.tag, ignoreCase = true),
-                    plain = true,
-                ) { pick(choice.tag) }
-            }
-        }
-        if (hint != null) {
-            Spacer(Modifier.height(8.dp))
-            Text(hint!!, style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.padding(horizontal = 16.dp))
-        }
-        FooterNote("Saved on this device. Layout direction follows the language automatically (RTL languages mirror).")
-        Spacer(Modifier.height(12.dp))
-        GroupCard {
-            ListRow("All languages & clock format", subtitle = "Shipped locales and clock format", chevron = true, first = true) { showAll = true }
-        }
+        LanguageSection(selected, ::pick, hint, onShowAll = { showAll = true })
     }
 }

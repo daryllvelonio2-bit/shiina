@@ -1473,9 +1473,10 @@ fun AppearancePage(
     onPickImage: () -> Unit = {},
     onRemoveImage: () -> Unit = {},
     focusKey: String? = null,
-    /** Opens the Language picker as its own page (never nested inside this
-     *  page's scroll column — that nested verticalScroll crashed). */
-    onOpenLanguage: () -> Unit = {},
+    /** In-page "All languages & clock format" row (checklist #65/#66): the
+     *  host swaps the inline language section for the full locale/clock
+     *  page. Null keeps the row inert (honest no-host state). */
+    onOpenAllLanguages: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
@@ -1483,6 +1484,28 @@ fun AppearancePage(
     // SettingsMotion, so every animation reached from these screens obeys it.
     val animations = state.animations
     var focusY by remember { mutableStateOf<Float?>(null) }
+    // Checklist #65/#66: the language picker is this page's Language group.
+    // State is hoisted here (the section emits plain column content, no
+    // nested page/scroll — the nesting that crashed before); picks persist
+    // and apply exactly as the standalone picker did.
+    var languageSelected by remember { mutableStateOf(SettingsPrefs.getLanguageTag(context)) }
+    var languageHint by remember { mutableStateOf<String?>(null) }
+    var showAllLanguages by remember { mutableStateOf(false) }
+    if (showAllLanguages && onOpenAllLanguages != null) {
+        com.example.shiina.i18n.LocalePickerRoot(onBack = { showAllLanguages = false })
+        return
+    }
+    fun pickLanguage(tag: String) {
+        languageSelected = tag
+        SettingsPrefs.setLanguageTag(context, tag)
+        state.language = languageLabelForTag(tag)
+        val recreated = applyLanguage(context, tag)
+        languageHint = if (recreated) {
+            "Language set to ${languageLabelForTag(tag)}."
+        } else {
+            "Language saved as ${languageLabelForTag(tag)}. Restart Shiina to apply it everywhere."
+        }
+    }
     PlainPage(title = "Language & appearance", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
         GroupLabel("Appearance")
         GroupCard(
@@ -1598,15 +1621,17 @@ fun AppearancePage(
             }
         }
         GroupLabel("Language")
-        GroupCard(
-            modifier = Modifier.settingsFocus(SettingsFocusKey.APP_LANGUAGE, focusKey) { focusY = it },
-        ) {
-            // A28: real picker page; the value is the persisted choice.
-            // The picker is its own full page (PlainPage scrolls itself);
-            // composing it inline here nested two verticalScrolls and
-            // crashed — it opens via onOpenLanguage instead.
-            ListRow("Language", icon = ShiinaIcons.Globe, value = state.language, first = true) { onOpenLanguage() }
-        }
+        // Checklist #65/#66: the picker list itself, inline in this page's
+        // one scroll column (LanguageSection emits plain content — no
+        // nested PlainPage/verticalScroll, which is what crashed when the
+        // picker page was composed here before).
+        LanguageSection(
+            selected = languageSelected,
+            onPick = ::pickLanguage,
+            hint = languageHint,
+            onShowAll = { if (onOpenAllLanguages != null) showAllLanguages = true },
+            cardModifier = Modifier.settingsFocus(SettingsFocusKey.APP_LANGUAGE, focusKey) { focusY = it },
+        )
         GroupCard {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

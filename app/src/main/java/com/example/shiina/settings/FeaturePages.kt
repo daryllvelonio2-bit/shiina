@@ -171,6 +171,12 @@ fun FeaturePage(
     remoteHost: com.example.shiina.remoteapp.RemoteHostHolder? = null,
     /** Connect hub: the computer task-log entry; null = entry hidden. */
     onOpenTaskLog: (() -> Unit)? = null,
+    /** Unified "Language & appearance" page (#65/#66): FEATURE.LANGUAGE
+     *  aliases to it so the Feature key lands on the one grouped page
+     *  (theme/accent + inline language picker). The host supplies the
+     *  AppearancePage invocation because theme mode/accent/background
+     *  state live in ShiinaRoot; null keeps the standalone picker page. */
+    onOpenLanguageAppearance: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     when (feature) {
@@ -208,7 +214,21 @@ fun FeaturePage(
         Feature.IMAGE_GEN -> ImageGenRoot(onBack = onBack, provider = remember(context) { MediaSettingsPorts.imagePort(context) })
         Feature.VIDEO_GEN -> VideoGenRoot(onBack = onBack, provider = remember(context) { MediaSettingsPorts.videoPort(context) })
         Feature.VISION_ROUTING -> VisionRoutingRoot(onBack)
-        Feature.LANGUAGE -> LanguagePickerPage(state, onBack)
+        // Checklist #65/#66: one "Language & appearance" page — the LANGUAGE
+        // key stays as an alias so deep links / host targets keep resolving,
+        // but it lands on the unified AppearancePage (the host supplies
+        // it; see onOpenLanguageAppearance). No host supplied → the
+        // standalone picker page (same content, its own scroll).
+        Feature.LANGUAGE -> {
+            val openUnified = onOpenLanguageAppearance
+            if (openUnified != null) {
+                LaunchedEffect(openUnified) { openUnified() }
+                // Placeholder until the host push lands (one frame).
+                PlainPage(title = "Language & appearance", onBack = onBack) {}
+            } else {
+                LanguagePickerPage(state, onBack)
+            }
+        }
         Feature.FLOATING -> CapsuleSettingsHostPage(onBack)
         Feature.CAPSULE_SETTINGS -> CapsuleSettingsRoot(onBack)
         Feature.CONNECT -> com.example.shiina.mcpbridge.ConnectHubRoot(

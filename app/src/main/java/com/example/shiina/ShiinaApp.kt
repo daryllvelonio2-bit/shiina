@@ -160,6 +160,11 @@ import kotlinx.coroutines.launch
 // "Route.CallSettings"/"open_callsettings"), saved back stacks, and any
 // external Route.* target keep resolving to the one Phone calls page.
 // Canonical for new code: Route.Calls.
+// Route.Language is likewise a kept legacy alias of Route.Appearance
+// (#65/#66): AppearancePage is now the one "Language & appearance" page
+// (language picker inline as its Language group), so saved stacks and any
+// external Route.Language target keep resolving — to the same page, with
+// the APP_LANGUAGE focus param carried through. Canonical: Route.Appearance.
 enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder, OutgoingCall, ModelsParity, Recommendations }
 
 /** Intents MainActivity hands to the root (share-in, self-screen): offered in onCreate/onNewIntent, consumed once each by the root's collector. A channel (not a polled slot) so the root never busy-polls and no intent arriving mid-handling is overwritten. */
@@ -1219,6 +1224,12 @@ fun ShiinaRoot() {
                     Route.AppAccess -> AppAccessScreen(onBack = { pop() })
                     Route.AppPace -> AppPaceScreen(state = settings, onBack = { pop() })
                     Route.SelfCheck -> SelfCheckRoot(onBack = { pop() })
+                    // Checklist #65/#66: one "Language & appearance" page —
+                    // AppearancePage carries the language picker inline as
+                    // its Language group (no separate route hop). The
+                    // "All languages & clock format" row swaps in
+                    // LocalePickerRoot inside the page. A pushed focus
+                    // param (search/deep link) still lands on its group.
                     Route.Appearance -> AppearancePage(
                         state = settings, mode = themeMode, accent = accent,
                         onMode = { updateMode(it) }, onAccent = { updateAccent(it) }, onBack = { pop() },
@@ -1234,9 +1245,31 @@ fun ShiinaRoot() {
                         },
                         onRemoveImage = { ThemeStore.removeImage(context); bgVersion++ },
                         focusKey = entry.param.takeIf { it.isNotBlank() },
-                        onOpenLanguage = { push(Route.Language) },
+                        onOpenAllLanguages = {},
                     )
-                    Route.Language -> com.example.shiina.settings.LanguagePickerPage(settings) { pop() }
+                    // Legacy alias (#65/#66): Route.Language stays so saved
+                    // stacks and external Route.Language targets keep
+                    // resolving — it mounts the same unified page, with the
+                    // language group focused (the pushed param still wins
+                    // when the caller aimed at a specific group).
+                    Route.Language -> AppearancePage(
+                        state = settings, mode = themeMode, accent = accent,
+                        onMode = { updateMode(it) }, onAccent = { updateAccent(it) }, onBack = { pop() },
+                        hasCustomImage = bgBitmap != null,
+                        customPreview = bgBitmap,
+                        customEffectiveDark = effectiveDark,
+                        onPickImage = {
+                            picker.launch(
+                                PickVisualMediaRequest.Builder()
+                                    .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    .build(),
+                            )
+                        },
+                        onRemoveImage = { ThemeStore.removeImage(context); bgVersion++ },
+                        focusKey = entry.param.takeIf { it.isNotBlank() }
+                            ?: com.example.shiina.settings2.SettingsFocusKey.APP_LANGUAGE,
+                        onOpenAllLanguages = {},
+                    )
                     Route.About -> AboutPage(BuildConfig.VERSION_NAME, BuildConfig.GIT_HASH, onBack = { pop() }, onLicenses = { push(Route.Licenses) }, onPlaceholder = { push(Route.Feature, it) })
                     Route.Licenses -> LicensesPage(onBack = { pop() })
                     Route.Feature -> {
@@ -1269,6 +1302,24 @@ fun ShiinaRoot() {
                             // mount the same hub (with holder + task log).
                             remoteHost = remoteHost,
                             onOpenTaskLog = { push(Route.McpTaskLog) },
+                            // Checklist #65/#66: Feature.LANGUAGE aliases to
+                            // the unified page (replaces the stack entry so
+                            // Back from it pops to the previous page, not
+                            // back onto the alias).
+                            onOpenLanguageAppearance = {
+                                val idx = stack.lastIndex
+                                if (idx >= 0 && stack[idx].route == Route.Feature) {
+                                    stack[idx] = NavEntry(
+                                        Route.Appearance,
+                                        com.example.shiina.settings2.SettingsFocusKey.APP_LANGUAGE,
+                                    )
+                                } else {
+                                    push(
+                                        Route.Appearance,
+                                        com.example.shiina.settings2.SettingsFocusKey.APP_LANGUAGE,
+                                    )
+                                }
+                            },
                         )
                     }
                     // Drawer destinations whose screens are built by other

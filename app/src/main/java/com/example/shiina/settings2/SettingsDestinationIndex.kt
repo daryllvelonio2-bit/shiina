@@ -248,8 +248,11 @@ private fun hostTarget(page: SettingsPage): Pair<String, String> = when (page) {
     SettingsPage.Advanced -> routeTarget(SettingsRoute.Advanced).orEmpty() to ""
     // ShiinaApp has a dedicated Route.PhoneOps (PhoneOpsScreen) besides PhoneControl.
     SettingsPage.PhoneOps -> "Route.PhoneOps" to ""
-    // Feature.LANGUAGE mounts LanguagePickerPage; Route.Appearance is theme/accent.
-    SettingsPage.Language -> "Route.Feature:Language" to ""
+    // Checklist #65/#66: the Language destination IS the unified
+    // "Language & appearance" page (Route.Appearance, language picker
+    // inline as its Language group). The old Route.Feature:Language
+    // target stays resolvable as a Feature-key alias to the same page.
+    SettingsPage.Language -> "Route.Appearance" to ""
     SettingsPage.Backup -> "Route.Feature:Backup & data" to ""
     SettingsPage.Proactive -> "Route.Feature:Read notifications" to ""
     SettingsPage.Permissions -> routeTarget(SettingsRoute.Permissions).orEmpty() to ""
