@@ -184,13 +184,13 @@ private fun ReadinessSection(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> 
                 color = c.ink,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             )
-            if (onOpenActiveCall != null) {
+            onOpenActiveCall?.let { openActive ->
                 ListRow(
                     title = "Open active call controls",
                     subtitle = "Answer, mute, route, hold, keypad — live Telecom controls for this call.",
                     showIcon = false,
                     chevron = true,
-                    onClick = onOpenActiveCall,
+                    onClick = openActive,
                 )
             }
         }

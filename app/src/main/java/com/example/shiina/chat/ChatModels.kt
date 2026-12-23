@@ -309,10 +309,11 @@ object TurnAltStore {
         return runCatching {
             val doc = org.json.JSONObject(raw)
             val alts = doc.optJSONObject("alts") ?: return emptyMap()
-            alts.keys().asSequence().associateWith { k ->
-                val arr = alts.optJSONArray(k) ?: org.json.JSONArray()
-                (0 until arr.length()).map { arr.optInt(it, -1) }.filter { it >= 0 }
-            }
+            alts.keys().asSequence().mapNotNull { ks ->
+                val k = ks.toIntOrNull() ?: return@mapNotNull null
+                val arr = alts.optJSONArray(ks) ?: org.json.JSONArray()
+                k to (0 until arr.length()).map { arr.optInt(it, -1) }.filter { it >= 0 }
+            }.toMap()
         }.getOrDefault(emptyMap())
     }
 
@@ -322,7 +323,7 @@ object TurnAltStore {
         return runCatching {
             val doc = org.json.JSONObject(raw)
             val sel = doc.optJSONObject("sel") ?: return emptyMap()
-            sel.keys().asSequence().associateWith { k -> sel.optInt(k, 0) }
+            sel.keys().asSequence().mapNotNull { ks -> ks.toIntOrNull()?.let { it to sel.optInt(ks, 0) } }.toMap()
         }.getOrDefault(emptyMap())
     }
 

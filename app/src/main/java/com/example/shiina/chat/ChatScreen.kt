@@ -293,9 +293,8 @@ fun ChatScreen(
         if (text == null) { composerNote = "The clipboard has nothing to paste."; return }
         // IMP-192: remember each pasted text in the clipboard history.
         ClipboardHistory.remember(context, text)
-        state.draf
-
-[tool argument clipped when replayed: middle omitted]
+        state.draft = if (state.draft.isBlank()) text else state.draft.trimEnd() + "\n" + text
+    }
 
      // IMP-192: re-paste an older history entry into the draft.
     fun pasteHistory(text: String) {
