@@ -484,7 +484,9 @@ private fun Pendingprompts(store: BrowserStore) {
             title = { Text("Allow site access?", style = ShiinaType.Title, color = colors.ink) },
             text = {
                 Text(
-                    "${p.host.ifBlank { "This page" }} asked for: ${p.resources.joinToString(", ")}",
+                    "${p.host.ifBlank { "This page" }} asked for: ${p.resources.joinToString(", ")}. " +
+                        "Allow grants for this visit; Block denies this request. Nothing is saved either way — " +
+                        "you will be asked again next time.",
                     style = ShiinaType.Body, color = colors.ink2,
                 )
             },
