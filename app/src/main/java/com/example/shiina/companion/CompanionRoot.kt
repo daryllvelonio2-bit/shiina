@@ -174,7 +174,72 @@ fun CompanionRoot(
                     }
                 })
             }
-            ListRow("Port (configured)", value = config.port.toString(), chevron = false)
+            // IMP-102: port editor + live LAN URL. Port edits validate to
+            // 1024..65535 and restart a running host to apply them.
+            var portText by remember(config.port) { mutableStateOf(config.port.toString()) }
+            var portError by remember { mutableStateOf<String?>(null) }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Port", style = ShiinaType.Body, color = c.ink)
+                    Text("1024–65535; applies on next start (restart if running).", style = ShiinaType.Caption, color = c.ink3)
+                }
+                androidx.compose.foundation.text.BasicTextField(
+                    value = portText,
+                    onValueChange = { portText = it.filter { ch -> ch.isDigit() }.take(5); portError = null },
+                    singleLine = true,
+                    textStyle = ShiinaType.Body.copy(color = c.ink),
+                    modifier = Modifier.width(76.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                ShiinaButton("Set", {
+                    val parsed = portText.toIntOrNull()
+                    if (parsed == null || parsed !in 1024..65535) {
+                        portError = "Enter a port between 1024 and 65535."
+                    } else {
+                        scope.launch {
+                            val wasRunning = remoteHost?.running == true
+                            withContext(Dispatchers.IO) {
+                                CompanionPrefs.setPort(context, parsed)
+                                if (wasRunning) {
+                                    remoteHost?.stop()
+                                    remoteHost?.start()
+                                }
+                            }
+                            config = CompanionPrefs.load(context)
+                            hostTick++
+                            message = "Port set to $parsed" + if (wasRunning) "; server restarted." else "."
+                        }
+                    }
+                }, large = false)
+            }
+            if (portError != null) {
+                Text(portError!!, style = ShiinaType.Caption, color = androidx.compose.ui.graphics.Color(0xFFE5483D),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            }
+            val lanIp = remember(context) { lanIpv4(context) }
+            ListRow(
+                "LAN URL",
+                value = if (lanIp != null) "http://$lanIp:${config.port}" else "No LAN address",
+                chevron = false,
+            )
+            if (lanIp != null) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    ShiinaButton(
+                        "Copy connect command",
+                        {
+                            copyToClipboard(
+                                context, "Shiina connect",
+                                "shiina connect http://$lanIp:${config.port} --token ${config.token.orEmpty()}",
+                            )
+                            message = "Connect command copied (includes the token — keep it private)."
+                        },
+                        large = false,
+                    )
+                }
+            }
             ListRow(
                 "Last probe",
                 value = config.lastProbeAtMs?.let { formatProbeTime(it) } ?: "Not probed",
@@ -371,3 +436,15 @@ private fun CommandBlock(
 
 private fun formatProbeTime(ms: Long): String =
     SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(ms))
+
+/** IMP-102: first non-loopback IPv4 on a private LAN interface, or null. */
+private fun lanIpv4(context: android.content.Context): String? {
+    val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+        as? android.net.ConnectivityManager ?: return null
+    val network = cm.activeNetwork ?: return null
+    val props = cm.getLinkProperties(network) ?: return null
+    return props.linkAddresses.firstOrNull { addr ->
+        val a = addr.address
+        a is java.net.Inet4Address && !a.isLoopbackAddress && !a.isLinkLocalAddress
+    }?.address?.hostAddress
+}

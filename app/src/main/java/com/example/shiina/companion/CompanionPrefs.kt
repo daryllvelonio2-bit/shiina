@@ -126,6 +126,13 @@ object CompanionPrefs {
         return save(context, cur.copy(lanEnabled = enabled))
     }
 
+    /** IMP-102: persists the companion port (validated 1024..65535). */
+    fun setPort(context: Context, port: Int): Boolean {
+        if (port !in 1024..65535) return false
+        val cur = load(context)
+        return save(context, cur.copy(port = port))
+    }
+
     /** Generates + persists a token when none exists; returns the stored token. */
     fun ensureToken(context: Context): String {
         val cur = load(context)
