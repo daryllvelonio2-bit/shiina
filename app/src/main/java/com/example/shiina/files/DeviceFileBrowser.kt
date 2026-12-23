@@ -214,9 +214,20 @@ data class TreeChild(
 )
 
 object TreeBrowser {
+    /**
+     * Children of [treeUri]. For a tree root this is the root's own children;
+     * for a document URI inside the tree (what subdirectory taps produce via
+     * `buildDocumentUriUsingTree`) it lists that document's children. The
+     * original implementation always called `getTreeDocumentId`, so every
+     * subfolder re-listed the root — breaking navigation and, via
+     * `PluginStore.copyTree`, recursing the root infinitely. Falls back to
+     * the tree-document id when the URI isn't a document URI.
+     */
     fun children(context: Context, treeUri: Uri): List<TreeChild> {
         val resolver = context.contentResolver
-        val docId = DocumentsContract.getTreeDocumentId(treeUri)
+        val docId = if (DocumentsContract.isDocumentUri(context, treeUri)) {
+            runCatching { DocumentsContract.getDocumentId(treeUri) }.getOrNull()
+        } else null ?: DocumentsContract.getTreeDocumentId(treeUri)
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -250,9 +261,15 @@ object TreeBrowser {
         return out.sortedWith(compareByDescending<TreeChild> { it.isDirectory }.thenBy { it.name.lowercase() })
     }
 
-    /** Display name of a tree root (one document query), falling back to the document id. */
+    /**
+     * Display name of the document [treeUri] points at: the tree root for a
+     * tree URI, or that document itself for a document URI inside the tree
+     * (breadcrumb segments). Falls back to the trailing document-id segment.
+     */
     fun rootName(context: Context, treeUri: Uri): String {
-        val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return treeUri.toString()
+        val docId = if (DocumentsContract.isDocumentUri(context, treeUri)) {
+            runCatching { DocumentsContract.getDocumentId(treeUri) }.getOrNull()
+        } else null ?: runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return treeUri.toString()
         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
         runCatching {
             context.contentResolver.query(

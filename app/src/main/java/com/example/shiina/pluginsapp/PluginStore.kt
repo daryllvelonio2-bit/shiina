@@ -2,6 +2,7 @@ package com.example.shiina.pluginsapp
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import org.json.JSONObject
 import java.io.File
 import java.util.zip.ZipInputStream
@@ -193,15 +194,21 @@ object PluginStore {
         return dest
     }
 
-    private fun copyTree(context: Context, treeUri: Uri, dest: File, depth: Int) {
+    private fun copyTree(context: Context, treeUri: Uri, dest: File, depth: Int, seen: MutableSet<String> = mutableSetOf()) {
         if (depth > 12) return
+        // IMP-029: `children()` used to always list the root, so a subdirectory
+        // recursed into its parent — exponential copies until the depth cap.
+        // The guard below keeps a hostile/cyclic provider from doing the same
+        // even after the children() fix: never descend the same doc id twice.
+        val docId = docIdOf(context, treeUri) ?: treeUri.toString()
+        if (!seen.add(docId)) return
         dest.mkdirs()
         val children = com.example.shiina.files.TreeBrowser.children(context, treeUri)
         val resolver = context.contentResolver
         for (child in children) {
             val safe = safeEntryName(child.name)
             if (child.isDirectory) {
-                copyTree(context, child.uri, File(dest, safe), depth + 1)
+                copyTree(context, child.uri, File(dest, safe), depth + 1, seen)
             } else {
                 val out = File(dest, safe)
                 out.parentFile?.mkdirs()
@@ -210,7 +217,16 @@ object PluginStore {
                 }
             }
         }
+        seen.remove(docId)
     }
+
+    /** Document id [uri] points at within its tree; null when it cannot be read. */
+    private fun docIdOf(context: Context, uri: Uri): String? =
+        if (DocumentsContract.isDocumentUri(context, uri)) {
+            runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
+        } else {
+            runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+        }
 
     internal fun safeDirName(raw: String): String {
         val cleaned = raw.trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
