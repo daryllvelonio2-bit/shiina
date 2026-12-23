@@ -568,11 +568,8 @@ class MemoryStoreDb(
     }
 
     /** Inbox deny: pending row hard-deleted (the proposal never existed). Scoped like [approvePending]. */
-    fun denyPending(scope: RecordScope, i
-
-[tool argument clipped when replayed: middle omitted]
-
-horized(lock) {
+    fun denyPending(scope: RecordScope, id: String) {
+        synchronized(lock) {
             db.update("DELETE FROM records WHERE scope = ? AND id = ? AND pending = 1", listOf(scope.wire, id))
         }
         reloadIndex()
