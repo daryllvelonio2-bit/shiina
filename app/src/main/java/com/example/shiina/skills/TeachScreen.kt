@@ -127,6 +127,7 @@ fun TeachRoot(
     var steps by remember { mutableStateOf(listOf("")) }
     var error by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf<String?>(null) }
+    var showManual by remember { mutableStateOf(false) }
     val teachScope = androidx.compose.runtime.rememberCoroutineScope()
     val store = remember(context) { personalSkillsStore(context) }
     // P148: the default live source is this app's accessibility service
@@ -137,6 +138,10 @@ fun TeachRoot(
         AccessibilityTeachCapture().takeIf { it.isLive() }
     }
     val effectiveCapture = capture ?: liveCapture
+    // No live capture source -> manual authoring is the only path: open.
+    androidx.compose.runtime.LaunchedEffect(effectiveCapture == null) {
+        if (effectiveCapture == null) showManual = true
+    }
 
     PlainPage(title = "Teach Shiina", onBack = onBack) {
         if (effectiveCapture != null) {
@@ -192,20 +197,32 @@ fun TeachRoot(
                 onSaved = { onSaved() },
             )
             Spacer(Modifier.height(12.dp))
-            GroupLabel("Write it down instead")
+            // Checklist #26: manual authoring is the fallback when a live
+            // capture source exists — collapsed by default so the page
+            // reads as one job ("Teach me once") with one escape hatch.
+            GroupCard {
+                ListRow(
+                    title = "Write it down instead",
+                    subtitle = if (showManual) "Manual authoring open — title, instructions, example steps."
+                    else "Type the skill yourself instead of demonstrating it.",
+                    first = true,
+                    chevron = true,
+                ) { showManual = !showManual }
+            }
         }
-        GroupCard {
-            TeachTextField("Title", title) { title = it }
-            Box(
-                Modifier.fillMaxWidth().padding(start = 16.dp)
-                    .height(0.5.dp).background(colors.hair),
-            )
-            TeachTextField(
-                "Instructions", instructions, singleLine = false, minHeight = 72.dp,
-            ) { instructions = it }
-        }
-        Spacer(Modifier.height(16.dp))
-        GroupLabel("Example steps")
+        if (showManual) {
+            GroupCard {
+                TeachTextField("Title", title) { title = it }
+                Box(
+                    Modifier.fillMaxWidth().padding(start = 16.dp)
+                        .height(0.5.dp).background(colors.hair),
+                )
+                TeachTextField(
+                    "Instructions", instructions, singleLine = false, minHeight = 72.dp,
+                ) { instructions = it }
+            }
+            Spacer(Modifier.height(16.dp))
+            GroupLabel("Example steps")
         GroupCard {
             steps.forEachIndexed { idx, step ->
                 Row(
@@ -300,6 +317,7 @@ fun TeachRoot(
                 }
             }
         }, large = false)
+        }
     }
 }
 
