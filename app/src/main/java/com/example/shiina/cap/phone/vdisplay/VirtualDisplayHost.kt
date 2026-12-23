@@ -23,7 +23,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -80,6 +79,19 @@ class VirtualDisplayHost private constructor(context: Context) {
     /** Direct decoded bitmap for zero-PNG-roundtrip in-app preview. */
     private val _previewBitmap = MutableStateFlow<Bitmap?>(null)
     val previewBitmap: StateFlow<Bitmap?> = _previewBitmap.asStateFlow()
+
+    // IMP-027: lazy encode cache. The pump retains the newest decoded bitmap;
+    // PNG/JPEG bytes are materialized only in awaitFrame() (agent vision) so
+    // the live preview never pays per-frame lossless compression. A fresh
+    // decode supersedes the previous bitmap/bytes; encoding runs off the pump
+    // thread on Dispatchers.Default. Guarded by frameLock because the pump
+    // thread, awaitFrame callers, and stop()/drop paths touch it concurrently.
+    private val frameLock = Any()
+    @Volatile private var latestBitmap: Bitmap? = null
+    @Volatile private var latestBitmapIsJpeg: Boolean = false
+    @Volatile private var latestEncoded: ByteArray? = null
+    @Volatile private var latestGeneration: Long = 0L
+    @Volatile private var encodedGeneration: Long = -1L
 
     /** Why Shiina's screen is not up; null while it is fine or running. */
     private val _error = MutableStateFlow<String?>(null)
@@ -147,7 +159,13 @@ class VirtualDisplayHost private constructor(context: Context) {
 
     /** Release a live viewer previously added with [attachViewer]. */
     fun detachViewer() {
-        if (activeViewers.decrementAndGet() < 0) activeViewers.set(0)
+        if (activeViewers.decrementAndGet() <= 0) {
+            activeViewers.set(0)
+            // IMP-027: last viewer left; drop the published preview so its
+            // bitmap can be recycled by the next pump/store-clear instead of
+            // lingering as a stale still behind the panel.
+            _previewBitmap.value = null
+        }
     }
 
     /**
@@ -243,6 +261,9 @@ class VirtualDisplayHost private constructor(context: Context) {
             _displayId.value = -1
             _frames.value = null
             _previewBitmap.value = null
+            // IMP-027: recycle the retained lazy-encode bitmap so stop()
+            // leaves no native frame behind.
+            clearLatestFrameLocked()
             _error.value = null
             hasPreviewSurface = false
             surfaceFrameCapture = null
@@ -297,6 +318,9 @@ class VirtualDisplayHost private constructor(context: Context) {
             // falls through to the browser page instead of showing the
             // closed app.
             _frames.value = null
+            // IMP-027: also drop the retained bitmap so the next
+            // awaitFrame() cannot resurrect the closed app's frame.
+            clearLatestFrameLocked()
             AgentScreenLog.record("idle_frame_drop", "nothing open (top=null); dropped cached frame of the closed app")
             noteActivity()
             return
@@ -334,20 +358,46 @@ class VirtualDisplayHost private constructor(context: Context) {
                     return@setOnImageAvailableListener
                 }
                 // Background + no live viewer + nothing read a frame for a while +
-                // one is already cached: skip the encode entirely (the image is
+                // one is already cached: skip the decode entirely (the image is
                 // still drained and closed below, so the display never stalls).
-                if (!active && _frames.value != null && now - lastReadAt > BACKGROUND_IDLE_MS) {
+                // IMP-027: cache check now reads the retained bitmap, matching
+                // the lazy-encode flow (no _frames bytes until awaitFrame()).
+                if (!active && synchronized(frameLock) { latestBitmap != null } && now - lastReadAt > BACKGROUND_IDLE_MS) {
                     return@setOnImageAvailableListener
                 }
                 publishing = true
                 try {
                     val bmp = decodeBitmap(image)
                     if (bmp != null) {
-                        val bytes = if (active) compressBitmap(bmp, jpeg = false) else compressBitmap(bmp, jpeg = true)
                         lastFrameAt = SystemClock.uptimeMillis()
-                        if (activeViewers.get() > 0) _previewBitmap.value = bmp
-                        else bmp.recycle()
-                        if (bytes != null) _frames.value = bytes
+                        // IMP-027: retain the decoded bitmap for on-demand
+                        // encode; only publish a preview bitmap when a viewer
+                        // is attached (same gate as before). No PNG/JPEG work
+                        // on the pump thread. The superseded bitmap is
+                        // recycled after the _previewBitmap swap below (or
+                        // immediately when no viewer ever published it), so
+                        // Compose never draws a recycled bitmap.
+                        val superseded = synchronized(frameLock) {
+                            val prev = latestBitmap
+                            latestBitmap = bmp
+                            latestBitmapIsJpeg = !active
+                            latestGeneration += 1
+                            latestEncoded = null
+                            encodedGeneration = -1L
+                            // Signal a fresh generation before encode so
+                            // awaitFrame() waiters proceed to encode it.
+                            _frames.value = null
+                            prev
+                        }
+                        if (activeViewers.get() > 0) {
+                            // Publish first, then recycle the predecessor:
+                            // _previewBitmap now holds bmp, so Compose reads
+                            // the new bitmap; the old one is no longer drawn.
+                            _previewBitmap.value = bmp
+                        }
+                        if (superseded != null && superseded !== bmp && !superseded.isRecycled) {
+                            runCatching { superseded.recycle() }
+                        }
                     }
                 } finally {
                     publishing = false
@@ -400,6 +450,12 @@ class VirtualDisplayHost private constructor(context: Context) {
      * instead (it is still current), and null only when no frame ever arrived.
      * The refresh wait is shorter than the first-frame wait: a live screen
      * publishes within [FRAME_GAP_MS], so anything longer only stalls reads.
+     *
+     * IMP-027: encoding is lazy. The pump retains only the decoded bitmap;
+     * this method materializes PNG (active) or JPEG (background) bytes off
+     * the pump thread the first time a generation is read, then reuses them
+     * until the pump publishes a newer bitmap. When a GPU preview surface
+     * owns the display, its on-demand capture is returned as before.
      */
     suspend fun awaitFrame(timeoutMs: Long = FRAME_WAIT_MS): ByteArray? {
         noteActivity()
@@ -413,22 +469,81 @@ class VirtualDisplayHost private constructor(context: Context) {
                 return shot
             }
         }
-        val before = _frames.value
-        val hadCache = before != null
-        val waitMs = if (before == null) timeoutMs else minOf(timeoutMs, FRAME_REFRESH_MS)
-        val fresh = withTimeoutOrNull(waitMs) {
-            _frames.filter { it !== before && it != null }.first()
+        val beforeGen = synchronized(frameLock) { latestGeneration }
+        val hadCache = synchronized(frameLock) { latestBitmap != null }
+        val waitMs = if (!hadCache) timeoutMs else minOf(timeoutMs, FRAME_REFRESH_MS)
+        // Wait for a newer generation than the one at entry (or any frame on
+        // a cold display). _frames is set to null on each pump publish, so
+        // polling the flow alone cannot distinguish generations; the
+        // generation counter is the source of truth.
+        val deadline = SystemClock.uptimeMillis() + waitMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            val gen = synchronized(frameLock) { latestGeneration }
+            if (gen != beforeGen || (gen > 0 && !hadCache)) break
+            // No newer frame yet and a cached one exists: stop waiting early
+            // only after the loop deadline; on a cold display keep waiting.
+            delay(20L)
         }
-        val result = fresh ?: before
+        // Encode (or reuse) the newest retained bitmap off the pump thread.
+        // One retry covers the race where the pump superseded/recycled the
+        // bitmap awaitFrame picked: the second pass encodes the newest.
+        var result = withContext(Dispatchers.Default) { encodeLatestIfNeeded() }
+        if (result == null && synchronized(frameLock) { latestBitmap != null }) {
+            result = withContext(Dispatchers.Default) { encodeLatestIfNeeded() }
+        }
         // Log only the interesting cases: a wait that found a fresh frame is
         // routine (every screenshot does it); a null result or a stale-cache
         // reuse is what explains a frozen/black preview.
+        val genAfter = synchronized(frameLock) { latestGeneration }
         if (result == null) {
             AgentScreenLog.record("frame_wait", "no frame available after ${waitMs}ms (display=${_displayId.value})")
-        } else if (fresh == null) {
+        } else if (genAfter == beforeGen && hadCache) {
             AgentScreenLog.record("frame_wait", "reused cached frame (no fresh frame in ${waitMs}ms, hadCache=$hadCache)")
         }
         return result
+    }
+
+    /**
+     * Materialize [_frames] for the newest retained bitmap, reusing the
+     * previous encode when the generation is unchanged. Runs on
+     * [Dispatchers.Default] from [awaitFrame]; the bitmap is read under
+     * [frameLock] and compressed outside it so a pump publish/recycle never
+     * blocks on compression. If the bitmap was superseded (and recycled)
+     * mid-encode, the encode fails fast and the caller retries once with
+     * the newest bitmap via [_frames] being null.
+     */
+    private fun encodeLatestIfNeeded(): ByteArray? {
+        val (bmp, jpeg, gen) = synchronized(frameLock) {
+            val cached = latestEncoded
+            if (cached != null && encodedGeneration == latestGeneration) {
+                return cached
+            }
+            val b = latestBitmap ?: return null
+            Triple(b, latestBitmapIsJpeg, latestGeneration)
+        }
+        if (bmp.isRecycled) return null
+        val bytes = compressBitmap(bmp, jpeg = jpeg) ?: return null
+        synchronized(frameLock) {
+            // Only cache/publish when this generation is still the newest;
+            // a newer pump frame already superseded it.
+            if (latestGeneration == gen && latestBitmap === bmp) {
+                latestEncoded = bytes
+                encodedGeneration = gen
+                _frames.value = bytes
+            }
+        }
+        return bytes
+    }
+
+    /** Drop the retained bitmap/encode; recycles the bitmap. Caller need not hold [frameLock]. */
+    private fun clearLatestFrameLocked() {
+        synchronized(frameLock) {
+            val prev = latestBitmap
+            latestBitmap = null
+            latestEncoded = null
+            encodedGeneration = -1L
+            if (prev != null && !prev.isRecycled) runCatching { prev.recycle() }
+        }
     }
 
     // ---------------------------------------------------------------- control
@@ -721,6 +836,8 @@ class VirtualDisplayHost private constructor(context: Context) {
             reader = null
             _displayId.value = -1
             _frames.value = null
+            // IMP-027: recycled retained bitmap; new display starts clean.
+            clearLatestFrameLocked()
             AgentScreenLog.record("display_drop", "display $staleId gone on helper; dropped cached id (next ensureDisplay rebuilds)")
         }
     }
@@ -761,6 +878,8 @@ class VirtualDisplayHost private constructor(context: Context) {
         reader = null
         _displayId.value = -1
         _frames.value = null
+        // IMP-027: recycled retained bitmap; rebuild starts clean.
+        clearLatestFrameLocked()
         missedAt = 0L
         AgentScreenLog.record("display_recreate", "display $staleId dead; rebuilding on next ensure")
         // ensureDisplay re-acquires mutex: it is a ReentrantMutex-free
