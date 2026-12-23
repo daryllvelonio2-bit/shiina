@@ -35,50 +35,21 @@ class FileRouteStore(
 
     private val lock = Any()
 
-    override fun all(): List<Route> = synchronized(lock) { load().map { it.second } }
+    // IMP-034: load() used to walk the whole routes/ tree and re-decode every
+    // JSON file on every all()/count()/put()/update()/remove() call (replay
+    // matching calls all() per run; recording calls load() again per write).
+    // Keep an in-memory index of (file, route) pairs, built lazily on first
+    // use and maintained by every mutator. Disk is still the source of truth
+    // at construction (corrupt files are deleted on first build, exactly as
+    // before); seconds-resolution mtime is NOT trusted for freshness — the
+    // index is only mutated through this instance's own lock, and `shared`
+    // is the one process-wide instance, so nothing writes routes/ behind it.
+    @Volatile private var index: List<Pair<File, Route>>? = null
 
-    override fun put(r: Route) = synchronized(lock) { putLocked(r, load()) }
+    private fun indexLocked(): List<Pair<File, Route>> = index ?: scan().also { index = it }
 
-    override fun putReplacing(r: Route) = synchronized(lock) {
-        val existing = load()
-        val old = existing.filter { sameTemplate(it.second, r) }
-        putLocked(replacing(r, old.map { it.second }), existing)
-        old.filter { it.second.id != r.id }.forEach { it.first.delete() }
-        pruneEmptyDirs()
-    }
-
-    override fun update(id: String, change: (Route) -> Route?) = synchronized(lock) {
-        val existing = load()
-        existing.firstOrNull { it.second.id == id }?.second?.let(change)?.let { putLocked(it, existing) }
-        Unit
-    }
-
-    override fun remove(id: String) = synchronized(lock) {
-        load().filter { it.second.id == id }.forEach { it.first.delete() }
-        pruneEmptyDirs()
-    }
-
-    override fun clear() = synchronized(lock) { dir.deleteRecursively(); Unit }
-
-    override fun count(): Int = synchronized(lock) { load().size }
-
-    private fun putLocked(r: Route, existing: List<Pair<File, Route>>) {
-        val bytes = RouteCodec.encode(r).toByteArray()
-        require(r.steps.size <= MAX_ROUTE_STEPS && bytes.size <= MAX_ROUTE_BYTES) { "route ${r.id} too large" }
-        val f = fileOf(r)
-        f.parentFile?.mkdirs()
-        // Atomic replacement: the old file stays intact until the new file is in place
-        AtomicFiles.write(f, bytes, durable = true)
-        // Same id with a new first package name: delete the copy at the old location
-        existing.filter { it.second.id == r.id && it.first.absoluteFile != f.absoluteFile }.forEach { it.first.delete() }
-        val kept = existing.filter { it.second.id != r.id } + (f to r)
-        kept.sortedBy { it.second.lastUsedMs }.take((kept.size - max).coerceAtLeast(0)).forEach { it.first.delete() }
-        pruneEmptyDirs()
-    }
-
-    private fun fileOf(r: Route) = File(File(dir, safe(r.packages.firstOrNull() ?: NO_PACKAGE)), "${safe(r.id)}.json")
-
-    private fun load(): List<Pair<File, Route>> =
+    /** Full disk scan (also the corruption sweep: unreadable files are deleted). */
+    private fun scan(): List<Pair<File, Route>> =
         (dir.listFiles()?.filter { it.isDirectory } ?: emptyList()).flatMap { d ->
             (d.listFiles()?.filter { it.isFile && it.name.endsWith(".json") } ?: emptyList()).mapNotNull { f ->
                 try {
@@ -89,6 +60,61 @@ class FileRouteStore(
                 }
             }
         }
+
+    override fun all(): List<Route> = synchronized(lock) { indexLocked().map { it.second } }
+
+    override fun put(r: Route) = synchronized(lock) { putLocked(r, indexLocked()) }
+
+    override fun putReplacing(r: Route) = synchronized(lock) {
+        val existing = indexLocked()
+        val old = existing.filter { sameTemplate(it.second, r) }
+        putLocked(replacing(r, old.map { it.second }), existing)
+        // Deleting replaced-away files must also drop them from the index;
+        // putLocked already stored the fresh list (including the new route
+        // when its id differs from the replaced ones), so just subtract.
+        val gone = old.filter { it.second.id != r.id }
+        gone.forEach { it.first.delete() }
+        index = indexLocked() - gone.toSet()
+        pruneEmptyDirs()
+    }
+
+    override fun update(id: String, change: (Route) -> Route?) = synchronized(lock) {
+        val existing = indexLocked()
+        existing.firstOrNull { it.second.id == id }?.second?.let(change)?.let { putLocked(it, existing) }
+        Unit
+    }
+
+    override fun remove(id: String) = synchronized(lock) {
+        val gone = indexLocked().filter { it.second.id == id }
+        gone.forEach { it.first.delete() }
+        if (gone.isNotEmpty()) index = indexLocked() - gone.toSet()
+        pruneEmptyDirs()
+    }
+
+    override fun clear() = synchronized(lock) { dir.deleteRecursively(); index = emptyList(); Unit }
+
+    override fun count(): Int = synchronized(lock) { indexLocked().size }
+
+    private fun putLocked(r: Route, existing: List<Pair<File, Route>>) {
+        val bytes = RouteCodec.encode(r).toByteArray()
+        require(r.steps.size <= MAX_ROUTE_STEPS && bytes.size <= MAX_ROUTE_BYTES) { "route ${r.id} too large" }
+        val f = fileOf(r)
+        f.parentFile?.mkdirs()
+        // Atomic replacement: the old file stays intact until the new file is in place
+        AtomicFiles.write(f, bytes, durable = true)
+        // Same id with a new first package name: delete the copy at the old location
+        val stale = existing.filter { it.second.id == r.id && it.first.absoluteFile != f.absoluteFile }
+        stale.forEach { it.first.delete() }
+        val kept = existing.filter { it.second.id != r.id } + (f to r)
+        val evicted = kept.sortedBy { it.second.lastUsedMs }.take((kept.size - max).coerceAtLeast(0))
+        evicted.forEach { it.first.delete() }
+        index = kept - evicted.toSet()
+        pruneEmptyDirs()
+    }
+
+    private fun fileOf(r: Route) = File(File(dir, safe(r.packages.firstOrNull() ?: NO_PACKAGE)), "${safe(r.id)}.json")
+
+    private fun load(): List<Pair<File, Route>> = indexLocked()
 
     private fun pruneEmptyDirs() {
         dir.listFiles()?.filter { it.isDirectory && it.list()?.isEmpty() == true }?.forEach { it.delete() }

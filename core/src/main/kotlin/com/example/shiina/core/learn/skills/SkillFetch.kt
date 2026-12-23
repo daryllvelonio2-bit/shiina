@@ -9,8 +9,12 @@ import okhttp3.Request
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Files
 import java.util.zip.ZipInputStream
 
 /**
@@ -29,9 +33,18 @@ class SkillFetch(private val http: OkHttpClient) {
         val s = source.trim()
         github(s)?.let { return fetchGitHub(it, now, kind) }
         require(s.startsWith("https://") || s.startsWith("http://")) { "unsupported source" }
-        val bytes = download(s, MAX_DOWNLOAD)
         val name = s.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/')
-        return fromBytes(name, bytes, now, kind ?: SkillOrigin.KIND_URL, url = s)
+        // IMP-034: stream the body to a temp file instead of a ByteArray, then
+        // unpack straight off disk. fromBytes() is kept for callers that
+        // already hold bytes (SAF picker, share intents).
+        val tmp = downloadToTemp(s, MAX_DOWNLOAD)
+        try {
+            val tree = unpackFile(tmp)
+            val stored = tree ?: mapOf((name.takeIf { it.endsWith(".md", true) || it.endsWith(".mdc", true) } ?: ImportCandidate.SKILL_FILE) to tmp.readBytes())
+            return Fetched(stored, "", SkillOrigin(kind = kind ?: SkillOrigin.KIND_URL, url = s, importedAt = now))
+        } finally {
+            tmp.delete()
+        }
     }
 
     /** Local files, shared files, conversation attachments: recognised by content as zip or tar.gz, otherwise treated as one Markdown file. */
@@ -57,14 +70,20 @@ class SkillFetch(private val http: OkHttpClient) {
     private fun fetchGitHub(g: GitHubRef, now: Long, kind: String?): Fetched {
         val ref = g.ref ?: runCatching { defaultBranch(g.owner, g.repo) }.getOrNull()
         val commit = runCatching { commitOf(g.owner, g.repo, ref ?: "HEAD") }.getOrNull()
-        val zip = download("https://codeload.github.com/${g.owner}/${g.repo}/zip/${commit ?: ref ?: "HEAD"}", MAX_DOWNLOAD)
-        val tree = unpack(zip) ?: throw IOException("not a zip archive")
-        val root = stripRoot(tree)
-        // When raw/blob points at SKILL.md, take its directory (with attachments); when it points at another file, just that file
-        val focus = g.path.trim('/').let { p -> if (p.substringAfterLast('/').equals(ImportCandidate.SKILL_FILE, true)) p.substringBeforeLast('/', "") else p }
-        return Fetched(root, focus, SkillOrigin(
-            kind = kind ?: SkillOrigin.KIND_GITHUB, url = "https://github.com/${g.owner}/${g.repo}", ref = ref, commit = commit, importedAt = now,
-        ))
+        // IMP-034: a >50 MB repo zip must not sit in the heap (nor be copied
+        // again by unpack). Stream to a temp file, unpack off disk, delete.
+        val tmp = downloadToTemp("https://codeload.github.com/${g.owner}/${g.repo}/zip/${commit ?: ref ?: "HEAD"}", MAX_DOWNLOAD)
+        try {
+            val tree = unpackFile(tmp) ?: throw IOException("not a zip archive")
+            val root = stripRoot(tree)
+            // When raw/blob points at SKILL.md, take its directory (with attachments); when it points at another file, just that file
+            val focus = g.path.trim('/').let { p -> if (p.substringAfterLast('/').equals(ImportCandidate.SKILL_FILE, true)) p.substringBeforeLast('/', "") else p }
+            return Fetched(root, focus, SkillOrigin(
+                kind = kind ?: SkillOrigin.KIND_GITHUB, url = "https://github.com/${g.owner}/${g.repo}", ref = ref, commit = commit, importedAt = now,
+            ))
+        } finally {
+            tmp.delete()
+        }
     }
 
     private fun defaultBranch(owner: String, repo: String): String {
@@ -76,7 +95,45 @@ class SkillFetch(private val http: OkHttpClient) {
         get("https://api.github.com/repos/$owner/$repo/commits/$ref", "application/vnd.github.sha", 1024).decodeToString().trim()
             .takeIf { SHA.matches(it) } ?: throw IOException("no commit")
 
+    // IMP-034: the ByteArray download path is retained for the small GitHub
+    // API JSON calls in get() (256 KiB / 1 KiB caps); archive bodies go
+    // through downloadToTemp() above.
     private fun download(url: String, limit: Long): ByteArray = get(url, null, limit)
+
+    /**
+     * IMP-034: stream the response body to a temp file in bounded chunks
+     * (64 KiB) instead of [get]'s `readByteArray()`. The caller owns the file
+     * and must delete it. Size cap is identical to [get] (via Content-Length
+     * pre-check when known, plus a running byte count while streaming).
+     */
+    private fun downloadToTemp(url: String, limit: Long): File {
+        val req = Request.Builder().url(url).header("User-Agent", "Shiina").build()
+        return http.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
+            val body = r.body ?: throw IOException("empty response")
+            body.contentLength().takeIf { it > limit }?.let { throw IOException("too large") }
+            val tmp = Files.createTempFile("shiina-skillfetch-", ".bin").toFile()
+            try {
+                body.byteStream().use { input ->
+                    FileOutputStream(tmp).use { out ->
+                        val chunk = ByteArray(64 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val n = input.read(chunk)
+                            if (n < 0) break
+                            total += n
+                            if (total > limit) throw IOException("too large")
+                            out.write(chunk, 0, n)
+                        }
+                    }
+                }
+                tmp
+            } catch (e: Exception) {
+                tmp.delete()
+                throw e
+            }
+        }
+    }
 
     private fun get(url: String, accept: String?, limit: Long): ByteArray {
         val req = Request.Builder().url(url).header("User-Agent", "Shiina").apply { accept?.let { header("Accept", it) } }.build()
@@ -127,15 +184,34 @@ class SkillFetch(private val http: OkHttpClient) {
 
         /** Unpack a zip or tar.gz into a tree; null when neither. Only ordinary files are taken, skipping node_modules and .git, and unsafe paths are dropped. */
         fun unpack(bytes: ByteArray): Map<String, ByteArray>? = when {
-            bytes.size > 3 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte() -> unzip(bytes)
+            bytes.size > 3 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte() -> unzip(ByteArrayInputStream(bytes))
             bytes.size > 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte() -> untar(GzipCompressorInputStream(ByteArrayInputStream(bytes)))
             else -> null
         }
 
-        private fun unzip(bytes: ByteArray): Map<String, ByteArray> {
+        /**
+         * IMP-034: disk-backed twin of [unpack] for network downloads. The
+         * magic-byte sniff reads the first 4 bytes of [file]; the archive is
+         * then streamed off disk (never fully materialized as a ByteArray).
+         * Entry bodies still return as ByteArray values (the [Fetched] tree
+         * contract), but the compressed archive itself never occupies the heap.
+         * The caller owns [file] and must delete it.
+         */
+        fun unpackFile(file: File): Map<String, ByteArray>? {
+            val head = ByteArray(4)
+            val n = FileInputStream(file).use { it.read(head) }
+            if (n < 3) return null
+            return when {
+                head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte() -> unzip(FileInputStream(file))
+                head[0] == 0x1f.toByte() && head[1] == 0x8b.toByte() -> untar(GzipCompressorInputStream(FileInputStream(file)))
+                else -> null
+            }
+        }
+
+        private fun unzip(input: InputStream): Map<String, ByteArray> {
             val out = LinkedHashMap<String, ByteArray>()
             var total = 0L
-            ZipInputStream(ByteArrayInputStream(bytes)).use { z ->
+            ZipInputStream(input).use { z ->
                 while (true) {
                     val e = z.nextEntry ?: break
                     if (e.isDirectory) continue

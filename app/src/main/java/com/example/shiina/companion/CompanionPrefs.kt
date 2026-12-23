@@ -53,6 +53,19 @@ data class CompanionConfig(
 
 object CompanionPrefs {
     private const val FILE = "companion.json"
+    private val lock = Any()
+
+    // IMP-034: per-request token/history lookups in RemoteHostHolder re-decrypt
+    // companion.json through the Keystore on every HTTP request (50 rapid
+    // /api/v1/tasks = 50 Keystore ops + 50 disk reads). Memoize the last parsed
+    // config keyed by file path + (lastModified, length) so repeat loads are a
+    // stat + map hit; any external rewrite (backup restore, another process,
+    // manual edit) changes mtime/length and misses. save() refreshes the memo
+    // on success, so token rotation/revocation through this object still takes
+    // effect on the very next load. No persistence format change.
+    @Volatile private var cachedPath: String? = null
+    @Volatile private var cachedStamp: Pair<Long, Long>? = null
+    @Volatile private var cachedConfig: CompanionConfig? = null
 
     fun file(context: Context): File =
         File(File(context.applicationContext.filesDir, "mcp"), FILE)
@@ -61,8 +74,25 @@ object CompanionPrefs {
 
     fun load(context: Context): CompanionConfig {
         val f = file(context)
-        if (!f.isFile) return CompanionConfig()
-        val raw = runCatching { f.readText() }.getOrNull() ?: return CompanionConfig()
+        if (!f.isFile) {
+            synchronized(lock) { cachedPath = null; cachedStamp = null; cachedConfig = null }
+            return CompanionConfig()
+        }
+        val path = f.absolutePath
+        val stamp = f.lastModified() to f.length()
+        cachedConfig?.takeIf { cachedPath == path && cachedStamp == stamp }?.let { return it }
+        val parsed = loadUncached(context, f) ?: return CompanionConfig()
+        synchronized(lock) {
+            // Re-stat under the lock: a concurrent save may have rewritten the
+            // file while we parsed; only publish if the stamp still matches.
+            val now = f.lastModified() to f.length()
+            if (now == stamp) { cachedPath = path; cachedStamp = stamp; cachedConfig = parsed }
+        }
+        return parsed
+    }
+
+    private fun loadUncached(context: Context, f: File): CompanionConfig? {
+        val raw = runCatching { f.readText() }.getOrNull() ?: return null
         val parsed = runCatching {
             val o = JSONObject(raw)
             // Sealed field wins even when it will not open (ProviderStore rule):
@@ -85,7 +115,7 @@ object CompanionPrefs {
                 lastProbeAtMs = if (o.has("lastProbeAtMs")) o.optLong("lastProbeAtMs") else null,
                 lastProbeResult = o.optString("lastProbeResult").takeIf { it.isNotBlank() },
             ) to (legacy != null && !o.has("tokenSealed"))
-        }.getOrNull() ?: return CompanionConfig()
+        }.getOrNull() ?: return null
         // One-time migration: a legacy plaintext token is rewritten sealed
         // by the next save; do it now so plaintext does not linger (P236).
         if (parsed.second) runCatching { save(context, parsed.first) }
@@ -111,6 +141,13 @@ object CompanionPrefs {
             config.lastProbeAtMs?.let { o.put("lastProbeAtMs", it) }
             config.lastProbeResult?.let { o.put("lastProbeResult", it) }
             f.writeText(o.toString())
+            // IMP-034: refresh the memo so the very next load (token suppliers
+            // included) sees the new token/port/lan flags at once.
+            synchronized(lock) {
+                cachedPath = f.absolutePath
+                cachedStamp = f.lastModified() to f.length()
+                cachedConfig = config
+            }
             true
         }.getOrDefault(false)
     }

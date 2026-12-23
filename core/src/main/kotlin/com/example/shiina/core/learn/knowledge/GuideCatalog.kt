@@ -69,14 +69,48 @@ class GuideCatalog private constructor(
 ) {
     private val bundledItems: List<GuideInfo> = rows.map(::info)
 
-    /** Personal and plugin skills are read fresh each time: accepting, disabling, and toggling plugins happen anytime. Plugins do not override built-in/personal skills. */
+    // IMP-034: `items` (and everything built on it: find/view/fullText) used to
+    // re-derive the personal merge on EVERY access — personalEntries() re-reads
+    // every personal skill's file and re-parses its front matter, filter and
+    // map included. Cache the merged list keyed by cheap version snapshots of
+    // both live sources: personal.list() (already read by the old getter, but
+    // only the (name, markdown.hashCode, status) triple is kept) and
+    // plugins.entries() (the GuideInfo list itself, compared by equality —
+    // GuideInfo is a data class, so any enable/disable/name change misses).
+    // Freshness contract is unchanged: accepting/disabling/toggling a skill
+    // changes list() content and misses; a bare markdown edit to a personal
+    // skill file changes hashCode and misses. Bundled rows never change.
+    // The getter stays synchronous and non-suspending (find/view/fullText and
+    // every Compose reader call it directly): a version-miss rebuild is the
+    // same synchronous work the old getter did on every call, just now only
+    // on a real change. No async load, no runBlocking, no locking around the
+    // cached lists (immutable snapshots swapped atomically).
+    @Volatile private var itemsVersion: Pair<List<Triple<String, Int, String>>, List<GuideInfo>>? = null
+    @Volatile private var itemsCache: List<GuideInfo>? = null
+
+    private fun personalVersion(): List<Triple<String, Int, String>> =
+        personal?.list().orEmpty().filter { it.status == SkillStatus.active || it.status == SkillStatus.trial }
+            .map { Triple(it.name, it.markdown.hashCode(), it.status.name) }
+
+    private fun pluginVersion(): List<GuideInfo> = plugins?.entries().orEmpty()
+
+    /** Personal and plugin skills are re-checked on every access (cheap version snapshot); the merged list is reused while both sources are unchanged. Plugins do not override built-in/personal skills. */
     val items: List<GuideInfo>
         get() {
-            val mine = personalEntries().map { it.info }
-            val personalNames = mine.map { it.name }.toSet()
-            val bundled = bundledItems.filter { it.name !in personalNames }
-            val reserved = personalNames + bundled.map { it.name }
-            return mine + pluginEntries().filter { it.name !in reserved } + bundled
+            val version = personalVersion() to pluginVersion()
+            val cached = itemsCache
+            if (cached != null && itemsVersion == version) return cached
+            synchronized(this) {
+                itemsCache?.takeIf { itemsVersion == version }?.let { return it }
+                val mine = personalEntries().map { it.info }
+                val personalNames = mine.map { it.name }.toSet()
+                val bundled = bundledItems.filter { it.name !in personalNames }
+                val reserved = personalNames + bundled.map { it.name }
+                val merged = mine + pluginVersion().filter { it.name !in reserved } + bundled
+                itemsVersion = version
+                itemsCache = merged
+                return merged
+            }
         }
 
     private fun pluginEntries(): List<GuideInfo> = plugins?.entries().orEmpty()

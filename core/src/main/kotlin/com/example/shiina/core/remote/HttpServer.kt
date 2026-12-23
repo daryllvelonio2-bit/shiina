@@ -10,8 +10,14 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Semaphore
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /** One HTTP request. Header names are always lowercase; [remote] is the peer address (rate limiting and recent connections are counted by it). */
 class HttpRequest(
@@ -61,7 +67,8 @@ class HttpResponse(val status: Int, val body: ByteArray = ByteArray(0), val head
 class HttpProtocolException(val status: Int, message: String) : IOException(message)
 
 /**
- * A minimal HTTP/1.1 server used only for computer connections: one port, one thread per connection, a connection cap, and size limits on both headers and body.
+ * A minimal HTTP/1.1 server used only for computer connections: one port, a fixed-size
+ * worker pool for connections, a connection cap, and size limits on both headers and body.
  * Only Content-Length and chunked bodies are supported; no TLS (it is used only on a LAN and private networks, with the access token as the gate).
  * [accept] decides by both peer addresses whether to accept the connection (if not, it is closed at once with no bytes sent).
  */
@@ -77,6 +84,32 @@ class MiniHttpServer(
     private val slots = Semaphore(maxConnections)
     private val open = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Socket, Boolean>())
     @Volatile private var server: ServerSocket? = null
+
+    // IMP-034: one bounded pool replaces thread-per-connection + thread-per-watch.
+    // Connection slots and watch slots draw from the SAME semaphore budget
+    // (maxConnections total permits): a serve() task holds 1 permit; a watch
+    // started by ConnectionWatch.awaitGone() holds 1 more while it ticks, so
+    // 16 connections can never spawn 32+ threads. The pool is fixed-size
+    // (maxConnections) with a bounded queue of the same size; excess work is
+    // refused (503 for connections, watch silently disabled) instead of
+    // growing threads. Daemon threads so a forgotten stop() cannot pin the process.
+    // The pool is created fresh in start() and torn down in stop(): a stopped
+    // server can be started again on the same instance (RemoteHost creates a
+    // new MiniHttpServer per start, TailscaleNode reuses one ingress — both
+    // patterns keep working), while a lazy val would stay shut down forever.
+    @Volatile private var poolRef: ThreadPoolExecutor? = null
+    private fun pool(): ThreadPoolExecutor = poolRef ?: synchronized(this) {
+        poolRef ?: newPool().also { poolRef = it }
+    }
+    private fun newPool(): ThreadPoolExecutor {
+        val counter = AtomicInteger(0)
+        val factory = ThreadFactory { r -> Thread(r, "remote-worker-${counter.incrementAndGet()}").apply { isDaemon = true } }
+        return ThreadPoolExecutor(
+            maxConnections, maxConnections, 60L, TimeUnit.SECONDS,
+            ArrayBlockingQueue(maxConnections), factory,
+            ThreadPoolExecutor.AbortPolicy(),
+        )
+    }
 
     /** The port actually listened on (when 0 is given the system picks one). */
     val port: Int get() = server?.localPort ?: -1
@@ -98,6 +131,8 @@ class MiniHttpServer(
         server = null
         open.forEach { runCatching { it.close() } }
         open.clear()
+        poolRef?.shutdownNow()
+        poolRef = null
     }
 
     private fun acceptLoop(s: ServerSocket) {
@@ -109,13 +144,20 @@ class MiniHttpServer(
                 continue
             }
             open += socket
-            Thread({
-                try { serve(socket) } finally {
-                    open -= socket
-                    runCatching { socket.close() }
-                    slots.release()
+            try {
+                pool().execute {
+                    try { serve(socket) } finally {
+                        open -= socket
+                        runCatching { socket.close() }
+                        slots.release()
+                    }
                 }
-            }, "remote-conn").apply { isDaemon = true }.start()
+            } catch (_: RejectedExecutionException) {
+                // Pool queue full (or stopped): refuse like the slot cap does.
+                open -= socket
+                slots.release()
+                runCatching { socket.soTimeout = 2_000; write(socket.getOutputStream(), HttpResponse.empty(503), close = true); socket.close() }
+            }
         }
     }
 
@@ -130,7 +172,7 @@ class MiniHttpServer(
                     write(output, HttpResponse.empty(e.status), close = true)
                     return
                 }
-                val watcher = Watcher(socket, input, readTimeoutMs)
+                val watcher = Watcher(socket, input, readTimeoutMs, pool(), slots)
                 val response = try { handler(request.watched(watcher.watch)) } catch (e: Exception) { onError(e); HttpResponse.empty(500) }
                     finally { watcher.stop() }
                 val close = request.header("connection")?.split(',')
@@ -152,17 +194,50 @@ class MiniHttpServer(
      * (the next request) they are put back and the watch stops. Handling finishes by stopping the watcher
      * before reading the next request.
      */
-    private class Watcher(private val socket: Socket, private val input: BufferedInputStream, private val readTimeoutMs: Int) {
+    private class Watcher(
+        private val socket: Socket,
+        private val input: BufferedInputStream,
+        private val readTimeoutMs: Int,
+        private val pool: ThreadPoolExecutor,
+        private val slots: Semaphore,
+    ) {
         @Volatile private var stopped = false
-        private var thread: Thread? = null
+        @Volatile private var thread: Thread? = null
+        @Volatile private var ownsSlot = false
         val watch = ConnectionWatch { w ->
             synchronized(this) {
                 if (stopped || thread != null) return@synchronized
-                thread = Thread({ loop(w) }, "remote-watch").apply { isDaemon = true; start() }
+                // IMP-034: watchers run on the server pool, not a fresh thread
+                // per awaitGone(). One slot from the shared budget; if none is
+                // free the watch never starts (awaitGone merely never returns
+                // early — exactly as if the caller never asked), and the pool
+                // thread count stays bounded by maxConnections.
+                if (!slots.tryAcquire()) return@synchronized
+                ownsSlot = true
+                try {
+                    pool.execute {
+                        thread = Thread.currentThread()
+                        try { loop(w) } finally {
+                            // release outside the `stopped` early-exit too: a
+                            // queued-then-stopped task still consumed the slot.
+                            synchronized(this@Watcher) { slots.release(); ownsSlot = false }
+                        }
+                    }
+                } catch (_: RejectedExecutionException) {
+                    synchronized(this@Watcher) { slots.release(); ownsSlot = false }
+                }
             }
         }
 
         private fun loop(w: ConnectionWatch) {
+            // IMP-034: the queued task must re-check `stopped` before touching
+            // the socket — stop() sets the flag and joins, so a task that
+            // starts (or resumes) after stop() must not flip soTimeout back to
+            // TICK_MS after stop() restored readTimeoutMs.
+            if (stopped) {
+                synchronized(this) { thread = null }
+                return
+            }
             try {
                 socket.soTimeout = TICK_MS
                 while (!stopped) {
@@ -174,11 +249,21 @@ class MiniHttpServer(
                 }
             } catch (_: IOException) {
                 w.markGone()
+            } finally {
+                synchronized(this) { thread = null }
             }
         }
 
         fun stop() {
-            val t = synchronized(this) { stopped = true; thread } ?: return
+            val t = synchronized(this) { stopped = true; thread } ?: run {
+                // Queued-but-never-started watch: no thread to join, and loop()
+                // will exit on its `stopped` check before touching soTimeout.
+                runCatching { socket.soTimeout = readTimeoutMs }
+                return
+            }
+            // join() only waits for a task that already started; a still-queued
+            // task sees `stopped` in loop() and exits without touching soTimeout,
+            // so restoring the timeout here can never be overwritten after.
             t.join()
             runCatching { socket.soTimeout = readTimeoutMs }
         }
