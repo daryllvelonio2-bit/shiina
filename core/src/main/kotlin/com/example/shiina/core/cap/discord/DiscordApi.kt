@@ -11,9 +11,24 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonArray
+
+/** IMP-182: Discord action-row (type 1) with two buttons (type 2) for an approval ask. */
+fun discordApprovalComponents(allowPayload: String, refusePayload: String): JsonArray = buildJsonArray {
+    add(buildJsonObject {
+        put("type", 1)
+        put("components", buildJsonArray {
+            add(buildJsonObject { put("type", 2); put("style", 3); put("label", "Allow once"); put("custom_id", allowPayload) })
+            add(buildJsonObject { put("type", 2); put("style", 4); put("label", "Refuse"); put("custom_id", refusePayload) })
+        })
+    })
+}
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -81,6 +96,26 @@ data class DiscordMessage(
     val content: String = "",
     val attachments: List<DiscordAttachment> = emptyList(),
     @SerialName("referenced_message") val referencedMessage: DiscordReferencedMessage? = null,
+)
+
+/** IMP-182: an INTERACTION_CREATE payload (button press). type 3 = MESSAGE_COMPONENT. */
+@Serializable
+data class DiscordInteraction(
+    val id: String,
+    val token: String = "",
+    val type: Int = 0,
+    val user: DiscordUser = DiscordUser(id = "", username = ""),
+    @SerialName("channel_id") val channelId: String = "",
+    @SerialName("guild_id") val guildId: String? = null,
+    val data: DiscordInteractionData? = null,
+    val message: DiscordMessage? = null,
+)
+
+@Serializable
+data class DiscordInteractionData(
+    @SerialName("custom_id") val customId: String? = null,
+    @SerialName("component_type") val componentType: Int = 0,
+    val values: List<String> = emptyList(),
 )
 
 @Serializable
@@ -235,6 +270,8 @@ class DiscordApi(
         channelId: String,
         text: String,
         replyToMessageId: String? = null,
+        /** IMP-182: Discord message components JSON (action row with buttons), null = none. */
+        components: kotlinx.serialization.json.JsonElement? = null,
     ): String? = withContext(Dispatchers.IO) {
         val token = sanitizeToken(rawToken)
         val chunks = ChannelText.prepare(text, ChannelMarkup.Markdown, MAX_MESSAGE_CHARS).ifEmpty { listOf(" ") }
@@ -249,6 +286,8 @@ class DiscordApi(
                         put("fail_if_not_exists", false)
                     })
                 }
+                // IMP-182: buttons live on the first chunk only.
+                if (idx == 0 && components != null) put("components", components)
             }.toString()
             val body = executeJsonWithRateLimit(
                 Request.Builder()
@@ -265,6 +304,24 @@ class DiscordApi(
             }
         }
         firstMessageId
+    }
+
+    suspend fun createInteractionResponse(
+        rawToken: String,
+        interactionId: String,
+        interactionToken: String,
+        content: String,
+    ): Unit = withContext(Dispatchers.IO) {
+        val token = sanitizeToken(rawToken)
+        val payload = buildJsonObject { put("type", 4); put("data", buildJsonObject { put("content", content.take(MAX_MESSAGE_CHARS)) }) }.toString()
+        executeJsonWithRateLimit(
+            Request.Builder()
+                .url("$baseUrl/interactions/$interactionId/$interactionToken/callback")
+                .header("Authorization", "Bot $token")
+                .header("User-Agent", USER_AGENT)
+                .post(payload.toRequestBody(jsonMedia))
+                .build(),
+        )
     }
 
     suspend fun deleteMessage(rawToken: String, channelId: String, messageId: String): Unit = withContext(Dispatchers.IO) {

@@ -25,6 +25,24 @@ object AnswerPolicyStore {
         NONE("none", "No one (always ring)"),
     }
 
+    /**
+     * IMP-180 contact-group rules: caller groups that widen or narrow
+     * auto-answer beyond the listed-numbers rules. Stored ids are stable.
+     */
+    enum class ContactGroupRule(val id: String, val label: String) {
+        NOT_IN_CONTACTS("not_in_contacts", "Not in Contacts"),
+        FAVORITES("favorites", "Favorites"),
+    }
+
+    fun getGroupRules(context: Context): Set<ContactGroupRule> {
+        val raw = prefs(context).getStringSet("answer_group_rules", emptySet()).orEmpty()
+        return ContactGroupRule.entries.filter { it.id in raw }.toSet()
+    }
+
+    fun setGroupRules(context: Context, rules: Set<ContactGroupRule>) {
+        prefs(context).edit().putStringSet("answer_group_rules", rules.map { it.id }.toSet()).apply()
+    }
+
     fun getWho(context: Context): AutoAnswerWho {
         val raw = prefs(context).getString("answer_who", null)
         return AutoAnswerWho.entries.firstOrNull { it.id == raw } ?: AutoAnswerWho.NONE
@@ -98,6 +116,14 @@ fun normalizeNumber(raw: String?): String {
  * match in [listedNumbers] (e.g. contacts the host resolved). Kind/store
  * rules from the saved policy are applied by the caller building
  * [listedRules]; this function stays a pure predicate over its inputs.
+ *
+ * IMP-180 group rules (all optional, off by default):
+ * - [ContactGroupRule.NOT_IN_CONTACTS] in [groupRules] with [inContacts] =
+ *   false admits an otherwise-unlisted caller under UNKNOWN/LISTED, so
+ *   "answer everyone not in Contacts" can be expressed without listing
+ *   numbers. With [AutoAnswerWho.NONE] it never auto-answers.
+ * - [ContactGroupRule.FAVORITES] with [isFavorite] = true counts the
+ *   caller as listed under every non-NONE rule.
  */
 fun shouldAutoAnswer(
     enabled: Boolean,
@@ -106,12 +132,15 @@ fun shouldAutoAnswer(
     alwaysMine: List<String> = emptyList(),
     listedRules: List<String> = emptyList(),
     listedNumbers: List<String> = emptyList(),
+    groupRules: Set<AnswerPolicyStore.ContactGroupRule> = emptySet(),
+    inContacts: Boolean? = null,
+    isFavorite: Boolean = false,
 ): Boolean {
     if (!enabled) return false
     val caller = normalizeNumber(callerNumber)
     if (caller.isBlank()) return false
     if (alwaysMine.any { normalizeNumber(it) == caller }) return false
-    val listed = listedNumbers.any { normalizeNumber(it) == caller } ||
+    var listed = listedNumbers.any { normalizeNumber(it) == caller } ||
         listedRules.any { rule ->
             val r = normalizeNumber(rule).removePrefix("+")
             // IMP-142: suffix match on digit-normalized forms (country-code
@@ -121,10 +150,15 @@ fun shouldAutoAnswer(
             val c = caller.removePrefix("+")
             r.length >= 7 && c.endsWith(r)
         }
+    // IMP-180: Favorites count as listed; "Not in Contacts" admits
+    // known-absent callers when the host could actually check contacts.
+    if (isFavorite && AnswerPolicyStore.ContactGroupRule.FAVORITES in groupRules) listed = true
+    val notInContactsRule = AnswerPolicyStore.ContactGroupRule.NOT_IN_CONTACTS in groupRules &&
+        inContacts == false
     return when (who) {
         AnswerPolicyStore.AutoAnswerWho.ALL -> true
-        AnswerPolicyStore.AutoAnswerWho.UNKNOWN -> !listed
-        AnswerPolicyStore.AutoAnswerWho.LISTED -> listed
+        AnswerPolicyStore.AutoAnswerWho.UNKNOWN -> !listed || notInContactsRule
+        AnswerPolicyStore.AutoAnswerWho.LISTED -> listed || notInContactsRule
         AnswerPolicyStore.AutoAnswerWho.NONE -> false
     }
 }

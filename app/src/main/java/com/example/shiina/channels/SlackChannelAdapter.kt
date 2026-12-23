@@ -39,7 +39,7 @@ class SlackChannelAdapter(
 
     override val id: String = ID
     override val supportsImages: Boolean = true
-    override val confirms: Boolean = false
+    override val confirms: Boolean = true
 
     @Volatile private var sink: ChannelInputSink? = null
     private val inboxLock = Mutex()
@@ -82,7 +82,10 @@ class SlackChannelAdapter(
                         api.uploadImage(account.botToken, targetOf(peer), bytes, fileName, threadTs = threadTs)
                     }
                     is Delivery.Result -> sendText(account, peer, delivery.text, threadTs)
-                    is Delivery.Ask -> sendText(account, peer, delivery.text, threadTs)
+                    is Delivery.Ask -> sendText(
+                        account, peer, delivery.text, threadTs,
+                        blocks = if (delivery.kind == Delivery.Ask.Kind.Confirm) slackApprovalBlocks(delivery) else null,
+                    )
                     is Delivery.Progress -> sendText(account, peer, delivery.text, threadTs)
                     is Delivery.Notice -> placeholders.sent(delivery, sendText(account, peer, delivery.text, threadTs))
                 }
@@ -94,13 +97,40 @@ class SlackChannelAdapter(
         }
     }
 
-    private suspend fun sendText(account: SlackAccount, peer: ChannelPeer, text: String, threadTs: String?): String? {
+    private suspend fun sendText(account: SlackAccount, peer: ChannelPeer, text: String, threadTs: String?, blocks: kotlinx.serialization.json.JsonElement? = null): String? {
         val body = text.trim()
         if (body.isEmpty()) return null
-        return api.postMessage(account.botToken, targetOf(peer), body, threadTs)
+        return api.postMessage(account.botToken, targetOf(peer), body, threadTs, blocks = blocks)
     }
 
     private fun targetOf(peer: ChannelPeer): String = peer.group ?: peer.threadId
+
+    /**
+     * IMP-182: handle a Slack button press (block_actions). The action
+     * value carries allow/refuse; the press is validated against the
+     * thread's active Confirm ask before anything is emitted. DM
+     * presses are owner-only; channel presses go through the same
+     * [addressed] gates as mentions (owner check happens in [resolve]).
+     */
+    suspend fun handleInteraction(interaction: com.example.shiina.core.cap.slack.SlackInteraction) {
+        val input = sink ?: return
+        val account = state.current() ?: return
+        val peer: ChannelPeer = when {
+            interaction.channelId == account.dmChannelId -> {
+                if (interaction.userId != account.ownerUserId) return
+                ChannelPeer(ID, interaction.userId, interaction.channelId)
+            }
+            else -> state.groups.peer(ID, interaction.userId, interaction.channelId) ?: return
+        }
+        if (!state.accepts(peer)) return
+        val choice = when (interaction.value) {
+            ApprovalButtons.ALLOW -> com.example.shiina.core.action.ConfirmChoice.Once
+            ApprovalButtons.REFUSE -> com.example.shiina.core.action.ConfirmChoice.Deny
+            else -> ApprovalButtons.parseChoice(interaction.actionId)
+        } ?: return
+        val confirm = resolveApprovalInput(peer, interaction.actionId, choice, activeAsk(peer.threadId), interaction.messageTs ?: "")
+        if (confirm != null) input.receive(confirm)
+    }
 
     /** Who/where/what: DM (owner) or channel @mention; null = do nothing with this message. */
     private fun addressed(message: SlackMessage, account: SlackAccount): Pair<ChannelPeer, String>? = when (message.channelType) {

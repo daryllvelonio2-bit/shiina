@@ -10,8 +10,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
-import okhttp3.Call
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -121,6 +123,17 @@ data class TelegramMessage(
 data class TelegramUpdate(
     @SerialName("update_id") val updateId: Long,
     val message: TelegramMessage? = null,
+    /** IMP-182: inline-button press; present instead of [message]. */
+    @SerialName("callback_query") val callbackQuery: TelegramCallbackQuery? = null,
+)
+
+/** IMP-182: a Telegram inline-button press. [data] is echoed back to the app as [com.example.shiina.core.run.ChannelInput.Confirm] input. */
+@Serializable
+data class TelegramCallbackQuery(
+    val id: String,
+    val from: TelegramUser? = null,
+    val message: TelegramMessage? = null,
+    val data: String? = null,
 )
 
 @Serializable
@@ -147,7 +160,7 @@ private data class TelegramErrorParameters(@SerialName("retry_after") val retryA
 private data class GetUpdatesRequest(
     val offset: Long,
     val timeout: Int,
-    @SerialName("allowed_updates") val allowedUpdates: List<String> = listOf("message"),
+    @SerialName("allowed_updates") val allowedUpdates: List<String> = listOf("message", "callback_query"),
 )
 
 @Serializable
@@ -159,7 +172,23 @@ private data class DeleteWebhookRequest(
 private data class SendMessageRequest(
     @SerialName("chat_id") val chatId: Long,
     val text: String,
+    /** IMP-182: inline keyboard JSON (`{"inline_keyboard":[[...]]}`), null = no buttons. */
+    @SerialName("reply_markup") val replyMarkup: JsonObject? = null,
 )
+
+/** IMP-182: one inline button; [callbackData] is echoed back in the callback query. */
+@Serializable
+data class TelegramInlineButton(
+    val text: String,
+    @SerialName("callback_data") val callbackData: String,
+)
+
+/** IMP-182: build `reply_markup` JSON for a single row of [buttons]; rows are wrapped in one-element lists. */
+fun telegramInlineKeyboard(buttons: List<TelegramInlineButton>): JsonObject = buildJsonObject {
+    put("inline_keyboard", JsonArray(buttons.map { b ->
+        JsonArray(listOf(buildJsonObject { put("text", b.text); put("callback_data", b.callbackData) }))
+    }))
+}
 
 @Serializable
 private data class DeleteMessageRequest(
@@ -240,10 +269,14 @@ class TelegramApi(
         return env.result
     }
 
-    suspend fun sendMessage(botToken: String, chatId: Long, text: String): Long? {
+    suspend fun sendMessage(botToken: String, chatId: Long, text: String, replyMarkup: JsonObject? = null): Long? {
         var firstMessageId: Long? = null
-        for (chunk in ChannelText.prepare(text, ChannelMarkup.Plain, MAX_MESSAGE_CHARS)) {
-            val payload = json.encodeToString(SendMessageRequest.serializer(), SendMessageRequest(chatId, chunk))
+        for ((index, chunk) in ChannelText.prepare(text, ChannelMarkup.Plain, MAX_MESSAGE_CHARS).withIndex()) {
+            // Buttons only make sense on the last chunk (the question text).
+            val payload = json.encodeToString(
+                SendMessageRequest.serializer(),
+                SendMessageRequest(chatId, chunk, if (index == 0 && replyMarkup != null) replyMarkup else null),
+            )
             val body = executePostJson(botToken, "sendMessage", payload)
             val env = json.decodeFromString(
                 TelegramEnvelope.serializer(TelegramMessage.serializer()),
@@ -257,6 +290,23 @@ class TelegramApi(
             }
         }
         return firstMessageId
+    }
+
+    suspend fun answerCallbackQuery(botToken: String, callbackQueryId: String, text: String? = null) {
+        val payload = buildString {
+            append("{\"callback_query_id\":")
+            append(Json.encodeToString(callbackQueryId))
+            if (!text.isNullOrBlank()) {
+                append(",\"text\":")
+                append(Json.encodeToString(text))
+            }
+            append("}")
+        }
+        val body = executePostJson(botToken, "answerCallbackQuery", payload)
+        val env = json.decodeFromString(TelegramEnvelope.serializer(Boolean.serializer()), body)
+        if (!env.ok) {
+            throw TelegramApiException(env.errorCode ?: -1, env.description ?: "Telegram answerCallbackQuery failed")
+        }
     }
 
     suspend fun deleteMessage(botToken: String, chatId: Long, messageId: Long) {

@@ -140,6 +140,27 @@ object VoicePrefs {
         prefs(context).edit().putFloat("tts_pitch", value.coerceIn(0.25f, 4f)).apply()
     }
 
+    // ------------------------------------------------------------ hands-free / duplex (IMP-177/178)
+
+    /** Hands-free dictation (IMP-177): VAD-driven turns in Voice Call instead of hold-to-talk. Off by default. */
+    fun getHandsFree(context: Context): Boolean = prefs(context).getBoolean("hands_free_voice", false)
+    fun setHandsFree(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean("hands_free_voice", value).apply()
+    }
+
+    /** Barge-in (IMP-177/178): speech while TTS plays interrupts the reply. Defaults on when hands-free is on. */
+    fun getBargeIn(context: Context): Boolean = prefs(context).getBoolean("voice_barge_in", true)
+    fun setBargeIn(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean("voice_barge_in", value).apply()
+    }
+
+    /** Preferred duplex call route (IMP-178): bluetooth/wired/speaker/earpiece. */
+    fun getCallRoute(context: Context): String =
+        prefs(context).getString("call_route", "auto")?.takeIf { it.isNotBlank() } ?: "auto"
+    fun setCallRoute(context: Context, value: String) {
+        prefs(context).edit().putString("call_route", value.ifBlank { "auto" }).apply()
+    }
+
     // ------------------------------------------------------------ vendor STT
 
     /** One persisted vendor speech-to-text config (P153). [apiKey] is plaintext

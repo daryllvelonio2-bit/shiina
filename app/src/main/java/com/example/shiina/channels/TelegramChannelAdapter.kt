@@ -42,7 +42,7 @@ class TelegramChannelAdapter(
     private val reportImageFailure: (suspend (ChannelPeer, Delivery.Notice) -> Unit)? = null,
 ) : Channel {
     override val id = ID
-    override val confirms = false
+    override val confirms = true
     override val supportsImages = true
 
     @Volatile private var sink: ChannelInputSink? = null
@@ -82,7 +82,12 @@ class TelegramChannelAdapter(
                 if (delivery is Delivery.Progress) {
                     runCatching { api.sendChatAction(account.botToken, chat, "typing") }
                 }
-                val sentId = api.sendMessage(account.botToken, chat, text)
+                val sentId = api.sendMessage(
+                    account.botToken, chat, text,
+                    replyMarkup = if (delivery is Delivery.Ask && delivery.kind == Delivery.Ask.Kind.Confirm) {
+                        com.example.shiina.core.cap.telegram.telegramInlineKeyboard(ApprovalButtons.approvalButtons(delivery))
+                    } else null,
+                )
                 placeholders.sent(delivery, sentId)
                 placeholders.retire(delivery) { api.deleteMessage(account.botToken, chat, it) }
                 SendOutcome.Delivered
@@ -146,6 +151,14 @@ class TelegramChannelAdapter(
             }
             val processedAlbums = mutableSetOf<Pair<Long, String>>()
             for (update in ready) {
+                // IMP-182: callback queries (inline-button presses) are
+                // handled before/instead of message processing; the
+                // album settle above only ever defers message updates.
+                val callback = update.callbackQuery
+                if (callback != null) {
+                    if (!processCallbackQuery(callback, account, input)) return@withLock null
+                    continue
+                }
                 val message = update.message ?: continue
                 val groupId = message.mediaGroupId
                 val parts = if (groupId == null) {
@@ -189,6 +202,41 @@ class TelegramChannelAdapter(
     }
 
     private fun isAlbumUpdate(update: TelegramUpdate): Boolean = update.message?.mediaGroupId != null
+
+    /**
+     * IMP-182: handle an inline-button press. Only the bound owner in a
+     * private chat (or an allowed group member via the same gates as
+     * messages) may press; the press is validated against the thread's
+     * active Confirm ask by [telegramCallbackInput] and answered with
+     * a toast either way so the button stops spinning. Unparseable or
+     * stale presses change nothing.
+     */
+    private suspend fun processCallbackQuery(
+        query: com.example.shiina.core.cap.telegram.TelegramCallbackQuery,
+        account: TelegramAccount,
+        input: ChannelInputSink,
+    ): Boolean {
+        val sender = query.from ?: return true
+        val message = query.message ?: return true
+        val peer: ChannelPeer = when (message.chat.type) {
+            "private" -> {
+                if (sender.id != account.ownerUserId) return true
+                state.messagePeer(account) ?: return false
+            }
+            "group", "supergroup" -> state.groups.peer(ID, sender.id.toString(), message.chat.id.toString()) ?: return true
+            else -> return true
+        }
+        val active = activeAsk(peer.threadId)
+        val confirm = telegramCallbackInput(query, peer, active)
+        if (confirm != null) input.receive(confirm)
+        runCatching {
+            api.answerCallbackQuery(
+                account.botToken, query.id,
+                if (confirm == null) "That question is no longer waiting." else null,
+            )
+        }
+        return true
+    }
 
     private suspend fun processIncoming(
         parts: List<TelegramMessage>,

@@ -74,6 +74,13 @@ class MiniAppBridge(
      * imposes no gate.
      */
     private val currentOrigin: (() -> String?)? = null,
+    /**
+     * IMP-174: per-app web-permission gate; null (tests/probe) means the
+     * permissive default (network on, senses follow their own OS checks).
+     * The run screen supplies the stored grants, so denying Network here
+     * blocks bridge fetch before any socket is opened.
+     */
+    private val networkAllowed: (() -> Boolean)? = null,
 ) {
     /** App-side page actions. Paths are relative to the app's `data/files/`. */
     interface Ui {
@@ -186,6 +193,11 @@ class MiniAppBridge(
         }
         "pickFile" -> ui().pickFile(args.string("accept"))?.let(::JsonPrimitive) ?: JsonNull
         "http" -> {
+            // IMP-174: a denied Network grant blocks bridge fetch here,
+            // before the guarded HTTP client touches the network.
+            if (networkAllowed != null && !networkAllowed.invoke()) {
+                throw BridgeError("permission_denied", "network is not allowed for this mini app")
+            }
             val url = args.string("url") ?: bad("http needs {\"url\"}")
             val method = (args.string("method") ?: "GET").uppercase()
             val headers = buildJsonObject {
@@ -237,6 +249,10 @@ class MiniAppBridge(
             JsonArray(ui().list(path).map(::JsonPrimitive))
         }
         "download" -> {
+            // IMP-174: same Network gate as "http".
+            if (networkAllowed != null && !networkAllowed.invoke()) {
+                throw BridgeError("permission_denied", "network is not allowed for this mini app")
+            }
             val url = args.string("url") ?: bad("download needs {\"url\", \"path\"}")
             val path = filePath(args.string("path") ?: bad("download needs {\"url\", \"path\"}"))
             val raw = withContext(Dispatchers.IO) { httpBytes(url, "GET", emptyMap(), null, 30_000L) }

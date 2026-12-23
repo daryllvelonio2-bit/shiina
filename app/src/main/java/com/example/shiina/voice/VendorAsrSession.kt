@@ -564,6 +564,50 @@ internal object VendorAsrRouting {
 }
 
 /**
+ * IMP-177: VAD-gated vendor session wrapper. The underlying
+ * [VendorAsrSession] still owns capture/upload/final; this wrapper maps
+ * [StreamingVadCapture] events onto it: SpeechStart (re)starts upload
+ * when idle, SpeechEnd releases so the server final settles the turn.
+ * Hold-to-talk hosts keep calling the plain [vendorSttSession] and its
+ * start/release directly — this seam is additive only.
+ */
+class HandsFreeVendorSession(
+    private val session: VendorAsrSession,
+    private val vad: StreamingVadCapture,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+) {
+    @Volatile private var running = false
+
+    /** Begin hands-free turns. Idempotent. */
+    fun startHandsFree() {
+        if (running) return
+        running = true
+        session.start()
+    }
+
+    /** Feed one VAD event (from [StreamingVadCapture]'s callback). */
+    fun onVadEvent(event: VadEvent) {
+        if (!running) return
+        when (event) {
+            is VadEvent.SpeechStart -> Unit // upload already live; barge-in is the host's call (stop TTS)
+            is VadEvent.SpeechEnd -> session.release()
+            is VadEvent.Level -> Unit
+        }
+    }
+
+    fun stopHandsFree() {
+        running = false
+        session.cancel()
+    }
+
+    fun cancel() {
+        running = false
+        session.cancel()
+        vad.stop()
+    }
+}
+
+/**
  * Create a live vendor STT session for [config] (P153). The caller owns
  * RECORD_AUDIO permission, calls [VendorAsrSession.start] on press,
  * [VendorAsrSession.release] on release, and [VendorAsrSession.cancel] to

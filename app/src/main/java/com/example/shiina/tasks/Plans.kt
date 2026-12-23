@@ -24,16 +24,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.example.shiina.core.trigger.CatchUpPolicy
 import com.example.shiina.core.trigger.ConditionNotify
+import com.example.shiina.core.trigger.ConditionOutcome
 import com.example.shiina.core.trigger.PlanDraft
+import com.example.shiina.core.trigger.planFireLabel
+import com.example.shiina.core.trigger.plansTimeline
 import com.example.shiina.core.trigger.PlanExecutionWindow
 import com.example.shiina.core.trigger.PlanRepeat
 import com.example.shiina.core.trigger.PlanValidationException
@@ -55,6 +60,7 @@ import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.launch
 import java.time.ZoneId
 import java.util.UUID
 
@@ -510,6 +516,47 @@ fun PlansRoot(
         }
         Spacer(Modifier.height(4.dp))
 
+        // IMP-183 timeline: next few honest fire times per plan, soonest
+        // first, with overdue counts and each plan's catch-up policy.
+        if (plans.isNotEmpty()) {
+            val timeline = remember(plans, tick) {
+                plansTimeline(plans.map { it.definition }, nowMs, count = 3)
+            }
+            GroupLabel("Timeline")
+            GroupCard {
+                timeline.forEachIndexed { index, entry ->
+                    val def = entry.definition
+                    val policy = CatchUpPolicy.fromId(def.catchUpPolicyId)
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            def.reminderText ?: def.goal.take(80),
+                            style = ShiinaType.Body, color = c.ink, maxLines = 1,
+                        )
+                        if (entry.overdueSlots > 0) {
+                            Text(
+                                "Overdue — ${entry.overdueSlots} missed · ${policy.label.lowercase()}",
+                                style = ShiinaType.Caption, color = c.warn,
+                            )
+                        }
+                        Text(
+                            entry.upcomingMs.joinToString(" · ") { at ->
+                                planFireLabel(at, nowMs)
+                            } + (if (!def.enabled) " · paused" else ""),
+                            style = ShiinaType.Caption, color = c.ink3,
+                        )
+                        Text(
+                            "Catch-up: ${policy.label} — ${policy.detail}",
+                            style = ShiinaType.Caption, color = c.ink3,
+                        )
+                    }
+                    if (index < timeline.lastIndex) PlanDivider()
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
         if (plans.isEmpty()) {
             GroupCard {
                 Column(Modifier.padding(16.dp)) {
@@ -561,6 +608,18 @@ fun PlansRoot(
                                 onDelete = { deleting = plan },
                                 onHistory = { historyFor = plan },
                                 onEditFromChat = onEditFromChat?.let { cb -> { cb(plan) } },
+                                onCatchUpPolicy = { option ->
+                                    val updated = plan.definition.copy(catchUpPolicyId = option.id)
+                                    runCatching {
+                                        LocalScheduleAdmin.upsert(context, updated)
+                                    }.onSuccess {
+                                        PlanScheduler.rearm(context)
+                                        notice = "Catch-up set to ${option.label.lowercase()}."
+                                        refresh()
+                                    }.onFailure {
+                                        notice = "Could not save the catch-up policy — ${it.message ?: "try again"}."
+                                    }
+                                },
                             )
                             if (index < inGroup.lastIndex) PlanDivider()
                         }
@@ -650,9 +709,17 @@ private fun PlanRow(
     onDelete: () -> Unit,
     onHistory: () -> Unit,
     onEditFromChat: (() -> Unit)?,
+    onTestCondition: (() -> Unit)? = null,
+    onCatchUpPolicy: ((CatchUpPolicy) -> Unit)? = null,
 ) {
     val c = LocalShiinaColors.current
     val due = planDueState(plan, nowMs)
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var testResult by remember(plan.id) { mutableStateOf<String?>(null) }
+    var testing by remember(plan.id) { mutableStateOf(false) }
+    var policyPicker by remember(plan.id) { mutableStateOf(false) }
+    val policy = CatchUpPolicy.fromId(plan.definition.catchUpPolicyId)
     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -685,12 +752,73 @@ private fun PlanRow(
         ) {
             TextButton(onClick = onEdit) { Text("Edit", color = c.ink2) }
             TextButton(onClick = { onRunNow?.invoke() }) { Text("Run now", color = c.accent) }
+            if (plan.definition.conditionGoal != null) {
+                TextButton(
+                    enabled = !testing,
+                    onClick = {
+                        if (onTestCondition != null) {
+                            onTestCondition()
+                            return@TextButton
+                        }
+                        testing = true
+                        testResult = null
+                        scope.launch {
+                            val outcome = runCatching {
+                                LocalScheduleAdmin.dryRunCondition(context, plan.id)
+                            }.getOrElse { e ->
+                                ConditionOutcome.Error(e.message ?: e.javaClass.simpleName)
+                            }
+                            testing = false
+                            testResult = when (outcome) {
+                                is ConditionOutcome.Checked ->
+                                    if (outcome.met) "Condition met${outcome.evidence?.let { " — $it" }.orEmpty()}"
+                                    else "Condition not met${outcome.evidence?.let { " — $it" }.orEmpty()}"
+                                is ConditionOutcome.Error -> outcome.reason
+                            }
+                        }
+                    },
+                ) { Text(if (testing) "Testing…" else "Test condition", color = c.accent) }
+            }
+            TextButton(onClick = { policyPicker = true }) { Text("Catch-up: ${policy.label}", color = c.ink2) }
             TextButton(onClick = onHistory) { Text("History", color = c.ink2) }
             TextButton(onClick = onCopy) { Text("Copy", color = c.ink2) }
             if (onEditFromChat != null) {
                 TextButton(onClick = onEditFromChat) { Text("Edit from chat", color = c.ink2) }
             }
             TextButton(onClick = onDelete) { Text("Delete", color = c.bad) }
+        }
+        if (testResult != null) {
+            Text(testResult!!, style = ShiinaType.Caption, color = c.ink2,
+                modifier = Modifier.padding(top = 4.dp))
+        }
+        if (policyPicker) {
+            AlertDialog(
+                onDismissRequest = { policyPicker = false },
+                title = { Text("Missed-run catch-up", style = ShiinaType.Title, color = c.ink) },
+                text = {
+                    Column {
+                        CatchUpPolicy.entries.forEach { option ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    policyPicker = false
+                                    onCatchUpPolicy?.invoke(option)
+                                }.padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    option.label,
+                                    style = ShiinaType.Body,
+                                    color = if (option == policy) c.accent else c.ink,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(option.detail, style = ShiinaType.Caption, color = c.ink3)
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { policyPicker = false }) { Text("Close", color = c.ink) } },
+                containerColor = c.surface,
+            )
         }
     }
 }

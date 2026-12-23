@@ -64,6 +64,7 @@ fun CallSettingsRoot(
     onOpenAudioCheck: () -> Unit = {},
     onOpenHistory: (() -> Unit)? = null,
     onOpenOutgoingCall: (() -> Unit)? = null,
+    onOpenActiveCall: (() -> Unit)? = null,
     // Kept for host-signature stability: history now opens the routed
     // CallHistory screen (see HistorySection), which owns transcripts.
     @Suppress("UNUSED_PARAMETER") transcriptProvider: CallTranscriptProvider? = null,
@@ -183,6 +184,15 @@ private fun ReadinessSection(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> 
                 color = c.ink,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             )
+            if (onOpenActiveCall != null) {
+                ListRow(
+                    title = "Open active call controls",
+                    subtitle = "Answer, mute, route, hold, keypad — live Telecom controls for this call.",
+                    showIcon = false,
+                    chevron = true,
+                    onClick = onOpenActiveCall,
+                )
+            }
         }
     }
 
@@ -192,6 +202,8 @@ private fun ReadinessSection(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> 
     var waitSeconds by remember { mutableStateOf(AnswerPolicyStore.getWaitSeconds(appContext)) }
     var mineText by remember { mutableStateOf(AnswerPolicyStore.getAlwaysMine(appContext).joinToString("\n")) }
     var listedText by remember { mutableStateOf(AnswerPolicyStore.getListedRules(appContext).joinToString("\n")) }
+    // IMP-180 contact-group rules (multi-select, persisted immediately).
+    var groupRules by remember { mutableStateOf(AnswerPolicyStore.getGroupRules(appContext)) }
 
     GroupCard {
         Row(
@@ -259,6 +271,28 @@ private fun ReadinessSection(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> 
             hint = "Prefixes or substrings of the normalised number. Used by “Listed numbers only” and to exclude from “Unknown numbers”.",
             onCommit = { AnswerPolicyStore.setListedRules(appContext, it.lines()) },
         )
+        // IMP-180: contact-group rules.
+        GroupLabel("Contact groups")
+        AnswerPolicyStore.ContactGroupRule.entries.forEachIndexed { index, option ->
+            val selected = option in groupRules
+            ListRow(
+                title = option.label,
+                subtitle = when (option) {
+                    AnswerPolicyStore.ContactGroupRule.NOT_IN_CONTACTS ->
+                        "Also auto-answer numbers that are not in your Contacts (needs Contacts permission to check)."
+                    AnswerPolicyStore.ContactGroupRule.FAVORITES ->
+                        "Treat Favorites (starred contacts) as listed numbers."
+                },
+                first = index == 0,
+                showIcon = false,
+                value = if (selected) "On" else "Off",
+                chevron = false,
+                onClick = {
+                    groupRules = if (selected) groupRules - option else groupRules + option
+                    AnswerPolicyStore.setGroupRules(appContext, groupRules)
+                },
+            )
+        }
     }
 
     GroupLabel("Call voice")

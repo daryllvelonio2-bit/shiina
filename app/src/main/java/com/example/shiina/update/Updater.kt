@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,7 +44,9 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.SelectChip
 import com.example.shiina.ui.components.ShiinaButton
+import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import androidx.lifecycle.Lifecycle
@@ -76,7 +79,29 @@ data class ReleaseInfo(
     val body: String = "",
     val publishedAt: String = "",
     val assets: List<ReleaseAsset> = emptyList(),
+    /** IMP-176: true when GitHub marks this release a pre-release. */
+    val prerelease: Boolean = false,
 )
+
+/** IMP-176: which releases a check may offer. Stable is the default. */
+enum class UpdateChannel { STABLE, PRERELEASE }
+
+/** IMP-176 persisted channel choice, beside the mirrors prefs. */
+object UpdateChannelStore {
+    private const val PREFS = "shiina_update_mirrors"
+    private const val KEY_CHANNEL = "channel"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun load(context: Context): UpdateChannel =
+        runCatching { UpdateChannel.valueOf(prefs(context).getString(KEY_CHANNEL, null) ?: "") }
+            .getOrDefault(UpdateChannel.STABLE)
+
+    fun save(context: Context, channel: UpdateChannel) {
+        prefs(context).edit().putString(KEY_CHANNEL, channel.name).apply()
+    }
+}
 
 /** Typed failures. An unknown/failed check is [UpdateCheckResult.Failed], never "up to date". */
 sealed interface UpdateError {
@@ -383,8 +408,85 @@ object Updater {
             body = root.optString("body").trim(),
             publishedAt = root.optString("published_at").trim(),
             assets = assets,
+            prerelease = root.optBoolean("prerelease", false),
         )
     }.getOrNull()
+
+    /**
+     * IMP-176: parses the GitHub "list releases" ARRAY body and returns the
+     * releases in the order given (newest first from the API). Null when the
+     * body is not an array or holds no parseable release.
+     */
+    fun parseReleaseList(json: String): List<ReleaseInfo>? = runCatching {
+        val arr = JSONArray(json)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                parseRelease(item.toString())?.let { add(it) }
+            }
+        }.ifEmpty { null }
+    }.getOrNull()
+
+    /**
+     * IMP-176 channel acceptance: Stable accepts only non-pre-releases;
+     * Pre-release accepts every release (a stable still wins when newer).
+     */
+    fun channelAccepts(channel: UpdateChannel, release: ReleaseInfo): Boolean =
+        channel == UpdateChannel.PRERELEASE || !release.prerelease
+
+    /** IMP-176: newest acceptable release vs [current]; null when none qualifies. */
+    fun newestForChannel(
+        releases: List<ReleaseInfo>, channel: UpdateChannel, current: String,
+    ): ReleaseInfo? {
+        val acceptable = releases.filter { channelAccepts(channel, it) }
+        val tagged = acceptable.filter { compareVersionNames(it.tagName, current) != null }
+        return tagged.maxWithOrNull { a, b ->
+            (compareVersionNames(a.tagName, b.tagName) ?: 0).let { c -> if (c != 0) c else a.tagName.compareTo(b.tagName) }
+        }
+    }
+
+    /**
+     * IMP-176: the list endpoint for [apiUrl] (`…/releases/latest` →
+     * `…/releases`). Non-GitHub endpoints pass through unchanged: a mirror
+     * that serves only latest cannot offer pre-releases honestly, so the
+     * caller falls back to its latest answer.
+     */
+    fun listApiUrlFor(apiUrl: String): String =
+        if (apiUrl.endsWith("/releases/latest")) apiUrl.removeSuffix("/latest") else apiUrl
+
+    /** IMP-176: true out fresh cached-APK bytes (regular files only). */
+    fun cachedApkBytes(files: List<File>): Long =
+        files.filter { it.isFile && it.name.endsWith(".apk", ignoreCase = true) }.sumOf { it.length() }
+
+    /**
+     * IMP-176: deletes every cached update APK (and `.tmp` partials) in the
+     * updates dir EXCEPT [keepPath] (the ready update's file). Returns the
+     * bytes actually freed. Never touches anything outside the updates dir.
+     */
+    fun clearCachedApks(context: Context, keepPath: String? = UpdateReadyStore.ready(context)?.filePath): Long {
+        val dir = updatesDir(context)
+        val files = dir.listFiles()?.toList().orEmpty()
+        if (files.isEmpty()) return 0L
+        val apks = files.filter { it.isFile && it.name.endsWith(".apk", ignoreCase = true) }
+        val tmps = files.filter { it.isFile && it.name.endsWith(".tmp", ignoreCase = true) }
+        var freed = 0L
+        (apks.filter { it.absolutePath != keepPath } + tmps).forEach { f ->
+            val size = f.length()
+            if (runCatching { f.delete() }.getOrDefault(false)) freed += size
+        }
+        return freed
+    }
+
+    /**
+     * IMP-176: tidy release-notes text for display: normalises line endings
+     * and trailing whitespace, caps length at [maxChars]. Pure.
+     */
+    fun displayNotes(body: String, maxChars: Int = 4000): String {
+        val norm = body.replace("\r\n", "\n").replace("\r", "\n")
+            .lineSequence().joinToString("\n") { it.trimEnd() }.trim()
+        if (norm.length <= maxChars) return norm
+        return norm.take(maxChars).trimEnd() + "\n…"
+    }
 
     /**
      * Pure version compare on the leading dotted-numeric prefix (`v1.2.0` > `1.1.9`).
@@ -416,11 +518,21 @@ object Updater {
     }
 
     /**
-     * Checks [mirrors] in order (blocking; call from IO). The first mirror that
-     * returns a parseable release decides the result; failures of earlier
-     * mirrors are kept in the result. If no mirror answers, [UpdateCheckResult.Failed].
+     * Checks [mirrors] in order (blocking; call from IO) on [channel]. The
+     * first mirror that returns an acceptable parseable release decides the
+     * result; failures of earlier mirrors are kept in the result. If no
+     * mirror answers, [UpdateCheckResult.Failed].
+     *
+     * IMP-176: on the Pre-release channel each GitHub mirror is asked for
+     * its release LIST (newest first) so a newer pre-release counts; a
+     * mirror that cannot serve a list falls back to its latest answer.
+     * Stable keeps the exact previous /latest behaviour.
      */
-    fun checkForUpdate(context: Context, mirrors: List<String> = UpdateMirrorStore.load(context)): UpdateCheckResult {
+    fun checkForUpdate(
+        context: Context,
+        mirrors: List<String> = UpdateMirrorStore.load(context),
+        channel: UpdateChannel = UpdateChannelStore.load(context),
+    ): UpdateCheckResult {
         val current = BuildConfig.VERSION_NAME
         val failures = mutableListOf<MirrorFailure>()
         for (mirror in mirrors) {
@@ -429,35 +541,77 @@ object Updater {
                 failures += MirrorFailure(mirror, "Not a recognised release URL (expected a github.com release page or an api.github.com releases/latest URL)")
                 continue
             }
-            val release = try {
-                fetchText(apiUrl)
-            } catch (e: Exception) {
-                failures += MirrorFailure(mirror, describe(e))
-                continue
-            }
-            val parsed = parseRelease(release)
-            if (parsed == null) {
-                failures += MirrorFailure(mirror, "Response was not a parseable GitHub release")
-                continue
-            }
-            val cmp = compareVersionNames(parsed.tagName, current)
+            val release = fetchReleaseForChannel(apiUrl, channel, current, failures, mirror)
+            if (release == null) continue
+            val cmp = compareVersionNames(release.tagName, current)
             if (cmp == null) {
-                failures += MirrorFailure(mirror, "Could not compare release tag '${parsed.tagName}' with $current")
+                failures += MirrorFailure(mirror, "Could not compare release tag '${release.tagName}' with $current")
                 continue
             }
             return if (cmp > 0) {
-                UpdateCheckResult.Available(parsed, mirror, failures.toList())
+                UpdateCheckResult.Available(release, mirror, failures.toList())
             } else {
-                UpdateCheckResult.UpToDate(parsed.tagName, mirror)
+                UpdateCheckResult.UpToDate(release.tagName, mirror)
             }
         }
         return UpdateCheckResult.Failed(failures)
     }
 
+    /** IMP-176: one mirror's channel answer, or null (failure already recorded). */
+    private fun fetchReleaseForChannel(
+        apiUrl: String,
+        channel: UpdateChannel,
+        current: String,
+        failures: MutableList<MirrorFailure>,
+        mirror: String,
+    ): ReleaseInfo? {
+        if (channel == UpdateChannel.STABLE) {
+            val body = try {
+                fetchText(apiUrl)
+            } catch (e: Exception) {
+                failures += MirrorFailure(mirror, describe(e))
+                return null
+            }
+            return parseRelease(body) ?: run {
+                failures += MirrorFailure(mirror, "Response was not a parseable GitHub release")
+                null
+            }
+        }
+        // Pre-release: try the list endpoint first; fall back to latest.
+        val listUrl = listApiUrlFor(apiUrl)
+        if (listUrl != apiUrl) {
+            val listBody = try {
+                fetchText(listUrl)
+            } catch (e: Exception) {
+                null
+            }
+            val list = listBody?.let { parseReleaseList(it) }
+            val newest = list?.let { newestForChannel(it, channel, current) }
+            if (newest != null) return newest
+            if (list != null && list.isNotEmpty()) {
+                // List answered but nothing compares: honest fall-through to latest.
+            }
+        }
+        val body = try {
+            fetchText(apiUrl)
+        } catch (e: Exception) {
+            failures += MirrorFailure(mirror, describe(e))
+            return null
+        }
+        val parsed = parseRelease(body) ?: run {
+            failures += MirrorFailure(mirror, "Response was not a parseable GitHub release")
+            return null
+        }
+        // A /latest answer on the pre-release channel is still a real
+        // release (GitHub's latest is always stable); accept it.
+        return parsed
+    }
+
     suspend fun checkForUpdateAsync(
         context: Context,
         mirrors: List<String> = UpdateMirrorStore.load(context),
-    ): UpdateCheckResult = withContext(Dispatchers.IO) { checkForUpdate(context, mirrors) }
+        channel: UpdateChannel = UpdateChannelStore.load(context),
+    ): UpdateCheckResult = withContext(Dispatchers.IO) { checkForUpdate(context, mirrors, channel) }
 
     /** First `.apk` asset of [release], preferring a name that mentions shiina. */
     fun preferredApk(release: ReleaseInfo): ReleaseAsset? {
@@ -974,16 +1128,32 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
     var error by remember { mutableStateOf<String?>(null) }
     var ready by remember { mutableStateOf(UpdateReadyStore.ready(context)) }
     var installerShown by remember { mutableStateOf(false) }
+    // IMP-176: channel, changelog, cached-APK cache.
+    var channel by remember(context) { mutableStateOf(UpdateChannelStore.load(context)) }
+    var cacheBytes by remember(context) { mutableLongStateOf(0L) }
+    var cacheNote by remember { mutableStateOf<String?>(null) }
+    var changelogTick by remember { mutableIntStateOf(0) }
+
+    fun refreshCacheBytes() {
+        cacheBytes = runCatching {
+            val dir = Updater.updatesDir(context)
+            Updater.cachedApkBytes(dir.listFiles()?.toList().orEmpty())
+        }.getOrDefault(0L)
+    }
+
+    LaunchedEffect(context) { refreshCacheBytes() }
 
     fun check() {
         if (checking || busy) return
         checking = true
         error = null
         installerShown = false
+        val useChannel = channel
         scope.launch {
-            result = Updater.checkForUpdateAsync(context)
+            result = Updater.checkForUpdateAsync(context, channel = useChannel)
             checking = false
             checked = true
+            refreshCacheBytes()
         }
     }
 
@@ -1042,6 +1212,8 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
 
     val available = result as? UpdateCheckResult.Available
     val asset = available?.let { Updater.preferredApk(it.release) }
+    val notes = available?.let { Updater.displayNotes(it.release.body) }
+    val readyCached = ready
 
     PlainPage(title = "Update", onBack = onBack) {
         // Checklist #101: the single update pipeline. The check-status line
@@ -1064,6 +1236,58 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
             if (onOpenMirrors != null) {
                 ListRow("Update mirrors", subtitle = "Release sources, checked in order") { onOpenMirrors() }
             }
+        }
+        Spacer(Modifier.height(16.dp))
+
+        // IMP-176 channel toggle: Stable (default) never offers a
+        // pre-release; Pre-release also counts them. Toggling re-checks.
+        GroupLabel("Release channel")
+        GroupCard {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (channel == UpdateChannel.PRERELEASE) "Pre-release" else "Stable",
+                        style = ShiinaType.Body, color = LocalShiinaColors.current.ink,
+                    )
+                    Text(
+                        if (channel == UpdateChannel.PRERELEASE) {
+                            "Also offers pre-releases when they are newer."
+                        } else {
+                            "Only finished releases are offered."
+                        },
+                        style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+                    )
+                }
+                ShiinaSwitch(
+                    checked = channel == UpdateChannel.PRERELEASE,
+                    onCheckedChange = { on ->
+                        channel = if (on) UpdateChannel.PRERELEASE else UpdateChannel.STABLE
+                        UpdateChannelStore.save(context, channel)
+                        checked = false
+                        check()
+                    },
+                )
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                SelectChip("Stable", channel == UpdateChannel.STABLE) {
+                    if (channel != UpdateChannel.STABLE) {
+                        channel = UpdateChannel.STABLE
+                        UpdateChannelStore.save(context, channel)
+                        checked = false
+                        check()
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                SelectChip("Pre-release", channel == UpdateChannel.PRERELEASE) {
+                    if (channel != UpdateChannel.PRERELEASE) {
+                        channel = UpdateChannel.PRERELEASE
+                        UpdateChannelStore.save(context, channel)
+                        checked = false
+                        check()
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
         }
         Spacer(Modifier.height(16.dp))
 
@@ -1115,6 +1339,93 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
                 large = false,
             )
         }
+
+        // IMP-176 changelog viewer: the available release's notes, rendered
+        // through the shared MarkdownText; an expanded dialog with the same
+        // notes is also reachable from the auto-prompt.
+        if (available != null) {
+            Spacer(Modifier.height(16.dp))
+            GroupLabel("What's new in ${available.release.tagName}")
+            GroupCard {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    if (available.release.title.isNotBlank() && available.release.title != available.release.tagName) {
+                        Text(available.release.title, style = ShiinaType.Body, color = LocalShiinaColors.current.ink)
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    if (!notes.isNullOrBlank()) {
+                        com.example.shiina.chat.MarkdownText(notes)
+                    } else {
+                        Text(
+                            "No release notes were provided for this version.",
+                            style = ShiinaType.Body, color = LocalShiinaColors.current.ink2,
+                        )
+                    }
+                    if (available.release.htmlUrl.startsWith("http")) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "View release online", style = ShiinaType.Caption,
+                            color = LocalShiinaColors.current.accent,
+                            modifier = Modifier.clickable {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(available.release.htmlUrl))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            }.padding(vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // IMP-176 cached-APK cleaner: frees downloaded update APKs except
+        // the one currently ready to install.
+        Spacer(Modifier.height(16.dp))
+        GroupLabel("Cached updates")
+        GroupCard {
+            ListRow(
+                title = "Downloaded APKs on this phone",
+                subtitle = if (cacheBytes > 0L) "${sizeLabel(cacheBytes)} cached (ready updates are kept)." else "Nothing cached right now.",
+                chevron = false, first = true,
+            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                ShiinaButton(
+                    "Clear cached APKs",
+                    {
+                        scope.launch(Dispatchers.IO) {
+                            val freed = Updater.clearCachedApks(context)
+                            withContext(Dispatchers.Main) {
+                                refreshCacheBytes()
+                                ready = UpdateReadyStore.ready(context)
+                                cacheNote = if (freed > 0L) {
+                                    "Freed ${sizeLabel(freed)} of cached APKs."
+                                } else {
+                                    "Nothing to clear (only the ready update, if any, is kept)."
+                                }
+                            }
+                        }
+                    },
+                    enabled = cacheBytes > 0L && !busy,
+                    large = false,
+                )
+                if (readyCached != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Keeping ${readyCached.tagName} (ready to install).",
+                        style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+                    )
+                }
+            }
+            if (cacheNote != null) {
+                Text(
+                    cacheNote!!, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+        @Suppress("UNUSED_EXPRESSION") changelogTick
     }
 }
 
@@ -1197,11 +1508,15 @@ fun UpdateAvailableDialog(
                                 Updater.verificationLabel(false, asset.digest != null),
                             )
                         }
-                        UpdateDetailLine(
-                            "What's new",
-                            release.body.ifBlank { "No release notes were provided." }
-                                .take(4000),
-                        )
+                        UpdateDetailLine("What's new", "")
+                        if (release.body.isNotBlank()) {
+                            com.example.shiina.chat.MarkdownText(Updater.displayNotes(release.body))
+                        } else {
+                            Text(
+                                "No release notes were provided.",
+                                style = ShiinaType.Body, color = c.ink2,
+                            )
+                        }
                         if (release.htmlUrl.startsWith("http")) {
                             Text(
                                 "View release",

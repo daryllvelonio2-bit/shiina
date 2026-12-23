@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,7 +27,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -35,7 +41,9 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.SelectChip
 import com.example.shiina.ui.components.ShiinaButton
+import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
@@ -133,6 +141,14 @@ fun BackupHubRoot(onBack: () -> Unit) {
         @Suppress("UNUSED_EXPRESSION") restoreTick
 
         PortableBackupSection(
+            onRestored = {
+                restorePending = RestoreGate.needsRestore(context)
+                restoreTick++
+            },
+        )
+
+        Spacer(Modifier.height(12.dp))
+        EncryptedBackupSection(
             onRestored = {
                 restorePending = RestoreGate.needsRestore(context)
                 restoreTick++
@@ -369,6 +385,313 @@ fun PortableBackupSection(onRestored: () -> Unit = {}) {
                     }
                 }
             },
+        )
+    }
+}
+
+/**
+ * IMP-175 encrypted section: Export encrypted (.shiinabak, passphrase) /
+ * Import encrypted (passphrase → decrypt → the SAME confirm + zip engine
+ * as the plain path; a wrong passphrase refuses before anything changes)
+ * plus the scheduled auto-backup toggle (Daily/Weekly; the passphrase is
+ * stored sealed and only used by the host drain on app start).
+ */
+@Composable
+fun EncryptedBackupSection(onRestored: () -> Unit = {}) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val colors = LocalShiinaColors.current
+
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var askExportPass by remember { mutableStateOf(false) }
+    var exportPass by remember { mutableStateOf("") }
+    var exportPass2 by remember { mutableStateOf("") }
+    var pendingImport by remember { mutableStateOf<File?>(null) }
+    var importPass by remember { mutableStateOf("") }
+    var schedule by remember(context) { mutableStateOf(EncryptedBackupScheduler.load(context)) }
+    var schedulePass by remember { mutableStateOf("") }
+
+    fun reportOutcome(outcome: BackupZipEngine.ExportOutcome, what: String) {
+        val f = outcome.zipFile
+        message = when {
+            f != null -> buildString {
+                append("$what written: ${f.name} (${humanBackupBytes(f.length())}).")
+                append("\nIncluded: ${outcome.included.size} file(s).")
+                if (outcome.sealedIncluded.isNotEmpty()) {
+                    append("\nSealed memory included (encrypted, opens only with this phone's key): ")
+                    append(outcome.sealedIncluded.joinToString(", "))
+                }
+                if (outcome.excluded.isNotEmpty()) {
+                    append("\nNot included:\n")
+                    append(outcome.excluded.joinToString("\n") { "• ${it.first} — ${it.second}" })
+                }
+            }
+            else -> "$what failed: ${outcome.error ?: "nothing was written"}." +
+                outcome.excluded.joinToString(prefix = "\nNot included:\n", separator = "\n") { "• ${it.first} — ${it.second}" }
+        }
+    }
+
+    // SAF CreateDocument for the encrypted export (engine output is .shiinabak).
+    val createEncLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri: Uri? ->
+        if (uri == null) {
+            message = "Export cancelled — nothing was written."
+            return@rememberLauncherForActivityResult
+        }
+        val pass = exportPass.toCharArray()
+        busy = true
+        scope.launch(Dispatchers.IO) {
+            val outcome = EncryptedBackup.exportEncrypted(context, context.cacheDir, pass)
+            pass.fill('\u0000')
+            val f = outcome.zipFile
+            val copyError = if (f != null) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        f.inputStream().use { it.copyTo(out) }
+                    } ?: error("no output stream for picked destination")
+                }.exceptionOrNull()?.message
+            } else null
+            withContext(Dispatchers.Main) {
+                busy = false
+                exportPass = ""; exportPass2 = ""; askExportPass = false
+                if (copyError != null) {
+                    message = "Export reached the picker but writing failed: $copyError"
+                } else {
+                    reportOutcome(outcome, "Encrypted backup")
+                }
+            }
+        }
+    }
+
+    // SAF OpenDocument for the encrypted import: copy picked bytes to cache,
+    // hold behind the passphrase + confirm dialogs.
+    val openEncLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch(Dispatchers.IO) {
+            val copied = runCatching {
+                val dest = File(context.cacheDir, "import-enc-${UUID.randomUUID().toString().take(8)}.shiinabak")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { input.copyTo(it) }
+                } ?: error("no input stream for picked file")
+                dest
+            }.getOrNull()
+            withContext(Dispatchers.Main) {
+                busy = false
+                if (copied != null && copied.isFile && copied.length() > 0L) {
+                    pendingImport = copied
+                } else {
+                    message = "Import failed: the picked file could not be copied."
+                }
+            }
+        }
+    }
+
+    GroupLabel("Encrypted backup (.shiinabak)")
+    GroupCard {
+        ListRow(
+            title = if (busy) "Working…" else "Export encrypted backup",
+            subtitle = "Same portable zip, wrapped with your passphrase (PBKDF2 + AES-GCM). Pick where the .shiinabak goes.",
+            first = true, chevron = false, enabled = !busy,
+            onClick = { if (!busy) askExportPass = true },
+        )
+        ListRow(
+            title = "Import encrypted backup",
+            subtitle = "Pick a .shiinabak, enter its passphrase, confirm the restore. A wrong passphrase changes nothing.",
+            chevron = false, enabled = !busy,
+            onClick = {
+                if (!busy) {
+                    runCatching {
+                        openEncLauncher.launch(arrayOf("*/*"))
+                    }.onFailure { message = "Import picker unavailable: ${it.message}" }
+                }
+            },
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Scheduled auto-backup", style = ShiinaType.Body, color = colors.ink)
+                Text(
+                    "Produces an encrypted backup on this phone at the chosen interval (saved under Backups on this phone). The passphrase is sealed on-device and only used when the app opens after it is due.",
+                    style = ShiinaType.Caption, color = colors.ink3,
+                )
+                if (schedule.lastFileName != null || schedule.lastRunAtMs > 0) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Last: ${schedule.lastFileName ?: "—"}" +
+                            if (schedule.lastRunAtMs > 0) " · " +
+                                SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(schedule.lastRunAtMs)) else "",
+                        style = ShiinaType.Caption, color = colors.ink3,
+                    )
+                }
+            }
+            ShiinaSwitch(
+                checked = schedule.enabled,
+                onCheckedChange = { on ->
+                    val armed = EncryptedBackupScheduler.save(
+                        context, on, schedule.intervalMs,
+                        if (on && schedulePass.isBlank()) null else schedulePass.toCharArray(),
+                    )
+                    schedule = EncryptedBackupScheduler.load(context)
+                    schedulePass = ""
+                    message = when {
+                        on && armed != null -> "Scheduled auto-backup on; next run " +
+                            SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(armed)) + "."
+                        on -> "Scheduled auto-backup on (no passphrase stored yet — set one below, or the drain will skip)."
+                        else -> "Scheduled auto-backup off."
+                    }
+                },
+            )
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            SelectChip("Daily", schedule.intervalMs == EncryptedBackupScheduler.INTERVAL_DAY_MS) {
+                EncryptedBackupScheduler.save(context, schedule.enabled, EncryptedBackupScheduler.INTERVAL_DAY_MS, schedulePass.ifBlank { null }?.toCharArray())
+                schedule = EncryptedBackupScheduler.load(context)
+                schedulePass = ""
+            }
+            Spacer(Modifier.width(8.dp))
+            SelectChip("Weekly", schedule.intervalMs == EncryptedBackupScheduler.INTERVAL_WEEK_MS) {
+                EncryptedBackupScheduler.save(context, schedule.enabled, EncryptedBackupScheduler.INTERVAL_WEEK_MS, schedulePass.ifBlank { null }?.toCharArray())
+                schedule = EncryptedBackupScheduler.load(context)
+                schedulePass = ""
+            }
+        }
+        BackupPasswordField("Auto-backup passphrase (sealed on this device)", schedulePass) { schedulePass = it }
+        Text(
+            "Leave blank to keep the stored one. Setting a new one replaces it.",
+            style = ShiinaType.Caption, color = colors.ink3,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+        )
+        Spacer(Modifier.height(6.dp))
+    }
+    if (message != null) {
+        Text(
+            message!!, style = ShiinaType.Caption, color = colors.ink2,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        )
+    }
+
+    if (askExportPass) {
+        AlertDialog(
+            onDismissRequest = { askExportPass = false; exportPass = ""; exportPass2 = "" },
+            title = { Text("Passphrase for this backup") },
+            text = {
+                Column {
+                    Text(
+                        "You will need exactly this passphrase to restore on any phone. There is no recovery if it is lost.",
+                        style = ShiinaType.Caption, color = colors.ink3,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    BackupPasswordField("Passphrase", exportPass) { exportPass = it }
+                    BackupPasswordField("Repeat passphrase", exportPass2) { exportPass2 = it }
+                    if (exportPass.isNotEmpty() && exportPass != exportPass2) {
+                        Text("Passphrases do not match.", style = ShiinaType.Caption, color = colors.bad)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = exportPass.length >= 8 && exportPass == exportPass2,
+                    onClick = {
+                        val name = "shiina-backup-" +
+                            SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + EncryptedBackup.EXTENSION
+                        runCatching { createEncLauncher.launch(name) }
+                            .onFailure { message = "Export picker unavailable: ${it.message}" }
+                    },
+                ) { Text("Export", color = colors.accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { askExportPass = false; exportPass = ""; exportPass2 = "" }) { Text("Cancel") }
+            },
+        )
+    }
+
+    val encFile = pendingImport
+    if (encFile != null) {
+        AlertDialog(
+            onDismissRequest = { pendingImport = null; importPass = ""; encFile.delete() },
+            title = { Text("Passphrase for ${encFile.name}") },
+            text = {
+                Column {
+                    Text(
+                        "Enter the passphrase this backup was exported with. A wrong passphrase is refused cleanly — nothing is restored.",
+                        style = ShiinaType.Caption, color = colors.ink3,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    BackupPasswordField("Passphrase", importPass) { importPass = it }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = importPass.isNotEmpty(),
+                    onClick = {
+                        val pass = importPass.toCharArray()
+                        importPass = ""
+                        pendingImport = null
+                        busy = true
+                        scope.launch(Dispatchers.IO) {
+                            val bytes = encFile.readBytes()
+                            val (zipFile, reason) = EncryptedBackup.decryptToZipFile(bytes, pass, context.cacheDir)
+                            pass.fill('\u0000')
+                            encFile.delete()
+                            if (zipFile == null) {
+                                withContext(Dispatchers.Main) {
+                                    busy = false
+                                    message = "Restore refused: ${reason ?: "wrong passphrase"}. Nothing was changed."
+                                }
+                                return@launch
+                            }
+                            val report = BackupZipEngine.importBackup(context, zipFile, confirmOverwrite = true)
+                            zipFile.delete()
+                            withContext(Dispatchers.Main) {
+                                busy = false
+                                message = buildString {
+                                    if (!report.verified) {
+                                        append("Restore refused: ${report.refusedReason ?: "verification failed"}. Nothing was changed.")
+                                    } else {
+                                        append("Restored ${report.okCount} file(s), ${report.failCount} failed.")
+                                        if (report.results.isNotEmpty()) {
+                                            append("\n")
+                                            append(report.results.joinToString("\n") { r ->
+                                                if (r.ok) "• OK ${r.path}" else "• FAIL ${r.path} — ${r.detail}"
+                                            })
+                                        }
+                                        append("\nRestart Shiina to reload restored data everywhere.")
+                                    }
+                                }
+                                if (report.verified) onRestored()
+                            }
+                        }
+                    },
+                ) { Text("Restore", color = colors.bad) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImport = null; importPass = ""; encFile.delete() }) { Text("Cancel") }
+            },
+        )
+    }
+}
+
+/** Password field matching the hub's text fields (BasicTextField + fill). */
+@Composable
+private fun BackupPasswordField(label: String, value: String, onChange: (String) -> Unit) {
+    val colors = LocalShiinaColors.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Text(label, style = ShiinaType.Caption, color = colors.ink3)
+        Spacer(Modifier.height(4.dp))
+        BasicTextField(
+            value = value, onValueChange = onChange, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            textStyle = ShiinaType.Body.copy(color = colors.ink),
+            cursorBrush = SolidColor(colors.accent),
+            modifier = Modifier.fillMaxWidth().clip(
+                androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+            ).background(colors.fill).padding(horizontal = 10.dp, vertical = 10.dp),
         )
     }
 }

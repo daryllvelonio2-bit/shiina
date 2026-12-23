@@ -20,6 +20,16 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.util.concurrent.atomic.AtomicReference
 
+/** IMP-182: a Slack block_actions press (first action only; Shiina sends exactly one row of buttons per message). */
+data class SlackInteraction(
+    val actionId: String,
+    val value: String?,
+    val userId: String,
+    val channelId: String,
+    val threadTs: String? = null,
+    val messageTs: String? = null,
+)
+
 /**
  * Slack Socket Mode WebSocket client: offers DM messages to the inbox before acknowledging their envelopes.
  * When Slack sends `disconnect` (refresh, warning) or the server closes cleanly, [runSession] returns normally and the caller reconnects;
@@ -33,6 +43,8 @@ class SlackSocket(
     sealed interface Event {
         data object Connected : Event
         data class Message(val message: SlackMessage) : Event
+        /** IMP-182: an interactive-component press (block_actions envelope). */
+        data class Interaction(val interaction: SlackInteraction) : Event
     }
 
     /** [onEvent] records the received message before returning; slow handling is scheduled by the caller so acks are not delayed. Throwing skips the ack for Slack to retry. */
@@ -79,6 +91,8 @@ class SlackSocket(
                 val type = obj["type"]?.jsonPrimitive?.contentOrNull
                 if (type == "events_api") {
                     messageOf(obj, includeMentions)?.let { onEvent(Event.Message(it)) }
+                } else if (type == "block_actions") {
+                    interactionOf(obj)?.let { onEvent(Event.Interaction(it)) }
                 }
                 val envelopeId = obj["envelope_id"]?.jsonPrimitive?.contentOrNull
                 if (!envelopeId.isNullOrBlank()) {
@@ -112,7 +126,6 @@ class SlackSocket(
      * Plain channel message events (from an extra user subscription to message.channels at most) are all rejected: the mentioned message already arrived as app_mention.
      */
     private fun messageOf(envelope: JsonObject, includeMentions: Boolean): SlackMessage? {
-        val payload = envelope["payload"] as? JsonObject ?: return null
         val event = payload["event"] as? JsonObject ?: return null
         val channelId = event["channel"]?.jsonPrimitive?.contentOrNull ?: return null
         val eventId = payload["event_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }

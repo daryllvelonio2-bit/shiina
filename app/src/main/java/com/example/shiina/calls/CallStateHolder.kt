@@ -38,6 +38,10 @@ object CallStateHolder {
         val audioRoute: Int = -1,
         val audioMuted: Boolean = false,
         val supportedAudioRoutes: Int = 0,
+        /** IMP-179: true while Telecom reports this call on hold. */
+        val onHold: Boolean = false,
+        /** IMP-179: conference children present (swap/conference possible). */
+        val hasConferenceChildren: Boolean = false,
     ) {
         val isRinging: Boolean get() = state == Call.STATE_RINGING
         val isActive: Boolean get() = state == Call.STATE_ACTIVE
@@ -169,7 +173,114 @@ object CallStateHolder {
             startedAtMillis = previous?.startedAtMillis ?: d?.creationTimeMillis?.takeIf { it > 0 } ?: now,
             connectedAtMillis = connectedAt,
             connectDurationMillis = d?.connectTimeMillis?.takeIf { it > 0 } ?: connectedAt?.let { now - it },
+            audioRoute = previous?.audioRoute ?: -1,
+            audioMuted = previous?.audioMuted ?: false,
+            supportedAudioRoutes = previous?.supportedAudioRoutes ?: 0,
+            onHold = liveState == Call.STATE_HOLDING,
+            hasConferenceChildren = runCatching { children.isNotEmpty() }.getOrDefault(false),
         )
+    }
+
+    // ------------------------------------------------------------ IMP-179 active-call controls
+
+    /**
+     * Answer the live ringing call (audio only). False when there is no
+     * live call, it is not ringing, or Telecom refuses — never a guess.
+     */
+    fun answer(): Boolean {
+        val call = liveTelecomCall ?: return false
+        val live = _current.value ?: return false
+        if (live.state != Call.STATE_RINGING) return false
+        return runCatching {
+            call.answer(android.telecom.VideoProfile.STATE_AUDIO_ONLY)
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Decline/hang up the live call (`Call.disconnect()` covers ringing decline too). */
+    fun hangup(): Boolean {
+        val call = liveTelecomCall ?: return false
+        return runCatching { call.disconnect(); true }.getOrDefault(false)
+    }
+
+    /** Put the active call on hold (`Call.hold()`); false when no call is live. */
+    fun hold(): Boolean {
+        val call = liveTelecomCall ?: return false
+        return runCatching { call.hold(); true }.getOrDefault(false)
+    }
+
+    /** Take the held call off hold (`Call.unhold()`). */
+    fun unhold(): Boolean {
+        val call = liveTelecomCall ?: return false
+        return runCatching { call.unhold(); true }.getOrDefault(false)
+    }
+
+    /** Swap conference participants (`Call.swapConference()`) when present. */
+    fun swap(): Boolean {
+        val call = liveTelecomCall ?: return false
+        return runCatching { call.swapConference(); true }.getOrDefault(false)
+    }
+
+    /** Merge the live call into its conference (`Call.mergeConference()`). */
+    fun merge(): Boolean {
+        val call = liveTelecomCall ?: return false
+        return runCatching { call.mergeConference(); true }.getOrDefault(false)
+    }
+
+    /** DTMF tone for one dialled key via Telecom (`Call.playDtmfTone`). Unknown keys are a no-op (false). */
+    fun playDtmf(digit: Char): Boolean {
+        if (digit !in DTMF_KEYS) return false
+        val call = liveTelecomCall ?: return false
+        return runCatching { call.playDtmfTone(digit); true }.getOrDefault(false)
+    }
+
+    const val DTMF_KEYS = "1234567890*#"
+
+    /** Connected duration for the live timer: now - connectedAt, or 0 when never connected. */
+    fun elapsedSeconds(nowMs: Long = System.currentTimeMillis()): Long {
+        val connectedAt = _current.value?.connectedAtMillis ?: return 0L
+        return ((nowMs - connectedAt) / 1000).coerceAtLeast(0)
+    }
+
+    /** "mm:ss" (or "h:mm:ss") label for [elapsedSeconds]; pure, testable. */
+    fun formatElapsed(seconds: Long): String {
+        val s = seconds.coerceAtLeast(0)
+        val h = s / 3600
+        val m = (s % 3600) / 60
+        val rem = s % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, rem) else "%02d:%02d".format(m, rem)
+    }
+
+    /** Connected seconds for [call] at [nowMs]; 0 until Telecom reports a connect time. */
+    fun connectedDurationSeconds(call: LiveCall, nowMs: Long = System.currentTimeMillis()): Long {
+        val connectedAt = call.connectedAtMillis ?: return 0
+        return ((nowMs - connectedAt) / 1000).coerceAtLeast(0)
+    }
+
+    /** Telecom state name for the active-call screen (IMP-179). */
+    fun stateLabel(state: Int): String = when (state) {
+        Call.STATE_RINGING -> "Ringing"
+        Call.STATE_ACTIVE -> "Active"
+        Call.STATE_HOLDING -> "On hold"
+        Call.STATE_DIALING -> "Dialing"
+        Call.STATE_CONNECTING -> "Connecting"
+        Call.STATE_DISCONNECTED -> "Ended"
+        Call.STATE_DISCONNECTING -> "Ending"
+        Call.STATE_NEW -> "New"
+        Call.STATE_SELECT_PHONE_ACCOUNT -> "Choosing line"
+        Call.STATE_SIMULATED_RINGING -> "Ringing"
+        Call.STATE_PULLING_CALL -> "Pulling call"
+        Call.STATE_AUDIO_PROCESSING -> "Audio processing"
+        else -> "State $state"
+    }
+
+    /** Wall-clock label for a connected duration, e.g. "1:05" (IMP-179). */
+    fun durationLabel(seconds: Long): String {
+        val s = seconds.coerceAtLeast(0)
+        val h = s / 3600
+        val m = (s % 3600) / 60
+        val rem = s % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, rem) else "%02d:%02d".format(m, rem)
     }
 
     // ------------------------------------------------------------ real checks

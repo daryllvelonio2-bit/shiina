@@ -36,7 +36,7 @@ class DiscordChannelAdapter(
 
     override val id: String = ID
     override val supportsImages: Boolean = true
-    override val confirms: Boolean = false
+    override val confirms: Boolean = true
 
     @Volatile private var sink: ChannelInputSink? = null
     private val placeholders = ChannelPlaceholders<String>()
@@ -84,7 +84,15 @@ class DiscordChannelAdapter(
                         sendText(account, peer, delivery.text, replyTo)
                     }
                     is Delivery.Result -> sendText(account, peer, delivery.text, replyTo)
-                    is Delivery.Ask -> sendText(account, peer, delivery.text, replyTo)
+                    is Delivery.Ask -> sendText(
+                        account, peer, delivery.text, replyTo,
+                        components = if (delivery.kind == Delivery.Ask.Kind.Confirm) {
+                            com.example.shiina.core.cap.discord.discordApprovalComponents(
+                                ApprovalButtons.approvalPayload(delivery.askId, com.example.shiina.core.action.ConfirmChoice.Once),
+                                ApprovalButtons.approvalPayload(delivery.askId, com.example.shiina.core.action.ConfirmChoice.Deny),
+                            )
+                        } else null,
+                    )
                     is Delivery.Notice -> placeholders.sent(delivery, sendText(account, peer, delivery.text, replyTo))
                 }
                 placeholders.retire(delivery) { api.deleteMessage(account.botToken, targetOf(peer), it) }
@@ -95,10 +103,10 @@ class DiscordChannelAdapter(
         }
     }
 
-    private suspend fun sendText(account: DiscordAccount, peer: ChannelPeer, text: String, replyTo: String?): String? {
+    private suspend fun sendText(account: DiscordAccount, peer: ChannelPeer, text: String, replyTo: String?, components: kotlinx.serialization.json.JsonElement? = null): String? {
         val body = text.trim()
         if (body.isEmpty()) return null
-        return api.sendMessage(account.botToken, targetOf(peer), body, replyTo)
+        return api.sendMessage(account.botToken, targetOf(peer), body, replyTo, components = components)
     }
 
     private fun targetOf(peer: ChannelPeer): String = peer.group ?: peer.threadId
@@ -189,6 +197,38 @@ class DiscordChannelAdapter(
             },
             peer, ID, limit,
         )
+    }
+
+    /**
+     * IMP-182: handle a Discord button press (INTERACTION_CREATE type 3).
+     * Only the bound owner (DM) or an allowed group member may press;
+     * the press is validated against the thread's active Confirm ask
+     * and acknowledged with an ephemeral reply either way. Channel /
+     * thread derivation mirrors [handleIncoming] (DM: channel id;
+     * guild: group peer from channel id).
+     */
+    suspend fun handleInteraction(interaction: com.example.shiina.core.cap.discord.DiscordInteraction) {
+        val input = sink ?: return
+        if (interaction.user.bot) return
+        val customId = interaction.data?.customId ?: return
+        val peer: ChannelPeer
+        if (interaction.guildId == null) {
+            if (!state.isOwner(interaction.user.id, interaction.channelId)) return
+            peer = ChannelPeer(ID, interaction.user.id, interaction.channelId)
+        } else {
+            peer = state.groups.peer(ID, interaction.user.id, interaction.channelId) ?: return
+        }
+        if (!state.accepts(peer)) return
+        val account = state.current() ?: return
+        val active = activeAsk(peer.threadId)
+        val confirm = resolveApprovalInput(peer, customId, null, active, interaction.id)
+        if (confirm != null) input.receive(confirm)
+        runCatching {
+            api.createInteractionResponse(
+                account.botToken, interaction.id, interaction.token,
+                if (confirm == null) "That question is no longer waiting." else "Got it.",
+            )
+        }
     }
 
     /** Offline catch-up: DM history after the cursor, same entry point, deduped by journal. */

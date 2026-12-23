@@ -114,12 +114,23 @@ class ShiinaInCallService : InCallService() {
             != PackageManager.PERMISSION_GRANTED
         ) return
         val callerNumber = call.details?.handle?.schemeSpecificPart
+        // IMP-180: contact-group inputs are resolved live (real Contacts
+        // reads; unknown stays null/false and the policy then simply does
+        // not admit by group). The lookup runs on the main handler thread
+        // — bounded, single query — Telecom callbacks must stay prompt;
+        // a slow contacts provider returning late only means this ring
+        // was not group-admitted, never a wrong answer.
+        val groupRules = AnswerPolicyStore.getGroupRules(this)
+        val groupLookup = runBlockingLookup(callerNumber)
         val allowed = shouldAutoAnswer(
             enabled = AnswerPolicyStore.getEnabled(this),
             who = AnswerPolicyStore.getWho(this),
             callerNumber = callerNumber,
             alwaysMine = AnswerPolicyStore.getAlwaysMine(this),
             listedRules = AnswerPolicyStore.getListedRules(this),
+            groupRules = groupRules,
+            inContacts = groupLookup?.inContacts,
+            isFavorite = groupLookup?.isFavorite ?: false,
             // No contact lookup is wired in this wave; BLOCKED pieces name it.
         )
         if (!allowed) return
@@ -137,6 +148,21 @@ class ShiinaInCallService : InCallService() {
     private fun cancelPendingAnswers() {
         pendingAnswers.values.forEach { handler.removeCallbacks(it) }
         pendingAnswers.clear()
+    }
+
+    /**
+     * Bounded contacts-group lookup for the ringing caller (IMP-180).
+     * Runs the suspending [ContactGroups.lookup] inline with a short
+     * budget on the service thread; timeout/absence yields null (group
+     * rules simply do not admit this ring) — never a block.
+     */
+    private fun runBlockingLookup(number: String?): ContactGroups.Lookup? {
+        if (AnswerPolicyStore.getGroupRules(this).isEmpty()) return null
+        return runCatching {
+            kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(300L) { ContactGroups.lookup(this@ShiinaInCallService, number) }
+            }
+        }.getOrNull()
     }
 }
 

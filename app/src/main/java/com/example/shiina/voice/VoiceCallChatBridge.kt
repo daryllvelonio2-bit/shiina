@@ -34,6 +34,64 @@ import kotlinx.coroutines.withTimeoutOrNull
 class ChatVoiceCallHost(private val chat: ChatState) : VoiceCallHost {
 
     /**
+     * IMP-178: streaming reply. Sends like a typed message, then forwards
+     * each growth of the fresh assistant bubble to [onDelta] as it
+     * streams, returning the settled text (or null on timeout/silent
+     * settle, exactly like [respondAsync]). VoiceCallRoot speaks each
+     * delta segment immediately; a barge-in stops it via ReadAloud.
+     */
+    override suspend fun respondStreaming(userText: String, onDelta: (String) -> Unit): String? {
+        val text = userText.trim()
+        if (text.isBlank()) return null
+        val beforeAssistantIds = withContext(Dispatchers.Main) { assistantIds() }
+        withContext(Dispatchers.Main) {
+            chat.fillDraft(text)
+            chat.send()
+        }
+        return withTimeoutOrNull(REPLY_TIMEOUT_MS) {
+            var seen = ""
+            var settledText: String? = null
+            var settled = false
+            while (!settled) {
+                val poll = withContext(Dispatchers.Main) { pollStreaming(beforeAssistantIds) }
+                when (poll) {
+                    is PollStreaming.Pending -> {
+                        val delta = poll.text.removePrefix(seen)
+                        if (delta.isNotEmpty()) { onDelta(delta); seen = poll.text }
+                        delay(POLL_MS)
+                    }
+                    is PollStreaming.Reply -> {
+                        val delta = poll.text.removePrefix(seen)
+                        if (delta.isNotEmpty()) onDelta(delta)
+                        settledText = poll.text; settled = true
+                    }
+                    PollStreaming.SettledSilent -> settled = true
+                }
+            }
+            settledText
+        }
+    }
+
+    /** Live-bubble settle check (main dispatcher): Pending carries the current partial text. */
+    private fun pollStreaming(beforeAssistantIds: Set<String>): PollStreaming {
+        val fresh = chat.items.filterIsInstance<ChatItem.Msg>()
+            .map { it.msg }
+            .lastOrNull { it.role == Role.Assistant && it.id !in beforeAssistantIds }
+        return when {
+            chat.working -> PollStreaming.Pending(fresh?.text.orEmpty())
+            fresh == null -> PollStreaming.SettledSilent
+            fresh.text.isNotBlank() -> PollStreaming.Reply(fresh.text)
+            else -> PollStreaming.SettledSilent
+        }
+    }
+
+    private sealed interface PollStreaming {
+        data class Pending(val text: String) : PollStreaming
+        data class Reply(val text: String) : PollStreaming
+        data object SettledSilent : PollStreaming
+    }
+
+    /**
      * Synchronous entry: ChatState replies are async (desk streaming), so a
      * synchronous call cannot return the settled reply without blocking the
      * caller and deadlocking the main-dispatcher send. Returns null and

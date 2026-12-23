@@ -92,6 +92,79 @@ class ReadAloudController(context: Context) {
     }
 
     /**
+     * IMP-178: segmented streaming TTS for duplex calls. Deltas are cut
+     * with [SentenceSplitter] as they arrive (the host streams LLM tokens
+     * here), each finished segment is spoken immediately, and [finish]
+     * flushes the tail. On the provider path segments queue through
+     * [ReadAloudPlayer] look-ahead; on the system path each segment is
+     * queued behind the previous one (QUEUE_ADD via [TtsEngine.speakQueued])
+     * instead of flushing, so sentence-by-sentence latency stays low and
+     * nothing is cut off. [stop] (barge-in) halts playback at once.
+     *
+     * Returns false when read-aloud is off (callers then just show text).
+     */
+    fun speakStreaming(delta: String): Boolean {
+        if (!enabled() && !streamForced) return false
+        if (delta.isEmpty()) return true
+        val splitter = streamSplitter ?: SentenceSplitter().also { streamSplitter = it }
+        val pieces = splitter.push(delta)
+        for (piece in pieces) speakSegment(piece)
+        return true
+    }
+
+    /** Flush the streaming buffer's tail segment (IMP-178). */
+    fun finishStreaming() {
+        val splitter = streamSplitter ?: return
+        streamSplitter = null
+        splitter.flush()?.let { speakSegment(it) }
+    }
+
+    /** Drop streaming state without speaking the tail (barge-in cancel). */
+    fun cancelStreaming() {
+        streamSplitter = null
+    }
+
+    /** True while a streaming (segmented) read is in progress. */
+    fun isStreaming(): Boolean = streamSplitter != null || reading?.isActive == true
+
+    private var streamSplitter: SentenceSplitter? = null
+
+    /** Multiplexed streaming reads (duplex call) ignore the master switch: the call screen asked explicitly. */
+    @Volatile var streamForced: Boolean = false
+
+    private fun speakSegment(piece: String) {
+        val model = readAloudModel(appContext)
+        if (model != null) {
+            streamPieces += piece
+            // Provider path: synthesize+play the accumulated queue via the
+            // player's look-ahead on each segment batch. Restarting the
+            // player per segment keeps latency low without a new player API.
+            _error.value = null
+            reading?.cancel()
+            val batch = streamPieces.toList()
+            streamPieces.clear()
+            reading = scope.launch {
+                player.speak(model, batch.joinToString(" "), VoicePrefs.getVoiceName(appContext), VoicePrefs.getRate(appContext))
+                    ?.let { _error.value = it }
+            }
+            return
+        }
+        // System path: queue behind the current utterance, never flush.
+        val cleaned = SentenceSplitter.clean(piece)
+        if (cleaned.isBlank()) return
+        ttsCreated = true
+        tts.setVoiceParams(
+            voiceName = VoicePrefs.getVoiceName(appContext),
+            rate = VoicePrefs.getRate(appContext),
+            pitch = VoicePrefs.getPitch(appContext),
+        )
+        tts.speakQueued(cleaned)
+        _speaking.update { true }
+    }
+
+    private val streamPieces = mutableListOf<String>()
+
+    /**
      * Read [text] right now, regardless of the master switch: the read-aloud
      * page's own play button. Suspends on the provider path until the last
      * segment finished (or the read failed/stopped); returns the failure

@@ -61,6 +61,8 @@ data class TriggerDefinition(
     val miniappFeed: String? = null,
     /** Plan created in a message channel: the channel and owner that created it; every due time's result and reminder go back here. Null when created on the phone. */
     val channelPeer: com.example.shiina.core.run.ChannelPeer? = null,
+    /** IMP-183: missed-run policy for this plan (see PlanTimeline.kt). Null = default (CatchUpOnce). */
+    val catchUpPolicyId: String? = null,
 ) {
     init {
         require(id.isNotBlank() && threadId.isNotBlank() && goal.isNotBlank())

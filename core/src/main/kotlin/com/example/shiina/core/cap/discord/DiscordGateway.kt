@@ -53,6 +53,8 @@ class DiscordGateway(
     sealed interface Event {
         data class Connected(val resumeState: ResumeState) : Event
         data class Message(val message: DiscordMessage) : Event
+        /** IMP-182: a button press in a message component. */
+        data class Interaction(val interaction: DiscordInteraction) : Event
     }
 
     suspend fun runSession(
@@ -189,6 +191,14 @@ class DiscordGateway(
                                     onEvent(Event.Message(msg))
                                 }
                             }
+
+                            "INTERACTION_CREATE" -> {
+                                val d = frame.d ?: continue
+                                val interaction = runCatching { json.decodeFromJsonElement(DiscordInteraction.serializer(), d) }.getOrNull() ?: continue
+                                if (interaction.type == 3 && !interaction.user.bot) {
+                                    onEvent(Event.Interaction(interaction))
+                                }
+                            }
                         }
                     }
                 }
@@ -211,7 +221,14 @@ class DiscordGateway(
         put("op", OP_IDENTIFY)
         put("d", buildJsonObject {
             put("token", token)
-            put("intents", if (includeGuilds) GATEWAY_INTENTS or INTENT_GUILD_MESSAGES else GATEWAY_INTENTS)
+            // IMP-182: GUILD_MESSAGE_COMPONENTS (1 shl 27) and
+            // DIRECT_MESSAGE_COMPONENTS (1 shl 26) so button presses in
+            // component-bearing messages arrive; requests that the
+            // portal has not enabled disconnect the gateway, so they are
+            // ORed in only alongside DM/group message intents below.
+            val intents = (if (includeGuilds) GATEWAY_INTENTS or INTENT_GUILD_MESSAGES else GATEWAY_INTENTS) or
+                INTENT_MESSAGE_COMPONENTS or INTENT_DM_MESSAGE_COMPONENTS
+            put("intents", intents)
             put("properties", buildJsonObject {
                 put("os", "android")
                 put("browser", "shiina")
@@ -255,5 +272,9 @@ class DiscordGateway(
          */
         const val GATEWAY_INTENTS = 1 shl 12
         const val INTENT_GUILD_MESSAGES = 1 shl 9
+        /** IMP-182: component-bearing messages (guild) so button presses arrive. */
+        const val INTENT_MESSAGE_COMPONENTS = 1 shl 27
+        /** IMP-182: component-bearing messages (DM). */
+        const val INTENT_DM_MESSAGE_COMPONENTS = 1 shl 26
     }
 }

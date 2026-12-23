@@ -119,6 +119,15 @@ object TriggerRuntime {
     var dispatchHandler: ((Context, TriggerDefinition, TriggerWindow) -> Boolean)? = null
 
     /**
+     * IMP-183: host-registered condition checker used by dry-run (and,
+     * when wired, by the scheduler's due-time check). Null = conditions
+     * cannot be tested; dry-run reports that honestly instead of
+     * inventing a verdict.
+     */
+    @Volatile
+    var conditionChecker: (suspend (TriggerDefinition) -> com.example.shiina.core.trigger.ConditionOutcome)? = null
+
+    /**
      * Host idle check for `idleOnly` plans (Plans UI wording: "no foreground
      * task running"). Null keeps core's default (always idle) until the
      * host wires its TaskCenter snapshot here. DeviceStateWatcher's
@@ -253,6 +262,29 @@ object LocalScheduleAdmin {
     fun list(context: Context): List<TriggerDefinition> = TriggerRuntime.newStore(context).all()
 
     fun get(context: Context, id: String): TriggerDefinition? = TriggerRuntime.newStore(context).get(id)
+
+    /**
+     * IMP-183 dry-run: evaluate [id]'s condition through the same checker
+     * the host uses ([TriggerRuntime.conditionChecker]) without claiming
+     * a window, dispatching the goal, or writing any state. When no
+     * checker is registered (or the plan has no condition), returns the
+     * honest not-checked outcome instead of inventing a verdict.
+     */
+    suspend fun dryRunCondition(
+        context: Context,
+        id: String,
+    ): com.example.shiina.core.trigger.ConditionOutcome {
+        val def = get(context, id)
+            ?: return com.example.shiina.core.trigger.ConditionOutcome.Error("Plan not found.")
+        if (def.conditionGoal.isNullOrBlank()) {
+            return com.example.shiina.core.trigger.ConditionOutcome.Error("This plan has no condition to test.")
+        }
+        val checker = TriggerRuntime.conditionChecker
+            ?: return com.example.shiina.core.trigger.ConditionOutcome.Error(
+                "No condition checker is connected, so the condition cannot be tested here.",
+            )
+        return checker(def)
+    }
 
     fun snapshot(context: Context): TriggerSnapshot = TriggerRuntime.newStore(context).snapshot()
 

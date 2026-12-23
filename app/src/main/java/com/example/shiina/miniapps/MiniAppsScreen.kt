@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -38,6 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -100,6 +104,8 @@ fun MiniAppsRoot(
     var addFor by remember { mutableStateOf<MiniAppAddMode?>(null) }
     var confirmDelete by remember { mutableStateOf<String?>(null) }
     var exportFor by remember { mutableStateOf<String?>(null) }
+    // IMP-174: per-app permissions sheet, opened from the row actions.
+    var permissionsFor by remember { mutableStateOf<String?>(null) }
     var enabledOnly by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
 
@@ -146,6 +152,43 @@ fun MiniAppsRoot(
             (search.isBlank() || e.name.contains(search, true) || e.id.contains(search, true)) &&
                 (!enabledOnly || MiniAppEnabledStore.isEnabled(context, e.id))
         }
+        // IMP-174: visual card grid with icon.png previews; tapping a card
+        // still opens the app (the row stack below keeps management). The
+        // grid is noise while the list is still loading.
+        if (!filtered.isEmpty()) {
+            GroupLabel("Your apps")
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 110.dp),
+                // Bounded height so the lazy grid sits inside PlainPage's
+                // scroll column without a nested-scroll fight.
+                modifier = Modifier.fillMaxWidth().height(300.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+            ) {
+                items(filtered, key = { "grid-" + it.id }) { entry ->
+                    MiniAppGridCard(
+                        name = entry.name,
+                        version = entry.version,
+                        icon = remember(entry.id, entry.version) {
+                            // icon.png sits beside app.json in the version dir
+                            // (uiDir's parent); null falls back to the initial.
+                            runCatching {
+                                val f = java.io.File(
+                                    MiniAppsRuntime.get(context).store.uiDir(entry.id),
+                                    "../icon.png",
+                                ).canonicalFile
+                                if (f.isFile) f else null
+                            }.getOrNull()
+                        },
+                        onClick = {
+                            if (onOpenRun != null) onOpenRun(entry.id)
+                            else message = "Run screen is not wired by the host yet (MiniAppsRoot(onOpenRun = null))."
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         GroupLabel("Your mini apps")
         GroupCard {
             if (list == null) {
@@ -176,6 +219,8 @@ fun MiniAppsRoot(
                     )
                     Row(Modifier.fillMaxWidth().padding(start = 60.dp, end = 16.dp, bottom = 8.dp)) {
                         TextButton(onClick = { exportFor = e.id }) { Text("Export", style = ShiinaType.Caption) }
+                        // IMP-174: manage this app's web permissions.
+                        TextButton(onClick = { permissionsFor = e.id }) { Text("Permissions", style = ShiinaType.Caption) }
                         TextButton(onClick = { confirmDelete = e.id }) {
                             Text("Delete", style = ShiinaType.Caption, color = LocalShiinaColors.current.bad)
                         }
@@ -232,12 +277,169 @@ fun MiniAppsRoot(
             },
         )
     }
+
+    // IMP-174 per-app permissions sheet (Location/Camera/Mic/Network).
+    permissionsFor?.let { id ->
+        val name = apps.orEmpty().firstOrNull { it.id == id }?.name ?: id
+        MiniAppPermissionsSheet(
+            appId = id,
+            appName = name,
+            onDismiss = { permissionsFor = null },
+        )
+    }
 }
 
 private fun originLabel(origin: AppOrigin): String = when (origin) {
     AppOrigin.Own -> "Created here"
     AppOrigin.Imported -> "Imported"
     AppOrigin.Directory -> "From directory"
+}
+
+/** IMP-174 grid card: icon.png when present, else the app's initial. */
+@Composable
+private fun MiniAppGridCard(name: String, version: Int, icon: java.io.File?, onClick: () -> Unit) {
+    val c = LocalShiinaColors.current
+    val bitmap = remember(icon?.absolutePath, icon?.length()) {
+        if (icon != null && icon.isFile && icon.length() > 0) {
+            runCatching { android.graphics.BitmapFactory.decodeFile(icon.absolutePath) }.getOrNull()
+        } else null
+    }
+    Column(
+        modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(c.fill)
+            .clickable(onClick = onClick).padding(12.dp),
+        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+    ) {
+        if (bitmap != null) {
+            androidx.compose.foundation.Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "$name icon",
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp, max = 72.dp).clip(RoundedCornerShape(10.dp)),
+            )
+        } else {
+            Text(
+                name.trim().firstOrNull()?.uppercase() ?: "?",
+                style = ShiinaType.Title, color = c.accent,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(name, style = ShiinaType.Label, color = c.ink, maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Spacer(Modifier.height(2.dp))
+        Text("v$version", style = ShiinaType.Caption, color = c.ink3)
+    }
+}
+
+/** IMP-174 templates section inside the Add sheet (its own mode). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MiniAppTemplatesSection(onMessage: (String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var creating by remember { mutableStateOf<String?>(null) }
+    Column {
+        Text(
+            "Start from a starter template: a working page plus its data table, saved through the normal store. You can change everything afterwards in chat.",
+            style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+        )
+        Spacer(Modifier.height(8.dp))
+        MiniAppTextField("Name (defaults to the template name)", name) { name = it }
+        Spacer(Modifier.height(8.dp))
+        MiniAppTemplates.ALL.forEach { template ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = creating == null) {
+                        val chosen = name.trim().ifBlank { template.label }
+                        creating = template.id
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                MiniAppTemplates.installFromTemplate(context, template, chosen)
+                            }
+                            creating = null
+                            onMessage(result)
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(template.label, style = ShiinaType.Body, color = LocalShiinaColors.current.ink)
+                    Text(template.description, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3)
+                }
+                Text(
+                    if (creating == template.id) "Creating…" else "Use",
+                    style = ShiinaType.Label, color = LocalShiinaColors.current.ink2,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
+/** IMP-174 per-app permission manager sheet (toggles persist immediately). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MiniAppPermissionsSheet(appId: String, appName: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var perms by remember(appId) { mutableStateOf(MiniAppPermissionStore.permissionsFor(context, appId)) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = LocalShiinaColors.current.surface,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 640.dp).imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Text("Permissions — $appName", style = ShiinaType.Title, color = LocalShiinaColors.current.ink)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Web permissions for this app only. Network is on by default; Location, Camera and Microphone are off until you allow them here. Turning one off takes effect the next time the app opens.",
+                style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+            )
+            Spacer(Modifier.height(12.dp))
+            MiniAppPermission.entries.forEach { permission ->
+                val granted = perms.allows(permission)
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            when (permission) {
+                                MiniAppPermission.NETWORK -> "Network (fetch / links)"
+                                MiniAppPermission.CAMERA -> "Camera"
+                                MiniAppPermission.MICROPHONE -> "Microphone"
+                                MiniAppPermission.LOCATION -> "Location"
+                            },
+                            style = ShiinaType.Body, color = LocalShiinaColors.current.ink,
+                        )
+                        Text(
+                            when (permission) {
+                                MiniAppPermission.NETWORK -> "Pages may fetch and open links."
+                                MiniAppPermission.CAMERA -> "Pages may ask for the camera."
+                                MiniAppPermission.MICROPHONE -> "Pages may ask for the microphone."
+                                MiniAppPermission.LOCATION -> "Pages may use navigator.geolocation."
+                            },
+                            style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+                        )
+                    }
+                    ShiinaSwitch(
+                        checked = granted,
+                        onCheckedChange = { checked ->
+                            perms = perms.with(permission, checked)
+                            MiniAppPermissionStore.setPermission(context, appId, permission, checked)
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            ShiinaButton(text = "Done", onClick = onDismiss, large = false)
+            Spacer(Modifier.height(8.dp))
+        }
+    }
 }
 
 /** List enable preference persisted beside the store (not core state). */
@@ -284,8 +486,8 @@ internal fun MiniAppTextField(label: String, value: String, onChange: (String) -
     }
 }
 
-/** Which creation path the one Add sheet shows (checklist #24, SavedTasks #13 mode-switch pattern). */
-enum class MiniAppAddMode { Blank, Device, Url, Market }
+/** Which creation path the one Add sheet shows (checklist #24, SavedTasks #13 mode-switch pattern). IMP-174 adds Templates. */
+enum class MiniAppAddMode { Blank, Device, Url, Market, Templates }
 
 /**
  * The one Add sheet (checklist #24): the former New-mini-app dialog,
@@ -404,12 +606,16 @@ fun MiniAppAddSheet(
                             MiniAppAddMode.Device -> "From device"
                             MiniAppAddMode.Url -> "From URL"
                             MiniAppAddMode.Market -> "Market"
+                            MiniAppAddMode.Templates -> "Templates"
                         },
                         selected = mode == m,
                         onClick = { mode = m },
                     )
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            // IMP-174: Templates as its own mode chip after the four roots.
+            SelectChip(text = "Templates", selected = mode == MiniAppAddMode.Templates, onClick = { mode = MiniAppAddMode.Templates })
             Spacer(Modifier.height(16.dp))
             when (mode) {
                 MiniAppAddMode.Blank -> Column {
@@ -459,6 +665,9 @@ fun MiniAppAddSheet(
                         large = false,
                     )
                 }
+                MiniAppAddMode.Templates -> MiniAppTemplatesSection(
+                    onMessage = { onMessage(it) },
+                )
                 MiniAppAddMode.Market -> MiniAppMarketSection(
                     repos = repos,
                     onRepos = { repos = it },

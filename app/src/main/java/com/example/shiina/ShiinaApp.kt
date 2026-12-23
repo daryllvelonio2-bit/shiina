@@ -76,6 +76,7 @@ import com.example.shiina.capsule.CapsuleStateHolder
 import com.example.shiina.capsule.CapsuleVisualState
 import com.example.shiina.calls.CallAudioCheckRoot
 import com.example.shiina.calls.CallHistoryRoot
+import com.example.shiina.calls.ActiveCallScreen
 import com.example.shiina.calls.CallPersonaRoot
 import com.example.shiina.calls.CallSettingsRoot
 import com.example.shiina.calls.CallTemplatesRoot
@@ -163,7 +164,7 @@ import kotlinx.coroutines.launch
 // (language picker inline as its Language group), so saved stacks and any
 // external Route.Language target keep resolving — to the same page, with
 // the APP_LANGUAGE focus param carried through. Canonical: Route.Appearance.
-enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder, OutgoingCall, ModelsParity, Recommendations }
+enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, ActiveCall, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder, OutgoingCall, ModelsParity, Recommendations }
 
 /** Intents MainActivity hands to the root (share-in, self-screen): offered in onCreate/onNewIntent, consumed once each by the root's collector. A channel (not a polled slot) so the root never busy-polls and no intent arriving mid-handling is overwritten. */
 object PendingIntents {
@@ -179,7 +180,7 @@ private val PLAIN_ROUTES = setOf(
     Route.PhoneSetup, Route.PermissionsSetup, Route.Feature,
     Route.SavedTasks, Route.Plans, Route.Files, Route.Browser, Route.MiniApps, Route.Calls, Route.Teach,
     Route.Terminal, Route.RunDetail, Route.HowItWent,
-    Route.MiniAppRun, Route.FileViewer, Route.CallHistory, Route.CallSettings, Route.CallPersona,
+    Route.MiniAppRun, Route.FileViewer, Route.CallHistory, Route.ActiveCall, Route.CallSettings, Route.CallPersona,
     Route.CallTemplates, Route.CallAudioCheck, Route.VoiceCall, Route.PermissionExplainer, Route.SettingsShell, Route.DeviceDirectories, Route.Companion, Route.Relay, Route.Computer, Route.McpTaskLog, Route.Workers, Route.WorkerDetail, Route.MemoryFolder, Route.OutgoingCall, Route.ModelsParity, Route.Recommendations,
 )
 
@@ -1567,6 +1568,7 @@ fun ShiinaRoot() {
                         onOpenAudioCheck = { push(Route.CallAudioCheck) },
                         onOpenHistory = { push(Route.CallHistory) },
                         onOpenOutgoingCall = { push(Route.OutgoingCall) },
+                        onOpenActiveCall = { push(Route.ActiveCall) },
                     )
                     Route.CallHistory -> CallHistoryRoot(
                         onBack = { pop() },
@@ -1591,6 +1593,7 @@ fun ShiinaRoot() {
                         onOpenAudioCheck = { push(Route.CallAudioCheck) },
                         onOpenHistory = { push(Route.CallHistory) },
                         onOpenOutgoingCall = { push(Route.OutgoingCall) },
+                        onOpenActiveCall = { push(Route.ActiveCall) },
                     )
                     Route.CallPersona -> CallPersonaRoot(onBack = { pop() })
                     Route.OutgoingCall -> OutgoingCallHostScreen(
@@ -1598,6 +1601,8 @@ fun ShiinaRoot() {
                     )
                     Route.CallTemplates -> CallTemplatesRoot(onBack = { pop() })
                     Route.CallAudioCheck -> CallAudioCheckRoot(onBack = { pop() })
+                    // IMP-179: live Telecom call controls (answer/mute/route/hold/DTMF).
+                    Route.ActiveCall -> ActiveCallScreen(onBack = { pop() })
                     Route.VoiceCall -> VoiceCallRoot(onBack = { pop() }, host = ChatVoiceCallHost(chat))
                     Route.Teach -> TeachRoot(onBack = { pop() }, onSaved = { pop() })
                     Route.Terminal -> TerminalRoot(

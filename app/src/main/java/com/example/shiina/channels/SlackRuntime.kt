@@ -96,6 +96,7 @@ class SlackRuntime(
                     when (event) {
                         is SlackSocket.Event.Connected -> connected()
                         is SlackSocket.Event.Message -> channel.stageIncoming(event.message, account)
+                        is SlackSocket.Event.Interaction -> channel.handleInteraction(event.interaction)
                     }
                     wakeInbox.trySend(Unit)
                 }

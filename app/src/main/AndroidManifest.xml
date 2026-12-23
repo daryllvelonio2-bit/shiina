@@ -245,6 +245,18 @@
             </intent-filter>
         </receiver>
 
+        <!-- IMP-175 scheduled auto-backups: record/re-arm only; the host
+             drains due work on app start (never encrypts in a receiver). -->
+        <receiver
+            android:name=".backup.AutoBackupReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.shiina.backup.AUTO_BACKUP_ALARM" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Restore gate (P220): records that a boot saw a pending zip
              restore. Record-only; it never applies or clears data. -->
         <receiver

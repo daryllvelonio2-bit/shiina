@@ -295,6 +295,8 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
             page = touch,
             // IMP-123: bridge calls only from the app's own origin.
             currentOrigin = { webViewRef?.url },
+            // IMP-174: stored per-app grants gate bridge fetch.
+            networkAllowed = { MiniAppPermissionStore.permissionsFor(context, appId).network },
         )
     }
 
@@ -311,18 +313,31 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 WebView(ctx).apply {
-                    // IMP-123: mini apps no longer auto-grant camera/mic/
-                    // location. Deny by default; the OS permission still
-                    // gates anything granted, and a future per-app grant
-                    // store can allowlist specific resources here.
+                    // IMP-174: per-app grants decide here (default: deny
+                    // camera/mic/location, allow network). An allowed
+                    // geolocation prompt still consults the OS grant:
+                    // without ACCESS_FINE/COARSE_LOCATION it is denied.
+                    val grants = MiniAppPermissionStore.permissionsFor(context, appId)
                     webChromeClient = object : WebChromeClient() {
                         override fun onPermissionRequest(request: PermissionRequest) {
-                            request.deny()
+                            val granted = grantsForResources(grants, request.resources)
+                            if (granted.isNotEmpty() &&
+                                granted.size == request.resources?.size) {
+                                request.grant(granted)
+                            } else {
+                                request.deny()
+                            }
                         }
                         override fun onGeolocationPermissionsShowPrompt(
                             origin: String?, callback: GeolocationPermissions.Callback?,
                         ) {
-                            callback?.invoke(origin, false, false)
+                            val osGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+                                context, android.Manifest.permission.ACCESS_FINE_LOCATION,
+                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                                androidx.core.content.ContextCompat.checkSelfPermission(
+                                    context, android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                            callback?.invoke(origin, grants.location && osGranted, false)
                         }
                     }
                     setOnTouchListener { _, event ->

@@ -148,6 +148,8 @@ class SlackApi(
         channelId: String,
         text: String,
         threadTs: String? = null,
+        /** IMP-182: Block Kit blocks (approval buttons), null = plain text only. */
+        blocks: JsonElement? = null,
     ): String? = withContext(Dispatchers.IO) {
         val token = sanitizeToken(rawBotToken)
         val chunks = ChannelText.prepare(text, ChannelMarkup.SlackMrkdwn, MAX_MESSAGE_CHARS).ifEmpty { listOf(" ") }
@@ -160,6 +162,8 @@ class SlackApi(
                 if (!threadTs.isNullOrBlank()) {
                     put("thread_ts", threadTs)
                 }
+                // IMP-182: buttons on the first chunk only.
+                if (idx == 0 && blocks != null) put("blocks", blocks)
             }.toString()
             val raw = postJson("$baseUrl/chat.postMessage", token, payload)
             if (idx == 0) {
@@ -403,7 +407,7 @@ class SlackApi(
                   ]
                 },
                 "interactivity": {
-                  "is_enabled": false
+                  "is_enabled": true
                 },
                 "org_deploy_enabled": false,
                 "socket_mode_enabled": true,

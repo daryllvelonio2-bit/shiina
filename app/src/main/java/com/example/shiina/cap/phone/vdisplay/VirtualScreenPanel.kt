@@ -7,14 +7,18 @@ import android.provider.Settings
 import android.view.KeyEvent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.DropdownMenu
@@ -23,11 +27,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -37,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -50,16 +57,29 @@ import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /**
  * Shiina's own screen in the agent screen: the live frame fills the card,
  * taps map straight back onto that display, and controls stay tucked inside a
  * single transparent 3-dot icon button (no button background fill).
  *
+ * IMP-181 takeover gestures: tap, swipe/drag (host.stroke through the
+ * drag path — interpolated points, time-spaced) and long-press
+ * (host.press, 600 ms) all act on the virtual display, plus a compact
+ * text bar that types into the focused field (host.text). The drag
+ * gesture trades off against window dragging in the floating viewer,
+ * whose own drag-to-move stays: there, a swipe is a quick flick that
+ * does not move the window far (see FloatingAgentScreen).
+ *
  * Surface follow: while the agent's last surface is a kept browser page
  * ([BrowserStore.keptPage]), the panel shows that page instead of whatever
  * app a previous task may have left on the virtual display.
  */
+private const val LONG_PRESS_MS = 600L
+private const val DRAG_STEP_MS = 50L
+private const val MAX_DRAG_POINTS = 64
+
 @Composable
 fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
     val context = LocalContext.current
@@ -106,6 +126,13 @@ fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
     val bitmap = if (keptActive) decodedFallback else (liveBitmap ?: decodedFallback)
 
     var menuExpanded by remember { mutableStateOf(false) }
+    // IMP-181: compact takeover text bar (types into the focused field on
+    // the virtual display via host.text; empty text never sends).
+    var takeoverText by remember { mutableStateOf("") }
+    var textNote by remember { mutableStateOf<String?>(null) }
+    // IMP-181 drag buffer: points captured during one drag, sent as one stroke.
+    val dragPoints = remember { mutableStateListOf<androidx.compose.ui.geometry.Offset>() }
+    var dragStart by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
 
     GroupCard {
         Column {
@@ -127,11 +154,57 @@ fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
                             .then(
                                 if (keptActive) Modifier
                                 else Modifier.pointerInput(displayId) {
-                                    detectTapGestures { at ->
-                                        val x = (at.x * host.width / size.width).toInt().coerceIn(0, host.width - 1)
-                                        val y = (at.y * host.height / size.height).toInt().coerceIn(0, host.height - 1)
-                                        scope.launch { host.tap(x, y) }
-                                    }
+                                    // IMP-181 takeover: tap = quick tap,
+                                    // long-press = host.press(600ms),
+                                    // drag = one interpolated stroke.
+                                    detectTapGestures(
+                                        onTap = { at ->
+                                            val x = (at.x * host.width / size.width).toInt().coerceIn(0, host.width - 1)
+                                            val y = (at.y * host.height / size.height).toInt().coerceIn(0, host.height - 1)
+                                            scope.launch { host.tap(x, y) }
+                                        },
+                                        onLongPress = { at ->
+                                            val x = (at.x * host.width / size.width).toInt().coerceIn(0, host.width - 1)
+                                            val y = (at.y * host.height / size.height).toInt().coerceIn(0, host.height - 1)
+                                            scope.launch { host.press(x, y, LONG_PRESS_MS) }
+                                        },
+                                    )
+                                },
+                            )
+                            .then(
+                                if (keptActive) Modifier
+                                else Modifier.pointerInput(displayId) {
+                                    detectDragGestures(
+                                        onDragStart = { start ->
+                                            dragStart = start
+                                            dragPoints.clear()
+                                            dragPoints += start
+                                        },
+                                        onDragEnd = {
+                                            val points = dragPoints.toList()
+                                            dragPoints.clear()
+                                            if (points.size >= 2) {
+                                                val xs = IntArray(points.size) { idx ->
+                                                    (points[idx].x * host.width / size.width).toInt().coerceIn(0, host.width - 1)
+                                                }
+                                                val ys = IntArray(points.size) { idx ->
+                                                    (points[idx].y * host.height / size.height).toInt().coerceIn(0, host.height - 1)
+                                                }
+                                                val times = LongArray(points.size) { idx ->
+                                                    (idx * DRAG_STEP_MS).toLong()
+                                                }
+                                                scope.launch { host.stroke(xs, ys, times) }
+                                            }
+                                        },
+                                        onDragCancel = { dragPoints.clear() },
+                                        onDrag = { change, _ ->
+                                            change.consume()
+                                            dragPoints += change.position
+                                            if (dragPoints.size > MAX_DRAG_POINTS) {
+                                                dragPoints.removeAt(0)
+                                            }
+                                        },
+                                    )
                                 },
                             ),
                     )
@@ -202,6 +275,57 @@ fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
                             )
                         }
                     }
+                }
+            }
+
+            if (running && !keptActive) {
+                // IMP-181 takeover keyboard: tap into a field on the virtual
+                // display first, then send text here. Nothing is guessed;
+                // an undelivered result is reported, never retried blindly.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = takeoverText,
+                        onValueChange = { takeoverText = it },
+                        modifier = Modifier.weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(c.fill)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        textStyle = ShiinaType.Body.copy(color = c.ink),
+                        singleLine = true,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    ShiinaButton(
+                        text = "Type",
+                        large = false,
+                        onClick = {
+                            if (takeoverText.isBlank()) {
+                                textNote = "Type something first \u2014 nothing was sent."
+                                return@ShiinaButton
+                            }
+                            val text = takeoverText
+                            scope.launch {
+                                // injectAsciiText codes: UNDELIVERED(0) fully
+                                // delivered, FULL(1)/PARTIAL(2)/ERROR(3) otherwise.
+                                val code = withContext(Dispatchers.IO) { host.text(text, 0, "") }
+                                textNote = when (code) {
+                                    VirtualDisplayHost.TEXT_UNDELIVERED -> {
+                                        takeoverText = ""
+                                        "Text typed on Shiina's screen."
+                                    }
+                                    VirtualDisplayHost.TEXT_FULL -> "Screen field was full \u2014 text not typed."
+                                    VirtualDisplayHost.TEXT_PARTIAL -> "Only part of the text was typed."
+                                    else -> "Text could not be typed on Shiina's screen."
+                                }
+                            }
+                        },
+                    )
+                }
+                if (textNote != null) {
+                    Text(textNote ?: "", style = ShiinaType.Caption, color = c.ink3,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
                 }
             }
 

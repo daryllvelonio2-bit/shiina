@@ -199,32 +199,70 @@ object FloatingAgentScreen {
         )
 
         // Drag to move; tap to forward to the virtual display (or expand when minimized).
+        // IMP-181 takeover gestures on the pop-out: quick tap forwards a tap,
+        // a held press past the long-press threshold forwards host.press, and
+        // a drag that stays inside the window forwards one stroke instead of
+        // moving the window. Window move is only for drags anchored on the
+        // pill/menu chrome (a drag starting in the video area never moves it).
         val touchSlop = ViewConfiguration.get(app).scaledTouchSlop
         var downRawX = 0f
         var downRawY = 0f
+        var downX = 0f
+        var downY = 0f
+        var downAtMs = 0L
         var startX = 0
         var startY = 0
         var dragging = false
+        var gestureDrag = false
+        var longPressed = false
+        val dragPoints = mutableListOf<Pair<Int, Int>>()
         container.setOnTouchListener { v, ev ->
             val currentParams = params ?: return@setOnTouchListener false
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = ev.rawX
                     downRawY = ev.rawY
+                    downX = ev.x
+                    downY = ev.y
+                    downAtMs = ev.eventTime
                     startX = currentParams.x
                     startY = currentParams.y
                     dragging = false
+                    gestureDrag = false
+                    longPressed = false
+                    dragPoints.clear()
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
-                    if (!dragging && hypot(dx, dy) > touchSlop) dragging = true
+                    val heldMs = ev.eventTime - downAtMs
+                    if (!dragging && !gestureDrag && heldMs >= LONG_PRESS_MS && hypot(dx, dy) <= touchSlop) {
+                        longPressed = true
+                    }
+                    if (!dragging && !gestureDrag && hypot(dx, dy) > touchSlop) {
+                        // Past slop quickly = a stroke inside the video; past
+                        // the pill area = window move. Video covers the whole
+                        // container, so only touches in the top strip move it.
+                        val inTopStrip = downY < (36 * density)
+                        if (inTopStrip && !longPressed) {
+                            dragging = true
+                        } else {
+                            gestureDrag = true
+                            dragPoints.clear()
+                        }
+                    }
                     if (dragging) {
                         currentParams.x = (startX + dx).roundToInt()
                         currentParams.y = (startY + dy).roundToInt()
                         clampInsideScreen(currentParams)
                         runCatching { wm.updateViewLayout(v, currentParams) }
+                    }
+                    if (gestureDrag && v.width > 0 && v.height > 0) {
+                        val gx = (ev.x * host.width / v.width).roundToInt().coerceIn(0, host.width - 1)
+                        val gy = (ev.y * host.height / v.height).roundToInt().coerceIn(0, host.height - 1)
+                        dragPoints += gx to gy
+                        if (dragPoints.size > 64) dragPoints.removeAt(0)
                     }
                     true
                 }
@@ -235,7 +273,22 @@ object FloatingAgentScreen {
                         } else if (v.width > 0 && v.height > 0 && abs(ev.x) <= v.width && abs(ev.y) <= v.height) {
                             val tx = (ev.x * host.width / v.width).roundToInt().coerceIn(0, host.width - 1)
                             val ty = (ev.y * host.height / v.height).roundToInt().coerceIn(0, host.height - 1)
-                            scope.launch { host.tap(tx, ty) }
+                            val points = dragPoints.toList()
+                            dragPoints.clear()
+                            when {
+                                longPressed -> scope.launch { host.press(tx, ty, 600L) }
+                                gestureDrag && points.size >= 2 -> {
+                                    val xs = IntArray(points.size + 1) { i ->
+                                        if (i == 0) (downX * host.width / v.width).roundToInt().coerceIn(0, host.width - 1) else points[i - 1].first
+                                    }
+                                    val ys = IntArray(points.size + 1) { i ->
+                                        if (i == 0) (downY * host.height / v.height).roundToInt().coerceIn(0, host.height - 1) else points[i - 1].second
+                                    }
+                                    val times = LongArray(xs.size) { (it * 50L) }
+                                    scope.launch { host.stroke(xs, ys, times) }
+                                }
+                                else -> scope.launch { host.tap(tx, ty) }
+                            }
                         }
                     }
                     true
@@ -411,4 +464,5 @@ object FloatingAgentScreen {
     private const val ID_MINIMIZE = 4
     private const val ID_OPEN_APP = 5
     private const val ID_CLOSE = 6
+    private const val LONG_PRESS_MS = 600L
 }

@@ -236,12 +236,35 @@ object PlanScheduler {
             .setAction(ACTION_ALARM)
             .setComponent(ComponentName(context.applicationContext, PlanAlarmReceiver::class.java))
 
-    /** Record every enabled plan due at/before [nowMs] into the due ledger. Returns the ids recorded. */
+    /** Record every enabled plan due at/before [nowMs] into the due ledger. Returns the ids recorded.
+     *
+     * IMP-183 catch-up policy: plans whose policy is SKIP_MISSED are
+     * advanced past their overdue slots instead of entering the ledger,
+     * so a skipped run never appears as missed work. CATCH_UP_ONCE and
+     * RUN_EACH both enter the ledger once here (existing behaviour);
+     * RUN_EACH replays are expanded by the host drain via
+     * [com.example.shiina.core.trigger.catchUpRunCount].
+     */
     fun recordDue(context: Context, nowMs: Long = System.currentTimeMillis(), source: String = "alarm"): List<String> {
         val app = context.applicationContext
         val due = PlanStore.loadPlans(app).filter { it.isEnabled && it.nextRunMs <= nowMs }
-        due.forEach { DueLedger.record(app, it.id, it.nextRunMs, source, nowMs) }
-        return due.map { it.id }
+        val recorded = mutableListOf<String>()
+        due.forEach { plan ->
+            val policy = com.example.shiina.core.trigger.CatchUpPolicy.fromId(plan.definition.catchUpPolicyId)
+            if (policy == com.example.shiina.core.trigger.CatchUpPolicy.SKIP_MISSED) {
+                // Advance to the next future slot and persist; nothing to catch up.
+                runCatching {
+                    val next = com.example.shiina.core.trigger.upcoming(plan.definition, nowMs, 1).firstOrNull()
+                    if (next != null && next > plan.nextRunMs) {
+                        com.example.shiina.keepalive.LocalScheduleAdmin.upsert(app, plan.definition.copy(nextAtMs = next))
+                    }
+                }
+            } else {
+                DueLedger.record(app, plan.id, plan.nextRunMs, source, nowMs)
+                recorded += plan.id
+            }
+        }
+        return recorded
     }
 }
 

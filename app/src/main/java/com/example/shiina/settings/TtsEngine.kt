@@ -78,6 +78,32 @@ class TtsEngine(context: Context) {
         if (existing == null) initEngine()
     }
 
+    /**
+     * IMP-178: queue [text] behind whatever is already speaking
+     * (QUEUE_ADD) for segmented streaming TTS in duplex calls. Unlike
+     * [speak] this never flushes the current sentence. Before init
+     * completes the text is held as the pending utterance, queued on ready.
+     */
+    fun speakQueued(text: String) {
+        if (text.isBlank() || shutDown) return
+        if (installedEngines().isEmpty()) {
+            _state.update { it.copy(error = "No text-to-speech engine is installed on this phone.") }
+            return
+        }
+        val existing = tts
+        if (existing != null && _state.value.ready) {
+            val result = existing.speak(text, TextToSpeech.QUEUE_ADD, null, "shiina-q-${System.nanoTime()}")
+            if (result == TextToSpeech.SUCCESS) {
+                _state.update { it.copy(error = null, speaking = true) }
+            } else {
+                _state.update { it.copy(error = "Text-to-speech refused queued speech ($result).") }
+            }
+            return
+        }
+        pendingText = text
+        if (existing == null) initEngine()
+    }
+
     private fun initEngine() {
         val chosen = chosenEngine()?.takeIf { installedEngines().contains(it) }
         val created = if (chosen != null) {

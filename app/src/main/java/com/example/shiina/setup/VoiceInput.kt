@@ -217,6 +217,36 @@ class VoiceInputController(private val context: Context) {
         recognizer = null
     }
 
+    // ------------------------------------------------------------ hands-free VAD (IMP-177)
+
+    /**
+     * Wire hands-free dictation into this controller's session lifecycle:
+     * when enabled, speech start/stop from the streaming VAD drives
+     * barge-in ([onBargeIn]) and end-of-utterance ([onUtteranceEnd]).
+     * The recognizer itself stays push-to-talk owned by the caller;
+     * this seam only publishes VAD state so hosts (chat composer,
+     * capsule, voice call) share one hands-free contract.
+     */
+    fun attachHandsFree(
+        config: com.example.shiina.voice.SileroVadDetector.VadConfig =
+            com.example.shiina.voice.SileroVadDetector.VadConfig(),
+        onBargeIn: () -> Unit = {},
+        onUtteranceEnd: (ShortArray) -> Unit = {},
+    ): com.example.shiina.voice.StreamingVadCapture {
+        val capture = com.example.shiina.voice.StreamingVadCapture { event ->
+            when (event) {
+                is com.example.shiina.voice.VadEvent.SpeechStart -> onBargeIn()
+                is com.example.shiina.voice.VadEvent.SpeechEnd -> onUtteranceEnd(capture.utterancePcm)
+                is com.example.shiina.voice.VadEvent.Level -> Unit
+            }
+        }
+        // Availability is reported honestly: Silero only with a real model file.
+        val availability = com.example.shiina.voice.SileroVadLocator.availability(appContext)
+        val model = (availability as? com.example.shiina.voice.VadAvailability.Silero)?.modelFile
+        if (hasPermission()) capture.start(appContext, sileroModel = model, config = config)
+        return capture
+    }
+
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) = Unit
         override fun onBeginningOfSpeech() = Unit

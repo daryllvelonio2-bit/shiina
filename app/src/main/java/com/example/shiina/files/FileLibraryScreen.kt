@@ -366,6 +366,32 @@ fun FileLibraryRoot(
                         else notice = "Sharing is not available on this build."
                     }.padding(horizontal = 10.dp, vertical = 8.dp),
                 )
+                // IMP-172: compress the selection to a .zip in the first
+                // file's folder; the archive joins the list on refresh.
+                Text(
+                    if (exporting) "Compressing…" else "Compress",
+                    style = ShiinaType.Label, color = c.accent,
+                    modifier = Modifier.clickable(enabled = !exporting) {
+                        exporting = true
+                        scope.launch {
+                            val zip = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val destDir = chosen.first().file.parentFile ?: context.cacheDir
+                                    FileZip.compressToZip(chosen.map { it.file }, destDir)
+                                }.getOrNull()
+                            }
+                            exporting = false
+                            if (zip != null) {
+                                notice = "Compressed to ${zip.name}."
+                                selected.value = emptySet()
+                                selecting = false
+                                refreshTick++
+                            } else {
+                                notice = "Compress failed; nothing was written."
+                            }
+                        }
+                    }.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
                 // #18: Delete demoted out of the primary selection row into
                 // the "•••" overflow; the explicit delete confirmation below
                 // is unchanged.

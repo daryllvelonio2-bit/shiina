@@ -211,4 +211,63 @@ class UpdaterTest {
         assertTrue(Updater.hasEnoughSpace(usableBytes = 0L, neededBytes = 0L))
         assertTrue(Updater.hasEnoughSpace(usableBytes = 0L, neededBytes = -1L))
     }
+
+    // ------------------------------------------------------------ IMP-176
+
+    @Test
+    fun prereleaseFlagAndListParsing() {
+        val listJson = """
+            [
+              {"tag_name":"v2.0.0-beta.1","name":"next","prerelease":true,"html_url":"https://example/beta","body":"beta notes","assets":[]},
+              {"tag_name":"v1.9.0","name":"stable","prerelease":false,"html_url":"https://example/stable","body":"stable notes","assets":[]}
+            ]
+        """.trimIndent()
+        val list = Updater.parseReleaseList(listJson)!!
+        assertEquals(2, list.size)
+        assertTrue(list[0].prerelease)
+        assertEquals(false, list[1].prerelease)
+        // Null / non-array / empty refuse cleanly.
+        assertNull(Updater.parseReleaseList("not json"))
+        assertNull(Updater.parseReleaseList("[]"))
+        assertNull(Updater.parseReleaseList("{}"))
+    }
+
+    @Test
+    fun channelAcceptanceAndNewestSelection() {
+        val stable = ReleaseInfo("v1.2.0")
+        val pre = ReleaseInfo("v1.3.0-beta", prerelease = true)
+        assertTrue(Updater.channelAccepts(UpdateChannel.STABLE, stable))
+        assertTrue(!Updater.channelAccepts(UpdateChannel.STABLE, pre))
+        assertTrue(Updater.channelAccepts(UpdateChannel.PRERELEASE, pre))
+        // Newer pre-release wins on the pre-release channel; the stable
+        // channel stays on the older stable.
+        val all = listOf(stable, pre)
+        assertEquals("v1.2.0", Updater.newestForChannel(all, UpdateChannel.STABLE, "v1.0.0")?.tagName)
+        assertEquals("v1.3.0-beta", Updater.newestForChannel(all, UpdateChannel.PRERELEASE, "v1.0.0")?.tagName)
+        // Nothing acceptable / nothing comparable → null.
+        assertNull(Updater.newestForChannel(listOf(pre), UpdateChannel.STABLE, "v1.0.0"))
+        assertNull(Updater.newestForChannel(listOf(ReleaseInfo("garbage")), UpdateChannel.PRERELEASE, "v1.0.0"))
+    }
+
+    @Test
+    fun listUrlAndCachedBytesAndNotes() {
+        assertEquals(
+            "https://api.github.com/repos/o/r/releases",
+            Updater.listApiUrlFor("https://api.github.com/repos/o/r/releases/latest"),
+        )
+        assertEquals("https://mirror.example/feed", Updater.listApiUrlFor("https://mirror.example/feed"))
+        val dir = Files.createTempDirectory("upd176").toFile()
+        try {
+            val a = File(dir, "a.apk").apply { writeBytes(ByteArray(100)) }
+            val b = File(dir, "b.APK").apply { writeBytes(ByteArray(50)) }
+            File(dir, "c.txt").writeBytes(ByteArray(999))
+            assertEquals(150L, Updater.cachedApkBytes(listOf(a, b)))
+            assertEquals(0L, Updater.cachedApkBytes(emptyList()))
+        } finally {
+            dir.deleteRecursively()
+        }
+        assertEquals("line one\nline two", Updater.displayNotes("line one  \r\nline two\t\r\n"))
+        assertTrue(Updater.displayNotes("x".repeat(50), maxChars = 10).endsWith("…"))
+        assertEquals("", Updater.displayNotes("   \n\n"))
+    }
 }

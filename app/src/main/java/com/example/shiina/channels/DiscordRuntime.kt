@@ -89,6 +89,7 @@ class DiscordRuntime(
                     catch (e: Exception) { android.util.Log.w(tag, "Discord catch-up failed", e) }
                 }
                 is DiscordGateway.Event.Message -> channel.handleIncoming(event.message)
+                is DiscordGateway.Event.Interaction -> channel.handleInteraction(event.interaction)
             }
         }
     }

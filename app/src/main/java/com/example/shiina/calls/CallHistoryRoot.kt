@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -24,6 +25,9 @@ import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -36,6 +40,13 @@ import java.util.Locale
  * host already wrote one into the record's stored transcript (which wins
  * — see [callTranscriptText]). Null — the default host state — shows the
  * honest no-source line; this screen never invents words a caller said.
+ *
+ * IMP-180: the host wires [LiveCallTranscription] here — its `finish`
+ * seals transcript + summary onto the record at call end, and this
+ * screen stays a pure reader (stored sealed text wins, then this
+ * provider, then the honest no-source line). "Draft follow-up" hands
+ * the record to Chat ([LiveCallTranscription.followUpDraft] seeds the
+ * exact text the host fills the draft with).
  */
 fun interface CallTranscriptProvider {
     fun transcriptFor(record: CallSummaryRecord): String?
@@ -152,6 +163,9 @@ internal fun callTranscriptText(
  * (messaging), this screen only starts the intent-shaped callback.
  * When no [onDraftFollowUp] is supplied the row is omitted. Delete-all
  * stays on the list behind its confirm.
+ *
+ * IMP-180: the detail labels where its transcript came from and can
+ * transcribe a stored recording on demand (see below).
  */
 @Composable
 fun CallHistoryRoot(
@@ -260,36 +274,98 @@ private fun CallHistoryDetail(
     val context = LocalContext.current
     val c = LocalShiinaColors.current
     val appContext = context.applicationContext
+    var tick by remember(record.id) { mutableStateOf(0) }
+    var transcribing by remember(record.id) { mutableStateOf(false) }
+    var transcribeNote by remember(record.id) { mutableStateOf<String?>(null) }
+    val live = remember(record.id, tick) {
+        CallSummariesStore.load(appContext).firstOrNull { it.id == record.id } ?: record
+    }
+    val scope = rememberCoroutineScope()
 
     PlainPage(title = "Call details", onBack = onBack) {
         GroupLabel("Call")
         GroupCard {
-            CallHeaderRow(record = record, dateFmt = dateFmt, first = true, chevron = false)
-            if (record.summary.isNotBlank()) {
+            CallHeaderRow(record = live, dateFmt = dateFmt, first = true, chevron = false)
+            if (live.summary.isNotBlank()) {
                 Text(
-                    record.summary,
+                    live.summary,
                     style = ShiinaType.Caption,
                     color = c.ink2,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
             Text(
-                callTranscriptText(record, transcriptProvider),
+                callTranscriptText(live, transcriptProvider),
+                style = ShiinaType.Caption,
+                color = c.ink3,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+            // IMP-180: say where the words above came from.
+            val source = when {
+                live.transcript.isNotBlank() -> "Transcript sealed on this record (from live call transcription)."
+                runCatching { transcriptProvider?.transcriptFor(live) }.getOrNull().isNullOrBlank().not() ->
+                    "Transcript from the connected live transcription source."
+                live.durationSeconds > 0 -> "No transcript source produced words for this call yet."
+                else -> "This call never connected, so there was nothing to transcribe."
+            }
+            Text(
+                source,
                 style = ShiinaType.Caption,
                 color = c.ink3,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
-        if (record.audioPath.isNotBlank()) {
+        if (live.audioPath.isNotBlank()) {
             GroupLabel("Recording")
             GroupCard {
                 ListRow(
                     title = "Play call recording",
-                    subtitle = record.audioPath,
-                    first = true,
+                    subtitle = live.audioPath,
+                    first = live.transcript.isBlank(),
                     showIcon = false,
                     chevron = false,
-                    onClick = { playCallRecording(appContext, record.audioPath) },
+                    onClick = { playCallRecording(appContext, live.audioPath) },
+                )
+                if (live.transcript.isBlank()) {
+                    ListRow(
+                        title = if (transcribing) "Transcribing recording…" else "Transcribe recording",
+                        subtitle = "Runs the recorded WAV through the enabled voice pack and seals the transcript (and summary when the host produced one). Nothing is sent.",
+                        first = false,
+                        showIcon = false,
+                        chevron = false,
+                        onClick = {
+                            if (transcribing) return@ListRow
+                            transcribing = true
+                            scope.launch {
+                                val transcription = LiveCallTranscription(appContext)
+                                val lines = runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        transcription.transcribeWav(File(live.audioPath))
+                                    }
+                                }.getOrDefault(emptyList())
+                                transcribing = false
+                                if (lines.isEmpty()) {
+                                    transcribeNote = "Nothing was transcribed — no on-device voice pack is enabled, or the recording held no speech. Enable a pack in Voice packs, or connect a model, then try again."
+                                } else {
+                                    // Seal transcript (summary stays host-produced: only a
+                                    // host summarizer writes it; here we seal words only).
+                                    val sealed = live.copy(transcript = lines.joinToString("\n") { "Mic: ${it.text}" })
+                                    CallSummariesStore.save(appContext, sealed)
+                                    transcribeNote = "Transcribed ${lines.size} line(s) and sealed them on this record."
+                                    tick++
+                                }
+                                transcription.close()
+                            }
+                        },
+                    )
+                }
+            }
+            transcribeNote?.let { note ->
+                Text(
+                    note,
+                    style = ShiinaType.Caption,
+                    color = c.ink3,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
         }
@@ -302,7 +378,7 @@ private fun CallHistoryDetail(
                     first = true,
                     showIcon = false,
                     chevron = false,
-                    onClick = { onDraftFollowUp(record) },
+                    onClick = { onDraftFollowUp(live) },
                 )
             }
             ListRow(

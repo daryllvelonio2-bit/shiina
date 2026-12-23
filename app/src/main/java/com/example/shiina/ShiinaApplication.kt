@@ -291,6 +291,10 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
             runCatching { com.example.shiina.memory.MemoryRuntime.of(app).ensureDbWarm() }
             runCatching { DeviceStateWatcher.start(app) }
             runCatching { SourcePixelStore.bindDisk(app) }
+            // IMP-175: produce a scheduled encrypted auto-backup when one is
+            // due (the alarm receiver only re-arms; the sealed scheduling
+            // passphrase is opened here, off the main thread).
+            runCatching { com.example.shiina.backup.EncryptedBackupScheduler.drainDue(app) }
 
             runCatching { phone.shellManager.start() }
             runCatching {

@@ -22,14 +22,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +61,7 @@ import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -349,6 +354,12 @@ fun FileViewerRoot(file: File, onBack: () -> Unit) {
             )
             return@Column
         }
+        // IMP-172: archives get an Inspect / Extract surface instead of the
+        // unsupported-type dead end; everything else keeps its viewer.
+        if (FileZip.isZipFile(file)) {
+            ZipViewer(file)
+            return@Column
+        }
         when (kind) {
             ViewerKind.Markdown, ViewerKind.Text -> TextViewer(file, markdown = kind == ViewerKind.Markdown)
             ViewerKind.Html -> HtmlViewer(file)
@@ -414,25 +425,174 @@ private fun FindBar(
     }
 }
 
+/**
+ * IMP-172 zip surface: entry list (inspect) plus Extract here, which writes
+ * beside the archive and reports the real file count and the first error.
+ */
+@Composable
+private fun ZipViewer(file: File) {
+    val c = LocalShiinaColors.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var entries by remember(file.absolutePath) { mutableStateOf<List<Pair<String, Long>>?>(null) }
+    var status by remember(file.absolutePath) { mutableStateOf<String?>(null) }
+    var busy by remember(file.absolutePath) { mutableStateOf(false) }
+    LaunchedEffect(file.absolutePath) {
+        entries = withContext(Dispatchers.IO) {
+            runCatching { FileZip.inspectZip(file) }.getOrDefault(emptyList())
+        }
+    }
+    Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                when {
+                    entries == null -> "Inspecting archive…"
+                    busy -> "Extracting…"
+                    else -> "${entries!!.size} entries"
+                },
+                style = ShiinaType.Label, color = c.ink2,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "Extract here",
+                style = ShiinaType.Label, color = c.accent,
+                modifier = Modifier.clickable(enabled = !busy) {
+                    busy = true
+                    scope.launch {
+                        val dest = file.parentFile ?: file
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { FileZip.extractZip(file, dest) }
+                        }
+                        busy = false
+                        status = result.fold(
+                            onSuccess = { n -> "Extracted $n file(s) into ${dest.name}." },
+                            onFailure = { "Extract failed: ${it.message ?: it.javaClass.simpleName}" },
+                        )
+                    }
+                }.padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
+        if (status != null) {
+            Text(
+                status!!, style = ShiinaType.Caption, color = c.ink2,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(c.hair))
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            val list = entries
+            if (list == null) {
+                Text("Reading…", style = ShiinaType.Body, color = c.ink2)
+            } else if (list.isEmpty()) {
+                Text("This archive has no entries.", style = ShiinaType.Body, color = c.ink2)
+            } else {
+                list.forEach { (name, size) ->
+                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Text(name, style = ShiinaType.Value, color = c.ink, modifier = Modifier.weight(1f))
+                        if (!name.endsWith("/")) {
+                            Text(formatBytes(size), style = ShiinaType.Caption, color = c.ink3)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
 @Composable
 private fun TextViewer(file: File, markdown: Boolean) {
     val c = LocalShiinaColors.current
-    val loaded by produceState<Triple<String, Long, Boolean>?>(null, file.absolutePath) {
+    var loadTick by remember(file.absolutePath) { mutableIntStateOf(0) }
+    val loaded by produceState<Triple<String, Long, Boolean>?>(null, file.absolutePath, loadTick) {
         val (bytes, total, truncated) = runCatching { readBytesCapped(file, TEXT_CAP_BYTES) }.getOrNull()
             ?: return@produceState
         value = Triple(bytes.toString(Charsets.UTF_8), total, truncated)
     }
     var query by remember(file.absolutePath) { mutableStateOf("") }
     var current by remember(file.absolutePath) { mutableIntStateOf(0) }
+    // IMP-172 quick editor: draft is the file text until Edit is tapped;
+    // truncated (capped) reads are never editable, so a save can never
+    // silently drop the part of the file the viewer did not show.
+    var editing by remember(file.absolutePath) { mutableStateOf(false) }
+    var draft by remember(file.absolutePath) { mutableStateOf("") }
+    var editStatus by remember(file.absolutePath) { mutableStateOf<String?>(null) }
+    var saving by remember(file.absolutePath) { mutableStateOf(false) }
+    val editScope = androidx.compose.runtime.rememberCoroutineScope()
     val data = loaded
     if (data == null) {
         Text("Reading…", style = ShiinaType.Body, color = c.ink2, modifier = Modifier.padding(20.dp))
         return
     }
     val (text, total, truncated) = data
+    // IMP-172: seed the edit draft from the loaded text once per load, so the
+    // editor always starts from exactly what the viewer showed.
+    LaunchedEffect(text, truncated) {
+        if (!truncated && draft.isEmpty()) draft = text
+    }
     val matches = remember(text, query) { matchRanges(text, query) }
     LaunchedEffect(query) { current = 0 }
     Column(modifier = Modifier.fillMaxSize()) {
+        // IMP-172 edit bar: hidden for truncated reads (see above) and for
+        // file types that are not text/code at all.
+        if (!truncated && FileZip.isEditableTextName(file.name)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (editing) {
+                    Text(
+                        if (saving) "Saving…" else "Save",
+                        style = ShiinaType.Label, color = c.accent,
+                        modifier = Modifier.clickable(enabled = !saving) {
+                            saving = true
+                            editScope.launch {
+                                val ok = withContext(Dispatchers.IO) {
+                                    runCatching { FileZip.saveTextAtomically(file, draft) }
+                                        .getOrDefault(false)
+                                }
+                                saving = false
+                                if (ok) {
+                                    editing = false
+                                    editStatus = "Saved."
+                                    loadTick++
+                                } else {
+                                    editStatus = "Save failed; the file was not changed."
+                                }
+                            }
+                        }.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                    Text(
+                        "Cancel",
+                        style = ShiinaType.Label, color = c.ink2,
+                        modifier = Modifier.clickable {
+                            draft = text
+                            editing = false
+                            editStatus = null
+                        }.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                } else {
+                    Text(
+                        "Edit",
+                        style = ShiinaType.Label, color = c.accent,
+                        modifier = Modifier.clickable {
+                            draft = text
+                            editStatus = null
+                            editing = true
+                        }.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (editStatus != null) {
+                    Text(editStatus!!, style = ShiinaType.Caption, color = c.ink3)
+                }
+            }
+        }
         FindBar(
             query = query,
             onQuery = { query = it },
@@ -448,6 +608,25 @@ private fun TextViewer(file: File, markdown: Boolean) {
             )
         }
         val scroll = rememberScrollState()
+        if (editing) {
+            // IMP-172 editor surface: monospace text field over the same
+            // scroll area; Save writes it back atomically (above).
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(scroll)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    textStyle = ShiinaType.Body.copy(
+                        color = c.ink,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    ),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp),
+                )
+                Spacer(Modifier.height(32.dp))
+            }
+        } else {
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
@@ -460,6 +639,7 @@ private fun TextViewer(file: File, markdown: Boolean) {
                 )
             }
             Spacer(Modifier.height(32.dp))
+        }
         }
     }
 }

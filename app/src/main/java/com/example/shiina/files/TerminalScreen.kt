@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -43,6 +46,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.key.Key
@@ -87,6 +91,15 @@ import java.nio.CharBuffer
 /**
  * P139 terminal for [workspace] (a conversation id, or "p:<project>").
  *
+ * IMP-173: the screen opens with one tab for [workspace]. A slim top bar
+ * carries the workspace switcher (known on-disk workspaces plus a New tab
+ * action), up to [TerminalTabs.MAX_TABS] concurrent PTY tabs, and a
+ * Packages sheet. Tabs are separate [TerminalTabSession] instances keyed
+ * by tab id: switching hides the previous tab but keeps its shell composed
+ * (inactive tabs are laid out under the active one and never disposed), so
+ * every open PTY keeps running and keeps its output. Closing a tab closes
+ * only its shell. A host-supplied [shell] seeds the first tab only.
+ *
  * Opening this screen opens a live shell automatically as soon as the
  * sandbox is Ready (no extra tap): output renders through a small VT100
  * screen model (cursor moves, CR overwrites, alternate screen), typing goes
@@ -105,6 +118,225 @@ fun TerminalRoot(
     port: SandboxPortImpl? = null,
     shell: com.example.shiina.core.cap.sandbox.SandboxShell? = null,
 ) {
+    // IMP-173 multi-tab shell: tab state lives here; each tab's PTY session
+    // is TerminalTabSession below, kept composed while inactive.
+    val context = LocalContext.current
+    val effectivePort = port ?: remember(context) { SandboxPortImpl(context.applicationContext) }
+    var tabs by remember(workspace) {
+        mutableStateOf(listOf(TerminalTab(id = 1, workspace = workspace)))
+    }
+    var activeTabId by remember(workspace) { mutableIntStateOf(1) }
+    var nextTabId by remember(workspace) { mutableIntStateOf(2) }
+    var showPackages by remember(workspace) { mutableStateOf(false) }
+    val knownWorkspaces by produceState<List<String>>(listOf(workspace), workspace) {
+        value = withContext(Dispatchers.IO) {
+            val known = TerminalTabs.knownWorkspaces(context)
+            (listOf(workspace) + known).distinct()
+        }
+    }
+    val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
+
+    fun openTab(newWorkspace: String) {
+        val existing = tabs.firstOrNull { it.workspace == newWorkspace }
+        if (existing != null) {
+            activeTabId = existing.id
+            return
+        }
+        if (!TerminalTabs.canAdd(tabs.size)) return
+        val tab = TerminalTab(id = nextTabId, workspace = newWorkspace)
+        nextTabId++
+        tabs = tabs + tab
+        activeTabId = tab.id
+    }
+
+    fun closeTab(tab: TerminalTab) {
+        if (tabs.size <= 1) return
+        tabs = tabs.filterNot { it.id == tab.id }
+        if (activeTabId == tab.id) {
+            activeTabId = tabs.first().id
+        }
+    }
+
+    val c = LocalShiinaColors.current
+    Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
+        TerminalTabBar(
+            tabs = tabs,
+            activeTabId = activeTabId,
+            knownWorkspaces = knownWorkspaces,
+            onSelect = { activeTabId = it },
+            onOpenWorkspace = ::openTab,
+            onCloseTab = ::closeTab,
+            onPackages = { showPackages = true },
+            onBack = onBack,
+            onNewTab = {
+                if (TerminalTabs.canAdd(tabs.size)) openTab(workspace)
+            },
+        )
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            tabs.forEach { tab ->
+                key(tab.id) {
+                    val isActive = tab.id == activeTabId
+                    Box(
+                        modifier = Modifier.fillMaxSize()
+                            .then(
+                                if (isActive) Modifier
+                                else Modifier.graphicsLayer(alpha = 0f)
+                                    .pointerInput(tab.id) { /* hidden tab: no touches */ },
+                            ),
+                    ) {
+                        TerminalTabSession(
+                            workspace = tab.workspace,
+                            effectivePort = effectivePort,
+                            hostShell = if (tab.id == 1) shell else null,
+                            active = isActive,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (showPackages && activeTab != null) {
+        TerminalPackagesSheet(
+            port = effectivePort,
+            workspace = activeTab.workspace,
+            onDismiss = { showPackages = false },
+        )
+    }
+}
+
+@Composable
+private fun TerminalTabBar(
+    tabs: List<TerminalTab>,
+    activeTabId: Int,
+    knownWorkspaces: List<String>,
+    onSelect: (Int) -> Unit,
+    onOpenWorkspace: (String) -> Unit,
+    onCloseTab: (TerminalTab) -> Unit,
+    onPackages: () -> Unit,
+    onBack: () -> Unit,
+    onNewTab: () -> Unit,
+) {
+    val c = LocalShiinaColors.current
+    var switcherOpen by remember { mutableStateOf(false) }
+    val active = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
+    Column(modifier = Modifier.fillMaxWidth().background(c.surface)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier.size(36.dp).clickable(onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("‹", style = ShiinaType.Title, color = c.ink)
+            }
+            Spacer(Modifier.width(2.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { switcherOpen = true }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        active?.let { TerminalTabs.tabLabel(it.workspace) } ?: "Terminal",
+                        style = ShiinaType.Value, color = c.ink,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                    )
+                    Text("▾", style = ShiinaType.Caption, color = c.ink3)
+                }
+                androidx.compose.material3.DropdownMenu(
+                    expanded = switcherOpen,
+                    onDismissRequest = { switcherOpen = false },
+                ) {
+                    knownWorkspaces.forEach { ws ->
+                        val tab = tabs.firstOrNull { it.workspace == ws }
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = {
+                                Text(
+                                    TerminalTabs.tabLabel(ws) +
+                                        if (tab != null && tab.id == activeTabId) "  •" else "",
+                                )
+                            },
+                            onClick = {
+                                switcherOpen = false
+                                if (tab != null) onSelect(tab.id) else onOpenWorkspace(ws)
+                            },
+                        )
+                    }
+                }
+            }
+            Text(
+                "Packages",
+                style = ShiinaType.Label, color = c.accent,
+                modifier = Modifier.clickable(onClick = onPackages)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+            Text(
+                "New tab",
+                style = ShiinaType.Label, color = c.accent,
+                modifier = Modifier.clickable(onClick = onNewTab)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            tabs.forEach { tab ->
+                val isActive = tab.id == activeTabId
+                Row(
+                    modifier = Modifier
+                        .background(
+                            if (isActive) c.accent else c.fill,
+                            androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                        )
+                        .clickable { onSelect(tab.id) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        TerminalTabs.tabLabel(tab.workspace),
+                        style = ShiinaType.Caption.copy(color = if (isActive) c.onAccent else c.ink2),
+                        maxLines = 1,
+                    )
+                    if (tabs.size > 1) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "×",
+                            style = ShiinaType.Caption.copy(color = if (isActive) c.onAccent else c.ink3),
+                            modifier = Modifier.clickable { onCloseTab(tab) }
+                                .padding(horizontal = 2.dp),
+                        )
+                    }
+                }
+            }
+        }
+        if (!TerminalTabs.canAdd(tabs.size)) {
+            Text(
+                "Up to ${TerminalTabs.MAX_TABS} terminal tabs at once.",
+                style = ShiinaType.Caption, color = c.ink3,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            )
+        }
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(c.hair))
+    }
+}
+
+/**
+ * One tab's live session: the pre-existing single-shell terminal body,
+ * keyed on its own workspace so tabs never share emulators, input lines or
+ * input queues. Host-supplied shells ([hostShell]) seed tab 1 only.
+ */
+@Composable
+private fun TerminalTabSession(
+    workspace: String,
+    effectivePort: SandboxPortImpl,
+    hostShell: com.example.shiina.core.cap.sandbox.SandboxShell?,
+    active: Boolean,
+) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     // Size the shell to the visible surface: Body is 15.5sp monospace
@@ -116,7 +348,8 @@ fun TerminalRoot(
     // full height minus the extra-keys bar (80dp) and surface padding
     // (24dp), at Body's 22sp rendered line pitch.
     val shellRows = (((config.screenHeightDp - 104f) / (22f * config.fontScale)).toInt()).coerceIn(12, 60)
-    val effectivePort = port ?: remember(context) { SandboxPortImpl(context.applicationContext) }
+    // IMP-173: the port is the root's shared instance (passed in); this tab
+    // never creates a second one.
     // Poll while the first-run rootfs install is still in flight (started in
     // the background at app start) so this screen flips to Ready on its own
     // instead of freezing on the snapshot taken when it was opened. Broken
@@ -160,7 +393,7 @@ fun TerminalRoot(
     // automatically once the runtime probe says Ready (openShell refuses
     // honestly until the launcher itself is wired — that refusal is shown,
     // not hidden, and "Open shell" stays as the retry).
-    var liveShell by remember(workspace) { mutableStateOf(shell) }
+    var liveShell by remember(workspace) { mutableStateOf(hostShell) }
     var openingShell by remember(workspace) { mutableStateOf(false) }
     var shellExitCode by remember(workspace) { mutableStateOf<Int?>(null) }
     // Auto-scroll follows new output only while the user is at (or near)
@@ -218,7 +451,10 @@ fun TerminalRoot(
     val padPx = with(density) { 12.dp.toPx() }
     val measuredCols = terminalColsForWidth(surfaceWidthPx, cellWidthPx, padPx, shellCols)
     val measuredRows = terminalRowsForHeight(surfaceHeightPx, cellHeightPx, padPx, shellRows)
-    LaunchedEffect(measuredCols, measuredRows, liveShell) {
+    LaunchedEffect(measuredCols, measuredRows, liveShell, active) {
+        // Only the visible tab drives PTY winsize; hidden tabs keep their
+        // last size until they are shown again.
+        if (!active) return@LaunchedEffect
         emulator.resize(measuredCols, measuredRows)
         liveShell?.resize(measuredCols, measuredRows)
     }
@@ -255,8 +491,10 @@ fun TerminalRoot(
     // reports its size through the same state, so this runs as soon as
     // either surface has been laid out; the live surface's own
     // measurement then drives the resize effect above.
-    LaunchedEffect(supported, workspace, surfaceWidthPx, surfaceHeightPx) {
-        if (supported && surfaceWidthPx > 0 && surfaceHeightPx > 0) openLiveShell()
+    LaunchedEffect(supported, workspace, surfaceWidthPx, surfaceHeightPx, active) {
+        // IMP-173: a hidden tab's shell opens when the tab is shown; until
+        // then its surface has no real measurement to size the PTY by.
+        if (active && supported && surfaceWidthPx > 0 && surfaceHeightPx > 0) openLiveShell()
     }
 
     LaunchedEffect(liveShell) {
@@ -346,8 +584,10 @@ fun TerminalRoot(
         onDispose { runCatching { currentShell?.close() } }
     }
 
-    LaunchedEffect(liveShell) {
-        if (liveShell != null) {
+    LaunchedEffect(liveShell, active) {
+        // IMP-173: only the visible tab may steal focus or raise the IME;
+        // a background tab finishing its open must not grab the keyboard.
+        if (active && liveShell != null) {
             // Wait for the input editor to be attached, then focus it and
             // explicitly raise the IME: requestFocus alone does not show the
             // soft keyboard on Android.
