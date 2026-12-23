@@ -2,6 +2,7 @@ package com.example.shiina.core.learn.memory
 
 import com.example.shiina.core.model.TokenEstimate
 import com.example.shiina.core.model.takeWhole
+import com.example.shiina.core.run.record.Redactor
 import java.io.File
 import java.time.Instant
 import java.time.ZoneOffset
@@ -77,11 +78,11 @@ object SecretScan {
     }
 
     /** Redact credential-shaped spans for display/search excerpts.
-     *  IMP-154: every prefix occurrence is replaced (not just the first),
-     *  and `marker: value` / `marker=value` / `Bearer <token>` values are
-     *  masked through end-of-token. */
+     *  IMP-154: delegates to [Redactor.text] first (sk-/Bearer/Google/GitHub shapes, every
+     *  occurrence), then loops EVERY remaining known-prefix occurrence (not just the first),
+     *  and masks `marker: value` / `marker=value` values through end-of-token. */
     fun redact(text: String): String {
-        var out = text
+        var out = Redactor.text(text)
         PREFIXES.forEach { p ->
             var from = 0
             while (true) {

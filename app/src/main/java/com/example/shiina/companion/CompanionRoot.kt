@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.shiina.BuildConfig
+import com.example.shiina.core.remote.RemoteAccess
 import com.example.shiina.setup.copyToClipboard
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -155,9 +156,41 @@ fun CompanionSection(
                     // The hub restarts a running server so the new bind
                     // applies (same behaviour as the old companion page).
                     onHostRestart()
-                    message = "LAN access ${if (on) "on" else "off"}; applies when the server next starts (restarted now if it was running)."
+                    message = "LAN access ${if (on) "on — " + RemoteAccess.LAN_CLEARTEXT_WARNING else "off"}; applies when the server next starts (restarted now if it was running)."
                 }
             })
+        }
+        // IMP-154: cleartext LAN HTTP carries no encryption — warn wherever the LAN listener is
+        // on, and gate CGNAT (100.64/10, carrier-shared space) behind the explicit Tailscale opt-in.
+        if (config.lanEnabled) {
+            Text(
+                RemoteAccess.LAN_CLEARTEXT_WARNING,
+                style = ShiinaType.Caption, color = c.bad,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Allow CGNAT peers (Tailscale opt-in)", style = ShiinaType.Body, color = c.ink)
+                    Text(
+                        "Also accept 100.64.0.0/10 peers on LAN HTTP. Off blocks carrier CGNAT; " +
+                            "the built-in Tailscale path does not need this socket switch.",
+                        style = ShiinaType.Caption, color = c.ink3,
+                    )
+                }
+                ShiinaSwitch(config.allowCgnat, onCheckedChange = { on ->
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            CompanionPrefs.setAllowCgnat(context, on)
+                        }
+                        config = CompanionPrefs.load(context)
+                        onHostRestart()
+                        message = "CGNAT opt-in ${if (on) "on" else "off"}; applies when the server next starts (restarted now if it was running)."
+                    }
+                })
+            }
         }
         // IMP-102: port editor + live LAN URL. Port edits validate to
         // 1024..65535 and restart a running host to apply them.

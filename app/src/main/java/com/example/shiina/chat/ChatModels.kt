@@ -1418,7 +1418,9 @@ class ChatState(
      * [answerDesk] paints nothing (every UI write is turnCurrent-gated) and
      * only its persisted completion lands in the owning conversation.
      */
-    private fun enqueueDeskBackground(text: String, conversationId: String, pendingAtMs: Long? = null) {
+    private fun enqueueDeskBackground(
+        text: String, conversationId: String, pendingAtMs: Long? = null, remoteTaskId: String? = null,
+    ) {
         val generation = turnGeneration
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val replyContext = currentCoroutineContext()
@@ -1428,7 +1430,7 @@ class ChatState(
                     try {
                         withContext(replyContext) {
                             answering = true
-                            answerDesk(text, conversationId, generation, pendingAtMs)
+                            answerDesk(text, conversationId, generation, pendingAtMs, remoteTaskId)
                         }
                     } catch (e: CancellationException) {
                         if (!answering && pendingAtMs == null) {
@@ -1489,7 +1491,16 @@ class ChatState(
      * the user bubble is painted only when that conversation is the open
      * one. Main-thread confined, like [send]. False when the text is blank.
      */
-    fun sendInBackground(rawText: String, conversationId: String): Boolean {
+    fun sendInBackground(rawText: String, conversationId: String): Boolean =
+        sendInBackground(rawText, conversationId, remoteTaskId = null)
+
+    /**
+     * IMP-153: [sendInBackground] with the computer-dispatched task id stamped
+     * on the persisted turns ([Turn.remoteTaskId]) so the remote bridge can
+     * attribute this turn's desk outcome, dispatched task and generated
+     * media to its Record after a chat switch. Null keeps legacy behaviour.
+     */
+    fun sendInBackground(rawText: String, conversationId: String, remoteTaskId: String?): Boolean {
         val text = rawText.trim()
         if (text.isEmpty()) return false
         showBranchCards(conversationId, appendLive = conversationId == activeId)
@@ -1497,7 +1508,7 @@ class ChatState(
         if (conversationId == activeId) {
             items += ChatItem.Msg(ChatMsg(role = Role.User, text = text, timeMs = atMs))
         }
-        persist(Turn(text, "", DeskTurn.STATUS, runId = null, atMs = atMs), conversationId)
+        persist(Turn(text, "", DeskTurn.STATUS, runId = null, atMs = atMs, remoteTaskId = remoteTaskId), conversationId)
         val waiting = waitingTask(conversationId)
         val runner = waiting?.runner
         if (waiting != null && runner != null) {
@@ -1511,7 +1522,7 @@ class ChatState(
                 when (receipt) {
                     InputReceipt.Accepted -> { waiting.thinkingNow = false; refreshBusy() }
                     InputReceipt.NextTask, InputReceipt.Closed, InputReceipt.NoPendingInteraction ->
-                        enqueueDeskBackground(text, conversationId, atMs)
+                        enqueueDeskBackground(text, conversationId, atMs, remoteTaskId)
                 }
             }
             refreshBusy()
@@ -1520,7 +1531,7 @@ class ChatState(
         if (isGuestConversation(conversationId)) {
             startGuestTurn(text, conversationId, atMs)
         } else {
-            enqueueDeskBackground(text, conversationId, atMs)
+            enqueueDeskBackground(text, conversationId, atMs, remoteTaskId)
         }
         refreshBusy()
         return true
@@ -2206,7 +2217,10 @@ class ChatState(
         refreshBusy()
     }
 
-    private suspend fun answerDesk(text: String, conversationId: String, generation: Long, pendingAtMs: Long? = null) {
+    private suspend fun answerDesk(
+        text: String, conversationId: String, generation: Long, pendingAtMs: Long? = null,
+        remoteTaskId: String? = null,
+    ) {
         // P194 defence in depth: a guest conversation never reaches the
         // desk brain (owner-memory recall, dispatch_task). Sends divert
         // in send() already; this covers the steer-fallback enqueueDesk
@@ -2233,7 +2247,7 @@ class ChatState(
             // row written a background turn would never answer its channel.
             persistCompletion(
                 conversationId, pendingAtMs,
-                Turn(text, notice, DeskTurn.STATUS, runId = runId, atMs = startedAt),
+                Turn(text, notice, DeskTurn.STATUS, runId = runId, atMs = startedAt, remoteTaskId = remoteTaskId),
             )
             return
         }
@@ -2259,7 +2273,7 @@ class ChatState(
         } catch (e: CancellationException) {
             currentWord = null
             finalizeStreamBubble(bubble, reply)
-            persistCompletion(conversationId, pendingAtMs, Turn(text, reply.toString(), DeskTurn.STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList()))
+            persistCompletion(conversationId, pendingAtMs, Turn(text, reply.toString(), DeskTurn.STATUS, runId = runId, atMs = startedAt, deskTasks = tasks.toList(), remoteTaskId = remoteTaskId))
             refreshBusy()
             throw e
         } catch (e: Exception) {
@@ -2276,7 +2290,7 @@ class ChatState(
         } else {
             reply.toString()
         }
-        persistCompletion(conversationId, pendingAtMs, Turn(text, completionOutcome, DeskTurn.STATUS, note = failure, runId = runId, atMs = startedAt, deskTasks = tasks.toList()))
+        persistCompletion(conversationId, pendingAtMs, Turn(text, completionOutcome, DeskTurn.STATUS, note = failure, runId = runId, atMs = startedAt, deskTasks = tasks.toList(), remoteTaskId = remoteTaskId))
         if (failure != null && turnCurrent(conversationId, generation)) {
             items += ChatItem.Msg(
                 ChatMsg(
@@ -3967,6 +3981,120 @@ class ChatState(
     /** The Delivery.Ask [conversationId]'s task is waiting on, open or not, or null. */
     fun channelActiveAsk(conversationId: String): com.example.shiina.core.run.Delivery.Ask? =
         waitingTask(conversationId)?.let(::askOf)
+
+    // --- IMP-153 remote-bridge seams: per-conversation live work, open or not.
+    // The remote bridge must never open/switch conversations to answer,
+    // steer or cancel a task, so every read/write here is addressed by
+    // conversation id (or restored from stored turns) instead of the open
+    // page. Nothing below paints into [items] except the pinned card's own
+    // reducer updates, which already gate on isLiveHere. ---
+
+    /** Live task card for [taskId] (or the latest live task of the conversation). */
+    fun remoteTaskCard(conversationId: String, taskId: String?): TaskCard? {
+        val session = taskId?.let { tasksById[it] }
+            ?.takeIf { it.conversationId == conversationId }
+            ?: tasksById.values.lastOrNull {
+                !it.finished && it.conversationId == conversationId && it.stateFlow.value !is TaskState.Idle
+            }
+            ?: return null
+        return remoteCardOf(session)
+    }
+
+    /** The live task id to pin for a record: [pinned] when still live, else the conversation's latest live task. */
+    fun remoteLatestTaskId(conversationId: String, pinned: String?): String? {
+        pinned?.let { id ->
+            val s = tasksById[id]
+            if (s != null && !s.finished && s.conversationId == conversationId) return id
+        }
+        return tasksById.values.lastOrNull {
+            !it.finished && it.conversationId == conversationId && it.stateFlow.value !is TaskState.Idle
+        }?.taskId
+    }
+
+    /** Live (non-terminal) state of one task, or null when no live session backs it. */
+    fun remoteTaskState(taskId: String): TaskState? {
+        val s = tasksById[taskId] ?: return null
+        return if (s.finished) null else s.stateFlow.value
+    }
+
+    /** All live + just-finished task states of a conversation, for the console's running list. */
+    fun remoteTaskStates(conversationId: String): List<Pair<String, TaskState>> =
+        tasksById.values
+            .filter { it.conversationId == conversationId }
+            .mapNotNull { s ->
+                val st = s.stateFlow.value
+                if (st is TaskState.Idle) null else s.taskId to st
+            }
+
+    /** Generated media accumulated on the live session behind [taskId]. */
+    fun remoteSessionMedia(taskId: String): Triple<List<GeneratedAudio>, List<GeneratedPhoto>, List<GeneratedVideo>> {
+        val s = tasksById[taskId] ?: return Triple(emptyList(), emptyList(), emptyList())
+        return Triple(s.audios, s.photos, s.videos)
+    }
+
+    /** Screenshot media ids recorded on the live session behind [taskId]. */
+    fun remoteScreenshotIds(taskId: String): List<Int> = tasksById[taskId]?.screenshotIds.orEmpty()
+
+    /** Run id minted for [taskId] by its runner, when known. */
+    fun remoteRunId(taskId: String): String? = tasksById[taskId]?.runId
+
+    /**
+     * Queue [text] as a steer for the live task of [conversationId] WITHOUT
+     * opening it. True only when a live runner exists and received the
+     * steer (receipt is still asynchronous). False while the runner is not
+     * claimed yet — the steer is never held in the open chat's queue, where
+     * [flushQueuedSteers] could deliver it to the wrong conversation.
+     */
+    fun remoteSteer(conversationId: String, text: String, steerId: String): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        val session = tasksById.values.lastOrNull {
+            !it.finished && it.conversationId == conversationId && it.stateFlow.value !is TaskState.Idle
+        } ?: return false
+        val r = session.runner ?: return false // runner not claimed yet: not accepted, never queued into the open chat
+        scope.launch {
+            val receipt = r.send(RunInput.Steer(steerId, clean))
+            if (receipt == InputReceipt.Accepted) {
+                session.thinkingNow = false
+            }
+            refreshBusy()
+        }
+        return true
+    }
+
+    /** True when [conversationId] has a live (non-terminal) task. */
+    fun remoteHasRunningTask(conversationId: String): Boolean =
+        tasksById.values.any {
+            !it.finished && it.conversationId == conversationId && it.stateFlow.value !is TaskState.Idle
+        }
+
+    /** Build the live card for [session] without painting: live steps + accumulated media. */
+    private fun remoteCardOf(session: TaskSession): TaskCard {
+        val st = session.stateFlow.value
+        val phase = when (st) {
+            is TaskState.WaitingInput, is TaskState.WaitingConfirmation, is TaskState.WaitingTakeover ->
+                TaskPhase.NeedsYou
+            is TaskState.Held -> if (st.reason.queued) TaskPhase.Queued else TaskPhase.Running
+            is TaskState.Succeeded -> TaskPhase.Done
+            is TaskState.Failed -> TaskPhase.Failed
+            TaskState.Cancelled -> TaskPhase.Cancelled
+            else -> TaskPhase.Running
+        }
+        return TaskCard(
+            id = session.taskId,
+            title = session.title.ifBlank { "Do the task" },
+            phase = phase,
+            steps = liveSteps(session, phase),
+            elapsedSeconds = elapsed,
+            timeMs = System.currentTimeMillis(),
+            runId = session.runId,
+            sources = session.sources,
+            screenshotIds = session.screenshotIds,
+            audios = session.audios,
+            videos = session.videos,
+            origin = session.origin,
+        )
+    }
 
     private fun askOf(session: TaskSession): com.example.shiina.core.run.Delivery.Ask? {
         val askId = session.runner?.activeAskId() ?: return null

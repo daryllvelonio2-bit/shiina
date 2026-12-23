@@ -111,6 +111,31 @@ class MemoryStoreDbTest {
         assertTrue("[REDACTED]" in redacted)
     }
 
+    // IMP-154 test expectation: two sk- keys and a Bearer token all redacted.
+    // (sk- keys need >=16 chars after the prefix for Redactor's SK_KEY shape, which masks
+    // them as ***; the Bearer value is then masked to [REDACTED] by SecretScan's marker pass.)
+    @Test fun secretScanRedactsTwoSkKeysAndBearerToken() {
+        val input = "first sk-abcdefghij1234567890 second sk-ZYXWVUTSRQ9876543210 third Bearer abcdefghijklmnop end"
+        val out = SecretScan.redact(input)
+        assertFalse("sk-abcdefghij1234567890" in out)
+        assertFalse("sk-ZYXWVUTSRQ9876543210" in out)
+        assertFalse("abcdefghijklmnop" in out)
+        assertFalse("Bearer abcdefghijklmnop" in out)
+        assertEquals("first *** second *** third Bearer [REDACTED] end", out)
+    }
+
+    // IMP-154: short prefix-shaped tokens Redactor's length-gated shapes miss are still
+    // looped and redacted by SecretScan's own prefix pass (every occurrence, not just first).
+    @Test fun secretScanRedactsEveryShortPrefixOccurrence() {
+        val out = SecretScan.redact("a sk-shortone1 b sk-shorttwo2 c ghp_shortthree4")
+        assertFalse("sk-shortone1" in out)
+        assertFalse("sk-shorttwo2" in out)
+        assertFalse("ghp_shortthree4" in out)
+        assertEquals("a [REDACTED] b [REDACTED] c [REDACTED]", out)
+        // Non-secret text passes through untouched.
+        assertEquals("the user likes spicy food", SecretScan.redact("the user likes spicy food"))
+    }
+
     @Test fun moveRecordToOtherScopeWithCollisionSuffix() {
         val s = store()
         s.put(RecordScope.Session("s1"), card("user.name", obj = "Original"))

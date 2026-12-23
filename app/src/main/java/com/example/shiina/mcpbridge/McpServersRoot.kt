@@ -290,12 +290,20 @@ private fun McpServerEditor(
     var name by remember(initial?.id) { mutableStateOf(initial?.name.orEmpty()) }
     var endpoint by remember(initial?.id) { mutableStateOf(initial?.endpoint.orEmpty()) }
     var transport by remember(initial?.id) { mutableStateOf(initial?.transport ?: "http") }
+    // IMP-154: an existing server's saved header values are NEVER rendered in
+    // the editor (they were sealed at save time; showing them would expose
+    // decrypted Authorization tokens on screen). Edit starts from masked
+    // placeholders: leaving them untouched keeps the sealed values, typing a
+    // real value replaces just that header. Pure + JVM-testable.
+    val savedHeaders = initial?.headerValues.orEmpty()
     var headersText by remember(initial?.id) {
         mutableStateOf(
-            initial?.headerValues?.entries?.joinToString("\n") { "${it.key}: ${it.value}" }.orEmpty(),
+            savedHeaders.entries.joinToString("\n") { "${it.key}: ${MASKED_HEADER_VALUE}" },
         )
     }
-    var oauthToken by remember(initial?.id) { mutableStateOf(initial?.oauthAccessToken.orEmpty()) }
+    var oauthToken by remember(initial?.id) {
+        mutableStateOf(if (initial?.oauthAccessToken != null) MASKED_HEADER_VALUE else "")
+    }
     var error by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -319,7 +327,10 @@ private fun McpServerEditor(
             singleLine = false,
         ) { headersText = it }
         Text(
-            "Values are sealed on this phone; only header names show in the list.",
+            if (savedHeaders.isNotEmpty())
+                "Saved values are masked while editing — leave a masked value untouched to keep it, or type a new value to replace that header. Values are sealed on this phone; only header names show in the list."
+            else
+                "Values are sealed on this phone; only header names show in the list.",
             style = ShiinaType.Hint, color = c.ink3,
             modifier = Modifier.padding(top = 4.dp),
         )
@@ -327,8 +338,17 @@ private fun McpServerEditor(
         // OAuth token ref: core McpOAuthTokens shape (accessToken + expiry).
         // No browser flow is faked here — pasting an existing token stores the
         // ref sealed; the full authorize/exchange flow needs a browser callback.
+        // IMP-154: a saved token is masked the same way (PasswordVisualTransformation
+        // alone still reveals the plaintext to anything reading the field state).
         McpField("OAuth access token (optional, sealed)", oauthToken, "Paste an existing token", password = true) {
             oauthToken = it
+        }
+        if (initial?.oauthAccessToken != null) {
+            Text(
+                "Saved token masked — leave the field untouched to keep it, or type a new token to replace it.",
+                style = ShiinaType.Hint, color = c.ink3,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
         Spacer(Modifier.height(10.dp))
         if (error != null) {
@@ -346,7 +366,16 @@ private fun McpServerEditor(
                         !ep.startsWith("http://", true) && !ep.startsWith("https://", true) ->
                             error = "Endpoint must start with http:// or https://."
                         else -> {
-                            val parsed = parseHeaderLines(headersText)
+                            // IMP-154: masked lines still hold the sealed saved value — restore it
+                            // unless the user typed a real replacement for that header.
+                            val parsed = resolveEditedHeaders(headersText, savedHeaders)
+                            val editedOAuth = oauthToken.trim()
+                            val nextOAuth = when {
+                                initial?.oauthAccessToken == null -> editedOAuth.takeIf { it.isNotBlank() }
+                                editedOAuth == MASKED_HEADER_VALUE -> initial.oauthAccessToken
+                                editedOAuth.isBlank() -> null
+                                else -> editedOAuth
+                            }
                             scope.launch {
                                 onSave(
                                     McpServerConfig(
@@ -358,7 +387,7 @@ private fun McpServerEditor(
                                         enabled = initial?.enabled ?: true,
                                         lastProbeAtMs = initial?.lastProbeAtMs,
                                         lastProbeResult = initial?.lastProbeResult,
-                                        oauthAccessToken = oauthToken.trim().takeIf { it.isNotBlank() },
+                                        oauthAccessToken = nextOAuth,
                                         oauthExpiresAtMs = initial?.oauthExpiresAtMs,
                                     ),
                                 )
@@ -385,6 +414,34 @@ internal fun parseHeaderLines(text: String): Map<String, String> {
         val k = t.substring(0, colon).trim()
         val v = t.substring(colon + 1).trim()
         if (k.isNotEmpty() && v.isNotEmpty() && !k.contains('\r') && !k.contains('\n')) out[k] = v
+    }
+    return out
+}
+
+/** Placeholder shown in Edit mode in place of a saved (sealed) header value (IMP-154). */
+internal const val MASKED_HEADER_VALUE: String = "••••••"
+
+/**
+ * The editor's initial headers text for [saved]: names kept, values masked (IMP-154) — a saved
+ * `Authorization: Bearer …` must never be rendered decrypted in Edit mode. Pure + JVM-testable.
+ */
+internal fun maskedHeaderLines(saved: Map<String, String>): String =
+    saved.entries.joinToString("\n") { "${it.key}: $MASKED_HEADER_VALUE" }
+
+/**
+ * Resolve the editor text back to headers to save (IMP-154): a line still carrying
+ * [MASKED_HEADER_VALUE] keeps the sealed saved value for that name (dropped when there is no
+ * saved value under that name); any other typed value replaces it. Lines the user deleted stay
+ * deleted. Pure + JVM-testable.
+ */
+internal fun resolveEditedHeaders(text: String, saved: Map<String, String>): Map<String, String> {
+    val out = linkedMapOf<String, String>()
+    parseHeaderLines(text).forEach { (k, v) ->
+        if (v == MASKED_HEADER_VALUE) {
+            saved[k]?.let { out[k] = it }
+        } else {
+            out[k] = v
+        }
     }
     return out
 }

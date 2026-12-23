@@ -38,6 +38,8 @@ import java.security.SecureRandom
  */
 data class CompanionConfig(
     val lanEnabled: Boolean = false,
+    /** IMP-154: explicit Tailscale opt-in to also accept CGNAT (100.64/10) peers on the cleartext LAN listener. Default false = CGNAT blocked. */
+    val allowCgnat: Boolean = false,
     val port: Int = DEFAULT_PORT,
     /** History + companion console serving switch (phone-side); default on. */
     val historyEnabled: Boolean = true,
@@ -108,6 +110,7 @@ object CompanionPrefs {
             }
             CompanionConfig(
                 lanEnabled = o.optBoolean("lanEnabled", false),
+                allowCgnat = o.optBoolean("allowCgnat", false),
                 historyEnabled = o.optBoolean("historyEnabled", true),
                 port = o.optInt("port", CompanionConfig.DEFAULT_PORT)
                     .takeIf { it in 1024..65535 } ?: CompanionConfig.DEFAULT_PORT,
@@ -135,6 +138,7 @@ object CompanionPrefs {
             f.parentFile?.mkdirs()
             val o = JSONObject()
                 .put("lanEnabled", config.lanEnabled)
+                .put("allowCgnat", config.allowCgnat)
                 .put("historyEnabled", config.historyEnabled)
                 .put("port", config.port)
             sealed?.let { o.put("tokenSealed", it) }
@@ -161,6 +165,12 @@ object CompanionPrefs {
     fun setLanEnabled(context: Context, enabled: Boolean): Boolean {
         val cur = load(context)
         return save(context, cur.copy(lanEnabled = enabled))
+    }
+
+    /** IMP-154: persists the explicit Tailscale/CGNAT opt-in (RemoteHostHolder reads it at server start). */
+    fun setAllowCgnat(context: Context, allowed: Boolean): Boolean {
+        val cur = load(context)
+        return save(context, cur.copy(allowCgnat = allowed))
     }
 
     /** IMP-102: persists the companion port (validated 1024..65535). */

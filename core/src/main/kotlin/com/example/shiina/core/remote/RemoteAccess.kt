@@ -99,21 +99,58 @@ class RemoteAccess(
         }
 
         /**
-         * Whether to accept a connection from this address: loopback, LAN private ranges (10/8, 172.16/12, 192.168/16),
-         * IPv4 link-local, and IPv6 unique local (fc00::/7) and link-local (fe80::/10).
-         * Public addresses (for example on mobile data) are never accepted.
-         * IMP-154: carrier-grade NAT 100.64/10 is shared carrier space,
-         * NOT private — it must not auto-qualify for cleartext LAN HTTP.
+         * Whether [a] is carrier-grade NAT space (100.64.0.0/10, RFC 6598): shared address space
+         * ISPs use for customers behind CGNAT. It is NOT RFC 1918 private space, so it must never
+         * auto-qualify a cleartext LAN HTTP peer — another subscriber (or the carrier) can sit in
+         * the same range. Tailscale assigns its nodes 100.64/10 addresses too, which is why this is
+         * split out: only the explicit Tailscale opt-in ([acceptAddress] with `allowCgnat`) may let
+         * a CGNAT peer through, and only on that opt-in path.
          */
-        fun privateAddress(a: InetAddress): Boolean {
-            val v4 = when (a) {
-                is Inet4Address -> a.address
-                is Inet6Address -> a.address.let { b ->
-                    // An IPv4-mapped IPv6 form (::ffff:a.b.c.d) is treated as IPv4
-                    if ((0 until 10).all { b[it] == 0.toByte() } && b[10] == 0xff.toByte() && b[11] == 0xff.toByte()) b.copyOfRange(12, 16) else null
-                }
-                else -> null
+        fun isCgnat(a: InetAddress): Boolean {
+            val v4 = ipv4Bytes(a) ?: return false
+            val o0 = v4[0].toInt() and 0xff
+            val o1 = v4[1].toInt() and 0xff
+            return o0 == 100 && o1 in 64..127
+        }
+
+        /** The effective IPv4 bytes of [a] (incl. the IPv4-mapped IPv6 form), or null for native IPv6. */
+        private fun ipv4Bytes(a: InetAddress): ByteArray? = when (a) {
+            is Inet4Address -> a.address
+            is Inet6Address -> a.address.let { b ->
+                // An IPv4-mapped IPv6 form (::ffff:a.b.c.d) is treated as IPv4
+                if ((0 until 10).all { b[it] == 0.toByte() } && b[10] == 0xff.toByte() && b[11] == 0xff.toByte()) b.copyOfRange(12, 16) else null
             }
+            else -> null
+        }
+
+        /**
+         * Whether to accept a connection from this address on the cleartext listener: loopback,
+         * LAN private ranges (10/8, 172.16/12, 192.168/16), IPv4 link-local, and IPv6 unique local
+         * (fc00::/7) and link-local (fe80::/10). Public addresses (for example on mobile data) are
+         * never accepted. CGNAT (100.64/10) is accepted ONLY when [allowCgnat] is set — the explicit
+         * Tailscale opt-in (see [isCgnat]); by default it is blocked (IMP-154).
+         */
+        /**
+         * The one acceptance rule for the cleartext listener (IMP-154): BOTH ends must be private,
+         * and a CGNAT (100.64/10) address counts as private only under the explicit Tailscale opt-in
+         * ([allowCgnat]) — without it, carrier-shared space is blocked on cleartext LAN HTTP.
+         */
+        fun acceptAddress(local: InetAddress, remote: InetAddress, allowCgnat: Boolean = false): Boolean =
+            privateAddress(local, allowCgnat) && privateAddress(remote, allowCgnat)
+
+        /**
+         * The cleartext warning shown whenever the LAN listener is on (IMP-154): LAN HTTP is
+         * unencrypted, so anyone on the same network (or able to sniff it) can read requests —
+         * tokens included — in transit. CGNAT peers are blocked unless the Tailscale opt-in is on.
+         */
+        const val LAN_CLEARTEXT_WARNING: String =
+            "LAN HTTP is unencrypted: anyone on this network can read requests (tokens included) in transit. " +
+                "Prefer loopback/USB, or the authenticated Tailscale/relay path. " +
+                "Carrier CGNAT (100.64.0.0/10) peers are blocked unless the Tailscale opt-in is on."
+
+        fun privateAddress(a: InetAddress, allowCgnat: Boolean = false): Boolean {
+            if (allowCgnat && isCgnat(a)) return true
+            val v4 = ipv4Bytes(a)
             if (v4 != null) {
                 val o0 = v4[0].toInt() and 0xff
                 val o1 = v4[1].toInt() and 0xff

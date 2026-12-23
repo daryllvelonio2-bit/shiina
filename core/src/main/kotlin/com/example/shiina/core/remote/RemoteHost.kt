@@ -12,6 +12,8 @@ data class RemoteActivity(val recentClients: Int = 0, val lastRequestAtMs: Long?
  * Combined entry point for computer connections: it shares the HTTP listener and authentication, and the plain task API and MCP both feed the same [RemoteTaskService].
  * It listens only on [port]; with [allowAllInterfaces] false it binds loopback 127.0.0.1 only (computer connections over USB, tests), and with true it binds every interface,
  * but then accepts only connections where both ends are private addresses (LAN, private networking), dropping public ones at once.
+ * CGNAT (100.64.0.0/10, shared carrier space) is blocked on this cleartext listener by default;
+ * [allowCgnat] is the explicit Tailscale opt-in that also lets CGNAT peers through (IMP-154).
  * [token] is accepted from any connection; [loopbackToken] only from loopback (a computer arriving through `adb forward` is loopback).
  */
 class RemoteHost(
@@ -19,6 +21,8 @@ class RemoteHost(
     private val token: () -> String?,
     private val port: Int,
     private val allowAllInterfaces: Boolean,
+    /** IMP-154: explicit Tailscale opt-in — also accept CGNAT (100.64/10) peers on the cleartext listener. Off by default (CGNAT blocked). */
+    private val allowCgnat: Boolean = false,
     serverVersion: String,
     private val clock: () -> Long = System::currentTimeMillis,
     private val onError: (Throwable) -> Unit = {},
@@ -43,7 +47,7 @@ class RemoteHost(
     /** Start listening; a failed bind (port in use, and so on) throws. */
     fun start() {
         val s = MiniHttpServer(bindAddress(allowAllInterfaces, port), ::handle, accept = { local, remote ->
-            RemoteAccess.privateAddress(local) && RemoteAccess.privateAddress(remote)
+            RemoteAccess.acceptAddress(local, remote, allowCgnat)
         }, onError = onError)
         s.start()
         server = s

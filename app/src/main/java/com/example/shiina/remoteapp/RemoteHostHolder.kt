@@ -60,6 +60,12 @@ sealed interface RemoteHostStart {
  * - Protocol: MCP on [McpEndpoint.path], served by the same endpoints stack as the HTTP task API.
  * - Per-AI tokens ([tokenClients]) and the web AIs' OAuth grants ([oauth]) both authenticate through
  *   the same front door as the shared token.
+ * - History + companion console (IMP-153): the endpoints below always carry
+ *   [com.example.shiina.companion.PhoneHistory] and
+ *   [com.example.shiina.companion.RemoteConversationReader] — `/history/*`
+ *   answers 200 (or the honest 403 while the phone-side switch is off),
+ *   never the null-history 404. The bare [ChatRemoteTasks.host] factory
+ *   wires the same two seams.
  *
  * Threading: [start]/[stop] do file IO (prefs load, with a possible keystore decrypt) and a socket bind —
  * call them off the Main thread. Request handling itself runs on core socket threads and marshals into
@@ -242,6 +248,10 @@ class RemoteHostHolder(context: Context, chat: ChatState) {
             calls = TelecomCallPort(app),
             companion = com.example.shiina.companion.RemoteConversationReader(
                 com.example.shiina.chat.ConversationStore.of(app),
+                // IMP-153: the console's running list comes from this bridge's
+                // live records (per conversation, open or not) — never empty
+                // while a remote task runs in the background.
+                runningNow = { bridge.remoteRunning() },
             ),
             log = taskLog,
             miniapps = { MiniAppsRuntime.get(app).port },
@@ -254,6 +264,11 @@ class RemoteHostHolder(context: Context, chat: ChatState) {
             token = { runCatching { CompanionPrefs.load(app).token }.getOrNull() },
             port = config.port,
             allowAllInterfaces = config.lanEnabled,
+            // IMP-154: CGNAT (100.64/10) reaches the cleartext LAN listener only under the
+            // explicit Tailscale opt-in; the built-in Tailscale node itself never transits this
+            // socket (it forwards in-process via handle() below), so the opt-in only ever widens
+            // the socket peer check, and only when the user turned it on.
+            allowCgnat = config.allowCgnat && tailscaleOn,
             serverVersion = "shiina-${BuildConfig.VERSION_NAME}",
             loopbackToken = { null },
             endpoints = endpoints,
