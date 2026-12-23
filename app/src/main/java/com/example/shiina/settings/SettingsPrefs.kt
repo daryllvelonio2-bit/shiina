@@ -1,6 +1,7 @@
 package com.example.shiina.settings
 
 import android.content.Context
+import com.example.shiina.capsule.CapsuleShortcutsPrefs
 import com.example.shiina.core.net.NetProxy
 import com.example.shiina.core.secure.SecretEnvelope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -99,6 +100,14 @@ fun channelsSummary(channels: List<ChannelConnection>): String {
  */
 data class SettingsSnapshot(
     val webSearch: String = DEFAULT_WEB_SEARCH,
+    /**
+     * Legacy mirror of the floating-capsule switch (#82). The canonical
+     * value lives in [CapsuleShortcutsPrefs] (`capsule_enabled` + live
+     * flow); this field is only the persisted-document mirror that
+     * [SettingsPrefs.load]/[SettingsPrefs.save] keep in step, so backup
+     * files and old documents keep carrying the same value. Always read
+     * the switch through [SettingsPrefs.getFloatingCapsule].
+     */
     val floatingCapsule: Boolean = false,
     /** Standard app bar (back button, title, right-side buttons); hidden when false. */
     val defaultHeader: Boolean = true,
@@ -236,7 +245,15 @@ object SettingsPrefs {
 
     fun load(context: Context): SettingsSnapshot {
         val raw = prefs(context).getString(KEY_SETTINGS, null)
-        val snapshot = runCatching { fromJson(raw, cipher()) }.getOrDefault(SettingsSnapshot())
+        val parsed = runCatching { fromJson(raw, cipher()) }.getOrDefault(SettingsSnapshot())
+        // #82 one-time capsule migration/seed: the capsule prefs file is
+        // canonical, but an install that only ever flipped the old
+        // Settings-document mirror (self-config) has no `capsule_enabled`
+        // yet — seed it from the parsed document exactly once (first time
+        // capsule prefs has no key and the document says on). An existing
+        // capsule key always wins over the stale mirror.
+        val rawLoaded = reconcileCapsule(context, parsed)
+        val snapshot = rawLoaded
         if (hasLegacySecrets(raw)) migrateToSealed(context, snapshot)
         // IMP-001: keep the plaintext bootstrap mirrors and the header flow in
         // step on every load — first load seeds them from the sealed document,
@@ -256,16 +273,21 @@ object SettingsPrefs {
         // failure leaves the previous document in place, never plaintext.
         // IMP-001: the cache (and the bootstrap mirrors / header flow) only
         // move after sealing succeeded, in the same editor transaction.
-        val sealed = runCatching { toJson(s, cipher()) }.getOrNull() ?: return
+        // #82: the capsule switch is canonical in CapsuleShortcutsPrefs.
+        // Reconcile the incoming mirror first (restore / stale snapshot
+        // copies must not resurrect an old capsule state), then seal the
+        // reconciled snapshot — the document mirror always matches live.
+        val reconciled = reconcileCapsule(context, s)
+        val sealed = runCatching { toJson(reconciled, cipher()) }.getOrNull() ?: return
         prefs(context).edit()
             .putString(KEY_SETTINGS, sealed)
-            .putString(BOOTSTRAP_LANGUAGE_TAG, s.languageTag)
-            .putBoolean(BOOTSTRAP_DEFAULT_HEADER, s.defaultHeader)
-            .putBoolean(BOOTSTRAP_ANIMATIONS, s.animations)
+            .putString(BOOTSTRAP_LANGUAGE_TAG, reconciled.languageTag)
+            .putBoolean(BOOTSTRAP_DEFAULT_HEADER, reconciled.defaultHeader)
+            .putBoolean(BOOTSTRAP_ANIMATIONS, reconciled.animations)
             .apply()
-        synchronized(cacheLock) { cachedSnapshot = s }
-        _defaultHeader.value = s.defaultHeader
-        SettingsMotion.sync(s.animations)
+        synchronized(cacheLock) { cachedSnapshot = reconciled }
+        _defaultHeader.value = reconciled.defaultHeader
+        SettingsMotion.sync(reconciled.animations)
     }
 
     /** One-time P236 migration: rewrite a legacy-plaintext document sealed, via commit. */
@@ -285,9 +307,44 @@ object SettingsPrefs {
     fun setWebSearch(context: Context, value: String) =
         update(context) { it.copy(webSearch = normalizeWebSearch(value)) }
 
-    fun getFloatingCapsule(context: Context): Boolean = snapshot(context).floatingCapsule
-    fun setFloatingCapsule(context: Context, value: Boolean) =
-        update(context) { it.copy(floatingCapsule = value) }
+    fun getFloatingCapsule(context: Context): Boolean =
+        CapsuleShortcutsPrefs.isCapsuleEnabled(context)
+
+    /**
+     * #82: single owner for the capsule switch. The canonical store is
+     * [CapsuleShortcutsPrefs] (its own prefs file + `capsuleEnabledFlow`);
+     * this writes there first, then updates the cached snapshot mirror
+     * (without re-sealing the whole document — the mirror is re-synced
+     * onto disk by the next [save]/[load] via [reconcileCapsule]).
+     */
+    fun setFloatingCapsule(context: Context, value: Boolean) {
+        CapsuleShortcutsPrefs.setCapsuleEnabled(context, value)
+        synchronized(cacheLock) {
+            cachedSnapshot = (cachedSnapshot ?: SettingsSnapshot()).copy(floatingCapsule = value)
+        }
+    }
+
+    /**
+     * #82 reconciliation: capsule prefs win whenever its key exists. Only
+     * when the capsule file has never been written does the document
+     * mirror seed it (one-time migration: an old self-config flip, or a
+     * restored backup made before this dedupe, must not silently turn a
+     * capsule the user asked for back off — and a fresh install's
+     * all-default document seeds `false`, the same default it already
+     * had). Returns the snapshot with its mirror aligned to the winner.
+     * Pure of the sealed document: reads/writes only the capsule prefs
+     * file, so [load]/[save] keep their fail-closed sealing behaviour.
+     */
+    private fun reconcileCapsule(context: Context, s: SettingsSnapshot): SettingsSnapshot {
+        val capsulePrefs = CapsuleShortcutsPrefs.capsulePrefs(context)
+        return if (capsulePrefs.contains(CapsuleShortcutsPrefs.KEY_ENABLED_NAME)) {
+            val live = CapsuleShortcutsPrefs.isCapsuleEnabled(context)
+            if (live == s.floatingCapsule) s else s.copy(floatingCapsule = live)
+        } else {
+            CapsuleShortcutsPrefs.setCapsuleEnabled(context, s.floatingCapsule)
+            s
+        }
+    }
 
     fun getDefaultHeader(context: Context): Boolean = snapshot(context).defaultHeader
     fun setDefaultHeader(context: Context, value: Boolean) =

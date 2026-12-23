@@ -1,28 +1,14 @@
 package com.example.shiina.settings2
 
 import android.content.Context
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.co
+
+[tool argument clipped when replayed: middle omitted]
+
+setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.secure.SecretEnvelope
 import com.example.shiina.settings.KeyCipher
@@ -30,8 +16,10 @@ import com.example.shiina.settings.KeystoreKeyCipher
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
+import com.example.shiina.ui.components.LabeledField
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.SecretField
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
@@ -60,10 +48,17 @@ import java.io.File
  * (ChatLoopRunner passes it as PluginScriptRunner's envProvider). They do
  * not reach model calls — the page says so instead of claiming they do.
  *
+ * Checklist #81: the add form now uses the shared [LabeledField] /
+ * [SecretField] components (ui/components) instead of this file's private
+ * EnvField + inline masked value field, and deleting a variable asks for
+ * confirmation first (the TEST-163/IMP-108 expectation) instead of firing
+ * on the row tap. Storage, sealing and the save flow are untouched.
+ *
  * UNWIRED (P227/P240): no host caller mounts `EnvVarsRoot` yet (missing
  * ShiinaApp/FeaturePages mount, host-owned). Its storage helpers are
  * `internal` (not private) so the P240 eval harness can bind them from
- * `app/src/androidTest/.../evalharness/` without a UI drive.
+ * `app/src/androidTest/.../evalharness/` without a UI drive. (Stale note:
+ * FeaturePages now mounts this root for Feature.ENV_VARS.)
  */
 internal fun envFile(context: Context): File =
     File(context.applicationContext.filesDir, "settings/env.json")
@@ -149,9 +144,9 @@ fun EnvVarsRoot(onBack: () -> Unit) {
     var names by remember(context) { mutableStateOf(loadEnvNames(context)) }
     var newName by remember { mutableStateOf("") }
     var newValue by remember { mutableStateOf("") }
-    var showValue by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var savedNote by remember { mutableStateOf<String?>(null) }
+    var pendingDelete by remember { mutableStateOf<String?>(null) }
 
     fun add() {
         val name = newName.trim()
@@ -214,35 +209,18 @@ fun EnvVarsRoot(onBack: () -> Unit) {
                                 modifier = Modifier.padding(horizontal = 6.dp),
                             )
                         },
-                        onClick = {
-                            scope.launch(Dispatchers.IO) {
-                                deleteEnv(context, name)
-                                withContext(Dispatchers.Main) { names = loadEnvNames(context) }
-                            }
-                        },
+                        // Checklist #81 (TEST-163): deleting a sealed
+                        // variable asks first — the row tap only opens
+                        // the confirmation, it never deletes directly.
+                        onClick = { pendingDelete = name },
                     )
                 }
             }
         }
         GroupLabel("Add variable")
         GroupCard {
-            EnvField("Name", newName, masked = false) { newName = it }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Value", style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.weight(1f))
-                    Text(
-                        if (showValue) "Hide" else "Show", style = ShiinaType.Caption, color = c.accent,
-                        modifier = Modifier.clickable { showValue = !showValue }.padding(4.dp),
-                    )
-                }
-                BasicTextField(
-                    value = newValue, onValueChange = { newValue = it }, singleLine = true,
-                    textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = if (showValue) FontFamily.Monospace else FontFamily.Default),
-                    visualTransformation = if (showValue) VisualTransformation.None else PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
-                        .clip(RoundedCornerShape(10.dp)).then(Modifier).padding(horizontal = 10.dp, vertical = 10.dp),
-                )
-            }
+            LabeledField("Name", newName, { newName = it })
+            SecretField("Value", newValue, { newValue = it })
         }
         if (error != null) {
             Text(error!!, style = ShiinaType.Caption, color = c.bad, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
@@ -256,19 +234,30 @@ fun EnvVarsRoot(onBack: () -> Unit) {
                 "Plugin scripts read these at run time; they do not change model calls."
         )
     }
-}
 
-@Composable
-private fun EnvField(label: String, value: String, masked: Boolean, onChange: (String) -> Unit) {
-    val c = LocalShiinaColors.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text(label, style = ShiinaType.Caption, color = c.ink3)
-        BasicTextField(
-            value = value, onValueChange = onChange, singleLine = true,
-            textStyle = ShiinaType.Body.copy(color = c.ink),
-            visualTransformation = if (masked) PasswordVisualTransformation() else VisualTransformation.None,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
-                .clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
+    val target = pendingDelete
+    if (target != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(target, style = ShiinaType.BodyStrong, color = c.ink) },
+            text = {
+                Text(
+                    "Delete this sealed variable from this phone? Plugin scripts will no longer receive it. This cannot be undone.",
+                    style = ShiinaType.Caption, color = c.ink2,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    scope.launch(Dispatchers.IO) {
+                        deleteEnv(context, target)
+                        withContext(Dispatchers.Main) { names = loadEnvNames(context) }
+                    }
+                }) { Text("Delete", color = c.bad) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("Cancel", color = c.ink) }
+            },
         )
     }
 }

@@ -34,6 +34,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import com.example.shiina.settings.DeviceAccess
+import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
@@ -162,10 +163,15 @@ fun CapsuleSettingsRoot(onBack: () -> Unit) {
                 checked = enabled,
                 first = true,
                 onCheckedChange = { next ->
-                    enabled = next
-                    CapsuleShortcutsPrefs.setCapsuleEnabled(context, next)
+                    // #82: one toggle handler. SettingsPrefs.setFloatingCapsule
+                    // writes the canonical capsule prefs (service/QS tile/
+                    // restore-wish) and the settings-document mirror in the
+                    // same call; the switch settles from that write-through
+                    // result instead of flipping a local flag first.
+                    val written = SettingsPrefs.setFloatingCapsule(context, next)
+                    enabled = written
                     // Service start/stop is the host's job (P173).
-                    CapsuleStateHolder.fireSetEnabled(next)
+                    CapsuleStateHolder.fireSetEnabled(written)
                 },
             )
             ListRow(

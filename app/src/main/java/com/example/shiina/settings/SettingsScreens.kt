@@ -258,6 +258,19 @@ private data class SettingsHomeRow(
     val action: () -> Unit,
 )
 
+/**
+ * Checklist #80: the one hub-row value for web search. Reads the same
+ * persisted mode (`SettingsPrefs.webSearch`) and service config
+ * (`WebSearchStore`, `filesDir/settings/websearch.json`) the WebSearchRoot
+ * editor writes — no new keys. "Provider" names its blocking problem
+ * (e.g. "Provider · needs key") so a missing key is visible before opening
+ * the page; "Off"/"Built-in" pass through verbatim, as do a configured
+ * Provider with no problem. This is presentation only: the runner's gate
+ * stays `getWebSearch == "Provider"` + `buildWebSearch` (ChatLoopRunner).
+ */
+internal fun webSearchRowValue(mode: String, problem: String?): String =
+    if (mode == "Provider" && problem != null) "Provider · $problem" else mode
+
 @Composable
 private fun SettingsRowView(r: SettingsHomeRow, first: Boolean) {
     if (r.pill != null) {
@@ -308,13 +321,22 @@ fun SettingsHome(
     // A26: channel state comes from what SettingsPrefs really stores per channel; nothing
     // writes a connection yet, so this reads "Not connected" because that is the stored state.
     val channelValue = channelsSummary(SettingsPrefs.channels(appContext))
+    // Checklist #80: hub row value names a blocking service problem (needs
+    // key / endpoint / grounding) instead of a bare mode. Read-only; the
+    // row opens the one editor (Feature.WEB_SEARCH), not Models.
+    val webSearchValue = remember(appContext, state.webSearch) {
+        webSearchRowValue(
+            state.webSearch,
+            com.example.shiina.settings2.WebSearchStore.problem(appContext),
+        )
+    }
 
     // Grouped cards with no group labels (Shiina settings home): Model, Capabilities,
     // Remote, then preferences cards. Values mirror the reference screenshots.
     val cards = listOf(
         listOf(
             SettingsHomeRow("Model", state.mainModel ?: "Not set", icon = ShiinaIcons.Sparkles) { onOpen(SettingsRoute.Models) },
-            SettingsHomeRow("Web search", state.webSearch, icon = ShiinaIcons.Globe) { onOpen(SettingsRoute.Models) },
+            SettingsHomeRow("Web search", webSearchValue, icon = ShiinaIcons.Globe) { onPlaceholder(Feature.WEB_SEARCH) },
         ),
         listOf(
             SettingsHomeRow(

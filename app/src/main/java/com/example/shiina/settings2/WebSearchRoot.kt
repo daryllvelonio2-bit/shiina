@@ -1,7 +1,9 @@
 package com.example.shiina.settings2
 
 import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -18,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.search.DeepSeekSearch
 import com.example.shiina.core.search.DirectFetch
@@ -294,6 +298,8 @@ fun WebSearchRoot(onBack: () -> Unit) {
     val groundingAvailable = remember(context) { WebSearchStore.googleGroundingPick(context) != null }
     var testing by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
+    var showKey by remember { mutableStateOf(false) }
+    val pickedProvider = WebSearchProvider.of(searchProvider)
 
     PlainPage(title = "Web search", onBack = onBack) {
         GroupLabel("Provider")
@@ -310,89 +316,117 @@ fun WebSearchRoot(onBack: () -> Unit) {
                 }
             }
         }
-        GroupLabel("Endpoint")
-        GroupCard {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text("Endpoint URL", style = ShiinaType.Caption, color = c.ink3)
-                BasicTextField(
-                    value = endpoint, onValueChange = { endpoint = it; result = null }, singleLine = true,
-                    textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
-                        .clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
-                    decorationBox = { inner ->
-                        androidx.compose.foundation.layout.Box {
-                            if (endpoint.isEmpty()) {
-                                Text("https://…", style = ShiinaType.Body, color = c.ink3)
-                            }
-                            inner()
-                        }
-                    },
-                )
-            }
-            ListRow(
-                "Saved endpoint",
-                subtitle = "Stored on this device (filesDir/settings/websearch.json); the provider toggle above is the shared SettingsPrefs choice.",
-                first = false, chevron = false,
-            )
-        }
-        GroupLabel("Search service")
-        GroupCard {
-            WebSearchProvider.entries.forEachIndexed { idx, entry ->
-                RadioRow(
-                    title = entry.name,
-                    subtitle = when {
-                        entry.needsEndpoint -> "Self-hosted instance — enter its address above; no key."
-                        entry == WebSearchProvider.Google -> "Rides your saved Gemini provider key/model."
-                        entry == WebSearchProvider.You -> "Key optional (keyless free tier also works)."
-                        else -> "Needs an API key, stored sealed on this device."
-                    },
-                    selected = searchProvider == entry.wire,
-                    plain = true,
-                ) {
-                    searchProvider = entry.wire
-                    savedNote = null
+        // Checklist #80: the Search-service group (provider radios, its
+        // key field and the save below) only applies in Provider mode —
+        // ChatLoopRunner builds web_search only then. Off/Built-in show
+        // just the mode choice (FooterNote still explains the test).
+        // Hiding never clears state: endpoint/searchKey/searchProvider
+        // stay in memory and every save writes the same StoredWebSearchConfig.
+        if (provider == "Provider") {
+            GroupLabel("Endpoint")
+            GroupCard {
+                // Checklist #80: the endpoint field exists only for the
+                // provider that needs one (SearXNG). Every other provider
+                // has a fixed address in core; the saved row and the
+                // Test button below still work for any saved endpoint.
+                if (pickedProvider?.needsEndpoint == true) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text("Endpoint URL", style = ShiinaType.Caption, color = c.ink3)
+                        BasicTextField(
+                            value = endpoint, onValueChange = { endpoint = it; result = null }, singleLine = true,
+                            textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                                .clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
+                            decorationBox = { inner ->
+                                androidx.compose.foundation.layout.Box {
+                                    if (endpoint.isEmpty()) {
+                                        Text("https://…", style = ShiinaType.Body, color = c.ink3)
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
+                    }
                 }
+                ListRow(
+                    "Saved endpoint",
+                    subtitle = "Stored on this device (filesDir/settings/websearch.json); the provider toggle above is the shared SettingsPrefs choice.",
+                    first = false, chevron = false,
+                )
             }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text("API key", style = ShiinaType.Caption, color = c.ink3)
-                BasicTextField(
-                    value = searchKey, onValueChange = { searchKey = it; savedNote = null }, singleLine = true,
-                    textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
-                        .clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
-                    decorationBox = { inner ->
-                        androidx.compose.foundation.layout.Box {
-                            if (searchKey.isEmpty()) {
-                                Text("Paste the provider key", style = ShiinaType.Body, color = c.ink3)
-                            }
-                            inner()
+            GroupLabel("Search service")
+            GroupCard {
+                WebSearchProvider.entries.forEachIndexed { idx, entry ->
+                    RadioRow(
+                        title = entry.name,
+                        subtitle = when {
+                            entry.needsEndpoint -> "Self-hosted instance — enter its address above; no key."
+                            entry == WebSearchProvider.Google -> "Rides your saved Gemini provider key/model."
+                            entry == WebSearchProvider.You -> "Key optional (keyless free tier also works)."
+                            else -> "Needs an API key, stored sealed on this device."
+                        },
+                        selected = searchProvider == entry.wire,
+                        plain = true,
+                    ) {
+                        searchProvider = entry.wire
+                        savedNote = null
+                    }
+                }
+                // Checklist #80 (+ #51): the key field exists only for
+                // providers that take a key (not SearXNG, not Google
+                // grounding). Masked by default with a Show/Hide toggle,
+                // like the vendor form's API Key field.
+                if (pickedProvider?.takesKey == true) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text("API key", style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.weight(1f))
+                            Text(
+                                if (showKey) "Hide" else "Show",
+                                style = ShiinaType.Caption, color = c.accent,
+                                modifier = Modifier.clickable { showKey = !showKey }.padding(4.dp),
+                            )
                         }
-                    },
+                        BasicTextField(
+                            value = searchKey, onValueChange = { searchKey = it; savedNote = null }, singleLine = true,
+                            textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
+                            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                                .clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
+                            decorationBox = { inner ->
+                                androidx.compose.foundation.layout.Box {
+                                    if (searchKey.isEmpty()) {
+                                        Text("Paste the provider key", style = ShiinaType.Body, color = c.ink3)
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
+                    }
+                }
+                ListRow(
+                    "Saved search service",
+                    subtitle = WebSearchStore.problemFor(
+                        StoredWebSearchConfig(searchProvider, endpoint, searchKey),
+                        groundingAvailable = groundingAvailable,
+                    ) ?: "Configured — the key is sealed on this device.",
+                    first = false, chevron = false,
                 )
             }
-            ListRow(
-                "Saved search service",
-                subtitle = WebSearchStore.problemFor(
-                    StoredWebSearchConfig(searchProvider, endpoint, searchKey),
-                    groundingAvailable = groundingAvailable,
-                ) ?: "Configured — the key is sealed on this device.",
-                first = false, chevron = false,
+            ShiinaButton(
+                "Save search service",
+                onClick = {
+                    val ok = WebSearchStore.save(
+                        context,
+                        StoredWebSearchConfig(searchProvider, endpoint, searchKey),
+                    )
+                    savedNote = if (ok) "Saved." else "Could not seal the key (keystore unavailable) — nothing was written."
+                },
+                enabled = searchProvider != null,
+                large = false,
             )
-        }
-        ShiinaButton(
-            "Save search service",
-            onClick = {
-                val ok = WebSearchStore.save(
-                    context,
-                    StoredWebSearchConfig(searchProvider, endpoint, searchKey),
-                )
-                savedNote = if (ok) "Saved." else "Could not seal the key (keystore unavailable) — nothing was written."
-            },
-            enabled = searchProvider != null,
-            large = false,
-        )
-        if (savedNote != null) {
-            Text(savedNote!!, style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            if (savedNote != null) {
+                Text(savedNote!!, style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
         }
         ShiinaButton(
             if (testing) "Testing…" else "Test endpoint",

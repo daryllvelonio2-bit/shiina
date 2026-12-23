@@ -48,6 +48,16 @@ object CapsuleShortcutsPrefs {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /**
+     * Shared with SettingsPrefs' #82 reconciliation: the capsule prefs
+     * file + enabled key, so the settings document can tell "capsule
+     * file never written" apart from "written false". Internal: every
+     * other caller goes through [isCapsuleEnabled]/[setCapsuleEnabled].
+     */
+    internal fun capsulePrefs(context: Context) = prefs(context)
+
+    internal const val KEY_ENABLED_NAME: String = KEY_ENABLED
+
+    /**
      * IMP-005: live capsule-enabled state. [RestoreWishSync] combines this
      * flow, so toggling the capsule in Settings (or the QS tile) reaches the
      * helper's restore wish without a process restart — previously the host

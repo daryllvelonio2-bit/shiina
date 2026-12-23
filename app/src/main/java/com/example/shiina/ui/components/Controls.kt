@@ -52,6 +52,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -505,6 +508,68 @@ fun SearchField(
                 tint = c.ink3, modifier = Modifier.size(18.dp).clickable { onValueChange("") },
             )
         }
+    }
+}
+
+/**
+ * Shared labeled single-line field (checklist #81): the one caption-over-
+ * field shape settings pages repeat (EnvVarsRoot's private EnvField, the
+ * MCP/WebSearch inline copies). Plain text by default; [monospace] swaps
+ * the input font only. This is presentation only — callers keep owning
+ * value, save and sealing exactly as before.
+ */
+@Composable
+fun LabeledField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    monospace: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalShiinaColors.current
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(label, style = ShiinaType.Caption, color = c.ink3)
+        androidx.compose.foundation.text.BasicTextField(
+            value = value, onValueChange = onValueChange, singleLine = true,
+            textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                .clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
+        )
+    }
+}
+
+/**
+ * Shared secret field (checklist #81, the #51 vendor-form pattern): label
+ * with a Show/Hide toggle, input masked by default
+ * ([PasswordVisualTransformation]) and shown in monospace when revealed —
+ * exactly the EnvVarsRoot/WebSearchRoot value-field shape. Presentation
+ * only: the caller owns the plaintext state, the opt-in reveal and all
+ * sealing/storage; hiding never clears the value.
+ */
+@Composable
+fun SecretField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalShiinaColors.current
+    var showValue by remember { mutableStateOf(false) }
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.weight(1f))
+            Text(
+                if (showValue) "Hide" else "Show", style = ShiinaType.Caption, color = c.accent,
+                modifier = Modifier.clickable(role = Role.Button) { showValue = !showValue }.padding(4.dp),
+            )
+        }
+        androidx.compose.foundation.text.BasicTextField(
+            value = value, onValueChange = onValueChange, singleLine = true,
+            textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = if (showValue) FontFamily.Monospace else FontFamily.Default),
+            visualTransformation = if (showValue) VisualTransformation.None else PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                .clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
+        )
     }
 }
 
