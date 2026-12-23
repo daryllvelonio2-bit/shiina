@@ -280,7 +280,7 @@ P160. `RealtimeVoiceScreen` config for realtime speech services. [blocked exact 
 ### B13. AI phone calls (P161–P170)
 
 [x] P161. `InCallService` + telecom access + incoming call interception + call state.
-[x] P162. `CallSettingsScreen` — Answer / Dial / History tabs + phone settings gear + setup checklist.
+[x] P162. `CallSettingsScreen` — Answer / Dial / History tabs + phone settings gear + setup checklist. <!-- #38: tabs merged into one readiness-first page (checklist → policy → dial → voice → History row); Route.Calls canonical, Route.CallSettings kept alias -->
 [x] P163. Answer policy — auto-answer unknown/listed/all/certain kinds, always-answer-myself list, number rules, wait time.
 [x] P164. Outgoing AI call task screen — goal, questions, dial pad, SIM choice, review + dial.
 [x] P165. Standard mode audio pipeline — PCM bridge, STT, chat model turn, TTS reply, DTMF, pacing. [upstream 63f9853b4: the PCM helpers (WAV header, parse, resample, level) are core-owned now (`core/model/Pcm16.kt`; the app-side `voice/Pcm16.kt` was deleted) and sentence splitting replaced the cascade splitter (`voice/cascade/SentenceSplitter.kt` deleted, `voice/SpeechSplit.kt` in its place) — delta item M22 moves Shiina's `app/voice/Pcm16.kt` into core the same way]

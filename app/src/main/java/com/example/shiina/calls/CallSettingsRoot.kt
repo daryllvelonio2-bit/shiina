@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,28 +34,27 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
-import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 
-/** Call-settings tabs (P162). */
-enum class CallSettingsTab(val label: String) {
-    ANSWER("Answer"), DIAL("Dial"), HISTORY("History"),
-}
-
 /**
- * Call settings (P162): Answer / Dial / History tabs, a phone-settings gear
- * row, and a setup checklist recomputed live from Telecom/permission state
- * ([CallStateHolder.checklist]) — "not default dialer" and
- * `permission_missing` are shown as-is, never upgraded to a fake ready.
+ * Call settings (P162, checklist #38): one readiness-first scroll page —
+ * setup checklist, current call, auto-answer policy, dial actions, call
+ * voice, single history row. The former Answer/Dial/History tab strip is
+ * gone; every control, intent, and store write below is the same as the
+ * tabs held (AnswerPolicyStore, CallStateHolder.checklist, phone-settings
+ * gear and "Set Shiina as default phone app" intents).
  *
- * Navigation to persona/templates/audio-check/history detail screens is the
- * host's job via [onOpenPersona]/[onOpenTemplates]/[onOpenAudioCheck];
- * [onOpenHistory] defaults to the in-tab summary instead. [transcriptProvider]
- * is forwarded to the history tab (host callback, P170) — null = honest
- * "no transcript source connected".
+ * Navigation to persona/templates/audio-check/history/outgoing-call screens
+ * is the host's job via [onOpenPersona]/[onOpenTemplates]/
+ * [onOpenAudioCheck]/[onOpenHistory]/[onOpenOutgoingCall]. History is a
+ * single row opening the routed CallHistory screen (host passes
+ * [onOpenHistory]); the old in-tab summary is gone — no second history
+ * surface. The `transcriptProvider` parameter is kept only so the host
+ * signature is unchanged; the routed CallHistory screen owns transcripts
+ * (null = honest "no transcript source connected").
  */
 @Composable
 fun CallSettingsRoot(
@@ -66,11 +64,12 @@ fun CallSettingsRoot(
     onOpenAudioCheck: () -> Unit = {},
     onOpenHistory: (() -> Unit)? = null,
     onOpenOutgoingCall: (() -> Unit)? = null,
-    transcriptProvider: CallTranscriptProvider? = null,
+    // Kept for host-signature stability: history now opens the routed
+    // CallHistory screen (see HistorySection), which owns transcripts.
+    @Suppress("UNUSED_PARAMETER") transcriptProvider: CallTranscriptProvider? = null,
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext
-    var tab by remember { mutableStateOf(CallSettingsTab.ANSWER) }
 
     PlainPage(
         title = "Phone calls",
@@ -87,46 +86,16 @@ fun CallSettingsRoot(
             }
         },
     ) {
-        // Tab strip
-        Row(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-            CallSettingsTab.entries.forEach { t ->
-                val selected = t == tab
-                Box(
-                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp).heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(if (selected) LocalShiinaColors.current.ink else LocalShiinaColors.current.fill)
-                        .clickable(role = androidx.compose.ui.semantics.Role.Tab) { tab = t },
-                    contentAlignment = androidx.compose.ui.Alignment.Center,
-                ) {
-                    Text(
-                        t.label,
-                        style = ShiinaType.Caption,
-                        color = if (selected) LocalShiinaColors.current.surface else LocalShiinaColors.current.ink2,
-                    )
-                }
-            }
-        }
-
-        when (tab) {
-            CallSettingsTab.ANSWER -> AnswerTab(
-                onOpenPersona = onOpenPersona,
-                onOpenAudioCheck = onOpenAudioCheck,
-            )
-            CallSettingsTab.DIAL -> DialTab(
-                onOpenTemplates = onOpenTemplates,
-                onOpenPersona = onOpenPersona,
-                onOpenOutgoingCall = onOpenOutgoingCall,
-            )
-            CallSettingsTab.HISTORY -> {
-                if (onOpenHistory != null) {
-                    ShiinaButton(text = "Open call history", onClick = onOpenHistory, large = false)
-                    Spacer(Modifier.height(8.dp))
-                    FooterNote("History shows real recorded calls with durations; transcripts appear only when a host source provides them.")
-                } else {
-                    CallHistoryRoot(onBack = { tab = CallSettingsTab.ANSWER }, transcriptProvider = transcriptProvider)
-                }
-            }
-        }
+        ReadinessSection(
+            onOpenPersona = onOpenPersona,
+            onOpenAudioCheck = onOpenAudioCheck,
+        )
+        DialSection(
+            onOpenTemplates = onOpenTemplates,
+            onOpenPersona = onOpenPersona,
+            onOpenOutgoingCall = onOpenOutgoingCall,
+        )
+        HistorySection(onOpenHistory = onOpenHistory)
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -159,7 +128,7 @@ fun telDialIntent(number: String): Intent =
     Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(number.trim())}"))
 
 @Composable
-private fun AnswerTab(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> Unit) {
+private fun ReadinessSection(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> Unit) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
     val appContext = context.applicationContext
@@ -301,7 +270,7 @@ private fun AnswerTab(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> Unit) {
 }
 
 @Composable
-private fun DialTab(onOpenTemplates: () -> Unit, onOpenPersona: () -> Unit, onOpenOutgoingCall: (() -> Unit)? = null) {
+private fun DialSection(onOpenTemplates: () -> Unit, onOpenPersona: () -> Unit, onOpenOutgoingCall: (() -> Unit)? = null) {
     val context = LocalContext.current
     val appContext = context.applicationContext
     val checklist = remember { CallStateHolder.checklist(appContext) }
@@ -322,7 +291,33 @@ private fun DialTab(onOpenTemplates: () -> Unit, onOpenPersona: () -> Unit, onOp
         ListRow(title = "Call templates", subtitle = if (templates.isEmpty()) "None saved yet." else "${templates.size} saved.", showIcon = false, onClick = onOpenTemplates)
         ListRow(title = "Call persona", subtitle = personas.firstOrNull()?.name ?: "None saved yet.", showIcon = false, onClick = onOpenPersona)
     }
-    FooterNote("Dialling goes through the host's call confirmation — this tab only reports readiness honestly.")
+    FooterNote("Dialling goes through the host's call confirmation — this section only reports readiness honestly.")
+}
+
+@Composable
+private fun HistorySection(onOpenHistory: (() -> Unit)?) {
+    GroupLabel("History")
+    GroupCard {
+        if (onOpenHistory != null) {
+            ListRow(
+                title = "Call history",
+                subtitle = "Past calls with durations; transcripts appear only when a host source provides them.",
+                first = true,
+                showIcon = false,
+                onClick = onOpenHistory,
+            )
+        } else {
+            // No host history route wired: say so instead of mounting a
+            // second, draft-less history surface inside this page.
+            ListRow(
+                title = "Call history",
+                subtitle = "Not connected — no history screen is wired on this host.",
+                first = true,
+                showIcon = false,
+                chevron = false,
+            )
+        }
+    }
 }
 
 @Composable

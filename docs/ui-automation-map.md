@@ -211,7 +211,7 @@ somewhere testable.
 | `Browser` | `browser/BrowserRoot` (`browser/BrowserScreen.kt` + `BrowserStart.kt`) | — |
 | `MiniApps` | `miniapps/MiniAppsRoot` (`miniapps/MiniAppsScreen.kt`) | — |
 | `MiniAppRun` | `miniapps/MiniAppRunRoot` | app id |
-| `Calls` / `CallSettings` | `calls/CallSettingsRoot` (both routes mount the same root) | conversation id |
+| `Calls` / `CallSettings` (alias) | `calls/CallSettingsRoot` (one Phone calls page; Calls canonical, CallSettings kept legacy alias, #38) | conversation id (ignored by screen) |
 | `CallHistory` | `calls/CallHistoryRoot` | — |
 | `CallPersona` | `calls/CallPersonaRoot` | — |
 | `CallTemplates` | `calls/CallTemplatesRoot` | — |

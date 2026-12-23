@@ -156,6 +156,11 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+// Route.CallSettings is a kept legacy alias of Route.Calls (#38): the enum
+// entry stays so Route.valueOf("CallSettings") (openHostTarget, UiCommands
+// "Route.CallSettings"/"open_callsettings"), saved back stacks, and any
+// external Route.* target keep resolving to the one Phone calls page.
+// Canonical for new code: Route.Calls.
 enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder, OutgoingCall }
 
 /** Intents MainActivity hands to the root (share-in, self-screen): offered in onCreate/onNewIntent, consumed once each by the root's collector. A channel (not a polled slot) so the root never busy-polls and no intent arriving mid-handling is overwritten. */
@@ -1374,6 +1379,9 @@ fun ShiinaRoot() {
                             }
                         }
                     }
+                    // Checklist #38: Calls is the canonical mount of the one
+                    // Phone calls page; CallSettings below is a legacy alias
+                    // landing on the same page (same callbacks, no second copy).
                     Route.Calls -> CallSettingsRoot(
                         onBack = { pop() },
                         onOpenPersona = { push(Route.CallPersona) },
@@ -1394,6 +1402,10 @@ fun ShiinaRoot() {
                             popToChat()
                         },
                     )
+                    // Legacy alias (#38): Route.CallSettings stays so saved
+                    // stacks, UiCommands "Route.CallSettings"/"open_callsettings",
+                    // and any external Route.* target keep resolving — it mounts
+                    // the same one page as Route.Calls above, no second copy.
                     Route.CallSettings -> CallSettingsRoot(
                         onBack = { pop() },
                         onOpenPersona = { push(Route.CallPersona) },

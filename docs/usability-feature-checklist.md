@@ -52,8 +52,9 @@ Dead/duplicate mounts found during the trace (evidence in the sections):
 `McpServersRoot` (`mcpbridge/McpServersRoot.kt:73`) has no call site while
 the simpler `McpServersPage` is mounted; `settings2/AboutRoot.kt`,
 `settings2/LanguageRoot.kt`, `settings2/AppAccessRoot.kt` and
-`settings2/SettingsHomeRoot.kt` have no call sites; `Route.Calls` and
-`Route.CallSettings` both mount `CallSettingsRoot`.
+`settings2/SettingsHomeRoot.kt` have no call sites; `Route.Calls` (canonical) and
+`Route.CallSettings` (kept legacy alias, #38) both mount the one
+`CallSettingsRoot` page — same callbacks, no second copy.
 
 Not fully traced: the export dialog chain (`exporting/`) and
 `CallHistoryRoot`/`ReleasesPage` internals were identified by
@@ -410,13 +411,13 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: recording consent/copy on the records sheet must stay.
   - Priority: Low — nothing to collapse.
 
-- [ ] 38. AI calls settings — `Route.Calls`/`Route.CallSettings` → `CallSettingsRoot` (`calls/CallSettingsRoot.kt`)
+- [x] 38. AI calls settings — `Route.Calls` canonical + `Route.CallSettings` legacy alias → `CallSettingsRoot` (`calls/CallSettingsRoot.kt`)  <!-- done: one readiness-first scroll page (setup checklist → current call → auto-answer policy → dial actions → call voice → single History row); Answer/Dial/History tab strip + CallSettingsTab enum gone; every control kept (checklist rows + Re-check + Set-as-default-phone-app, phone-settings gear, auto-answer switch/who/wait 0/3/5/10/20 chips/Always-mine/Listed fields, New outgoing AI call/templates/persona/audio-check rows) with the same AnswerPolicyStore writes and intents; history is one row → routed Route.CallHistory (draft follow-up + confirm-delete preserved), the in-tab second surface is gone, no reset; Route.CallSettings enum entry kept as alias (Route.valueOf via openHostTarget/UiCommands, plain-list theme, drawer/settings use Route.Calls) so saved stacks and Route.* targets keep resolving; no shiina://settings page for calls exists -->
   - Purpose: prepare phone-call answering/dialing (default phone app, auto-answer policy, readiness).
-  - Current flow: Answer tab (setup checklist with "Re-check now", "Set Shiina as default phone app", auto-answer switch, wait-seconds field, never-answer number list, listed-numbers rules field) and Dial tab (readiness row, templates, persona entries).
-  - Friction: two tabs + checklist + four policy inputs for one "calls ready?" job; the Dial tab's headline row ("New outgoing AI call") is inert — see #43; `Route.Calls` and `Route.CallSettings` are duplicate mounts of the same root.
-  - 1-step candidate: one readiness-first page: checklist, then the three policy fields, then Dial actions; merge the two routes into one.
-  - Risk/decision needed: auto-answer and default-phone-app changes are high-consequence — keep their explicit controls and confirms.
-  - Priority: High — half the page's main action currently goes nowhere.
+  - Current flow: one page — setup checklist with "Re-check now" and "Set Shiina as default phone app" (gear too), current call when live, auto-answer switch + who + wait-seconds + always-mine + listed rules, then Dial actions (New outgoing AI call, templates, persona), call voice (persona/audio check), and one History row opening the routed history screen.
+  - Friction: none remaining on this page; the two former tabs and the in-tab history copy are merged.
+  - 1-step candidate: done — one readiness-first page; merge the two routes into one mount (CallSettings kept as alias).
+  - Risk/decision needed: auto-answer and default-phone-app changes are high-consequence — explicit controls and system chooser kept, no confirm added/removed.
+  - Priority: High — addressed; the Dial row now sits on the same page and wires to OutgoingCall (#43).
 
 - [ ] 39. Call persona — `Route.CallPersona` → `CallPersonaRoot` (`calls/CallPersonaTemplatesRoot.kt`)
   - Purpose: name/voice/details Shiina uses when speaking on calls.
@@ -452,7 +453,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
 
 - [x] 43. New outgoing AI call — `OutgoingCallRoot` (`calls/OutgoingCallRoot.kt:101`, no call site found)
   - Purpose: place a scripted outgoing AI call (number, SIM, goal, questions).
-  - Current flow: the screen itself is a complete form (Number, SIM picker, Call task goal, questions one-per-line up to 8, Review, "Dial $number"), but nothing navigates to it — the Dial tab row that should open it is inert (`chevron = false`, no click action in `DialTab`, `calls/CallSettingsRoot.kt`).
+  - Current flow: the screen itself is a complete form (Number, SIM picker, Call task goal, questions one-per-line up to 8, Review, "Dial $number"), but nothing navigates to it — the Dial row that should open it was inert (now wired: the readiness page's "New outgoing AI call" row pushes `Route.OutgoingCall`, #38).
   - Friction: dead-end — the primary row of the Dial tab reports readiness but does nothing; a finished screen is unreachable.
   - 1-step candidate: wire the Dial row to `OutgoingCallRoot` (one navigation change) and keep its Review step before dialing.
   - Risk/decision needed: dialing costs money/places real calls — the Review/confirm step must remain mandatory.
