@@ -179,9 +179,11 @@ fun KnowledgeRoot(
                 )
                 GroupCard {
                     if (all.isEmpty()) {
+                        // Checklist #29: the empty catalog is not a dead end —
+                        // the next step is writing a learned note below.
                         ListRow(
                             "No knowledge entries",
-                            subtitle = "The bundled catalog is empty in this build (0 app/site guides).",
+                            subtitle = "The bundled catalog is empty in this build (0 app/site guides). Write a learned note below to add one.",
                             chevron = false, first = true,
                         )
                     } else if (shown.isEmpty()) {
