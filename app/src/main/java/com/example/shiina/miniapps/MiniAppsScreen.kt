@@ -5,18 +5,26 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +50,7 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
+import com.example.shiina.ui.components.SelectChip
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
@@ -58,9 +67,16 @@ import kotlinx.coroutines.withContext
  * the host has not wired the run route yet.
  *
  * Backed by core `MiniAppStore` at `filesDir/miniapps/index.json` (+ real
- * imported dirs under it). New = blank scaffold through `MiniAppSaver`;
- * Import = local `.shiinaapp`/zip (SAF) or URL zip, validated before install;
- * Market = user-saved repos only, honest empty state when none are saved.
+ * imported dirs under it). Checklist #24: one "Add mini app" sheet holds all
+ * four creation paths — Blank / From device / From URL / Market — behind a
+ * mode switch. Drafts (blank name, URL, market repo) are hoisted in the
+ * sheet, so switching mode keeps what was typed. Every path still validates
+ * before install (blank through `MiniAppSaver`+probe; device/URL through
+ * `MiniAppTransfer.preview` + ManifestCheck + capped reads; market through
+ * size/SHA-256-checked sync then the same install preview). Market = user-
+ * saved repos only, honest empty state when none are saved — no catalog.
+ * Export folds its include-data warning into the same dialog (inline
+ * row-count warning, no second confirm); Delete keeps its confirm.
  */
 @Composable
 fun MiniAppsRoot(
@@ -79,9 +95,9 @@ fun MiniAppsRoot(
         onDispose { lifecycle.removeObserver(observer) }
     }
     var search by remember { mutableStateOf("") }
-    var showNew by remember { mutableStateOf(false) }
-    var showImport by remember { mutableStateOf(false) }
-    var showMarket by remember { mutableStateOf(false) }
+    // One Add sheet (checklist #24) replaces the four separate creation
+    // entries; the initial mode keeps each former entry reachable.
+    var addFor by remember { mutableStateOf<MiniAppAddMode?>(null) }
     var confirmDelete by remember { mutableStateOf<String?>(null) }
     var exportFor by remember { mutableStateOf<String?>(null) }
     var enabledOnly by remember { mutableStateOf(false) }
@@ -98,36 +114,16 @@ fun MiniAppsRoot(
         }
     }
 
-    // Local import picker: .shiinaapp is a zip; accept any file and validate by content.
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            message = importFromUri(context, uri)
-        }
-    }
+    // Device import lives inside the Add sheet (its From device mode owns
+    // the picker, so the sheet stays on top after the picker closes).
 
     PlainPage(title = "Mini apps", onBack = onBack) {
         MiniAppTextField("Search mini apps", search) { search = it }
         GroupCard {
             ListRow(
-                title = "New mini app", subtitle = "Blank page you can fill from chat later",
-                icon = ShiinaIcons.Plus, first = true, chevron = false,
-                onClick = { showNew = true },
-            )
-            ListRow(
-                title = "Import package", subtitle = ".shiinaapp / zip from this device",
-                icon = ShiinaIcons.FolderPlus, chevron = false,
-                onClick = { importLauncher.launch(arrayOf("*/*")) },
-            )
-            ListRow(
-                title = "Import from URL", subtitle = "Direct .shiinaapp / zip link",
-                icon = ShiinaIcons.Link, chevron = false,
-                onClick = { showImport = true },
-            )
-            ListRow(
-                title = "Market repositories", subtitle = "Repositories you save yourself",
-                icon = ShiinaIcons.Globe, chevron = true,
-                onClick = { showMarket = true },
+                title = "Add mini app", subtitle = "Blank, from this device, from a URL, or from a market repository",
+                icon = ShiinaIcons.Plus, first = true, chevron = true,
+                onClick = { addFor = MiniAppAddMode.Blank },
             )
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp)) {
                 Column(Modifier.weight(1f)) {
@@ -157,7 +153,7 @@ fun MiniAppsRoot(
                     modifier = Modifier.padding(16.dp))
             } else if (filtered.isEmpty()) {
                 Text(
-                    if (list.isEmpty()) "No mini apps yet. Create one or import a package above." else "No mini apps match your search.",
+                    if (list.isEmpty()) "No mini apps yet. Add one above — blank, from this device, from a URL, or from a market." else "No mini apps match your search.",
                     style = ShiinaType.Body, color = LocalShiinaColors.current.ink3,
                     modifier = Modifier.padding(16.dp),
                 )
@@ -199,38 +195,12 @@ fun MiniAppsRoot(
         FooterNote("Enabled state below is a list preference saved on this device; deleting removes the app's files and data for good.")
     }
 
-    if (showNew) {
-        NewMiniAppDialog(
-            onDismiss = { showNew = false },
-            onCreate = { name ->
-                scope.launch {
-                    val outcome = withContext(Dispatchers.IO) { runtime.createBlank(name) }
-                    showNew = false
-                    message = when (outcome) {
-                        is SaveOutcome.Saved -> "Created ${outcome.entry.name}."
-                        is SaveOutcome.Invalid -> "Could not create: ${outcome.issues.joinToString("; ")}"
-                        is SaveOutcome.ProbeFailed -> "Blank page failed its probe: ${outcome.errors.joinToString("; ")}"
-                        else -> "Could not create this mini app."
-                    }
-                }
-            },
+    addFor?.let { initial ->
+        MiniAppAddSheet(
+            initialMode = initial,
+            onDismiss = { addFor = null },
+            onMessage = { addFor = null; message = it },
         )
-    }
-
-    if (showImport) {
-        ImportUrlDialog(
-            onDismiss = { showImport = false },
-            onImport = { url ->
-                scope.launch {
-                    showImport = false
-                    message = importFromUrl(context, url)
-                }
-            },
-        )
-    }
-
-    if (showMarket) {
-        MiniAppMarketScreen(onDismiss = { showMarket = false })
     }
 
     confirmDelete?.let { id ->
@@ -314,59 +284,337 @@ internal fun MiniAppTextField(label: String, value: String, onChange: (String) -
     }
 }
 
+/** Which creation path the one Add sheet shows (checklist #24, SavedTasks #13 mode-switch pattern). */
+enum class MiniAppAddMode { Blank, Device, Url, Market }
+
+/**
+ * The one Add sheet (checklist #24): the former New-mini-app dialog,
+ * device-import row, URL-import dialog and market screen are now the four
+ * modes of this sheet. All drafts (blank name, URL, market repo/saved repos)
+ * are hoisted here, so switching mode never loses typed text. Every path
+ * keeps its exact validation: blank goes through `runtime.createBlank`
+ * (saver + probe); Device/URL go through `importFromUri`/`importFromUrl`
+ * (`MiniAppTransfer.preview` + ManifestCheck + 5 MB capped reads, before
+ * install) and report the issues inline; Market sync only downloads and
+ * checksums, installing via the same preview path. Results are handed back
+ * via [onMessage] and shown on the underlying list.
+ *
+ * Entry points keep their initial modes: [MiniAppAddSheet] with
+ * [MiniAppAddMode.Blank]/[MiniAppAddMode.Device]/[MiniAppAddMode.Url] for the
+ * former rows, and [MiniAppMarketScreen] as a thin alias opening on Market.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NewMiniAppDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("New mini app") },
-        text = {
-            Column {
-                Text("Creates a blank page (app.json + index.html) saved through the real mini-app store. You can describe changes in chat afterwards.")
-                Spacer(Modifier.height(8.dp))
-                MiniAppTextField("Name", name) { name = it }
+fun MiniAppAddSheet(
+    initialMode: MiniAppAddMode,
+    onDismiss: () -> Unit,
+    onMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val runtime = remember { MiniAppsRuntime.get(context) }
+    val scope = rememberCoroutineScope()
+    var mode by remember { mutableStateOf(initialMode) }
+    // Drafts hoisted in the sheet: mode switches never clear typed text.
+    var blankName by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var url by remember { mutableStateOf("") }
+    var urlMessage by remember { mutableStateOf<String?>(null) }
+    var repos by remember { mutableStateOf(MiniAppMarket.savedRepos(context)) }
+    var newRepo by remember { mutableStateOf("") }
+    var syncingRepo by remember { mutableStateOf<String?>(null) }
+    var entries by remember { mutableStateOf<List<Pair<String, MarketApp>>>(emptyList()) }
+    var marketMessage by remember { mutableStateOf<String?>(null) }
+
+    // Device mode owns the picker so the sheet stays the top surface.
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            busy = true
+            onMessage(importFromUri(context, uri))
+        }
+    }
+
+    fun createBlank() {
+        val name = blankName.trim().ifBlank { "New mini app" }
+        scope.launch {
+            busy = true
+            val outcome = withContext(Dispatchers.IO) { runtime.createBlank(name) }
+            busy = false
+            onMessage(
+                when (outcome) {
+                    is SaveOutcome.Saved -> "Created ${outcome.entry.name}."
+                    is SaveOutcome.Invalid -> "Could not create: ${outcome.issues.joinToString("; ")}"
+                    is SaveOutcome.ProbeFailed -> "Blank page failed its probe: ${outcome.errors.joinToString("; ")}"
+                    else -> "Could not create this mini app."
+                },
+            )
+        }
+    }
+
+    fun importUrl() {
+        val target = url.trim()
+        scope.launch {
+            busy = true
+            urlMessage = null
+            val result = importFromUrl(context, target)
+            busy = false
+            // Keep the sheet open on failure so the validation issues stay
+            // visible; a successful install returns to the list.
+            if (result.startsWith("Installed ")) onMessage(result) else urlMessage = result
+        }
+    }
+
+    fun installMarket(repo: String, app: MarketApp) {
+        scope.launch {
+            busy = true
+            marketMessage = null
+            val result = withContext(Dispatchers.IO) {
+                runCatching { MiniAppMarket.download(repo, app) }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onCreate(name.trim().ifBlank { "New mini app" }) }) { Text("Create") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+            busy = false
+            val outcome = result.fold(
+                onSuccess = { bytes -> installBytes(context, bytes, AppOrigin.Directory) },
+                onFailure = { e -> "Download failed (size/checksum/HTTP): ${e.message ?: e.javaClass.simpleName}" },
+            )
+            // Same rule as From URL: success returns to the list; failures
+            // (checksum, validation issues) stay visible in the sheet.
+            if (outcome.startsWith("Installed ")) onMessage(outcome) else marketMessage = outcome
+        }
+    }
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = LocalShiinaColors.current.surface,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 640.dp).imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Text("Add mini app", style = ShiinaType.Title, color = LocalShiinaColors.current.ink)
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                MiniAppAddMode.entries.forEachIndexed { i, m ->
+                    if (i > 0) Spacer(Modifier.width(8.dp))
+                    SelectChip(
+                        text = when (m) {
+                            MiniAppAddMode.Blank -> "Blank"
+                            MiniAppAddMode.Device -> "From device"
+                            MiniAppAddMode.Url -> "From URL"
+                            MiniAppAddMode.Market -> "Market"
+                        },
+                        selected = mode == m,
+                        onClick = { mode = m },
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            when (mode) {
+                MiniAppAddMode.Blank -> Column {
+                    Text(
+                        "Creates a blank page (app.json + index.html) saved through the real mini-app store. You can describe changes in chat afterwards.",
+                        style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    MiniAppTextField("Name", blankName) { blankName = it }
+                    Spacer(Modifier.height(8.dp))
+                    ShiinaButton(
+                        text = if (busy) "Creating…" else "Create",
+                        onClick = { createBlank() },
+                        enabled = !busy,
+                        large = false,
+                    )
+                }
+                MiniAppAddMode.Device -> Column {
+                    Text(
+                        "Pick a .shiinaapp / zip package from this device. It is validated before anything installs.",
+                        style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    ShiinaButton(
+                        text = if (busy) "Importing…" else "Choose package",
+                        onClick = { importLauncher.launch(arrayOf("*/*")) },
+                        enabled = !busy,
+                        large = false,
+                    )
+                }
+                MiniAppAddMode.Url -> Column {
+                    Text(
+                        "Downloads a .shiinaapp/zip (max 5 MB), validates it, and only then installs it.",
+                        style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    MiniAppTextField("Package URL", url) { url = it }
+                    if (urlMessage != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(urlMessage!!, style = ShiinaType.Caption, color = LocalShiinaColors.current.bad)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    ShiinaButton(
+                        text = if (busy) "Fetching…" else "Fetch and validate",
+                        onClick = { importUrl() },
+                        enabled = !busy && url.isNotBlank(),
+                        large = false,
+                    )
+                }
+                MiniAppAddMode.Market -> MiniAppMarketSection(
+                    repos = repos,
+                    onRepos = { repos = it },
+                    newRepo = newRepo,
+                    onNewRepo = { newRepo = it },
+                    syncingRepo = syncingRepo,
+                    onSyncingRepo = { syncingRepo = it },
+                    entries = entries,
+                    onEntries = { entries = it },
+                    message = marketMessage,
+                    onMessage = { marketMessage = it },
+                    busy = busy,
+                    onInstall = { repo, app -> installMarket(repo, app) },
+                )
+            }
+            Spacer(Modifier.height(20.dp))
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    }
 }
 
+/**
+ * Market body extracted from the former full page so both the Add sheet's
+ * Market mode and the [MiniAppMarketScreen] alias render identical repos,
+ * sync, entries and honest empty state. No catalog copy is invented: with
+ * no saved repos the section says so plainly.
+ */
 @Composable
-private fun ImportUrlDialog(onDismiss: () -> Unit, onImport: (String) -> Unit) {
-    var url by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Import from URL") },
-        text = {
-            Column {
-                Text("Downloads a .shiinaapp/zip (max 5 MB), validates it, and only then installs it.")
-                Spacer(Modifier.height(8.dp))
-                MiniAppTextField("Package URL", url) { url = it }
+private fun MiniAppMarketSection(
+    repos: List<String>,
+    onRepos: (List<String>) -> Unit,
+    newRepo: String,
+    onNewRepo: (String) -> Unit,
+    syncingRepo: String?,
+    onSyncingRepo: (String?) -> Unit,
+    entries: List<Pair<String, MarketApp>>,
+    onEntries: (List<Pair<String, MarketApp>>) -> Unit,
+    message: String?,
+    onMessage: (String?) -> Unit,
+    busy: Boolean,
+    onInstall: (String, MarketApp) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    Text(
+        "Add a GitHub repository (owner/repo) that publishes miniapps/index.json and .shiinaapp files on its main branch. " +
+            "Sync only downloads and checksums packages; installing always goes through validation first.",
+        style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+    )
+    MiniAppTextField("Repository (owner/repo)", newRepo, onNewRepo)
+    ShiinaButton(
+        text = "Save repository",
+        onClick = {
+            val repo = newRepo.trim()
+            val next = (repos + repo).distinct()
+            onRepos(next)
+            MiniAppMarket.saveRepos(context, next)
+            onNewRepo("")
+            onMessage("Saved $repo.")
+        },
+        enabled = MiniAppMarket.validRepo(newRepo),
+        large = false,
+    )
+    if (message != null) FooterNote(message)
+
+    GroupLabel("Saved repositories")
+    GroupCard {
+        if (repos.isEmpty()) {
+            Text(
+                "No repositories saved yet. There is no built-in catalog — add a repo above to sync it.",
+                style = ShiinaType.Body, color = LocalShiinaColors.current.ink3,
+                modifier = Modifier.padding(16.dp),
+            )
+        } else {
+            repos.forEachIndexed { i, repo ->
+                ListRow(
+                    title = repo,
+                    subtitle = if (syncingRepo == repo) "Syncing…" else "Tap Sync to fetch its index",
+                    icon = ShiinaIcons.Globe, first = i == 0, chevron = false,
+                    onClick = {
+                        onSyncingRepo(repo)
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching { MiniAppMarket.list(repo) }
+                            }
+                            onSyncingRepo(null)
+                            result.onSuccess { apps ->
+                                onEntries(apps.map { repo to it })
+                                onMessage(if (apps.isEmpty()) "$repo synced: no apps listed." else "$repo synced: ${apps.size} app(s).")
+                            }.onFailure { e ->
+                                onMessage("Sync of $repo failed: ${e.message ?: e.javaClass.simpleName}")
+                            }
+                        }
+                    },
+                    trailing = {
+                        TextButton(onClick = {
+                            val next = repos - repo
+                            onRepos(next)
+                            MiniAppMarket.saveRepos(context, next)
+                            onEntries(entries.filter { it.first != repo })
+                        }) { Text("Remove", style = ShiinaType.Caption, color = LocalShiinaColors.current.bad) }
+                    },
+                )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onImport(url.trim()) }, enabled = url.isNotBlank()) { Text("Fetch and validate") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        }
+    }
+
+    if (entries.isNotEmpty()) {
+        GroupLabel("Directory entries")
+        GroupCard {
+            entries.forEachIndexed { i, (repo, app) ->
+                ListRow(
+                    title = app.title,
+                    subtitle = "${app.name} · ${app.bytes} bytes" + app.description.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(),
+                    icon = ShiinaIcons.Grid, first = i == 0, chevron = false,
+                    enabled = !busy,
+                    onClick = { onInstall(repo, app) },
+                )
+            }
+        }
+        FooterNote("Tapping an entry downloads it, checks size and SHA-256, then validates and installs it like any import.")
+    }
+}
+
+/**
+ * Compatibility alias (checklist #24): callers that used to open the full
+ * market page now get the one Add sheet opened on its Market mode. There is
+ * no separate market screen anymore; repos/sync behaviour is unchanged.
+ */
+@Composable
+fun MiniAppMarketScreen(onDismiss: () -> Unit) {
+    MiniAppAddSheet(
+        initialMode = MiniAppAddMode.Market,
+        onDismiss = onDismiss,
+        onMessage = { onDismiss() },
     )
 }
 
 /**
- * Export with include-data toggle (default off). With-data asks first and
- * warns with the real row count; the file is shared via the existing
- * FileProvider. Defined here so the manager owns export; the run screen's
- * menu reuses the same dialog.
+ * Export with include-data toggle (default off). Checklist #24: the
+ * include-data choice lives in this one dialog — turning it on shows the
+ * warning inline with the real row count; there is no second confirm dialog.
+ * The file is shared via the existing FileProvider. Defined here so the
+ * manager owns export; the run screen's menu reuses the same dialog.
  */
 @Composable
 fun MiniAppExportDialog(appId: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var includeData by remember { mutableStateOf(false) }
-    var confirmData by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    // Real row count for the inline include-data warning. Loaded once here
+    // (not on toggle) so the warning is already accurate when it appears.
+    val dataRows by produceState<Int?>(null, appId) {
+        value = withContext(Dispatchers.IO) { runCatching { MiniAppTransfer.dataRows(context, appId) }.getOrNull() }
+    }
 
     fun doExport(withData: Boolean) {
         busy = true
@@ -387,52 +635,35 @@ fun MiniAppExportDialog(appId: String, onDismiss: () -> Unit, onDone: (String) -
         }
     }
 
-    if (confirmData) {
-        val rows by produceState<Int?>(null, appId) {
-            value = withContext(Dispatchers.IO) { runCatching { MiniAppTransfer.dataRows(context, appId) }.getOrNull() }
-        }
-        AlertDialog(
-            onDismissRequest = { confirmData = false },
-            title = { Text("Include this app's data?") },
-            text = {
-                Text(
-                    "The package will contain this app's database" +
-                        (rows?.let { " ($it row(s) across its tables)" } ?: "") +
-                        ". Anyone with the file can read that data. Continue?",
-                )
-            },
-            confirmButton = { TextButton(onClick = { confirmData = false; doExport(true) }) { Text("Include data") } },
-            dismissButton = { TextButton(onClick = { confirmData = false }) { Text("Cancel") } },
-        )
-    } else {
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text("Export mini app") },
-            text = {
-                Column {
-                    Text("Exports a .shiinaapp package without this app's data by default (notification app bindings are cleared).")
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth()) {
-                        Text("Include data", style = ShiinaType.Body, modifier = Modifier.weight(1f))
-                        ShiinaSwitch(checked = includeData, onCheckedChange = { includeData = it })
-                    }
-                    if (includeData) {
-                        Text(
-                            "Warning: the package will carry the app's database rows.",
-                            style = ShiinaType.Caption, color = LocalShiinaColors.current.warn,
-                        )
-                    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Export mini app") },
+        text = {
+            Column {
+                Text("Exports a .shiinaapp package without this app's data by default (notification app bindings are cleared).")
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    Text("Include data", style = ShiinaType.Body, modifier = Modifier.weight(1f))
+                    ShiinaSwitch(checked = includeData, onCheckedChange = { includeData = it })
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { if (includeData) confirmData = true else doExport(false) },
-                    enabled = !busy,
-                ) { Text(if (busy) "Exporting…" else "Export") }
-            },
-            dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-        )
-    }
+                if (includeData) {
+                    Text(
+                        "Warning: the package will contain this app's database" +
+                            (dataRows?.let { " ($it row(s) across its tables)" } ?: "") +
+                            ". Anyone with the file can read that data.",
+                        style = ShiinaType.Caption, color = LocalShiinaColors.current.warn,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { doExport(includeData) },
+                enabled = !busy,
+            ) { Text(if (busy) "Exporting…" else "Export") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** Shares an exported file URI. Returns false when no handler opens. */
@@ -478,111 +709,5 @@ private suspend fun installBytes(context: Context, bytes: ByteArray, origin: App
         is SaveOutcome.ProbeFailed -> "Not installed; the page failed its probe:\n" + outcome.errors.joinToString("\n")
         is SaveOutcome.NeedsConfirm -> "Not installed (needs confirmation; not applicable to a fresh import)."
         is SaveOutcome.Conflict -> "Not installed (version conflict at v${outcome.current})."
-    }
-}
-
-/**
- * P212 market: repos the user saved (persisted), sync = validated fetch of
- * `miniapps/index.json` + per-package size/SHA-256 checks, install only via
- * the import preview. Empty state when no repos are saved — no catalog.
- */
-@Composable
-fun MiniAppMarketScreen(onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var repos by remember { mutableStateOf(MiniAppMarket.savedRepos(context)) }
-    var newRepo by remember { mutableStateOf("") }
-    var syncingRepo by remember { mutableStateOf<String?>(null) }
-    var entries by remember { mutableStateOf<List<Pair<String, MarketApp>>>(emptyList()) }
-    var message by remember { mutableStateOf<String?>(null) }
-
-    PlainPage(title = "Mini app market", onBack = onDismiss) {
-        Text(
-            "Add a GitHub repository (owner/repo) that publishes miniapps/index.json and .shiinaapp files on its main branch. " +
-                "Sync only downloads and checksums packages; installing always goes through validation first.",
-            style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
-        MiniAppTextField("Repository (owner/repo)", newRepo) { newRepo = it }
-        ShiinaButton(
-            text = "Save repository",
-            onClick = {
-                val repo = newRepo.trim()
-                repos = (repos + repo).distinct()
-                MiniAppMarket.saveRepos(context, repos)
-                newRepo = ""
-                message = "Saved $repo."
-            },
-            enabled = MiniAppMarket.validRepo(newRepo),
-            large = false,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-        if (message != null) FooterNote(message!!)
-
-        GroupLabel("Saved repositories")
-        GroupCard {
-            if (repos.isEmpty()) {
-                Text(
-                    "No repositories saved yet. There is no built-in catalog — add a repo above to sync it.",
-                    style = ShiinaType.Body, color = LocalShiinaColors.current.ink3,
-                    modifier = Modifier.padding(16.dp),
-                )
-            } else {
-                repos.forEachIndexed { i, repo ->
-                    ListRow(
-                        title = repo,
-                        subtitle = if (syncingRepo == repo) "Syncing…" else "Tap Sync to fetch its index",
-                        icon = ShiinaIcons.Globe, first = i == 0, chevron = false,
-                        onClick = {
-                            syncingRepo = repo
-                            scope.launch {
-                                val result = withContext(Dispatchers.IO) {
-                                    runCatching { MiniAppMarket.list(repo) }
-                                }
-                                syncingRepo = null
-                                result.onSuccess { apps ->
-                                    entries = apps.map { repo to it }
-                                    message = if (apps.isEmpty()) "$repo synced: no apps listed." else "$repo synced: ${apps.size} app(s)."
-                                }.onFailure { e ->
-                                    message = "Sync of $repo failed: ${e.message ?: e.javaClass.simpleName}"
-                                }
-                            }
-                        },
-                        trailing = {
-                            TextButton(onClick = {
-                                repos = repos - repo
-                                MiniAppMarket.saveRepos(context, repos)
-                                entries = entries.filter { it.first != repo }
-                            }) { Text("Remove", style = ShiinaType.Caption, color = LocalShiinaColors.current.bad) }
-                        },
-                    )
-                }
-            }
-        }
-
-        if (entries.isNotEmpty()) {
-            GroupLabel("Directory entries")
-            GroupCard {
-                entries.forEachIndexed { i, (repo, app) ->
-                    ListRow(
-                        title = app.title,
-                        subtitle = "${app.name} · ${app.bytes} bytes" + app.description.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(),
-                        icon = ShiinaIcons.Grid, first = i == 0, chevron = false,
-                        onClick = {
-                            scope.launch {
-                                val result = withContext(Dispatchers.IO) {
-                                    runCatching { MiniAppMarket.download(repo, app) }
-                                }
-                                message = result.fold(
-                                    onSuccess = { bytes -> installBytes(context, bytes, AppOrigin.Directory) },
-                                    onFailure = { e -> "Download failed (size/checksum/HTTP): ${e.message ?: e.javaClass.simpleName}" },
-                                )
-                            }
-                        },
-                    )
-                }
-            }
-            FooterNote("Tapping an entry downloads it, checks size and SHA-256, then validates and installs it like any import.")
-        }
     }
 }
