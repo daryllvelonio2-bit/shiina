@@ -19,6 +19,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -186,6 +187,19 @@ private class HostWebViewClient(
         tab.lastNetError = "net::ERR_CERT_AUTHORITY_INVALID"
         tab.setLoading(false)
         store.webPort.onPageLoadFinished(tab)
+    }
+
+    /**
+     * IMP-171: refuse known ad/tracker subresources before WebView fetches
+     * them. Main-frame navigations always pass through; only document-
+     * external request hosts on the focused [BrowserBlocker] list are
+     * returned an empty 204-style response.
+     */
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest?): WebResourceResponse? {
+        if (request?.isForMainFrame != false) return null
+        val url = request?.url?.toString() ?: return null
+        if (!BrowserBlocker.isBlockedUrl(url)) return null
+        return WebResourceResponse("text/plain", "utf-8", "".byteInputStream())
     }
 
     /**

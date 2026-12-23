@@ -1,4 +1,5 @@
 package com.example.shiina.browser
+import com.example.shiina.ui.theme.ShiinaIcons
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +17,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -118,7 +118,7 @@ fun AskPausedBanner(title: String, onResume: () -> Unit, onClose: () -> Unit) {
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Filled.Pause, contentDescription = null, tint = colors.surface, modifier = Modifier.size(16.dp))
+        Icon(ShiinaIcons.Pause, contentDescription = null, tint = colors.surface, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(8.dp))
         Text(
             AskPage.pausedText(title),
@@ -160,7 +160,7 @@ fun PageTaskCard(
             }
             IconButton(onClick = onTogglePause) {
                 Icon(
-                    if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                    if (paused) Icons.Filled.PlayArrow else ShiinaIcons.Pause,
                     contentDescription = if (paused) "Resume page task" else "Pause page task",
                     tint = colors.accent,
                 )

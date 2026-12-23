@@ -155,7 +155,7 @@ data class DownloadRecord(
     val mime: String?,
     val path: String,
     @Volatile var bytes: Long = 0L,
-    @Volatile var status: String = "running", // running | done | failed
+    @Volatile var status: String = "running", // running | done | failed | cancelled
     @Volatile var error: String? = null,
     val startedAt: Long = System.currentTimeMillis(),
 ) {

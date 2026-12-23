@@ -33,29 +33,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Accessibility
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.BatteryFull
-import androidx.compose.material.icons.filled.Book
-import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.Circle
-import androidx.compose.material.icons.filled.DesktopWindows
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.ShowChart
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -434,13 +415,13 @@ fun AdvancedSettings(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
         GroupLabel("Extensions")
         GroupCard {
             ListRow("Plugins", icon = Icons.Filled.Build, value = pluginValue, first = true) { onPlaceholder(Feature.PLUGINS) }
-            ListRow("Runtime", subtitle = "Where Shiina handles files and runs scripts", icon = Icons.Filled.Storage, value = runtimeValue) { onPlaceholder(Feature.RUNTIME) }
+            ListRow("Runtime", subtitle = "Where Shiina handles files and runs scripts", icon = ShiinaIcons.Data, value = runtimeValue) { onPlaceholder(Feature.RUNTIME) }
         }
         GroupLabel("Other")
         GroupCard(note = "Proxy applies to model and web requests.") {
-            ListRow("Network proxy", icon = Icons.Filled.Language, value = SettingsPrefs.getNetworkProxy(LocalContext.current) ?: "Not set", first = true) { onPlaceholder(Feature.PROXY) }
-            ListRow("Developer options", icon = Icons.Filled.Tune, value = if (SettingsPrefs.getDeveloperOptions(LocalContext.current)) "On" else "Off") { onPlaceholder(Feature.DEV) }
-            ListRow("Environment variables", subtitle = "Sealed values for scripts and tools", icon = Icons.Filled.Tune) { onPlaceholder(Feature.ENV_VARS) }
+            ListRow("Network proxy", icon = ShiinaIcons.Globe, value = SettingsPrefs.getNetworkProxy(LocalContext.current) ?: "Not set", first = true) { onPlaceholder(Feature.PROXY) }
+            ListRow("Developer options", icon = ShiinaIcons.Sliders, value = if (SettingsPrefs.getDeveloperOptions(LocalContext.current)) "On" else "Off") { onPlaceholder(Feature.DEV) }
+            ListRow("Environment variables", subtitle = "Sealed values for scripts and tools", icon = ShiinaIcons.Sliders) { onPlaceholder(Feature.ENV_VARS) }
         }
     }
 }
@@ -469,9 +450,9 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
     }
     PlainPage(title = "Model", onBack = onBack) {
         GroupCard {
-            ListRow("Providers", icon = Icons.Filled.Link, value = "$connectedKeys providers", first = true) { onProviders() }
-            ListRow("Token usage", icon = Icons.Filled.ShowChart, subtitle = usageLabel(prefs.tokenCalls, prefs.tokenTotal)) { onPlaceholder(Feature.TOKEN) }
-            ListRow("All model settings", subtitle = "Groups, decision model, accounts, provider detail", icon = Icons.Filled.Tune) { showParity = true }
+            ListRow("Providers", icon = ShiinaIcons.Link, value = "$connectedKeys providers", first = true) { onProviders() }
+            ListRow("Token usage", icon = ShiinaIcons.Chart, subtitle = usageLabel(prefs.tokenCalls, prefs.tokenTotal)) { onPlaceholder(Feature.TOKEN) }
+            ListRow("All model settings", subtitle = "Groups, decision model, accounts, provider detail", icon = ShiinaIcons.Sliders) { showParity = true }
             ListRow("Recommendations", subtitle = "What your saved providers support", icon = Icons.Filled.Star) { showReco = true }
         }
         GroupCard {
@@ -482,14 +463,14 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
                     ?: owner?.let { FreeProvider.displayName(it.name) }
                     ?: ""
                 val tag = owner?.let { FreeProvider.tag(it) }
-                ListRow("Main model", subtitle = "${state.mainModel} · ${tag ?: providerName}", icon = Icons.Filled.AutoAwesome, first = true, chevron = true) { onOpenRole("Main model") }
+                ListRow("Main model", subtitle = "${state.mainModel} · ${tag ?: providerName}", icon = ShiinaIcons.Sparkles, first = true, chevron = true) { onOpenRole("Main model") }
             } else {
-                ListRow("Main model", icon = Icons.Filled.AutoAwesome, value = "Not set", first = true) { onOpenRole("Main model") }
+                ListRow("Main model", icon = ShiinaIcons.Sparkles, value = "Not set", first = true) { onOpenRole("Main model") }
             }
             if (state.visionChoice == "None" || state.visionChoice == "Use main model") {
-                ListRow("Vision model", icon = Icons.Filled.Visibility, value = state.visionChoice) { onOpenRole("Vision model") }
+                ListRow("Vision model", icon = ShiinaIcons.Visibility, value = state.visionChoice) { onOpenRole("Vision model") }
             } else {
-                ListRow("Vision model", subtitle = state.visionChoice, icon = Icons.Filled.Visibility) { onOpenRole("Vision model") }
+                ListRow("Vision model", subtitle = state.visionChoice, icon = ShiinaIcons.Visibility) { onOpenRole("Vision model") }
             }
             // Decision model, directly below main/vision: the same provider
             // picker chooses it. A provider pick wins; with none picked, a
@@ -500,7 +481,7 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
                 ?: specializedDecision.takeIf { it.enabled }?.model
             ListRow(
                 "Decision model",
-                icon = Icons.Filled.Shield,
+                icon = ShiinaIcons.Shield,
                 subtitle = decisionPick?.let { "$it · ${state.approvalMode}" },
                 value = if (decisionPick == null) "Off" else null,
             ) { onOpenRole("Decision model") }
@@ -522,7 +503,7 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
                     profilesTick++
                 }
             }
-            ListRow("Save current as profile", subtitle = "Capture today's picks + efforts", icon = Icons.Filled.Save) {
+            ListRow("Save current as profile", subtitle = "Capture today's picks + efforts", icon = ShiinaIcons.Download) {
                 ModelProfiles.captureCurrent(appContext, "Profile ${profiles.size - ModelProfiles.BUILTINS.size + 1}")
                 profilesTick++
             }
@@ -535,22 +516,22 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
             // the page's honest "connect a provider" state). The subtitle is
             // the persisted pick, never a claim generation ran.
             ListRow(
-                "Image model", icon = Icons.Filled.Image, first = true,
+                "Image model", icon = ShiinaIcons.Image, first = true,
                 subtitle = state.imageModel,
                 value = if (state.imageModel == null) "Not set" else null,
             ) { onPlaceholder(Feature.IMAGE_MODEL) }
             ListRow(
-                "Video model", icon = Icons.Filled.Videocam,
+                "Video model", icon = ShiinaIcons.Video,
                 subtitle = state.videoModel,
                 value = if (state.videoModel == null) "Not set" else null,
             ) { onPlaceholder(Feature.VIDEO_MODEL) }
         }
         GroupLabel("Web")
         GroupCard {
-            ListRow("Web search", icon = Icons.Filled.Language, value = state.webSearch, first = true) { onPlaceholder(Feature.WEB_SEARCH) }
+            ListRow("Web search", icon = ShiinaIcons.Globe, value = state.webSearch, first = true) { onPlaceholder(Feature.WEB_SEARCH) }
         }
         GroupCard {
-            ListRow("Advanced settings", subtitle = "Light model, thinking effort, backup models and more", icon = Icons.Filled.Tune, first = true) { onPlaceholder(Feature.ADVANCED_MODEL) }
+            ListRow("Advanced settings", subtitle = "Light model, thinking effort, backup models and more", icon = ShiinaIcons.Sliders, first = true) { onPlaceholder(Feature.ADVANCED_MODEL) }
         }
         FooterNote("Only the main model is required; the vision and decision models can wait.")
     }
@@ -719,7 +700,7 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
             }
         }
         GroupCard {
-            ListRow("+ Add provider", icon = Icons.Filled.Link, first = true, chevron = true) { onAddProvider() }
+            ListRow("+ Add provider", icon = ShiinaIcons.Link, first = true, chevron = true) { onAddProvider() }
         }
         if (filtered.isEmpty()) FooterNote("No models to choose from yet. Add a provider first.")
     }
@@ -766,7 +747,7 @@ fun ProvidersPage(state: SettingsState, onBack: () -> Unit, onAddProvider: () ->
             listenText to speakText
         }
         GroupCard {
-            ListRow("This phone · free", subtitle = "Can do: $listenLabel · $speakLabel", icon = Icons.Filled.PhoneAndroid, first = true) { onPlaceholder(Feature.VOICE) }
+            ListRow("This phone · free", subtitle = "Can do: $listenLabel · $speakLabel", icon = ShiinaIcons.Phone, first = true) { onPlaceholder(Feature.VOICE) }
             state.providers.forEachIndexed { idx, p ->
                 val free = FreeProvider.isFree(p)
                 ListRow(
@@ -793,7 +774,7 @@ fun ProvidersPage(state: SettingsState, onBack: () -> Unit, onAddProvider: () ->
         }
         FooterNote("API keys are stored only on this phone, encrypted.")
         GroupCard {
-            ListRow("+ Add provider", icon = Icons.Filled.Link, first = true) { onAddProvider() }
+            ListRow("+ Add provider", icon = ShiinaIcons.Link, first = true) { onAddProvider() }
         }
     }
 
@@ -889,8 +870,8 @@ fun VendorDirectoryPage(
 
 /** The ways that are not a vendor row; each names the ability it is for. */
 private enum class OtherWay(val vendor: String, val title: String, val subtitle: String, val ability: Ability, val icon: ImageVector) {
-    Local("Local models", "Local models", "Ollama · LM Studio", Ability.Chat, Icons.Filled.DesktopWindows),
-    Custom("Custom endpoint", "Custom endpoint", "Relay or self-hosted: enter the URL and key", Ability.Chat, Icons.Filled.Link),
+    Local("Local models", "Local models", "Ollama · LM Studio", Ability.Chat, ShiinaIcons.Monitor),
+    Custom("Custom endpoint", "Custom endpoint", "Relay or self-hosted: enter the URL and key", Ability.Chat, ShiinaIcons.Link),
 }
 
 /** "Can do: Chat · Images · Video", plus the abilities that need their own account. */
@@ -1556,14 +1537,14 @@ fun PhoneControlPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
         GroupCard(
             modifier = Modifier.settingsFocus(SettingsFocusKey.WIRELESS, focusKey) { focusY = it },
         ) {
-            ListRow("Wireless debugging", icon = Icons.Filled.Link, value = DeviceExtras.wirelessLabel(DeviceExtras.wirelessDebuggingOn(appContext)), first = true) { onOpenSetup() }
-            ListRow("Start from a computer (USB)", icon = Icons.Filled.DesktopWindows, value = null) { onPlaceholder(Feature.COMPUTER) }
+            ListRow("Wireless debugging", icon = ShiinaIcons.Link, value = DeviceExtras.wirelessLabel(DeviceExtras.wirelessDebuggingOn(appContext)), first = true) { onOpenSetup() }
+            ListRow("Start from a computer (USB)", icon = ShiinaIcons.Monitor, value = null) { onPlaceholder(Feature.COMPUTER) }
         }
         GroupLabel("While working")
         GroupCard(
             modifier = Modifier.settingsFocus(SettingsFocusKey.OPERATING_PACE, focusKey) { focusY = it },
         ) {
-            ListRow("Operating pace", icon = Icons.Filled.Tune, value = state.operatingPace, first = true) { onPlaceholder(Feature.PACE) }
+            ListRow("Operating pace", icon = ShiinaIcons.Sliders, value = state.operatingPace, first = true) { onPlaceholder(Feature.PACE) }
         }
         GroupCard(
             modifier = Modifier.settingsFocus(SettingsFocusKey.SPLASH_SKIP, focusKey) { focusY = it },
@@ -1725,7 +1706,7 @@ fun AppearancePage(
             // The picker is its own full page (PlainPage scrolls itself);
             // composing it inline here nested two verticalScrolls and
             // crashed — it opens via onOpenLanguage instead.
-            ListRow("Language", icon = Icons.Filled.Language, value = state.language, first = true) { onOpenLanguage() }
+            ListRow("Language", icon = ShiinaIcons.Globe, value = state.language, first = true) { onOpenLanguage() }
         }
         GroupCard {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1805,13 +1786,13 @@ fun AboutPage(version: String, build: String, onBack: () -> Unit, onLicenses: ()
             ListRow("Android", subtitle = AppFacts.osLabel(AppFacts.osFacts()), chevron = false)
             ListRow("Storage", subtitle = storage?.let { AppFacts.storageLabel(it) } ?: "Reading…", chevron = false)
             ListRow("Shiina data", subtitle = dataUsage?.let { AppFacts.appDataLabel(it) } ?: "Reading…", chevron = false)
-            ListRow("Download sources", icon = Icons.Filled.Language, subtitle = SOURCE_URL) { onPlaceholder(Feature.DOWNLOAD) }
-            ListRow("Release notes", icon = Icons.Filled.Book, subtitle = RELEASES_URL) { onPlaceholder(Feature.RELEASES) }
+            ListRow("Download sources", icon = ShiinaIcons.Globe, subtitle = SOURCE_URL) { onPlaceholder(Feature.DOWNLOAD) }
+            ListRow("Release notes", icon = ShiinaIcons.Book, subtitle = RELEASES_URL) { onPlaceholder(Feature.RELEASES) }
         }
         GroupCard {
-            ListRow("Send feedback", icon = Icons.Filled.Chat, first = true) { onPlaceholder(Feature.FEEDBACK) }
-            ListRow("Source code", icon = Icons.Filled.Link, subtitle = SOURCE_URL) { onPlaceholder(Feature.SOURCE) }
-            ListRow("Guide", icon = Icons.Filled.Book, subtitle = GUIDE_URL) { onPlaceholder(Feature.GUIDE) }
+            ListRow("Send feedback", icon = ShiinaIcons.Chats, first = true) { onPlaceholder(Feature.FEEDBACK) }
+            ListRow("Source code", icon = ShiinaIcons.Link, subtitle = SOURCE_URL) { onPlaceholder(Feature.SOURCE) }
+            ListRow("Guide", icon = ShiinaIcons.Book, subtitle = GUIDE_URL) { onPlaceholder(Feature.GUIDE) }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
             Text("Shiina has no servers of its own; what you send goes only to the model provider you set up", style = ShiinaType.Hint, color = c.ink3)
@@ -1839,7 +1820,7 @@ fun LicensesPage(onBack: () -> Unit) {
         }
         GroupCard {
             ListRow(
-                "Apache-2.0 license text", icon = Icons.Filled.Link, first = true, chevron = true,
+                "Apache-2.0 license text", icon = ShiinaIcons.Link, first = true, chevron = true,
                 subtitle = SettingsLinks.LICENSE_URL,
             ) {
                 runCatching {

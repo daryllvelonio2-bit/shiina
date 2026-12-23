@@ -857,10 +857,25 @@ fun DownloadsSheet(store: BrowserStore, onDismiss: () -> Unit) {
                                     when (d.status) {
                                         "done" -> "${d.bytes} bytes · ${d.path}"
                                         "failed" -> "Failed${d.error?.let { ": $it" }.orEmpty()}"
-                                        else -> "Downloading · ${d.path}"
+                                        "cancelled" -> "Cancelled · ${d.bytes} bytes kept"
+                                        else -> "Downloading · ${d.bytes} bytes"
                                     },
                                     style = ShiinaType.Caption, color = colors.ink3, maxLines = 2,
                                 )
+                            }
+                            if (d.status == "running") {
+                                IconButton(onClick = { store.webPort.cancelDownload(d.id) }) {
+                                    Icon(ShiinaIcons.Close, contentDescription = "Cancel download", tint = colors.bad)
+                                }
+                            }
+                            if (d.status == "failed" || d.status == "cancelled") {
+                                IconButton(onClick = { store.webPort.resumeDownload(d.id) }) {
+                                    Icon(
+                                        if (d.status == "cancelled") ShiinaIcons.Download else ShiinaIcons.Retry,
+                                        contentDescription = if (d.status == "cancelled") "Resume download" else "Retry download",
+                                        tint = colors.accent,
+                                    )
+                                }
                             }
                             if (d.status == "done" && file.exists()) {
                                 IconButton(onClick = {

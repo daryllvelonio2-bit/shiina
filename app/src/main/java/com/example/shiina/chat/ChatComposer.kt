@@ -48,12 +48,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Photo
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -585,7 +580,7 @@ private fun SendOrStop(state: ChatState) {
                 .semantics(mergeDescendants = true) { role = Role.Button }
                 .clickable(role = Role.Button) { state.stop() },
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.Stop, contentDescription = "Stop", tint = c.ink, modifier = Modifier.size(26.dp)) }
+        ) { Icon(ShiinaIcons.Stop, contentDescription = "Stop", tint = c.ink, modifier = Modifier.size(26.dp)) }
     } else {
         val enabled = state.canSend
         Box(
@@ -764,10 +759,10 @@ fun PlusSheet(
         } else {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                QuickAction(Icons.Filled.CameraAlt, "Camera") { onDismiss(); onCamera() }
-                QuickAction(Icons.Filled.Photo, "Photos") { showPhotos = true }
-                QuickAction(Icons.Filled.FolderOpen, "Files") { onDismiss(); onFiles() }
-                QuickAction(Icons.Filled.ContentPaste, "Clipboard") { onDismiss(); onClipboard() }
+                QuickAction(ShiinaIcons.Camera, "Camera") { onDismiss(); onCamera() }
+                QuickAction(ShiinaIcons.Image, "Photos") { showPhotos = true }
+                QuickAction(ShiinaIcons.Folder, "Files") { onDismiss(); onFiles() }
+                QuickAction(ShiinaIcons.Paste, "Clipboard") { onDismiss(); onClipboard() }
             }
             val recentList = recentPhotos.orEmpty()
             if (photoAccess != PhotoAccess.None && recentList.isNotEmpty()) {
@@ -781,7 +776,7 @@ fun PlusSheet(
             Spacer(Modifier.height(8.dp))
             Surface(color = c.surface, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge)) {
                 Column {
-                    PlusRowImage(Icons.Filled.CameraAlt, "Change model", state.chatModel ?: "Default") { onDismiss(); onChangeModel() }
+                    PlusRowImage(ShiinaIcons.Camera, "Change model", state.chatModel ?: "Default") { onDismiss(); onChangeModel() }
                     PlusRowImage(
                         ShiinaIcons.Maximize, "Context window",
                         contextWindowLabel(contextWindowOverride, modelContextTokens),
@@ -792,7 +787,7 @@ fun PlusSheet(
                             thinkingEffortLabel(state.thinkingEffort ?: ThinkingChoice.globalEffort(context)),
                         ) { onDismiss(); onShowThinking() }
                     }
-                    PlusRowImage(Icons.Filled.Photo, "Skills", skillLabel) { onDismiss(); onOpenSkills() }
+                    PlusRowImage(ShiinaIcons.Image, "Skills", skillLabel) { onDismiss(); onOpenSkills() }
                     PlusRowImage(ShiinaIcons.FolderPlus, "Grant folder", grantedFolderLabel) { onDismiss(); onGrantFolder() }
                     PlusRowImage(ShiinaIcons.Star, "Saved tasks", if (savedTasks.isEmpty()) "None yet" else "${savedTasks.size}") { showSavedTasks = true }
                 }

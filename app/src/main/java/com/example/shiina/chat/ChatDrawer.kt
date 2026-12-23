@@ -32,10 +32,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -966,7 +964,7 @@ private fun ProjectsSection(
                 modifier = Modifier.fillMaxWidth().clickable { onToggleProject(project.id) }.padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Filled.Folder, contentDescription = null, tint = c.ink2, modifier = Modifier.size(22.dp))
+                Icon(ShiinaIcons.Folder, contentDescription = null, tint = c.ink2, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(project.name, style = ShiinaType.Body, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1142,7 +1140,7 @@ fun ConversationEntry(
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (row.pinned) {
-                    Icon(Icons.Filled.PushPin, contentDescription = "Pinned", tint = c.ink3, modifier = Modifier.size(14.dp))
+                    Icon(ShiinaIcons.Pin, contentDescription = "Pinned", tint = c.ink3, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))
                 }
                 Text(

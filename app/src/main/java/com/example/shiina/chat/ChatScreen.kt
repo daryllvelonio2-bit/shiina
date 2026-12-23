@@ -40,7 +40,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -489,7 +489,7 @@ fun ChatScreen(
                     },
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.ArrowDownward, contentDescription = "Scroll to bottom", tint = c.ink, modifier = Modifier.size(20.dp))
+                    Icon(ShiinaIcons.ChevronDown, contentDescription = "Scroll to bottom", tint = c.ink, modifier = Modifier.size(20.dp))
                 }
             }
         }

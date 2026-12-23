@@ -85,14 +85,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.Undo
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 
@@ -761,15 +756,15 @@ private fun EditorBar(
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.Bottom,
     ) {
-        RoundTool(RegionCopy.mosaic, "region-mosaic", Icons.Filled.Apps, on = flow.tool == RegionTool.Mosaic, primary = false) {
+        RoundTool(RegionCopy.mosaic, "region-mosaic", ShiinaIcons.Grid, on = flow.tool == RegionTool.Mosaic, primary = false) {
             onTool(RegionTool.Mosaic)
         }
         MarkTool(flow, onToggleMark, onTool)
-        RoundTool(RegionCopy.text, "region-text", Icons.Filled.TextFields, on = flow.tool == RegionTool.Text, primary = false) {
+        RoundTool(RegionCopy.text, "region-text", ShiinaIcons.Doc, on = flow.tool == RegionTool.Text, primary = false) {
             onTool(RegionTool.Text)
         }
         RoundTool(
-            RegionCopy.undo, "region-undo", Icons.Filled.Undo,
+            RegionCopy.undo, "region-undo", ShiinaIcons.Undo,
             on = false, primary = false, enabled = flow.canUndo, onClick = onUndo,
         )
         RoundTool(RegionCopy.done, "region-done", ShiinaIcons.Check, on = false, primary = true, onClick = onDone)
@@ -791,7 +786,7 @@ private fun MarkTool(flow: RegionFlow, onToggle: () -> Unit, onTool: (RegionTool
                         .padding(horizontal = 8.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    PopItem(RegionCopy.box, "region-mark-box", Icons.Filled.Crop) { onTool(RegionTool.Box) }
+                    PopItem(RegionCopy.box, "region-mark-box", ShiinaIcons.Crop) { onTool(RegionTool.Box) }
                     PopItem(RegionCopy.circle, "region-mark-circle", ShiinaIcons.Ring) { onTool(RegionTool.Oval) }
                     PopItem(RegionCopy.arrow, "region-mark-arrow", ShiinaIcons.UpArrow) { onTool(RegionTool.Arrow) }
                 }
@@ -800,7 +795,7 @@ private fun MarkTool(flow: RegionFlow, onToggle: () -> Unit, onTool: (RegionTool
                 )
             }
         }
-        RoundTool(RegionCopy.mark, "region-mark", Icons.Filled.Brush, on = active, primary = false, onClick = onToggle)
+        RoundTool(RegionCopy.mark, "region-mark", ShiinaIcons.Brush, on = active, primary = false, onClick = onToggle)
     }
 }
 

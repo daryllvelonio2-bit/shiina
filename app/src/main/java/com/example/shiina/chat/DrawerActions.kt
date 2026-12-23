@@ -19,13 +19,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
@@ -167,17 +162,17 @@ fun ConversationMenu(
         modifier = Modifier.clip(RoundedCornerShape(16.dp)),
     ) {
         if (row.pinned) {
-            MenuItem(Icons.Filled.Bookmark, "Unpin") { onDismiss(); onAction(ConversationAction.Unpin) }
+            MenuItem(ShiinaIcons.Bookmark, "Unpin") { onDismiss(); onAction(ConversationAction.Unpin) }
         } else {
-            MenuItem(Icons.Filled.BookmarkBorder, "Pin") { onDismiss(); onAction(ConversationAction.Pin) }
+            MenuItem(ShiinaIcons.BookmarkBorder, "Pin") { onDismiss(); onAction(ConversationAction.Pin) }
         }
         MenuItem(Icons.Filled.Edit, "Rename") { onDismiss(); onAction(ConversationAction.Rename) }
         if (row.archived) {
-            MenuItem(Icons.Filled.Inventory2, "Unarchive") { onDismiss(); onAction(ConversationAction.Unarchive) }
+            MenuItem(ShiinaIcons.Archive, "Unarchive") { onDismiss(); onAction(ConversationAction.Unarchive) }
         } else {
-            MenuItem(Icons.Filled.Inventory2, "Archive") { onDismiss(); onAction(ConversationAction.Archive) }
+            MenuItem(ShiinaIcons.Archive, "Archive") { onDismiss(); onAction(ConversationAction.Archive) }
         }
-        MenuItem(Icons.Filled.ContentCopy, "Branch") { onDismiss(); onAction(ConversationAction.Branch) }
+        MenuItem(ShiinaIcons.Copy, "Branch") { onDismiss(); onAction(ConversationAction.Branch) }
         MenuItem(Icons.Filled.Refresh, "Resend last message") { onDismiss(); onAction(ConversationAction.ResendLast) }
         MenuItem(ShiinaIcons.Terminal, "Terminal") { onDismiss(); onAction(ConversationAction.Terminal) }
         MenuItem(Icons.Filled.Delete, "Delete") { onDismiss(); onAction(ConversationAction.Delete) }
@@ -502,7 +497,7 @@ fun ProjectMenu(
         )
         DropdownMenuItem(
             text = { Text("Environment variables", style = ShiinaType.Body) },
-            leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
+            leadingIcon = { Icon(ShiinaIcons.Folder, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
             onClick = { onDismiss(); onEnv() },
         )
         DropdownMenuItem(

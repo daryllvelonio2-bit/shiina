@@ -1,4 +1,5 @@
 package com.example.shiina.setup
+import com.example.shiina.ui.theme.ShiinaIcons
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,14 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -94,10 +88,10 @@ fun WelcomePage(onGetStarted: () -> Unit, onSkipSetup: () -> Unit) {
 private fun WelcomeFeatures() {
     val c = LocalShiinaColors.current
     val features = listOf(
-        Triple(Icons.Filled.Apps, "Use apps", "Taps, types and scrolls on a background screen, leaving yours free"),
-        Triple(Icons.Filled.Language, "Browse the web", "Built-in browser to read pages, compare prices and look things up"),
-        Triple(Icons.Filled.Description, "Work with files", "Spreadsheets, PDFs and data, computed and organized in a separate environment"),
-        Triple(Icons.Filled.CalendarMonth, "Do it on schedule", "Daily, weekly, or automatically when a condition is met"),
+        Triple(ShiinaIcons.Grid, "Use apps", "Taps, types and scrolls on a background screen, leaving yours free"),
+        Triple(ShiinaIcons.Globe, "Browse the web", "Built-in browser to read pages, compare prices and look things up"),
+        Triple(ShiinaIcons.Description, "Work with files", "Spreadsheets, PDFs and data, computed and organized in a separate environment"),
+        Triple(ShiinaIcons.Calendar, "Do it on schedule", "Daily, weekly, or automatically when a condition is met"),
     )
     Surface(color = c.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
         Column {
@@ -158,13 +152,13 @@ fun ModelSetupPage(
         if (state.providers.isNotEmpty()) {
             GroupCard {
                 if (state.mainModel != null) {
-                    ListRow("Main model", subtitle = state.mainModel, icon = Icons.Filled.AutoAwesome, first = true) { onOpenRole("Main model") }
+                    ListRow("Main model", subtitle = state.mainModel, icon = ShiinaIcons.Sparkles, first = true) { onOpenRole("Main model") }
                 } else {
-                    ListRow("Main model", icon = Icons.Filled.AutoAwesome, value = "Not set", first = true) { onOpenRole("Main model") }
+                    ListRow("Main model", icon = ShiinaIcons.Sparkles, value = "Not set", first = true) { onOpenRole("Main model") }
                 }
-                ListRow("Vision model", icon = Icons.Filled.Visibility, value = state.visionChoice) { onOpenRole("Vision model") }
+                ListRow("Vision model", icon = ShiinaIcons.Visibility, value = state.visionChoice) { onOpenRole("Vision model") }
                 ListRow(
-                    "Decision model", icon = Icons.Filled.Shield,
+                    "Decision model", icon = ShiinaIcons.Shield,
                     subtitle = state.decisionModel?.let { "$it · ${state.approvalMode}" },
                     value = if (state.decisionModel == null) "Off" else null,
                 ) { onOpenRole("Decision model") }

@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -464,7 +463,7 @@ fun SavedTasksRoot(
                                         if (fields.isNotEmpty()) filling = task
                                         else onRunTask(task)
                                     }) {
-                                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, tint = c.accent)
+                                        Icon(ShiinaIcons.Chats, contentDescription = null, tint = c.accent)
                                         Text("Run", color = c.accent)
                                     }
                                 }

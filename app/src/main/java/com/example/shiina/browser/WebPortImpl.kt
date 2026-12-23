@@ -67,6 +67,7 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -130,6 +131,10 @@ class WebPortImpl(private val store: BrowserStore) :
             .dns(com.example.shiina.core.cap.web.DownloadAddressPolicy.guardedDns())
             .build()
     }
+
+    // IMP-171: active downloads keyed by record id so the sheet can cancel
+    // them; the call itself is the cancellation handle.
+    private val activeDownloads = Collections.synchronizedMap(mutableMapOf<String, Call>())
 
     // Load waiters: tabId -> continuations waiting for onPageFinished.
     private val loadWaiters = mutableMapOf<String, MutableList<CancellableContinuation<Unit>>>()
@@ -610,33 +615,100 @@ class WebPortImpl(private val store: BrowserStore) :
             path = file.absolutePath, status = "running",
         )
         store.addDownload(rec)
+        startDownload(rec, userAgent)
+    }
+
+    /** IMP-171: cancel an active download. The partial file is kept so the
+     *  user can resume it later; status becomes "cancelled". */
+    internal fun cancelDownload(id: String) {
+        activeDownloads.remove(id)?.cancel()
+        val rec = store.downloads.value.firstOrNull { it.id == id } ?: return
+        if (rec.status == "running") {
+            store.updateDownload(id, bytes = File(rec.path).length(), status = "cancelled", error = "cancelled")
+        }
+    }
+
+    /** IMP-171: resume/retry a cancelled or failed download. When a partial
+     *  file exists we send Range and append only on HTTP 206; a server that
+     *  ignores Range (200) restarts the file from zero. */
+    internal fun resumeDownload(id: String, userAgent: String? = null) {
+        val rec = store.downloads.value.firstOrNull { it.id == id } ?: return
+        if (rec.status == "running" || rec.status == "done") return
+        store.updateDownload(id, status = "running", error = "")
+        startDownload(rec, userAgent)
+    }
+
+    private fun startDownload(rec: DownloadRecord, userAgent: String?) {
         Thread {
+            val file = File(rec.path)
+            val resumeFrom = if (file.isFile) file.length() else 0L
+            val req = Request.Builder().url(rec.url)
+                .header("User-Agent", userAgent ?: "ShiinaBrowser")
+            cookieHeader(rec.url)?.let { req.header("Cookie", it) }
+            if (resumeFrom > 0L) req.header("Range", "bytes=$resumeFrom-")
+            val call = downloadsClient.newCall(req.build())
+            activeDownloads[rec.id] = call
             try {
-                val refusal = com.example.shiina.core.cap.web.DownloadAddressPolicy.refusal(url)
+                val refusal = com.example.shiina.core.cap.web.DownloadAddressPolicy.refusal(rec.url)
                 if (refusal != null) {
                     store.updateDownload(rec.id, status = "failed", error = refusal)
                     return@Thread
                 }
-                val req = Request.Builder().url(url)
-                    .header("User-Agent", userAgent ?: "ShiinaBrowser")
-                cookieHeader(url)?.let { req.header("Cookie", it) }
-                downloadsClient.newCall(req.build()).execute().use { resp: Response ->
-                    if (!resp.isSuccessful) {
+                call.execute().use { resp: Response ->
+                    if (call.isCanceled()) {
+                        store.updateDownload(rec.id, bytes = file.length(), status = "cancelled", error = "cancelled")
+                        return@Thread
+                    }
+                    if (!resp.isSuccessful && resp.code != 416) {
                         store.updateDownload(rec.id, status = "failed", error = "HTTP ${resp.code}")
+                        return@Thread
+                    }
+                    if (resp.code == 416) {
+                        // Range already satisfied: the partial file is complete.
+                        store.updateDownload(rec.id, bytes = file.length(), status = "done", error = "")
                         return@Thread
                     }
                     val body = resp.body ?: run {
                         store.updateDownload(rec.id, status = "failed", error = "empty response body")
                         return@Thread
                     }
-                    file.outputStream().use { out -> body.byteStream().copyTo(out) }
+                    val append = resumeFrom > 0L && resp.code == 206
+                    file.parentFile?.mkdirs()
+                    file.outputStream(append).use { out ->
+                        val input = body.byteStream()
+                        val buf = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var total = if (append) resumeFrom else 0L
+                        while (true) {
+                            if (call.isCanceled()) break
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            total += n
+                            store.updateDownload(rec.id, bytes = total)
+                        }
+                        out.flush()
+                    }
+                    if (call.isCanceled()) {
+                        store.updateDownload(rec.id, bytes = file.length(), status = "cancelled", error = "cancelled")
+                    } else {
+                        store.updateDownload(
+                            rec.id, bytes = file.length().takeIf { it > 0 } ?: 0L, status = "done", error = "",
+                        )
+                    }
                 }
-                store.updateDownload(
-                    rec.id, bytes = file.length().takeIf { it > 0 } ?: 0L, status = "done",
-                )
             } catch (e: Exception) {
-                runCatching { if (file.exists()) file.delete() }
-                store.updateDownload(rec.id, status = "failed", error = e.message ?: e.javaClass.simpleName)
+                if (call.isCanceled()) {
+                    store.updateDownload(rec.id, bytes = file.length(), status = "cancelled", error = "cancelled")
+                } else {
+                    // Keep the partial file for resume; only a fresh start
+                    // with zero bytes has nothing to keep.
+                    store.updateDownload(
+                        rec.id, bytes = file.length(),
+                        status = "failed", error = e.message ?: e.javaClass.simpleName,
+                    )
+                }
+            } finally {
+                activeDownloads.remove(rec.id)
             }
         }.also { t ->
             t.name = "shiina-download-${rec.id}"

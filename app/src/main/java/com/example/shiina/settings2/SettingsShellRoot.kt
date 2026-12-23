@@ -1,4 +1,5 @@
 package com.example.shiina.settings2
+import com.example.shiina.ui.theme.ShiinaIcons
 
 import android.os.StatFs
 import androidx.compose.animation.AnimatedContent
@@ -22,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -292,7 +292,7 @@ private fun SettingsSearchResultRow(hit: SettingsSearchHit, first: Boolean, onCl
             if (onClick != null) {
                 Spacer(Modifier.width(4.dp))
                 Icon(
-                    Icons.Filled.ChevronRight, contentDescription = null,
+                    ShiinaIcons.ChevronRight, contentDescription = null,
                     tint = c.ink3.copy(alpha = 0.6f), modifier = Modifier.size(16.dp),
                 )
             }

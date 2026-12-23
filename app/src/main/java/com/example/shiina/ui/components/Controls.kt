@@ -273,7 +273,7 @@ fun ListRow(
                     if (chevron) {
                         Spacer(Modifier.width(4.dp))
                         // IMP-040: ShiinaIcons.ChevronRight has autoMirror (mirrors in RTL);
-                        // Material Icons.Filled.ChevronRight does not, so it pointed
+                        // Material ShiinaIcons.ChevronRight does not, so it pointed
                         // the wrong way in ar/fa.
                         Icon(ShiinaIcons.ChevronRight, contentDescription = null, tint = c.ink3.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
                     }

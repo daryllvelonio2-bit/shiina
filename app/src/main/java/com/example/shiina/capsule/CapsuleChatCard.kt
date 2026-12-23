@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -313,7 +312,7 @@ fun CapsuleChatCard(
                 Modifier.size(40.dp).clip(CircleShape).clickable { CapsuleStateHolder.fireStop() },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Filled.Stop, contentDescription = "Stop", tint = c.ink, modifier = Modifier.size(22.dp))
+                Icon(ShiinaIcons.Stop, contentDescription = "Stop", tint = c.ink, modifier = Modifier.size(22.dp))
             }
         }
     }

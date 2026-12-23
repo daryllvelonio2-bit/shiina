@@ -8,7 +8,7 @@ package com.example.shiina.settings
  *  - `gradle/libs.versions.toml` — coordinates and versions.
  *  - `app/build.gradle.kts` — `androidx.core:core-ktx`, `androidx.activity:activity-compose`,
  *    the Compose BOM with `androidx.compose.ui:ui`, `androidx.compose.ui:ui-graphics`,
- *    `androidx.compose.material3:material3`, `androidx.compose.material:material-icons-extended`,
+ *    `androidx.compose.material3:material3`, `androidx.compose.material:material-icons-core`,
  *    `androidx.compose.ui:ui-tooling-preview` (debug only), `org.jetbrains.kotlinx:kotlinx-coroutines-android`,
  *    `org.jetbrains.kotlinx:kotlinx-serialization-json`, `com.squareup.okhttp3:okhttp`,
  *    `com.google.protobuf:protobuf-javalite`, `io.opentelemetry.proto:opentelemetry-proto`
@@ -57,7 +57,7 @@ val SHIINA_LICENSES: List<LicenseEntry> = listOf(
     LicenseEntry("AndroidX Activity Compose", "Apache-2.0", LicenseScope.Runtime),
     LicenseEntry("Jetpack Compose UI", "Apache-2.0", LicenseScope.Runtime, "compose.ui + compose.ui.graphics"),
     LicenseEntry("Compose Material 3", "Apache-2.0", LicenseScope.Runtime),
-    LicenseEntry("Material Icons Extended", "Apache-2.0", LicenseScope.Runtime),
+    LicenseEntry("Material Icons Core", "Apache-2.0", LicenseScope.Runtime),
     LicenseEntry("KotlinX Coroutines", "Apache-2.0", LicenseScope.Runtime, "core + android"),
     LicenseEntry("KotlinX Serialization JSON", "Apache-2.0", LicenseScope.Runtime),
     LicenseEntry("OkHttp", "Apache-2.0", LicenseScope.Runtime),

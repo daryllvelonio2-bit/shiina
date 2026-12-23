@@ -243,4 +243,68 @@ object ShiinaIcons {
         "bubble",
         "M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v9A2.5 2.5 0 0 1 17.5 17H9.5L4.6 20.8c-.4.3-1 .1-1-.4z",
     )
+    val Pause = stroke("pause", "M8.5 5v14 M15.5 5v14", width = 2.2f)
+    val Stop = stroke("stop", "M7 7h10v10H7z", width = 2f)
+    val Camera = stroke(
+        "camera",
+        "M4 8.5h3l1.5-2.5h7L17 8.5h3V19H4z",
+        "M9 9.3a3.7 3.7 0 1 0 6 4.4 4.4 0 0 0-6-4.4z",
+        "M17.2 10.2h.01",
+    )
+    val Bookmark = stroke(
+        "bookmark",
+        "M7 3.5h10V21l-5-3.6L7 21z",
+    )
+    val BookmarkOutline = Bookmark
+    val Copy = stroke(
+        "copy",
+        "M8.5 8.5h11V21h-11z",
+        "M15.5 8.5V4A1.5 1.5 0 0 0 14 2.5H5A1.5 1.5 0 0 0 3.5 4v11A1.5 1.5 0 0 0 5 16.5h3.5",
+    )
+    val Paste = stroke(
+        "paste",
+        "M6 5h12v16H6z",
+        "M9.5 5.5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0z",
+        "M9.5 12h5 M9.5 15.5h5",
+    )
+    val Archive = stroke(
+        "archive",
+        "M4 4h16v4H4z M5.5 8v11h13V8",
+        "M10 12.5h4 M12 12.5v3 M12 15.5l-1.2-1.2 M12 15.5l1.2-1.2",
+    )
+    val Pin = stroke(
+        "pin",
+        "M9 4h6l-1 6 3 3H7l3-3z",
+        "M12 13v7",
+    )
+    val Undo = stroke("undo", "M9 6L5 10l4 4", "M5 10h8a5 5 0 0 1 0 10h-3", autoMirror = true)
+    val Brush = stroke(
+        "brush",
+        "M15.5 3.5l5 5L11 18l-4.5.5L7 14z",
+        "M5 20.5c2.5-.5 5-1.8 6-4l-2.5-2.5c-2.2 1-3.5 3.5-4 6z",
+    )
+    val Crop = stroke(
+        "crop",
+        "M7 3v14h14 M3 7h14v14",
+    )
+    val Calendar = stroke(
+        "calendar",
+        "M4 6h16v14H4z M4 10h16 M8 3.5V7 M16 3.5V7",
+    )
+    val Description = Doc
+    val Chart = stroke(
+        "chart",
+        "M4 4v16h16",
+        "M8 16v-4 M12 16V8 M16 16v-6",
+    )
+    val Visibility = stroke(
+        "visibility",
+        "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z",
+        "M9.5 12a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0z",
+    )
+    val Retry = stroke(
+        "retry",
+        "M20 12a8 8 0 1 1-2.34-5.66 M20 3v5h-5",
+        autoMirror = true,
+    )
 }
