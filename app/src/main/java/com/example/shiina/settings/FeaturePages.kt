@@ -432,40 +432,11 @@ private fun SingleChoicePage(title: String, options: List<String>, current: Stri
 
 @Composable
 private fun PluginsPage(context: Context, onBack: () -> Unit) {
-    // A34/A37: count from the real plugin registry (pluginsapp/PluginStore
-    // scans filesDir/plugins); enabled plugins' tools + prompt hooks run
-    // via PluginScriptRunner (ChatLoopRunner), gated by the disclosure
-    // consent on PluginRegistryRoot's Manage page.
-    val plugins = remember(context) { PluginStore.scan(context) }
-    val enabled = remember(context) { PluginPrefs.loadEnabled(context) }
-    var managing by remember { mutableStateOf(false) }
-    if (managing) {
-        PluginRegistryRoot(onBack = { managing = false })
-        return
-    }
-    PlainPage(title = Feature.PLUGINS, onBack = onBack) {
-        GroupLabel("Installed plugins")
-        GroupCard {
-            if (plugins.isEmpty()) {
-                ListRow("No plugins installed", subtitle = "Nothing in filesDir/plugins yet; skills live on the Skills page.", chevron = false, first = true)
-            } else {
-                plugins.forEachIndexed { idx, p ->
-                    ListRow(
-                        p.name,
-                        subtitle = listOfNotNull(
-                            p.version.takeIf { it.isNotBlank() }?.let { "Version $it" },
-                            if (PluginPrefs.isEnabled(enabled, p.dirName)) "Enabled" else "Paused",
-                            "${p.fileCount} files",
-                        ).joinToString(" · "),
-                        chevron = false, first = idx == 0,
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        ShiinaButton("Manage plugins", { managing = true }, large = false)
-        FooterNote("Enabled plugins' scripts run as Shiina during tasks; first enable asks for consent on the Manage plugins page.")
-    }
+    // Checklist #94: the summary page duplicated the registry list and
+    // added a hop ("Manage plugins") before import/enable. Mount the
+    // registry directly; its disclosure consent before first enable
+    // (capabilities shown, explicit Enable) is preserved unchanged.
+    com.example.shiina.pluginsapp.PluginRegistryRoot(onBack = onBack)
 }
 
 @Composable
