@@ -8,6 +8,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,6 +25,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -82,6 +86,7 @@ fun FileLibraryRoot(
     var browserTree by remember { mutableStateOf(initialTreeUri) }
     var notice by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
+    var selectionOverflow by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val launchTreeFix = scope
     val launchTree = rememberOpenDocumentTreeLauncher { uri -> browserTree = uri }
@@ -170,9 +175,14 @@ fun FileLibraryRoot(
                 },
             )
         }
-        // Real filters: sources/types present in the scanned list only.
+        // One search-first chip row (#18): sources and kinds present in the
+        // scanned list share a single horizontally scrollable row, so
+        // narrowing is one row of filters instead of two stacked rows.
+        // Both filters still apply together via LibraryFilter.
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val sources = remember(files) { files.map { it.source }.distinct() }
@@ -187,11 +197,6 @@ fun FileLibraryRoot(
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
             val kinds = remember(files) { files.map { it.kind }.distinct() }
             kinds.forEach { k ->
                 val active = kindFilter == k
@@ -297,30 +302,50 @@ fun FileLibraryRoot(
                     }.padding(horizontal = 10.dp, vertical = 8.dp),
                 )
                 Text(
-                    if (exporting) "…" else "Export",
+                    if (exporting) "Exporting…" else "Export",
                     style = ShiinaType.Label, color = c.accent,
                     modifier = Modifier.clickable(enabled = !exporting) {
                         exporting = true
                         scope.launch {
-                            val first = chosen.firstOrNull()
-                            val result = if (first == null) null else runCatching {
-                                val exp = if (ShareFileExporter.isImage(first.file.name)) {
-                                    ShareFileExporter.exportToGallery(context, first.file, first.file.name)
-                                } else {
-                                    ShareFileExporter.exportToDownloads(context, first.file, first.file.name)
+                            // IMP-088/#18: loop every selected file instead of
+                            // dropping 2..N. Each file keeps its image/gallery
+                            // vs downloads routing; failures name the file.
+                            if (chosen.isEmpty()) {
+                                notice = "No file selected."
+                            } else {
+                                var done = 0
+                                var failedName: String? = null
+                                var failedMsg: String? = null
+                                var lastSavedAs: String? = null
+                                for (f in chosen) {
+                                    val result = runCatching {
+                                        if (ShareFileExporter.isImage(f.file.name)) {
+                                            ShareFileExporter.exportToGallery(context, f.file, f.file.name)
+                                        } else {
+                                            ShareFileExporter.exportToDownloads(context, f.file, f.file.name)
+                                        }
+                                    }
+                                    if (result.isSuccess) {
+                                        done++
+                                        lastSavedAs = result.getOrNull()?.savedAs
+                                    } else if (failedName == null) {
+                                        failedName = f.file.name
+                                        failedMsg = result.exceptionOrNull()?.message ?: "unknown error"
+                                    }
                                 }
-                                exp
+                                notice = when {
+                                    failedName == null && chosen.size == 1 ->
+                                        "Saved to ${lastSavedAs ?: "Downloads"}."
+                                    failedName == null ->
+                                        "Exported $done of ${chosen.size} files."
+                                    done == 0 ->
+                                        "Export failed: $failedName — $failedMsg"
+                                    else ->
+                                        "Exported $done of ${chosen.size} files. $failedName failed: $failedMsg"
+                                }
+                                if (done > 0) refreshTick++
                             }
                             exporting = false
-                            notice = when {
-                                chosen.isEmpty() -> "No file selected."
-                                result?.isSuccess == true -> "Saved to ${result.getOrNull()?.savedAs}."
-                                else -> "Export failed: ${result?.exceptionOrNull()?.message ?: "unknown error"}"
-                            }
-                            if (result?.isSuccess == true && chosen.size > 1) {
-                                notice = (notice ?: "") + " (Exports one file at a time; pick one file or export again.)"
-                            }
-                            if (result?.isSuccess == true) refreshTick++
                         }
                     }.padding(horizontal = 10.dp, vertical = 8.dp),
                 )
@@ -328,17 +353,39 @@ fun FileLibraryRoot(
                     "Share",
                     style = ShiinaType.Label, color = c.accent,
                     modifier = Modifier.clickable {
-                        val first = chosen.firstOrNull()
-                        val intent = first?.let { ShareFileExporter.shareIntent(context, it.file) }
+                        // IMP-088/#18: share every selected file, not only the
+                        // first. Single file keeps the existing ACTION_SEND
+                        // intent; multiple files share one chooser over all
+                        // of them (uniform MIME, or */* when mixed).
+                        val intent = when {
+                            chosen.isEmpty() -> null
+                            chosen.size == 1 -> ShareFileExporter.shareIntent(context, chosen.first().file)
+                            else -> ShareFileExporter.shareMultipleIntent(context, chosen.map { it.file })
+                        }
                         if (intent != null) context.startActivity(intent)
                         else notice = "Sharing is not available on this build."
                     }.padding(horizontal = 10.dp, vertical = 8.dp),
                 )
-                Text(
-                    "Delete",
-                    style = ShiinaType.Label, color = c.bad,
-                    modifier = Modifier.clickable { confirmDelete = true }.padding(horizontal = 10.dp, vertical = 8.dp),
-                )
+                // #18: Delete demoted out of the primary selection row into
+                // the "•••" overflow; the explicit delete confirmation below
+                // is unchanged.
+                Box {
+                    Box(
+                        modifier = Modifier.size(40.dp).clickable { selectionOverflow = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(ShiinaIcons.MoreDots, contentDescription = "More selection actions", tint = c.ink2, modifier = Modifier.size(22.dp))
+                    }
+                    DropdownMenu(expanded = selectionOverflow, onDismissRequest = { selectionOverflow = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Delete ${chosen.size} file(s)", color = c.bad) },
+                            onClick = {
+                                selectionOverflow = false
+                                confirmDelete = true
+                            },
+                        )
+                    }
+                }
             }
         }
     }

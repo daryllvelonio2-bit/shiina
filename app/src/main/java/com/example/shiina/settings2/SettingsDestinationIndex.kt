@@ -181,6 +181,7 @@ internal fun searchHostTarget(destination: SettingsSearchDestination): String =
             else -> hostTarget(destination.page).first
         }
         SettingsSearchDestination.Models -> "Route.Models"
+        SettingsSearchDestination.ProviderRecommendations -> "Route.Recommendations"
         is SettingsSearchDestination.ModelRoute -> when (destination.route) {
             SettingsModelRoute.Usage -> "Route.Feature:${com.example.shiina.settings.Feature.TOKEN}"
             SettingsModelRoute.Speech -> "Route.Feature:${com.example.shiina.settings.Feature.SPEECH_MODELS}"
@@ -295,8 +296,9 @@ private fun hostTarget(page: SettingsPage): Pair<String, String> = when (page) {
     SettingsPage.ProactiveDiag -> "Route.Feature:Read notifications" to ""
     // Shiina's Recommendations page is the saved-tasks list (RecommendedTasksScreen);
     // Shiina's equivalent is Route.SavedTasks (tasks/SavedTasksRoot). The
-    // provider-support RecommendationsRoot is a ModelsHub sub-row, indexed
-    // separately in SettingsSearchIndex as "provider_recommendations".
+    // provider-support RecommendationsRoot is a ModelsHub sub-row with its own
+    // real route (Route.Recommendations, #47), indexed separately in
+    // SettingsSearchIndex as "provider_recommendations" deep-linking there.
     SettingsPage.Recommendations -> "Route.SavedTasks" to ""
     SettingsPage.Wechat, SettingsPage.Telegram, SettingsPage.Discord,
     SettingsPage.Slack -> "Route.Feature:Messaging channels" to ""

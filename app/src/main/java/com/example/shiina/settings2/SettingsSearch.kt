@@ -70,6 +70,7 @@ sealed interface SettingsSearchDestination {
     data object Plans : SettingsSearchDestination
     data object Files : SettingsSearchDestination
     data object MiniApps : SettingsSearchDestination
+    data object ProviderRecommendations : SettingsSearchDestination
     data object Personas : SettingsSearchDestination
     data object Memory : SettingsSearchDestination
     data object Skills : SettingsSearchDestination
@@ -227,7 +228,7 @@ object SettingsSearch {
  * actually show (not resource ids); the Recommendations page routes to
  * Saved tasks (Shiina's RecommendedTasksScreen equivalent) while the
  * provider-support recommendations are a separate `provider_recommendations`
- * entry into Models; appearance-family in-page entries route to the
+ * entry deep-linking to `Route.Recommendations`; appearance-family in-page entries route to the
  * Appearance page (see `searchHostTarget`).
  */
 object SettingsSearchIndex {
@@ -372,7 +373,7 @@ object SettingsSearchIndex {
             LABELS[SettingsPage.Recommendations] ?: "Recommendations", listOf(sidebar),
         ),
         SettingsSearchEntry(
-            "provider_recommendations", SettingsSearchDestination.Models, "Provider recommendations",
+            "provider_recommendations", SettingsSearchDestination.ProviderRecommendations, "Provider recommendations",
             listOf("Models"), aliases = listOf("what your saved providers support", "model support"),
         ),
     )

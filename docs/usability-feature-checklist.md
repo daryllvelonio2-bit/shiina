@@ -85,7 +85,7 @@ say so. Everything else below was read at the composable/string level.
 
 Sections whose main job is already one step, or read-only/single-purpose
 with no safe collapse: #1 Welcome, #4 Permissions setup, #10 How it went,
-#11 Sources, #15 Workers list, #17 Terminal, #19 File viewer, #34 Voice
+#11 Sources, #15 Workers list, #19 File viewer, #34 Voice
 catalog, #35 Voice packs, #37 Voice call, #39 Call persona, #40 Call
 templates, #41 Call audio check, #42 Call history, #44 Assist panel,
 #52 Free download, #55 Recommendations, #59 Generate image,
@@ -94,7 +94,7 @@ explainer, #73 Self-check, #77 Persona, #78 Network proxy, #79 Operating
 pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
 #93 Skip splash ads, #96 Root, #101 Update,
 #100 Release notes, #106 Computer task log,
-#107 Shared chrome, #108 Quit prompt. (37 sections.)
+#107 Shared chrome, #108 Quit prompt. (36 sections.)
 
 ## Onboarding
 
@@ -231,25 +231,25 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: the description routes future jobs — kept editable, just not mandatory upfront (blank placeholder says Shiina won't know when to use it).
   - Priority: Med — addressed.
 
-- [ ] 17. Terminal — `Route.Terminal` → `TerminalRoot` (`files/TerminalScreen.kt`)
+- [x] 17. Terminal — `Route.Terminal` → `TerminalRoot` (`files/TerminalScreen.kt`)  <!-- done: 2026-12-23, local uncommitted on main — CI pending; already minimal as a flow (shell auto-opens when sandbox Ready, no header, Termux extra-key rows) so no step was collapsed — the one real simplification is deleting the dead xterm.js WebView asset bundle `app/src/main/assets/terminal/` (index.html/xterm.js/xterm.css/addon-fit.js/LICENSE, ~293 KB, IMP-018): zero references in Kotlin/XML/tests/build files (repo-wide grep for assets/terminal, terminal/index, AndroidTerminal, __writeB64 — only the asset files themselves and to-do.md IMP-018 named it); the live screen has been plain-Compose (TerminalEmulator) since 38d0fc5 and the assets were orphaned by that rewrite, last touched 5ef645e. Docs corrected where they still described the dead WebView: ui-automation-map route row/Terminal inventory/G7 and shiina-parity-todo P139 (also drops the non-existent TerminalActivity). Before: 293 KB dead WebView bundle shipped + docs claiming Terminal is a WebView; after: bundle gone, docs describe the plain-Compose terminal. TerminalRoot, TerminalEmulator, extra keys, auto-open, finished-runs log surface and the "Open shell" retry untouched; no new persistence keys/formats, no core change. Deferred: IMP-018's packages.json/BundledRuntime version sync (separate runtime item, unrelated to Terminal); removing the unused `shell`/`onBack` params on TerminalRoot (API cleanup needs a ShiinaApp mount edit — main-agent-owned file, flagged not done) -->
   - Purpose: run/inspect the per-conversation Linux sandbox shell.
-  - Current flow: finished sandbox runs listed for the conversation; "Open shell"; extra-key row; command input.
-  - Friction: none found beyond terminal norms; output, input and keys are the standard three parts.
-  - 1-step candidate: already minimal — leave alone; a terminal is inherently keyboard-shaped.
-  - Risk/decision needed: none.
-  - Priority: Low — power surface, correctly minimal.
+  - Current flow: shell auto-opens when the sandbox is Ready (finished sandbox runs listed only before/without a live shell); "Open shell" retry; Termux extra-key rows; invisible IME editor drives the shell.
+  - Friction: none remaining in this pass — the flow was already minimal; the dead ~293 KB xterm.js WebView bundle (and docs describing it) was the only removable weight.
+  - 1-step candidate: done — deleted the dead asset bundle; no flow step to collapse (auto-open already removed the extra tap).
+  - Risk/decision needed: none — nothing referenced the assets.
+  - Priority: Low — addressed.
 
 ## Files
 
-- [ ] 18. File library — `Route.Files` → `FileLibraryRoot` (`files/FileLibraryScreen.kt`)
+- [x] 18. File library — `Route.Files` → `FileLibraryRoot` (`files/FileLibraryScreen.kt`)  <!-- done: 2026-12-23, local uncommitted on main — CI pending; search-first list kept (Search files field over LibraryScanner scan), the two stacked source/kind chip rows collapse into one horizontally scrollable chip row (same sourceFilter/kindFilter toggles, same LibraryFilter, same present-in-scan-only chips); Folder (SAF tree via rememberOpenDocumentTreeLauncher → DeviceFileBrowserRoot) and Terminal (onOpenTerminal) header entries kept; RecentFoldersSection kept; long-press selection, tap-to-open viewer, Add-to-chat 9-file cap unchanged. Selection bar: Add to chat / Export / Share stay primary, Delete demoted into a "•••" DropdownMenu overflow (MoreDots) that opens the same explicit multi-file delete confirmation (unchanged dialog, per-file delete, refresh, notice). Also fixed IMP-088 selection Export/Share dropping files 2..N: Export loops every selected file (image→gallery, else downloads, honest "Exported X of Y" / first-failure notice, refreshing only when ≥1 landed) and Share sends one ACTION_SEND_MULTIPLE chooser over all selected files (new ShareFileExporter.shareMultipleIntent in ShareInOut.kt; single file keeps ACTION_SEND; null keeps "Sharing is not available on this build."). Route.Files mount, LibraryScanner/LibraryFilter, FileViewerRoot, DeviceFileBrowserRoot and RecentFolders prefs untouched; no new persistence keys/formats, no core change -->
   - Purpose: browse device/workspace files and bring them into chat.
-  - Current flow: folder tree, "Search files" field, Folder/Terminal entries; selection actions "Add to chat", Share, Delete (multi-file delete confirm).
-  - Friction: two browse modes (folder walk vs search) for one find-a-file job; Delete sits at the same level as Add to chat.
-  - 1-step candidate: search-first list (folders become filter chips) with Delete demoted into the selection overflow; keep Terminal entry.
-  - Risk/decision needed: multi-delete confirmation is destructive — keep it explicit.
-  - Priority: Low — works, minor discoverability cost.
+  - Current flow: search-first list with one scrollable source/kind chip row; Folder and Terminal header entries; long-press selection with Add to chat/Export/Share primary and Delete inside the "•••" overflow (explicit multi-file confirm kept).
+  - Friction: none remaining in this pass — one chip row instead of two stacked filter rows, Delete no longer sits at the same level as Add to chat, and multi-file Export/Share no longer silently drop files 2..N.
+  - 1-step candidate: done — search-first list, filters as one chip row, Delete in the selection overflow; Terminal entry kept.
+  - Risk/decision needed: multi-delete confirmation is destructive — kept explicit and unchanged.
+  - Priority: Low — addressed.
 
-- [ ] 19. File viewer — `Route.FileViewer` → `FileViewerRoot` (`files/FileViewerScreen.kt`)
+- [x] 19. File viewer — `Route.FileViewer` → `FileViewerRoot` (`files/FileViewerScreen.kt`)  <!-- done: simplify #19; already-minimal viewer kept as-is (one viewer per kind, honest Unsupported fallback, no wizard to collapse) and simplified in place: the HTML find bar's count/step locals could never update — only findAllAsync ran, no FindListener was ever registered, so count stayed 0, the label read "0 of 0" and prev/next were gated off forever. HtmlViewer now registers a real setFindListener (cleared on dispose, same plumbing as the browser find bar) fed by `count`/`stepped`, calls findAllAsync on every query change (empty query clears highlights), and drops the dead post-hoc findNext block. The two near-identical capped readers (text 2 MB / HTML 4 MB inline loop) collapse into one readBytesCapped shared by both viewers, and ImageViewer reuses the existing thumbnailSampleSize downsample helper at 2048px instead of its own inline loop. Routing (`viewerKindFor`/`ViewerKind`), text/markdown find+highlight, PDF zoom/pages, image pinch zoom, Share/Open-with and the missing-file states (Route.FileViewer PlainPage + in-root "no longer there") are unchanged; new ViewerKindTest pins the routing incl. uppercase extensions and the Unsupported fallback; no new persistence keys/formats, no core change -->
   - Purpose: read text/HTML/image/PDF files in-app.
   - Current flow: kind-specific viewer (Text/Html/Image/Pdf), Find in file bar, image zoom bar, "Open with" fallback when no viewer exists.
   - Friction: none found; one viewer per kind with an honest fallback.
@@ -552,12 +552,12 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: decision-model precedence (provider pick wins vs specialized) is behavioral — document it in the UI wherever it resolves; do not change semantics while restructuring.
   - Priority: High — largest settings surface; every duplicate picker is maintenance + confusion.
 
-- [ ] 55. Recommendations — in-place page from Models hub (`settings2/RecommendationsRoot.kt`, `RecommendationsRoot`)
+- [x] 55. Recommendations — in-place page from Models hub (`settings2/RecommendationsRoot.kt`, `RecommendationsRoot`)  <!-- done: 2026-12-23, local diff — CI pending, not committed; navigation already a real route (#47, Route.Recommendations); page simplified in place, read-only content kept: every row now opens the existing destination that acts on it instead of dead-ending (No-main-model/Main-model row → Route.RolePicker "Main model"; provider rows → Route.ModelsParity; empty-state "Add a provider" row → Route.AddProvider), so the honest derived lines gain their one-tap fix; footer drops the internal "ProviderStore" name ("From your saved providers on this phone…"). Search: the `provider_recommendations` hit (SettingsSearchIndex) gains its own SettingsSearchDestination.ProviderRecommendations resolving to Route.Recommendations instead of dumping users on the Models hub to re-tap (SettingsDestinationIndex.searchHostTarget); the unrelated `recommendations` sidebar hit still routes to Route.SavedTasks (Shiina-parity index entry, test-pinned). No ranking/scoring/fetch added — rows derive only from ProviderStore.load/loadMainModel reads, and the page writes nothing (all writes stay in RolePicker/providers/add-provider); no new persistence keys/formats, no core change, no new route (Route.Recommendations pre-exists) -->
   - Purpose: show what saved providers support (pick suggestions).
-  - Current flow: read-only suggestion list from saved providers; honest empty states ("Add a provider…", "No main model chosen yet").
-  - Friction: none found in-page; its cost is being an in-place swap instead of a route (#47).
-  - 1-step candidate: already minimal — leave alone as content; only its navigation (in-place state vs route) is the #47 fix.
-  - Risk/decision needed: suggestions must stay derived from saved providers only (already true).
+  - Current flow: read-only suggestion list from saved providers; honest empty states ("Add a provider…", "No main model chosen yet"); each row now opens its existing fix destination (role picker / providers / add provider).
+  - Friction: none remaining in-page — derived lines with one-tap existing destinations; search deep-links straight to this page.
+  - 1-step candidate: done — already minimal content; dead-end rows became taps, search lands on the page.
+  - Risk/decision needed: suggestions stay derived from saved providers only (still true).
   - Priority: Low — content is fine.
 
 - [x] 56. Advanced model settings — `Feature.ADVANCED_MODEL` → `AdvancedModelPage` (`settings/FeaturePages.kt`)  <!-- done: fold-in #56; Vision/Light radios gone — Models group rows link to the one role picker (RolePickerPage via FeaturePage.onOpenRole → Route.RolePicker, same rows/values as the Models hub: vision = state.visionChoice live, blank→"Use main model"; light = SettingsPrefs.lightModel, null→"Use main model"); full thinking-effort radios kept (all 8 global levels incl. none) with precedence stated on the page (per-chat +sheet pick for next task only > this global default > model's own default; Vision/Light use their picker efforts); pace radios + honesty note kept (ChatLoopRunner still does not read pace); persona link kept (#77); temperature row kept as the honest no-key/no-consumer explanation (no faked control); no new persistence keys/formats (visionChoice/lightModel/global_effort unchanged), no core change -->

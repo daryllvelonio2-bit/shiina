@@ -1159,6 +1159,9 @@ fun ShiinaRoot() {
                     )
                     Route.Recommendations -> com.example.shiina.settings2.RecommendationsRoot(
                         onBack = { pop() },
+                        onOpenMainModel = { push(Route.RolePicker, "Main model") },
+                        onOpenProviders = { push(Route.ModelsParity) },
+                        onAddProvider = { push(Route.AddProvider) },
                     )
                     Route.AddProvider -> VendorDirectoryPage(
                         settings,

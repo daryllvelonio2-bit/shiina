@@ -221,6 +221,27 @@ object ShareFileExporter {
         }
     }
 
+    /**
+     * Multi-file variant for the Files selection Share (#18/IMP-088): one
+     * ACTION_SEND_MULTIPLE chooser carrying every file's content URI.
+     * Type is the shared MIME when all files agree, else "*\/*"; files the
+     * provider cannot grant are dropped, and null is returned when none
+     * remain (caller states sharing is unavailable instead).
+     */
+    fun shareMultipleIntent(context: Context, files: List<File>): Intent? {
+        if (!fileProviderAvailable(context) || files.isEmpty()) return null
+        val uris = files.mapNotNull { f ->
+            runCatching { FileProvider.getUriForFile(context, fileProviderAuthority(context), f) }.getOrNull()
+        }
+        if (uris.isEmpty()) return null
+        val sharedMime = files.map { mimeOf(it.name) }.distinct().singleOrNull() ?: "*/*"
+        return Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = sharedMime
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
     fun openIntent(context: Context, file: File): Intent? {
         if (!fileProviderAvailable(context)) return null
         val uri = runCatching { FileProvider.getUriForFile(context, fileProviderAuthority(context), file) }

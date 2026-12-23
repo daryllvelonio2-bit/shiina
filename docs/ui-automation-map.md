@@ -218,7 +218,7 @@ somewhere testable.
 | `CallAudioCheck` | `calls/CallAudioCheckRoot` | — |
 | `VoiceCall` | `voice/VoiceCallRoot` (via `ChatVoiceCallHost`) | — |
 | `Teach` | `skills/TeachRoot` | — |
-| `Terminal` | `files/TerminalRoot` (`files/TerminalScreen.kt`, xterm.js WebView) | workspace = conversation id or `"shiina-chat"` |
+| `Terminal` | `files/TerminalRoot` (`files/TerminalScreen.kt`, plain-Compose VT emulator — the xterm.js WebView asset was deleted as dead, checklist #17) | workspace = conversation id or `"shiina-chat"` |
 | `RunDetail` | `chat/RunDetailPage` | task id |
 | `HowItWent` | `chat/HowItWentRoute` (`chat/HowItWentPage.kt`) | task id |
 | `Workers` | `chat/WorkersRoot` (`chat/WorkersPage.kt`) | — |
@@ -378,8 +378,11 @@ text + bounds only (see §6, gap G1/G2).
 - **Files** (`FileLibraryScreen.kt`): "Search files" field, Folder /
   Terminal / Add to chat / Share / Delete; selection count text.
   **FileViewer**: Share, Find in file, Open with, page controls, zoom −/+.
-- **Terminal** (`TerminalScreen.kt`): xterm.js WebView; "Open shell"
-  button; finished-runs list. Keyboard input only (no per-key buttons).
+- **Terminal** (`TerminalScreen.kt`): plain-Compose VT emulator (no
+  WebView; the dead xterm.js asset bundle is deleted, checklist #17);
+  auto-opens a shell when Ready, "Open shell" is the retry only; finished
+  runs listed when no shell is live; Termux extra-key rows (ESC/TAB/
+  CTRL/ALT/ENTER/arrows/PGUP/PGDN/HOME/END).
 - **SavedTasks / Plans**: Title/Instructions/count fields, Insert blank,
   Preview/Fill task, Run/Edit/Delete/Up/Down (content-descs `Move up`,
   `Move down`); Plans: schedule fields (yyyy-MM-dd HH:mm, weekdays, times),
@@ -453,7 +456,7 @@ text, content-desc, class, bounds, clickable/enabled/checked flags.
 | G4 | **Settings focus keys don't scroll.** `?focus=<key>` reaches the page but sub-pages ignore it (no scroll/highlight). | `SettingsSearch.kt` KDoc | Host consumes the param: `LazyListState` scroll-to + row highlight keyed by focus key. |
 | G5 | **Composer affordances are gesture/draft-only.** Hold-to-talk is a slide gesture (up=send, down=cancel); attachment picking needs the system picker; Send/Stop exist as buttons but have no command form (see G3). | `ChatComposer.kt` | Add bridge commands for send/stop/attach-file-by-path; consider a non-gesture "dictate once" entry. |
 | G6 | **No navigation acknowledgement.** A UI command produces no result the caller can read back — verification is screenshot/dump only, and a no-match `open_chat` silently stays put. | `ShiinaApp` intent collector (`continue` paths) | (Optional) publish the resolved target/current route to a state file or `UiCommands` result channel the bridge caller can poll, mirroring the run-record pattern. |
-| G7 | **Screen content is WebView in places.** Terminal (xterm.js) and MiniAppRun render inside WebViews — `uiautomator` sees one node; per-control targeting inside them needs JS injection, not taps. | `TerminalScreen.kt`, `MiniAppRunScreen.kt` | Accept as-is for navigation; drive terminal content via the sandbox port / `shiina-Bridge` instead of the view. |
+| G7 | **Screen content is WebView in places.** MiniAppRun renders inside a WebView — `uiautomator` sees one node; per-control targeting inside it needs JS injection, not taps. (Terminal was listed here; it is plain Compose now — the xterm.js WebView asset bundle was dead code and is deleted, checklist #17.) | `MiniAppRunScreen.kt` | Accept as-is for navigation; drive mini-app content via JS injection / the bridge instead of taps. |
 | G8 | **`run-as` state polling is debug-only.** Release builds cannot read `files/conversations/…` from adb; the read-back loop (path 6 in §5) disappears. | `luna-ask.sh` relies on `run-as` | For release automation, expose read-back through the bridge itself (e.g. a `state` query command) or accept screenshot/dump verification only. |
 
 ### Recommended order

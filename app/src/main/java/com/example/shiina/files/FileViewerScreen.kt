@@ -231,8 +231,11 @@ internal fun formatBytes(bytes: Long): String = when {
 internal fun formatModified(ms: Long): String =
     if (ms <= 0L) "—" else SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(ms))
 
-/** Reads at most [capBytes] of a real file; returns (text, totalBytes, truncated). */
-private suspend fun readTextCapped(file: File, capBytes: Long): Triple<String, Long, Boolean> =
+/**
+ * Reads at most [capBytes] of a real file; returns (bytes, totalBytes, truncated).
+ * The one capped reader shared by the text/markdown and HTML viewers.
+ */
+private suspend fun readBytesCapped(file: File, capBytes: Long): Triple<ByteArray, Long, Boolean> =
     withContext(Dispatchers.IO) {
         val total = file.length()
         val bytes = file.inputStream().use { input ->
@@ -245,8 +248,11 @@ private suspend fun readTextCapped(file: File, capBytes: Long): Triple<String, L
             }
             if (off < buf.size) buf.copyOf(off) else buf
         }
-        Triple(bytes.toString(Charsets.UTF_8), total, total > bytes.size)
+        Triple(bytes, total, total > bytes.size)
     }
+
+private const val TEXT_CAP_BYTES = 2L * 1024 * 1024
+private const val HTML_CAP_BYTES = 4L * 1024 * 1024
 
 /**
  * Full-screen file viewer overlay (P140). Renders the real file: Markdown via
@@ -370,13 +376,13 @@ private fun FindBar(
     }
 }
 
-private const val TEXT_CAP_BYTES = 2L * 1024 * 1024
-
 @Composable
 private fun TextViewer(file: File, markdown: Boolean) {
     val c = LocalShiinaColors.current
     val loaded by produceState<Triple<String, Long, Boolean>?>(null, file.absolutePath) {
-        value = runCatching { readTextCapped(file, TEXT_CAP_BYTES) }.getOrNull()
+        val (bytes, total, truncated) = runCatching { readBytesCapped(file, TEXT_CAP_BYTES) }.getOrNull()
+            ?: return@produceState
+        value = Triple(bytes.toString(Charsets.UTF_8), total, truncated)
     }
     var query by remember(file.absolutePath) { mutableStateOf("") }
     var current by remember(file.absolutePath) { mutableIntStateOf(0) }
@@ -460,21 +466,31 @@ private fun HtmlViewer(file: File) {
     var webView by remember(file.absolutePath) { mutableStateOf<WebView?>(null) }
     var count by remember(file.absolutePath) { mutableIntStateOf(0) }
     var stepped by remember(file.absolutePath) { mutableIntStateOf(0) }
+    // Real count/active match from the WebView itself (same plumbing as the
+    // browser's find bar) — without this the count label could never update
+    // and prev/next were gated off forever.
+    DisposableEffect(webView) {
+        webView?.setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
+            if (query.isNotEmpty() && isDoneCounting) {
+                count = numberOfMatches
+                stepped = if (numberOfMatches == 0) 0 else activeMatchOrdinal.coerceIn(1, numberOfMatches)
+            }
+        }
+        onDispose { webView?.setFindListener(null) }
+    }
     val html by produceState<String?>(null, file.absolutePath) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                val cap = 4 * 1024 * 1024
-                file.inputStream().use { input ->
-                    val buf = ByteArray(cap)
-                    var off = 0
-                    while (off < cap) {
-                        val n = input.read(buf, off, cap - off)
-                        if (n < 0) break
-                        off += n
-                    }
-                    buf.copyOf(off).toString(Charsets.UTF_8)
-                }
-            }.getOrNull()
+        value = runCatching { readBytesCapped(file, HTML_CAP_BYTES) }
+            .getOrNull()
+            ?.let { (bytes, _, _) -> bytes.toString(Charsets.UTF_8) }
+    }
+    LaunchedEffect(query, webView) {
+        val wv = webView ?: return@LaunchedEffect
+        if (query.isEmpty()) {
+            count = 0
+            stepped = 0
+            runCatching { wv.findAllAsync("") }
+        } else {
+            runCatching { wv.findAllAsync(query) }
         }
     }
     Column(modifier = Modifier.fillMaxSize()) {
@@ -518,19 +534,6 @@ private fun HtmlViewer(file: File) {
                 },
                 modifier = Modifier.fillMaxSize(),
             )
-            LaunchedEffect(query, webView, content) {
-                val wv = webView
-                if (wv != null && query.isNotEmpty()) {
-                    runCatching { wv.findAllAsync(query) }
-                    if (count > 0) {
-                        stepped = 1
-                        runCatching { wv.findNext(true) }
-                    }
-                } else if (query.isEmpty()) {
-                    count = 0
-                    stepped = 0
-                }
-            }
         }
     }
 }
@@ -567,8 +570,8 @@ private fun ImageViewer(file: File) {
             runCatching {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(file.absolutePath, bounds)
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) > 2048 || bounds.outHeight / (sample * 2) > 2048) sample *= 2
+                // Same downsample helper as the row thumbnails, at viewer size.
+                val sample = thumbnailSampleSize(bounds.outWidth, bounds.outHeight, 2048)
                 BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
             }.getOrNull()
         }

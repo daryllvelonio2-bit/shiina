@@ -179,6 +179,17 @@ class SettingsSearchTest {
         assertTrue(entry.mounted)
     }
 
+    @Test
+    fun providerRecommendationsRoutesToRecommendationsPage() {
+        val byId = SettingsSearchIndex.entries.associateBy { it.id }
+        val entry = byId.getValue("provider_recommendations")
+        assertEquals(
+            SettingsSearchDestination.ProviderRecommendations,
+            entry.destination,
+        )
+        assertEquals("Route.Recommendations", searchHostTarget(entry.destination))
+    }
+
     // ------------------------------------------------------------ deep links
 
     @Test
