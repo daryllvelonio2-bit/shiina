@@ -410,385 +410,45 @@ class ChatLoopRunner(
         // the main thread (first access decrypts the memory file), then the
         // same instances go to the tools and to the AgentLoop.
         return scope.launch(Dispatchers.IO) {
-            val runtime = MemoryRuntime.of(context)
-            // P194: a guest turn gets no owner memory/profile at all (Shiina:
-            // useMemory off — no retrieval, no injection, no profile snapshot).
-            val memory = if (guest) null else runtime.store()
-            // P3 gate path: scoped writes need the DB (null for guest).
-            val memoryDb = if (guest) null else runtime.storeDb()
-            val profileSnapshot = if (guest) emptyList()
-                else runCatching { runtime.profile().snapshot() }.getOrDefault(emptyList())
-            val utterances = UserUtterances()
-            priorTurns.forEach { utterances.addEarlier(it.userText) }
-            // Bundled knowledge/skills catalog (disk read — on IO here).
-            // P115: personal skills merge into the catalog (same store the
-            // skill_save/skill_import tools write), with Shiina's legacy-name
-            // rewrite for older skill bodies.
-            // P194: guest runs see the bundled catalog only (Shiina RunPrepStages).
-            val personalSkills = if (guest) null else runCatching { AndroidPersonalSkills(context) }.getOrNull()
-            val bundledSkills = runCatching { GuideCatalog.loadBundled() }.getOrNull()
-            val skills = when {
-                bundledSkills == null -> null
-                guest -> bundledSkills
-                personalSkills != null -> runCatching {
-                    GuideCatalog.withPersonal(bundledSkills, personalSkills, legacyNames()::rewrite)
-                }.getOrDefault(bundledSkills)
-                else -> bundledSkills
-            }
-            // P149: knowledge store for prompt assembly (Shiina
-            // RunPrepStages essence): bundled entries + the user's own
-            // notes (personal/apps|sites/NOTES.md) + learned app notes
-            // (legacy tool names rewritten). Any failure -> null, and
-            // AgentLoop simply injects no knowledge lines.
-            // P194: bundled knowledge only for guest runs — the owner's notes
-            // and learned app notes never enter a guest prompt (Shiina).
-            val knowledgeStore = if (guest) runCatching {
-                KnowledgeStore(KnowledgeStore.loadBundled())
-            }.getOrNull() else runCatching {
-                val learned = AppKnowledgeFiles(context.filesDir).notes()
-                    .mapValues { it.value.copy(text = legacyNames().rewrite(it.value.text)) }
-                KnowledgeStore(
-                    KnowledgeStore.loadBundled(),
-                    KnowledgeStore.loadNotes(java.io.File(context.filesDir, "personal")),
-                    learned,
-                )
-            }.getOrNull()
-            // P17/P38: route store for replay matching (Shiina
-            // RunAgentStage essence); the process-wide file store. The
-            // decision model resolves below, after sessionHeaders are built
-            // (provider-backed pick first, specialized setting second).
-            val routeStore = runCatching { FileRouteStore.shared(context) }.getOrNull()
-            // P115–P119 setup (all on IO; every failure degrades to
-            // "capability absent", never to a broken run):
-            // - media ports: built only for a configured model (Shiina parity:
-            //   no image/voice/video choice → no capability at all).
-            val mediaPorts = runCatching {
-                buildMediaPorts(
-                    context = context.applicationContext,
-                    conversationId = effectiveConversationId,
-                    tree = sandbox?.tree,
-                    onAudio = onGeneratedAudio,
-                    onPhoto = onGeneratedPhoto,
-                    onVideo = onGeneratedVideo,
-                )
-            }.getOrNull()
-            // - granted folders + device files (P119): SAF grants only;
-            //   importer routes /folders paths into this workspace.
-            val grantedFolders = runCatching { GrantedFolderFiles(context.applicationContext) }.getOrNull()
-            val deviceFiles = grantedFolders?.let { folders ->
-                runCatching { AndroidDeviceFiles(context.applicationContext, folders) }.getOrNull()
-            }
-            val folderImporter = grantedFolders?.let { AndroidDeviceFiles.folderImporter(context.applicationContext, it) }
-            // - miniapps (P118): the process-wide runtime port; the runtime's
-            //   host callbacks (askShiina/ai/script) stay honestly unwired
-            //   inside MiniAppsRuntime until a host trigger store exists.
-            val miniAppPort = runCatching {
-                com.example.shiina.miniapps.MiniAppsRuntime.get(context.applicationContext).port
-            }.getOrNull()
-            // - run records (P115 history_read): adapter over the P238 stores.
-            //   summary() prefers the persisted runs/<id>/run.json folded from
-            //   the run's own events (RunEventsStore) and falls back to the
-            //   records.json row; events() reads back the persisted
-            //   runs/<id>/events.jsonl written at terminal below. Both are
-            //   read-only disk reads, never invented rows.
-            val runRecords = object : RunRecords {
-                override suspend fun summary(runId: String): RunSummary? {
-                    RunEventsStore.loadSummary(context.applicationContext, runId)?.let { return it }
-                    val record = RunRecordStore.load(context.applicationContext)
-                        .firstOrNull { it.id == runId } ?: return null
-                    return RunSummary(
-                        id = record.id,
-                        goal = "",
-                        model = record.modelId.orEmpty(),
-                        startedAtMs = record.startedAtMs,
-                        endedAtMs = record.endedAtMs,
-                        outcome = record.status,
-                        steps = record.toolNames.size,
-                    )
-                }
-
-                override suspend fun events(runId: String): List<RunEvent> =
-                    withContext(Dispatchers.IO) {
-                        RunEventsStore.loadEvents(context.applicationContext, runId)
-                    }
-            }
-            // P120–P122 wiring (setup reads + MCP connects happen here, on
-            // IO, before the dispatcher is built; every failure degrades to
-            // "capability absent", never to a broken run):
-            // - channelOwner: only when a channel is bound (Shiina parity) —
-            //   snapshot + mid-run recheck live in AndroidChannelOwnerPort.
-            val channelOwner = runCatching {
-                com.example.shiina.channels.AndroidChannelOwnerPort(context, spec.id.value)
-                    .takeIf { it.channels().isNotEmpty() }
-            }.getOrNull()
-            // - plugins: specs from enabled manifests + the shared sh runner
-            //   (TaskTools registers plugin tools only when both are given).
-            //   IMP-125: the runner passes only per-run declared env keys,
-            //   never every sealed user variable.
-            val pluginTools = runCatching {
-                com.example.shiina.pluginsapp.PluginToolSpecs.load(context)
-            }.getOrDefault(emptyList())
-            val pluginRunner = com.example.shiina.pluginsapp.PluginScriptRunner()
-            val promptHook = runCatching {
-                com.example.shiina.pluginsapp.PluginToolSpecs.loadPromptHook(context)
-            }.getOrNull()
-            // - MCP: connect every enabled server once (≤15s each); failures
-            //   are named in the log, the run proceeds without that server.
-            //   P194: guest runs connect none (Shiina RunToolStage).
-            val mcpConnections = if (guest) null else runCatching {
-                com.example.shiina.mcpbridge.McpConnections.connectEnabled(context, effectiveConversationId)
-            }.getOrNull()
-            if (mcpConnections != null && mcpConnections.failures.isNotEmpty()) {
-                DiagLog.record(
-                    "mcp_connect_failed",
-                    mcpConnections.failures.entries.joinToString("; ") { "${it.key}: ${it.value}" }.take(500),
-                )
-            }
-            val sessionHeaders = ProviderModelFactory.headersFor(
-                ProviderModelFactory.sessionFor(effectiveConversationId), sessionHeader = null,
-            )
-            // Decision model (Models › Decision model): the provider-backed
-            // pick (SettingsPrefs.decisionModel, same provider picker as
-            // main/vision/light) wins through the chat adapter; with none
-            // picked, the specialized Google/SystemOne setting (All model
-            // settings › Decision) applies. Null when neither is usable —
-            // RouteMatcher then keeps the light/main extraction path and
-            // Auto mode stays Ask, exactly as core documents.
-            // Consumed from the run snapshot: [runSnapshot] is captured
-            // before this block (see below) and its `decision` setting is
-            // the specialized fallback input; the runner builds it here
-            // with the live HTTP client and carries the result on
-            // RunModels.decision for RouteMatcher/Auto-confirm below.
-            val runSnapshot = RoleChoices.taskSnapshot(appCtx)
-            val decisionBuilt = runCatching {
-                val app = context.applicationContext
-                val providerPick = SettingsPrefs.getDecisionModel(app)
-                val provider = providerPick?.let { id ->
-                    ProviderStore.load(app).firstOrNull { id in it.models }
-                }
-                if (provider != null && providerPick != null) {
-                    ChatDecisionModel(
-                        ProviderModelFactory.build(provider, providerPick, null, sessionHeaders),
-                    )
-                } else {
-                    null
-                }
-            }.getOrNull() ?: runCatching {
-                DecisionModelStore.build(
-                    runSnapshot.decision ?: DecisionModelStore.load(context.applicationContext),
-                    ProviderModelFactory.httpClient(),
-                )
-            }.getOrNull()
-            // Auto mode (Models › Decision model › Auto): the decision
-            // model answers confirmations instead of the user; a null
-            // verdict falls back to Ask for that step (see AutoConfirm).
-            // Approvals stay ASK underneath — Auto is decision-decided,
-            // never blanket autonomous, and payments never reach the
-            // decider (core refuses them before the Auto seam).
-            val autoConfirm: (suspend (ConfirmationRequest) -> ConfirmChoice?)? =
-                if (SettingsPrefs.getApprovalMode(context.applicationContext) == "Auto" && decisionBuilt != null) {
-                    { req -> decideConfirmation(decisionBuilt, goal, req) }
-                } else {
-                    null
-                }
-            // Raw pool/fallback/account/light/vision models bypass
-            // ChatState's metered wrapper, so their real usage would never
-            // reach the conversation meter. Wrap just those with a no-op
-            // sink (cumulative counters unchanged); the meter itself records
-            // main-loop input only. Declared here (before every build below).
-            fun meterRaw(m: ChatModel, providerName: String, modelId: String): ChatModel =
-                if (conversationMeter == null) m else m.metered(
-                    UsageSource(providerName, providerName, modelId, UsagePurpose.Main),
-                    UsageSink { _, _ -> },
-                )
-            // P4 light role: the persisted light pick (SettingsPrefs.lightModel,
-            // RolePicker) resolved through the same provider store the main
-            // model came from. Null = no separate light pick saved.
-            // Consumed from the run snapshot (RunModels.fromSnapshot parity):
-            // the light pick carries its per-role reasoning effort.
-            // (model, provider name): the routed-light identity check below
-            // compares the pair, not the bare model id (P4).
-            val lightBuilt: Pair<com.example.shiina.core.model.ChatModel, String>? = runCatching {
-                // Role→group binding: a bound usable Light group pools its
-                // members (sticky per conversation) instead of the single pick.
-                val lightGroupId = SettingsPrefs.getRoleGroup(context, com.example.shiina.core.model.ModelRole.Light)
-                val lightGroupPool = lightGroupId?.let { gid ->
-                    ModelGroupStore.load(context).firstOrNull { it.id == gid }
-                        ?.takeIf { ModelGroupStore.usable(it, com.example.shiina.core.model.ModelRole.Light, ProviderStore.load(appCtx)) }
-                        ?.let { group ->
-                            ProviderModelFactory.buildGroupPool(
-                                group,
-                                ProviderStore.load(appCtx),
-                                stickyKey = "${group.id}/$effectiveConversationId",
-                                roleEffort = ThinkingChoice.effortFor(appCtx, com.example.shiina.core.model.ModelRole.Light),
-                                buildModel = { pick -> meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model) },
-                            )
-                        }
-                }
-                if (lightGroupPool != null) {
-                    lightGroupPool to lightGroupId!!
-                } else {
-                    val lightPick = runSnapshot.light
-                    if (lightPick != null) {
-                        meterRaw(
-                            ProviderModelFactory.build(lightPick.provider, lightPick.model, lightPick.reasoningEffort, sessionHeaders),
-                            lightPick.provider.name, lightPick.model,
-                        ) to lightPick.provider.name
-                    } else {
-                        null
-                    }
-                }
-            }.getOrNull()
-            val lightModel = lightBuilt?.first
-            // P4/P39/P37 main resolution (precedence mirrors
-            // ProviderModelFactory.resolve + currentModelAllowance): a
-            // concrete per-chat override or persisted main pick that a saved
-            // provider still lists wins — the caller's [model] already is
-            // that pick, so it is kept untouched; else the first usable
-            // Main group (tools-capable members, ModelGroupStore.usable)
-            // supplies the main model as a core ModelPool built over all
-            // its resolved members (ProviderModelFactory.buildGroupPool —
-            // the pool owns strategy ordering, health cooldowns, sticky
-            // pins and member failover, so the run carries no separate
-            // group fallback chain); else a signed-in account model for
-            // the wanted id (P37, never invented when signed out); else
-            // the caller's model with the direct
-            // ProviderStore.fallbackChain, exactly as before. Group/account
-            // takeover only replaces [model] when it is the implicit build
-            // (first saved model, kind default, or the stale wanted id),
-            // never an explicitly supplied foreign model.
-            val savedProviders = ProviderStore.load(appCtx)
-            // Per-session manual context window for this chat (null = Auto);
-            // clamped to 500k and applied to both loops built below.
-            val sessionContextWindow = ChatContextChoice.load(appCtx, effectiveConversationId)
-            val wantedMainId = ChatModelChoice.load(appCtx, effectiveConversationId)
-                ?: ConversationSettingsStore.load(appCtx, effectiveConversationId).mainOverride
-                ?: ProviderStore.loadMainModel(appCtx)
-            val concreteMain = ProviderStore.modelFor(appCtx, wantedMainId)
-            val mainGroup = runCatching {
-                val groups = ModelGroupStore.load(appCtx)
-                // Role→group binding: an explicitly bound usable Main group
-                // wins; the implicit first-usable group remains the fallback
-                // when nothing is bound (existing behavior preserved).
-                val boundId = SettingsPrefs.getRoleGroup(appCtx, ModelRole.Main)
-                groups.firstOrNull { it.id == boundId && ModelGroupStore.usable(it, ModelRole.Main, savedProviders) }
-                    ?: groups.firstOrNull { ModelGroupStore.usable(it, ModelRole.Main, savedProviders) }
-            }.getOrNull()
-            val groupPicks = runCatching {
-                mainGroup?.let { RoleChoices.resolveGroup(it, savedProviders) }
-            }.getOrNull().orEmpty()
-            val callerModelIsImplicit = concreteMain == null && (
-                model.name == ProviderStore.primaryModel(appCtx)?.second ||
-                    (wantedMainId != null && model.name == wantedMainId) ||
-                    (savedProviders.firstOrNull()?.let { first ->
-                        model.name == ProviderModelFactory.defaultModelFor(
-                            ProviderModelFactory.kindOf(first),
-                        )
-                    } == true) ||
-                    (wantedMainId == null && savedProviders.isEmpty())
-                )
-            val accountPick = if (concreteMain == null && groupPicks.isEmpty() && callerModelIsImplicit) {
-                listOf(PROVIDER_CHATGPT, PROVIDER_XAI, PROVIDER_OPENROUTER)
-                    .firstNotNullOfOrNull { providerId ->
-                        if (AccountStore.loadByProvider(appCtx, providerId)?.signedIn == true) {
-                            ProviderModelFactory.resolveAccount(appCtx, providerId, wantedMainId, headers = sessionHeaders)
-                        } else {
-                            null
-                        }
-                    }
-            } else {
-                null
-            }
-            val groupFirst = groupPicks.firstOrNull()
-            // P4 ModelPool consumption: the usable Main group runs as one
-            // core GroupPool (a ChatModel) over all resolved members instead
-            // of a flattened first-model + fallback chain. Slot-0 provider
-            // id stays the first member's provider for budget grouping.
-            val groupPoolBuilt: Pair<ChatModel, String>? =
-                if (mainGroup != null && groupFirst != null && callerModelIsImplicit) {
-                    runCatching {
-                        val pool = ProviderModelFactory.buildGroupPool(
-                            mainGroup, groupPicks,
-                            stickyKey = "${mainGroup.id}/$effectiveConversationId",
-                            buildModel = { pick ->
-                                meterRaw(
-                                    ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders),
-                                    pick.provider.name, pick.model,
-                                )
-                            },
-                        ) ?: return@runCatching null
-                        pool to groupFirst.provider.name
-                    }.getOrNull()
-                } else {
-                    null
-                }
-            val effectiveModel = groupPoolBuilt?.first
-                ?: accountPick?.let { pick -> meterRaw(pick.chatModel, pick.provider.name, pick.model) }
-                ?: model
-            val effectiveProviderName = groupPoolBuilt?.second ?: accountPick?.provider?.name
-                ?: ProviderStore.providerForModel(appCtx, model.name)?.name
-            // The running main's model id for same-config checks below: a
-            // pool's name is the group name, so these compare against the
-            // first member's id (or the account/caller model's), exactly as
-            // the flattened chain compared against effectiveModel.name.
-            val effectiveMainModelId = when {
-                groupPoolBuilt != null -> groupFirst?.model ?: model.name
-                accountPick != null -> accountPick.model
-                else -> model.name
-            }
-            // Direct fallback chain (no-group path): every other saved
-            // (provider, model) after the persisted primary
-            // (ProviderStore.fallbackChain), built through the same factory.
-            // AgentLoop failover walks the effective model + these; provider
-            // ids stay parallel (primary first) for budget grouping. The
-            // running model's own id is excluded so a chain never retries
-            // itself first. Only facts-proven tool-capable models are fallback
-            // material: a merely saved model id (code/NER/text-only) must not
-            // inherit the payload just by being listed on the provider.
-            // Explicit picks (main/vision/light) are unaffected — they are
-            // chosen, this chain is not.
-            fun directChain(excludeName: String): List<Pair<ChatModel, String>> = runCatching {
-                ProviderStore.fallbackChain(appCtx, excludeModelId = excludeName)
-                    .filter { it.second != excludeName }
-                    .filter { (provider, modelId) -> ProviderModelFactory.toolsProven(provider, modelId) }
-                    .mapNotNull { (provider, modelId) ->
-                        runCatching { meterRaw(ProviderModelFactory.build(provider, modelId, null, sessionHeaders), provider.name, modelId) to provider.name }.getOrNull()
-                    }
-            }.getOrDefault(emptyList())
-            val fallbackBuilt: List<Pair<ChatModel, String>> = when {
-                // The group pool failovers across its own members; no
-                // separate AgentLoop fallback chain for the group path.
-                groupPoolBuilt != null -> emptyList()
-                accountPick != null -> directChain(accountPick.model)
-                else -> directChain(model.name)
-            }
-            // Shiina routes light steps separately only when light is a different
-            // config from main (`routeLightSeparately`). Identity is the
-            // resolved (provider, model) pair (P4): the same model id served
-            // by two providers is two different configs.
-            val routedLight = lightBuilt?.takeIf { (lm, lp) ->
-                !(lp == effectiveProviderName && lm.name == effectiveMainModelId) && lm.capabilities.toolCalls
-            }?.first
-            // Light waterfall (Shiina lightFallbackChain): the light role's own
-            // fallback chain, built exactly like the main direct chain
-            // (ProviderStore.fallbackChain excluding the light model itself),
-            // gated to tools-capable models and never the running main model.
-            // Consumed from the run snapshot's proven light fallbacks when
-            // present (built with the same factory/metering), else the direct
-            // chain as before.
-            val lightFallbacks = lightModel?.let { lm ->
-                val fromSnapshot = runSnapshot.lightFallbacks.mapNotNull { pick ->
-                    runCatching {
-                        meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model)
-                    }.getOrNull()
-                }.filter { it.name != lm.name && it.name != effectiveMainModelId && it.capabilities.toolCalls }
-                    .distinctBy { it.name }
-                if (fromSnapshot.isNotEmpty()) fromSnapshot else directChain(lm.name)
-                    .distinctBy { it.second to it.first.name }
-                    .map { it.first }
-                    .filter { it.name != lm.name && it.name != effectiveMainModelId && it.capabilities.toolCalls }
-            }.orEmpty()
-            val fallbackModels = fallbackBuilt.map { it.first }
+            // IMP-009 (decompose slice): memory/skills/knowledge/media/IO/MCP
+            // prep that used to be inlined here now lives in [prepareToolAssembly]
+            // below — same guest gating, same failure degradation, no behavior change.
+            val prep = prepareToolAssembly(spec, priorTurns, effectiveConversationId)
+            val runtime = prep.runtime
+            val memory = prep.memory
+            val memoryDb = prep.memoryDb
+            val profileSnapshot = prep.profileSnapshot
+            val utterances = prep.utterances
+            val personalSkills = prep.personalSkills
+            val skills = prep.skills
+            val knowledgeStore = prep.knowledgeStore
+            val routeStore = prep.routeStore
+            val mediaPorts = prep.mediaPorts
+            val deviceFiles = prep.deviceFiles
+            val folderImporter = prep.folderImporter
+            val miniAppPort = prep.miniAppPort
+            val runRecords = prep.runRecords
+            val channelOwner = prep.channelOwner
+            val pluginTools = prep.pluginTools
+            val pluginRunner = prep.pluginRunner
+            val promptHook = prep.promptHook
+            val mcpConnections = prep.mcpConnections
+            // IMP-009 (decompose slice): session headers, decision model,
+            // light/main/group/account resolution and the fallback chains
+            // that used to be inlined here now live in [resolveModelChain]
+            // below — same values, same metering, no behavior change.
+            val modelChain = resolveModelChain(model, goal, effectiveConversationId, appCtx)
+            val effectiveModel = modelChain.effectiveModel
+            val lightModel = modelChain.lightModel
+            val routedLight = modelChain.routedLight
+            val lightFallbacks = modelChain.lightFallbacks
+            val fallbackModels = modelChain.fallbackModels
+            val sessionContextWindow = modelChain.sessionContextWindow
+            val meterRaw = modelChain.meterRaw
+            val sessionHeaders = modelChain.sessionHeaders
+            val runSnapshot = modelChain.runSnapshot
+            val decisionBuilt = modelChain.decisionBuilt
+            val autoConfirm = modelChain.autoConfirm
             val basePrompt = SystemPrompt.withLanguage(
                 // P194: guest turns get Shiina's group-member prompt section
                 // (not the owner; the member id fills {{member}}).
@@ -1786,6 +1446,494 @@ class ChatLoopRunner(
                 phoneSeats.release(spec.id.value)
             }
         }
+    }
+
+    /**
+     * Tool-assembly prep for one run: memory/profile/utterances, skills and
+     * knowledge catalogs, route store, media ports, granted folders/device
+     * files, mini-app port, run-records adapter, channel owner, plugins and
+     * MCP connects. Everything runs on the caller's IO dispatcher here;
+     * every failure degrades to "capability absent", never to a broken run,
+     * and guest runs withhold owner memory/skills/MCP exactly as the
+     * inlined version did. Extracted verbatim from [start]; [start] calls
+     * this once on its IO setup coroutine and keeps the values it used to
+     * build inline. IMP-009 (decompose slice).
+     */
+    /** Prep values for one run, so [start] keeps the values it used to build inline. */
+    private class ToolAssemblyPrep(
+        val runtime: MemoryRuntime,
+        val memory: com.example.shiina.core.learn.memory.MemoryStore?,
+        val memoryDb: com.example.shiina.core.learn.memory.MemoryStoreDb?,
+        val profileSnapshot: List<com.example.shiina.core.learn.memory.ProfileEntry>,
+        val utterances: UserUtterances,
+        val personalSkills: com.example.shiina.core.learn.skills.PersonalSkills?,
+        val skills: GuideCatalog?,
+        val knowledgeStore: KnowledgeStore?,
+        val routeStore: com.example.shiina.core.learn.replay.RouteStore?,
+        val mediaPorts: MediaPorts?,
+        val deviceFiles: AndroidDeviceFiles?,
+        val folderImporter: com.example.shiina.core.cap.sandbox.FolderFileImporter?,
+        val miniAppPort: com.example.shiina.core.miniapp.MiniAppPort?,
+        val runRecords: RunRecords,
+        val channelOwner: com.example.shiina.channels.AndroidChannelOwnerPort?,
+        val pluginTools: List<com.example.shiina.pluginsapp.PluginToolSpec>,
+        val pluginRunner: com.example.shiina.pluginsapp.PluginScriptRunner,
+        val promptHook: com.example.shiina.pluginsapp.PluginPromptHook?,
+        val mcpConnections: com.example.shiina.mcpbridge.McpRunConnections?,
+    )
+
+    private suspend fun prepareToolAssembly(
+        spec: RunSpec,
+        priorTurns: List<Turn>,
+        effectiveConversationId: String,
+    ): ToolAssemblyPrep {
+        val runtime = MemoryRuntime.of(context)
+        // P194: a guest turn gets no owner memory/profile at all (Shiina:
+        // useMemory off — no retrieval, no injection, no profile snapshot).
+        val memory = if (guest) null else runtime.store()
+        // P3 gate path: scoped writes need the DB (null for guest).
+        val memoryDb = if (guest) null else runtime.storeDb()
+        val profileSnapshot = if (guest) emptyList()
+            else runCatching { runtime.profile().snapshot() }.getOrDefault(emptyList())
+        val utterances = UserUtterances()
+        priorTurns.forEach { utterances.addEarlier(it.userText) }
+        // Bundled knowledge/skills catalog (disk read — on IO here).
+        // P115: personal skills merge into the catalog (same store the
+        // skill_save/skill_import tools write), with Shiina's legacy-name
+        // rewrite for older skill bodies.
+        // P194: guest runs see the bundled catalog only (Shiina RunPrepStages).
+        val personalSkills = if (guest) null else runCatching { AndroidPersonalSkills(context) }.getOrNull()
+        val bundledSkills = runCatching { GuideCatalog.loadBundled() }.getOrNull()
+        val skills = when {
+            bundledSkills == null -> null
+            guest -> bundledSkills
+            personalSkills != null -> runCatching {
+                GuideCatalog.withPersonal(bundledSkills, personalSkills, legacyNames()::rewrite)
+            }.getOrDefault(bundledSkills)
+            else -> bundledSkills
+        }
+        // P149: knowledge store for prompt assembly (Shiina
+        // RunPrepStages essence): bundled entries + the user's own
+        // notes (personal/apps|sites/NOTES.md) + learned app notes
+        // (legacy tool names rewritten). Any failure -> null, and
+        // AgentLoop simply injects no knowledge lines.
+        // P194: bundled knowledge only for guest runs — the owner's notes
+        // and learned app notes never enter a guest prompt (Shiina).
+        val knowledgeStore = if (guest) runCatching {
+            KnowledgeStore(KnowledgeStore.loadBundled())
+        }.getOrNull() else runCatching {
+            val learned = AppKnowledgeFiles(context.filesDir).notes()
+                .mapValues { it.value.copy(text = legacyNames().rewrite(it.value.text)) }
+            KnowledgeStore(
+                KnowledgeStore.loadBundled(),
+                KnowledgeStore.loadNotes(java.io.File(context.filesDir, "personal")),
+                learned,
+            )
+        }.getOrNull()
+        // P17/P38: route store for replay matching (Shiina
+        // RunAgentStage essence); the process-wide file store. The
+        // decision model resolves below, after sessionHeaders are built
+        // (provider-backed pick first, specialized setting second).
+        val routeStore = runCatching { FileRouteStore.shared(context) }.getOrNull()
+        // P115–P119 setup (all on IO; every failure degrades to
+        // "capability absent", never to a broken run):
+        // - media ports: built only for a configured model (Shiina parity:
+        //   no image/voice/video choice → no capability at all).
+        val mediaPorts = runCatching {
+            buildMediaPorts(
+                context = context.applicationContext,
+                conversationId = effectiveConversationId,
+                tree = sandbox?.tree,
+                onAudio = onGeneratedAudio,
+                onPhoto = onGeneratedPhoto,
+                onVideo = onGeneratedVideo,
+            )
+        }.getOrNull()
+        // - granted folders + device files (P119): SAF grants only;
+        //   importer routes /folders paths into this workspace.
+        val grantedFolders = runCatching { GrantedFolderFiles(context.applicationContext) }.getOrNull()
+        val deviceFiles = grantedFolders?.let { folders ->
+            runCatching { AndroidDeviceFiles(context.applicationContext, folders) }.getOrNull()
+        }
+        val folderImporter = grantedFolders?.let { AndroidDeviceFiles.folderImporter(context.applicationContext, it) }
+        // - miniapps (P118): the process-wide runtime port; the runtime's
+        //   host callbacks (askShiina/ai/script) stay honestly unwired
+        //   inside MiniAppsRuntime until a host trigger store exists.
+        val miniAppPort = runCatching {
+            com.example.shiina.miniapps.MiniAppsRuntime.get(context.applicationContext).port
+        }.getOrNull()
+        // - run records (P115 history_read): adapter over the P238 stores.
+        //   summary() prefers the persisted runs/<id>/run.json folded from
+        //   the run's own events (RunEventsStore) and falls back to the
+        //   records.json row; events() reads back the persisted
+        //   runs/<id>/events.jsonl written at terminal below. Both are
+        //   read-only disk reads, never invented rows.
+        val runRecords = object : RunRecords {
+            override suspend fun summary(runId: String): RunSummary? {
+                RunEventsStore.loadSummary(context.applicationContext, runId)?.let { return it }
+                val record = RunRecordStore.load(context.applicationContext)
+                    .firstOrNull { it.id == runId } ?: return null
+                return RunSummary(
+                    id = record.id,
+                    goal = "",
+                    model = record.modelId.orEmpty(),
+                    startedAtMs = record.startedAtMs,
+                    endedAtMs = record.endedAtMs,
+                    outcome = record.status,
+                    steps = record.toolNames.size,
+                )
+            }
+
+            override suspend fun events(runId: String): List<RunEvent> =
+                withContext(Dispatchers.IO) {
+                    RunEventsStore.loadEvents(context.applicationContext, runId)
+                }
+        }
+        // P120–P122 wiring (setup reads + MCP connects happen here, on
+        // IO, before the dispatcher is built; every failure degrades to
+        // "capability absent", never to a broken run):
+        // - channelOwner: only when a channel is bound (Shiina parity) —
+        //   snapshot + mid-run recheck live in AndroidChannelOwnerPort.
+        val channelOwner = runCatching {
+            com.example.shiina.channels.AndroidChannelOwnerPort(context, spec.id.value)
+                .takeIf { it.channels().isNotEmpty() }
+        }.getOrNull()
+        // - plugins: specs from enabled manifests + the shared sh runner
+        //   (TaskTools registers plugin tools only when both are given).
+        //   IMP-125: the runner passes only per-run declared env keys,
+        //   never every sealed user variable.
+        val pluginTools = runCatching {
+            com.example.shiina.pluginsapp.PluginToolSpecs.load(context)
+        }.getOrDefault(emptyList())
+        val pluginRunner = com.example.shiina.pluginsapp.PluginScriptRunner()
+        val promptHook = runCatching {
+            com.example.shiina.pluginsapp.PluginToolSpecs.loadPromptHook(context)
+        }.getOrNull()
+        // - MCP: connect every enabled server once (≤15s each); failures
+        //   are named in the log, the run proceeds without that server.
+        //   P194: guest runs connect none (Shiina RunToolStage).
+        val mcpConnections = if (guest) null else runCatching {
+            com.example.shiina.mcpbridge.McpConnections.connectEnabled(context, effectiveConversationId)
+        }.getOrNull()
+        if (mcpConnections != null && mcpConnections.failures.isNotEmpty()) {
+            DiagLog.record(
+                "mcp_connect_failed",
+                mcpConnections.failures.entries.joinToString("; ") { "${it.key}: ${it.value}" }.take(500),
+            )
+        }
+
+        return ToolAssemblyPrep(
+            runtime = runtime,
+            memory = memory,
+            memoryDb = memoryDb,
+            profileSnapshot = profileSnapshot,
+            utterances = utterances,
+            personalSkills = personalSkills,
+            skills = skills,
+            knowledgeStore = knowledgeStore,
+            routeStore = routeStore,
+            mediaPorts = mediaPorts,
+            deviceFiles = deviceFiles,
+            folderImporter = folderImporter,
+            miniAppPort = miniAppPort,
+            runRecords = runRecords,
+            channelOwner = channelOwner,
+            pluginTools = pluginTools,
+            pluginRunner = pluginRunner,
+            promptHook = promptHook,
+            mcpConnections = mcpConnections,
+        )
+    }
+
+    /**
+     * Model resolution for one run: session headers, the decision model
+     * and Auto-confirm seam, the meterRaw wrapper, light role, main
+     * precedence (concrete pick, usable Main group pool, signed-in
+     * account, caller model + direct fallback chain), routed light and
+     * the light waterfall. Extracted verbatim from [start]; [start]
+     * calls this once on its IO setup coroutine and keeps the values it
+     * used to build inline. IMP-009 (decompose slice).
+     */
+    /** Resolved model chain for one run, so [start] keeps the values it used to build inline. */
+    private class ModelChainWiring(
+        val effectiveModel: ChatModel,
+        val lightModel: ChatModel?,
+        val routedLight: ChatModel?,
+        val lightFallbacks: List<ChatModel>,
+        val fallbackModels: List<ChatModel>,
+        val sessionContextWindow: Int?,
+        val decisionBuilt: com.example.shiina.core.model.decision.DecisionModel?,
+        val autoConfirm: (suspend (ConfirmationRequest) -> ConfirmChoice?)?,
+        val meterRaw: (ChatModel, String, String) -> ChatModel,
+        val sessionHeaders: Map<String, String>,
+        val runSnapshot: com.example.shiina.settings.TaskModelSnapshot,
+    )
+
+    private fun resolveModelChain(
+        model: ChatModel,
+        goal: String,
+        effectiveConversationId: String,
+        appCtx: Context,
+    ): ModelChainWiring {
+        val sessionHeaders = ProviderModelFactory.headersFor(
+            ProviderModelFactory.sessionFor(effectiveConversationId), sessionHeader = null,
+        )
+        // Decision model (Models › Decision model): the provider-backed
+        // pick (SettingsPrefs.decisionModel, same provider picker as
+        // main/vision/light) wins through the chat adapter; with none
+        // picked, the specialized Google/SystemOne setting (All model
+        // settings › Decision) applies. Null when neither is usable —
+        // RouteMatcher then keeps the light/main extraction path and
+        // Auto mode stays Ask, exactly as core documents.
+        // Consumed from the run snapshot: [runSnapshot] is captured
+        // just below and its `decision` setting is
+        // the specialized fallback input; the runner builds it here
+        // with the live HTTP client and carries the result on
+        // RunModels.decision for RouteMatcher/Auto-confirm below.
+        val runSnapshot = RoleChoices.taskSnapshot(appCtx)
+        val decisionBuilt = runCatching {
+            val app = context.applicationContext
+            val providerPick = SettingsPrefs.getDecisionModel(app)
+            val provider = providerPick?.let { id ->
+                ProviderStore.load(app).firstOrNull { id in it.models }
+            }
+            if (provider != null && providerPick != null) {
+                ChatDecisionModel(
+                    ProviderModelFactory.build(provider, providerPick, null, sessionHeaders),
+                )
+            } else {
+                null
+            }
+        }.getOrNull() ?: runCatching {
+            DecisionModelStore.build(
+                runSnapshot.decision ?: DecisionModelStore.load(context.applicationContext),
+                ProviderModelFactory.httpClient(),
+            )
+        }.getOrNull()
+        // Auto mode (Models › Decision model › Auto): the decision
+        // model answers confirmations instead of the user; a null
+        // verdict falls back to Ask for that step (see AutoConfirm).
+        // Approvals stay ASK underneath — Auto is decision-decided,
+        // never blanket autonomous, and payments never reach the
+        // decider (core refuses them before the Auto seam).
+        val autoConfirm: (suspend (ConfirmationRequest) -> ConfirmChoice?)? =
+            if (SettingsPrefs.getApprovalMode(context.applicationContext) == "Auto" && decisionBuilt != null) {
+                { req -> decideConfirmation(decisionBuilt, goal, req) }
+            } else {
+                null
+            }
+        // Raw pool/fallback/account/light/vision models bypass
+        // ChatState's metered wrapper, so their real usage would never
+        // reach the conversation meter. Wrap just those with a no-op
+        // sink (cumulative counters unchanged); the meter itself records
+        // main-loop input only. Declared here (before every build below).
+        fun meterRaw(m: ChatModel, providerName: String, modelId: String): ChatModel =
+            if (conversationMeter == null) m else m.metered(
+                UsageSource(providerName, providerName, modelId, UsagePurpose.Main),
+                UsageSink { _, _ -> },
+            )
+        // P4 light role: the persisted light pick (SettingsPrefs.lightModel,
+        // RolePicker) resolved through the same provider store the main
+        // model came from. Null = no separate light pick saved.
+        // Consumed from the run snapshot (RunModels.fromSnapshot parity):
+        // the light pick carries its per-role reasoning effort.
+        // (model, provider name): the routed-light identity check below
+        // compares the pair, not the bare model id (P4).
+        val lightBuilt: Pair<com.example.shiina.core.model.ChatModel, String>? = runCatching {
+            // Role→group binding: a bound usable Light group pools its
+            // members (sticky per conversation) instead of the single pick.
+            val lightGroupId = SettingsPrefs.getRoleGroup(context, com.example.shiina.core.model.ModelRole.Light)
+            val lightGroupPool = lightGroupId?.let { gid ->
+                ModelGroupStore.load(context).firstOrNull { it.id == gid }
+                    ?.takeIf { ModelGroupStore.usable(it, com.example.shiina.core.model.ModelRole.Light, ProviderStore.load(appCtx)) }
+                    ?.let { group ->
+                        ProviderModelFactory.buildGroupPool(
+                            group,
+                            ProviderStore.load(appCtx),
+                            stickyKey = "${group.id}/$effectiveConversationId",
+                            roleEffort = ThinkingChoice.effortFor(appCtx, com.example.shiina.core.model.ModelRole.Light),
+                            buildModel = { pick -> meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model) },
+                        )
+                    }
+            }
+            if (lightGroupPool != null) {
+                lightGroupPool to lightGroupId!!
+            } else {
+                val lightPick = runSnapshot.light
+                if (lightPick != null) {
+                    meterRaw(
+                        ProviderModelFactory.build(lightPick.provider, lightPick.model, lightPick.reasoningEffort, sessionHeaders),
+                        lightPick.provider.name, lightPick.model,
+                    ) to lightPick.provider.name
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+        val lightModel = lightBuilt?.first
+        // P4/P39/P37 main resolution (precedence mirrors
+        // ProviderModelFactory.resolve + currentModelAllowance): a
+        // concrete per-chat override or persisted main pick that a saved
+        // provider still lists wins — the caller's [model] already is
+        // that pick, so it is kept untouched; else the first usable
+        // Main group (tools-capable members, ModelGroupStore.usable)
+        // supplies the main model as a core ModelPool built over all
+        // its resolved members (ProviderModelFactory.buildGroupPool —
+        // the pool owns strategy ordering, health cooldowns, sticky
+        // pins and member failover, so the run carries no separate
+        // group fallback chain); else a signed-in account model for
+        // the wanted id (P37, never invented when signed out); else
+        // the caller's model with the direct
+        // ProviderStore.fallbackChain, exactly as before. Group/account
+        // takeover only replaces [model] when it is the implicit build
+        // (first saved model, kind default, or the stale wanted id),
+        // never an explicitly supplied foreign model.
+        val savedProviders = ProviderStore.load(appCtx)
+        // Per-session manual context window for this chat (null = Auto);
+        // clamped to 500k and applied to both loops built below.
+        val sessionContextWindow = ChatContextChoice.load(appCtx, effectiveConversationId)
+        val wantedMainId = ChatModelChoice.load(appCtx, effectiveConversationId)
+            ?: ConversationSettingsStore.load(appCtx, effectiveConversationId).mainOverride
+            ?: ProviderStore.loadMainModel(appCtx)
+        val concreteMain = ProviderStore.modelFor(appCtx, wantedMainId)
+        val mainGroup = runCatching {
+            val groups = ModelGroupStore.load(appCtx)
+            // Role→group binding: an explicitly bound usable Main group
+            // wins; the implicit first-usable group remains the fallback
+            // when nothing is bound (existing behavior preserved).
+            val boundId = SettingsPrefs.getRoleGroup(appCtx, ModelRole.Main)
+            groups.firstOrNull { it.id == boundId && ModelGroupStore.usable(it, ModelRole.Main, savedProviders) }
+                ?: groups.firstOrNull { ModelGroupStore.usable(it, ModelRole.Main, savedProviders) }
+        }.getOrNull()
+        val groupPicks = runCatching {
+            mainGroup?.let { RoleChoices.resolveGroup(it, savedProviders) }
+        }.getOrNull().orEmpty()
+        val callerModelIsImplicit = concreteMain == null && (
+            model.name == ProviderStore.primaryModel(appCtx)?.second ||
+                (wantedMainId != null && model.name == wantedMainId) ||
+                (savedProviders.firstOrNull()?.let { first ->
+                    model.name == ProviderModelFactory.defaultModelFor(
+                        ProviderModelFactory.kindOf(first),
+                    )
+                } == true) ||
+                (wantedMainId == null && savedProviders.isEmpty())
+            )
+        val accountPick = if (concreteMain == null && groupPicks.isEmpty() && callerModelIsImplicit) {
+            listOf(PROVIDER_CHATGPT, PROVIDER_XAI, PROVIDER_OPENROUTER)
+                .firstNotNullOfOrNull { providerId ->
+                    if (AccountStore.loadByProvider(appCtx, providerId)?.signedIn == true) {
+                        ProviderModelFactory.resolveAccount(appCtx, providerId, wantedMainId, headers = sessionHeaders)
+                    } else {
+                        null
+                    }
+                }
+        } else {
+            null
+        }
+        val groupFirst = groupPicks.firstOrNull()
+        // P4 ModelPool consumption: the usable Main group runs as one
+        // core GroupPool (a ChatModel) over all resolved members instead
+        // of a flattened first-model + fallback chain. Slot-0 provider
+        // id stays the first member's provider for budget grouping.
+        val groupPoolBuilt: Pair<ChatModel, String>? =
+            if (mainGroup != null && groupFirst != null && callerModelIsImplicit) {
+                runCatching {
+                    val pool = ProviderModelFactory.buildGroupPool(
+                        mainGroup, groupPicks,
+                        stickyKey = "${mainGroup.id}/$effectiveConversationId",
+                        buildModel = { pick ->
+                            meterRaw(
+                                ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders),
+                                pick.provider.name, pick.model,
+                            )
+                        },
+                    ) ?: return@runCatching null
+                    pool to groupFirst.provider.name
+                }.getOrNull()
+            } else {
+                null
+            }
+        val effectiveModel = groupPoolBuilt?.first
+            ?: accountPick?.let { pick -> meterRaw(pick.chatModel, pick.provider.name, pick.model) }
+            ?: model
+        val effectiveProviderName = groupPoolBuilt?.second ?: accountPick?.provider?.name
+            ?: ProviderStore.providerForModel(appCtx, model.name)?.name
+        // The running main's model id for same-config checks below: a
+        // pool's name is the group name, so these compare against the
+        // first member's id (or the account/caller model's), exactly as
+        // the flattened chain compared against effectiveModel.name.
+        val effectiveMainModelId = when {
+            groupPoolBuilt != null -> groupFirst?.model ?: model.name
+            accountPick != null -> accountPick.model
+            else -> model.name
+        }
+        // Direct fallback chain (no-group path): every other saved
+        // (provider, model) after the persisted primary
+        // (ProviderStore.fallbackChain), built through the same factory.
+        // AgentLoop failover walks the effective model + these; provider
+        // ids stay parallel (primary first) for budget grouping. The
+        // running model's own id is excluded so a chain never retries
+        // itself first. Only facts-proven tool-capable models are fallback
+        // material: a merely saved model id (code/NER/text-only) must not
+        // inherit the payload just by being listed on the provider.
+        // Explicit picks (main/vision/light) are unaffected — they are
+        // chosen, this chain is not.
+        fun directChain(excludeName: String): List<Pair<ChatModel, String>> = runCatching {
+            ProviderStore.fallbackChain(appCtx, excludeModelId = excludeName)
+                .filter { it.second != excludeName }
+                .filter { (provider, modelId) -> ProviderModelFactory.toolsProven(provider, modelId) }
+                .mapNotNull { (provider, modelId) ->
+                    runCatching { meterRaw(ProviderModelFactory.build(provider, modelId, null, sessionHeaders), provider.name, modelId) to provider.name }.getOrNull()
+                }
+        }.getOrDefault(emptyList())
+        val fallbackBuilt: List<Pair<ChatModel, String>> = when {
+            // The group pool failovers across its own members; no
+            // separate AgentLoop fallback chain for the group path.
+            groupPoolBuilt != null -> emptyList()
+            accountPick != null -> directChain(accountPick.model)
+            else -> directChain(model.name)
+        }
+        // Shiina routes light steps separately only when light is a different
+        // config from main (`routeLightSeparately`). Identity is the
+        // resolved (provider, model) pair (P4): the same model id served
+        // by two providers is two different configs.
+        val routedLight = lightBuilt?.takeIf { (lm, lp) ->
+            !(lp == effectiveProviderName && lm.name == effectiveMainModelId) && lm.capabilities.toolCalls
+        }?.first
+        // Light waterfall (Shiina lightFallbackChain): the light role's own
+        // fallback chain, built exactly like the main direct chain
+        // (ProviderStore.fallbackChain excluding the light model itself),
+        // gated to tools-capable models and never the running main model.
+        // Consumed from the run snapshot's proven light fallbacks when
+        // present (built with the same factory/metering), else the direct
+        // chain as before.
+        val lightFallbacks = lightModel?.let { lm ->
+            val fromSnapshot = runSnapshot.lightFallbacks.mapNotNull { pick ->
+                runCatching {
+                    meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model)
+                }.getOrNull()
+            }.filter { it.name != lm.name && it.name != effectiveMainModelId && it.capabilities.toolCalls }
+                .distinctBy { it.name }
+            if (fromSnapshot.isNotEmpty()) fromSnapshot else directChain(lm.name)
+                .distinctBy { it.second to it.first.name }
+                .map { it.first }
+                .filter { it.name != lm.name && it.name != effectiveMainModelId && it.capabilities.toolCalls }
+        }.orEmpty()
+        val fallbackModels = fallbackBuilt.map { it.first }
+
+        return ModelChainWiring(
+            effectiveModel = effectiveModel,
+            lightModel = lightModel,
+            routedLight = routedLight,
+            lightFallbacks = lightFallbacks,
+            fallbackModels = fallbackModels,
+            sessionContextWindow = sessionContextWindow,
+            decisionBuilt = decisionBuilt,
+            autoConfirm = autoConfirm,
+            meterRaw = ::meterRaw,
+            sessionHeaders = sessionHeaders,
+            runSnapshot = runSnapshot,
+        )
     }
 
     /**
