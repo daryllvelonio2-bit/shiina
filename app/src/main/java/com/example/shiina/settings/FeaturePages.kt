@@ -470,17 +470,26 @@ private fun PluginsPage(context: Context, onBack: () -> Unit) {
 
 @Composable
 private fun RuntimePage(context: Context, onBack: () -> Unit) {
-    // A37: the app sandbox port is SandboxPortImpl (files/), shared by
-    // ShiinaApp's TerminalRoot and forwarded to ChatLoopRunner. Presence is
-    // read from this build's classpath, and the workspace size below is real
-    // bytes on disk — no fixture row.
+    // A37 + checklist #95: one Runtime page — status, networking switch,
+    // workspaces and clear in a single scroll (no facts→settings swap).
+    // The app sandbox port is SandboxPortImpl (files/), shared by
+    // ShiinaApp's TerminalRoot and forwarded to ChatLoopRunner.
     val sandboxPortPresent = remember {
         runCatching { Class.forName("com.example.shiina.files.SandboxPortImpl") }.isSuccess
     }
-    var showSandbox by remember { mutableStateOf(false) }
-    if (showSandbox) {
-        com.example.shiina.settings2.SandboxRoot(onBack = { showSandbox = false })
-        return
+    val sandboxPort = remember(context) { com.example.shiina.files.SandboxPortImpl(context.applicationContext) }
+    var networkOn by remember(context) { mutableStateOf(sandboxPort.networkAllowed()) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var workspaces by remember(context) { mutableStateOf<List<java.io.File>?>(null) }
+    var workspaceBytes by remember(context) { mutableStateOf<Long?>(null) }
+    var clearedMsg by remember { mutableStateOf<String?>(null) }
+    var confirmClear by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(context) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val root = java.io.File(context.filesDir, "workspaces")
+            workspaces = root.listFiles()?.sortedBy { it.name }.orEmpty()
+            workspaceBytes = com.example.shiina.settings.AppFacts.dirSize(java.io.File(context.filesDir, "workspace"))
+        }
     }
     PlainPage(title = Feature.RUNTIME, onBack = onBack) {
         GroupCard {
@@ -493,10 +502,71 @@ private fun RuntimePage(context: Context, onBack: () -> Unit) {
                     value = "Not included", chevron = false, first = true,
                 )
             }
-            ListRow("Workspace", subtitle = "filesDir", value = humanBytes(File(context.filesDir, "workspace").let { if (it.exists()) dirBytes(it) else 0L }), chevron = false)
-            ListRow("Sandbox settings", subtitle = "Runtime probe, workspace quota and clear", chevron = true) { showSandbox = true }
+            ListRow("Workspace", subtitle = "filesDir/workspace", value = workspaceBytes?.let { com.example.shiina.settings.AppFacts.formatBytes(it) } ?: "Reading…", chevron = false)
+            ListRow(
+                title = "Allow sandbox networking",
+                subtitle = "Commands in the Linux sandbox can reach the internet (DNS, downloads, APIs).",
+                chevron = false,
+                trailing = {
+                    com.example.shiina.ui.components.ShiinaSwitch(
+                        checked = networkOn,
+                        onCheckedChange = { on ->
+                            networkOn = on
+                            scope.launch(kotlinx.coroutines.Dispatchers.IO) { sandboxPort.setNetworkAllowed(on) }
+                        },
+                    )
+                },
+            )
         }
-        FooterNote("Read from this build's wiring, not from a fixture.")
+        GroupLabel("Workspaces (filesDir/workspaces)")
+        GroupCard {
+            val entries = workspaces
+            when {
+                entries == null -> ListRow("Reading…", first = true, chevron = false)
+                entries.isEmpty() -> ListRow(
+                    "No workspaces yet",
+                    subtitle = "Nothing has created a workspace folder on this phone.",
+                    first = true, chevron = false,
+                )
+                else -> entries.forEachIndexed { idx, entry ->
+                    ListRow(
+                        title = entry.name,
+                        value = com.example.shiina.settings.AppFacts.formatBytes(if (entry.isDirectory) com.example.shiina.settings.AppFacts.dirSize(entry) else entry.length()),
+                        first = idx == 0, chevron = false,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        if (confirmClear) {
+            GroupCard {
+                ListRow(
+                    "Clear all workspace files?",
+                    subtitle = "Deletes filesDir/workspace contents. Conversations and settings stay.",
+                    first = true, chevron = false,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            ShiinaButton("Clear workspace files", {
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val ws = java.io.File(context.filesDir, "workspace")
+                    val ok = runCatching {
+                        ws.listFiles()?.forEach { it.deleteRecursively() }
+                        workspaceBytes = com.example.shiina.settings.AppFacts.dirSize(ws)
+                        workspaces = java.io.File(context.filesDir, "workspaces").listFiles()?.sortedBy { it.name }.orEmpty()
+                        true
+                    }.getOrDefault(false)
+                    clearedMsg = if (ok) "Workspace cleared." else "Clear failed — some files could not be deleted."
+                    confirmClear = false
+                }
+            }, large = false)
+            Spacer(Modifier.height(8.dp))
+            ShiinaButton("Keep files", { confirmClear = false }, large = false)
+        } else {
+            ShiinaButton("Clear workspace files…", { confirmClear = true }, large = false)
+        }
+        clearedMsg?.let { FooterNote(it) }
+        FooterNote("Read from this build's wiring and this phone's filesDir, not from a fixture.")
     }
 }
 
