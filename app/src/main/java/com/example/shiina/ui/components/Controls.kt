@@ -294,6 +294,7 @@ fun ListRow(
 @Composable
 fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: Boolean = true) {
     val c = LocalShiinaColors.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     // IMP-047: snap (0ms) under reduced motion; otherwise 180ms tween.
     val reducedMotion = rememberReducedMotion()
     val anim by animateFloatAsState(
@@ -316,7 +317,14 @@ fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: 
             // reads via the hair border + 3dp inset.
             .background(if (checked) c.ink else c.fill.copy(alpha = 0.9f))
             .border(0.5.dp, c.hair, RoundedCornerShape(13.dp))
-            .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }
+            .clickable(enabled = enabled, role = Role.Switch) {
+                // IMP-065: toggle tick via the Compose haptic instead of
+                // a raw vibrator call (respects the platform haptic setting).
+                haptic.performHapticFeedback(
+                    androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick,
+                )
+                onCheckedChange(!checked)
+            }
             .padding(3.dp),
     ) {
         // IMP-047/RTL: translate by the animated fraction, not a 0.5 threshold —

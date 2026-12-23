@@ -1150,6 +1150,12 @@ class ChatState(
 
     fun send() {
         if (!canSend) return
+        // IMP-065: light confirmation tick. ChatState is not Compose-aware;
+        // the vibrator service is enough and never throws on main-safe path.
+        runCatching {
+            val vib = appContext.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+            vib?.vibrate(android.os.VibrationEffect.createOneShot(18L, 45))
+        }
         showBranchCards(activeConversationId())
         val text = draft.trim()
         val atts = attachments.toList()
@@ -3577,6 +3583,10 @@ class ChatState(
 
     /** Shiina ChatDesk.stopAll, scoped to the open conversation: stop its desk speech and its tasks (background conversations keep running). */
     fun stop() {
+        runCatching {
+            val vib = appContext.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+            vib?.vibrate(android.os.VibrationEffect.createOneShot(30L, 70))
+        }
         stopReplies()
         tasksById.values.filter { !it.finished && it.inActiveConversation() }.forEach { it.stopRequested = true; it.runner?.stop() }
         refreshBusy()
@@ -3590,6 +3600,10 @@ class ChatState(
      * (stopRequested is checked in bridgeServiceRunner/awaitServiceClaim).
      */
     fun stopTask(taskId: String) {
+        runCatching {
+            val vib = appContext.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+            vib?.vibrate(android.os.VibrationEffect.createOneShot(30L, 70))
+        }
         val s = tasksById[taskId] ?: return
         if (s.finished) return
         s.stopRequested = true

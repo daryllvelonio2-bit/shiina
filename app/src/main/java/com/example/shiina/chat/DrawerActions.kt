@@ -231,7 +231,10 @@ fun SelectBar(count: Int, onArchive: () -> Unit, onDelete: () -> Unit, onDone: (
     }
 }
 
-/** One-line undo bar (the in-drawer Snackbar): what happened, and Undo. */
+/** One-line undo bar (the in-drawer Snackbar): what happened, and Undo.
+ *  IMP-095: single duration owner — callers use [UNDO_BAR_MS]. */
+const val UNDO_BAR_MS = 8_000L
+
 @Composable
 fun UndoBar(message: String, onUndo: () -> Unit, onDismiss: () -> Unit) {
     val c = LocalShiinaColors.current

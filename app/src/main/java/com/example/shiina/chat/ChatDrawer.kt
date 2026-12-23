@@ -314,7 +314,7 @@ fun DrawerContent(
     var undoBar by remember { mutableStateOf<UndoBarState?>(null) }
     LaunchedEffect(undoBar) {
         if (undoBar != null) {
-            delay(8_000)
+            delay(UNDO_BAR_MS)
             undoBar = null
         }
     }
