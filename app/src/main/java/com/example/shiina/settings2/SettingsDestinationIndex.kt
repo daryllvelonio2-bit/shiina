@@ -163,13 +163,18 @@ const val DEEP_LINK_PREFIX: String = "shiina://settings/"
  * shell passes its callback (`Route.X` / `Route.Feature:<key>`, blank when
  * the destination has no page). In-page appearance-family items route to
  * the Appearance page, which owns accent/background in Shiina (Shiina keeps
- * them on the Language page); all other in-page items route to their page.
+ * them on the Language page); moved splash/screen-off items route to
+ * Phone control, which owns them since #70 (their entry pages stay
+ * PhoneOps so ids/deep links are unchanged); all other in-page items route
+ * to their page.
  */
 internal fun searchHostTarget(destination: SettingsSearchDestination): String =
     when (destination) {
         is SettingsSearchDestination.Page -> when (destination.item) {
             SettingsFocusKey.APPEARANCE, SettingsFocusKey.ACCENT_COLOR,
             SettingsFocusKey.BACKGROUND_SKIN, SettingsFocusKey.CUSTOM_LOGO -> "Route.Appearance"
+            SettingsFocusKey.SPLASH_SKIP, SettingsFocusKey.LOCK_SCREEN_TASKS,
+            SettingsFocusKey.LOCK_SCREEN_CREDENTIAL -> "Route.PhoneControl"
             else -> hostTarget(destination.page).first
         }
         SettingsSearchDestination.Models -> "Route.Models"
@@ -301,7 +306,7 @@ private fun blockerFor(page: SettingsPage): String =
 private val KEYWORDS = mapOf(
     SettingsPage.Home to "settings home status storage version build",
     SettingsPage.Advanced to "extensions plugins runtime proxy developer",
-    SettingsPage.PhoneOps to "phone control accessibility pace splash skip",
+    SettingsPage.PhoneOps to "phone control accessibility pace splash skip phone operations operating pace per-app",
     SettingsPage.Permissions to "access notifications accessibility overlay battery grants microphone sms call contacts calendar location media photos exact alarms usage install shizuku root folder app access read notifications default assistant",
     SettingsPage.Language to "theme language accent animations appearance",
     SettingsPage.Backup to "backup export restore data storage",

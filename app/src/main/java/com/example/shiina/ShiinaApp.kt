@@ -114,10 +114,9 @@ import com.example.shiina.settings.FeaturePage
 import com.example.shiina.settings.LicensesPage
 import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.settings.ModelsHub
-// Checklist #67: Route.Permissions mounts permissions2/PermissionsRoot
-// (real controls only); this settings/ PermissionsPage body is no longer
-// mounted and is kept only until the settings/ owner removes it.
-import com.example.shiina.settings.PhoneControlPage
+// Checklist #67/#69: Route.Permissions mounts permissions2/PermissionsRoot
+// and Route.PhoneControl mounts phonecontrol/PhoneControlRoot; the old
+// settings/ page bodies are no longer mounted (deleted below).
 import com.example.shiina.settings.AppAccessScreen
 import com.example.shiina.selfcheck.SelfCheckRoot
 import com.example.shiina.settings.ProviderInfo
@@ -1224,7 +1223,7 @@ fun ShiinaRoot() {
                     // untouched (concurrent subagent owns that tree).
                     Route.Permissions -> com.example.shiina.permissions2.PermissionsRoot(onBack = { pop() }, onOpenExplainer = { push(Route.PermissionExplainer) }, focusKey = entry.param.takeIf { it.isNotBlank() })
                     Route.PermissionExplainer -> com.example.shiina.permissions2.PermissionExplainerRoot(onBack = { pop() })
-                    Route.PhoneControl -> PhoneControlPage(settings, onBack = { pop() }, onPlaceholder = { push(Route.Feature, it) }, onOpenSetup = { push(Route.PhoneSetup, "settings") }, focusKey = entry.param.takeIf { it.isNotBlank() })
+                    Route.PhoneControl -> com.example.shiina.phonecontrol.PhoneControlRoot(settings, onBack = { pop() }, onOpenSetup = { push(Route.PhoneSetup, "settings") }, onOpenWireless = { push(Route.PhoneSetup, "settings") }, focusKey = entry.param.takeIf { it.isNotBlank() })
                     // Checklist #69/#70/#72 (integrated): Phone operations is
                     // pace only (phoneops/PhoneOpsRoot: global radios + inline
                     // per-app section); Splash/screen-off/recovery live on
@@ -1233,6 +1232,7 @@ fun ShiinaRoot() {
                     Route.PhoneOps, Route.AppPace -> com.example.shiina.phoneops.PhoneOpsRoot(
                         state = settings,
                         onBack = { pop() },
+                        focusKey = entry.param.takeIf { it.isNotBlank() },
                     )
                     Route.AppAccess -> AppAccessScreen(onBack = { pop() })
                     Route.SelfCheck -> SelfCheckRoot(onBack = { pop() })

@@ -1241,55 +1241,6 @@ fun VendorFormPage(
 }
 
 @Composable
-fun PhoneControlPage(state: SettingsState, onBack: () -> Unit, onPlaceholder: (String) -> Unit, onOpenSetup: () -> Unit, focusKey: String? = null) {
-    val c = LocalShiinaColors.current
-    val appContext = LocalContext.current
-    var focusY by remember { mutableStateOf<Float?>(null) }
-    PlainPage(title = "Phone control", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
-        Surface(color = c.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-            Column(Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(if (state.phoneReady) c.ok else c.warnSolid))
-                    Spacer(Modifier.width(10.dp))
-                    Text(if (state.phoneReady) "Shiina can use this phone" else "Shiina can’t use this phone yet", style = ShiinaType.BodyStrong, color = c.ink)
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(if (state.phoneReady) "Connected" else "Finish setup to let Shiina operate this phone.", style = ShiinaType.Caption, color = c.ink3)
-                if (!state.phoneReady) {
-                    Spacer(Modifier.height(10.dp))
-                    Box(Modifier.clip(RoundedCornerShape(10.dp)).background(c.fill).clickable { onOpenSetup() }.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                        Text("Open setup", style = ShiinaType.Caption.copy(fontWeight = FontWeight.Medium), color = c.ink)
-                    }
-                }
-            }
-        }
-        // The virtual-display panel (live frame + Turn on button) belongs on
-        // this screen; it was defined but never mounted after a refactor.
-        GroupLabel("Shiina's screen")
-        com.example.shiina.cap.phone.vdisplay.VirtualScreenPanel()
-        GroupCard(
-            modifier = Modifier.settingsFocus(SettingsFocusKey.WIRELESS, focusKey) { focusY = it },
-        ) {
-            ListRow("Wireless debugging", icon = ShiinaIcons.Link, value = DeviceExtras.wirelessLabel(DeviceExtras.wirelessDebuggingOn(appContext)), first = true) { onOpenSetup() }
-            ListRow("Start from a computer (USB)", icon = ShiinaIcons.Monitor, value = null) { onPlaceholder(Feature.COMPUTER) }
-        }
-        GroupLabel("While working")
-        GroupCard(
-            modifier = Modifier.settingsFocus(SettingsFocusKey.OPERATING_PACE, focusKey) { focusY = it },
-        ) {
-            ListRow("Operating pace", icon = ShiinaIcons.Sliders, value = state.operatingPace, first = true) { onPlaceholder(Feature.PACE) }
-        }
-        // Checklist #69/#70 (integrated): splash-skip + screen-off + recovery
-        // live here (phoneops sections, same persisted fields + credential
-        // confirmations as the old Phone operations page), replacing this
-        // page's former standalone splash switch. Pace itself lives on
-        // Phone operations; the row above deep-links to it.
-        com.example.shiina.phoneops.PhoneSplashAndScreenOffSection()
-        com.example.shiina.phoneops.PhoneRecoverySection()
-    }
-}
-
-@Composable
 fun AppearancePage(
     state: SettingsState,
     mode: ThemeMode,

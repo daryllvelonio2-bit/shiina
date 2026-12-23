@@ -215,6 +215,39 @@ class SettingsSearchTest {
         assertEquals(null, parseSettingsSearchDeepLink("https://example.com/helper"))
     }
 
+    @Test
+    fun movedSplashAndScreenOffItemsRouteToPhoneControl() {
+        // Checklist #70 (settings2 repoint): splash-skip + screen-off moved
+        // off the pace-only Phone operations page to Phone control. Entry
+        // ids/focus keys stay; only the host target changes.
+        val byId = SettingsSearchIndex.entries.associateBy { it.id }
+        assertEquals(
+            "Route.PhoneControl",
+            searchHostTarget(byId.getValue("splash_skip").destination),
+        )
+        assertEquals(
+            "Route.PhoneControl",
+            searchHostTarget(byId.getValue("lock_screen_tasks").destination),
+        )
+        assertEquals(
+            "Route.PhoneControl",
+            searchHostTarget(byId.getValue("lock_screen_credential").destination),
+        )
+        // Pace stays on Phone operations.
+        assertEquals(
+            "Route.PhoneOps",
+            searchHostTarget(byId.getValue("operating_pace").destination),
+        )
+        val index = SETTINGS_DESTINATION_INDEX.associateBy { it.page }
+        assertEquals("Route.PhoneOps", index.getValue(SettingsPage.PhoneOps).hostTarget)
+        assertEquals("Route.AppPace", index.getValue(SettingsPage.AppPace).hostTarget)
+        // The moved focus pair resolves to the same entry id as before.
+        assertEquals(
+            "splash_skip",
+            parseSettingsSearchDeepLink("shiina://settings/phoneops?focus=splash_skip")?.id,
+        )
+    }
+
     // ------------------------------------------------------------ page-index filter
 
     @Test

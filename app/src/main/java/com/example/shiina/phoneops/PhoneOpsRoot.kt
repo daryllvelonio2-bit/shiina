@@ -15,6 +15,7 @@ import com.example.shiina.settings.PhoneOpsPrefs
 import com.example.shiina.settings.RecoveryMode
 import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.settings.SettingsState
+import com.example.shiina.settings2.SettingsFocusKey
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -22,6 +23,7 @@ import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.RadioRow
 import com.example.shiina.ui.components.ValueTone
+import com.example.shiina.ui.components.settingsFocus
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 
@@ -57,6 +59,7 @@ fun PhoneOpsRoot(
     state: SettingsState,
     onBack: () -> Unit,
     onOpenAppPace: (() -> Unit)? = null,
+    focusKey: String? = null,
 ) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
@@ -66,6 +69,7 @@ fun PhoneOpsRoot(
         mutableStateOf(PhoneOpsPrefs.getPaceOverrides(context).associate { it.pkg to it.pace })
     }
     var query by remember { mutableStateOf("") }
+    var focusY by remember { mutableStateOf<Float?>(null) }
     val shown = apps.filter {
         query.isBlank() || it.label.contains(query, ignoreCase = true) || it.pkg.contains(query, ignoreCase = true)
     }
@@ -84,9 +88,11 @@ fun PhoneOpsRoot(
         PhoneOpsPrefs.setAppPace(context, pkg, next)
     }
 
-    PlainPage(title = "Phone operations", onBack = onBack) {
+    PlainPage(title = "Phone operations", onBack = onBack, focusKey = focusKey, focusTargetY = focusY) {
         GroupLabel("Operating pace")
-        GroupCard {
+        GroupCard(
+            modifier = Modifier.settingsFocus(SettingsFocusKey.OPERATING_PACE, focusKey) { focusY = it },
+        ) {
             PhoneOpsPrefs.PACE_LABELS.forEachIndexed { idx, label ->
                 RadioRow(label, null, selected = pace == label, plain = true) {
                     pace = label
@@ -144,12 +150,17 @@ fun PhoneOpsRoot(
  * [PhoneOpsPrefs] recovery field, unchanged.
  */
 @Composable
-fun PhoneRecoverySection() {
+fun PhoneRecoverySection(
+    focusKey: String? = null,
+    onFocusPosition: (Float) -> Unit = {},
+) {
     val context = LocalContext.current
     var recovery by remember(context) { mutableStateOf(PhoneOpsPrefs.getRecoveryMode(context)) }
 
     GroupLabel("If the lock screen cannot be handled")
-    GroupCard {
+    GroupCard(
+        modifier = Modifier.settingsFocus(SettingsFocusKey.LOCK_SCREEN_TASKS, focusKey, onFocusPosition),
+    ) {
         recoveryRowLabel(RecoveryMode.PAUSE_ASK).let { label ->
             RadioRow(label, "Pause the task and ask you when the screen cannot be handled.", selected = recovery == RecoveryMode.PAUSE_ASK, plain = true) {
                 recovery = RecoveryMode.PAUSE_ASK

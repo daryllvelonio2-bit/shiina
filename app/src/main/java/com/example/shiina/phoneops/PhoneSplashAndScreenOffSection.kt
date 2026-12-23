@@ -28,12 +28,14 @@ import com.example.shiina.settings.DeviceAccess
 import com.example.shiina.settings.PhoneOpsPrefs
 import com.example.shiina.settings.ScreenOffChecker
 import com.example.shiina.settings.SettingsPrefs
+import com.example.shiina.settings2.SettingsFocusKey
 import com.example.shiina.setup.rememberPhoneChecks
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.components.ValueTone
+import com.example.shiina.ui.components.settingsFocus
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 
@@ -53,7 +55,10 @@ import com.example.shiina.ui.theme.ShiinaType
  * shows modal over the host page, never as a buried sub-flow.
  */
 @Composable
-fun PhoneSplashAndScreenOffSection() {
+fun PhoneSplashAndScreenOffSection(
+    focusKey: String? = null,
+    onFocusPosition: (Float) -> Unit = {},
+) {
     val context = LocalContext.current
     val c = LocalShiinaColors.current
     var skipAds by remember(context) { mutableStateOf(SettingsPrefs.getSkipSplashAds(context)) }
@@ -67,7 +72,9 @@ fun PhoneSplashAndScreenOffSection() {
 
     // Skip splash ads — same persisted field as the old PhoneOps row and the
     // Feature.SKIP_ADS toggle page (#93 alias, unchanged).
-    GroupCard {
+    GroupCard(
+        modifier = Modifier.settingsFocus(SettingsFocusKey.SPLASH_SKIP, focusKey, onFocusPosition),
+    ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -88,8 +95,12 @@ fun PhoneSplashAndScreenOffSection() {
 
     // Screen off and locked — wake switch, credential row, battery/lock-screen
     // readiness rows. Copy and persistence identical to the old page.
+    // LOCK_SCREEN_TASKS anchors the wake row; LOCK_SCREEN_CREDENTIAL anchors
+    // the credential row below (same hosts, both moved with this section).
     GroupLabel("Screen off and locked")
-    GroupCard {
+    GroupCard(
+        modifier = Modifier.settingsFocus(SettingsFocusKey.LOCK_SCREEN_TASKS, focusKey, onFocusPosition),
+    ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -110,6 +121,9 @@ fun PhoneSplashAndScreenOffSection() {
                 UnlockSwitch.setEnabled(context, it)
             })
         }
+        Box(
+            Modifier.settingsFocus(SettingsFocusKey.LOCK_SCREEN_CREDENTIAL, focusKey, onFocusPosition),
+        ) {
         ListRow(
             "Auto-unlock credential",
             subtitle = if (readiness.secure) {
@@ -121,6 +135,7 @@ fun PhoneSplashAndScreenOffSection() {
             valueTone = if (readiness.secure && wake && readiness.unlockConfigured) ValueTone.Ok else ValueTone.Plain,
             first = false,
         ) { if (readiness.secure) unlocking = true }
+        }
         ListRow(
             "While the screen is off",
             subtitle = "Battery-unrestricted keeps Shiina's helper alive with the screen off.",

@@ -283,6 +283,9 @@ object SettingsSearchIndex {
             aliases = listOf("helper", "wireless debugging", "usb debugging", "adb"),
         ),
         inPage(SettingsPage.PhoneOps, SettingsFocusKey.SHIZUKU, "Shizuku", listOf("Phone control", "Phone connection"), SettingsRequirement.Recovery),
+        // Checklist #70 (settings2 repoint): splash-skip and the screen-off
+        // group moved off the pace-only Phone operations page to Phone
+        // control; these entries keep their ids/focus keys and land there.
         inPage(SettingsPage.PhoneOps, SettingsFocusKey.SPLASH_SKIP, "Skip splash ads", listOf("Phone control")),
         inPage(SettingsPage.PhoneOps, SettingsFocusKey.LOCK_SCREEN_TASKS, "Screen-off tasks", listOf("Phone control", "Screen off and lock screen")),
         inPage(SettingsPage.PhoneOps, SettingsFocusKey.LOCK_SCREEN_CREDENTIAL, "Lock-screen credential", listOf("Phone control", "Screen off and lock screen")),

@@ -43,14 +43,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.example.shiina.BuildConfig
 import com.example.shiina.device.DeviceProfiles
 import com.example.shiina.settings.DeviceAccess
-import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.settings.SettingsState
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.ProgressDots
 import com.example.shiina.ui.components.ShiinaButton
-import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
@@ -855,66 +853,12 @@ fun diagnosticsText(context: Context, state: SettingsState, checks: PhoneChecks,
 }
 
 // ---------------------------------------------------------------------------
-// P103: PhoneControlSection — embeddable live phone-control rows for the
-// Settings Phone control page (SettingsScreens.kt is another agent's file;
-// embed this section there). All values come from DeviceAccess, live.
-// Permission switches are consolidated on the Permissions page.
+// PhoneControlSection was retired (#69): phonecontrol/PhoneControlRoot owns
+// the status page (same live checks above), and the splash/screen-off group
+// lives in phoneops/PhoneSplashAndScreenOffSection. Kept helpers below are
+// unchanged.
 // ---------------------------------------------------------------------------
 
-@Composable
-fun PhoneControlSection(
-    state: SettingsState,
-    onOpenSetup: () -> Unit,
-    onOpenWireless: () -> Unit = onOpenSetup,
-    onOpenAccessibility: (() -> Unit)? = null,
-) {
-    val c = LocalShiinaColors.current
-    val context = LocalContext.current
-    val checks = rememberPhoneChecks()
-    var skipAds by remember(context) { mutableStateOf(SettingsPrefs.getSkipSplashAds(context)) }
-
-    Surface(color = c.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(if (state.phoneReady) c.ok else c.warnSolid))
-                Spacer(Modifier.width(10.dp))
-                Text(if (state.phoneReady) "Shiina can use this phone" else "Shiina can't use this phone yet", style = ShiinaType.BodyStrong, color = c.ink)
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(if (state.phoneReady) "Connected" else "Finish setup to let Shiina operate this phone.", style = ShiinaType.Caption, color = c.ink3)
-            if (!state.phoneReady) {
-                Spacer(Modifier.height(10.dp))
-                Box(Modifier.clip(RoundedCornerShape(10.dp)).background(c.fill).clickable { onOpenSetup() }.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                    Text("Open setup", style = ShiinaType.Caption.copy(fontWeight = FontWeight.Medium), color = c.ink)
-                }
-            }
-        }
-    }
-    // Permission switches (accessibility, overlay, battery, notification
-    // access) live only on the Permissions page now; this section keeps
-    // just the connection status and the wireless-debugging transport.
-    GroupCard {
-        ListRow(
-            "Wireless debugging",
-            value = when (checks.wirelessDebugging) {
-                true -> "On"; false -> "Off"; null -> "Not on this phone"
-            },
-            valueTone = when (checks.wirelessDebugging) {
-                true -> ValueTone.Ok; false -> ValueTone.Warn; null -> ValueTone.Plain
-            },
-            first = true,
-        ) { if (wirelessDebuggingSupported(checks)) onOpenWireless() }
-    }
-    GroupCard {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Skip splash ads", style = ShiinaType.Body, color = c.ink)
-                Text("When you open an app yourself, Shiina taps Skip", style = ShiinaType.Caption, color = c.ink3)
-            }
-            ShiinaSwitch(skipAds, { skipAds = it; SettingsPrefs.setSkipSplashAds(context, it) })
-        }
-    }
-}
-
-// Screen-off readiness rows were removed: PhoneOpsScreen owns that group,
-// and the battery/accessibility switches themselves live on Permissions.
+// Screen-off readiness rows were removed: phoneops/PhoneSplashAndScreenOffSection
+// owns that group (mounted on Phone control, #69/#70), and the
+// battery/accessibility switches themselves live on Permissions.
