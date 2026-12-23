@@ -59,18 +59,22 @@ class ShiinaInCallService : InCallService() {
         CallStateHolder.audioRouteRequest = { route ->
             runCatching { setAudioRoute(route); true }.getOrDefault(false)
         }
+        CallStateHolder.muteRequest = { muted ->
+            runCatching { setMuted(muted); true }.getOrDefault(false)
+        }
         return super.onBind(intent)
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         cancelPendingAnswers()
         CallStateHolder.audioRouteRequest = null
+        CallStateHolder.muteRequest = null
         CallStateHolder.onServiceUnbound()
         return super.onUnbind(intent)
     }
 
-    override fun onAudioStateChanged(audioState: Call.AudioState) {
-        super.onAudioStateChanged(audioState)
+    override fun onCallAudioStateChanged(audioState: android.telecom.CallAudioState) {
+        super.onCallAudioStateChanged(audioState)
         CallStateHolder.onAudioStateChanged(audioState)
     }
 

@@ -100,8 +100,8 @@ object CallStateHolder {
         _current.update { call.toLive(stateOf(it)) }
     }
 
-    /** IMP-141: audio route/muteきました from Telecom's audio-state callback. */
-    internal fun onAudioStateChanged(audioState: Call.AudioState) {
+    /** IMP-141: audio route/mute mirrored from Telecom's audio-state callback. */
+    internal fun onAudioStateChanged(audioState: android.telecom.CallAudioState) {
         _current.update { cur ->
             cur?.copy(
                 audioRoute = audioState.route,
@@ -122,10 +122,13 @@ object CallStateHolder {
         return audioRouteRequest?.invoke(route) == true
     }
 
-    /** Mute/unmute the live call's microphone (Call.setMuted is public). */
+    /** Mute/unmute the live call's microphone via the bound service
+     *  (InCallService.setMuted is the public API; Call has no mute). */
+    @Volatile var muteRequest: ((Boolean) -> Boolean)? = null
+
     fun setMuted(muted: Boolean): Boolean {
-        val call = liveTelecomCall ?: return false
-        return runCatching { call.mute(muted); true }.getOrDefault(false)
+        if (liveTelecomCall == null) return false
+        return muteRequest?.invoke(muted) == true
     }
 
     internal fun onCallRemoved(call: Call) {
