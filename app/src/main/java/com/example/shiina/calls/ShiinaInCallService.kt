@@ -26,8 +26,8 @@ import androidx.core.content.ContextCompat
  * stays empty, and the settings checklist reports "not default dialer"
  * honestly instead of pretending calls are being handled.
  *
- * BLOCKED (needs host): manifest registration as the default-dialer
- * InCallService + the `BIND_INCALL_SERVICE` permission (see file report);
+ * Manifest registration (default-dialer InCallService +
+ * `BIND_INCALL_SERVICE` permission) landed in `AndroidManifest.xml`;
  * answering also needs the runtime `ANSWER_PHONE_CALLS` grant. Audio
  * route/mute (IMP-141) are mirrored into [CallStateHolder] from
  * onAudioStateChanged and applied via setAudioRoute/setMuted here.

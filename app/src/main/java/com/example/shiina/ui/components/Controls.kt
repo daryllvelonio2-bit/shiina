@@ -487,7 +487,7 @@ fun ShiinaButton(
     ) {
         Text(
             text,
-            style = if (large) ShiinaType.Body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) else ShiinaType.Caption.copy(fontSize = androidx.compose.ui.unit.TextUnit.Unspecified),
+            style = if (large) ShiinaType.Body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) else ShiinaType.Label,
             color = c.surface,
         )
     }

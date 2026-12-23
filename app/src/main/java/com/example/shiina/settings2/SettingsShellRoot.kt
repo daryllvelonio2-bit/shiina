@@ -224,7 +224,7 @@ fun SettingsShellRoot(
                         subtitle = if (entry.mounted) {
                             listOfNotNull(
                                 entry.path.takeIf { it.isNotBlank() },
-                                "${entry.page.name} · ${entry.hostTarget} · ${entry.deepLink}",
+                                entry.deepLink,
                             ).joinToString(" · ")
                         } else {
                             "Not wired — ${entry.blocker}"

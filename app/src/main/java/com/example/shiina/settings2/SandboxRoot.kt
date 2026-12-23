@@ -25,9 +25,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * P227 Sandbox destination — settings2 root (UNWIRED: no host caller mounts
- * `SandboxRoot` yet; the live Sandbox destination is `Feature.RUNTIME` ->
- * `RuntimePage` in `settings/FeaturePages.kt`, host-owned).
+ * P227 Sandbox destination — settings2 root. Mounted by `ShiinaApp` as
+ * `Route.Sandbox`; the legacy `Feature.RUNTIME` ->
+ * `RuntimePage` in `settings/FeaturePages.kt` stays as the alias door.
  *
  * The sandbox-port presence check below names the real app port class,
  * `com.example.shiina.files.SandboxPortImpl` (`files/SandboxPortImpl.kt`),
