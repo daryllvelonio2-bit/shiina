@@ -92,7 +92,7 @@ fun KeepAliveRoot(onBack: () -> Unit) {
             style = ShiinaType.Hint,
             color = c.ink3,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-
+        )
 
         GroupLabel("Live state")
         GroupCard {
