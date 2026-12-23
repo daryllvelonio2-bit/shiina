@@ -557,13 +557,13 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: suggestions must stay derived from saved providers only (already true).
   - Priority: Low — content is fine.
 
-- [ ] 56. Advanced model settings — `Feature.ADVANCED_MODEL` → `AdvancedModelPage` (`settings/FeaturePages.kt`)
+- [x] 56. Advanced model settings — `Feature.ADVANCED_MODEL` → `AdvancedModelPage` (`settings/FeaturePages.kt`)  <!-- done: fold-in #56; Vision/Light radios gone — Models group rows link to the one role picker (RolePickerPage via FeaturePage.onOpenRole → Route.RolePicker, same rows/values as the Models hub: vision = state.visionChoice live, blank→"Use main model"; light = SettingsPrefs.lightModel, null→"Use main model"); full thinking-effort radios kept (all 8 global levels incl. none) with precedence stated on the page (per-chat +sheet pick for next task only > this global default > model's own default; Vision/Light use their picker efforts); pace radios + honesty note kept (ChatLoopRunner still does not read pace); persona link kept (#77); temperature row kept as the honest no-key/no-consumer explanation (no faked control); no new persistence keys/formats (visionChoice/lightModel/global_effort unchanged), no core change -->
   - Purpose: light model, thinking effort, backup models, temperature.
-  - Current flow: separate page reached from the hub's "Advanced settings" row, editing the same quantities the hub roles (#53) and composer thinking chip (#7) also touch.
-  - Friction: split-brain — reasoning effort lives in three homes (this page, composer dialog, role defaults); light/backup picks are roles in everything but name yet live outside the role system.
-  - 1-step candidate: fold light + backup into the role system (#53 with Light already present as a role string) and keep only temperature/effort here, labeled as defaults the composer can override per chat.
-  - Risk/decision needed: per-chat effort override precedence must be stated on the page before merging.
-  - Priority: Med — three homes for one concept confuses power users most.
+  - Current flow: separate page reached from the hub's "Advanced settings" row; Persona link (#77), role-picker links for Vision/Light (#56), pace radios, full global-effort radios with stated precedence, temperature explained-not-faked.
+  - Friction: none remaining in-page; backup chain stays derived (ProviderStore.fallbackChain), never a stored picker.
+  - 1-step candidate: done — light + vision folded into the role system; only temperature/effort defaults remain here. <!-- backup/temp deferred: no stored backup pick or temperature key exists to fold; adding either is a persistence decision, not a page edit -->
+  - Risk/decision needed: per-chat effort override precedence is now stated on the page (per-chat > global > model default; per-role overrides per role).
+  - Priority: Med — addressed.
 
 - [x] 57. Image model — `Feature.IMAGE_MODEL` → `ImageModelPage` (`media/MediaModelPages.kt`)
   - Purpose: pick (or none) the image generation model/service.

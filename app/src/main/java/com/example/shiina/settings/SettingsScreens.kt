@@ -443,8 +443,15 @@ fun AdvancedSettings(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
         }
         GroupLabel("Other")
         GroupCard(note = "Proxy applies to model and web requests.") {
-            ListRow("Network proxy", icon = ShiinaIcons.Globe, value = SettingsPrefs.getNetworkProxy(LocalContext.current) ?: "Not set", first = true) { onPlaceholder(Feature.PROXY) }
-            ListRow("Developer options", icon = ShiinaIcons.Sliders, value = if (SettingsPrefs.getDeveloperOptions(LocalContext.current)) "On" else "Off") { onPlaceholder(Feature.DEV) }
+            // Checklist #64: reuse the appContext already read above instead
+            // of a second LocalContext.current per row. The values stay
+            // SettingsPrefs reads (cached snapshot, refreshed on every
+            // save) — NOT state.*: the proxy editor (FeaturePages
+            // TextPrefPage) writes via SettingsPrefs.setNetworkProxy, which
+            // bypasses SettingsState.update, so the state snapshot would
+            // show the pre-edit value on return.
+            ListRow("Network proxy", icon = ShiinaIcons.Globe, value = SettingsPrefs.getNetworkProxy(appContext) ?: "Not set", first = true) { onPlaceholder(Feature.PROXY) }
+            ListRow("Developer options", icon = ShiinaIcons.Sliders, value = if (SettingsPrefs.getDeveloperOptions(appContext)) "On" else "Off") { onPlaceholder(Feature.DEV) }
             ListRow("Environment variables", subtitle = "Sealed values for scripts and tools", icon = ShiinaIcons.Sliders) { onPlaceholder(Feature.ENV_VARS) }
         }
     }
