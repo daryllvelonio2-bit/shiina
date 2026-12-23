@@ -10,7 +10,11 @@ import com.example.shiina.core.learn.memory.RecordScope
  * Move = cut to the in-memory clipboard; Paste = move into this folder
  * (another scope/folder allowed). Clipboard lives here (survives
  * navigation, not process death) so a cut in one home pastes in the
- * other.
+ * other. Folder cut/paste is inline: the former folder page's
+ * "Paste to session…" picker dialog is replaced by the inline
+ * [MoveToMenuItems] session list on the ⋯ menu — picking a session
+ * pastes the cut there directly; "Paste here" pastes into the current
+ * scope/folder.
  */
 object MemoryClipboard {
     sealed interface Cut {

@@ -5,6 +5,14 @@ work from this list top-down. Paths are relative to
 `app/src/main/java/com/example/shiina/` unless noted. Every section names
 its route/screen plus the file/composable evidence behind the claim.
 
+Memory (#45/#46) storage wording: the live store is plaintext SQLite
+at `memory/memory.db` inside the backup-excluded `memory/` directory
+(`backup_rules.xml` + `data_extraction_rules.xml` exclude `file/memory`
+and the legacy root-level `memory.db*` from both cloud backup and
+device transfer; the sealed blobs beside it are AES-GCM). The page
+footer says only "excluded from cloud backup" — honest for live
+records, which never enter cloud backup or D2D transfer.
+
 Audited: 108 features · Simplifiable: 68 · Already minimal: 40
 
 ## Coverage note
@@ -460,7 +468,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
 
 ## Memory
 
-- [x] 45. Memory root — `Feature.MEMORY` → `MemoryRoot`/`MemoryScreen` (`memory/MemoryScreen.kt`): one page, segmented Memories / Inbox (count badge) / Auto-saved tabs; scope moves are inline `Move…` menus on each row (Global + session list in place, never a picker dialog); the former stacked PendingInboxSection is now the Inbox tab, auto-saved its own tab; Add/Edit merged into one `MemoryEditDialog`; deny/forget/clear confirms and the "You said: …" source quote kept on every row  <!-- done: dedupe #45/#46; Knowledge #29 learned-note approvals are a separate store (`AppKnowledgeFiles`) and stay there — this page is the one home for memory-record approvals (inbox) -->
+- [x] 45. Memory root — `Feature.MEMORY` → `MemoryRoot`/`MemoryScreen` (`memory/MemoryScreen.kt`): one page, segmented Memories / Inbox (count badge) / Auto-saved tabs; scope moves are inline `Move…` menus on each row (Global + session list in place, never a picker dialog); the former stacked PendingInboxSection is now the Inbox tab, auto-saved its own tab; Add/Edit merged into one `MemoryEditDialog`; deny/forget/clear confirms kept; source quote + confidence labels kept on every row — Memories tab shows the `MemoryItem` source quote ("You said: …") + status/pinned/updated meta, and the Inbox / Auto-saved / scoped-folder rows now re-read each record's stored quote ("You said: …") and show `confidence NN%` whenever the stored confidence is below 1.0 (full 1.0 user-written records show nothing extra, as before)  <!-- done: dedupe #45/#46; Knowledge #29 learned-note approvals are a separate store (`AppKnowledgeFiles`) and stay there — this page is the one home for memory-record approvals (inbox) -->
   - Purpose: view, add, edit, approve and forget what Shiina remembers.
   - Current flow: "Search memories" field; category picker; Add/Edit dialogs ("Write one yourself"); Pending inbox ("Shiina noticed a few things…", Keep in session, Move to Global/Session…, Deny, session picker, "You said: …" quote); auto-saved items ("Auto-saved · scope"); Forget confirm; Clear all memory (double confirm).
   - Friction: five jobs on one page (recall, author, triage inbox, scope moves, wipe); the same approval decision appears here and in Knowledge (#29); moving scope requires a picker dialog per item.
@@ -468,7 +476,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: deny/forget/clear are privacy actions — keep their confirms and the source quote context.
   - Priority: High — trust-critical surface with the densest action clustering.
 
-- [x] 46. Memory folder (per-session) — `Route.MemoryFolder` → `MemoryFolderRoot` (`memory/MemoryFolderScreen.kt`) is now a thin alias mounting `MemoryRoot(initialScope = …)` (`memory/MemoryScreen.kt`): scope + folder are filters inside the one Memory page (`ScopeFilterBar` + `ScopedRecordsSection` with the former ⋯ New folder/memory, Paste here / Paste to session…, per-row Pin/Edit/Move/Rename/Delete), drawer "open session memory" lands on the same page at that session's scope; session isolation stays explicit (scope wire + folder shown on every row), "send to session" is an inline row menu, no separate folder page or dialog-within-a-dialog  <!-- done: dedupe #45/#46; former standalone `MemoryFolderRoot` page + breadcrumb drawer removed, all folder CRUD preserved as the scoped section; `MemoryClipboard` kept in `MemoryFolderScreen.kt` -->
+- [x] 46. Memory folder (per-session) — `Route.MemoryFolder` → `MemoryFolderRoot` (`memory/MemoryFolderScreen.kt`) is now a thin alias mounting `MemoryRoot(initialScope = …)` (`memory/MemoryScreen.kt`): scope + folder are filters inside the one Memory page (`ScopeFilterBar` + `ScopedRecordsSection` with the former ⋯ New folder/memory, Paste here / Paste to session…, per-row Pin/Edit/Move/Rename/Delete), drawer "open session memory" lands on the same page at that session's scope (page title names the scope: "Memory · <session title>" / "Session memory", as the former folder page did); session isolation stays explicit (scope wire + folder shown on every row, plus the stored quote and sub-1.0 confidence), "send to session" is an inline row menu, the former "Paste to session…" picker dialog is gone (its session list now pastes the cut inline from the ⋯ menu), no separate folder page or dialog-within-a-dialog  <!-- done: dedupe #45/#46; former standalone `MemoryFolderRoot` page + breadcrumb drawer removed, all folder CRUD preserved as the scoped section; `MemoryClipboard` kept in `MemoryFolderScreen.kt` -->
   - Purpose: browse/edit the memory files of one session, in folders.
   - Current flow: folder tree drawer; ⋯ menu adds folder/memory; NamePromptDialog and MemoryRecordDialog (paste text, "Paste to session…" with SessionPickerDialog); per-item Open/Move/Rename/Delete/Edit dialogs.
   - Friction: two memory homes (root #45 vs folder #46) with overlapping CRUD dialogs; session assignment is a dialog-within-a-dialog (paste → picker).

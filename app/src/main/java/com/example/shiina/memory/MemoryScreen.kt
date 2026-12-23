@@ -135,6 +135,25 @@ fun MemoryRoot(onBack: () -> Unit, initialScope: RecordScope? = null) {
     MemoryScreen(runtime = runtime, onBack = onBack, initialScope = initialScope)
 }
 
+/**
+ * Page title with the opened scope named (checklist #46): the former
+ * folder page said "Global memory" / "Session memory", so a deep link
+ * into one session must still say which scope it opened at. A session
+ * scope shows its conversation title when the store has one.
+ */
+@Composable
+private fun memoryPageTitle(initialScope: RecordScope?): String {
+    val context = LocalContext.current
+    val title = remember(context, initialScope) {
+        sessionsOf(context).firstOrNull { it.id == (initialScope as? RecordScope.Session)?.conversationId }
+            ?.title?.ifBlank { null }
+    }
+    return when (initialScope) {
+        null, RecordScope.Global -> "Memory"
+        is RecordScope.Session -> if (title != null) "Memory · $title" else "Session memory"
+    }
+}
+
 @Composable
 fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit, initialScope: RecordScope? = null) {
     val context = LocalContext.current
@@ -166,7 +185,7 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit, initialScope: Recor
             val db = runtime.storeDb()
             val sf = scopeFilter
             scopedRecords = if (sf == null) {
-                val scopes = mutableListOf(RecordScope.Global)
+                val scopes = mutableListOf<RecordScope>(RecordScope.Global)
                 runCatching {
                     com.example.shiina.chat.ConversationStore.of(context).list()
                         .forEach { scopes += RecordScope.Session(it.id) }
@@ -179,7 +198,7 @@ fun MemoryScreen(runtime: MemoryRuntime, onBack: () -> Unit, initialScope: Recor
     }
 
     PlainPage(
-        title = "Memory", onBack = onBack,
+        title = memoryPageTitle(initialScope), onBack = onBack,
         right = {
             IconButton(onClick = {
                 showSearch = !showSearch
@@ -641,6 +660,19 @@ private fun MemorySection(
     }
 }
 
+/**
+ * Confidence shown inline (checklist #45): the stored saver confidence
+ * (1.0 = user-written / fully trusted) is "· Pinned" / "· Waiting" /
+ * "· Updated" companions on the Memories-tab meta line; below 1.0 the
+ * inbox/auto-saved rows also name it ("· confidence 72%") so a low-
+ * confidence proposal is visibly less authoritative than a user quote.
+ * The stored [MemoryRecord.quote] is shown as "You said:" whenever it
+ * differs from the record body — the scoped views carry their full
+ * record, so the quote survives the merge onto the one page.
+ */
+private fun confidenceLabel(confidence: Double): String? =
+    if (confidence >= 0.999) null else "confidence ${(confidence * 100).toInt()}%"
+
 private fun sourceLabel(item: MemoryItem): String = when (item.source.type) {
     "user_said" -> "You said"
     "manual" -> "You wrote"
@@ -813,7 +845,10 @@ private fun MoveToMenuItems(
  * Keep in session (stays in its scope, approved), Move to Global
  * (moved then approved — moveRecord renames on collision, so the new
  * id is approved), Deny (30-day fingerprint + pending delete). The
- * source quote context stays on every row.
+ * source quote context stays on every row: the stored quote is read
+ * with the full record and shown as "You said: …" (MetaView carries no
+ * quote, so each row re-reads its record once), plus the confidence
+ * when below 1.0.
  */
 @Composable
 private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> Unit) {
@@ -821,17 +856,23 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
     val colors = LocalShiinaColors.current
     var tick by remember { mutableStateOf(0) }
     var pending by remember(tick) { mutableStateOf<List<MetaView>>(emptyList()) }
+    var quotes by remember(tick) { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var autoCount by remember(tick) { mutableStateOf(0) }
     var moveMenuFor by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(tick) {
         withContext(Dispatchers.IO) {
             val db = runtime.storeDb()
-            val scopes = mutableListOf(RecordScope.Global)
+            val scopes = mutableListOf<RecordScope>(RecordScope.Global)
             scopes += runCatching {
                 com.example.shiina.chat.ConversationStore.of(context).list()
                     .map { RecordScope.Session(it.id) }
             }.getOrDefault(emptyList())
             pending = scopes.flatMap { db.pendingFor(it) }.distinctBy { "${it.scope.wire}:${it.id}" }
+            // Source quote context per pending row (MetaView has no quote):
+            // read the full record once per row so "You said: …" survives.
+            // Keyed by scope+id: the same id can live in Global and a
+            // session scope (composite PK), so bare id would collide.
+            quotes = pending.associate { meta -> "${meta.scope.wire}:${meta.id}" to db.readRecord(meta.scope, meta.id)?.quote }
             autoCount = db.activeTagged(scopes, "auto-parked").size
         }
     }
@@ -862,11 +903,17 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
                 Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                     Text("${meta.subject}.${meta.predicate} = ${meta.obj}", style = ShiinaType.Body, color = colors.ink)
                     Spacer(Modifier.height(2.dp))
-                    Text(
-                        if ("auto-parked" in meta.tags) "Auto-parked · ${meta.scope.wire}"
-                        else "From: ${meta.scope.wire}",
-                        style = ShiinaType.Caption, color = colors.ink3,
-                    )
+                    val metaLine = buildString {
+                        append(if ("auto-parked" in meta.tags) "Auto-parked · ${meta.scope.wire}" else "From: ${meta.scope.wire}")
+                        confidenceLabel(meta.confidence)?.let { append(" · $it") }
+                    }
+                    Text(metaLine, style = ShiinaType.Caption, color = colors.ink3)
+                    quotes["${meta.scope.wire}:${meta.id}"]?.let { quote ->
+                        Text(
+                            "You said: “$quote”",
+                            style = ShiinaType.Caption, color = colors.ink3, maxLines = 2,
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = {
@@ -928,7 +975,8 @@ private fun PendingInboxSection(runtime: MemoryRuntime, onOpenAutoSaved: () -> U
  * Auto-saved: facts saved as ACTIVE memory without a tap (15 s timeout),
  * tagged `auto-parked` — listed here until the user moves them to
  * Global/Session (inline menu), keeps them (untag), or denies them
- * (30-day fingerprint). Scope moves are inline; no picker dialog.
+ * (30-day fingerprint). Scope moves are inline; no picker dialog. The
+ * stored quote + confidence ride along as on the Inbox rows.
  */
 @Composable
 private fun AutoSavedSection(runtime: MemoryRuntime) {
@@ -936,16 +984,18 @@ private fun AutoSavedSection(runtime: MemoryRuntime) {
     val colors = LocalShiinaColors.current
     var tick by remember { mutableStateOf(0) }
     var autoSaved by remember(tick) { mutableStateOf<List<MetaView>>(emptyList()) }
+    var quotes by remember(tick) { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var moveMenuFor by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(tick) {
         withContext(Dispatchers.IO) {
             val db = runtime.storeDb()
-            val scopes = mutableListOf(RecordScope.Global)
+            val scopes = mutableListOf<RecordScope>(RecordScope.Global)
             runCatching {
                 com.example.shiina.chat.ConversationStore.of(context).list()
                     .forEach { scopes += RecordScope.Session(it.id) }
             }
             autoSaved = db.activeTagged(scopes, "auto-parked")
+            quotes = autoSaved.associate { meta -> "${meta.scope.wire}:${meta.id}" to db.readRecord(meta.scope, meta.id)?.quote }
         }
     }
     if (autoSaved.isEmpty()) {
@@ -972,10 +1022,17 @@ private fun AutoSavedSection(runtime: MemoryRuntime) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                     Text("${meta.subject}.${meta.predicate} = ${meta.obj}", style = ShiinaType.Body, color = colors.ink)
                     Spacer(Modifier.height(2.dp))
-                    Text(
-                        "Auto-saved · ${meta.scope.wire}",
-                        style = ShiinaType.Caption, color = colors.ink3,
-                    )
+                    val metaLine = buildString {
+                        append("Auto-saved · ${meta.scope.wire}")
+                        confidenceLabel(meta.confidence)?.let { append(" · $it") }
+                    }
+                    Text(metaLine, style = ShiinaType.Caption, color = colors.ink3)
+                    quotes["${meta.scope.wire}:${meta.id}"]?.let { quote ->
+                        Text(
+                            "You said: “$quote”",
+                            style = ShiinaType.Caption, color = colors.ink3, maxLines = 2,
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = {
@@ -1029,7 +1086,9 @@ private fun AutoSavedSection(runtime: MemoryRuntime) {
  * page used, so a cut here pastes there and vice versa. Shown only
  * when a scope or folder filter is active (the unfiltered Memories
  * list above is the default view); otherwise it stays collapsed to a
- * single "Browse folders" row so nothing is hidden.
+ * single "Browse folders" row so nothing is hidden. Row subtitles keep
+ * the former page's context: scope wire + folder underneath, plus the
+ * stored quote ("You said: …") and confidence when below 1.0.
  */
 @Composable
 private fun ScopedRecordsSection(
@@ -1048,6 +1107,7 @@ private fun ScopedRecordsSection(
     val effectiveTick = tick + localTick
     fun refresh() { localTick++; onTick() }
     var records by remember(scope, folderFilter, effectiveTick) { mutableStateOf<List<MetaView>>(emptyList()) }
+    var quotes by remember(scope, folderFilter, effectiveTick) { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var subs by remember(scope, folderFilter, effectiveTick) { mutableStateOf<List<Pair<String, Int>>>(emptyList()) }
     var menuFor by remember { mutableStateOf<String?>(null) }
     var creatingFolder by remember { mutableStateOf(false) }
@@ -1056,12 +1116,12 @@ private fun ScopedRecordsSection(
     var deletingFolder by remember { mutableStateOf<String?>(null) }
     var deletingRecord by remember { mutableStateOf<MetaView?>(null) }
     var editingRecord by remember { mutableStateOf<MetaView?>(null) }
-    var sessionPicker by remember { mutableStateOf(false) }
 
     LaunchedEffect(scope, folderFilter, effectiveTick) {
         withContext(Dispatchers.IO) {
             val db = runtime.storeDb()
             records = db.forScope(scope, folderFilter.ifBlank { null })
+            quotes = records.associate { rec -> rec.id to db.readRecord(scope, rec.id)?.quote }
             subs = db.subfolders(scope, folderFilter)
         }
     }
@@ -1071,6 +1131,37 @@ private fun ScopedRecordsSection(
         is MemoryClipboard.Cut.Record -> "Cut: ${cut.id}"
         is MemoryClipboard.Cut.FolderCut -> "Cut folder: ${cut.folder}"
         null -> null
+    }
+
+    // Inline "Paste to session…" items (checklist #46): Global + every
+    // session in place on the ⋯ menu — picking one pastes the cut there
+    // (record → session root, folder → its path), exactly what the former
+    // SessionPickerDialog did, without the dialog.
+    @Composable
+    private fun menuForPasteToSessionItems() {
+        val cut = MemoryClipboard.cut ?: return
+        val d = db()
+        fun paste(dest: RecordScope) {
+            val c = MemoryClipboard.cut ?: return
+            when (c) {
+                is MemoryClipboard.Cut.Record -> d.moveRecord(c.from, c.id, dest, "")
+                is MemoryClipboard.Cut.FolderCut -> d.moveFolder(c.from, c.folder, dest, "")
+            }
+            MemoryClipboard.cut = null
+            menuFor = null
+            refresh()
+        }
+        DropdownMenuItem(
+            text = { Text("Paste to Global") },
+            onClick = { paste(RecordScope.Global) },
+        )
+        sessionsOf(context).forEach { conv ->
+            val s = RecordScope.Session(conv.id)
+            DropdownMenuItem(
+                text = { Text("Paste to ${scopeLabelFor(s, sessionsOf(context))}") },
+                onClick = { paste(s) },
+            )
+        }
     }
 
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
@@ -1119,11 +1210,13 @@ private fun ScopedRecordsSection(
                                 refresh()
                             }
                         })
+                        // Inline paste-to-session (checklist #46): the
+                        // session list opens in place — never the former
+                        // SessionPickerDialog. Picking a session pastes
+                        // the cut there (record keeps no folder, folder
+                        // keeps its path), same as the old picker.
+                        menuForPasteToSessionItems()
                     }
-                    DropdownMenuItem(
-                        text = { Text("Paste to session…") },
-                        onClick = { menuFor = null; sessionPicker = true },
-                    )
                 }
             }
             Text(
@@ -1179,10 +1272,18 @@ private fun ScopedRecordsSection(
                         }
                     }
                     records.forEach { rec ->
+                        val recSubtitle = buildString {
+                            append(rec.obj)
+                            append(" · ${rec.scope.wire}")
+                            if (rec.folder.isNotBlank()) append(" · ${rec.folder}")
+                            confidenceLabel(rec.confidence)?.let { append(" · $it") }
+                            if (rec.pinned) append(" · Pinned")
+                        }
+                        val recQuote = quotes[rec.id]
                         Box {
                             ListRow(
                                 title = "${rec.subject}.${rec.predicate}",
-                                subtitle = rec.obj,
+                                subtitle = recSubtitle,
                                 icon = ShiinaIcons.Doc,
                                 onClick = { editingRecord = rec },
                                 trailing = {
@@ -1208,6 +1309,13 @@ private fun ScopedRecordsSection(
                                     refresh()
                                 })
                                 DropdownMenuItem(text = { Text("Delete") }, onClick = { menuFor = null; deletingRecord = rec })
+                            }
+                            if (recQuote != null) {
+                                Text(
+                                    "You said: “$recQuote”",
+                                    style = ShiinaType.Caption, color = colors.ink3, maxLines = 2,
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                                )
                             }
                         }
                     }
@@ -1292,22 +1400,6 @@ private fun ScopedRecordsSection(
             refresh()
         }
     }
-    if (sessionPicker) {
-        SessionPickerDialog(
-            onDismiss = { sessionPicker = false },
-            onPick = { sessionId ->
-                sessionPicker = false
-                val cut = MemoryClipboard.cut ?: return@SessionPickerDialog
-                val d = db()
-                when (cut) {
-                    is MemoryClipboard.Cut.Record -> d.moveRecord(cut.from, cut.id, RecordScope.Session(sessionId), "")
-                    is MemoryClipboard.Cut.FolderCut -> d.moveFolder(cut.from, cut.folder, RecordScope.Session(sessionId), "")
-                }
-                MemoryClipboard.cut = null
-                refresh()
-            },
-        )
-    }
 }
 
 /** Subject/predicate/value editor (former folder page's MemoryRecordDialog). */
@@ -1355,38 +1447,6 @@ private fun LabeledField(label: String, value: String, onChange: (String) -> Uni
         Spacer(Modifier.height(4.dp))
         MemoryInputBox(label, value, onChange)
     }
-}
-
-@Composable
-private fun SessionPickerDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    val context = LocalContext.current
-    val colors = LocalShiinaColors.current
-    val sessions = remember(context) { com.example.shiina.chat.ConversationStore.of(context).list() }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Paste to session", style = ShiinaType.Title, color = colors.ink) },
-        text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
-                if (sessions.isEmpty()) {
-                    Text("No sessions yet.", style = ShiinaType.Body, color = colors.ink2)
-                }
-                Column {
-                    sessions.forEach { s ->
-                        Text(
-                            s.title.ifBlank { "New chat" },
-                            style = ShiinaType.Body, color = colors.ink,
-                            modifier = Modifier.fillMaxWidth()
-                                .clickable { onPick(s.id) }
-                                .padding(horizontal = 8.dp, vertical = 12.dp),
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.ink2) } },
-        containerColor = colors.surface,
-    )
 }
 
 private fun sessionsOf(context: android.content.Context): List<com.example.shiina.core.chat.ConversationRecord> =
