@@ -436,23 +436,29 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
             ContactsContract.Contacts.HAS_PHONE_NUMBER,
         )
         runCatching {
+            // IMP-028: one batched phones query for the whole page instead
+            // of a per-contact query (batched below via contactPhonesBatch).
+            val contacts = mutableListOf<Pair<String, String>>()
             appContext.contentResolver.query(
                 ContactsContract.Contacts.CONTENT_URI, projection, null, null,
                 "${ContactsContract.Contacts.DISPLAY_NAME} ASC",
             )?.use { c ->
-                while (c.moveToNext() && items.size < limit) {
-                    val id = c.getLong(0).toString()
-                    val name = c.getString(1).orEmpty()
-                    val phones = contactPhones(id)
-                    // IMP-144: name OR phone match (was AND — a number-only
-                    // or name-only query returned zero results).
-                    if (query != null && !name.contains(query, true) &&
-                        phones.none { it.first.contains(query, true) }) continue
-                    items += buildJsonObject {
-                        put("id", id)
-                        put("name", name)
-                        putJsonArray("phones") { phones.forEach { (number, type) -> addJsonObject { put("number", number); put("type", type) } } }
-                    }
+                while (c.moveToNext()) {
+                    contacts += c.getLong(0).toString() to c.getString(1).orEmpty()
+                }
+            }
+            val phonesByContact = contactPhonesBatch(contacts.map { it.first }.toSet())
+            for ((id, name) in contacts) {
+                if (items.size >= limit) break
+                val phones = phonesByContact[id].orEmpty()
+                // IMP-144: name OR phone match (was AND — a number-only
+                // or name-only query returned zero results).
+                if (query != null && !name.contains(query, true) &&
+                    phones.none { it.first.contains(query, true) }) continue
+                items += buildJsonObject {
+                    put("id", id)
+                    put("name", name)
+                    putJsonArray("phones") { phones.forEach { (number, type) -> addJsonObject { put("number", number); put("type", type) } } }
                 }
             }
         }.onFailure { e -> return failJson("phone_data_failed", e.message ?: "Contacts read failed.") }
@@ -481,6 +487,36 @@ class AndroidPhoneDataPort(private val context: Context) : PhoneDataPort {
                 while (c.moveToNext()) {
                     val number = c.getString(0).orEmpty()
                     if (number.isNotBlank()) out += number to phoneTypeName(c.getInt(1))
+                }
+            }
+        }
+        return out
+    }
+
+    /** IMP-028: all phones for [contactIds] in ONE query (chunked IN clause). */
+    private fun contactPhonesBatch(contactIds: Set<String>): Map<String, List<Pair<String, String>>> {
+        if (contactIds.isEmpty()) return emptyMap()
+        val out = mutableMapOf<String, MutableList<Pair<String, String>>>()
+        val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+            ContactsContract.CommonDataKinds.Phone.NUMBER,
+            ContactsContract.CommonDataKinds.Phone.TYPE,
+        )
+        runCatching {
+            contactIds.chunked(500).forEach { chunk ->
+                val placeholders = chunk.joinToString(",") { "?" }
+                appContext.contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI, projection,
+                    "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} IN ($placeholders)",
+                    chunk.toTypedArray(), null,
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val cid = c.getString(0).orEmpty()
+                        val number = c.getString(1).orEmpty()
+                        if (cid.isNotBlank() && number.isNotBlank()) {
+                            out.getOrPut(cid) { mutableListOf() } += number to phoneTypeName(c.getInt(2))
+                        }
+                    }
                 }
             }
         }

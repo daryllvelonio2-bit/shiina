@@ -86,11 +86,11 @@ fun PhoneSetupScreen(
     var usbAsked by rememberSaveable { mutableStateOf(false) }
     var stalledMs by remember { mutableLongStateOf(0L) }
 
-    // Poll device switches (same cadence as the onboarding wizard).
+    // IMP-002: device switches are re-read on ON_RESUME (returning from a
+    // system settings page) instead of a tight 2s Main-thread poll that ran
+    // while backgrounded. The tick still invalidates [inputs] below.
     var ticks by remember { mutableStateOf(0L) }
-    LaunchedEffect(Unit) {
-        while (true) { delay(2_000L); ticks++ }
-    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { ticks++ }
     @Suppress("UNUSED_EXPRESSION") ticks
 
     val inputs = remember(discovery, repairing, confirmed, revisit, accessibilitySkipped, stalledMs, usbAsked, accessibilityFirst, accessibilityConfirmationPending, ticks) {

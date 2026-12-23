@@ -17,6 +17,9 @@ import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 /**
  * Speech-to-text helpers shared by the voice pages (P153, regrouped by M20).
@@ -35,16 +38,68 @@ import java.io.File
  */
 
 /**
+ * IMP-024: one warm sherpa recognizer per pack directory, evicted after
+ * 5 minutes idle (daemon timer) instead of reloading the native model on
+ * every utterance. Callers must not close the returned instance; the cache
+ * owns its lifecycle. Switching the enabled pack evicts the previous entry.
+ * [release] is the onTrimMemory-style hook for the host to drop the warm
+ * model under memory pressure.
+ */
+internal object SherpaModelCache {
+    private const val IDLE_EVICT_MINUTES = 5L
+
+    @Volatile private var cachedDir: File? = null
+    @Volatile private var cachedStt: SherpaOfflineStt? = null
+    @Volatile private var evictTask: java.util.concurrent.ScheduledFuture<*>? = null
+    private val scheduler: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "sherpa-model-cache").apply { isDaemon = true } }
+    private val lock = Any()
+
+    fun get(packDir: File): SherpaOfflineStt = synchronized(lock) {
+        val existing = cachedStt
+        if (existing != null && cachedDir == packDir) {
+            armEvictionLocked()
+            return existing
+        }
+        releaseLocked()
+        val created = SherpaOfflineStt(packDir)
+        cachedDir = packDir
+        cachedStt = created
+        armEvictionLocked()
+        created
+    }
+
+    /** Drop the warm model now (memory-pressure hook). */
+    fun release() = synchronized(lock) { releaseLocked() }
+
+    private fun armEvictionLocked() {
+        evictTask?.cancel(false)
+        evictTask = scheduler.schedule({
+            synchronized(lock) { releaseLocked() }
+        }, IDLE_EVICT_MINUTES, TimeUnit.MINUTES)
+    }
+
+    private fun releaseLocked() {
+        evictTask?.cancel(false)
+        evictTask = null
+        runCatching { cachedStt?.close() }
+        cachedStt = null
+        cachedDir = null
+    }
+}
+
+/**
  * Transcribe [pcm] (16 kHz mono s16, the recorder's native rate) with the
  * enabled on-device pack (P152). Native model load is slow, hence IO.
  * Fails loudly when no pack is enabled or the pack shape is unsupported.
+ * IMP-024: reuses the warm cached recognizer instead of reloading per call.
  */
 internal suspend fun transcribeEnabledPack(context: Context, pcm: ShortArray): String {
     val enabled = VoicePacksStore.enabledPackName(context)
         ?: error("No on-device voice pack is enabled - enable one in Voice packs first.")
     val packDir = File(VoicePacksStore.root(context), enabled)
     return withContext(Dispatchers.IO) {
-        SherpaOfflineStt(packDir).use { it.transcribe(pcm) }
+        SherpaModelCache.get(packDir).transcribe(pcm)
     }
 }
 

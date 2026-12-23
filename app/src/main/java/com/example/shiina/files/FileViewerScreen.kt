@@ -608,6 +608,17 @@ private fun TextViewer(file: File, markdown: Boolean) {
             )
         }
         val scroll = rememberScrollState()
+        // IMP-086: scroll the active Find match into view. The highlighted
+        // Text reports its layout; approximate the match line from the
+        // captured result and animate the column scroll to it.
+        var textLayout by remember(file.absolutePath) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+        LaunchedEffect(current, matches, textLayout) {
+            val layout = textLayout ?: return@LaunchedEffect
+            val range = matches.getOrNull(current) ?: return@LaunchedEffect
+            val line = layout.getLineForOffset(range.first)
+            val y = layout.getLineTop(line).toInt().coerceAtLeast(0)
+            runCatching { scroll.animateScrollTo(y) }
+        }
         if (editing) {
             // IMP-172 editor surface: monospace text field over the same
             // scroll area; Save writes it back atomically (above).
@@ -636,6 +647,7 @@ private fun TextViewer(file: File, markdown: Boolean) {
                 Text(
                     highlighted(text, matches, current),
                     style = ShiinaType.Body.copy(color = c.ink),
+                    onTextLayout = { textLayout = it },
                 )
             }
             Spacer(Modifier.height(32.dp))

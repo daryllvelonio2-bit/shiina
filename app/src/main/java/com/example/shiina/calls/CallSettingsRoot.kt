@@ -104,18 +104,14 @@ fun CallSettingsRoot(
 
 /** System phone-account / default-phone-app settings (the gear, P162). */
 fun openPhoneSettings(context: Context) {
-    val intent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    runCatching { context.startActivity(intent) }.onFailure {
-        runCatching {
-            context.startActivity(
-                Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    putExtra(TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME, context.packageName)
-                }
-            )
+    // IMP-093: prefer the RoleManager ROLE_DIALER request dialog.
+    runCatching {
+        context.startActivity(dialerRoleIntent(context).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+    }.onFailure {
+        val intent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        runCatching { context.startActivity(intent) }
     }
 }
 
@@ -124,6 +120,24 @@ fun defaultDialerIntent(context: Context): Intent =
     Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).apply {
         putExtra(TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME, context.packageName)
     }
+
+/**
+ * IMP-093: RoleManager dialer-role request (API 29+), falling back to the
+ * legacy TelecomManager intent / default-apps settings when the role is
+ * unavailable. Prefers RoleManager.ROLE_DIALER so the system dialog names
+ * Shiina directly instead of dropping the user in a generic list.
+ */
+fun dialerRoleIntent(context: Context): Intent {
+    val rm = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+        context.getSystemService(Context.ROLE_SERVICE) as? android.app.role.RoleManager
+    } else {
+        null
+    }
+    if (rm != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_DIALER)) {
+        return rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_DIALER)
+    }
+    return defaultDialerIntent(context)
+}
 
 /** `tel:` dial intent for hosts that delegate dialling to the system dialer. */
 fun telDialIntent(number: String): Intent =
@@ -135,6 +149,15 @@ private fun ReadinessSection(onOpenPersona: () -> Unit, onOpenAudioCheck: () -> 
     val c = LocalShiinaColors.current
     val appContext = context.applicationContext
     var tick by remember { mutableStateOf(0) }
+    // IMP-093: refresh the checklist on resume (returning from the role dialog).
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) tick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val checklist = remember(tick) { CallStateHolder.checklist(appContext) }
     val boundState by CallStateHolder.serviceBound.collectAsState()
     val liveCall by CallStateHolder.current.collectAsState()

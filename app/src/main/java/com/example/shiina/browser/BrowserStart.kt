@@ -3,6 +3,8 @@ package com.example.shiina.browser
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
+import java.util.Optional
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -365,7 +367,13 @@ private fun favoriteLabel(title: String, url: String): String {
     return if (text.length > 26) host.ifBlank { text } else text
 }
 
-private val faviconCache = mutableMapOf<String, Bitmap?>()
+// IMP-020: bounded LRU with negative caching. A null value (Optional.empty)
+// records "this host has no usable icon" so repeat visits do not re-fetch.
+// 256 KB cap counts decoded bitmap bytes so retained icons stay small.
+private val faviconCache: LruCache<String, Optional<Bitmap>> = object : LruCache<String, Optional<Bitmap>>(256 * 1024) {
+    override fun sizeOf(key: String, value: Optional<Bitmap>): Int =
+        value.orElse(null)?.let { it.byteCount.coerceAtLeast(1) } ?: 1
+}
 
 /** The site's own icon (its /favicon.ico), cached per host; a globe while it loads or when the site has none. */
 @Composable
@@ -386,12 +394,13 @@ private fun SiteIcon(url: String, size: androidx.compose.ui.unit.Dp) {
 private fun rememberSiteFavicon(url: String): Bitmap? {
     val host = remember(url) { browserHostOf(url) }
     var icon by remember(url) {
-        mutableStateOf(synchronized(faviconCache) { faviconCache[host] })
+        mutableStateOf(synchronized(faviconCache) { faviconCache.get(host)?.orElse(null) })
     }
     LaunchedEffect(host) {
         if (icon == null && host.isNotBlank()) {
+            if (synchronized(faviconCache) { faviconCache.get(host) } != null) return@LaunchedEffect
             val bmp = withContext(Dispatchers.IO) { fetchSiteFavicon(host) }
-            synchronized(faviconCache) { faviconCache[host] = bmp }
+            synchronized(faviconCache) { faviconCache.put(host, Optional.ofNullable(bmp)) }
             icon = bmp
         }
     }

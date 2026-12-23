@@ -149,6 +149,10 @@ class MemoryStoreDb(
                     db.update(CREATE_TRASH)
                     db.update(CREATE_IDENTITY)
                     db.update(CREATE_FOLDERS)
+                    // IMP-032: composite indexes for the hot (scope, ...) lookups.
+                    // IF NOT EXISTS makes this a no-op after first create on
+                    // both JDBC and Android SQLite.
+                    db.update(CREATE_RECORDS_INDEXES)
                     val v = db.queryOne("SELECT value FROM meta WHERE key = 'schema'")?.get("value") as? String
                     if (v == null) {
                         db.update("INSERT INTO meta(key, value) VALUES('schema', '2')")
@@ -504,6 +508,20 @@ class MemoryStoreDb(
         index.filter { it.scope == scope.wire && it.isActive && !it.pending }
             .filter { folder == null || it.folder == folder }
             .map { it.toView() }
+    }
+
+    /**
+     * IMP-004: active, non-pending counts per scope wire in ONE grouped SQL
+     * query (the drawer used to call [forScope] per conversation, an
+     * N+1 over the in-RAM index; this keeps the drawer to a single query).
+     * Scopes with no active rows are absent (callers default to 0).
+     */
+    fun activeCountsByScope(): Map<String, Int> = synchronized(lock) {
+        runCatching {
+            db.queryAll(
+                "SELECT scope, COUNT(*) AS n FROM records WHERE is_active = 1 AND pending = 0 GROUP BY scope",
+            ).associate { (it["scope"] as? String).orEmpty() to ((it["n"] as? Number)?.toInt() ?: 0) }
+        }.getOrDefault(emptyMap())
     }
 
     /** Pending proposals in scope (saver inbox), newest first. */
@@ -870,6 +888,11 @@ private const val CREATE_RECORDS_V2 = """
         tags TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (scope, id)
     )"""
+
+/** IMP-032: indexes for the hot store lookups (scope listing, subject lookup, supersede scan). */
+private const val CREATE_RECORDS_INDEXES = """
+    CREATE INDEX IF NOT EXISTS idx_records_scope_active_pending ON records(scope, is_active, pending);
+    CREATE INDEX IF NOT EXISTS idx_records_scope_subject_predicate ON records(scope, subject, predicate)"""
 
 /**
  * v1 → v2: rebuild `records` with a composite (scope, id) primary key so the

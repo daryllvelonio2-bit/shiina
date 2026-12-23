@@ -1071,9 +1071,12 @@ fun ShiinaRoot() {
                                 withContext(Dispatchers.IO) {
                                     memoryCounts = runCatching {
                                         val db = memoryRuntime.storeDb()
-                                        conversations.list().map { rec ->
-                                            rec.id to db.forScope(com.example.shiina.core.learn.memory.RecordScope.Session(rec.id)).size
-                                        }.toMap()
+                                        // IMP-004: one batched GROUP BY scope query
+                                        // instead of one forScope() per conversation.
+                                        val counts = db.activeCountsByScope()
+                                        conversations.list().associate { rec ->
+                                            rec.id to (counts[com.example.shiina.core.learn.memory.RecordScope.Session(rec.id).wire] ?: 0)
+                                        }
                                     }.getOrDefault(emptyMap())
                                 }
                             }

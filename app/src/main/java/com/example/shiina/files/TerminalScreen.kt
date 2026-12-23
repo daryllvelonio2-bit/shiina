@@ -512,6 +512,10 @@ private fun TerminalTabSession(
                 val buf = ByteArray(4096)
                 val bytes = ByteBuffer.allocate(8192)
                 val chars = CharBuffer.allocate(8192)
+                // IMP-017: coalesce bursty output into 16ms snapshot
+                // publications instead of recomposing per 4KB read chunk.
+                var pendingSnap: TermSnapshot? = null
+                var lastPublishMs = 0L
                 fun pump(endOfInput: Boolean) {
                     bytes.flip()
                     while (true) {
@@ -520,7 +524,13 @@ private fun TerminalTabSession(
                         val text = chars.toString()
                         chars.clear()
                         if (text.isNotEmpty()) {
-                            termSnapshot = emulator.feed(text)
+                            pendingSnap = emulator.feed(text)
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastPublishMs >= 16L) {
+                                termSnapshot = pendingSnap!!
+                                pendingSnap = null
+                                lastPublishMs = nowMs
+                            }
                             // Terminal queries (DA, cursor position, window
                             // size) are answered on the shell's input so
                             // TUIs that wait for them do not stall.
@@ -536,10 +546,17 @@ private fun TerminalTabSession(
                     val n = s.output.read(buf)
                     if (n < 0) {
                         pump(endOfInput = true)
+                        pendingSnap?.let { termSnapshot = it }
+                        pendingSnap = null
                         break
                     }
                     bytes.put(buf, 0, n)
                     pump(endOfInput = false)
+                    pendingSnap?.let {
+                        termSnapshot = it
+                        pendingSnap = null
+                        lastPublishMs = System.currentTimeMillis()
+                    }
                 }
             }.onFailure { shellError = it.message ?: it::class.simpleName }
         }
@@ -765,7 +782,11 @@ private fun TerminalTabSession(
         inputLine = new
     }
 
-    val termAnnotated = buildTermAnnotated(termSnapshot, ink = c.ink, surface = c.surface)
+    // IMP-017: memoize the annotated grid; a recomposition that does not
+    // change the snapshot (or theme ink/surface) reuses the parsed spans.
+    val termAnnotated = remember(termSnapshot, c.ink, c.surface) {
+        buildTermAnnotated(termSnapshot, ink = c.ink, surface = c.surface)
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().background(c.bg).navigationBarsPadding().imePadding(),

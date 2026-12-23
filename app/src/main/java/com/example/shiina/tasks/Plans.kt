@@ -40,6 +40,7 @@ import com.example.shiina.core.trigger.plansTimeline
 import com.example.shiina.core.trigger.PlanExecutionWindow
 import com.example.shiina.core.trigger.PlanRepeat
 import com.example.shiina.core.trigger.PlanValidationException
+import com.example.shiina.core.trigger.planValidationMessage
 import com.example.shiina.core.trigger.TriggerDefinition
 import com.example.shiina.core.trigger.TriggerSource
 import com.example.shiina.core.trigger.editedTrigger
@@ -190,7 +191,7 @@ fun PlanEditorDialog(
             if (next.isEmpty()) "No upcoming run computed."
             else "Next: " + next.joinToString(" · ") { formatPlanEditorTime(it, def.calendarZone ?: def.executionWindowZone ?: ZoneId.systemDefault().id) }
         }.getOrElse { e ->
-            if (e is PlanValidationException) "Fix: ${e.reason.name}" else "Preview unavailable."
+            if (e is PlanValidationException) "Fix: ${planValidationMessage(e.reason)}" else "Preview unavailable."
         }
     }
 
@@ -425,7 +426,7 @@ fun PlanEditorDialog(
                     onSaved(toStore)
                     onDismiss()
                 }.onFailure { e ->
-                    error = if (e is PlanValidationException) "Cannot save: ${e.reason.name}" else "Cannot save: ${e.message ?: e.javaClass.simpleName}"
+                    error = if (e is PlanValidationException) "Cannot save: ${planValidationMessage(e.reason)}" else "Cannot save: ${e.message ?: e.javaClass.simpleName}"
                 }
             }) { Text("Save plan", color = c.accent) }
         },

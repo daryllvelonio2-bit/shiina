@@ -448,20 +448,33 @@ object MiniAppEnabledStore {
     private fun file(context: android.content.Context) =
         java.io.File(java.io.File(context.filesDir, MiniAppsRuntime.ROOT), "ui-prefs.json")
 
-    private fun load(context: android.content.Context): MutableMap<String, Boolean> = runCatching {
-        val f = file(context)
-        if (!f.isFile) return mutableMapOf()
-        val obj = (kotlinx.serialization.json.Json.parseToJsonElement(f.readText()) as? kotlinx.serialization.json.JsonObject)
-            ?: return mutableMapOf()
-        obj.mapValues { (_, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.content?.toBoolean() ?: true }
-            .toMutableMap()
-    }.getOrDefault(mutableMapOf())
+    // IMP-022: reactive cached StateFlow so list recompositions never re-read
+    // and re-parse ui-prefs.json per row. Loaded lazily on first access;
+    // [setEnabled] updates the flow and persists. Starts as null until the
+    // first load()'s result is published.
+    private val _enabled = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Boolean>?>(null)
+    val enabledFlow: kotlinx.coroutines.flow.StateFlow<Map<String, Boolean>?> = _enabled
+
+    private fun load(context: android.content.Context): MutableMap<String, Boolean> {
+        _enabled.value?.let { return it.toMutableMap() }
+        val loaded = runCatching {
+            val f = file(context)
+            if (!f.isFile) return mutableMapOf()
+            val obj = (kotlinx.serialization.json.Json.parseToJsonElement(f.readText()) as? kotlinx.serialization.json.JsonObject)
+                ?: return mutableMapOf()
+            obj.mapValues { (_, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.content?.toBoolean() ?: true }
+                .toMutableMap()
+        }.getOrDefault(mutableMapOf())
+        _enabled.value = loaded.toMap()
+        return loaded
+    }
 
     fun isEnabled(context: android.content.Context, id: String): Boolean = load(context)[id] ?: true
 
     fun setEnabled(context: android.content.Context, id: String, enabled: Boolean) {
         val map = load(context)
         map[id] = enabled
+        _enabled.value = map.toMap()
         val f = file(context)
         f.parentFile?.mkdirs()
         val obj = kotlinx.serialization.json.buildJsonObject {

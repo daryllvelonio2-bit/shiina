@@ -91,6 +91,14 @@ object WebViewFactory {
             s.displayZoomControls = false
             s.mediaPlaybackRequiresUserGesture = false
             s.cacheMode = WebSettings.LOAD_DEFAULT
+            // IMP-052: algorithmic darkening (API 33+) / force-dark (29-32)
+            // so light-only pages stay readable in the app dark theme.
+            // API 33+ exposes isAlgorithmicDarkeningAllowed on WebSettings;
+            // below that the reflective force-dark path is unavailable in
+            // this build, so only the 33+ flag is set (graceful fallback).
+            if (Build.VERSION.SDK_INT >= 33) {
+                runCatching { s.isAlgorithmicDarkeningAllowed = true }
+            }
             // P134 desktop default: new hosts load with the desktop UA
             // unless the user picked mobile for that host (persisted).
             val host = BrowserSitePrefs.hostOf(tab.url.value)

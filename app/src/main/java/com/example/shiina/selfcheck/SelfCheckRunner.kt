@@ -79,6 +79,8 @@ data class SelfCheckRow(
     val title: String,
     val status: SelfCheckStatus,
     val detail: String,
+    /** IMP-094: one-tap fix action attached by the runner (opens the relevant system page). Null renders no action. */
+    val fixIntent: android.content.Intent? = null,
 )
 
 /**
@@ -302,7 +304,14 @@ object SelfCheckRunner {
             } else {
                 "DeviceAccess granted=${row.granted} supported=${row.supported}"
             }
-            SelfCheckRow(title = row.label, status = status, detail = detail)
+            // IMP-094: attach the one-tap fix (the same system-settings intent
+            // the Permissions page opens) so FAIL/PARTIAL rows are actionable.
+            val fix = if (status == SelfCheckStatus.FAIL || status == SelfCheckStatus.PARTIAL) {
+                row.settingsIntent
+            } else {
+                null
+            }
+            SelfCheckRow(title = row.label, status = status, detail = detail, fixIntent = fix)
         }
 
     // --- helpers ------------------------------------------------------------

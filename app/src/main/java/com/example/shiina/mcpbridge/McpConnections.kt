@@ -13,6 +13,9 @@ import com.example.shiina.diagnostics.DiagLog
 import com.example.shiina.files.AndroidFdSys
 import com.example.shiina.files.SandboxWorkspaceDirs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Closeable
 import java.util.UUID
@@ -78,13 +81,23 @@ object McpConnections {
             return McpRunConnections(emptyList(), emptyMap(), emptyList())
         }
         val store = ConversationMcpResultStore(appContext, conversationId)
+        // IMP-033: connect enabled servers concurrently (one slow server no
+        // longer serializes startup behind its full 15s budget). Results are
+        // collected in config order so connection/failure ordering is stable.
+        val outcomes = coroutineScope {
+            servers.map { server ->
+                async {
+                    val connected = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
+                        connectOne(appContext, server)
+                    }
+                    server to connected
+                }
+            }.awaitAll()
+        }
         val connections = mutableListOf<McpConnection>()
         val closeables = mutableListOf<Closeable>()
         val failures = linkedMapOf<String, String>()
-        for (server in servers) {
-            val connected = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
-                connectOne(appContext, server)
-            }
+        for ((server, connected) in outcomes) {
             if (connected == null) {
                 failures[server.id] = "timed out after ${CONNECT_TIMEOUT_MS / 1000}s connecting to ${server.endpoint}"
                 DiagLog.record("mcp_connect_failed", "${server.id} timeout")
@@ -144,7 +157,13 @@ object McpConnections {
         }
         val http = NetProxy.shared.base().newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
-            .callTimeout(20, TimeUnit.SECONDS)
+            // IMP-033: SSE streams are long-lived; the previous 20s callTimeout
+            // killed every streaming session. No call/read timeout here (the
+            // connect timeout above and the stream's own timeoutSec still bound
+            // the handshake); the HTTP (non-SSE) transport's per-call timeoutSec
+            // governs each request instead.
+            .callTimeout(0, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
             .build()

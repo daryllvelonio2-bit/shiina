@@ -122,6 +122,8 @@ class RootfsInstaller(
     private val syncSkills: suspend () -> Unit = {},
     /** After swapping the runtime, reinstall packages the user had installed: run `apk <args>` in the sandbox and return (exit code, output); no reinstall when not provided. */
     private val runApk: (suspend (List<String>) -> Pair<Int, String>)? = null,
+    /** Compressed size of the bundled archive, for IMP-019 byte progress. 0 = unknown (progress stays at step start). */
+    private val bundleBytes: () -> Long = { 0L },
 ) {
     private val fresh get() = File(dirs.root, "rootfs.new")
     private val old get() = File(dirs.root, "rootfs.old")
@@ -154,7 +156,16 @@ class RootfsInstaller(
                 for (s in STEPS.drop(STEPS.indexOf(step))) {
                     onProgress(s, PERCENT.getValue(s))
                     state.installing(s.label, PERCENT.getValue(s))
-                    run(s)
+                    // IMP-019: during Extract, stream byte-level progress
+                    // (8% to 88% of PERCENT range) from the decompressor
+                    // instead of holding at 5% for the whole unpack.
+                    val progress: (Int) -> Unit = if (s == InstallStep.Extract) { pct ->
+                        val bounded = pct.coerceIn(0, 100)
+                        val overall = (8 + bounded * 80 / 100).coerceIn(8, 88)
+                        onProgress(s, overall)
+                        state.installing(s.label, overall)
+                    } else { _ -> }
+                    run(s, progress)
                     state.markStep(s, bundle.version)
                 }
             } catch (e: CancellationException) {
@@ -189,10 +200,10 @@ class RootfsInstaller(
     /** Delete every conversation's workspace. */
     suspend fun clearWorkspaces() = dirs.exclusiveWrite { deleteReachable(dirs.work) }
 
-    private suspend fun run(s: InstallStep) {
+    private suspend fun run(s: InstallStep, extractProgress: (Int) -> Unit = {}) {
         when (s) {
             InstallStep.Check -> check()
-            InstallStep.Extract -> extractAndSwap()
+            InstallStep.Extract -> extractAndSwap(extractProgress)
             InstallStep.Configure -> configure()
             InstallStep.Skills -> syncSkills()
             InstallStep.Done -> deleteReachable(old)
@@ -202,8 +213,10 @@ class RootfsInstaller(
     /**
      * Extract to `rootfs.new`, computing the SHA-256 of the whole file as it goes; swap in only on a match (rename the old one aside first, then delete it), delete everything on a mismatch.
      * Killed midway: next time restart from extraction, deleting any leftover `rootfs.new` first.
+     * IMP-019: [extractProgress] receives 0..100 decompressed-byte progress
+     * (throttled to changed percents) while the tar is written.
      */
-    private fun extractAndSwap() {
+    private fun extractAndSwap(extractProgress: (Int) -> Unit = {}) {
         RootfsExtractor.deleteTree(fresh)
         deleteReachable(old)
         val digest = MessageDigest.getInstance("SHA-256")
@@ -211,7 +224,36 @@ class RootfsInstaller(
             DigestInputStream(BufferedInputStream(bundle.open(), 1 shl 16), digest).use { raw ->
                 // The extractor closes the stream when done reading; here we must still read the rest for the checksum, so do not let it close the raw stream
                 val keepOpen = object : FilterInputStream(raw) { override fun close() = Unit }
-                RootfsExtractor.extractTar(XZInputStream(keepOpen), fresh, maxBytes = bundle.maxBytes, maxEntries = bundle.maxEntries)
+                // IMP-019: count compressed bytes read; the xz stream is
+                // linear, so byte fraction approximates unpack progress
+                // well enough for a 5% to 88% first-run bar. The extractor
+                // reads through this counting stream.
+                val totalBytes = runCatching { bundleBytes() }.getOrNull() ?: 0L
+                var compressedRead = 0L
+                var lastPct = -1
+                val counting = object : FilterInputStream(XZInputStream(keepOpen)) {
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        val n = super.read(b, off, len)
+                        if (n > 0) {
+                            compressedRead += n.toLong()
+                            if (totalBytes > 0) {
+                                val pct = (compressedRead * 100 / totalBytes).toInt().coerceIn(0, 100)
+                                if (pct != lastPct) {
+                                    lastPct = pct
+                                    extractProgress(pct)
+                                }
+                            }
+                        }
+                        return n
+                    }
+                    override fun read(): Int {
+                        val r = super.read()
+                        if (r >= 0) compressedRead++
+                        return r
+                    }
+                }
+                RootfsExtractor.extractTar(counting, fresh, maxBytes = bundle.maxBytes, maxEntries = bundle.maxEntries)
+                extractProgress(100)
                 val buf = ByteArray(1 shl 16)
                 while (raw.read(buf) >= 0) Unit // bytes unread in the xz tail also count toward the checksum
             }
@@ -383,6 +425,7 @@ class RootfsInstaller(
                 clientScript = { runCatching { app.assets.open("sandbox/shiina").use { it.readBytes() } }.getOrNull() },
                 dnsServers = { ShiinaRunExecutor.dns(app) },
                 syncSkills = { SkillsSync.sync(dirs) },
+                bundleBytes = { BundledRuntime.BYTES },
                 runApk = { args ->
                     val network = state.networkAllowed
                     launchApk(dirs, network, if (network) SettingsPrefs.getNetworkProxy(app) ?: "" else "", args)

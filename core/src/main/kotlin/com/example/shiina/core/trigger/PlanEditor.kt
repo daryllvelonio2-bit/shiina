@@ -30,6 +30,23 @@ enum class PlanValidation {
     InvalidCallNumber,
 }
 
+/** IMP-099: plain-English copy for each [PlanValidation] reason (never the raw enum name). Pure. */
+fun planValidationMessage(reason: PlanValidation): String = when (reason) {
+    PlanValidation.MissingContent -> "Add what should happen before saving."
+    PlanValidation.ContentTooLong -> "That text is too long. Shorten it and try again."
+    PlanValidation.ConditionTooLong -> "The condition is too long. Shorten it and try again."
+    PlanValidation.ReminderWithCondition -> "A plain reminder cannot have a condition. Remove the condition or switch to a task."
+    PlanValidation.InvalidFirstTime -> "Enter the first run as yyyy-MM-dd HH:mm, for example 2026-12-20 09:00."
+    PlanValidation.TimeNotFuture -> "The first run is in the past. Pick a future date and time."
+    PlanValidation.InvalidInterval -> "Enter the interval in whole minutes, for example 60."
+    PlanValidation.InvalidClock -> "Enter times as HH:mm, separated by commas, for example 08:00, 12:30."
+    PlanValidation.InvalidZone -> "That timezone was not recognised. Use a zone like Europe/London or leave it blank for this device's zone."
+    PlanValidation.InvalidWeekdays -> "Pick at least one weekday for a weekly plan."
+    PlanValidation.InvalidCooldown -> "Enter the cooldown in whole minutes, or leave it blank."
+    PlanValidation.InvalidExecutionWindow -> "Check the run window times (HH:mm; 24:00 is allowed as the end)."
+    PlanValidation.InvalidCallNumber -> "Enter 7 to 15 digits for the preauthorized call number, optionally starting with +."
+}
+
 private val CALL_NUMBER_SEPARATORS = Regex("[ ().-]")
 private val CALL_NUMBER = Regex("\\+?[0-9]{7,15}")
 

@@ -3,6 +3,7 @@ package com.example.shiina.selfcheck
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -145,6 +146,19 @@ fun SelfCheckRoot(
                     chevron = false,
                     value = value,
                     valueTone = tone,
+                    // IMP-094: FAIL/PARTIAL rows carry a one-tap Fix action.
+                    trailing = {
+                        if ((row.status == SelfCheckStatus.FAIL || row.status == SelfCheckStatus.PARTIAL) && row.fixIntent != null) {
+                            Text(
+                                "Fix",
+                                style = ShiinaType.Caption,
+                                color = c.accent,
+                                modifier = Modifier.clickable {
+                                    runCatching { context.startActivity(row.fixIntent) }
+                                }.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    },
                 )
             }
         }

@@ -553,7 +553,14 @@ class BrowserStore private constructor(context: Context) {
                 t.webView?.clearHistory()
             }
         }
-        runCatching { WebView(app).clearCache(true) }
+        runCatching {
+            val tempWebView = WebView(app)
+            try {
+                tempWebView.clearCache(true)
+            } finally {
+                tempWebView.destroy()
+            }
+        }
     }
 
     // ---- persistence --------------------------------------------------------
