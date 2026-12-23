@@ -331,7 +331,8 @@ Task / desk cards (in the message list):
 - `Stop`, `See process ›` (→ `RunDetail`), `How it went ›` (→ `HowItWent`),
   `Take over`, `Steer queued` / Cancel steer (content-desc `Cancel steer`).
 - Message actions (long-press): Copy, Quote, Select text, Branch from here,
-  Retry, Re-ask from here, Edit, Save as task.
+  "Try again from here" (→ chooser: Send again here / New chat, edit first /
+  New chat · send again), Edit, Save as task.
 - `Scroll to bottom` (content-desc) — scroll-to-bottom FAB.
 - `Open task` (content-desc on the chevron) — opens the run.
 

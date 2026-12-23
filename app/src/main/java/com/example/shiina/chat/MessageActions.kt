@@ -21,8 +21,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -52,12 +54,17 @@ fun copyToClipboard(context: Context, text: String) {
  * shows QuoteChip above the composer (state.quoteText); Select text wraps the
  * bubble in SelectionContainer.
  *
- * - Branch (assistant turn): [ChatState.branchFromMessage] copies turns up
- *   to this one into a new conversation.
- * - Retry / Re-ask (user turn): Retry [ChatState.retryMessage] resends in
- *   place; "Re-ask from here" [ChatState.branchRetryMessage] branches
- *   before this turn and pre-fills the new chat's draft (never sends).
- * Both branch actions are hidden while a task runs or the desk is speaking.
+ * "Try again from here" (#8) is the one entry for every re-ask path; the
+ * small dialog under it keeps the exact former calls and hides the same
+ * options the flat menu hid:
+ * - User turn: "Send again here" [ChatState.retryMessage] resends in place;
+ *   "New chat, edit first" [ChatState.branchRetryMessage] branches before
+ *   this turn and pre-fills the new chat's draft (never sends).
+ * - Assistant turn: "New chat · send again" [ChatState.regenerateMessage]
+ *   branches before the answered turn and sends its words at once;
+ *   "Branch from here" [ChatState.branchFromMessage] copies turns up to
+ *   this answer into a new conversation (no send).
+ * The branch options stay hidden while a task runs or the desk is speaking.
  * "Save as task" (P89) is offered only for the user's own non-blank text and
  * opens tasks.SaveAsTaskDialog, which saves via SavedTaskStore only.
  */
@@ -72,6 +79,8 @@ fun MessageLongPress(
     var menuOpen by remember(msg.id) { mutableStateOf(false) }
     var selecting by remember(msg.id) { mutableStateOf(false) }
     var savingTask by remember(msg.id) { mutableStateOf(false) }
+    // #8: the one "Try again from here" entry opens this small chooser.
+    var showTryAgain by remember(msg.id) { mutableStateOf(false) }
     // IMP-092: transient Copy feedback (menu closes on tap, so the label
     // state lives on the long-press host until the next open).
     var copied by remember(msg.id) { mutableStateOf(false) }
@@ -119,29 +128,23 @@ fun MessageLongPress(
                     onClick = { menuOpen = false; state.editMessage(msg) },
                 )
             }
-            if (!branchBlocked && msg.role == Role.Assistant && msg.text.isNotBlank()) {
+            // #8: one entry for every re-ask path. Which buttons the dialog
+            // shows keeps the former flat-menu guards exactly (role + text
+            // + working) — only the labels and the nesting changed.
+            val canTryAgain =
+                (msg.role == Role.User && msg.text.isNotBlank()) ||
+                    (msg.role == Role.Assistant && msg.text.isNotBlank() && !branchBlocked)
+            if (canTryAgain) {
                 DropdownMenuItem(
-                    text = { Text("Regenerate") },
-                    onClick = { menuOpen = false; state.regenerateMessage(msg) },
+                    text = { Text("Try again from here") },
+                    onClick = { menuOpen = false; showTryAgain = true },
                 )
             }
-            if (!branchBlocked && msg.role == Role.Assistant) {
+            if (msg.role == Role.Assistant && !branchBlocked) {
                 DropdownMenuItem(
                     text = { Text("Branch from here") },
                     onClick = { menuOpen = false; state.branchFromMessage(msg) },
                 )
-            }
-            if (msg.role == Role.User) {
-                DropdownMenuItem(
-                    text = { Text("Retry") },
-                    onClick = { menuOpen = false; state.retryMessage(msg) },
-                )
-                if (!branchBlocked && msg.text.isNotBlank()) {
-                    DropdownMenuItem(
-                        text = { Text("Re-ask from here") },
-                        onClick = { menuOpen = false; state.branchRetryMessage(msg) },
-                    )
-                }
             }
             if (msg.role == Role.User && pendingEditAvailable(state, msg)) {
                 DropdownMenuItem(
@@ -156,6 +159,54 @@ fun MessageLongPress(
                     onClick = { menuOpen = false; savingTask = true },
                 )
             }
+        }
+        if (showTryAgain) {
+            val colors = LocalShiinaColors.current
+            AlertDialog(
+                onDismissRequest = { showTryAgain = false },
+                containerColor = colors.surface,
+                title = { Text("Try again from here", style = ShiinaType.Title, color = colors.ink) },
+                text = {
+                    Column {
+                        if (msg.role == Role.User) {
+                            Text(
+                                "Send again here — this chat keeps everything and sends your message again.",
+                                style = ShiinaType.Body,
+                                color = colors.ink2,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(onClick = { showTryAgain = false; state.retryMessage(msg) }) {
+                                Text("Send again here", color = colors.accent)
+                            }
+                            if (!branchBlocked && msg.text.isNotBlank()) {
+                                Text(
+                                    "New chat, edit first — starts a copy of this chat from before your message, with your words in the draft for you to change (nothing is sent yet).",
+                                    style = ShiinaType.Body,
+                                    color = colors.ink2,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                TextButton(onClick = { showTryAgain = false; state.branchRetryMessage(msg) }) {
+                                    Text("New chat, edit first", color = colors.accent)
+                                }
+                            }
+                        } else {
+                            Text(
+                                "New chat · send again — starts a copy of this chat from before this answer and asks the same question again right away.",
+                                style = ShiinaType.Body,
+                                color = colors.ink2,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(onClick = { showTryAgain = false; state.regenerateMessage(msg) }) {
+                                Text("New chat · send again", color = colors.accent)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { showTryAgain = false }) { Text("Close", color = colors.ink) }
+                },
+            )
         }
         if (savingTask) {
             SaveAsTaskDialog(
