@@ -581,13 +581,13 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: same key-deletion explicitness as #57.
   - Priority: Med — rides with #57.
 
-- [ ] 59. Generate image — `Feature.IMAGE_GEN` → `ImageGenRoot` (`media/ImageGenRoot.kt`)
+- [x] 59. Generate image — `Feature.IMAGE_GEN` → `ImageGenRoot` (`media/ImageGenRoot.kt`)  <!-- done: 2026-12-23, local diff — CI pending, not committed; already-minimal page (prompt + one choice + Generate) simplified in place to the #60 shape, no route/core/storage change: the Aspect Row becomes one wrapping FlowRow in its card (the #60 clip fix) so a wide aspect set stays reachable on narrow phones; the preview's double decode (handler-level lastBitmap copy + ImagePreview decode) collapses to one source — the result's own bitmap or its file decoded once in ImagePreview; the storage-path footer (filesDir/media/images.json …) and the preview/history absolute-path leaks (Image file:/<path>, date · full path) become the shared FooterNote short line + date-only rows; the null-provider empty-history wording collapses to the one "No images generated yet." line. Honest no-provider gate kept exactly (Connect an image provider card, Generate unreachable, nothing generated/saved); provider.generate(prompt, aspect, count=1), persistImageResult → MediaHistoryStore.appendImage (filesDir/media/images.json {id,prompt,path,createdAtMs}) and MediaGallerySaver save/Add-to-chat are untouched; no new persistence keys/formats. Deferred: the mounted port still aliases every Generate-image mount to the #57 saved pick — per-mount model choice is a #57 decision, not a page edit; no count/edit/reference controls (port maxCount/supportsEdit are not rendered as fake choices) -->
   - Purpose: generate an image from a prompt.
-  - Current flow: prompt field ("Describe the image…"), Aspect choice, Generate; result with revised-prompt note; History list; honest "Connect an image provider" gate when unconfigured.
-  - Friction: none found; prompt + one choice + generate is the job.
-  - 1-step candidate: already minimal — leave alone; the unconfigured gate is honest and one tap from #57.
-  - Risk/decision needed: none.
-  - Priority: Low — nothing to collapse.
+  - Current flow: prompt field ("Describe the image…"), Aspect choice (wrapping chips), Generate; result with revised-prompt note; History list; honest "Connect an image provider" gate when unconfigured.
+  - Friction: none remaining — prompt + one wrapping choice + generate is the job.
+  - 1-step candidate: done — already minimal; only the #60 parity clip fix, single decode source, and path-leak removals were needed.
+  - Risk/decision needed: none. <!-- per-mount model choice stays with the #57 saved pick; adding count/edit/reference controls is deferred (no fake choices) -->
+  - Priority: Low — addressed.
 
 - [ ] 60. Generate video — `Feature.VIDEO_GEN` → `VideoGenRoot` (`media/VideoGenRoot.kt`)
   - Purpose: generate a video from a prompt.

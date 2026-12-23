@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -35,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.model.ImageAspect
+import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.PlainPage
@@ -82,7 +84,6 @@ fun ImageGenRoot(
     var error by remember { mutableStateOf<String?>(null) }
     var history by remember(context) { mutableStateOf(MediaHistoryStore.loadImages(context)) }
     var lastResult by remember { mutableStateOf<ImageGenResult?>(null) }
-    var lastBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var savedMessage by remember { mutableStateOf<String?>(null) }
 
     // Available aspects come from the port's capabilities (core ImageCapabilities.aspects);
@@ -137,14 +138,22 @@ fun ImageGenRoot(
                 }
             }
 
+            // One Options section (#59/#60 shape): chips wrap (FlowRow) so a
+            // wide aspect set stays reachable on narrow phones instead of
+            // clipping off-screen in a Row (the #60 fix).
             GroupLabel("Aspect")
             GroupCard {
-                Row(
+                Column(
                     Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    aspects.forEach { a ->
-                        SelectChip(a.wire, selected = aspect == a) { aspect = a }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        aspects.forEach { a ->
+                            SelectChip(a.wire, selected = aspect == a) { aspect = a }
+                        }
                     }
                 }
             }
@@ -169,7 +178,6 @@ fun ImageGenRoot(
                                 error = "The image service returned no image."
                             } else {
                                 lastResult = first
-                                lastBitmap = withContext(Dispatchers.IO) { first.decodeBitmap() }
                                 // Persist a real file + history row. Bitmap-only results are
                                 // written under filesDir/media/images/; file results keep their path.
                                 val persisted = withContext(Dispatchers.IO) {
@@ -200,7 +208,7 @@ fun ImageGenRoot(
                 GroupLabel("Result")
                 GroupCard {
                     Column(Modifier.padding(16.dp)) {
-                        ImagePreview(result = result, bitmap = lastBitmap)
+                        ImagePreview(result = result)
                         if (!result.revisedPrompt.isNullOrBlank()) {
                             Spacer(Modifier.height(8.dp))
                             Text(
@@ -250,7 +258,7 @@ fun ImageGenRoot(
         GroupCard {
             if (history.isEmpty()) {
                 Text(
-                    if (provider == null) "No generated images yet." else "No images generated yet.",
+                    "No images generated yet.",
                     style = ShiinaType.Caption, color = c.ink3,
                     modifier = Modifier.padding(16.dp),
                 )
@@ -263,17 +271,17 @@ fun ImageGenRoot(
                 }
             }
         }
-        Text(
-            "History is read from filesDir/media/images.json; only rows whose file exists are shown as images.",
-            style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp),
-        )
+        FooterNote("Your generated images are saved on this device.")
     }
 }
 
 @Composable
-private fun ImagePreview(result: ImageGenResult, bitmap: Bitmap?) {
+private fun ImagePreview(result: ImageGenResult) {
     val c = LocalShiinaColors.current
-    var decoded by remember(result.file?.absolutePath, result.bitmap) { mutableStateOf(bitmap) }
+    // Single decode source (#59): the result's own bitmap, or its file decoded
+    // once off the main thread. The Generate handler no longer keeps a second
+    // lastBitmap copy of the same decode.
+    var decoded by remember(result.file?.absolutePath, result.bitmap) { mutableStateOf(result.bitmap) }
     LaunchedEffect(result.file?.absolutePath, result.bitmap) {
         if (decoded == null && result.file != null) {
             decoded = withContext(Dispatchers.IO) { result.decodeBitmap() }
@@ -294,7 +302,7 @@ private fun ImagePreview(result: ImageGenResult, bitmap: Bitmap?) {
             )
         } else {
             Text(
-                result.file?.let { "Image file:\n${it.absolutePath}" } ?: "Image preview unavailable",
+                "Image preview unavailable",
                 style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(16.dp),
             )
         }
@@ -339,7 +347,9 @@ private fun ImageHistoryRowView(row: ImageHistoryRow, onAddToChat: ((Uri) -> Uni
                     style = ShiinaType.Body, color = c.ink, maxLines = 2,
                 )
                 Text(
-                    listOf(date, row.path).filter { it.isNotBlank() }.joinToString(" · "),
+                    // #59: show the date only — the full device path was a
+                    // thumbnail-row leak and adds nothing over "missing".
+                    date,
                     style = ShiinaType.Hint, color = c.ink3, maxLines = 1,
                 )
             }
