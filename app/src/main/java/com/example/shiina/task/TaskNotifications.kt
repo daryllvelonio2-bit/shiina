@@ -421,4 +421,4 @@ class TaskNotifications(private val context: Context) {
             TaskState.Cancelled -> "Task stopped"
         }
     }
-
+}

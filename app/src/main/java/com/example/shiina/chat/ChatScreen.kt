@@ -137,7 +137,7 @@ fun ChatScreen(
         runCatching { android.net.Uri.parse(saved) }.getOrNull()?.let { uri ->
             val file = runCatching {
                 val paths = uri.pathSegments
-                    if (paths.size >= 2) java.io.File(context.cacheDir, paths.drop(1).joinToString("/")) else nullnull
+                    if (paths.size >= 2) java.io.File(context.cacheDir, paths.drop(1).joinToString("/")) else null
             }.getOrNull()
             if (file != null && file.exists()) CaptureTarget.CachedFile(file, uri)
             else CaptureTarget.PendingImage(uri)

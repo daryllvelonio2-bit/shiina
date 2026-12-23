@@ -207,18 +207,9 @@ fun AppBackground(
             val scale = ContentScale.Crop
             var imageModifier = Modifier.fillMaxSize()
             if (blurDp > 0f) {
-                imageModifier = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    // API 31+: RenderEffect blur, the platform rendering path.
-                    imageModifier.graphicsLayer {
-                        renderEffect = androidx.compose.ui.graphics.asComposeRenderEffect(android.graphics.RenderEffect.createBlurEffect(
-                            blurDp, blurDp, android.graphics.Shader.TileMode.CLAMP,
-                        ))
-                    }
-                } else {
-                    // Below API 31: Compose blur where available; Modifier.blur
-                    // itself no-ops on unsupported platforms.
-                    imageModifier.blur(blurDp.dp)
-                }
+                // Compose blur (RenderEffect-backed on API 31+ internally);
+                // no-ops on unsupported platforms.
+                imageModifier = imageModifier.blur(blurDp.dp)
             }
             if (zoom > 1f) {
                 imageModifier = imageModifier.graphicsLayer {
