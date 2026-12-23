@@ -39,6 +39,8 @@ import java.util.Locale
  * row opens [RunRecordDetail] built from the same stored fields — no prompt,
  * answer, or step data exists in the store, so none is shown or implied.
  * Empty store = [RunStatsSection]'s honest empty state, never invented runs.
+ * The list also carries the metrics aggregate ([RunMetricsSection]) nested
+ * under the same "Run statistics" umbrella via [RunStatisticsSection].
  *
  * PLAYBACK (P238): the detail screen's Playback row opens [RunPlaybackPage]
  * whenever a persisted timeline exists for the run — trace spans at
@@ -59,11 +61,12 @@ fun RunRecordsRoot(onBack: () -> Unit) {
     // (or its detail/playback sub-pages) was in the stack appear on return
     // instead of the stale first-composition snapshot.
     var tick by remember { mutableStateOf(0) }
-    DisposableEffect(LocalLifecycleOwner.current) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) tick++
         }
-        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val lifecycle = lifecycleOwner.lifecycle
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
@@ -87,9 +90,9 @@ fun RunRecordsRoot(onBack: () -> Unit) {
     }
 
     PlainPage(title = "Run records", onBack = onBack) {
-        RunStatsSection(stats)
-        Spacer(Modifier.height(8.dp))
-        RunMetricsSection()
+        // Checklist #88 followup: one statistics umbrella (records counts +
+        // metrics aggregate) instead of two stacked "Run statistics" blocks.
+        RunStatisticsSection(stats)
 
         Spacer(Modifier.height(8.dp))
         GroupLabel(

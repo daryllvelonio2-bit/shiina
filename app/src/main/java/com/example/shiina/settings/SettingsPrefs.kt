@@ -317,11 +317,12 @@ object SettingsPrefs {
      * (without re-sealing the whole document — the mirror is re-synced
      * onto disk by the next [save]/[load] via [reconcileCapsule]).
      */
-    fun setFloatingCapsule(context: Context, value: Boolean) {
+    fun setFloatingCapsule(context: Context, value: Boolean): Boolean {
         CapsuleShortcutsPrefs.setCapsuleEnabled(context, value)
         synchronized(cacheLock) {
             cachedSnapshot = (cachedSnapshot ?: SettingsSnapshot()).copy(floatingCapsule = value)
         }
+        return value
     }
 
     /**

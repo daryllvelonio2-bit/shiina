@@ -828,7 +828,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: clear-log confirm must stay.
   - Priority: Low — nothing to collapse.
 
-- [ ] 88. Run records — `Feature.RUN_RECORDS` → `RunRecordsRoot` (`runrecords/RunRecordsRoot.kt`)
+- [x] 88. Run records — `Feature.RUN_RECORDS` → `RunRecordsRoot` (`runrecords/RunRecordsRoot.kt`): one page, one "Run statistics" umbrella (`RunStatisticsSection` = records counts + `(metrics)` aggregate subsection), Stored runs list, detail, Send traces (OTLP), Playback  <!-- done: statistics dedupe #88 followup + reload-on-resume (fe5570d); former two stacked "Run statistics" / "Run statistics (metrics)" blocks are now one umbrella so the page reads as one history, both stores still read exactly as before (records.json counts/averages and run-metrics.jsonl ranges/split/export, each keeping its honest empty state), list→detail→playback flow, honest empty states and OTLP copy untouched, stores/formats/keys unchanged, no new persistence -->
   - Purpose: stored run history with detail, playback and export.
   - Current flow: records list; detail (status, duration, started/ended, model, tools, identifiers), Send traces (OTLP), Playback; honest empty state.
   - Friction: none found; read-mostly history with two exit actions.

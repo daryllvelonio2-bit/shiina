@@ -66,6 +66,22 @@ fun formatRunDuration(ms: Long): String {
 }
 
 /**
+ * Checklist #88 followup — one statistics umbrella for the Run records list:
+ * the records.json counts ([RunStatsSection]) followed by the metrics
+ * aggregate ([RunMetricsSection]) in the same scroll. Both stores are read
+ * exactly as before (records synchronously from the caller-loaded list,
+ * metrics off IO via [RunMetricsSection]); only the duplicate standalone
+ * "Run statistics (metrics)" umbrella title is gone — the metrics block now
+ * reads as the "(metrics)" subsection of this one section. Empty-state copy
+ * for each store is unchanged.
+ */
+@Composable
+fun RunStatisticsSection(stats: RunStats) {
+    RunStatsSection(stats)
+    RunMetricsSection()
+}
+
+/**
  * P238 stats section: total, counts by status, average duration — every number
  * derived from the [stats] computed over the stored records. Empty store =
  * honest empty state ("No run records yet…"), never invented runs.
@@ -162,7 +178,7 @@ fun RunMetricsSection() {
     }
     val stats = picked?.takeIf { it.isNotEmpty() }?.let(CoreRunStats::of)
 
-    GroupLabel("Run statistics (metrics)")
+    GroupLabel("(metrics)")
     GroupCard {
         RUN_METRICS_RANGES.forEachIndexed { index, (label, _) ->
             RadioRow(label, null, selected = rangeIndex == index, plain = index == 0) { rangeIndex = index }
