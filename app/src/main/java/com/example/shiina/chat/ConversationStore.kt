@@ -38,6 +38,10 @@ class ConversationStore private constructor(context: Context) {
     private var loaded = false
     private var index = ConversationIndex()
     private var lastOpenedId: String? = null
+    // IMP-025: cached drawer list snapshot. Rebuilt lazily after any
+    // mutation under [lock]; drawer opens re-read no file IO and reuse
+    // this same list instance until the store changes.
+    private var cachedList: List<ConversationRecord>? = null
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
     /** Called on the main thread after every change that alters what the drawer lists. */
@@ -48,11 +52,22 @@ class ConversationStore private constructor(context: Context) {
     /** Reads the file once, then answers from memory. Call off the main thread the first time. */
     fun load(): List<ConversationRecord> = synchronized(lock) {
         ensureLoaded()
-        index.list()
+        cachedListSnapshotLocked()
     }
 
-    /** Drawer rows: pinned first, then newest change. */
+    /** Drawer rows: pinned first, then newest change. Cached (IMP-025):
+     *  repeated drawer opens return the same snapshot until a mutation
+     *  invalidates it — no file IO after the first load. */
     fun list(): List<ConversationRecord> = load()
+
+    private fun cachedListSnapshotLocked(): List<ConversationRecord> {
+        cachedList?.let { return it }
+        return index.list().also { cachedList = it }
+    }
+
+    private fun invalidateListCacheLocked() {
+        cachedList = null
+    }
 
     /**
      * Drops the in-memory index and re-reads the on-disk file. Used after a
@@ -64,6 +79,7 @@ class ConversationStore private constructor(context: Context) {
             loaded = false
             index = ConversationIndex()
             lastOpenedId = null
+            cachedList = null
             ensureLoaded()
         }
         notifyChanged()
@@ -97,7 +113,9 @@ class ConversationStore private constructor(context: Context) {
     fun create(title: String = ChatTitles.NEW_TITLE, atMs: Long = System.currentTimeMillis()): ConversationRecord {
         val record = synchronized(lock) {
             ensureLoaded()
-            index.create(id = UUID.randomUUID().toString(), title = title, atMs = atMs)
+            index.create(id = UUID.randomUUID().toString(), title = title, atMs = atMs).also {
+                invalidateListCacheLocked()
+            }
         }
         persistAsync()
         notifyChanged()
@@ -146,6 +164,7 @@ class ConversationStore private constructor(context: Context) {
                 .ifBlank { ChatTitles.NEW_TITLE }
             index.create(id = id, title = title, atMs = createdAt)
             for (turn in turns) index.appendTurn(id, turn, turn.atMs ?: createdAt)
+            invalidateListCacheLocked()
             true
         }
         if (changed) {
@@ -172,6 +191,7 @@ class ConversationStore private constructor(context: Context) {
             val kept = record.copy(turns = rest, updatedAtMs = rest.lastOrNull()?.atMs ?: record.updatedAtMs)
             val all = index.all().map { if (it.id == id) kept else it }
             index = ConversationIndex(all)
+            invalidateListCacheLocked()
             true
         }
         if (changed) {
@@ -208,7 +228,9 @@ class ConversationStore private constructor(context: Context) {
     private fun mutate(change: (ConversationIndex) -> Boolean): Boolean {
         val changed = synchronized(lock) {
             ensureLoaded()
-            change(index)
+            val result = change(index)
+            if (result) invalidateListCacheLocked()
+            result
         }
         if (changed) {
             // Synchronous write: the callers are already off the storage

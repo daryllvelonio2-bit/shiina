@@ -13,10 +13,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 data class DiagEntry(val atMs: Long, val event: String, val detail: String)
 
 /**
- * P234 — ShiinaLog-equivalent: bounded ring (200) mirrored synchronously to
- * `filesDir/diag/diag.log.json` (oldest-first JSON array of
+ * P234 — ShiinaLog-equivalent: bounded ring (200 entries / 512 KiB) mirrored
+ * synchronously to `filesDir/diag/diag.log.json` (oldest-first JSON array of
  * `{atMs,event,detail}`, detail capped at 4000 chars, tmp+rename write so a
- * crash mid-write cannot truncate it). Empty until the host records.
+ * crash mid-write cannot truncate it). IMP-032: when the serialized ring
+ * would exceed [MAX_BYTES], the previous file is rotated to
+ * `diag.log.json.1` (one generation kept) and oldest entries are dropped
+ * until the live file fits. Empty until the host records.
  * [bind] once with an application context; pre-bind entries merge after
  * stored ones on first load.
  */
@@ -25,6 +28,10 @@ object DiagLog {
     const val FILE_NAME = "diag.log.json"
     const val MAX_ENTRIES = 200
     const val MAX_DETAIL_CHARS = 4_000
+    /** IMP-032: serialized-size cap for the live file; one rotated
+     *  generation (`diag.log.json.1`) is kept beside it. */
+    const val MAX_BYTES = 512 * 1024
+    const val ROTATED_SUFFIX = ".1"
 
     private val lock = Any()
     private val ring = ArrayDeque<DiagEntry>()
@@ -42,6 +49,9 @@ object DiagLog {
     fun file(context: Context): File =
         File(File(context.applicationContext.filesDir, DIR_NAME).apply { mkdirs() }, FILE_NAME)
 
+    fun rotatedFile(context: Context): File =
+        File(File(context.applicationContext.filesDir, DIR_NAME).apply { mkdirs() }, FILE_NAME + ROTATED_SUFFIX)
+
     fun bind(context: Context) {
         boundContext = context.applicationContext
         synchronized(lock) { ensureLoadedLocked() }
@@ -56,6 +66,7 @@ object DiagLog {
         synchronized(lock) {
             ensureLoadedLocked()
             ring.addLast(DiagEntry(atMs, ev, detail.take(MAX_DETAIL_CHARS)))
+            trimLocked()
             while (ring.size > MAX_ENTRIES) ring.removeFirst()
         }
         scheduleFlush()
@@ -110,6 +121,39 @@ object DiagLog {
         val merged = (stored + ring).takeLast(MAX_ENTRIES)
         ring.clear()
         ring.addAll(merged)
+        trimLocked()
+    }
+
+    /** IMP-032: drop oldest entries (by serialized size) until the ring
+     *  fits under [MAX_BYTES]. Estimates UTF-8 bytes per field so trimming
+     *  stays allocation-light; the exact check happens again at flush. */
+    private fun trimLocked() {
+        var bytes = 0L
+        for (e in ring) bytes += estimateBytes(e)
+        while (ring.isNotEmpty() && (ring.size > MAX_ENTRIES || bytes > MAX_BYTES)) {
+            val head = ring.removeFirst()
+            bytes -= estimateBytes(head)
+        }
+    }
+
+    private fun estimateBytes(e: DiagEntry): Long =
+        24L + e.event.length + e.detail.length
+
+    /** Serialized form of [entries] (oldest first), trimmed to [MAX_BYTES]
+     *  by dropping oldest entries; returns the JSON text. */
+    private fun encodeCapped(entries: List<DiagEntry>): String {
+        val kept = entries.toMutableList()
+        fun render(): String {
+            val arr = JSONArray()
+            for (e in kept) arr.put(e.toJson())
+            return arr.toString()
+        }
+        var text = render()
+        while (kept.isNotEmpty() && text.toByteArray(Charsets.UTF_8).size > MAX_BYTES) {
+            kept.removeAt(0)
+            text = render()
+        }
+        return text
     }
 
     private fun scheduleFlush() {
@@ -126,10 +170,11 @@ object DiagLog {
         val ctx = boundContext ?: return
         val snapshot = synchronized(lock) { ring.toList() }
         runCatching {
-            val arr = JSONArray()
-            for (e in snapshot) arr.put(e.toJson())
-            val text = arr.toString()
+            val text = encodeCapped(snapshot)
             val f = file(ctx)
+            // IMP-032 rotation: previous live file becomes the one kept
+            // generation before the new capped text replaces it.
+            if (f.isFile) runCatching { f.copyTo(rotatedFile(ctx), overwrite = true) }
             val tmp = File(f.parentFile, "$FILE_NAME.tmp")
             tmp.writeText(text)
             if (!tmp.renameTo(f)) {

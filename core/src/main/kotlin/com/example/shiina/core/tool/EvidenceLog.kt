@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 internal const val RECENT_READS = 3
 internal const val MAX_READ_CHARS = EvidenceLedger.READ_CHARS
 private const val MAX_ACTION_LOG = 30
+private const val MAX_TAKEOVERS = 30
 /** Facts the user gave: the latest few, each truncated head and tail. */
 private const val USER_FACTS = 6
 private const val USER_FACT_CHARS = EvidenceLedger.OUTPUT_CHARS
@@ -34,8 +35,12 @@ internal class EvidenceLog(private val clock: () -> Long = System::currentTimeMi
     val userFacts = ArrayDeque<String>()
     /** App names list_apps has given; carried in launch_app's facts. */
     val appLabels = mutableMapOf<String, String>()
-    /** Outcome of each takeover; not capped, so unlike the action log it never rolls off. */
-    val takeovers = mutableListOf<String>()
+    /**
+     * Outcome of each takeover. IMP-032: bounded like the action log —
+     * a long task with many hand-backs must not grow this without limit;
+     * the newest [MAX_TAKEOVERS] are kept (verifier trimming also applies).
+     */
+    val takeovers = ArrayDeque<String>()
     /** Files the assistant wrote with write_file: a later read_file returns the assistant's own text, so it cannot back an answer. */
     val writtenPaths = mutableSetOf<String>()
 
@@ -66,7 +71,8 @@ internal class EvidenceLog(private val clock: () -> Long = System::currentTimeMi
 
     fun noteTakeover(line: String) {
         ledger.noteTakeover()
-        takeovers += line
+        takeovers.addLast(line)
+        while (takeovers.size > MAX_TAKEOVERS) takeovers.removeFirst()
         actionLog.addLast(line)
         while (actionLog.size > MAX_ACTION_LOG) actionLog.removeFirst()
     }
