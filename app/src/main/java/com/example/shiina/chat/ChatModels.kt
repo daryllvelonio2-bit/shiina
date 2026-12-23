@@ -983,6 +983,46 @@ class ChatState(
         send()
     }
 
+    /**
+     * IMP-165 — Edit any user message: prefill the composer with its words
+     * (quote/attachment/screen lines stripped like re-ask). The original
+     * bubble stays in history; sending appends the edited text as a new
+     * turn. Queued (unanswered) bubbles keep the withdraw-and-edit path.
+     */
+    fun editMessage(msg: ChatMsg): Boolean {
+        if (msg.role != Role.User) return false
+        if (pendingUserMsgId == msg.id) return editPendingMessage(msg.id)
+        val text = retryTextOf(msg.text)
+        if (text.isBlank()) return false
+        draft = text
+        quoteText = null
+        return true
+    }
+
+    /**
+     * IMP-165 — Regenerate an assistant answer: branch the conversation
+     * before that turn, prefill with the turn's user words and send
+     * immediately, producing an alternative answer on a new branch.
+     */
+    fun regenerateMessage(msg: ChatMsg): Boolean {
+        if (msg.role != Role.Assistant || working) return false
+        val sourceId = activeId ?: return false
+        val at = storedTurnIndexOf(msg)
+        if (at < 0) return false
+        val source = store.find(sourceId) ?: return false
+        val before = source.turns.take(at) // turns before the answered one
+        val ask = source.turns.getOrNull(at)?.userText?.let { retryTextOf(it) }.orEmpty()
+        if (ask.isBlank()) return false
+        val title = source.title.ifBlank { ChatTitles.NEW_TITLE }
+        val copyTitle = if (title.endsWith(" (copy)")) title else "$title (copy)"
+        val copy = store.create(title = copyTitle, atMs = before.lastOrNull()?.atMs ?: source.createdAtMs)
+        for (turn in before) store.appendTurn(copy.id, turn)
+        openConversation(copy.id)
+        fillDraft(ask)
+        send()
+        return true
+    }
+
     // --- P55 branch / re-ask (Shiina ChatBranchOps, adapted to this store) ---
 
     /** Index of the stored turn behind [msg] (by exact user text + time), or -1. */

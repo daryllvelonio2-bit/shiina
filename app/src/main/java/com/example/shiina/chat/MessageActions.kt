@@ -105,6 +105,18 @@ fun MessageLongPress(
                     ChatPins.toggle(context, conversationId, msg.id)
                 },
             )
+            if (msg.role == Role.User) {
+                DropdownMenuItem(
+                    text = { Text("Edit") },
+                    onClick = { menuOpen = false; state.editMessage(msg) },
+                )
+            }
+            if (!branchBlocked && msg.role == Role.Assistant && msg.text.isNotBlank()) {
+                DropdownMenuItem(
+                    text = { Text("Regenerate") },
+                    onClick = { menuOpen = false; state.regenerateMessage(msg) },
+                )
+            }
             if (!branchBlocked && msg.role == Role.Assistant) {
                 DropdownMenuItem(
                     text = { Text("Branch from here") },
