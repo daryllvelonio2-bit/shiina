@@ -51,6 +51,15 @@ jobs:
           # tell newer from current.
           SHIINA_BUILD_NUMBER: ${{ github.run_number }}
         run: ./gradlew :app:assembleDebug :core:test :app:testDebugUnitTest --build-cache --console=plain
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            core/build/test-results/test/*.xml
+            app/build/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: shiina-debug-apk

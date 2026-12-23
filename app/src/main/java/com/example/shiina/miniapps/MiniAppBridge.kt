@@ -445,7 +445,7 @@ class MiniAppBridge(
             val scheme = url.substring(0, sep)
             val rest = url.substring(sep + 3)
             val host = rest.substringBefore('/').substringBefore(':')
-            return scheme == "https" && host == APP_HOST
+            return scheme == "https" && host == MiniAppWebSetup.APP_HOST
         }
         private val ACTIVE_EXT = setOf(
             "html", "htm", "xhtml", "xht", "shtml", "svg", "svgz", "xml", "xsl", "xslt", "mht", "mhtml", "hta",
