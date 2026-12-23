@@ -51,7 +51,10 @@ data class ChatGptSession(
 class ChatGptTokens(
     private val auth: ChatGptAuth,
     private val load: () -> ChatGptSession?,
-    private val save: (ChatGptSession) -> Unit,
+    /** (before, after): the host CAS-saves only when the stored session
+     *  still equals [before], so a sign-out racing a refresh cannot be
+     *  resurrected by tokens the user just cleared (IMP-159). */
+    private val save: (before: ChatGptSession, after: ChatGptSession) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
     private val refreshAheadMs: Long = 5 * 60_000L,
 ) : BearerToken {
@@ -62,7 +65,7 @@ class ChatGptTokens(
         val s = load()?.takeIf { it.signedIn } ?: throw ModelError.SignInExpired()
         if (!fresh && s.accessToken.isNotEmpty() && now() < s.expiresAtMs - refreshAheadMs) return@withLock s.accessToken
         if (s.refreshToken.isEmpty()) {
-            save(s.signedOut())
+            save(s, s.signedOut())
             throw ModelError.SignInExpired()
         }
         when (val r = auth.refresh(s.clientId, s.refreshToken)) {
@@ -75,13 +78,13 @@ class ChatGptTokens(
                     expiresAtMs = now() + t.expiresInSec * 1000,
                     scopes = t.scopes.ifEmpty { s.scopes },
                 )
-                save(next)
+                save(s, next)
                 if (!next.planUsage) throw ModelError.ChatGptNotEligible()
                 next.accessToken
             }
             is TokenResult.Rejected -> {
                 if (r.terminal) {
-                    save(s.signedOut())
+                    save(s, s.signedOut())
                     throw ModelError.SignInExpired()
                 }
                 // Client misconfiguration and the like: retrying will not help, but it is not a dead token either, so keep tokens

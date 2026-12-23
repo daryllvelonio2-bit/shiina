@@ -229,6 +229,24 @@ object AccountStore {
         return writeDocument(context, next)
     }
 
+    /**
+     * IMP-159 compare-and-save for token refreshes: persist [after] only
+     * when the stored session still equals [before] (the session the
+     * refresh started from). A sign-out (or a newer sign-in) in between
+     * makes the stored record differ, so the stale refresh is dropped
+     * instead of resurrecting tokens the user just cleared.
+     */
+    fun saveRefreshed(
+        context: Context,
+        provider: String,
+        before: StoredAccountSession,
+        after: StoredAccountSession,
+    ): Boolean {
+        val current = loadByProvider(context, provider) ?: return false
+        if (current != before) return false
+        return save(context, after)
+    }
+
     /** Clears the tokens for [provider] (the label/account id stay for display). */
     fun signOut(context: Context, provider: String): Boolean {
         val current = load(context)

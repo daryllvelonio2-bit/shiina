@@ -576,7 +576,15 @@ object ProviderModelFactory {
                 com.example.shiina.core.model.chatgpt.ChatGptTokens(
                     com.example.shiina.core.model.chatgpt.ChatGptAuth(http),
                     load = { AccountStore.loadByProvider(app, PROVIDER_CHATGPT)?.toChatGptSession() },
-                    save = { session -> AccountStore.save(app, StoredAccountSession.fromChatGpt(session)) },
+    
+
+[tool argument clipped when replayed: middle omitted]
+
+er)
+                        if (current != null && current.toChatGptSession() == session) {
+                            AccountStore.save(app, StoredAccountSession.fromChatGpt(session))
+                        }
+                    },
                 ),
                 model, caps, http,
                 chatGptPlan = true,
