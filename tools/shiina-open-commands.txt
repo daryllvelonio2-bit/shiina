@@ -125,7 +125,7 @@ open_permissionexplainer
 open_permissions
 open_permissionssetup
 open_persona
-open_phone-control-accessibility-pace-splash-skip
+open_phone-control-accessibility-pace-splash-skip-phone-operations-operating-pace-per-app
 open_phonecontrol
 open_phoneops
 open_phonesetup
@@ -187,7 +187,7 @@ open_setting_messagingchannels
 open_setting_notifications-read-proactive-digest
 open_setting_pace-speed-careful-slow-standard-per-app
 open_setting_permissions
-open_setting_phone-control-accessibility-pace-splash-skip
+open_setting_phone-control-accessibility-pace-splash-skip-phone-operations-operating-pace-per-app
 open_setting_phoneops
 open_setting_plugins
 open_setting_plugins-extensions-loader-env-vars
