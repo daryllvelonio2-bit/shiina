@@ -724,16 +724,27 @@ fun VendorDirectoryPage(
             }
             Spacer(Modifier.height(12.dp))
         }
+        // Checklist #49: the keyless Free vendor first (no key needed),
+        // ahead of keyed vendors; search/filter still apply.
         val visible = Vendors.all.filter { v ->
             v.abilities.any { it in filter.abilities } && (q.isEmpty() || v.name.contains(q, ignoreCase = true))
-        }
+        }.sortedBy { if (it.id == "free") 0 else 1 }
         if (visible.isEmpty()) {
             Text("No matches", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.padding(16.dp))
         } else {
             GroupCard {
                 visible.forEachIndexed { idx, v ->
                     val added = state.providers.any { v.owns(it) }
-                    ListRow(v.name, subtitle = vendorAbilityLine(v), first = idx == 0, value = if (added) "Added" else null) {
+                    ListRow(
+                        v.name,
+                        subtitle = vendorAbilityLine(v),
+                        first = idx == 0,
+                        value = when {
+                            added -> "Added"
+                            v.id == "free" -> "No key needed"
+                            else -> null
+                        },
+                    ) {
                         onPickVendor(v.name)
                     }
                 }
