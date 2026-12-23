@@ -1597,6 +1597,7 @@ fun AppearancePage(
      *  page's scroll column — that nested verticalScroll crashed). */
     onOpenLanguage: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     val c = LocalShiinaColors.current
     // A29: persisted in the settings snapshot (SettingsPrefs) and mirrored in
     // SettingsMotion, so every animation reached from these screens obeys it.
