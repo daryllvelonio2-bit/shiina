@@ -80,7 +80,13 @@ data class ChildResult(val id: RunId, val phase: ChildPhase, val text: String)
 
 fun interface ChildRunHost { suspend fun spawn(spec: RunSpec, format: String?): ChildResult }
 
-/** A child Run saves a conclusion preview before handing it to the parent Run; when the parent Run is gone, keep the Unknown record and do not rerun automatically. */
+/** A child Run saves a conclusion preview before handing it to the parent Run; when the parent Run is gone, keep the Unknown record and do not rerun automatically.
+ * IMP-158: cancelling the parent interrupts its children. [attachToParent]
+ * registers a parent-cancellation hook (the app layer binds it to the
+ * parent run's job/handle so [cancelAll] fires when the parent job is
+ * cancelled); with no hook attached, callers invoke [cancelAll] from their
+ * own parent-cancel path. Either way every live child of that parent is
+ * cancelled and records Interrupted instead of outliving the parent. */
 class ChildAgentRunner(
     private val create: (RunSpec, ResourceScope) -> AgentLoop,
     private val store: ChildRunStore,
@@ -145,7 +151,18 @@ class ChildAgentRunner(
         }
     }
 
+    /** Cancel every live child of [parent]; each records Interrupted under NonCancellable. */
     fun cancelAll(parent: RunId) { synchronized(active) { active[parent]?.toList() }.orEmpty().forEach(AgentLoop::cancel) }
+
+    /** IMP-158 wiring: fire [cancelAll] when the parent run's job is cancelled, so children
+     * are interrupted on parent cancellation without the caller remembering a manual call site.
+     * The app layer supplies its parent job (or handle phase) here — see ChatLoopRunner.stop(). */
+    fun attachToParent(parent: RunId, parentJob: kotlinx.coroutines.Job?) {
+        if (parentJob == null) return
+        parentJob.invokeOnCompletion { cause ->
+            if (cause is CancellationException) cancelAll(parent)
+        }
+    }
 
     companion object {
         /** Cap on a child task record's on-disk preview, not on the result handed back to the parent task. */

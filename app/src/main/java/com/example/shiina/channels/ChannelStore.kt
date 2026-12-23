@@ -63,6 +63,39 @@ object ChannelStore {
         return runCatching { SecretEnvelope.sealText(cipher(), value) }.getOrNull()
     }
 
+    /**
+     * IMP-155 pure half of the fail-closed write: seals every row, and
+     * returns null (abort — the existing channels.json is left byte-for-
+     * byte intact) the moment any token cannot be sealed. Sealing happens
+     * entirely BEFORE the file is opened, so a keystore failure mid-save
+     * can never truncate, empty or partially rewrite the stored file —
+     * unlike the old write-then-hope order, which overwrote channels.json
+     * with ""-sealed tokens on a transient failure. Unit-tested on the JVM
+     * by injecting a failing [sealer].
+     */
+    internal fun sealedRowsOrNull(
+        configs: List<ChannelConfig>,
+        sealer: (String) -> String?,
+    ): List<org.json.JSONObject>? {
+        val rows = mutableListOf<org.json.JSONObject>()
+        for (c in configs) {
+            val tokenSealed = sealer(c.token) ?: return null
+            val appTokenSealed = sealer(c.appToken) ?: return null
+            rows += JSONObject()
+                .put("id", c.id)
+                .put("label", c.label)
+                .put("tokenSealed", tokenSealed)
+                .put("appTokenSealed", appTokenSealed)
+                .put("ownerChatId", c.ownerChatId)
+                .put("connectEnabled", c.connectEnabled)
+                .put("lastProbeAtMs", c.lastProbeAtMs)
+                .put("lastProbeResult", c.lastProbeResult)
+                .put("lastSendAtMs", c.lastSendAtMs)
+                .put("lastSendResult", c.lastSendResult)
+        }
+        return rows
+    }
+
     private fun open(raw: String): String {
         if (raw.isBlank()) return ""
         return runCatching { SecretEnvelope.openText(cipher(), raw) }.getOrNull().orEmpty()
@@ -133,23 +166,10 @@ object ChannelStore {
     }.getOrDefault(emptyMap())
 
     private fun writeAll(context: Context, configs: List<ChannelConfig>) {
-        // IMP-155: abort the whole write if any token cannot be sealed.
-        val sealedRows = mutableListOf<JSONObject>()
-        for (c in configs) {
-            val tokenSealed = seal(c.token) ?: return
-            val appTokenSealed = seal(c.appToken) ?: return
-            sealedRows += JSONObject()
-                .put("id", c.id)
-                .put("label", c.label)
-                .put("tokenSealed", tokenSealed)
-                .put("appTokenSealed", appTokenSealed)
-                .put("ownerChatId", c.ownerChatId)
-                .put("connectEnabled", c.connectEnabled)
-                .put("lastProbeAtMs", c.lastProbeAtMs)
-                .put("lastProbeResult", c.lastProbeResult)
-                .put("lastSendAtMs", c.lastSendAtMs)
-                .put("lastSendResult", c.lastSendResult)
-        }
+        // IMP-155 fail-closed: seal EVERY row before touching the file.
+        // Any seal failure aborts the whole write — channels.json keeps its
+        // previous contents instead of being overwritten with empty tokens.
+        val sealedRows = sealedRowsOrNull(configs) { seal(it) } ?: return
         runCatching {
             val arr = org.json.JSONArray()
             sealedRows.forEach { arr.put(it) }

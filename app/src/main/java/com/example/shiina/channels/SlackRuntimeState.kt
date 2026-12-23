@@ -133,6 +133,12 @@ class SlackRuntimeState(context: Context) {
             config.copy(
                 token = account.botToken,
                 hasToken = account.botToken.isNotBlank(),
+                // IMP-155: copy the Socket Mode app token into the editor
+                // slot too. `current()` falls back to
+                // ChannelStore.appToken when the paired sealed slot is
+                // blank, so a mirror that dropped it here silently lost
+                // socket mode for editor-only bindings.
+                appToken = account.appToken,
                 ownerChatId = account.dmChannelId,
                 connectEnabled = true,
             ),

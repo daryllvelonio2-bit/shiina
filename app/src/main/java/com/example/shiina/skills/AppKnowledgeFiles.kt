@@ -91,6 +91,13 @@ class AppKnowledgeFiles(dir: File) : AppKnowledgeDraftStore {
     /** A fresh user-written note as a pending draft (screen-owned helper; stage rules still apply). */
     @Synchronized
     fun putUserNote(appName: String, display: String, packageName: String, markdown: String, nowMs: Long): AppKnowledgeDraft? {
+        // IMP-156: declare what this note revises — the supplement the app
+        // is using right now (trial shadows verified, per inUse) — BEFORE
+        // archiving stale drafts and calling putPending. Without this the
+        // draft carried revises=null, so `stale(draft, rows)` was true the
+        // moment any supplement was in use: the second user note for an
+        // app with an established note silently failed to save.
+        val revises = AppKnowledgeTrial.inUse(all(), appName)?.id
         val draft = AppKnowledgeDraft(
             id = UUID.randomUUID().toString(),
             appName = appName,
@@ -99,12 +106,12 @@ class AppKnowledgeFiles(dir: File) : AppKnowledgeDraftStore {
             sourceRun = "user-note",
             stage = AppKnowledgeStage.Draft,
             createdAt = nowMs,
+            revises = revises,
             display = display,
         )
-        // IMP-156: an existing Draft for this app must not silently eat
-        // the user's new note — archive the stale draft first, then let
-        // the new one in. (putPending still refuses genuinely invalid
-        // drafts: bad ids, wrong stage.)
+        // An existing Draft for this app must not silently eat the user's
+        // new note — archive the stale draft first, then let the new one in.
+        // (putPending still refuses genuinely invalid drafts: bad ids, wrong stage.)
         archiveStale(appName)
         all().filter { it.appName == appName && it.stage == AppKnowledgeStage.Draft }
             .forEach { save(it.copy(stage = AppKnowledgeStage.Archived)) }

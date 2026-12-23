@@ -126,6 +126,20 @@ class AgentLoopInputTest {
         assertEquals(1, m.requests.size)
     }
 
+    /** IMP-158: cancelInput completes the wait with null (no_answer) — the loop sees a tool result with error no_answer, never a CancellationException. */
+    @Test fun cancelInputReturnsNoAnswerNotCancellation() = runTest {
+        val c = ask(options = "")
+        val m = FakeModel(tools(c), finish())
+        val l = loop(m)
+        val run = async { l.run("t") }
+        runCurrent()
+        assertTrue(l.state.value is TaskState.WaitingInput)
+        val askId = l.activeAsk?.askId
+        assertTrue("cancelInput must match the pending ask", l.cancelInput(askId ?: ""))
+        com.example.shiina.core.testing.assertAnswered(DONE, run.await())
+        assertEquals("no_answer", m.resultFor(c).s("error"))
+    }
+
     @Test fun answerNotWrittenToRunRecord() = runTest {
         val sink = ListSink()
         val m = FakeModel(tools(ask(options = "")), finish())

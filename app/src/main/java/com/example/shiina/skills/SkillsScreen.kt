@@ -52,6 +52,7 @@ import com.example.shiina.core.learn.skills.PersonalSkills
 import com.example.shiina.core.learn.skills.SkillDrafter
 import com.example.shiina.core.learn.skills.SkillMeta
 import com.example.shiina.core.learn.skills.SkillStatus
+import com.example.shiina.core.learn.skills.SkillYaml
 import com.example.shiina.core.tool.Verb
 import com.example.shiina.memory.MemoryRuntime
 import com.example.shiina.settings.SkillEntry
@@ -173,18 +174,25 @@ const val NO_BODY_STORE_NOTE =
 fun skillMarkdownOf(entry: SkillEntry, autoLearned: List<AutoLearnedSkillUi>): String {
     autoLearned.firstOrNull { it.name.equals(entry.name, ignoreCase = true) }?.markdown
         ?.takeIf { it.isNotBlank() }?.let { return it }
-    return buildString {
-        appendLine("---")
-        appendLine("name: ${yamlHeaderValue(entry.name)}")
-        if (entry.description.isNotBlank()) appendLine("description: ${yamlHeaderValue(entry.description)}")
-        appendLine("---")
-        appendLine()
-        appendLine(entry.description.ifBlank { "(No description recorded for this skill.)" })
-    }.trimEnd()
+    // IMP-156: rendered through SkillYaml.render — colons, newlines and
+    // quotes in the name/description are escaped by the YAML writer
+    // instead of breaking (or closing) the front-matter header.
+    val fields = linkedMapOf<String, Any?>("name" to entry.name)
+    if (entry.description.isNotBlank()) fields["description"] = entry.description
+    return SkillYaml.render(
+        fields,
+        entry.description.ifBlank { "(No description recorded for this skill.)" },
+    ).trimEnd()
 }
 
-/** IMP-156: single-line front-matter value — newlines and a leading
- *  `---` would inject fake front-matter/end markers into the header. */
+/**
+ * IMP-156: single-line front-matter value — newlines and a leading `---`
+ * would inject fake front-matter/end markers into the header. Kept for
+ * callers that still need a flat one-line value (the preview caption in
+ * [SkillEditDialog]); generated headers proper go through
+ * `SkillYaml.render` now, which escapes these safely instead of
+ * rewriting the user's text.
+ */
 fun yamlHeaderValue(raw: String): String =
     raw.replace(Regex("[\\r\\n]+"), " ").trim().replace(Regex("^-{3,}\\s*$"), "-")
 
@@ -905,15 +913,16 @@ fun SkillEditDialog(
                 SkillTextField("Description (the text the store keeps)", description, singleLine = false) {
                     description = it
                 }
-                val preview = buildString {
-                    val (_, body) = FrontMatter.parse(skillMarkdownOf(entry, emptyList()))
-                    appendLine("---")
-                    appendLine("name: ${yamlHeaderValue(entry.name)}")
-                    if (description.isNotBlank()) appendLine("description: ${yamlHeaderValue(description)}")
-                    appendLine("---")
-                    appendLine()
-                    append(body)
-                }.trimEnd()
+                // IMP-156: the preview header is rendered through
+                // SkillYaml.render like the saved markdown — same escaping
+                // (colons/newlines/quotes), so what the caption shows is
+                // what the store will hold.
+                val preview = SkillYaml.render(
+                    linkedMapOf<String, Any?>("name" to entry.name).apply {
+                        if (description.isNotBlank()) put("description", description)
+                    },
+                    FrontMatter.parse(skillMarkdownOf(entry, emptyList())).second,
+                ).trimEnd()
                 Text(
                     "Full-text preview after saving the description:",
                     style = ShiinaType.Caption, color = colors.ink3,

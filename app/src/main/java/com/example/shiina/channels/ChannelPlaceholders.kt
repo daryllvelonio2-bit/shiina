@@ -35,15 +35,30 @@ class ChannelPlaceholders<T : Any> {
     }
 }
 
-/** P199: reconnect backoff shared by all four gateway loops (1s doubling, 30s cap). Jittered within the same envelope so the four channels (and restarts) do not reconnect in lockstep; the returned delay never exceeds [maxMs]. */
+/**
+ * P199: reconnect backoff shared by all four gateway loops (1s doubling, 30s cap). Jittered within the same envelope so the four channels (and restarts) do not reconnect in lockstep; the returned delay never exceeds [maxMs].
+ *
+ * IMP-155: [nextDelay] also honours a server Retry-After
+ * ([nextDelayWithRetryAfter] / [honorRetryAfter]) and pauses while the
+ * device is offline ([nextDelayWhileOffline] / [shouldPauseOffline]):
+ * none of the four gateway loops should burn battery retrying with no
+ * network, or hammer a server that just asked for a longer wait.
+ */
 class ChannelBackoff(
     private val initialMs: Long = 1_000L,
     private val maxMs: Long = MAX_MS,
     private val jitter: () -> Double = { Random.nextDouble() },
     private val jitterFraction: Double = 0.2,
+    private val online: () -> Boolean = { true },
 ) {
     private var next = initialMs
+
+    /** Next computed delay will be exactly [initialMs] (post-connect reset). */
     fun reset() { next = initialMs }
+
+    /** True while the device reports no internet — reconnect loops pause. */
+    fun shouldPauseOffline(): Boolean = !online()
+
     fun nextDelay(): Long {
         val base = next
         next = minOf(next * 2, maxMs)
@@ -54,7 +69,68 @@ class ChannelBackoff(
         return (base + offset.toLong()).coerceIn(1L, maxMs)
     }
 
+    /**
+     * Delay honouring a server-supplied Retry-After: the larger of the
+     * computed backoff and [retryAfterMs], capped at [maxMs] so a hostile
+     * or broken header cannot bench the gateway forever. A null,
+     * non-positive or unparseable hint degrades to plain [nextDelay].
+     */
+    fun nextDelayWithRetryAfter(retryAfterMs: Long?): Long {
+        val computed = nextDelay()
+        if (retryAfterMs == null || retryAfterMs <= 0L) return computed
+        return maxOf(computed, retryAfterMs).coerceAtMost(maxMs)
+    }
+
+    /**
+     * Delay to sleep before the next reconnect attempt: while offline this
+     * is the full [maxMs] pause (no retry storm against a dead network);
+     * online it is the computed backoff, raised to [retryAfterMs] when the
+     * server asked for one. [retryAfterHeader] is the raw Retry-After
+     * header value (delta-seconds per RFC 9110); unparseable values are
+     * ignored.
+     */
+    fun nextDelayWhileOffline(retryAfterHeader: String? = null): Long {
+        if (shouldPauseOffline()) return maxMs
+        return nextDelayWithRetryAfter(parseRetryAfterMs(retryAfterHeader))
+    }
+
+    /** Sleep [nextDelayWhileOffline] would return right now, without advancing the sequence. */
+    fun peekDelay(retryAfterHeader: String? = null): Long =
+        if (shouldPauseOffline()) maxMs
+        else nextDelayWithRetryAfter(parseRetryAfterMs(retryAfterHeader))
+
+    /**
+     * Record that the server asked for a [retryAfterMs] wait (429): the
+     * next computed delay is at least that long (capped at [maxMs]).
+     * Returns the delay the caller should sleep now.
+     */
+    fun honorRetryAfter(retryAfterMs: Long?): Long = nextDelayWithRetryAfter(retryAfterMs)
+
     companion object {
         const val MAX_MS = 30_000L
+
+        /**
+         * Parses a Retry-After header (delta-seconds, or an HTTP-date) into
+         * milliseconds; seconds are capped so a hostile value cannot pin
+         * the gateway off for hours. Null when absent/unparseable.
+         */
+        fun parseRetryAfterMs(header: String?, nowMs: Long = System.currentTimeMillis()): Long? {
+            val raw = header?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            raw.toLongOrNull()?.let { secs ->
+                if (secs <= 0L) return null
+                return (secs * 1_000L).coerceAtMost(MAX_RETRY_AFTER_MS)
+            }
+            val dateMs = runCatching {
+                java.time.ZonedDateTime.parse(
+                    raw,
+                    java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME,
+                ).toInstant().toEpochMilli()
+            }.getOrNull() ?: return null
+            val wait = dateMs - nowMs
+            return if (wait <= 0L) null else wait.coerceAtMost(MAX_RETRY_AFTER_MS)
+        }
+
+        /** Hard ceiling for a server-supplied wait (5 minutes, the KeyPoolManager precedent). */
+        const val MAX_RETRY_AFTER_MS = 300_000L
     }
 }

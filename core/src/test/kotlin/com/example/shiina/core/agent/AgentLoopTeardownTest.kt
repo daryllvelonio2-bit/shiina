@@ -115,6 +115,27 @@ class AgentLoopTeardownTest {
         assertTrue(events.any { it is RunEvent.State && it.name == AgentLoop.STOP_SUMMARY_STATE })
     }
 
+    /** IMP-158: after cancellation, buildStopSummary runs under NonCancellable so the model-written account is produced (not just the plain fallback). */
+    @Test fun cancelAfterActingWritesModelStopSummary() = runTest {
+        val events = mutableListOf<RunEvent>()
+        val sink = object : RunSink { override fun event(e: RunEvent) { events += e } }
+        val base = FakeModel(tools(call("phone_list_apps")))
+        val scripted = object : ChatModel {
+            override val capabilities get() = base.capabilities
+            private var first = true
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
+                if (first) { first = false; base.complete(system, messages, tools) } else awaitCancellation()
+        }
+        val writer = FakeModel(answerReply("Model account: opened the app list."))
+        val l = loop(scripted, stop = StopSummary(writer), sink = sink)
+        val run = async { l.run("see what is installed") }
+        advanceUntilIdle()
+        l.cancel()
+        assertEquals(TaskState.Cancelled, run.await())
+        assertEquals("Model account: opened the app list.", l.stopSummaryText)
+        assertEquals(1, writer.requests.size)
+    }
+
     /** Stopped before doing anything: nothing to account for, the text is null. */
     @Test fun cancelBeforeAnythingHasNoSummary() = runTest {
         val hang = object : ChatModel {

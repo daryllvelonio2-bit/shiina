@@ -200,24 +200,32 @@ class LlmBrain(
         // Rounds of one turn go into one bubble, concatenated as spoken: round 2's
         // text follows round 1's directly, so without a separator "…now." and
         // "Still …" glue into "…now.Still …" on screen and in speech.
+        // IMP-157: the separator belongs only at a round boundary. Within one
+        // streaming round every delta after the first continues that round's
+        // text ("Hel" + "lo" is one word), so per-round spoken state — not the
+        // previous delta's ending — decides where a space goes.
         var spokenAnything = false
+        var roundSpoken = false
         var lastSpokenEndsWithSpace = true
+        var endedOnToolCalls = false
         val sayJoined: suspend (String) -> Unit = { delta ->
             if (delta.isNotBlank()) {
-                // IMP-157: only separate at a real boundary — a delta that
-                // continues a word (previous chunk ended mid-word, this one
-                // starts mid-word) must glue directly ("Hel" + "lo").
-                val needsSeparator = spokenAnything && !lastSpokenEndsWithSpace &&
-                    !delta.startsWith(" ") && !delta.startsWith(".") && !delta.startsWith(",") &&
-                    !delta.startsWith("!") && !delta.startsWith("?") && !delta.startsWith(":") &&
-                    !delta.startsWith(";") && !delta.startsWith(")")
-                if (needsSeparator) ctx.say(" ")
+                // Only the first spoken delta of a new round may be separated,
+                // and never before leading space or closing punctuation that
+                // continues the previous round's sentence (", world").
+                val continuesSentence = delta.startsWith(" ") || delta.startsWith(",") ||
+                    delta.startsWith(".") || delta.startsWith("!") || delta.startsWith("?") ||
+                    delta.startsWith(":") || delta.startsWith(";") || delta.startsWith(")")
+                if (!roundSpoken && spokenAnything && !lastSpokenEndsWithSpace && !continuesSentence) ctx.say(" ")
                 spokenAnything = true
+                roundSpoken = true
                 lastSpokenEndsWithSpace = delta.endsWith(" ") || delta.endsWith("\n")
             }
             ctx.say(delta)
         }
         repeat(maxToolRounds) { round ->
+            roundSpoken = false
+            endedOnToolCalls = false
             val reply = complete(ctx, step = round + 1, say = sayJoined)
             runCatching { ctx.onReplyRound(reply, "reply", round + 1) } // CHAT-DEBUG
             val calls = reply.filterIsInstance<Part.ToolCall>()
@@ -231,6 +239,7 @@ class LlmBrain(
                 return@repeat
             }
             calledTool = true
+            endedOnToolCalls = true
             val results = mutableListOf<Part>()
             try {
                 for (call in calls) {
@@ -250,9 +259,23 @@ class LlmBrain(
                 }
             }
         }
+        // IMP-157: exhausting maxToolRounds on a tool call must not exit
+        // silently. One final completion with no tools offered guarantees a
+        // closing reply the user can hear; its text is spoken (joined onto
+        // the previous rounds like any other) and recorded, and no further
+        // tool call from it is executed — with no tools offered there is
+        // nothing valid to call. Skipped when the last round already
+        // answered in text (endedOnToolCalls) or nothing was ever said
+        // and no tool ran (maxToolRounds <= 0).
+        if (endedOnToolCalls) {
+            roundSpoken = false
+            val reply = complete(ctx, step = maxToolRounds + 1, say = sayJoined, offeredTools = emptyList())
+            runCatching { ctx.onReplyRound(reply, "reply", maxToolRounds + 1) } // CHAT-DEBUG
+            add(Message(Role.Assistant, reply.filterNot { it is Part.Thinking }.ifEmpty { listOf(Part.Text("")) }, Author.Shiina))
+        }
     }
 
-    private suspend fun complete(ctx: ReplyContext, step: Int, say: suspend (String) -> Unit = { ctx.say(it) }): List<Part> {
+    private suspend fun complete(ctx: ReplyContext, step: Int, say: suspend (String) -> Unit = { ctx.say(it) }, offeredTools: List<ToolSpec> = tools): List<Part> {
         val (prompt, past) = synchronized(lock) {
             val prompt = if (opening.isEmpty()) system else "$system\n\nYou opened the conversation by saying:\n$opening"
             // History itself stays as-is; the ever-changing summary tail note follows it (marked uncached), so cache markers still land on stable history
@@ -267,7 +290,7 @@ class LlmBrain(
             if (recordRequest && currentCoroutineContext()[ConversationMeter] != null) ConversationMeter.MainRequest(step)
             else EmptyCoroutineContext
         if (model !is StreamingChatModel) {
-            val reply = withContext(requestContext) { model.complete(prompt, messages, tools) }
+            val reply = withContext(requestContext) { model.complete(prompt, messages, offeredTools) }
             reply.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }.takeIf { it.isNotBlank() }?.let { say(it) }
             return reply.parts
         }
@@ -287,7 +310,7 @@ class LlmBrain(
             }
             val reply = try {
                 withContext(requestContext) {
-                    model.completeStreaming(prompt, messages, tools) { full -> texts.trySend(full) }
+                    model.completeStreaming(prompt, messages, offeredTools) { full -> texts.trySend(full) }
                 }
             } finally {
                 texts.close()

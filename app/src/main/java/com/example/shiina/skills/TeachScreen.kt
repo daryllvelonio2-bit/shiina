@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.example.shiina.core.learn.skills.PersonalSkill
 import com.example.shiina.core.learn.skills.PersonalSkills
 import com.example.shiina.core.learn.skills.SkillStatus
+import com.example.shiina.core.learn.skills.SkillYaml
 import com.example.shiina.core.learn.teach.TeachEdit
 import com.example.shiina.core.learn.teach.TeachDraft
 import com.example.shiina.core.learn.teach.TeachKind
@@ -64,6 +65,12 @@ import kotlinx.coroutines.withContext
  * Builds the full skill markdown for a taught (written) skill: core YAML
  * front matter (`name/display/description/source: user`, matching
  * `PersonalSkill.SOURCE_USER`) plus Target / Instructions / Example steps.
+ *
+ * IMP-156: the header is rendered through `SkillYaml.render` (SnakeYAML,
+ * block style) instead of hand-joined `key: value` lines — colons,
+ * newlines and quotes in a user title/description are escaped by the
+ * YAML writer instead of breaking the header (or closing it early with
+ * an injected `---` line).
  */
 fun buildTaughtMarkdown(title: String, instructions: String, steps: List<String>): String {
     val cleanTitle = title.trim()
@@ -85,16 +92,13 @@ fun buildTaughtMarkdown(title: String, instructions: String, steps: List<String>
             cleanSteps.forEachIndexed { i, step -> appendLine("${i + 1}. $step") }
         }
     }.trimEnd()
-    return buildString {
-        appendLine("---")
-        appendLine("name: ${yamlHeaderValue(name)}")
-        appendLine("display: ${yamlHeaderValue(cleanTitle.ifBlank { name })}")
-        if (description.isNotBlank()) appendLine("description: ${yamlHeaderValue(description)}")
-        appendLine("source: ${PersonalSkill.SOURCE_USER}")
-        appendLine("---")
-        appendLine()
-        append(body)
-    }.trimEnd()
+    val fields = linkedMapOf<String, Any?>(
+        "name" to name,
+        "display" to cleanTitle.ifBlank { name },
+    )
+    if (description.isNotBlank()) fields["description"] = description
+    fields["source"] = PersonalSkill.SOURCE_USER
+    return SkillYaml.render(fields, body).trimEnd()
 }
 
 /**

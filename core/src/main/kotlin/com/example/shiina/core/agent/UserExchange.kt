@@ -52,7 +52,10 @@ internal class UserExchange(
     @Volatile var activeAsk: Delivery.Ask? = null
         private set
     @Volatile private var takeoverReply: CompletableDeferred<HandBack>? = null
-    @Volatile private var inputReply: CompletableDeferred<String>? = null
+    // Nullable element: cancelInput completes this with null (no_answer)
+    // instead of cancelling it, so await() returns null rather than
+    // throwing CancellationException into the calling loop.
+    @Volatile private var inputReply: CompletableDeferred<String?>? = null
     @Volatile private var confirmationReply: CompletableDeferred<ConfirmChoice>? = null
     /** Answer converted to the form given to the model (with the user's screen, replaced by an explanation, see [UserScreenTurns.asText]); unchanged by default. */
     var answerText: suspend (String) -> String = { it }
@@ -86,13 +89,15 @@ internal class UserExchange(
     fun answerInput(text: String, askId: String? = null): Boolean =
         if (matches(askId)) inputReply?.complete(text) ?: false else false
 
-    /** A channel's new instruction replaces the old question: end this wait, do not let the old task occupy the session indefinitely. */
+    /** A channel's new instruction replaces the old question: end this wait, do not let the old task occupy the session indefinitely.
+     * IMP-158: completes the pending wait with null (no_answer) — never
+     * cancelling the deferred, so no CancellationException is thrown into
+     * the loop awaiting it; the loop sees the same null as a timeout. */
     fun cancelInput(askId: String): Boolean {
         val ask = activeAsk
         if (ask?.askId != askId || ask.kind != Delivery.Ask.Kind.Input) return false
         val pending = inputReply ?: return false
-        pending.cancel()
-        return true
+        return pending.complete(null)
     }
 
     fun answerConfirmation(choice: ConfirmChoice, askId: String? = null): Boolean =
@@ -109,7 +114,7 @@ internal class UserExchange(
     /** Wait for the user to answer a follow-up question, at most [inputTimeoutMs]; timeout returns null. The user's answer may be a verification code or similar, and is not recorded. */
     suspend fun awaitAnswer(prompt: String, options: List<String>?): String? {
         if (provenance.attendance == Attendance.Unattended) return null
-        val pending = CompletableDeferred<String>().also { inputReply = it }
+        val pending = CompletableDeferred<String?>().also { inputReply = it }
         val ask = ask(Delivery.Ask.Kind.Input, prompt)
         activeAsk = ask
         setState(TaskState.WaitingInput(prompt, options))

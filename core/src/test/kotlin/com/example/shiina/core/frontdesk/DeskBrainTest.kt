@@ -1,7 +1,12 @@
 package com.example.shiina.core.frontdesk
 
+import com.example.shiina.core.model.Capabilities
+import com.example.shiina.core.model.ModelReply
 import com.example.shiina.core.model.Part
 import com.example.shiina.core.model.Role
+import com.example.shiina.core.model.StopReason
+import com.example.shiina.core.model.StreamingChatModel
+import com.example.shiina.core.model.ToolSpec
 import com.example.shiina.core.testing.fakeModel
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -177,5 +182,83 @@ class DeskBrainTest {
         LlmBrain(desk, "system", userTools(), judge = judge).reply("Hi", ctx)
 
         assertEquals("Hi! How can I help you today?", ctx.said.toString())
+    }
+
+    /**
+     * IMP-157: within one streaming round, 1–3 char cumulative updates must
+     * glue into words ("Hel"+"lo, world" — never "Hel lo…"). Only the first
+     * spoken delta of a later round may be separated by a space.
+     */
+    @Test
+    fun streamedChunksWithinARoundGlueWithoutSpaces() = runBlocking {
+        val streaming = object : StreamingChatModel {
+            override val capabilities = Capabilities(toolCalls = true, contextTokens = 128_000, reasoning = false)
+            private var round = 0
+            override suspend fun completeStreaming(
+                system: String, messages: List<com.example.shiina.core.model.Message>,
+                tools: List<ToolSpec>, onText: (String) -> Unit,
+            ): ModelReply {
+                round++
+                return if (round == 1) {
+                    listOf("H", "He", "Hel", "Hell", "Hello").forEach(onText)
+                    ModelReply(
+                        listOf(Part.Text("Hello"), Part.ToolCall("c1", DeskTools.DISPATCH, "{}")),
+                        StopReason.ToolUse, null,
+                    )
+                } else {
+                    listOf(", wor", ", world").forEach(onText)
+                    ModelReply(listOf(Part.Text(", world")), StopReason.EndTurn, null)
+                }
+            }
+            override suspend fun complete(
+                system: String, messages: List<com.example.shiina.core.model.Message>, tools: List<ToolSpec>,
+            ): ModelReply = error("streaming should be used")
+        }
+        val ctx = FakeReply()
+
+        LlmBrain(streaming, "system", userTools()).reply("Open Calculator", ctx)
+
+        val said = ctx.said.toString()
+        assertFalse("mid-word space inserted: $said", said.contains("Hel lo"))
+        assertFalse("mid-word space inserted: $said", said.contains("H ell"))
+        assertTrue(said.startsWith("Hello"))
+        assertTrue(said.endsWith(", world"))
+        // Round boundary followed a period-less word, so one separator space
+        // is allowed between rounds — "Hello , world" would be wrong only if
+        // the space landed inside "world"; merging round 2's leading comma
+        // must not introduce "Hello ,".
+        assertFalse("separator before comma: $said", said.contains("Hello ,"))
+    }
+
+    /**
+     * IMP-157: exhausting maxToolRounds on tool calls runs one final
+     * tools=emptyList() completion, so a closing reply is guaranteed.
+     */
+    @Test
+    fun toolRoundsExhaustedRunsOneFinalToolsEmptyCompletion() = runBlocking {
+        val seenToolCounts = mutableListOf<Int>()
+        val desk = object : com.example.shiina.core.model.ChatModel {
+            override val capabilities = Capabilities(toolCalls = true, contextTokens = 128_000, reasoning = false)
+            override suspend fun complete(
+                system: String, messages: List<com.example.shiina.core.model.Message>, tools: List<ToolSpec>,
+            ): ModelReply {
+                seenToolCounts += tools.size
+                return if (tools.isEmpty()) {
+                    ModelReply(listOf(Part.Text("Closing summary.")), StopReason.EndTurn, null)
+                } else {
+                    ModelReply(
+                        listOf(Part.ToolCall("c${seenToolCounts.size}", DeskTools.DISPATCH, "{}")),
+                        StopReason.ToolUse, null,
+                    )
+                }
+            }
+        }
+        val ctx = FakeReply()
+
+        LlmBrain(desk, "system", userTools(), maxToolRounds = 4).reply("Do it", ctx)
+
+        assertEquals(listOf(6, 6, 6, 6, 0), seenToolCounts)
+        assertTrue(ctx.said.toString().contains("Closing summary."))
+        assertEquals(4, ctx.calls.size)
     }
 }

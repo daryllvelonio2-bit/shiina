@@ -1,6 +1,8 @@
 package com.example.shiina.channels
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.example.shiina.chat.ChatState
 import com.example.shiina.core.action.ConfirmChoice
 import com.example.shiina.core.run.ChannelPeer
@@ -54,7 +56,12 @@ import kotlinx.coroutines.withContext
 class ChatChannelTaskRoute(
     context: Context,
     private val chat: ChatState,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
+    // IMP-155: the delivery poller runs on Dispatchers.Default — the old
+    // Main dispatcher woke the UI thread every 1.5s for up to the whole
+    // turn (and, with no deadline, forever for a turn that never settled).
+    // Main is still entered explicitly (withContext) around the ChatState
+    // calls that require it, inside deliverSettledIfPending.
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) : ChannelTaskRoute {
 
     private val app = context.applicationContext
@@ -212,18 +219,37 @@ class ChatChannelTaskRoute(
         synchronized(pollingConversations) {
             if (!pollingConversations.add(conversationId)) return
         }
+        // IMP-155: runs on the scope's Dispatchers.Default (see constructor),
+        // polls with ChannelBackoff jitter instead of a fixed 1.5s Main
+        // cadence, pauses while offline, and gives up after
+        // DELIVERY_POLL_TTL_MS so a turn that never settles cannot hold a
+        // poller (and its wakeups) forever. TTL expiry leaves the pending
+        // entry queued: the host's idle observer still delivers whenever the
+        // conversation next settles/open, and a later channel message in the
+        // same thread restarts the poller via newTask.
         scope.launch {
+            val backoff = ChannelBackoff(jitterFraction = 0.0, online = ::isOnline)
+            val deadlineMs = System.currentTimeMillis() + DELIVERY_POLL_TTL_MS
             try {
-                while (hasPendingResult(conversationId)) {
+                while (hasPendingResult(conversationId) && System.currentTimeMillis() < deadlineMs) {
                     runCatching { deliverSettledIfPending(conversationId) }
                     if (!hasPendingResult(conversationId)) break
-                    delay(DELIVERY_POLL_MS)
+                    delay(backoff.nextDelayWhileOffline())
                 }
             } finally {
                 synchronized(pollingConversations) { pollingConversations.remove(conversationId) }
             }
         }
     }
+
+    /** True when some network reports INTERNET — the offline pause check. Defensive (true on any read failure, same idiom as BuiltinShellManager.wifiConnected). */
+    private fun isOnline(): Boolean = runCatching {
+        val cm = app.getSystemService(ConnectivityManager::class.java) ?: return false
+        @Suppress("DEPRECATION")
+        cm.allNetworks.any {
+            cm.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        }
+    }.getOrDefault(true)
 
     /**
      * Delivery entry (the ShiinaApp idle observer for the open conversation,
@@ -352,8 +378,17 @@ class ChatChannelTaskRoute(
         "Channel · ${peer.channelId}"
 
     private companion object {
-        /** How often a conversation's delivery poller re-checks for a settled reply. */
+        /**
+         * How often a conversation's delivery poller re-checks for a settled
+         * reply. IMP-155: the poller now runs on Dispatchers.Default with
+         * [ChannelBackoff] jitter (this value is the backoff's initial step,
+         * doubling to a 30s cap) and a hard TTL — a turn that never settles
+         * drops the poller instead of polling Main forever.
+         */
         const val DELIVERY_POLL_MS = 1500L
+
+        /** IMP-155: delivery poller lifetime cap (30 min). On expiry the pending entry stays queued for the host idle observer / next message. */
+        const val DELIVERY_POLL_TTL_MS = 30L * 60L * 1_000L
     }
 }
 

@@ -79,6 +79,13 @@ import java.util.Locale
 class ProactiveRuntime(
     context: Context,
     private val hooks: TriageHooks,
+    // IMP-156: blocked-apps source read fresh per record (the P104 App
+    // Access store). Defaults to the AppAccessStore read; tests inject a
+    // fixed set. This replaces the old hardcoded emptySet() gate.
+    private val blockedApps: () -> Set<String> = {
+        runCatching { com.example.shiina.settings.AppAccessStore.state(context.applicationContext).blocked }
+            .getOrDefault(emptySet())
+    },
 ) {
     private val app = context.applicationContext
     val prefs = ProactivePrefs(app)
@@ -263,6 +270,38 @@ class ProactiveRuntime(
     }
 
     // ------------------------------------------------------------ hint talk
+
+    // ---------------------------------------------------------- notification rules (IMP-156)
+
+    /**
+     * IMP-156: the persisted notification rules that gate ingest. Re-read
+     * from [NotificationRulesStore] on every candidate record so edits in
+     * the Read-notifications page take effect without a restart (the store
+     * is a plain JSON file read — cheap next to the record shaping).
+     * Enforced by [passesNotificationRules] below (via
+     * [ProactiveRulesGate]): muted packages and keywords never even
+     * shape a record, and quiet hours mute arrivals inside the window.
+     */
+    private fun notificationRules(): NotificationRules =
+        runCatching { NotificationRulesStore.load(app) }.getOrDefault(NotificationRules())
+
+    /**
+     * IMP-156 pure half of the ingest gate: false when [pkg] is muted by
+     * [rules], matches a muted keyword in [title]/[text], or the posted
+     * time [postedAtMs] falls in quiet hours. Mirrors the read-model's
+     * `passes` semantics (quiet hours test the POST time, not now —
+     * a notification that arrived during the window stays muted even
+     * after it ends) without the now-check, which only made sense for
+     * display filtering. Delegates to [ProactiveRulesGate] so the JVM
+     * tests pin the exact logic ingest runs.
+     */
+    internal fun passesNotificationRules(
+        pkg: String,
+        title: String,
+        text: String,
+        postedAtMs: Long,
+        rules: NotificationRules,
+    ): Boolean = ProactiveRulesGate.passes(pkg, title, text, postedAtMs, rules)
 
     /**
      * Capsule/notification tap on flagged items: writes ONE Shiina message
@@ -523,14 +562,29 @@ class ProactiveRuntime(
     private fun gatedRecord(sbn: StatusBarNotification): NoticeRecord? {
         val pkg = sbn.packageName ?: return null
         autoPick(sbn, pkg)
-        if (!BlockedApps.readable(pkg, allowed.current())) return null
+        if (!BlockedApps.readable(pkg, allowed.current(), blockedApps())) return null
+        // IMP-156: NotificationRulesStore is enforced at ingest, not just
+        // as the page's read-time display filter: muted packages are
+        // dropped before their text is ever read; muted keywords and
+        // quiet hours are checked on the shaped record in admit()
+        // (keywords need the shaped title/text). The package check here
+        // is the cheap pre-read half; admit() re-checks keywords/quiet
+        // hours on the sanitized record.
+        if (pkg in notificationRules().mutedPackages) return null
         return NoticeMapper.read(sbn)?.toRecord()
     }
 
     private fun admit(raw: NoticeRecord) {
         inbox.noteReceived()
         val r = NoticeShapes.apply(NoticeFilter.sanitize(raw))
-        if (!BlockedApps.admits(r, allowed.current())) return
+        if (!BlockedApps.admits(r, allowed.current(), blockedApps())) return
+        // IMP-156: rules (muted keywords, quiet hours on the shaped text)
+        // gate before dedup/inbox/triage, so a muted record is never read
+        // into the inbox, never triaged, and never journaled via
+        // onAdmitted. Already-admitted records are unaffected (rules are
+        // read-time ingest gates, not retroactive purges).
+        val rules = notificationRules()
+        if (!passesNotificationRules(r.packageName, r.title, r.text, r.postedAtMs, rules)) return
         when (live.observe(r)) {
             LiveUpdates.Verdict.Normal -> {}
             LiveUpdates.Verdict.Live -> return
@@ -569,26 +623,65 @@ class ProactiveRuntime(
             }
 
         fun current(): ProactiveRuntime? = instance
+
+        /**
+         * IMP-156: lazily build (and start, when the persisted flag is on)
+         * the process-wide runtime, so the settings toggle can switch
+         * proactive reading on without a process restart. The old toggle
+         * called `ProactiveRuntime.current()?.setEnabled(on)` only —
+         * when the runtime had never been built in this process (flag was
+         * off at launch, so ShiinaApplication never built it), the toggle
+         * persisted the flag and nothing watched: notifications were
+         * never read until the next cold start.
+         *
+         * [busy] is the host's task-running flow (the same one
+         * ShiinaApplication passes to [ProactiveTriageHooks.build]); a
+         * null busy means "never busy". Returns the live runtime — the
+         * caller then applies ON via [setEnabled] (or OFF cleanup).
+         */
+        fun ensureStarted(
+            context: Context,
+            busy: kotlinx.coroutines.flow.StateFlow<Boolean>? = null,
+        ): ProactiveRuntime {
+            current()?.let { return it }
+            val app = context.applicationContext
+            val hooks = ProactiveTriageHooks.build(app, busy ?: kotlinx.coroutines.flow.MutableStateFlow(false))
+            val runtime = get(app, hooks)
+            runtime.start()
+            return runtime
+        }
     }
 }
 
 /**
- * Shiina "app access" gate for proactive reading. Shiina blocks apps via its
- * AppAccessState; Shiina has no per-app blocked list yet (AppAccessRoot is
- * device-access rows only), so blocked is honestly empty today — the gate
- * below is the seam the host fills when that store lands.
+ * Shiina "app access" gate for proactive reading. Shiina blocks apps via
+ * its AppAccessState — the persisted block list
+ * (`PhoneOpsPrefs.getBlockedPackages`, `blocked_packages`) read fresh
+ * through [AppAccessStore.state] on every record (the runtime passes
+ * the fresh set in; see `ProactiveRuntime.blockedApps`), so toggling a
+ * package on the App Access page takes effect immediately — the same
+ * fresh-read contract [AppAccessStore] documents for the device-access
+ * policy. IMP-156: this used to hardcode an empty blocked set because
+ * "Shiina has no per-app blocked list yet" — that store has landed
+ * (P104), so the gate now reads it. Blocked wins over allowed; a blank
+ * package never reads.
  */
 internal object BlockedApps {
-    fun readable(pkg: String, allowed: Set<String>): Boolean =
-        NoticeFilter.decidePackage(pkg, allowed, blocked) ==
-            com.example.shiina.core.proactive.NoticeDecision.Keep
+    fun readable(pkg: String, allowed: Set<String>, blocked: Set<String>): Boolean = gated(pkg, allowed, blocked)
 
-    fun admits(r: NoticeRecord, allowed: Set<String>): Boolean =
-        NoticeFilter.decide(r, allowed, blocked) ==
-            com.example.shiina.core.proactive.NoticeDecision.Keep
+    fun admits(r: NoticeRecord, allowed: Set<String>, blocked: Set<String>): Boolean =
+        gated(r.packageName, allowed, blocked)
 
-    /** Disabled-in-App-access packages; no such store in Shiina yet, so empty. */
-    val blocked: Set<String> get() = emptySet()
+    /** Pure: decides one package against allowed/blocked. Blocked wins; blank never reads. */
+    internal fun gated(pkg: String, allowed: Set<String>, blocked: Set<String>): Boolean =
+        pkg.isNotBlank() && pkg in allowed && pkg !in blocked
+
+    /**
+     * Pure: composes the persisted blocked set with the allowed set —
+     * the result is what ingest checks. (Kept as the named seam the
+     * unit tests pin: blocked packages are excluded even when allowed.)
+     */
+    internal fun blockedAllowed(allowed: Set<String>, blocked: Set<String>): Set<String> = allowed - blocked
 }
 
 /** "Do not read" edits whose list write failed, applied first at start (Shiina AllowEdits). */
@@ -619,6 +712,34 @@ internal fun classifierLanguage(locale: Locale): String = when {
         "Traditional Chinese"
     locale.language == "zh" -> "Simplified Chinese"
     else -> locale.getDisplayLanguage(Locale.ENGLISH)
+}
+
+/**
+ * IMP-156: the pure ingest gate for [NotificationRules] — the exact
+ * predicate [ProactiveRuntime] runs on every shaped record (muted
+ * packages and keywords case-insensitive on title+text; quiet hours on
+ * the POST time, not now). Top-level so the JVM tests pin the real
+ * logic without building a runtime (which needs a Context).
+ */
+internal object ProactiveRulesGate {
+    fun passes(
+        pkg: String,
+        title: String,
+        text: String,
+        postedAtMs: Long,
+        rules: NotificationRules,
+    ): Boolean {
+        if (pkg in rules.mutedPackages) return false
+        if (rules.mutedKeywords.isNotEmpty()) {
+            val hay = "$title\n$text".lowercase()
+            if (rules.mutedKeywords.any { it.isNotBlank() && hay.contains(it.lowercase()) }) return false
+        }
+        if (rules.quietHoursOn) {
+            val minute = Instant.ofEpochMilli(postedAtMs).atZone(ZoneId.systemDefault()).let { it.hour * 60 + it.minute }
+            if (rules.inQuietHours(minute)) return false
+        }
+        return true
+    }
 }
 
 /** File helper kept with the runtime (journal files land beside watermarks later). */

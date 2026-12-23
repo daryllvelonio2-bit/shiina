@@ -14,7 +14,9 @@ import org.junit.Test
  * [ChannelProbe.probe]/send paths open real HTTPS connections to vendor
  * APIs; both are harness-only (see .verify/eval-harness.md). The probe
  * assertions here stay on the early returns that never touch the network:
- * blank/invalid tokens and WeChat send refusal.
+ * blank/invalid tokens and WeChat send refusal. IMP-155 adds the pure
+ * halves: [ChannelStore.sealedRowsOrNull] (fail-closed seal ordering) and
+ * [ChannelBackoff] (jitter envelope, Retry-After, offline pause).
  *
  * Time-format note: [ChannelConfig.probeLine]/[ChannelConfig.sendLine]
  * format with the JVM default zone, so the clock part is asserted
@@ -209,5 +211,108 @@ class ChannelStoreTest {
         val b = ChannelProbe.newClientId()
         assertTrue(a.startsWith("shiina-test-"))
         assertFalse(a == b)
+    }
+
+    // ------------------------------------------------ IMP-155 sealedRowsOrNull
+
+    @Test
+    fun sealedRowsAbortsOnAnySealFailureInsteadOfWritingEmptyTokens() {
+        // A transient keystore failure on ANY row must abort the whole
+        // write (null) so channels.json keeps its previous contents —
+        // never a partial/all-empty rewrite.
+        val rows = ChannelStore.sealedRowsOrNull(
+            listOf(
+                config(token = "tok-1"),
+                config(id = "slack", token = "xoxb", appToken = "xapp-1"),
+            ),
+        ) { v -> if (v == "xapp-1") null else "sealed($v)" }
+        assertEquals(null, rows)
+    }
+
+    @Test
+    fun sealedRowsSealsEveryTokenSlotWhenSealingSucceeds() {
+        val rows = ChannelStore.sealedRowsOrNull(
+            listOf(config(token = "tok-1"), config(id = "slack", token = "xoxb", appToken = "xapp-1")),
+        ) { v -> if (v.isBlank()) "" else "sealed($v)" }
+        assertEquals(2, rows!!.size)
+        assertEquals("sealed(tok-1)", rows[0].optString("tokenSealed"))
+        assertEquals("", rows[0].optString("appTokenSealed"))
+        assertEquals("sealed(xoxb)", rows[1].optString("tokenSealed"))
+        assertEquals("sealed(xapp-1)", rows[1].optString("appTokenSealed"))
+        assertEquals("slack", rows[1].optString("id"))
+        assertFalse(rows[1].optBoolean("connectEnabled"))
+    }
+
+    // ---------------------------------------------------- IMP-155 ChannelBackoff
+
+    @Test
+    fun backoffDoublesToCapAndResetRestarts() {
+        val b = ChannelBackoff(initialMs = 1_000L, jitter = { 0.5 }, jitterFraction = 0.0)
+        assertEquals(1_000L, b.nextDelay())
+        assertEquals(2_000L, b.nextDelay())
+        assertEquals(4_000L, b.nextDelay())
+        b.reset()
+        assertEquals(1_000L, b.nextDelay())
+    }
+
+    @Test
+    fun backoffJitterStaysWithinEnvelopeAndCap() {
+        // jitter() = 0.0 -> -20% offset; 1.0 -> +20%; never above maxMs.
+        val low = ChannelBackoff(initialMs = 1_000L, jitter = { 0.0 })
+        assertEquals(800L, low.nextDelay())
+        val high = ChannelBackoff(initialMs = 1_000L, jitter = { 1.0 })
+        assertEquals(1_200L, high.nextDelay())
+        val capped = ChannelBackoff(initialMs = 100_000L, maxMs = 30_000L, jitter = { 1.0 })
+        assertEquals(ChannelBackoff.MAX_MS, capped.nextDelay())
+    }
+
+    @Test
+    fun backoffHonoursRetryAfterAboveComputedAndCapsIt() {
+        val b = ChannelBackoff(initialMs = 1_000L, jitterFraction = 0.0)
+        // Server asks for much longer than the computed 1s -> honoured.
+        assertEquals(45_000L, b.honorRetryAfter(45_000L))
+        // A hostile/huge hint is capped at the 5-minute ceiling via maxMs
+        // when maxMs is the default 30s... (maxMs caps the return).
+        val capped = ChannelBackoff(initialMs = 1_000L, maxMs = ChannelBackoff.MAX_RETRY_AFTER_MS, jitterFraction = 0.0)
+        assertEquals(ChannelBackoff.MAX_RETRY_AFTER_MS, capped.honorRetryAfter(10 * 60_000L))
+        // Null / non-positive hint degrades to plain backoff.
+        assertEquals(1_000L, ChannelBackoff(initialMs = 1_000L, jitterFraction = 0.0).honorRetryAfter(null))
+        assertEquals(1_000L, ChannelBackoff(initialMs = 1_000L, jitterFraction = 0.0).honorRetryAfter(0L))
+    }
+
+    @Test
+    fun backoffParsesRetryAfterDeltaSecondsAndDates() {
+        assertEquals(5_000L, ChannelBackoff.parseRetryAfterMs("5"))
+        assertEquals(5_000L, ChannelBackoff.parseRetryAfterMs(" 5 "))
+        assertEquals(null, ChannelBackoff.parseRetryAfterMs(null))
+        assertEquals(null, ChannelBackoff.parseRetryAfterMs(""))
+        assertEquals(null, ChannelBackoff.parseRetryAfterMs("garbage"))
+        assertEquals(null, ChannelBackoff.parseRetryAfterMs("0"))
+        assertEquals(null, ChannelBackoff.parseRetryAfterMs("-3"))
+        // Capped at 5 minutes.
+        assertEquals(ChannelBackoff.MAX_RETRY_AFTER_MS, ChannelBackoff.parseRetryAfterMs("99999"))
+        // HTTP-date form: 10s in the future -> ~10s wait (bounded check,
+        // the exact ms depends on the injected now).
+        val now = 1_700_000_000_000L
+        val future = java.time.ZonedDateTime.ofInstant(
+            java.time.Instant.ofEpochMilli(now + 10_000L), java.time.ZoneOffset.UTC,
+        ).format(java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
+        val parsed = ChannelBackoff.parseRetryAfterMs(future, nowMs = now)
+        assertTrue(parsed != null && parsed in 9_000L..10_000L)
+    }
+
+    @Test
+    fun backoffPausesWhileOfflineAndResumesOnline() {
+        var online = false
+        val b = ChannelBackoff(initialMs = 1_000L, jitterFraction = 0.0, online = { online })
+        assertTrue(b.shouldPauseOffline())
+        // Offline: full cap pause, sequence not burned.
+        assertEquals(ChannelBackoff.MAX_MS, b.nextDelayWhileOffline())
+        online = true
+        assertFalse(b.shouldPauseOffline())
+        assertEquals(1_000L, b.nextDelayWhileOffline())
+        // Online + Retry-After header: the larger wait wins.
+        val b2 = ChannelBackoff(initialMs = 1_000L, jitterFraction = 0.0, online = { true })
+        assertEquals(20_000L, b2.nextDelayWhileOffline(retryAfterHeader = "20"))
     }
 }

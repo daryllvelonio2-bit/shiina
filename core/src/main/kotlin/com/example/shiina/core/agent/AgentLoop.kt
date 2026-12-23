@@ -63,6 +63,7 @@ import com.example.shiina.core.safety.verify.Verifier
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -445,8 +446,15 @@ class AgentLoop(
         val eventsSoFar = runEvents.toList()
         if (!StopSummary.worthSaying(eventsSoFar, null)) return
         val goal = taskText ?: task
+        // IMP-158: run the writer under NonCancellable. When the run was
+        // cancelled (job.cancel() from cancel()), a plain summarize() call
+        // throws CancellationException at its first suspension point and
+        // only the code-assembled fallback ever ran — the model-written
+        // account was unreachable. NonCancellable lets the bounded
+        // summarize() (its own timeoutMs) actually complete; the caller
+        // still rethrows the original cancellation afterwards.
         stopSummaryText = try {
-            writer.summarize(goal, eventsSoFar, null, stopLabel, stopAppLabel)
+            withContext(NonCancellable) { writer.summarize(goal, eventsSoFar, null, stopLabel, stopAppLabel) }
         } catch (e: CancellationException) {
             if (!swallowCancellation) throw e
             StopSummary.plain(goal, eventsSoFar, null, stopLabel, stopAppLabel)
@@ -585,12 +593,23 @@ class AgentLoop(
         private var resultReadNudged = false
         private var languageNudged = false
         private var beforeAcceptNudged = false
+        private var beforeAcceptCalls = 0
         // A reply with a leaked tool call as text was just sent back once (see [LeakedToolCall]); calling tools normally resets this
         private var leakNudged = false
         // Since the last call whose result itself said the change succeeded (tools declare committed on the result, see [ToolExecution.committed]: saving a mini-app, recording an entry or undoing a batch, writing memory, changing a scheduled task, and Shiina's own settings), no call has failed yet.
         // Calling end_not_done now mostly uses it as a "finish": "task already complete, no need to end as failed", yet the task would be recorded as not done. Remind once first; only a repeat call counts.
         private var changeWentThrough = false
         private var endQuestioned = false
+        // IMP-158: one total budget over every answer-path send-back below
+        // (empty, leaked call, owed follow-up, beforeAccept, unread result,
+        // language). Each guard is individually once-only, but alternating
+        // kinds (or a guard reset by an intervening tool call) could still
+        // bounce the model back and forth without ever delivering or
+        // ending. Past the cap, handleAnswer stops nudging and delivers
+        // as-is / ends per its existing per-guard rule instead of looping.
+        private var totalNudges = 0
+        private fun nudgeAllowed(): Boolean = totalNudges < MAX_TOTAL_NUDGES
+        private fun countNudge() { totalNudges++ }
         private fun facts() = ReviewFacts(acted, paymentHandedOver || recorder.outwardActs > 0, recorder.lastChangeMark?.let { !tools.readSince(it) } == true)
         // On the web, each site looks up knowledge by domain only on first entry
         private val visitedSites = mutableSetOf<String>()
@@ -726,8 +745,13 @@ class AgentLoop(
             if (keepFinished(history, inbox)) return null
             // An empty reply or a half reply truncated by the output limit is not an answer: remind once, end if it happens again
             if (text.isEmpty() || stopReason == StopReason.MaxTokens) {
+                // IMP-158: past the total nudge cap an empty reply ends the
+                // same way a repeated one does (noAnswer) instead of
+                // consuming another send-back.
+                if (!nudgeAllowed()) return StopRules.noAnswer()
                 val n = TurnPolicy.afterEmpty(emptyNudged, truncated = text.isNotEmpty()) ?: return StopRules.noAnswer()
                 emptyNudged = true
+                countNudge()
                 history += ctx.notice(n.source, n.text)
                 return null
             }
@@ -736,39 +760,47 @@ class AgentLoop(
             // if it leaks again right after, end without handing the raw marker to the user
             val leaked = LeakedToolCall.find(text, allToolNames)
             if (leaked != null) {
-                if (leakNudged) return StopRules.toolCallAsText()
+                if (leakNudged || !nudgeAllowed()) return StopRules.toolCallAsText()
                 leakNudged = true
+                countNudge()
                 emit(RunEvent.State(now(), "tool_call_as_text", RunEvent.clip(leaked)))
                 TurnPolicy.leakedToolCall(leaked).let { history += ctx.notice(it.source, it.text) }
                 return null
             }
             // The user just agreed to or answered something and then nothing was done: remind once to do it or explain why not; then review as usual
-            val owed = owedFollowUp(answered).takeIf { !followUpNudged }
+            val owed = owedFollowUp(answered).takeIf { !followUpNudged && nudgeAllowed() }
             if (owed != null) {
                 followUpNudged = true
+                countNudge()
                 TurnPolicy.followUp(owed).let { history += ctx.notice(it.source, it.text) }
                 return null
             }
-            val before = beforeAccept(text)
-            if (before is BeforeAccept.Continue && !beforeAcceptNudged) {
-                // IMP-158: once only — an always-Continue hook must not
-                // loop the reviewer forever; after one send-back, the
-                // next answer is accepted as-is.
-                beforeAcceptNudged = true
-                history += ctx.notice(Feedback["before_accept_source"], before.note)
-                return null
+            // IMP-158: beforeAccept is consulted at most MAX_BEFORE_ACCEPT times; a hook that always
+            // returns Continue is sent back once (beforeAcceptNudged) and never loops the reviewer.
+            // Past the total cap the answer is accepted as-is without another send-back.
+            if (beforeAcceptCalls < MAX_BEFORE_ACCEPT_CALLS) {
+                beforeAcceptCalls++
+                val before = beforeAccept(text)
+                if (before is BeforeAccept.Continue && !beforeAcceptNudged && nudgeAllowed()) {
+                    beforeAcceptNudged = true
+                    countNudge()
+                    history += ctx.notice(Feedback["before_accept_source"], before.note)
+                    return null
+                }
             }
             val currentFacts = facts()
-            if (!reviewFinalAnswer && currentFacts.unreadChange && !resultReadNudged) {
+            if (!reviewFinalAnswer && currentFacts.unreadChange && !resultReadNudged && nudgeAllowed()) {
                 resultReadNudged = true
+                countNudge()
                 history += ctx.notice("operation_result", "The result of the last action has not been read yet. Look at the current screen first to confirm the actual state, then answer; if it cannot be read, say so plainly.")
                 return null
             }
             // The answer body is not in the language of the user's most recent sentence: send it back once for a full rewrite; deliver as-is if the rewrite still does not match
-            if (!languageNudged) {
+            if (!languageNudged && nudgeAllowed()) {
                 val mismatch = ReplyLanguage.mismatch(latestWords, text)
                 if (mismatch != null) {
                     languageNudged = true
+                    countNudge()
                     TurnPolicy.language(mismatch).let { history += ctx.notice(it.source, it.text) }
                     return null
                 }
@@ -979,6 +1011,10 @@ class AgentLoop(
         /** Source label for repeated-work reminders. */
         internal const val EACH_LOOP_SOURCE = "each loop"
         const val DEFAULT_INPUT_TIMEOUT_MS = 15 * 60_000L
+        /** IMP-158: total answer-path send-backs (see LoopSession.totalNudges) before delivery/termination instead of another nudge. */
+        const val MAX_TOTAL_NUDGES = 6
+        /** IMP-158: how many times the beforeAccept hook is consulted per run; past this the answer is accepted as-is. */
+        const val MAX_BEFORE_ACCEPT_CALLS = 3
         /** Reminder in the tool result after handing back control (UI tests recognise it by this). */
         val HANDBACK_NOTE: String get() = UserExchange.HANDBACK_NOTE
 

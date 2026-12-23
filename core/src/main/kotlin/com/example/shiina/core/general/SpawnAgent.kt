@@ -29,6 +29,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -45,6 +47,8 @@ internal object SpawnAgent : AgentTool {
     const val MIN_RESULT_CHARS = 500
     /** How many can be dispatched side by side at once. Split further calls to avoid one round's token budget being spent all at once. */
     const val MAX_BATCH = 20
+    /** IMP-158: at most this many children actually run at once; the rest wait for a permit. */
+    const val MAX_CONCURRENT = 3
 
     override val verb = Verb.SpawnAgent
     override val risk = Risk.Write
@@ -74,11 +78,17 @@ internal object SpawnAgent : AgentTool {
             ?: return failure("Give a goal, or dispatch several at once with tasks")
         if (goals.size == 1) return runOne(goals[0], parent, host, format, steps, limit)
         // Multiple: start all at once, wait for all to finish before replying; any one failing does not affect the others, and each result is reported separately
+        // IMP-158: a Semaphore(3) bounds concurrent children — up to MAX_BATCH
+        // goals may be queued, but only MAX_CONCURRENT run at once; the rest
+        // wait for a permit (released in order as children finish).
+        val permits = Semaphore(MAX_CONCURRENT)
         val results = coroutineScope {
             goals.map { goal ->
                 async {
                     goal to try {
-                        runOne(goal, parent, host, format, steps, limit, parallelChild = true)
+                        permits.withPermit {
+                            runOne(goal, parent, host, format, steps, limit, parallelChild = true)
+                        }
                     }
                     catch (e: CancellationException) { throw e }
                     catch (e: Exception) {

@@ -2,6 +2,8 @@ package com.example.shiina.channels
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Log
 import com.example.shiina.core.action.ConfirmChoice
 import com.example.shiina.core.run.Channel
@@ -292,7 +294,11 @@ abstract class ChannelLinkRuntime(protected val context: Context) {
     }
 
     private suspend fun monitorLoop() {
-        val backoff = ChannelBackoff()
+        // IMP-155: offline pause — while the device has no internet the
+        // loop sleeps the backoff's full cap instead of retrying in
+        // lockstep; a 429's Retry-After (when the failure carries one)
+        // stretches the wait further, capped by ChannelBackoff.
+        val backoff = ChannelBackoff(online = ::isOnline)
         while (currentCoroutineContext().isActive && isEnabled()) {
             try {
                 runSession {
@@ -319,9 +325,32 @@ abstract class ChannelLinkRuntime(protected val context: Context) {
                 onSessionFailure(e)
                 setState(ChannelConnectionState.Failed(failureMessage(e)))
                 mirrorSettingsPrefs()
-                delay(backoff.nextDelay())
+                delay(backoff.nextDelayWhileOffline(retryAfterHeaderOf(e)))
             }
         }
+    }
+
+    /** True when some network reports INTERNET. Defensive (true on any read failure, same idiom as BuiltinShellManager.wifiConnected). */
+    private fun isOnline(): Boolean = runCatching {
+        val cm = app.getSystemService(ConnectivityManager::class.java) ?: return false
+        @Suppress("DEPRECATION")
+        cm.allNetworks.any {
+            cm.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        }
+    }.getOrDefault(true)
+
+    /**
+     * IMP-155: best-effort Retry-After extraction from a session failure —
+     * a message naming `Retry-After: <value>` (the Discord/Slack adapters'
+     * own rate-limit surfaces) or a bare retry-after hint in the message.
+     * Null when the failure carries no such hint (plain backoff applies).
+     */
+    private fun retryAfterHeaderOf(e: Exception): String? {
+        val msg = e.message ?: return null
+        val labelled = Regex("""Retry-After:\s*([^\s,;]+)""", RegexOption.IGNORE_CASE).find(msg)
+        if (labelled != null) return labelled.groupValues[1]
+        val bare = Regex("""retry[_ ]?after=([^\s,;]+)""", RegexOption.IGNORE_CASE).find(msg)
+        return bare?.groupValues?.get(1)
     }
 
     companion object {

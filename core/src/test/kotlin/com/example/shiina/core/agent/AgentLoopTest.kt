@@ -341,6 +341,36 @@ class AgentLoopTest {
         com.example.shiina.core.testing.assertAnswered(DONE, loop(m).run("t"))
     }
 
+    /** IMP-158: an always-Continue beforeAccept hook is sent back once, then the answer is accepted as-is and the hook is consulted at most MAX_BEFORE_ACCEPT_CALLS times total. */
+    @Test fun alwaysContinueBeforeAcceptTerminatesGracefully() = runTest {
+        val m = FakeModel(finish("first"), finish("second"), finish("third"), finish("fourth"))
+        var calls = 0
+        val l = AgentLoop(m, toolDispatcher(FakeScreen()), "BASE", retry = FIXED_RETRY, beforeAccept = {
+            calls++
+            BeforeAccept.Continue("keep going")
+        })
+        val end = l.run("t")
+        assertEquals("second", (end as TaskState.Succeeded).answer)
+        assertTrue("hook consulted $calls times, cap ${AgentLoop.MAX_BEFORE_ACCEPT_CALLS}", calls <= AgentLoop.MAX_BEFORE_ACCEPT_CALLS)
+        assertEquals(2, m.requests.size)
+    }
+
+    /** IMP-158: alternating nudge kinds cannot bounce forever — past MAX_TOTAL_NUDGES the next empty reply ends with noAnswer instead of another send-back. */
+    @Test fun totalNudgeCapEndsAlternatingEmptyReplies() = runTest {
+        // empty, tool (resets emptyNudged), empty, tool, ... — each empty
+        // would otherwise earn a fresh nudge; the total cap must stop it.
+        val script = mutableListOf<Any>()
+        repeat(AgentLoop.MAX_TOTAL_NUDGES + 2) {
+            script += reply(Part.Text(""))
+            script += tools(call("phone_observe"))
+        }
+        script += finish()
+        val m = FakeModel(*script.toTypedArray())
+        val end = loop(m).run("t")
+        assertTrue(end is TaskState.Failed || end is TaskState.Succeeded)
+        assertTrue("requests ${m.requests.size}", m.requests.size < script.size)
+    }
+
     @Test fun onlyFirstToolCallExecuted() = runTest {
         val s = FakeScreen()
         val m = FakeModel(tools(call("phone_tap", """{"x":500,"y":500}"""), call("phone_back")), finish())

@@ -264,6 +264,12 @@ class ChatLoopRunner(
         private set
     var handle: RunHandle? = null
         private set
+    /** IMP-158: this run's child host, published so stop() can cancelAll its children. */
+    var childHost: ChildAgentRunner? = null
+        private set
+    /** IMP-158: this run's id, published so stop() knows which parent to cancelAll for. */
+    var runId: com.example.shiina.core.run.RunId? = null
+        private set
 
     // IMP-031: publication flows for loop/handle. start() assigns loop then
     // handle on its IO setup coroutine after heavy assembly (fonts, stores,
@@ -1370,6 +1376,9 @@ class ChatLoopRunner(
             )
             loop = agent
             _loopFlow.value = agent
+            // IMP-158: publish child host + run id so stop() cancels live children.
+            this@ChatLoopRunner.childHost = childHost
+            this@ChatLoopRunner.runId = spec.id
             val runScope = conversationMeter?.let { CoroutineScope(scope.coroutineContext + it) } ?: scope
             val runHandle = agent.start(runScope, spec)
             handle = runHandle
@@ -1764,10 +1773,12 @@ class ChatLoopRunner(
         }
     }
 
-    /** Stop button: cancel through the inbox, and the loop directly as a belt-and-braces. */
+    /** Stop button: cancel through the inbox, and the loop directly as a belt-and-braces.
+     * IMP-158: also cancel every live child of this run (ChildAgentRunner.cancelAll). */
     fun stop() {
         handle?.cancel()
         loop?.cancel()
+        runId?.let { id -> childHost?.cancelAll(id) }
         // Capsule (P171): a stopped run is no longer working or waiting.
         CapsuleStateHolder.clearNeedsYou()
         CapsuleStateHolder.publishVisualState(CapsuleVisualState.Idle)

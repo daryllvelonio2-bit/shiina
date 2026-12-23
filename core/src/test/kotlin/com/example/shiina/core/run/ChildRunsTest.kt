@@ -22,7 +22,12 @@ import com.example.shiina.core.model.usage.metered
 import com.example.shiina.core.model.ModelReply
 import com.example.shiina.core.model.StopReason
 import com.example.shiina.core.model.Usage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.test.runTest
 import com.example.shiina.core.tool.ActionPass
 import com.example.shiina.core.tool.FakeScreen
 import kotlinx.coroutines.runBlocking
@@ -240,6 +245,52 @@ class ChildRunsTest {
             assertEquals(ChildPhase.Completed, runner.spawn(child, null).phase)
             assertEquals(afterParent, totals.latestMainInput)
         }
+    }
+
+    /** IMP-158: cancelAll(parent) cancels every live child of that parent; each records Interrupted. */
+    @Test fun cancelAllInterruptsLiveChildrenOfParent() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val store = MemoryChildRunStore()
+        val runner = ChildAgentRunner({ spec ->
+            val hang = object : com.example.shiina.core.model.ChatModel {
+                override val capabilities = com.example.shiina.core.model.Capabilities(true, 1000, false)
+                override suspend fun complete(
+                    system: String, messages: List<com.example.shiina.core.model.Message>,
+                    tools: List<com.example.shiina.core.model.ToolSpec>,
+                ): ModelReply {
+                    started.complete(Unit)
+                    return awaitCancellation()
+                }
+            }
+            AgentLoop(hang, toolDispatcher(FakeScreen(), runSpec = spec), "BASE", confirmations = null)
+        }, store)
+        val parent = RunSpec(RunId("p"), "goal", "thread")
+        val child = RunSpec(RunId("c"), "research", "thread",
+            provenance = RunProvenance(RunOrigin.Child, Attendance.Unattended), parent = parent.id)
+        val spawned = async { runner.spawn(child, null) }
+        started.await()
+        runner.cancelAll(parent.id)
+        val result = spawned.await()
+        assertEquals(ChildPhase.Interrupted, result.phase)
+        assertEquals(ChildPhase.Interrupted, store.get("c")?.phase)
+    }
+
+    /** IMP-158: SpawnAgent bounds concurrency with Semaphore(3) — never more than 3 children run at once. */
+    @Test fun spawnAgentCapsConcurrentChildrenAtThree() = runBlocking {
+        val running = java.util.concurrent.atomic.AtomicInteger(0)
+        val peak = java.util.concurrent.atomic.AtomicInteger(0)
+        val host = ChildRunHost { spec, _ ->
+            val now = running.incrementAndGet()
+            peak.updateAndGet { maxOf(it, now) }
+            kotlinx.coroutines.delay(30)
+            running.decrementAndGet()
+            ChildResult(spec.id, ChildPhase.Completed, "done-${spec.goal}")
+        }
+        val tools = toolDispatcher(FakeScreen(), runSpec = RunSpec(RunId("parent"), "goal", "thread"), childHost = host)
+        val goals = (1..10).joinToString(",") { "\"g$it\"" }
+        val r = tools.execute(Part.ToolCall("s", "spawn_agent", """{"tasks":[$goals]}"""), ActionPass())
+        assertEquals("true", r.content["ok"].toString())
+        assertTrue("peak concurrency ${peak.get()} exceeded 3", peak.get() in 1..3)
     }
 
     @Test fun batchReportsEachChildStatusAndStartupErrorInTaskOrder() = runBlocking {

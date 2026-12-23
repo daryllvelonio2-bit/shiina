@@ -234,8 +234,16 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null) {
                     // Same write/transition the old TogglePage handler did:
                     // persist the choice; the runtime owns the transition
                     // (on = preselect + watch, off = P193 cleanup).
+                    // IMP-156: when turning ON, ensureStarted builds the
+                    // runtime first (it may never have been built in this
+                    // process — the flag was off at launch) instead of
+                    // no-op-ing on a null current().
                     SettingsPrefs.setReadNotifications(context, on)
-                    runtime?.setEnabled(on)
+                    if (on) {
+                        ProactiveRuntime.ensureStarted(context).setEnabled(true)
+                    } else {
+                        runtime?.setEnabled(false)
+                    }
                 })
             }
         }
@@ -565,7 +573,7 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null) {
 
         // --------------------------------------------------------------- rules
         GroupLabel("Rules")
-        GroupCard(note = "Saved to filesDir/notifications/rules.json. Applied at read time in this page only — enforcement while notifications arrive needs the host to wire the listener path through these rules.") {
+        GroupCard(note = "Saved to filesDir/notifications/rules.json. Enforced while notifications arrive (ProactiveRuntime ingest drops muted apps/keywords and quiet-hours arrivals) and as the read-time filter over the recorded list below.") {
             RulesTextField("Muted apps (package names, comma separated)", mutedInput) { mutedInput = it }
             RulesTextField("Muted keywords (comma separated)", keywordInput) { keywordInput = it }
             RulesTextField("Quiet hours start (HH:mm, blank = off)", quietStart) { quietStart = it }
