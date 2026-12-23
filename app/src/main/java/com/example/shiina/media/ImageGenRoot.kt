@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -68,6 +69,7 @@ import java.util.Locale
  * - [onAddToChat]: when non-null, result/history rows offer "Add to chat",
  *   which hands the file's content Uri to the host (ChatLoopRunner attachment).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ImageGenRoot(
     onBack: () -> Unit,

@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -67,6 +68,7 @@ import java.util.Locale
  *   each success is appended to `filesDir/media/videos.json`
  *   ({id,prompt,path,durationSec,aspect,resolution,createdAtMs}).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VideoGenRoot(
     onBack: () -> Unit,
