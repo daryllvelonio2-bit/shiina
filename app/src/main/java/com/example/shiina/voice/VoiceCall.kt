@@ -151,10 +151,11 @@ object VoiceCallStore {
 }
 
 /**
- * In-app voice conversation (P159): push-to-talk over the real
- * [VoiceInputController], RECORD_AUDIO permission launcher, live
- * partial/final text, and the assistant turn ONLY via [VoiceCallHost.respondAsync].
- * With no host connected the screen says so and records the user's text only.
+ * In-app voice conversation (P159/#37): push-to-talk ball + one status
+ * line over the real [VoiceInputController], RECORD_AUDIO permission
+ * launcher, live partial/final text, and the assistant turn ONLY via
+ * [VoiceCallHost.respondAsync]. With no host connected the status line
+ * says so and records the user's text only.
  *
  * Host wiring is the caller's job: the app-side bridge exists in this
  * package — [ChatVoiceCallHost] drives the live `ChatState` through its
@@ -259,15 +260,22 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
                 onPressRelease = { pressing = false; controller.stop() },
             )
             Spacer(Modifier.height(16.dp))
+            // One status line (#37): live state first (error/listening/starting),
+            // then the last settled outcome (statusLine), then the idle hold
+            // hint — so a stale outcome never masks live listening, and the
+            // no-host note folds in only before a turn settles.
             Text(
                 when {
+                    voiceState.error != null -> voiceState.error!!
                     voiceState.listening -> "Listening…"
                     pressing -> "Starting…"
+                    statusLine != null -> statusLine!!
+                    host == null -> "Hold the ball and talk — no model connected, so only your words are saved until one is picked in Settings → Providers."
                     controller.needsPermission() -> "Hold the ball and allow the microphone"
                     else -> "Hold the ball and talk"
                 },
-                style = ShiinaType.BodyStrong,
-                color = c.ink,
+                style = if (voiceState.error != null) ShiinaType.Caption else ShiinaType.BodyStrong,
+                color = if (voiceState.error != null) c.bad else c.ink,
             )
             if (voiceState.partialText.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
@@ -280,22 +288,6 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
                         .clip(RoundedCornerShape(16.dp))
                         .background(c.surface)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
-                )
-            }
-            if (voiceState.error != null) {
-                Spacer(Modifier.height(8.dp))
-                Text(voiceState.error!!, style = ShiinaType.Caption, color = c.bad)
-            }
-            if (statusLine != null) {
-                Spacer(Modifier.height(8.dp))
-                Text(statusLine!!, style = ShiinaType.Caption, color = c.ink3)
-            }
-            if (host == null) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Connect a model to talk back-and-forth. Until then only your words are heard and saved.",
-                    style = ShiinaType.Caption,
-                    color = c.ink3,
                 )
             }
         }
@@ -312,8 +304,6 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
                 }
             }
         }
-
-        VoiceCallBar(listening = voiceState.listening)
     }
 
     if (showRecords) {
@@ -394,23 +384,6 @@ fun VoiceCallBall(listening: Boolean, amplitude: Float, onPressStart: () -> Unit
         contentAlignment = Alignment.Center,
     ) {
         Icon(ShiinaIcons.Waveform, contentDescription = "Hold to talk", tint = c.surface, modifier = Modifier.size(44.dp))
-    }
-}
-
-/** Bottom call bar (P159): status line + push-to-talk hint over the ball.
- *  The button is a disabled status readout by design — talking starts by
- *  holding [VoiceCallBall], not by tapping this bar. */
-@Composable
-fun VoiceCallBar(listening: Boolean, showRecordsHint: Boolean = true) {
-    val c = LocalShiinaColors.current
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        ShiinaButton(text = if (listening) "Listening\u2026" else "Hold ball to talk", onClick = {}, enabled = false, large = true)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            if (showRecordsHint) "Push-to-talk: press and hold the ball, speak, then release. Records are in the top-right."
-            else "Push-to-talk: press and hold the ball, speak, then release.",
-            style = ShiinaType.Caption, color = c.ink3,
-        )
     }
 }
 
