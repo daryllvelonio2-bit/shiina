@@ -38,17 +38,6 @@ data class ShiinaColors(
     val answer: Color,
     val glass: Color,
     val glassEdge: Color,
-    /**
-     * IMP-036: switch thumb must contrast with the checked track ([ink]).
-     * Derived from the surface role instead of a fixed white: in light mode
-     * white-on-black is fine, but in dark mode the checked track is near-white
-     * ([ink] #F2F2F4) so a white thumb disappears (~1.1:1). [surface] is the
-     * page/card colour the switch sits on, giving dark-on-light in light mode
-     * and light-on-dark-off-white in dark mode. Switches pick this per state
-     * in Controls.kt (checked -> surface, unchecked -> surface too, since the
-     * unchecked track is [fill] near the page bg).
-     */
-    val thumb: Color = Color.White,
     val body: Color,
     /** Effective polarity from mode resolution; stays correct when [bg] is transparent (custom image). */
     val darkEffective: Boolean = false,
@@ -56,30 +45,36 @@ data class ShiinaColors(
     val customScrim: Color = Color.Transparent,
     val hasCustomBg: Boolean = false,
 ) {
+    /**
+     * IMP-036: unified switch-thumb token, derived from [surface] rather than
+     * a per-variant literal. Light: white thumb on the black checked track
+     * ([ink] #1C1C1E). Dark: dark [surface] (#1A1A1D, or #1C1C1E in plain
+     * lists) on the near-white checked track ([ink] #F2F2F4) — a fixed white
+     * thumb there measured ~1.1:1 and was invisible. Being computed, [forChat],
+     * [forPlainList] and [withCustomBg] (0.88-alpha surface) inherit the right
+     * thumb automatically, so there is no per-variant override left to drift.
+     * Unchecked, the track is [fill] (near page bg) and the thumb reads via
+     * the hair border + 3dp inset (Controls.kt ShiinaSwitch).
+     */
+    val thumb: Color get() = surface
+
     // Chat keeps the page polarity: light pages stay light, dark pages stay dark.
     fun forChat(): ShiinaColors = if (isDarkBg) copy(
         bg = Color(0xFF0E0E10), surface = Color(0xFF1A1A1D),
         answer = Color(0xFF1C1C1F), glass = Color(0xB81A1A1D),
         body = Color(0xFFE2E2E6),
-        // IMP-036: chat surface is #1A1A1D here (same as dark thumb), keep it explicit.
-        thumb = Color(0xFF1A1A1D),
     ) else copy(
         bg = Color(0xFFFFFFFF), surface = Color(0xFFFFFFFF),
         answer = Color(0xFFF4F5F7), glass = Color(0xF5FFFFFF),
         body = Color(0xFF2B2E34),
-        thumb = Color(0xFFFFFFFF),
     )
 
     fun forPlainList(): ShiinaColors = if (isDarkBg) copy(
         bg = Color(0xFF000000), surface = Color(0xFF1C1C1E),
         edge = Color.Transparent,
-        // IMP-036: plain-list dark surface is #1C1C1E; checked track stays
-        // ink #F2F2F4, so thumb must follow the surface for >7:1 contrast.
-        thumb = Color(0xFF1C1C1E),
     ) else copy(
         bg = Color(0xFFF2F2F4), surface = Color(0xFFFFFFFF),
         edge = Color.Transparent,
-        thumb = Color(0xFFFFFFFF),
     )
 
     /**
@@ -90,9 +85,6 @@ data class ShiinaColors(
         bg = Color.Transparent,
         surface = surface.copy(alpha = 0.88f),
         answer = if (answer.alpha > 0.5f) answer.copy(alpha = 0.88f) else answer,
-        // IMP-036: keep thumb derived from the (translucent) surface so custom
-        // backgrounds retain switch contrast; alpha of surface is already 0.88.
-        thumb = surface.copy(alpha = 0.88f),
         customScrim = scrim,
         hasCustomBg = true,
     )
@@ -117,8 +109,9 @@ fun lightColors(accent: Color = Color(0xFF0A7CFF)): ShiinaColors {
         bad = Color(0xFFE5483D), badSoft = Color(0x1AE5483D),
         neutralSoft = Color(0x0B000000), answer = Color(0x09000000),
         glass = Color(0xB8FFFFFF), glassEdge = Color(0x0F000000),
-        // IMP-036: checked track is ink (#1C1C1E); thumb = surface (white) keeps >7:1.
-        thumb = Color(0xFFFFFFFF),
+        // IMP-036: checked track is ink (#1C1C1E light / #F2F2F4 dark); the
+        // thumb token c.thumb is unified as computed-from-surface in Theme.kt
+        // (white in light, dark surface in dark), so checked contrast holds.
         body = Color(0xFF2B2E34),
     )
 }
@@ -136,9 +129,9 @@ fun darkColors(accent: Color = Color(0xFF3D97FF)): ShiinaColors {
         bad = Color(0xFFFF6961), badSoft = Color(0x1AFF6961),
         neutralSoft = Color(0x12FFFFFF), answer = Color(0x0DFFFFFF),
         glass = Color(0xB81A1A1D), glassEdge = Color(0x14FFFFFF),
-        // IMP-036: checked track is ink (#F2F2F4, near-white); thumb must be the
-        // dark surface (#1A1A1D) for >7:1 contrast instead of invisible white.
-        thumb = Color(0xFF1A1A1D),
+        // IMP-036: checked track is ink (#F2F2F4 near-white dark); the thumb
+        // token c.thumb is unified as computed-from-surface in Theme.kt
+        // (dark #1A1A1D here), keeping >7:1 instead of invisible white.
         body = Color(0xFFE2E2E6),
         darkEffective = true,
     )

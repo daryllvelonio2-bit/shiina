@@ -8,7 +8,6 @@ import com.example.shiina.core.run.RunInput
 import com.example.shiina.core.run.RunPhase
 import com.example.shiina.core.run.TaskCenter
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -67,7 +66,8 @@ class TaskRunControl(
         )
         // P31: publish this run's SteerCoordinator once the runner's handle
         // exists. ChatLoopRunner assigns `handle` inside its IO start
-        // coroutine, so poll briefly instead of freezing a null read here.
+        // coroutine (IMP-031: awaited on its handleFlow instead of polling
+        // every 100ms; the isFinished guard is re-checked after publish).
         // The coordinator works on the handle's own inbox (a fresh inbox
         // would accept steers that go nowhere); unconsumed steers are
         // handed off in finish() below. There is deliberately no
@@ -77,8 +77,9 @@ class TaskRunControl(
         val publishScope = scope
         if (glue != null && publishScope != null) {
             publishScope.launch {
-                while (runner.handle == null && !run.isFinished) delay(100)
-                val inbox = runner.handle?.inbox ?: return@launch
+                val handle = runner.awaitHandle()
+                if (run.isFinished) return@launch
+                val inbox = handle.inbox
                 run.steerCoordinator = glue.steerCoordinatorFor(
                     inbox = inbox,
                     conversationId = run.conversationId,

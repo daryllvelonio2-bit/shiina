@@ -559,28 +559,7 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
                 value = if (decisionPick == null) "Off" else null,
             ) { onOpenRole("Decision model") }
         }
-        GroupLabel("Profiles")
-        GroupCard {
-            // IMP-162: one-tap model presets (Coding/Fast/Deep/Privacy +
-            // any you saved). Applying writes the role picks + efforts.
-            var profilesTick by remember { mutableStateOf(0) }
-            val profiles = remember(profilesTick) { ModelProfiles.load(appContext) }
-            profiles.forEachIndexed { idx, profile ->
-                ListRow(
-                    profile.name,
-                    subtitle = listOfNotNull(profile.mainModel, profile.visionModel, profile.lightModel)
-                        .joinToString(" · ").ifBlank { "Default picks" },
-                    first = idx == 0,
-                ) {
-                    ModelProfiles.apply(appContext, profile)
-                    profilesTick++
-                }
-            }
-            ListRow("Save current as profile", subtitle = "Capture today's picks + efforts", icon = ShiinaIcons.Download) {
-                ModelProfiles.captureCurrent(appContext, "Profile ${profiles.size - ModelProfiles.BUILTINS.size + 1}")
-                profilesTick++
-            }
-        }
+        ModelProfilesSection()
         GroupLabel("Generate")
         GroupCard {
             // A38: generation is real when a model is configured — ChatLoopRunner

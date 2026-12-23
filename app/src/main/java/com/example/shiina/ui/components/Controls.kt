@@ -338,8 +338,9 @@ fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: 
             }
             .clip(RoundedCornerShape(13.dp))
             // IMP-036: checked track is c.ink in both modes (light #1C1C1E,
-            // dark #F2F2F4). Thumb token c.thumb is surface-derived per mode
-            // (light white #FFFFFF, dark #1A1A1D), so on/off contrast holds.
+            // dark #F2F2F4). Thumb token c.thumb is unified as
+            // computed-from-surface in Theme.kt (light white #FFFFFF, dark
+            // #1A1A1D / plain-list #1C1C1E), so on/off contrast holds.
             // Unchecked track is fill (near page bg); thumb stays c.thumb and
             // reads via the hair border + 3dp inset.
             .background(if (checked) c.ink else c.fill.copy(alpha = 0.9f))

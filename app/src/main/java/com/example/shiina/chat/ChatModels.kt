@@ -102,6 +102,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -2916,9 +2917,10 @@ class ChatState(
      * - onRunId: the handle id, once the runner publishes its handle.
      * Media callbacks and guest/sandbox need no bridge: they are runner
      * construction params the claimed spec already carried. The loop and
-     * handle appear on the runner's IO setup coroutine, so poll briefly
-     * (bounded; setup dying before either leaves the session exactly as
-     * a catastrophic direct setup failure does).
+     * handle appear on the runner's IO setup coroutine (IMP-031: awaited
+     * via the runner's loopFlow/handleFlow StateFlows with the same 30s
+     * bound as the old 10ms poll; setup dying before either leaves the
+     * session exactly as a catastrophic direct setup failure does).
      */
     private fun bridgeServiceRunner(session: TaskSession, runner: ChatLoopRunner) {
         if (session.stopRequested || tasksById[session.taskId] !== session) {
@@ -2928,16 +2930,16 @@ class ChatState(
         session.runner = runner
         refreshBusy()
         scope.launch {
-            var loop: AgentLoop? = null
-            var handle: RunHandle? = null
-            val waitDeadlineMs = System.currentTimeMillis() + 30_000L
-            while ((loop == null || handle == null) && System.currentTimeMillis() < waitDeadlineMs) {
-                loop = runner.loop ?: loop
-                handle = runner.handle ?: handle
-                if (loop == null || handle == null) delay(10)
+            // IMP-031: suspend on the runner's publication flows instead of
+            // polling runner.loop/runner.handle every 10ms. The 30s bound
+            // is the old poll's deadline, kept as a withTimeoutOrNull so a
+            // setup coroutine that died before publishing still abandons
+            // the bridge exactly as the timed-out poll did.
+            val published = withTimeoutOrNull(30_000L) {
+                runner.awaitLoop() to runner.awaitHandle()
             }
-            val agent = loop
-            val runHandle = handle
+            val agent = published?.first
+            val runHandle = published?.second
             if (agent == null || runHandle == null) return@launch
             if (session.stopRequested || tasksById[session.taskId] !== session) {
                 runner.stop()

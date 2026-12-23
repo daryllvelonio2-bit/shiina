@@ -248,6 +248,7 @@
   - **Problem:** Checked `ShiinaSwitch` uses `c.ink` (`#F2F2F4` in dark mode) for the track and `Color.White` for the thumb (~1.12:1 contrast).  
   - **Improvement:** Use `c.surface` for the thumb when checked (or `c.accent` track with `c.onAccent` thumb).  
   - **Test (`IMP-036`):** Switch to **Always dark** and toggle **Animations** ON. **Expected:** Switch thumb has clear >7:1 contrast against the track. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Landed 2026-12-23 (surface-token unify):** `c.thumb` text fix already present per-variant (commits 01e583c, 6fe2185); now unified in `Theme.kt` as computed-from-`surface` (`val thumb get() = surface`), removing the stored `Color.White` default and all 6 per-variant `thumb =` literals in `lightColors`/`darkColors`/`forChat`/`forPlainList`/`withCustomBg`. Same rendered values in every mode (light white on `#1C1C1E` track; dark `#1A1A1D`/`#1C1C1E` on `#F2F2F4` track); `Controls.kt` comment synced. CI-only verification pending (TEST-036).
 
 - [ ] **IMP-037** — **Create shared `ShiinaTextField` to fix invisible black cursors & unstyled inputs in Dark mode**  
   - **Where:** `settings/SettingsScreens.kt:686,915,1170`, `settings2/ModelsParityRoot.kt:772`, `WebSearchRoot.kt:315,349`, `EnvVarsRoot.kt:234,265`, `AboutRoot.kt:253`, `chat/DrawerGlass.kt:85`, `channels/ChannelSetup.kt:409-424`, `memory/MemoryFolderScreen.kt:412-422`  

@@ -232,8 +232,7 @@ class ProactiveRuntime(
      * whether the list was saved (page prompts a re-pick when false).
      */
     fun setAppReading(packageName: String, read: Boolean): Boolean {
-        prefs.appsEdited = true
-        prefs.appsAuto = false
+        prefs.setAppsEditedAndAuto(edited = true, auto = false)
         _appsAuto.value = false
         val saved = AllowEdits.set(allowed, prefs, packageName, read)
         if (!saved && read) return false
@@ -330,6 +329,10 @@ class ProactiveRuntime(
     internal fun onConnected(s: ShiinaNotificationListener) = scope.launch {
         service = s
         connected.value = true
+        // IMP-031: a (re)connect can land while the keyguard flipped with
+        // no broadcast seen (e.g. rebind after lock) — refresh before the
+        // lock decision so lockedState never lags the decision.
+        lockedState.value = readLocked()
         if (watching == null) {
             unbind()
             return@launch
@@ -351,6 +354,9 @@ class ProactiveRuntime(
 
     internal fun onPosted(sbn: StatusBarNotification) = scope.launch {
         if (watching == null) return@launch
+        // IMP-031: a post while the keyguard flipped mid-watch (no
+        // broadcast processed yet) must not leave lockedState stale.
+        lockedState.value = readLocked()
         if (readLocked()) {
             noteLocked()
             return@launch
@@ -387,6 +393,10 @@ class ProactiveRuntime(
                     if (intent.action == Intent.ACTION_SCREEN_ON || intent.action == Intent.ACTION_USER_PRESENT) {
                         screenOn = true
                     }
+                    // IMP-031: the broadcast IS the lock transition — refresh
+                    // lockedState here so triage.watch re-evaluates at once
+                    // (no 2s poll needed to notice).
+                    lockedState.value = readLocked()
                     if (readLocked()) {
                         triage.poke() // locked: runner cancels in-flight, batch stays pending
                         noteLocked()
@@ -414,6 +424,10 @@ class ProactiveRuntime(
         screenOn = runCatching {
             (app.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive ?: true
         }.getOrDefault(true)
+        // IMP-031: seed lockedState from a fresh readLocked() before the
+        // watcher collects it, so a re-enable after off starts truthful
+        // (and a locked start goes straight to the Locked publish).
+        lockedState.value = readLocked()
         watching = scope.launch {
             launch {
                 allowed.state.collect { set ->
@@ -439,24 +453,23 @@ class ProactiveRuntime(
         watching = null
         receiver?.let { runCatching { app.unregisterReceiver(it) } }
         receiver = null
+        // IMP-031: lockedState holds the last readLocked() value; the old
+        // 2s poll job is gone, so nothing here can leak wakeups after off.
+        // A later begin() re-seeds it from a fresh readLocked().
     }
 
     private val lockedState = MutableStateFlow(true)
-    @Volatile private var lockPollStarted = false
 
     private fun lockedFlow(): StateFlow<Boolean> {
-        // P191: TriageRunner receives this flow AND re-reads readLocked()
-        // before every send, so a stale value can only delay a batch,
-        // never send one while locked.
-        if (!lockPollStarted) {
-            lockPollStarted = true
-            scope.launch {
-                while (true) {
-                    lockedState.value = readLocked()
-                    delay(LOCK_POLL_MS)
-                }
-            }
-        }
+        // IMP-031: no polling. lockedState is recomputed from readLocked()
+        // at every transition that can change it — begin() seeds it, the
+        // SCREEN_OFF/SCREEN_ON/USER_PRESENT receiver refreshes it,
+        // onConnected/onPosted refresh it before their lock decisions, and
+        // admit() refreshes it after ingest (see those call sites).
+        // TriageRunner ALSO re-reads readLocked() before every send, so a
+        // stale value can only delay a batch, never send while locked.
+        // A fresh begin() (re-enable) re-seeds via begin()'s lockedState
+        // write; end() needs no poll job to cancel because there is none.
         return lockedState
     }
 
@@ -544,7 +557,6 @@ class ProactiveRuntime(
         private const val TAG = "ShiinaProactive"
         private const val CATCH_UP_SLACK_MS = 5_000L
         private const val RECONNECT_WAIT_MS = 3_000L
-        private const val LOCK_POLL_MS = 2_000L
         private val TIME_FMT = java.time.format.DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
         private val DAY_TIME_FMT = java.time.format.DateTimeFormatter.ofPattern("d MMM HH:mm", Locale.ENGLISH)
 

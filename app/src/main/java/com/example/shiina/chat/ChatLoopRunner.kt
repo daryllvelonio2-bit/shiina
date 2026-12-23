@@ -124,6 +124,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -260,6 +264,23 @@ class ChatLoopRunner(
         private set
     var handle: RunHandle? = null
         private set
+
+    // IMP-031: publication flows for loop/handle. start() assigns loop then
+    // handle on its IO setup coroutine after heavy assembly (fonts, stores,
+    // MCP) — callers that need them (bridgeServiceRunner, TaskRunControl)
+    // await these flows instead of polling the plain vars on a delay loop.
+    // The plain vars stay the synchronous read path (stop/send/currentState
+    // and every other `runner.loop`/`runner.handle` reader).
+    private val _loopFlow = MutableStateFlow<AgentLoop?>(null)
+    val loopFlow: StateFlow<AgentLoop?> = _loopFlow.asStateFlow()
+    private val _handleFlow = MutableStateFlow<RunHandle?>(null)
+    val handleFlow: StateFlow<RunHandle?> = _handleFlow.asStateFlow()
+
+    /** Suspends until this runner publishes its [AgentLoop] (see [loopFlow]). */
+    suspend fun awaitLoop(): AgentLoop = loopFlow.first { it != null }!!
+
+    /** Suspends until this runner publishes its [RunHandle] (see [handleFlow]). */
+    suspend fun awaitHandle(): RunHandle = handleFlow.first { it != null }!!
 
     /**
      * P29: this run's manual-control handle, assigned to the dispatcher (and
@@ -1347,9 +1368,11 @@ class ChatLoopRunner(
                 contextWindowOverride = sessionContextWindow,
             )
             loop = agent
+            _loopFlow.value = agent
             val runScope = conversationMeter?.let { CoroutineScope(scope.coroutineContext + it) } ?: scope
             val runHandle = agent.start(runScope, spec)
             handle = runHandle
+            _handleFlow.value = runHandle
             withContext(Dispatchers.Main.immediate) { onRunId(runHandle.id.value) }
             subscription?.close()
             subscription = agent.events.subscribe(object : RunSink {
