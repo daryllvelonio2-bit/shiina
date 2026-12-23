@@ -234,7 +234,7 @@ object ShareFileExporter {
             runCatching { FileProvider.getUriForFile(context, fileProviderAuthority(context), f) }.getOrNull()
         }
         if (uris.isEmpty()) return null
-        val sharedMime = files.map { mimeOf(it.name) }.distinct().singleOrNull() ?: run { "*/*" }
+        val sharedMime: String = files.map { mimeOf(it.name) }.distinct().singleOrNull() ?: "*/*"
         return Intent(Intent.ACTION_SEND_MULTIPLE).apply {
             type = sharedMime
             putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
