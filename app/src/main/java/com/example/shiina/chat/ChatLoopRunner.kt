@@ -477,57 +477,16 @@ class ChatLoopRunner(
             // carrying image attachments (see goalImages below). Unset /
             // "Use main model" / blank resolves Vision to Main in
             // RoleChoices, so it is never explicit and Main runs as before.
-            val visionExplicit = runCatching {
-                val roles = RoleChoices.effectiveRoles(appCtx, ThinkingChoice.effortsByRole(appCtx))
-                val v = roles[ModelRole.Vision]
-                val m = roles[ModelRole.Main]
-                v != null && m != null &&
-                    (v.provider.name != m.provider.name || v.model != m.model)
-            }.getOrDefault(false)
-            // P4 vision: persisted vision pick (RoleChoices Vision role) built
-            // like Shiina's snapshot.vision, plus its fallback chain.
-            // Shiina's RunToolStage shares one service with children.
-            val visionService = runCatching {
-                // Role→group binding: a bound usable Vision group pools its
-                // members as the vision service's chain head.
-                val visionGroupPool = SettingsPrefs.getRoleGroup(context, com.example.shiina.core.model.ModelRole.Vision)?.let { gid ->
-                    ModelGroupStore.load(context).firstOrNull { it.id == gid }
-                        ?.takeIf { ModelGroupStore.usable(it, com.example.shiina.core.model.ModelRole.Vision, ProviderStore.load(appCtx)) }
-                        ?.let { group ->
-                            ProviderModelFactory.buildGroupPool(
-                                group,
-                                ProviderStore.load(appCtx),
-                                stickyKey = "${group.id}/$effectiveConversationId",
-                                roleEffort = ThinkingChoice.effortFor(appCtx, com.example.shiina.core.model.ModelRole.Vision),
-                                buildModel = { pick -> meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model) },
-                            )
-                        }
-                }
-                val visionPick = RoleChoices.effectiveRoles(appCtx, ThinkingChoice.effortsByRole(appCtx))[ModelRole.Vision]
-                val visionModel = visionGroupPool ?: visionPick?.let { pick ->
-                    meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model)
-                }
-                visionModel?.let { vm ->
-                    // Only facts-proven vision models back up the Vision pick, at most two:
-                    // every saved model is not a vision backup, and each extra member can
-                    // burn a full read timeout before failing over. Consumed from the run
-                    // snapshot's proven vision fallbacks (same cap/filter at capture).
-                    val visionFallbacks = runSnapshot.visionFallbacks.mapNotNull { pick ->
-                        runCatching {
-                            meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model)
-                        }.getOrNull()
-                    }.take(2)
-                    com.example.shiina.core.screen.vision.VisionService(
-                        vm, com.example.shiina.media.BitmapImageOps,
-                        fallbacks = visionFallbacks,
-                        onModelSwitch = { from, to, _ ->
-                            val switchEvent = RunEvent.State(System.currentTimeMillis(), "vision_fallback", "${from.name} -> ${to.name}")
-                            onEvent(switchEvent)
-                            if (devOptions.recordChatDebug) ChatDebugRecorder.appendRunEvent(context, effectiveConversationId, switchEvent) // CHAT-DEBUG
-                        },
-                    )
-                }
-            }.getOrNull()
+            // IMP-009 (decompose slice): the attachment-routing vision pick
+            // and its vision service that used to be built inline here now
+            // live in [buildVisionWiring] below — same pick, same fallbacks,
+            // no behavior change.
+            val visionWiring = buildVisionWiring(
+                appCtx, effectiveConversationId, sessionHeaders, meterRaw,
+                runSnapshot, devOptions, onEvent,
+            )
+            val visionExplicit = visionWiring.visionExplicit
+            val visionService = visionWiring.visionService
             // P28: spawn_agent host. Children get a slim dispatcher (phone /
             // web / sandbox only, no memory/self/media ports, no child host
             // of their own) over the same model and screen/web ports, like
@@ -1367,6 +1326,83 @@ class ChatLoopRunner(
                 phoneSeats.release(spec.id.value)
             }
         }
+    }
+
+    /**
+     * Attachment-routing vision pick and service for one run: whether the
+     * Vision role is explicitly picked (different from Main) and the vision
+     * service built from its group pool / pick with up to two proven
+     * fallbacks, metering through [meterRaw]. Every failure degrades to
+     * "no vision", never to a broken run. Extracted verbatim from [start];
+     * [start] calls this once on its IO setup coroutine and keeps the values
+     * it used to build inline. IMP-009 (decompose slice).
+     */
+    private class VisionWiring(
+        val visionExplicit: Boolean,
+        val visionService: com.example.shiina.core.screen.vision.VisionService?,
+    )
+
+    private fun buildVisionWiring(
+        appCtx: Context,
+        effectiveConversationId: String,
+        sessionHeaders: Map<String, String>,
+        meterRaw: (ChatModel, String, String) -> ChatModel,
+        runSnapshot: com.example.shiina.settings.TaskModelSnapshot,
+        devOptions: com.example.shiina.diagnostics.DevOptions,
+        onEvent: (RunEvent) -> Unit,
+    ): VisionWiring {
+        val visionExplicit = runCatching {
+            val roles = RoleChoices.effectiveRoles(appCtx, ThinkingChoice.effortsByRole(appCtx))
+            val v = roles[ModelRole.Vision]
+            val m = roles[ModelRole.Main]
+            v != null && m != null &&
+                (v.provider.name != m.provider.name || v.model != m.model)
+        }.getOrDefault(false)
+        // P4 vision: persisted vision pick (RoleChoices Vision role) built
+        // like Shiina's snapshot.vision, plus its fallback chain.
+        // Shiina's RunToolStage shares one service with children.
+        val visionService = runCatching {
+            // Role→group binding: a bound usable Vision group pools its
+            // members as the vision service's chain head.
+            val visionGroupPool = SettingsPrefs.getRoleGroup(context, com.example.shiina.core.model.ModelRole.Vision)?.let { gid ->
+                ModelGroupStore.load(context).firstOrNull { it.id == gid }
+                    ?.takeIf { ModelGroupStore.usable(it, com.example.shiina.core.model.ModelRole.Vision, ProviderStore.load(appCtx)) }
+                    ?.let { group ->
+                        ProviderModelFactory.buildGroupPool(
+                            group,
+                            ProviderStore.load(appCtx),
+                            stickyKey = "${group.id}/$effectiveConversationId",
+                            roleEffort = ThinkingChoice.effortFor(appCtx, com.example.shiina.core.model.ModelRole.Vision),
+                            buildModel = { pick -> meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model) },
+                        )
+                    }
+            }
+            val visionPick = RoleChoices.effectiveRoles(appCtx, ThinkingChoice.effortsByRole(appCtx))[ModelRole.Vision]
+            val visionModel = visionGroupPool ?: visionPick?.let { pick ->
+                meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model)
+            }
+            visionModel?.let { vm ->
+                // Only facts-proven vision models back up the Vision pick, at most two:
+                // every saved model is not a vision backup, and each extra member can
+                // burn a full read timeout before failing over. Consumed from the run
+                // snapshot's proven vision fallbacks (same cap/filter at capture).
+                val visionFallbacks = runSnapshot.visionFallbacks.mapNotNull { pick ->
+                    runCatching {
+                        meterRaw(ProviderModelFactory.build(pick.provider, pick.model, pick.reasoningEffort, sessionHeaders), pick.provider.name, pick.model)
+                    }.getOrNull()
+                }.take(2)
+                com.example.shiina.core.screen.vision.VisionService(
+                    vm, com.example.shiina.media.BitmapImageOps,
+                    fallbacks = visionFallbacks,
+                    onModelSwitch = { from, to, _ ->
+                        val switchEvent = RunEvent.State(System.currentTimeMillis(), "vision_fallback", "${from.name} -> ${to.name}")
+                        onEvent(switchEvent)
+                        if (devOptions.recordChatDebug) ChatDebugRecorder.appendRunEvent(context, effectiveConversationId, switchEvent) // CHAT-DEBUG
+                    },
+                )
+            }
+        }.getOrNull()
+        return VisionWiring(visionExplicit, visionService)
     }
 
     /**
