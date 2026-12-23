@@ -584,6 +584,7 @@ class AgentLoop(
         private var followUpNudged = false
         private var resultReadNudged = false
         private var languageNudged = false
+        private var beforeAcceptNudged = false
         // A reply with a leaked tool call as text was just sent back once (see [LeakedToolCall]); calling tools normally resets this
         private var leakNudged = false
         // Since the last call whose result itself said the change succeeded (tools declare committed on the result, see [ToolExecution.committed]: saving a mini-app, recording an entry or undoing a batch, writing memory, changing a scheduled task, and Shiina's own settings), no call has failed yet.
@@ -749,7 +750,11 @@ class AgentLoop(
                 return null
             }
             val before = beforeAccept(text)
-            if (before is BeforeAccept.Continue) {
+            if (before is BeforeAccept.Continue && !beforeAcceptNudged) {
+                // IMP-158: once only — an always-Continue hook must not
+                // loop the reviewer forever; after one send-back, the
+                // next answer is accepted as-is.
+                beforeAcceptNudged = true
                 history += ctx.notice(Feedback["before_accept_source"], before.note)
                 return null
             }

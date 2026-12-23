@@ -118,6 +118,7 @@ fun KnowledgeRoot(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var drafts by remember { mutableStateOf<List<AppKnowledgeDraft>>(emptyList()) }
     var noteTick by remember { mutableStateOf(0) }
+    var noteError by remember { mutableStateOf<String?>(null) }
     var writingFor by remember { mutableStateOf<KnowledgeEntryUi?>(null) }
     val taskItems by runtime.taskMemory().items.collectAsState(initial = emptyList())
     val openRequest by runtime.openRequest.collectAsState()
@@ -140,6 +141,13 @@ fun KnowledgeRoot(
     PlainPage(title = "Knowledge", onBack = onBack) {
         Spacer(Modifier.height(8.dp))
         SearchField(value = search, onValueChange = { search = it }, placeholder = "Search apps and sites")
+        val noteErr = noteError
+        if (noteErr != null) {
+            Spacer(Modifier.height(8.dp))
+            GroupCard {
+                ListRow(noteErr, chevron = false, first = true)
+            }
+        }
         Spacer(Modifier.height(12.dp))
 
         val current = loaded
@@ -245,14 +253,18 @@ fun KnowledgeRoot(
             onSave = { text ->
                 scope.launch(Dispatchers.IO) {
                     val pkg = knowledgePackages(entry).firstOrNull().orEmpty()
-                    runCatching {
+                    // IMP-156: surface refusal instead of closing silently.
+                    val savedNote = runCatching {
                         notesStore.putUserNote(
                             appName = entry.name, display = entry.display,
                             packageName = pkg, markdown = text,
                             nowMs = System.currentTimeMillis(),
                         )
-                    }
+                    }.getOrNull()
                     withContext(Dispatchers.Main) {
+                        if (savedNote == null) {
+                            noteError = "Couldn't save that note — please try again."
+                        }
                         writingFor = null
                         noteTick++
                     }

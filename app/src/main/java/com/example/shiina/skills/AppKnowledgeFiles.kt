@@ -98,6 +98,13 @@ class AppKnowledgeFiles(dir: File) : AppKnowledgeDraftStore {
             createdAt = nowMs,
             display = display,
         )
+        // IMP-156: an existing Draft for this app must not silently eat
+        // the user's new note — archive the stale draft first, then let
+        // the new one in. (putPending still refuses genuinely invalid
+        // drafts: bad ids, wrong stage.)
+        archiveStale(appName)
+        all().filter { it.appName == appName && it.stage == AppKnowledgeStage.Draft }
+            .forEach { save(it.copy(stage = AppKnowledgeStage.Archived)) }
         return if (putPending(draft)) draft else null
     }
 
