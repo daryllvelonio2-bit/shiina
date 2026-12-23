@@ -111,6 +111,11 @@ object BrowserMediaKeeper {
         }
     }
 
+    /** IMP-120: called by [BrowserMediaService.onDestroy] (stopSelf, trim, failure) so the keeper may restart it. */
+    fun markServiceStopped() {
+        synchronized(this) { serviceStarted = false }
+    }
+
     private fun startService(ctx: Context) {
         if (serviceStarted) return
         serviceStarted = true

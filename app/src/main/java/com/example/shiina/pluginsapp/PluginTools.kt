@@ -5,7 +5,6 @@ import com.example.shiina.core.tool.PluginToolSpec
 import com.example.shiina.core.tool.Risk
 import com.example.shiina.core.tool.ScriptResult
 import com.example.shiina.core.tool.ScriptRunner
-import com.example.shiina.settings2.loadValues
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -38,13 +37,9 @@ import java.util.concurrent.TimeUnit
  * timeout via destroyForcibly. This is plain `/system/bin/sh` over the
  * app's own files (plugin scripts live in app-private storage), NOT the
  * Linux sandbox port, whose `run()` refuses honestly (no launcher wired).
- * Sealed user env vars (settings2 EnvVarsRoot, `filesDir/settings/env.json`)
- * reach scripts through `loadValues`: ChatLoopRunner passes it as the
- * tool runner's envProvider, and [PluginToolSpecs.loadPromptHook] below
- * passes it as the prompt hook's runner envProvider — both runners open
- * the sealed values on Dispatchers.IO at script start (empty on any
- * seal/open failure, never plaintext). `SHIINA_ARGS_FILE` is always set
- * for `run`.
+ * IMP-125: a script receives only the env keys its caller declared for
+ * that run (the `env` argument) plus `SHIINA_ARGS_FILE` for `run` — sealed
+ * user variables are never sprayed into every plugin process.
  *
  * Prompt hook: Shiina's PluginPromptHook pattern — each enabled plugin's
  * `promptTransform` script gets the assembled system prompt on stdin and
@@ -92,15 +87,11 @@ object PluginToolSpecs {
 
     /**
      * Enabled plugins declaring a `promptTransform` script, in scan order.
-     * P121: the hook's runner gets the sealed user env vars via
-     * settings2 `loadValues` (same envProvider ChatLoopRunner gives the
-     * tool runner), instead of the PluginPromptHook default
-     * `PluginScriptRunner()` with an empty envProvider.
+     * IMP-125: the hook's runner gets no sealed env — only the keys the
+     * caller declares per run reach a script.
      */
     fun loadPromptHook(context: Context): PluginPromptHook = PluginPromptHook(
-        runner = PluginScriptRunner(
-            envProvider = { loadValues(context.applicationContext) },
-        ),
+        runner = PluginScriptRunner(),
         plugins = PluginStore.scan(context.applicationContext)
             .filter { entry ->
                 val enabled = PluginPrefs.loadEnabled(context.applicationContext)
@@ -143,7 +134,6 @@ object PluginToolSpecs {
  */
 class PluginScriptRunner(
     private val shell: String = "/system/bin/sh",
-    private val envProvider: () -> Map<String, String> = { emptyMap() },
 ) : ScriptRunner {
 
     override suspend fun run(
@@ -155,7 +145,8 @@ class PluginScriptRunner(
         val pb = ProcessBuilder(shell, script.absolutePath, argsFile.absolutePath)
         pb.environment().apply {
             put("SHIINA_ARGS_FILE", argsFile.absolutePath)
-            putAll(envProvider())
+            // IMP-125: pass only env keys the caller declared for this run
+            // (the `env` argument), never every sealed user variable.
             putAll(env)
         }
         runProcess(pb, stdin = null, timeoutMs = timeoutMs)
@@ -169,7 +160,7 @@ class PluginScriptRunner(
     ): ScriptResult = withContext(Dispatchers.IO) {
         val pb = ProcessBuilder(shell, script.absolutePath)
         pb.environment().apply {
-            putAll(envProvider())
+            // IMP-125: only the declared keys reach the prompt hook too.
             putAll(env)
         }
         runProcess(pb, stdin = stdin, timeoutMs = timeoutMs)
@@ -183,16 +174,41 @@ class PluginScriptRunner(
             CompletableFuture.runAsync {
                 runCatching { process.outputStream.use { it.write(stdin.toByteArray(Charsets.UTF_8)) } }
             }
+        } else {
+            // IMP-125: close stdin when there is nothing to send, or a script
+            // waiting on stdin blocks until the timeout kill.
+            runCatching { process.outputStream.close() }
         }
         val finished = process.waitFor(timeoutMs.coerceAtLeast(1), TimeUnit.MILLISECONDS)
         if (!finished) {
-            process.destroyForcibly()
+            // IMP-125: kill the process group (shell + children it spawned),
+            // not just the shell, so no orphan keeps running past timeout.
+            killProcessGroup(process)
             process.waitFor(2, TimeUnit.SECONDS)
         }
         val exitCode = if (finished) process.exitValue() else -1
         fun read(f: CompletableFuture<String>): String =
             runCatching { f.get(2, TimeUnit.SECONDS) }.getOrDefault("")
         return ScriptResult(exitCode, read(outF), read(errF), !finished)
+    }
+
+    /** Kill [process] and its descendants (negative pgid via `kill`), best-effort. */
+    private fun killProcessGroup(process: Process) {
+        runCatching { process.destroyForcibly() }
+        // /system/bin/sh children share the process group on Android; a
+        // group kill also reaps grandchildren (sleep, curl, …) the shell
+        // spawned. The pid is read reflectively (libcore ProcessImpl);
+        // when unavailable the destroyForcibly above is the fallback.
+        runCatching {
+            val pidField = process.javaClass.getDeclaredField("pid")
+            pidField.isAccessible = true
+            val pid = pidField.getInt(process)
+            if (pid > 0) {
+                Runtime.getRuntime().exec(
+                    arrayOf("/system/bin/sh", "-c", "kill -TERM -$pid 2>/dev/null; kill -KILL -$pid 2>/dev/null"),
+                ).waitFor(2, TimeUnit.SECONDS)
+            }
+        }
     }
 
     private companion object {

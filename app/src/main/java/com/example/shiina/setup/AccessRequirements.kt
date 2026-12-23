@@ -162,13 +162,13 @@ val ACCESS_REQUIREMENTS: List<AccessRequirement> = listOf(
     ),
     AccessRequirement(
         "media", "Photos, videos & audio",
-        "Work with media in your library when you ask. (Legacy storage permission below Android 13.)",
+        "Work with media in your library when you ask. (Legacy storage permission below Android 13; API 34+ may grant selected photos only.)",
         AccessGroup.PhoneData,
         permissions = listOf(
             P + "READ_MEDIA_IMAGES", P + "READ_MEDIA_VIDEO", P + "READ_MEDIA_AUDIO",
-            P + "READ_EXTERNAL_STORAGE",
+            P + "READ_MEDIA_VISUAL_USER_SELECTED", P + "READ_EXTERNAL_STORAGE",
         ),
-        runtimePermissions = listOf(P + "READ_MEDIA_IMAGES", P + "READ_MEDIA_VIDEO", P + "READ_MEDIA_AUDIO"),
+        runtimePermissions = listOf(P + "READ_MEDIA_IMAGES", P + "READ_MEDIA_VIDEO", P + "READ_MEDIA_AUDIO", P + "READ_MEDIA_VISUAL_USER_SELECTED"),
         settingsAction = AccessSettingsAction.AppDetails,
     ),
     AccessRequirement(

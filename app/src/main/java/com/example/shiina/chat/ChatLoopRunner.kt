@@ -540,15 +540,12 @@ class ChatLoopRunner(
             }.getOrNull()
             // - plugins: specs from enabled manifests + the shared sh runner
             //   (TaskTools registers plugin tools only when both are given).
-            //   P121/P207: the runner's envProvider opens the sealed user
-            //   env vars (settings2 loadValues, empty on any seal/open
-            //   failure) on the runner's IO dispatcher at script start.
+            //   IMP-125: the runner passes only per-run declared env keys,
+            //   never every sealed user variable.
             val pluginTools = runCatching {
                 com.example.shiina.pluginsapp.PluginToolSpecs.load(context)
             }.getOrDefault(emptyList())
-            val pluginRunner = com.example.shiina.pluginsapp.PluginScriptRunner(
-                envProvider = { loadValues(context) },
-            )
+            val pluginRunner = com.example.shiina.pluginsapp.PluginScriptRunner()
             val promptHook = runCatching {
                 com.example.shiina.pluginsapp.PluginToolSpecs.loadPromptHook(context)
             }.getOrNull()
@@ -926,9 +923,22 @@ class ChatLoopRunner(
                 } else null
             }.getOrNull()
             val childHost = ChildAgentRunner(
-                create = { childSpec, _ ->
+                create = { childSpec, resources ->
                     val childVport = com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context) as com.example.shiina.cap.phone.vdisplay.VirtualScreenPort
                     childVport.askMainScreen = askMainScreenFn
+                    // IMP-135: per-child trace (gated like the main run's
+                    // runTrace below) + virtual-port marks discarded when
+                    // the child exits, via the child's ResourceScope.
+                    val childTraceStore = if (devOptions.recordRunHistory) {
+                        runCatching { TraceStore(OtlpExport.traceDirectory(context)) }.getOrNull()
+                    } else null
+                    val childTrace = childTraceStore?.let { store ->
+                        runCatching { store.start(childSpec.id.value) }.getOrNull()
+                    }
+                    resources.onClose {
+                        runCatching { childTraceStore?.finish(childTrace) }
+                        runCatching { childVport.discardAfterTaskMarks() }
+                    }
                     val childTools = toolDispatcher(
                         PhoneScreenPort(childVport, context, muter = runMuter),
                         // P4: children share the main run's vision service (Shiina parity).
@@ -999,6 +1009,9 @@ class ChatLoopRunner(
                         modelFallbacks = fallbackModels,
                         // P13: same ToolLabels table as the main loop.
                         stopLabel = com.example.shiina.ui.ToolLabels()::label,
+                        // IMP-135: child spans go to the child's own trace
+                        // archive (started above under childSpec.id).
+                        trace = childTrace,
                         contextWindowOverride = sessionContextWindow,
                     )
                 },
@@ -1409,12 +1422,15 @@ class ChatLoopRunner(
                 // array is a fresh capture encoding that is never mutated
                 // afterwards, so it is kept as-is instead of copied.
                 override fun media(runId: String?, mediaId: Int, png: ByteArray) {
-                    // Scoped key first: run detail resolves frames by the
-                    // session's run id (the legacy unscoped put below alone
-                    // left expanded step thumbnails blank). The legacy key
-                    // stays for chat source rows, which resolve unscoped.
+                    // IMP-136: publish ONLY under the run-scoped key. The
+                    // old dual put also wrote the legacy unscoped (null-run)
+                    // bucket, so a frame from one run leaked into another
+                    // run's source row / firstFor(null, ...) resolution.
+                    // Chat source rows resolve scoped by session run id;
+                    // run detail resolves by (runId, mediaId) — both hit
+                    // the scoped key. Unscoped puts remain only for the
+                    // genuinely run-less legacy callers of the store API.
                     SourcePixelStore.put(runId ?: spec.id.value, mediaId, png)
-                    SourcePixelStore.put(mediaId, png)
                     synchronized(runFrames) {
                         runFrames[mediaId] = png
                         while (runFrames.size > MAX_RUN_FRAMES) {
@@ -1494,7 +1510,13 @@ class ChatLoopRunner(
                             val label = chip ?: (state.narration ?: state.reason ?: state.note)
                             if (!label.isNullOrBlank()) CapsuleStateHolder.publishChipLabel(label.take(80))
                         }
-                        else -> CapsuleStateHolder.clearNeedsYou()
+                        // IMP-137: Idle/Held (and any other non-waiting,
+                        // non-running state) must NOT wipe a live NeedsYou:
+                        // a Held transition (seat/lock wait) between two
+                        // Waiting* asks used to clear the orange capsule
+                        // even though the user still owes an answer. Only
+                        // Running (the ask was answered) clears it above.
+                        else -> Unit
                     }
                     runWakeLocks.onState(state)
                     onState(state)
@@ -1694,6 +1716,15 @@ class ChatLoopRunner(
                     onFinished(TaskState.Failed(e.message ?: "Model request failed.", FailKind.Model))
                 }
             } finally {
+                // IMP-137: the catch path publishes NeedsYou ("Model
+                // request failed.") — the finally owns it from here: keep
+                // it ONLY when this run actually ended in an unhandled
+                // failure, otherwise clear so a stale orange capsule
+                // never survives a finished/cancelled run. (The collect
+                // job is already cancelled above; nothing re-publishes.)
+                if (agent.state.value !is TaskState.Failed) {
+                    CapsuleStateHolder.clearNeedsYou()
+                }
                 runCatching { runWakeLocks.close() }
                 // Persisted above (or not recorded): release this run's retained
                 // pixels/events so finished tasks do not hold them for the
@@ -1727,7 +1758,13 @@ class ChatLoopRunner(
                     }
                 }
                 runCatching { runScreenPort?.stopMuterFeed() }
-                runCatching { runMuter.restoreAll() }
+                // IMP-145: restoration must complete even when this run's
+                // coroutine was cancelled — a cancelled shell call would
+                // strand apps muted. NonCancellable guarantees the ledger
+                // is unwound (the shell also recovers on next start).
+                runCatching {
+                    withContext(kotlinx.coroutines.NonCancellable) { runMuter.restoreAll() }
+                }
                 runCatching { runManualControl.close() }
                 // P238: close the trace archive on every terminal path
                 // (success, failure, cancellation). No-op when untraced.

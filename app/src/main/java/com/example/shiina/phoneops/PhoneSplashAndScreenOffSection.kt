@@ -23,6 +23,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.shiina.device.UnlockSwitch
 import com.example.shiina.settings.DeviceAccess
@@ -245,10 +247,15 @@ private fun UnlockCredentialDialog(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+                // IMP-112: the lock credential is masked while typed.
                 BasicTextField(
                     value = draft,
                     onValueChange = onDraft,
                     singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = if (kind == "pin") KeyboardType.NumberPassword else KeyboardType.Password,
+                    ),
                     textStyle = ShiinaType.Body.copy(color = c.ink),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
                         .background(c.fill, RoundedCornerShape(10.dp))

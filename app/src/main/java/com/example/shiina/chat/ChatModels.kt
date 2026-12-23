@@ -3389,6 +3389,12 @@ class ChatState(
         }
         host.withdrawChatRun(spec)
         if (spec.claimed.isCompleted) return
+        // IMP-134: re-check the claim immediately after withdrawing — a
+        // service begin that landed between the deadline break and the
+        // withdraw owns this goal; starting the direct fallback now would
+        // run it twice. The tombstone in PendingChatRuns is the backstop
+        // for a begin that arrives after this re-check.
+        if (spec.claimed.isCompleted) return
         if (session.stopRequested || tasksById[session.taskId] !== session || session.finished) return
         startDirectRunner(session, metered, goal, priorTurns, spec.goalImageFiles)
     }

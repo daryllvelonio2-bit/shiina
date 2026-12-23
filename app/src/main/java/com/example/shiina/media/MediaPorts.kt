@@ -300,6 +300,12 @@ data class VideoHistoryRow(
 )
 
 object MediaHistoryStore {
+    // IMP-133: load-then-append is a read-modify-write over a shared .tmp;
+    // serialize every history mutation (and the tmp write itself) so two
+    // concurrent generations/appends cannot lose rows or tear the file.
+    private val writeLock = Any()
+    private var generation = 0L
+
     fun mediaDir(context: Context): File =
         File(context.filesDir, "media").apply { if (!exists()) mkdirs() }
 
@@ -312,7 +318,10 @@ object MediaHistoryStore {
         File(mediaDir(context), "videos").apply { if (!exists()) mkdirs() }
 
     // --- images.json: [{id,prompt,path,createdAtMs}] ---
-    fun loadImages(context: Context): List<ImageHistoryRow> {
+    fun loadImages(context: Context): List<ImageHistoryRow> =
+        synchronized(writeLock) { loadImagesUnlocked(context) }
+
+    private fun loadImagesUnlocked(context: Context): List<ImageHistoryRow> {
         val f = imagesFile(context)
         if (!f.isFile) return emptyList()
         return runCatching {
@@ -337,18 +346,24 @@ object MediaHistoryStore {
             path = file.absolutePath,
             createdAtMs = System.currentTimeMillis(),
         )
-        val rows = loadImages(context) + row
-        writeJson(imagesFile(context), JSONArray().apply {
-            rows.forEach { r ->
-                put(JSONObject().put("id", r.id).put("prompt", r.prompt)
-                    .put("path", r.path).put("createdAtMs", r.createdAtMs))
-            }
-        })
+        synchronized(writeLock) {
+            generation++
+            val rows = loadImagesUnlocked(context) + row
+            writeJson(imagesFile(context), JSONArray().apply {
+                rows.forEach { r ->
+                    put(JSONObject().put("id", r.id).put("prompt", r.prompt)
+                        .put("path", r.path).put("createdAtMs", r.createdAtMs))
+                }
+            })
+        }
         return row
     }
 
     // --- videos.json: [{id,prompt,path,durationSec,aspect,resolution,createdAtMs}] ---
-    fun loadVideos(context: Context): List<VideoHistoryRow> {
+    fun loadVideos(context: Context): List<VideoHistoryRow> =
+        synchronized(writeLock) { loadVideosUnlocked(context) }
+
+    private fun loadVideosUnlocked(context: Context): List<VideoHistoryRow> {
         val f = videosFile(context)
         if (!f.isFile) return emptyList()
         return runCatching {
@@ -392,14 +407,17 @@ object MediaHistoryStore {
             resolution = resolution,
             createdAtMs = System.currentTimeMillis(),
         )
-        val rows = loadVideos(context) + row
-        writeJson(videosFile(context), JSONArray().apply {
-            rows.forEach { r ->
-                put(JSONObject().put("id", r.id).put("prompt", r.prompt).put("path", r.path)
-                    .put("durationSec", r.durationSec).put("aspect", r.aspect)
-                    .put("resolution", r.resolution).put("createdAtMs", r.createdAtMs))
-            }
-        })
+        synchronized(writeLock) {
+            generation++
+            val rows = loadVideosUnlocked(context) + row
+            writeJson(videosFile(context), JSONArray().apply {
+                rows.forEach { r ->
+                    put(JSONObject().put("id", r.id).put("prompt", r.prompt).put("path", r.path)
+                        .put("durationSec", r.durationSec).put("aspect", r.aspect)
+                        .put("resolution", r.resolution).put("createdAtMs", r.createdAtMs))
+                }
+            })
+        }
         return row
     }
 

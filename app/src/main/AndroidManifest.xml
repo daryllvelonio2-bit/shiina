@@ -51,6 +51,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Messaging channel keep-alives (P199): dataSync FGS type (API 34+). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Browser media keep-alive (IMP-120): mediaPlayback FGS type (API 34+). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Self-update install (P230): lets the updater open the system
          installer for a downloaded APK. The per-app "install unknown apps"
@@ -206,10 +208,7 @@
         <service
             android:name=".browser.BrowserMediaService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keeps built-in browser audio/video playing while Shiina is in the background at the user's request, with a visible notification while media plays." />
+            android:foregroundServiceType="mediaPlayback">
         </service>
 
         <!-- Default-dialer in-call service (P161): binds only while Shiina

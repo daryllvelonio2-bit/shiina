@@ -953,7 +953,7 @@ class WebPortImpl(private val store: BrowserStore) :
         val wv = onMain { currentWebView(tab) }
         val js = """
             (() => {
-              const els = document.querySelectorAll($PROBE_CANDIDATES);
+              const els = document.querySelectorAll('${PROBE_CANDIDATES}');
               const el = els[${el.probeIndex}];
               if (!el || el.tagName !== 'SELECT') return 'not_a_select';
               for (const o of el.options) {

@@ -17,9 +17,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +32,9 @@ import com.example.shiina.ui.components.SelectChip
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -73,33 +78,55 @@ fun ExportConversationSheet(
     var shareNote by remember { mutableStateOf<String?>(null) }
 
     val options = ExportOptions(hidePii = hidePii)
-    // One redaction pass per (messages, toggle, secrets) triple: the preview
-    // and shareNow both read this, so what is previewed is what is written.
-    val redacted = remember(messages, hidePii, secretValues) {
-        ExportRedactor.redactMessages(messages, options, secretValues)
+    val scope = rememberCoroutineScope()
+    var sharing by remember { mutableStateOf(false) }
+    // IMP-128: redaction + preview rendering + DOCX/zip file generation are
+    // CPU/IO work that used to run synchronously on Main during composition
+    // (jank on a 100-turn chat). They now run on Dispatchers.IO; composition
+    // only reads the landed state. One redaction pass per (messages, toggle,
+    // secrets) feeds both preview and share, so preview == shared bytes.
+    var redacted by remember(messages, hidePii, secretValues) { mutableStateOf<List<ExportMessage>?>(null) }
+    var preview by remember(messages, hidePii, secretValues) { mutableStateOf<String?>(null) }
+    LaunchedEffect(messages, hidePii, secretValues, format) {
+        val red = withContext(Dispatchers.IO) { ExportRedactor.redactMessages(messages, options, secretValues) }
+        redacted = red
+        preview = withContext(Dispatchers.IO) { ExportDocumentBuilder.previewText(format, red, options) }
+    }
+    // IMP-128: prune stale cacheDir/exports temp files whenever the sheet
+    // opens (old exports from earlier sheets/sessions otherwise pile up).
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { ExportShare.pruneStaleExports(context.cacheDir) }
     }
 
     fun shareNow() {
-        val file = runCatching {
-            ExportPackage.writeSingleFile(
-                File(context.cacheDir, "exports"), baseName, format, redacted, options,
-            )
-        }.getOrNull()
-        if (file == null) {
-            shareNote = "Export failed — nothing was written."
-            return
+        if (sharing) return
+        val red = redacted ?: return
+        sharing = true
+        scope.launch {
+            val file = withContext(Dispatchers.IO) {
+                runCatching {
+                    ExportPackage.writeSingleFile(
+                        File(context.cacheDir, "exports"), baseName, format, red, options,
+                    )
+                }.getOrNull()
+            }
+            sharing = false
+            if (file == null) {
+                shareNote = "Export failed — nothing was written."
+                return@launch
+            }
+            val intent = ExportShare.shareFileIntent(context, file)
+            if (intent == null) {
+                shareNote = "Sharing isn't available on this device — no app could be given the file."
+                return@launch
+            }
+            val launched = runCatching { context.startActivity(intent) }.isSuccess
+            if (!launched) {
+                shareNote = "No app available to share with."
+                return@launch
+            }
+            onDismiss()
         }
-        val intent = ExportShare.shareFileIntent(context, file)
-        if (intent == null) {
-            shareNote = "Sharing isn't available on this device — no app could be given the file."
-            return
-        }
-        val launched = runCatching { context.startActivity(intent) }.isSuccess
-        if (!launched) {
-            shareNote = "No app available to share with."
-            return
-        }
-        onDismiss()
     }
 
     ModalBottomSheet(
@@ -166,14 +193,14 @@ fun ExportConversationSheet(
 
             Text("Preview", style = ShiinaType.Label, color = c.ink2)
             Spacer(Modifier.height(6.dp))
-            val preview = ExportDocumentBuilder.previewText(format, redacted, options)
+            val previewText = preview
             Column(
                 Modifier.fillMaxWidth().heightIn(max = 260.dp)
                     .background(c.fill)
                     .padding(12.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
-                Text(preview, style = ShiinaType.Body, color = c.ink)
+                Text(previewText ?: "Preparing preview…", style = ShiinaType.Body, color = c.ink)
             }
 
             shareNote?.let { note ->
@@ -192,9 +219,9 @@ fun ExportConversationSheet(
                 Spacer(Modifier.weight(1f))
                 TextButton(
                     onClick = { shareNow() },
-                    enabled = messages.isNotEmpty() && format.available,
+                    enabled = messages.isNotEmpty() && format.available && redacted != null && !sharing,
                 ) {
-                    Text("Share", style = ShiinaType.BodyStrong, color = c.ink)
+                    Text(if (sharing) "Preparing…" else "Share", style = ShiinaType.BodyStrong, color = c.ink)
                 }
             }
         }

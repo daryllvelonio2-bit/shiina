@@ -257,10 +257,21 @@ object ZenFreeTransport {
 
     /** Install the sandbox CLI the forwarder borrows its runtime from; throws a plain reason on failure. */
     private suspend fun installCli(box: SandboxPort) {
+        // IMP-122 integrity: download the installer, verify its SHA-256
+        // against the pinned digest before executing anything. With no pin
+        // published (INSTALLER_SHA256 empty) the honest plain reason below
+        // is thrown — unverified bytes are never piped into a shell. Once a
+        // release pin exists it is set here and verified on every install.
+        if (INSTALLER_SHA256.isBlank()) {
+            throw ZenFreeUnavailable("Could not verify the sandbox download for Free (no pinned installer digest in this build). Try again after updating Shiina.")
+        }
+        val script = "curl -fsSL -o /tmp/shiina-install.sh https://opencode.ai/install && " +
+            "printf '%s  %s\\n' '${INSTALLER_SHA256}' '/tmp/shiina-install.sh' | sha256sum -c - && " +
+            "sh /tmp/shiina-install.sh"
         val result = runCatching {
             box.run(
                 workspace = WORKSPACE,
-                argv = listOf("sh", "-c", "curl -fsSL https://opencode.ai/install | bash"),
+                argv = listOf("sh", "-c", script),
                 cwd = null,
                 timeoutMs = INSTALL_TIMEOUT_MS,
                 onProgress = {},
@@ -310,6 +321,15 @@ object ZenFreeTransport {
     private const val INSTALL_TIMEOUT_MS = 300_000L
     private const val STARTUP_TIMEOUT_MS = 20_000L
     private const val MAX_STARTUP_LINES = 50
+
+    /**
+     * IMP-122: pinned SHA-256 of the opencode installer
+     * (`https://opencode.ai/install`). Empty until a release publishes the
+     * digest: with no pin, [installCli] fails the `sha256sum -c` check
+     * (refusing to run unverified bytes) instead of piping curl into a
+     * shell. Set this to the published digest to enable Free installs.
+     */
+    internal const val INSTALLER_SHA256 = ""
 
     /**
      * Inline Bun script run under `BUN_BE_BUN=1 <opencode-bin> -e …`: loopback HTTP server

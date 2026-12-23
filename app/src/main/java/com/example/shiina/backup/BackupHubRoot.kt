@@ -204,6 +204,9 @@ fun PortableBackupSection(onRestored: () -> Unit = {}) {
                     append("\nSealed memory included (encrypted, opens only with this phone's key): ")
                     append(outcome.sealedIncluded.joinToString(", "))
                 }
+                if (outcome.included.contains(com.example.shiina.backup.BackupZipEngine.MEDIA_KEYS_ENTRY)) {
+                    append("\nWarning: media service keys are included in PLAINTEXT in this unencrypted zip — anyone with the file can read them. Use an encrypted backup to protect them.")
+                }
                 if (outcome.excluded.isNotEmpty()) {
                     append("\nNot included:\n")
                     append(outcome.excluded.joinToString("\n") { "• ${it.first} — ${it.second}" })
@@ -421,6 +424,9 @@ fun EncryptedBackupSection(onRestored: () -> Unit = {}) {
                 if (outcome.sealedIncluded.isNotEmpty()) {
                     append("\nSealed memory included (encrypted, opens only with this phone's key): ")
                     append(outcome.sealedIncluded.joinToString(", "))
+                }
+                if (outcome.included.contains(com.example.shiina.backup.BackupZipEngine.MEDIA_KEYS_ENTRY)) {
+                    append("\nWarning: media service keys are included in PLAINTEXT in this unencrypted zip — anyone with the file can read them. Use an encrypted backup to protect them.")
                 }
                 if (outcome.excluded.isNotEmpty()) {
                     append("\nNot included:\n")

@@ -83,8 +83,13 @@ object RestoreGate {
      * `bootRecordedAtMs` into the flag (preserving the rest) and appends one
      * line to the boot log. Record-only: no data is applied, moved, or
      * deleted, and `pending` stays true until the host calls [clearPending].
+     *
+     * IMP-126: a boot (or a normal launch, which also calls this) that sees
+     * NO pending restore writes nothing at all — no flag is fabricated and
+     * the boot log stays clean. Previously every launch appended a line.
      */
     fun recordBootSeen(context: Context, action: String?) {
+        if (!needsRestore(context)) return
         val now = System.currentTimeMillis()
         runCatching {
             val f = pendingFile(context)
@@ -97,7 +102,7 @@ object RestoreGate {
                 AtomicFiles.write(f, doc.toString(), durable = true)
             }
             val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(now))
-            bootLogFile(context).appendText("[$stamp] boot-seen action=$action needsRestore=${needsRestore(context)}\n")
+            bootLogFile(context).appendText("[$stamp] boot-seen action=$action needsRestore=true\n")
         }.onFailure { e -> Log.w(TAG, "recordBootSeen failed: ${e.message}") }
         Log.i(TAG, "boot-seen action=$action pending=${pendingFile(context).exists()}")
     }

@@ -525,6 +525,14 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
         val svc = service() ?: return noService()
         return withContext(Dispatchers.Main) {
             val root = svc.rootInActiveWindow ?: return@withContext ActionResult.Failed("no_window")
+            // IMP-140: a ref with a blank snapshot id is stale by
+            // definition — refuse instead of acting on whatever node now
+            // reuses the ref. (A null ref still targets the focused field.)
+            val expired = ref != null && snapshotId.isNullOrBlank()
+            if (expired) {
+                root.recycle()
+                return@withContext ActionResult.Failed("ref_expired")
+            }
             val target = (ref?.let { r ->
                 val bounds = resolveBounds(r, snapshotId ?: "")
                 bounds?.let { b -> nodeAtBounds(svc, b) }
@@ -546,6 +554,7 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
                     else -> Verification.MISMATCH
                 }
                 val secret = target.isPassword
+                target.recycle()
                 root.recycle()
                 return@withContext ActionResult.Ok(secret = secret, verification = verification)
             }
@@ -553,6 +562,7 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
             val pasted = A11yHelpers.pasteInto(appContext, target, text)
             val secret = target.isPassword
             val readBack = if (pasted) readNodeText(target) else null
+            target.recycle()
             root.recycle()
             if (pasted) {
                 val verification = when {
@@ -615,6 +625,9 @@ class AnyAppScreenPort(context: Context) : ScreenPort {
 
     override suspend fun scroll(ref: String?, snapshotId: String?, down: Boolean): ActionResult {
         val svc = service() ?: return noService()
+        // IMP-140: a ref with a blank snapshot id must expire, not scroll
+        // whatever node now reuses the ref (matches tapRef/typeText).
+        if (ref != null && snapshotId.isNullOrBlank()) return ActionResult.Failed("ref_expired")
         val metrics = appContext.resources.displayMetrics
         val cx = (ref?.let { resolveBounds(it, snapshotId ?: "") }?.let { (it[0] + it[2]) / 2 })
             ?: (metrics.widthPixels / 2)

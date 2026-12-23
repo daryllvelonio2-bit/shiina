@@ -30,6 +30,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -185,7 +186,9 @@ fun MiniAppRunRoot(
 private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniAppsRuntime) {
     val context = LocalContext.current
     val touch = remember(appId) { PageTouch() }
-    val webScope = remember(appId) { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
+    // IMP-124: scope keyed on (appId, version) so a rollback cancels the old
+    // scope AND the bridge below is remembered fresh for the new version.
+    val webScope = remember(appId, entry.version) { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
     val filesRoot: File = runtime.store.uiDir(appId)
     val manifest = remember(appId, entry.version) {
         runCatching { runtime.store.manifest(appId, entry.version) }.getOrNull()
@@ -263,6 +266,11 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
 
             override suspend fun write(path: String, bytes: ByteArray) = withContext(Dispatchers.IO) {
                 val f = dataFile(runtime, appId, path)
+                // IMP-123 disk quota: refuse writes past the per-app cap so a
+                // runaway app cannot fill the internal storage.
+                val root = runtime.store.filesDir(appId)
+                val used = root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                require(used + bytes.size <= MAX_APP_DATA_BYTES) { "mini app data quota exceeded" }
                 f.parentFile?.mkdirs()
                 f.writeBytes(bytes)
             }
@@ -309,6 +317,10 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
     }
 
     Box(Modifier.fillMaxSize()) {
+        // IMP-124: key on (appId, version) so a rollback disposes the old
+        // WebView (bound to the cancelled scope) and the factory builds the
+        // rolled-back HTML instead of leaving the old page mounted.
+        key(appId, entry.version) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -373,6 +385,7 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
                 modifier = Modifier.padding(16.dp),
             )
         }
+        }
     }
 }
 
@@ -391,3 +404,6 @@ internal fun fileUri(context: Context, runtime: MiniAppsRuntime, appId: String, 
     return MiniAppTransfer.writeExportFile(context, name) { out -> source.copyTo(out, overwrite = true) }
     // Note: asText renames to .txt so viewers show it as plain text, not runnable markup.
 }
+
+/** IMP-123: per-mini-app on-disk quota for `data/files/` writes (50 MB). */
+internal const val MAX_APP_DATA_BYTES: Long = 50L * 1024 * 1024

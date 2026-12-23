@@ -47,6 +47,13 @@ data class RunSpec(
      * keeps every other run byte-identical.
      */
     val fullHistory: Boolean = false,
+    /**
+     * IMP-135: optional per-child trace sink. When set, the child's
+     * AgentLoop records spans into this [com.example.shiina.core.run.trace.RunTrace]
+     * (started by the host under the child's own run id) instead of running
+     * untraced. Null = untraced (the default for every non-child run).
+     */
+    val childTrace: com.example.shiina.core.run.trace.RunTrace? = null,
 ) {
     init {
         require(goal.isNotBlank() && threadId.isNotBlank())

@@ -226,12 +226,17 @@ object TriggerRuntime {
         val pending = alarmPendingIntent(app)
         runCatching { alarms.cancel(pending) }
         if (atMs == null) return
+        // IMP-150: same floor as PlanScheduler.rearm — never arm in the
+        // past (a stale due time would fire immediately and re-arm in a
+        // wakeup storm). Floored at now + 1 minute; the receiver advances
+        // due plans before re-arming.
+        val flooredMs = maxOf(atMs, System.currentTimeMillis() + 60_000L)
         val exact = PlanReadiness.canScheduleExactly(app)
         runCatching {
             if (exact) {
-                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pending)
+                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, flooredMs, pending)
             } else {
-                alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pending)
+                alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, flooredMs, pending)
             }
         }.onFailure { Log.w(TAG, "alarm arm failed at=$atMs exact=$exact", it) }
     }

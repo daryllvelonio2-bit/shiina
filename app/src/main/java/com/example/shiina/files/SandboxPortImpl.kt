@@ -372,16 +372,33 @@ class SandboxPortImpl(
         // workspace name must not escape via ../ segments).
         val root = SandboxWorkspaceDirs.workspacesRoot(appContext).canonicalFile
         if (!target.path.startsWith(root.path + File.separator) && target != root) return false
-        val gone = target.deleteRecursively()
-        if (branchDir == null) {
-            runCatching {
-                File(File(root, SandboxWorkspaceDirs.BRANCHES_DIR), SandboxWorkspaceDirs.dirNameFor(workspace)).deleteRecursively()
+        // IMP-122: serialize with the sandbox tree (this instance's tree, the
+        // same one SandboxDirs/executor use) so a clear never races a run
+        // writing into the tree being deleted. clearWorkspace is a sync API;
+        // runBlocking on the exclusive lock is the minimal bridge (callers
+        // are Settings IO paths, never the sandbox worker).
+        val gone = kotlinx.coroutines.runBlocking {
+            tree.exclusive {
+                val deleted = target.deleteRecursively()
+                val cleared = deleted && !target.exists()
+                if (branchDir == null) {
+                    runCatching {
+                        File(File(root, SandboxWorkspaceDirs.BRANCHES_DIR), SandboxWorkspaceDirs.dirNameFor(workspace)).deleteRecursively()
+                    }
+                } else {
+                    runCatching { BranchStore.manifestFile(target).delete() }
+                }
+                legitimizeEmptyWorkDir(target)
+                cleared
             }
-        } else {
-            runCatching { BranchStore.manifestFile(target).delete() }
         }
         sizes.remove(workspace)
-        return gone && !target.exists()
+        return gone
+    }
+
+    /** After a clear the workspace dir is recreated empty (P138 contract), inside the tree lock. */
+    private fun legitimizeEmptyWorkDir(target: File) {
+        runCatching { target.mkdirs() }
     }
 
     /** P138 clear every conversation workspace under the workspaces root. */

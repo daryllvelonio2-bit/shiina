@@ -85,23 +85,51 @@ object CallStateHolder {
 
     // Telecom Call objects are held only here (and only while live) so the
     // port adapter can answer/hangup the exact call. Cleared on removal.
+    // IMP-141 multi-call: every live Telecom call is kept, keyed by its
+    // creation-time telecomId. [current] stays the PRIMARY (first-seen,
+    // highest-priority) call for the existing single-call readers, but a
+    // second call (call-waiting, a conference leg) no longer overwrites /
+    // clears the first one's Telecom handle or LiveCall.
+    private val liveCallsById = LinkedHashMap<String, Call>()
     private var liveTelecomCall: Call? = null
+
+    /** IMP-141: all currently-live calls (primary first), newest state each. */
+    fun allLive(): List<Call> = synchronized(liveCallsById) { liveCallsById.values.toList() }
+
+    /** IMP-141: Telecom call by creation-time id, or null when not live. */
+    fun telecomCall(id: String): Call? = synchronized(liveCallsById) { liveCallsById[id] }
+
+    private fun keyOf(call: Call, previous: LiveCall?): String =
+        call.details?.creationTimeMillis?.takeIf { it > 0 }?.toString() ?: previous?.telecomId ?: "call-${System.identityHashCode(call)}"
+
 
     internal fun onServiceBound() = _bound.update { true }
     internal fun onServiceUnbound() {
         _bound.update { false }
+        synchronized(liveCallsById) { liveCallsById.clear() }
         liveTelecomCall = null
         _current.update { null }
     }
 
     internal fun onCallAdded(call: Call) {
-        liveTelecomCall = call
-        _current.update { call.toLive(stateOf(it)) }
+        val key = keyOf(call, _current.value)
+        synchronized(liveCallsById) { liveCallsById[key] = call }
+        if (liveTelecomCall == null) liveTelecomCall = call
+        _current.update { cur ->
+            // IMP-141: the first live call stays primary; a later call
+            // (call-waiting) is tracked in liveCallsById but does not
+            // steal _current until the primary ends.
+            if (cur != null && key != cur.telecomId) cur else call.toLive(stateOf(cur))
+        }
     }
 
     internal fun onCallStateChanged(call: Call) {
-        liveTelecomCall = call
-        _current.update { call.toLive(stateOf(it)) }
+        val key = keyOf(call, _current.value)
+        synchronized(liveCallsById) { liveCallsById[key] = call }
+        if (liveTelecomCall == null || liveTelecomCall == call) liveTelecomCall = call
+        _current.update { cur ->
+            if (cur != null && key != cur.telecomId) cur else call.toLive(stateOf(cur))
+        }
     }
 
     /** IMP-141: audio route/mute mirrored from Telecom's audio-state callback. */
@@ -138,8 +166,20 @@ object CallStateHolder {
     internal fun onCallRemoved(call: Call) {
         if (liveTelecomCall == call) liveTelecomCall = null
         val removedKey = call.details?.creationTimeMillis?.takeIf { it > 0 }?.toString()
+        synchronized(liveCallsById) {
+            if (removedKey != null) liveCallsById.remove(removedKey)
+            else liveCallsById.values.remove(call)
+        }
         _current.update { cur ->
-            if (cur == null || (removedKey != null && cur.telecomId == removedKey)) null else cur
+            if (cur == null || (removedKey != null && cur.telecomId == removedKey)) {
+                // IMP-141: promote the next still-live call (call-waiting
+                // remainder / conference leg) instead of blanking to null.
+                val next = synchronized(liveCallsById) { liveCallsById.values.firstOrNull() }
+                if (next != null) {
+                    liveTelecomCall = next
+                    next.toLive(null)
+                } else null
+            } else cur
         }
     }
 

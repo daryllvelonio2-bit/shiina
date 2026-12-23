@@ -174,6 +174,29 @@ class MemoryRuntime(context: Context) {
         taskMemory ?: TaskMemoryStore(taskMemoryFile(), System::currentTimeMillis, { UUID.randomUUID().toString() }).also { taskMemory = it }
 
     /**
+     * IMP-126: drop every cached in-memory memory store so the next access
+     * re-reads the just-restored sealed files (a restored `memory.db` /
+     * `profile.bin` / `task_memory.bin` would otherwise be overwritten by
+     * the next persist from the stale RAM copy). Profile and task-memory
+     * caches are rebuilt eagerly so their StateFlows carry restored rows;
+     * the SQLite store is rebuilt over the restored DB the same way
+     * [wipeAll] rebuilds it over an emptied one. Call off the main thread:
+     * the rebuilds read/decrypt from disk.
+     */
+    @Synchronized fun reloadStoresForRestore() {
+        storeDb = null
+        persistence = null
+        store = null
+        profile = null
+        taskMemory = null
+        taskMemoryFile = null
+        _items.value = emptyList()
+        runCatching { store() }
+        runCatching { profile() }
+        runCatching { taskMemory() }
+    }
+
+    /**
      * "Clear all": delete memory, the corrupt file set aside, and task summaries; also remove memory notices from the conversation.
      * The caller runs this on a background thread (first access reads from disk).
      */

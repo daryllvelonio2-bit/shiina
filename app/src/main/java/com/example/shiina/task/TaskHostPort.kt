@@ -140,6 +140,14 @@ object PendingChatRuns {
     private val lock = Any()
     private val byConversation = LinkedHashMap<String, ArrayDeque<ChatRunSpec>>()
 
+    // IMP-134: withdrawn-tombstone set. awaitServiceClaim withdraws a spec
+    // when its 3s grace expires and falls back to a direct runner; without
+    // a tombstone a late service begin (cold start > grace) could still
+    // claim the withdrawn spec and run the same goal a second time. A
+    // tombstoned spec is never claimable again, and markClaimed on it is
+    // refused by the caller checking [isWithdrawn].
+    private val withdrawn = mutableSetOf<ChatRunSpec>()
+
     fun register(spec: ChatRunSpec) {
         synchronized(lock) {
             byConversation.getOrPut(spec.conversationId) { ArrayDeque() }.addLast(spec)
@@ -148,16 +156,27 @@ object PendingChatRuns {
 
     fun withdraw(spec: ChatRunSpec) {
         synchronized(lock) {
+            withdrawn += spec
             val queue = byConversation[spec.conversationId] ?: return
             queue.remove(spec)
             if (queue.isEmpty()) byConversation.remove(spec.conversationId)
         }
     }
 
+    /** IMP-134: true once [spec] was withdrawn (watchdog gave up claiming it). */
+    fun isWithdrawn(spec: ChatRunSpec): Boolean = synchronized(lock) { spec in withdrawn }
+
     fun claim(conversationId: String, goal: String? = null): ChatRunSpec? {
         synchronized(lock) {
             val queue = byConversation[conversationId] ?: return null
             val next = queue.firstOrNull() ?: return null
+            if (next in withdrawn) {
+                // Defensive: drop tombstoned heads so a withdrawn spec can
+                // never be claimed even if a withdraw raced the deque.
+                queue.remove(next)
+                if (queue.isEmpty()) byConversation.remove(conversationId)
+                return null
+            }
             if (goal != null && next.goal != goal) return null
             queue.removeFirst()
             if (queue.isEmpty()) byConversation.remove(conversationId)

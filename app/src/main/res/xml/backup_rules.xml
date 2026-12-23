@@ -21,6 +21,14 @@
                        account labels (phone numbers / handles).
   - sharedpref/shiina_mcp.xml             MCP endpoint URLs, which may embed an
                        access token in the query string.
+  - sharedpref/shiina_accounts.xml        OAuth account tokens (IMP-111).
+  - sharedpref/shiina_phone_ops_prefs.xml lock-screen PIN credential and pace
+                       overrides (IMP-111); the PIN stays sealed on-device.
+  - sharedpref/shiina_remote_unlock_prefs.xml remote-unlock material (IMP-111).
+  - sharedpref/shiina_media_keys.xml and sharedpref/shiina_voice.xml
+                       media service keys and voice settings (IMP-111).
+  - file/settings/env.json and file/settings/websearch.json
+                       sealed env values and web-search API keys (IMP-111).
 
   Everything else stays backup-eligible, conversations included
   (file/conversations/shiina-chat.json is the user's own chat history).
@@ -32,7 +40,14 @@
     <exclude domain="file" path="memory.db-shm" />
     <exclude domain="file" path="memory.db-journal" />
     <exclude domain="file" path="task_memory" />
+    <exclude domain="file" path="settings/env.json" />
+    <exclude domain="file" path="settings/websearch.json" />
     <exclude domain="sharedpref" path="shiina_providers.xml" />
     <exclude domain="sharedpref" path="shiina_settings_prefs.xml" />
     <exclude domain="sharedpref" path="shiina_mcp.xml" />
+    <exclude domain="sharedpref" path="shiina_accounts.xml" />
+    <exclude domain="sharedpref" path="shiina_phone_ops_prefs.xml" />
+    <exclude domain="sharedpref" path="shiina_remote_unlock_prefs.xml" />
+    <exclude domain="sharedpref" path="shiina_media_keys.xml" />
+    <exclude domain="sharedpref" path="shiina_voice.xml" />
 </full-backup-content>

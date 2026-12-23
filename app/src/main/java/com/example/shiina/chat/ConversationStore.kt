@@ -35,6 +35,15 @@ class ConversationStore private constructor(context: Context) {
     private val main = Handler(Looper.getMainLooper())
 
     private val lock = Any()
+    // IMP-133: serialize the .tmp write + atomic rename so two concurrent
+    // persistNow() calls cannot interleave on the shared temp file (the
+    // snapshot under [lock] alone left the write itself racy). [generation]
+    // is bumped under [lock] on every mutation; a persist whose snapshot
+    // generation is no longer the latest still writes (it holds the newest
+    // snapshot it took) — the lock guarantees writes land whole and in
+    // snapshot order acquisition, never torn.
+    private val writeLock = Any()
+    private var generation = 0L
     private var loaded = false
     private var index = ConversationIndex()
     private var lastOpenedId: String? = null
@@ -254,11 +263,17 @@ class ConversationStore private constructor(context: Context) {
     /** Writes the whole index now. Failures are swallowed: the in-memory copy stays authoritative for this process. */
     fun persistNow() {
         val snapshot = synchronized(lock) {
-            ConversationFile(lastOpenedId = lastOpenedId, conversations = index.all())
+            generation++
+            ConversationFile(lastOpenedId = lastOpenedId, conversations = index.all()) to generation
         }
-        runCatching {
-            file.parentFile?.mkdirs()
-            AtomicFiles.write(file, ConversationCodec.encode(snapshot).toByteArray(Charsets.UTF_8), durable = true, temp = tmp)
+        val (fileSnapshot, gen) = snapshot
+        // IMP-133: the temp write + rename run under [writeLock] so racing
+        // persists never share the .tmp file.
+        synchronized(writeLock) {
+            runCatching {
+                file.parentFile?.mkdirs()
+                AtomicFiles.write(file, ConversationCodec.encode(fileSnapshot).toByteArray(Charsets.UTF_8), durable = true, temp = tmp)
+            }.onFailure { android.util.Log.w(TAG, "persist failed (gen=$gen): ${it.message}") }
         }
     }
 
@@ -310,6 +325,7 @@ class ConversationStore private constructor(context: Context) {
     }
 
     companion object {
+        private const val TAG = "ConversationStore"
         private const val DIR = "conversations"
         private const val FILE = "shiina-chat.json"
 

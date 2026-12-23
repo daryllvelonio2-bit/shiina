@@ -1,11 +1,17 @@
 package com.example.shiina.runrecords
 
+import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
 
 /**
  * JVM tests for the pure halves of the run-records package (P238):
@@ -17,8 +23,11 @@ import org.junit.Test
  * for filesDir; its normalisation rules (trim/drop blanks/distinct tools,
  * blank status -> failed, cap at MAX_RECORDS) live inside recordRun and are
  * harness-only. The same rules that ARE pure live in fromJson and are
- * asserted here.
+ * asserted here. [recordRunKeepsNewestFirstStrictOrderPastTheCap] runs the
+ * real store under Robolectric (IMP-132).
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class RunRecordStoreTest {
 
     private fun record(
@@ -151,6 +160,31 @@ class RunRecordStoreTest {
         assertEquals("runs", RunRecordStore.DIR_NAME)
         assertEquals("records.json", RunRecordStore.FILE_NAME)
         assertEquals(200, RunRecordStore.MAX_RECORDS)
+    }
+
+    // IMP-132: the real file-backed store, 205 runs through recordRun.
+    @Test
+    fun recordRunKeepsNewestFirstStrictOrderPastTheCap() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        // Fresh file for this test (Robolectric sandboxes filesDir per test
+        // class run, but clear defensively).
+        RunRecordStore.file(context).delete()
+        for (i in 1..205) {
+            RunRecordStore.recordRun(
+                context = context,
+                id = "R$i",
+                conversationId = "conv-1",
+                startedAtMs = i.toLong(),
+                endedAtMs = i.toLong() + 1L,
+                status = RunRecordStatus.SUCCEEDED,
+            )
+        }
+        val loaded = RunRecordStore.load(context)
+        assertEquals(200, loaded.size)
+        assertEquals(listOf("R205", "R204", "R203"), loaded.take(3).map { it.id })
+        assertEquals("R6", loaded.last().id)
+        assertEquals((205 downTo 6).map { "R$it" }, loaded.map { it.id })
+        assertEquals((6..205).map { "R$it" }, RunRecordStore.loadOldestFirst(context).map { it.id })
     }
 
     // --------------------------------------------------------------- duration

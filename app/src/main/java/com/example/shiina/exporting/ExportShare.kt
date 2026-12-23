@@ -70,4 +70,17 @@ object ExportShare {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         return File(dir, fileName).apply { writeBytes(bytes) }
     }
+
+    /** IMP-128: deletes export temp files under `cacheDir/exports` older than
+     *  [maxAgeMs] (default 1 day) — shared files from earlier sheets must not
+     *  accumulate forever. Pure file sweep; returns how many files were removed. */
+    fun pruneStaleExports(cacheDir: File, maxAgeMs: Long = 24L * 60L * 60L * 1000L, nowMs: Long = System.currentTimeMillis()): Int {
+        val dir = File(cacheDir, "exports")
+        val files = dir.listFiles()?.filter { it.isFile } ?: return 0
+        var removed = 0
+        for (f in files) {
+            if (nowMs - f.lastModified() > maxAgeMs && runCatching { f.delete() }.getOrDefault(false)) removed++
+        }
+        return removed
+    }
 }

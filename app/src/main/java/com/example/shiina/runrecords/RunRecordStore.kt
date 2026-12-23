@@ -108,17 +108,19 @@ object RunRecordStore {
             toolNames = toolNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
             modelId = modelId?.trim()?.takeIf { it.isNotEmpty() },
         )
-        // IMP-132: load() is newest-first, so the new record prepends and
-        // the cap keeps the newest MAX_RECORDS (was: append + takeLast,
-        // which reversed history and deleted the newest past the cap).
-        val next = (listOf(record) + load(context)).take(MAX_RECORDS)
-        write(context, next.reversed())
+        // IMP-132: recordRun appends to the OLDEST-first view (cap keeps
+        // the newest MAX_RECORDS via takeLast) and load() reverses only
+        // for readers. (Was: append to the already-reversed load() +
+        // takeLast, which flipped history every write and evicted the
+        // newest records past the cap.)
+        val next = (loadOldestFirst(context) + record).takeLast(MAX_RECORDS)
+        write(context, next)
         return record
     }
 
-    /** All stored records, newest first. Empty when the host has recorded nothing (or the file is missing/corrupt). */
+    /** All stored records, oldest first (disk order). [load] is the reversed view. */
     @Synchronized
-    fun load(context: Context): List<RunRecord> {
+    fun loadOldestFirst(context: Context): List<RunRecord> {
         val f = file(context)
         if (!f.isFile) return emptyList()
         return runCatching {
@@ -129,8 +131,12 @@ object RunRecordStore {
                     if (entry != null) add(entry)
                 }
             }
-        }.getOrDefault(emptyList()).takeLast(MAX_RECORDS).reversed()
+        }.getOrDefault(emptyList())
     }
+
+    /** All stored records, newest first. Empty when the host has recorded nothing (or the file is missing/corrupt). */
+    @Synchronized
+    fun load(context: Context): List<RunRecord> = loadOldestFirst(context).takeLast(MAX_RECORDS).reversed()
 
     /** Stored-record count (loads newest-first; used only for copy/count labels). */
     fun size(context: Context): Int = load(context).size

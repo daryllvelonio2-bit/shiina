@@ -122,6 +122,23 @@ class TaskService : Service() {
     /** Live handlers keyed by run key (TaskRun.control is each run's TaskRunControl). */
     private val handlers = ConcurrentHashMap<String, TaskRun>()
 
+    // IMP-134: channel deliveries still in flight. stopSelf is deferred
+    // until this drains to zero (a bare stopSelf() right after launching
+    // deliverChannelResult destroyed the service/scope mid-delivery).
+    private val pendingDeliveries = java.util.concurrent.atomic.AtomicInteger(0)
+
+    // IMP-134: latest onStartCommand startId seen; stopSelfResult only
+    // stops when no newer start arrived since (a newer intent must not be
+    // killed by an older finish's stop).
+    @Volatile private var lastStartId: Int = 0
+
+    private fun maybeStopSelf() {
+        if (handlers.isEmpty() && pendingDeliveries.get() == 0) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelfResult(lastStartId)
+        }
+    }
+
     private val slotLock = Any()
     private val usedSlots = mutableSetOf<Int>()
 
@@ -263,6 +280,9 @@ class TaskService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // IMP-134: remember the newest start so finish-path stops use
+        // stopSelfResult(lastStartId) and never kill a newer command.
+        lastStartId = startId
         when (intent?.action) {
             ACTION_START -> {
                 if (!enterForeground()) return START_NOT_STICKY
@@ -327,10 +347,8 @@ class TaskService : Service() {
                 }
             }
         }
-        if (handlers.isEmpty()) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-        }
+        // IMP-134: deferred while a channel delivery is in flight.
+        maybeStopSelf()
         return START_NOT_STICKY
     }
 
@@ -432,10 +450,7 @@ class TaskService : Service() {
             }
         }
         updateForeground()
-        if (handlers.isEmpty()) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-        }
+        maybeStopSelf()
     }
 
     private fun beginRun(run: TaskRun, host: TaskHostPort) {
@@ -517,8 +532,16 @@ class TaskService : Service() {
         unregister(run)
         val peer = run.channelPeer
         if (peer != null) {
+            pendingDeliveries.incrementAndGet()
             serviceScope.launch {
-                if (deliverChannelResult(run, peer, state, reply)) center.markDelivered(run)
+                try {
+                    if (deliverChannelResult(run, peer, state, reply)) center.markDelivered(run)
+                } finally {
+                    // IMP-134: the delivery coroutine owns the deferred
+                    // stop — decrement, then stop only if nothing remains.
+                    pendingDeliveries.decrementAndGet()
+                    maybeStopSelf()
+                }
             }
         } else if (notifications?.postResult(run, state) == true) {
             center.markDelivered(run)
@@ -526,10 +549,9 @@ class TaskService : Service() {
         promoted.forEach { beginPromoted(it) }
         evaluateRelockAfterFinish(run)
         updateForeground()
-        if (handlers.isEmpty()) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-        }
+        // IMP-134: a channel delivery launched above may still be in
+        // flight; maybeStopSelf defers the stop until it lands.
+        maybeStopSelf()
     }
 
     /**
@@ -609,10 +631,7 @@ class TaskService : Service() {
                         }
                     }
                 }
-                if (handlers.isEmpty()) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                }
+                maybeStopSelf()
             }
         }
     }
@@ -709,7 +728,10 @@ class TaskService : Service() {
             true
         } catch (e: Exception) {
             Log.e(TAG, "startForeground failed (manifest FGS type/permission missing?)", e)
-            stopSelf()
+            // IMP-134: structural refusal — nothing can be running or
+            // delivering when foreground entry itself failed; stop for
+            // this start only so a racing newer start survives.
+            stopSelfResult(lastStartId)
             false
         }
     }

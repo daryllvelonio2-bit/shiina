@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -366,9 +367,15 @@ object Updater {
     fun apiUrlFor(mirror: String): String? {
         val trimmed = mirror.trim().trimEnd('/')
         if (trimmed.isEmpty()) return null
+        // IMP-127: never hand out a cleartext mirror URL. github.com pages
+        // are upgraded to the https API endpoint below; a raw http:// API
+        // URL is refused instead of fetched.
+        if (trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.removePrefix("http://").substringBefore('/').equals("github.com", ignoreCase = true)
+        ) return null
         if (trimmed.startsWith("https://api.github.com/", ignoreCase = true) ||
             trimmed.startsWith("http://api.github.com/", ignoreCase = true)
-        ) return trimmed
+        ) return trimmed.replaceFirst("http://", "https://")
         val withoutScheme = trimmed.removePrefix("https://").removePrefix("http://")
             .removePrefix("www.")
         val parts = withoutScheme.substringBefore('?').substringBefore('#').split('/')
@@ -705,6 +712,14 @@ object Updater {
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
     ): DownloadResult {
+        // IMP-127: HTTPS-only APK downloads. Cleartext http:// would let a
+        // network MITM swap the APK before any digest check could run (and
+        // unsigned digests gave the same gap), so refuse before connecting.
+        if (!asset.browserDownloadUrl.startsWith("https://", ignoreCase = true)) {
+            return DownloadResult.Failed(
+                UpdateError.Network("Refusing cleartext (http) APK download — HTTPS only: ${asset.browserDownloadUrl}"),
+            )
+        }
         val dir = updatesDir(context)
         // IMP-023: prune stale cached APKs first (frees the ~150 MB the old
         // versions are still holding), then refuse up front when the volume
@@ -831,6 +846,11 @@ object Updater {
         }
         if (!providerAvailable(context)) return InstallResult.Failed(UpdateError.FileProviderMissing)
         if (!file.isFile) return InstallResult.Failed(UpdateError.Io("Update file is missing"))
+        // IMP-127: verify signature/version here so EVERY entry point
+        // (Update page, ready capsule, download-finished auto-install) is
+        // blocked from handing a tampered/wrong-signed APK to the installer.
+        // The old per-caller verifyApk() calls happened on only one path.
+        verifyApk(context, file)?.let { return InstallResult.Failed(it) }
         val uri = runCatching { FileProvider.getUriForFile(context, providerAuthority(context), file) }
             .getOrNull() ?: return InstallResult.Failed(UpdateError.FileProviderMissing)
         val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -888,6 +908,8 @@ object Updater {
     }
 
     private fun fetchText(apiUrl: String): String {
+        // IMP-127: HTTPS-only release fetches (see downloadLocked).
+        require(apiUrl.startsWith("https://", ignoreCase = true)) { "Refusing cleartext (http) release fetch: $apiUrl" }
         val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
@@ -1324,6 +1346,59 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
             )
         }
 
+        // IMP-127: surface the download/check state on the page itself —
+        // progress bar while downloading, a plain error line + Retry when a
+        // check or download failed, and the installer-opened confirmation.
+        // (Errors used to be set on state that nothing rendered.)
+        if (busy) {
+            Spacer(Modifier.height(12.dp))
+            val total = download.totalBytes
+            val done = download.downloadedBytes
+            if (total > 0L) {
+                LinearProgressIndicator(
+                    progress = { (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Downloading ${download.tagName ?: ""} — ${sizeLabel(done)} of ${sizeLabel(total)} (${(done * 100L / total).coerceIn(0L, 100L)}%)",
+                    style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+                )
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Downloading ${download.tagName ?: ""}…",
+                    style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+                )
+            }
+        }
+        if (error != null && error != INSTALL_NOT_ALLOWED_HELP) {
+            Spacer(Modifier.height(12.dp))
+            Text(error!!, style = ShiinaType.Body, color = LocalShiinaColors.current.bad)
+            Spacer(Modifier.height(8.dp))
+            ShiinaButton(
+                "Retry",
+                {
+                    val rel = available?.release
+                    val a = asset
+                    when {
+                        rel != null && a != null -> downloadAndInstall(rel, a)
+                        ready != null -> install(File(ready!!.filePath))
+                        else -> check()
+                    }
+                },
+                enabled = !busy && !checking,
+                large = false,
+            )
+        }
+        if (installerShown && error == null) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "The system installer is open — finish there to complete the update.",
+                style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2,
+            )
+        }
         if (error == INSTALL_NOT_ALLOWED_HELP) {
             Spacer(Modifier.height(10.dp))
             ShiinaButton(

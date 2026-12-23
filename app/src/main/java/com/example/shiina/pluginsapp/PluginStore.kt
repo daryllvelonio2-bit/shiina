@@ -67,6 +67,10 @@ object PluginPrefs {
 }
 
 object PluginStore {
+    /** IMP-121: zip-bomb caps for [importZip] (entries / uncompressed bytes). */
+    internal const val MAX_ZIP_ENTRIES = 2_000
+    internal const val MAX_ZIP_BYTES = 200L * 1024 * 1024
+
     fun pluginsDir(context: Context): File = File(context.filesDir, "plugins").apply { mkdirs() }
 
     /** Real subdirs only, sorted by directory name. Files at the root are ignored. */
@@ -132,8 +136,21 @@ object PluginStore {
             .substringAfterLast('/').ifBlank { "plugin" }
         val dest = File(pluginsDir(context), safeDirName(rootName))
         copyTree(context, treeUri, dest, depth = 0)
-        if (dest.isDirectory) entryFor(dest) else null
+        if (dest.isDirectory) {
+            entryFor(dest).also { registerImportedDisabled(context, it.dirName) }
+        } else null
     }.getOrNull()
+
+    /**
+     * IMP-125: freshly imported plugins start disabled, atomically with the
+     * import, so no undisclosed plugin can run before the user enables it.
+     * (PluginPrefs default is enabled; the disclosure dialog only covers
+     * manifests with tools/promptTransform, so registration must not wait
+     * for it.)
+     */
+    private fun registerImportedDisabled(context: Context, dirName: String) {
+        PluginPrefs.setEnabled(context, dirName, false)
+    }
 
     /**
      * Imports a .zip picked via SAF: entries are written under
@@ -151,8 +168,14 @@ object PluginStore {
         val resolver = context.contentResolver
         resolver.openInputStream(uri)?.use { input ->
             ZipInputStream(input).use { zip ->
+                // IMP-121 zip-bomb caps: entry count and uncompressed total.
+                // Refuse (whole import fails) rather than write unbounded.
+                var entries = 0
+                var totalBytes = 0L
                 var entry = zip.nextEntry
                 while (entry != null) {
+                    entries++
+                    check(entries <= MAX_ZIP_ENTRIES) { "zip has too many entries" }
                     val outFile = File(dest, entry.name)
                     val outCanon = outFile.canonicalPath
                     check(outCanon == destCanon || outCanon.startsWith("$destCanon${File.separator}")) {
@@ -162,7 +185,16 @@ object PluginStore {
                         outFile.mkdirs()
                     } else {
                         outFile.parentFile?.mkdirs()
-                        outFile.outputStream().use { out -> zip.copyTo(out) }
+                        outFile.outputStream().use { out ->
+                            val buf = ByteArray(8192)
+                            while (true) {
+                                val n = zip.read(buf)
+                                if (n < 0) break
+                                totalBytes += n
+                                check(totalBytes <= MAX_ZIP_BYTES) { "zip expands beyond the size cap" }
+                                out.write(buf, 0, n)
+                            }
+                        }
                     }
                     zip.closeEntry()
                     entry = zip.nextEntry
@@ -171,7 +203,9 @@ object PluginStore {
         } ?: return null
         // Single-top-folder zips: unwrap one level so manifest.json sits at the root.
         val effective = unwrapSingleFolder(dest)
-        if (effective.isDirectory) entryFor(effective) else null
+        if (effective.isDirectory) {
+            entryFor(effective).also { registerImportedDisabled(context, it.dirName) }
+        } else null
     }.getOrNull()
 
     private fun unwrapSingleFolder(dest: File): File {

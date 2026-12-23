@@ -37,6 +37,10 @@ class ProjectStore private constructor(context: Context) {
     private val main = Handler(Looper.getMainLooper())
 
     private val lock = Any()
+    // IMP-133: see ConversationStore — the shared .tmp write is serialized
+    // under [writeLock] with a monotonic [generation] stamped per persist.
+    private val writeLock = Any()
+    private var generation = 0L
     private var loaded = false
     private val projects = LinkedHashMap<String, ProjectRecord>()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
@@ -156,12 +160,16 @@ class ProjectStore private constructor(context: Context) {
     fun persistNow() {
         val snapshot = synchronized(lock) {
             ensureLoaded()
+            generation++
             projects.values.toList()
         }
         val sealed = encodeSealed(snapshot, KeystoreKeyCipher(DEFAULT_KEY_ALIAS)) ?: return
-        runCatching {
-            file.parentFile?.mkdirs()
-            AtomicFiles.write(file, sealed.toByteArray(Charsets.UTF_8), durable = true, temp = tmp)
+        // IMP-133: serialized temp write + rename (shared .tmp race guard).
+        synchronized(writeLock) {
+            runCatching {
+                file.parentFile?.mkdirs()
+                AtomicFiles.write(file, sealed.toByteArray(Charsets.UTF_8), durable = true, temp = tmp)
+            }
         }
     }
 

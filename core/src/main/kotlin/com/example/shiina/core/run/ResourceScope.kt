@@ -36,6 +36,18 @@ class ResourceScope {
             made
         }
 
+    /**
+     * IMP-135: register a teardown callback that runs (in registration
+     * order, reverse of creation) when this scope closes — e.g. finishing a
+     * child trace archive and discarding a child's virtual-port marks.
+     * Run exactly once, in [close], under [NonCancellable]; a callback
+     * registered after close runs immediately.
+     */
+    fun onClose(release: () -> Unit) {
+        val owned = synchronized(lock) { if (!closed) entries += Entry(kotlin.coroutines.EmptyCoroutineContext) { release() }; !closed }
+        if (!owned) release()
+    }
+
     /** Releases everything in reverse registration order; one failure does not affect the rest, and the first error is thrown afterwards. Not interrupted by cancellation. */
     suspend fun close() {
         val todo = synchronized(lock) {

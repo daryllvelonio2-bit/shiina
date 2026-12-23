@@ -273,6 +273,8 @@ object PermissionExplainerData {
         PermissionSpec("android.permission.ANSWER_PHONE_CALLS", "Answer phone calls", "Bluetooth & phone", true, PermissionActionKind.RUNTIME),
         PermissionSpec("android.permission.READ_PHONE_NUMBERS", "Phone numbers", "Bluetooth & phone", true, PermissionActionKind.RUNTIME),
         PermissionSpec("android.permission.READ_EXTERNAL_STORAGE", "Shared storage (legacy)", "Storage (legacy)", true, PermissionActionKind.RUNTIME),
+        // IMP-113: partial photo access (API 34+ "Select photos and videos").
+        PermissionSpec("android.permission.READ_MEDIA_VISUAL_USER_SELECTED", "Selected photos only (partial media)", "Media", true, PermissionActionKind.RUNTIME),
         PermissionSpec("android.permission.PACKAGE_USAGE_STATS", "Usage access", "Usage & secure settings", false, PermissionActionKind.USAGE_ACCESS_SETTINGS),
         PermissionSpec("android.permission.WRITE_SECURE_SETTINGS", "Write secure settings", "Usage & secure settings", false, PermissionActionKind.APP_DETAILS),
         PermissionSpec("android.permission.FOREGROUND_SERVICE", "Foreground service", "Foreground service", false, PermissionActionKind.APP_DETAILS),
@@ -329,6 +331,24 @@ object PermissionExplainerData {
                     sdk >= Build.VERSION_CODES.TIRAMISU -> GrantState.NOT_APPLICABLE to
                     "Scoped storage replaced shared-storage reads at API 33; the manifest caps " +
                         "READ_EXTERNAL_STORAGE at maxSdkVersion 32, so it is not applicable on this device (API $sdk)"
+
+                // IMP-113: partial photo selection (API 34+) — "Select photos
+                // and videos" grants only this, so the media rows must not
+                // claim a full grant or show a plain Off for it.
+                spec.permission == "android.permission.READ_MEDIA_VISUAL_USER_SELECTED" &&
+                    sdk >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                    val partial = context.checkSelfPermission(spec.permission) == PackageManager.PERMISSION_GRANTED
+                    (if (partial) GrantState.GRANTED else GrantState.DENIED) to
+                        (if (partial) {
+                            "Partial media access granted · checkSelfPermission: granted — Shiina sees only the photos and videos you selected."
+                        } else {
+                            "No partial selection · checkSelfPermission: denied (API 34+ \"Select photos and videos\" grants this)."
+                        })
+                }
+
+                spec.permission == "android.permission.READ_MEDIA_VISUAL_USER_SELECTED" &&
+                    sdk < Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> GrantState.NOT_APPLICABLE to
+                    "Partial media access starts at API 34; on this device (API $sdk) the full media grant applies."
 
                 // The READ_MEDIA_* pair only exists from API 33; below that the
                 // readable grant is READ_EXTERNAL_STORAGE, so a tap here could

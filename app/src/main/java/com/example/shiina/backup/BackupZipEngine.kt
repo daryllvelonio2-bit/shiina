@@ -403,18 +403,44 @@ object BackupZipEngine {
                 ?: return ZipImportReport(false, refusedReason = lastRefusal)
             val (manifest, stagedFiles, skippedSealed) = parsed
 
+            // IMP-126: snapshot every live file this import may overwrite
+            // (plus the settings prefs document string) BEFORE the first
+            // swap. A failed swap then rolls back the whole restore instead
+            // of leaving a torn mix of old and new files (partial-restore
+            // corruption). Settings/media-keys have no single file to roll
+            // back to, so their swap failures abort before any file swap:
+            // they run first and a failure stops the import untouched.
+            val rollback = snapshotLiveForRollback(app, stagedFiles.keys)
             val results = mutableListOf<ZipRestoreFileResult>()
             val skippedKeys = mutableListOf<String>()
-            stagedFiles.forEach { (entry, stagedFile) ->
-                results += swapOne(app, entry, stagedFile, skippedKeys)
+            // Non-file entries first so a settings/media-keys failure aborts
+            // with every live file still at its pre-restore bytes.
+            val ordered = stagedFiles.entries.sortedBy { e ->
+                when (e.key) {
+                    SETTINGS_ENTRY -> 0
+                    MEDIA_KEYS_ENTRY -> 1
+                    else -> 2
+                }
             }
-            // Post-restore consistency for in-memory stores (same order the
-            // existing JSON engine uses): reload conversations from disk so a
-            // later persist cannot overwrite the restored file.
-            runCatching {
-                ConversationStore.of(app).reloadFromDiskForRestore()
-                ConversationStore.of(app).persistNow()
+            var aborted = false
+            for ((entry, stagedFile) in ordered) {
+                val result = if (aborted) {
+                    ZipRestoreFileResult(entry, false, "not applied: restore aborted and rolled back")
+                } else {
+                    val r = swapOne(app, entry, stagedFile, skippedKeys)
+                    if (!r.ok) {
+                        aborted = true
+                        rollbackLiveFromSnapshot(app, rollback)
+                    }
+                    r
+                }
+                results += result
             }
+            // IMP-126: reload ALL in-memory stores that own restored files,
+            // not just conversations, so a later persist from a stale RAM
+            // copy cannot overwrite the restored bytes (memory/profile/
+            // task-memory via MemoryRuntime, settings via its cache).
+            reloadStoresAfterRestore(app, stagedFiles.keys)
             val report = ZipImportReport(
                 verified = true,
                 results = results,
@@ -422,10 +448,58 @@ object BackupZipEngine {
                 skippedKeys = skippedKeys,
                 sourceAppVersion = manifest.optString("appVersion").ifBlank { null },
             )
-            if (results.any { it.ok }) RestoreGate.markRestorePending(app, sourceZip = zipFile.name)
+            if (!aborted && results.any { it.ok }) RestoreGate.markRestorePending(app, sourceZip = zipFile.name)
             report
         } finally {
             staging.deleteRecursively()
+        }
+    }
+
+    /**
+     * IMP-126 pre-swap snapshot: live bytes (or `null` = absent) for every
+     * file entry the import will overwrite, keyed by zip entry. Bounded by
+     * the staged-size caps already enforced in [parseAndStage].
+     */
+    private fun snapshotLiveForRollback(app: Context, entries: Set<String>): Map<String, ByteArray?> {
+        val out = linkedMapOf<String, ByteArray?>()
+        for (entry in entries) {
+            if (entry == SETTINGS_ENTRY || entry == MEDIA_KEYS_ENTRY) continue
+            val dest = File(app.filesDir, entry.removePrefix("files/"))
+            out[entry] = runCatching { if (dest.isFile) dest.readBytes() else null }.getOrNull()
+        }
+        return out
+    }
+
+    /** IMP-126: restore every snapshotted live file (delete ones that were absent). */
+    private fun rollbackLiveFromSnapshot(app: Context, snapshot: Map<String, ByteArray?>) {
+        for ((entry, bytes) in snapshot) {
+            val dest = File(app.filesDir, entry.removePrefix("files/"))
+            runCatching {
+                if (bytes == null) {
+                    if (dest.isFile) dest.delete()
+                } else {
+                    dest.parentFile?.mkdirs()
+                    AtomicFiles.write(dest, bytes, durable = true)
+                }
+            }
+        }
+    }
+
+    /**
+     * IMP-126 post-restore reload: drop stale RAM copies of every store
+     * whose file was just swapped. Conversations reload from disk;
+     * memory/profile/task-memory stores are rebuilt over the restored
+     * files; the settings payload already went through
+     * [SettingsPrefs.save], which refreshes its cache.
+     */
+    private fun reloadStoresAfterRestore(app: Context, entries: Set<String>) {
+        runCatching {
+            ConversationStore.of(app).reloadFromDiskForRestore()
+            ConversationStore.of(app).persistNow()
+        }
+        val fileEntries = entries.filter { it.startsWith("files/") }
+        if (fileEntries.any { it.startsWith("files/memory/") || it.startsWith("files/task_memory/") }) {
+            runCatching { MemoryRuntime.of(app).reloadStoresForRestore() }
         }
     }
 
@@ -467,6 +541,12 @@ object BackupZipEngine {
                                     lastRefusal = "refused entry name: $name"
                                     return null
                                 }
+                                // IMP-126: record the inflated path up front so the
+                                // manifest cross-check below can reject unlisted
+                                // entries (was: staged stayed empty at check time,
+                                // so an unlisted payload staged unchecked).
+                                val relName = out.relativeTo(staging).path.replace(File.separatorChar, '/')
+                                staged[relName] = out
                                 out.parentFile?.mkdirs()
                                 var entryBytes = 0L
                                 out.outputStream().use { sink ->

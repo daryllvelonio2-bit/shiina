@@ -21,10 +21,11 @@ import androidx.core.app.NotificationCompat
  * It does no media work itself — no player, no wake locks, no timers.
  * [BrowserMediaKeeper] starts it only while a page reports unpaused,
  * unmuted audio/video, and stops it after two quiet checks. Declared
- * `specialUse` in the manifest (same wiring as the task/keep-alive
- * services); if Android refuses the start (background-start rules on an
- * agent-started page), it logs and stops — the task service still covers
- * agent runs, and the keeper retries on the next check.
+ * `mediaPlayback` in the manifest (IMP-120); if Android refuses the start
+ * (background-start rules on an agent-started page), it logs and stops —
+ * the task service still covers agent runs, and the keeper retries on the
+ * next check. [onDestroy] clears the keeper's `serviceStarted` flag so a
+ * stopped service (trim-memory `stopSelf`, failure) can restart.
  */
 class BrowserMediaService : Service() {
 
@@ -73,6 +74,13 @@ class BrowserMediaService : Service() {
                 )
             }
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // IMP-120: keeper's serviceStarted must not stay true after stopSelf
+        // (trim-memory or failure), or the service can never restart.
+        BrowserMediaKeeper.markServiceStopped()
     }
 
     private fun buildNotification(): android.app.Notification {

@@ -177,15 +177,33 @@ class CapsuleService : Service() {
             // Honest refusal: no window, no fake "running" state.
             Log.w(TAG, "CapsuleService refused: overlay permission missing (Settings.canDrawOverlays=false).")
             CapsuleStateHolder.publishNote("Display over other apps is off — capsule not shown.")
-            CapsuleStateHolder.publishVisualState(CapsuleVisualState.Closed)
+            // IMP-130: do NOT publish Closed here. Closed is the user/host
+            // "hide the capsule" signal this service collects to detach +
+            // stopSelf; publishing it from a denied permission start would
+            // kill the NEXT valid start too (the collector detaches the new
+            // window immediately). Reset any stale Closed -> Idle instead
+            // so a fresh valid start is never resurrected-killed.
+            if (CapsuleStateHolder.visualState.value is CapsuleVisualState.Closed) {
+                CapsuleStateHolder.publishVisualState(CapsuleVisualState.Idle)
+            }
             stopSelf()
             return START_NOT_STICKY
+        }
+        // IMP-130: a valid start clears a stale Closed left by an earlier
+        // denied/closed start, so the Closed collector below cannot detach
+        // this window the moment it attaches.
+        if (CapsuleStateHolder.visualState.value is CapsuleVisualState.Closed) {
+            CapsuleStateHolder.publishVisualState(CapsuleVisualState.Idle)
         }
         if (composeView == null) {
             runCatching { attachOverlay() }
                 .onFailure { e ->
+                    // IMP-130: revoked overlay permission surfaces here as
+                    // BadTokenException / SecurityException from addView —
+                    // stop cleanly instead of leaving a zombie service.
                     Log.e(TAG, "Capsule overlay failed to attach", e)
                     CapsuleStateHolder.publishNote("Capsule could not be shown: ${e.message ?: e.javaClass.simpleName}")
+                    detachOverlay()
                     stopSelf()
                     return START_NOT_STICKY
                 }

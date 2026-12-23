@@ -53,6 +53,22 @@ class UpdaterTest {
         assertNull(Updater.apiUrlFor("https://github.com/onlyowner"))
     }
 
+    @Test
+    fun cleartextMirrorsAreRefusedOrUpgraded() {
+        // IMP-127: cleartext release fetches are refused; the one github.com
+        // page form is upgraded to the https API endpoint instead.
+        assertNull(Updater.apiUrlFor("http://mirror.example/releases/latest"))
+        assertNull(Updater.apiUrlFor("http://api.github.com.evil.example/repos/o/r/releases/latest"))
+        assertEquals(
+            "https://api.github.com/repos/o/r/releases/latest",
+            Updater.apiUrlFor("http://api.github.com/repos/o/r/releases/latest"),
+        )
+        assertEquals(
+            "https://api.github.com/repos/o/r/releases/latest",
+            Updater.apiUrlFor("http://github.com/o/r/releases"),
+        )
+    }
+
     // ------------------------------------------------------------ parseRelease
 
     @Test

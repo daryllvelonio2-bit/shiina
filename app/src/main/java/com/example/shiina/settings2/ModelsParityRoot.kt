@@ -56,6 +56,7 @@ import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.RadioRow
+import com.example.shiina.ui.components.SecretField
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.components.ValueTone
@@ -349,7 +350,8 @@ fun ModelsParityRoot(
                                 }
                             }
                         }
-                        LabeledField("Add pooled key", newPoolKey, "Paste another API key") { newPoolKey = it }
+                        // IMP-112: pooled keys are secrets — mask the input.
+                        SecretField("Add pooled key", newPoolKey, { newPoolKey = it })
                         ShiinaButton(
                             "Add key to pool",
                             onClick = {
@@ -731,10 +733,11 @@ fun ModelsParityRoot(
                 decisionModel = it
                 decisionNote = null
             }
-            LabeledField("API key", decisionKey, "Paste the decision-model key") {
+            // IMP-112: the decision key is a secret — mask it like WebSearchRoot does.
+            SecretField("API key", decisionKey, {
                 decisionKey = it
                 decisionNote = null
-            }
+            })
             ShiinaButton(
                 "Save decision model",
                 onClick = {
