@@ -255,16 +255,10 @@ fun ModelsParityRoot(
                         selectedProvider = if (selectedProvider == provider.name) null else provider.name
                     }
                     if (selectedProvider == provider.name) {
-                        ListRow(
-                            "Base URL",
-                            value = provider.baseUrl.ifBlank { "—" },
-                            chevron = false,
-                        )
-                        ListRow(
-                            "Kind",
-                            value = ProviderModelFactory.kindOf(provider).ifBlank { "—" },
-                            chevron = false,
-                        )
+                        // Dedupe (#48 followup): the collapsed row above already
+                        // carries kind · base URL in its subtitle; the Detail
+                        // shows them once as the editable Base URL field below
+                        // instead of repeating two read-only rows here.
                         // P41 key pool: every saved key sealed, shown only
                         // masked (CompanionPrefs.masked); per-key rejected
                         // state and usable counts read live from the shared
