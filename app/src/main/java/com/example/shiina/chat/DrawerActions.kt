@@ -143,9 +143,11 @@ enum class ConversationAction { Pin, Unpin, Rename, Archive, Unarchive, Delete, 
 
 /**
  * The long-press menu for one conversation: pin/unpin, rename, archive/
- * unarchive, delete, branch (copy its turns into a new conversation),
- * resend its last message, open its Linux terminal, and project membership. Every item is wired
- * by the caller to the real store; nothing here is decorative.
+ * unarchive, delete, memories, and project membership stay at the top
+ * level; the rare actions (branch into a new conversation, resend its
+ * last message, open its Linux terminal) sit one tap deeper under
+ * "More actions" so the everyday rows lead. Every item is wired by the
+ * caller to the real store; nothing here is decorative.
  */
 @Composable
 fun ConversationMenu(
@@ -157,6 +159,7 @@ fun ConversationMenu(
     onAssignProject: (String?) -> Unit,
 ) {
     val c = LocalShiinaColors.current
+    var moreExpanded by remember { mutableStateOf(false) }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
@@ -173,9 +176,6 @@ fun ConversationMenu(
         } else {
             MenuItem(ShiinaIcons.Archive, "Archive") { onDismiss(); onAction(ConversationAction.Archive) }
         }
-        MenuItem(ShiinaIcons.Copy, "Branch") { onDismiss(); onAction(ConversationAction.Branch) }
-        MenuItem(Icons.Filled.Refresh, "Resend last message") { onDismiss(); onAction(ConversationAction.ResendLast) }
-        MenuItem(ShiinaIcons.Terminal, "Terminal") { onDismiss(); onAction(ConversationAction.Terminal) }
         MenuItem(Icons.Filled.Delete, "Delete") { onDismiss(); onAction(ConversationAction.Delete) }
         // P5 memory section: this session's folder follows the chat.
         DrawerMenuDivider()
@@ -188,6 +188,27 @@ fun ConversationMenu(
             }
             projects.forEach { project ->
                 MenuItem(ShiinaIcons.FolderPlus, project.name) { onDismiss(); onAssignProject(project.id) }
+            }
+        }
+        // Rare actions, one tap deeper (#6): branching copies the chat's
+        // turns into a new conversation, resend replays its last user
+        // message, terminal opens its Linux terminal.
+        DrawerMenuDivider()
+        Box {
+            DropdownMenuItem(
+                text = { Text("More actions", style = ShiinaType.Body) },
+                leadingIcon = { Icon(ShiinaIcons.MoreDots, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
+                trailingIcon = { Icon(ShiinaIcons.ChevronRight, contentDescription = null, tint = c.ink3, modifier = Modifier.size(16.dp)) },
+                onClick = { moreExpanded = true },
+            )
+            DropdownMenu(
+                expanded = moreExpanded,
+                onDismissRequest = { moreExpanded = false },
+                modifier = Modifier.clip(RoundedCornerShape(16.dp)),
+            ) {
+                MenuItem(ShiinaIcons.Copy, "Branch") { moreExpanded = false; onDismiss(); onAction(ConversationAction.Branch) }
+                MenuItem(Icons.Filled.Refresh, "Resend last message") { moreExpanded = false; onDismiss(); onAction(ConversationAction.ResendLast) }
+                MenuItem(ShiinaIcons.Terminal, "Terminal") { moreExpanded = false; onDismiss(); onAction(ConversationAction.Terminal) }
             }
         }
     }
@@ -208,28 +229,7 @@ private fun DrawerMenuDivider() {
     Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(LocalShiinaColors.current.fill))
 }
 
-// ------------------------------------------------------------ batch bar
-
-/**
- * Shown while rows are being multi-selected: how many are picked, then
- * Archive / Delete / Done. Batch delete asks for confirmation in the
- * caller before anything is removed.
- */
-@Composable
-fun SelectBar(count: Int, onArchive: () -> Unit, onDelete: () -> Unit, onDone: () -> Unit, archiveLabel: String = "Archive") {
-    val c = LocalShiinaColors.current
-    Surface(color = c.ink, shape = RoundedCornerShape(24.dp), shadowElevation = 8.dp) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("$count selected", style = ShiinaType.Body.copy(fontWeight = FontWeight.Medium), color = c.surface, modifier = Modifier.weight(1f))
-            Text(archiveLabel, style = ShiinaType.Body, color = c.surface, modifier = Modifier.clickable { onArchive() }.padding(horizontal = 10.dp, vertical = 6.dp))
-            Text("Delete", style = ShiinaType.Body, color = c.surface, modifier = Modifier.clickable { onDelete() }.padding(horizontal = 10.dp, vertical = 6.dp))
-            Text("Done", style = ShiinaType.Body.copy(fontWeight = FontWeight.Medium), color = c.surface, modifier = Modifier.clickable { onDone() }.padding(horizontal = 10.dp, vertical = 6.dp))
-        }
-    }
-}
+// ------------------------------------------------------------------ undo bar
 
 /** One-line undo bar (the in-drawer Snackbar): what happened, and Undo.
  *  IMP-095: single duration owner — callers use [UNDO_BAR_MS]. */
@@ -299,18 +299,6 @@ fun DeleteConversationDialog(title: String, runningNote: String?, onDismiss: () 
                 style = ShiinaType.Body,
             )
         },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("Delete") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-/** Confirm a batch delete of [count] chats. */
-@Composable
-fun DeleteSelectedDialog(count: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Delete $count chats?") },
-        text = { Text("The selected chats and their messages will be deleted. An undo snapshot is kept until you dismiss it.", style = ShiinaType.Body) },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Delete") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

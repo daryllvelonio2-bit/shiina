@@ -18,6 +18,24 @@ import com.example.shiina.ui.components.ValueTone
 object PhoneSetupCopy {
     const val TITLE = "Set up phone control"
     const val INTRO_SHORT = "Pair once and Shiina connects by itself from then on — no computer needed."
+    const val INTRO_USB = "No Wireless debugging on this phone: start once from a computer (USB), then Shiina continues on its own."
+
+    /** Guide footer by transport: a USB-only phone must not be told “no computer needed”. */
+    fun intro(wirelessMissing: Boolean): String = if (wirelessMissing) INTRO_USB else INTRO_SHORT
+
+    /** Steps that only exist when Wireless debugging itself exists. */
+    private val WIRELESS_ONLY_STEPS = setOf(SetupStep.WirelessDebugging, SetupStep.PairingCode, SetupStep.Connect)
+
+    /**
+     * “Step n of total” over only the steps this phone requires: wireless-only
+     * steps are dropped on a USB-only phone, so the label never promises steps
+     * it does not have. Null when [at] is not a required step.
+     */
+    fun requiredProgress(order: List<SetupStep>, wirelessMissing: Boolean, at: SetupStep): String? {
+        val required = if (wirelessMissing) order.filter { it !in WIRELESS_ONLY_STEPS } else order
+        val idx = required.indexOf(at)
+        return if (idx < 0) null else progress(idx + 1, required.size)
+    }
     const val BAR_TITLE = "Phone control"
     const val UNAVAILABLE = "This environment can't operate the apps on your phone; chat, web, files and calculations work as usual."
     const val UNAVAILABLE_REASON = "Phone control needs Android's Developer options and Wireless debugging, and neither is available here."

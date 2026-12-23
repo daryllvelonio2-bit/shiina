@@ -57,7 +57,7 @@ import kotlinx.coroutines.delay
 // rows come from DeviceAccess. No state is ever faked from taps.
 // ---------------------------------------------------------------------------
 
-fun readAccessPermissionStates(context: Context): Map<String, AccessState> {
+private fun readAccessPermissionStates(context: Context): Map<String, AccessState> {
     val states = PermissionExplainerData.snapshots(context).associate { snap ->
         snap.spec.permission to when (snap.state) {
             GrantState.GRANTED -> AccessState.On
@@ -76,13 +76,13 @@ fun readAccessPermissionStates(context: Context): Map<String, AccessState> {
     return states
 }
 
-fun readAccessDeviceStates(context: Context): Map<DeviceAccessKind, Boolean> = mapOf(
+private fun readAccessDeviceStates(context: Context): Map<DeviceAccessKind, Boolean> = mapOf(
     DeviceAccessKind.Accessibility to DeviceAccess.accessibilityEnabled(context),
     DeviceAccessKind.NotificationListener to DeviceAccess.notificationAccessEnabled(context),
 )
 
 /** Rows visible on this device right now, read from live device state. */
-fun readAccessRows(context: Context): List<AccessRowState> =
+private fun readAccessRows(context: Context): List<AccessRowState> =
     evaluateAccessRows(readAccessPermissionStates(context), readAccessDeviceStates(context))
 
 /**
@@ -167,6 +167,20 @@ internal fun runtimeFor(requirement: AccessRequirement, sdk: Int): List<String> 
     }
 
 /**
+ * True only when every runtime permission for the row was already asked
+ * (by this page, per [AccessRequestHistory]) and Android now reports no
+ * rationale for any of them — i.e. a permanent denial, where re-asking
+ * would silently no-op and the user must go to App settings instead.
+ */
+private fun isPermanentlyDenied(context: Context, runtime: List<String>): Boolean {
+    if (runtime.isEmpty()) return false
+    val activity = context.unwrapActivity() ?: return false
+    val askedBefore = AccessRequestHistory.requested(context)
+    return runtime.all { it in askedBefore } &&
+        runtime.none { ActivityCompat.shouldShowRequestPermissionRationale(activity, it) }
+}
+
+/**
  * The onboarding "App access" step: every requirement Shiina needs, live.
  * Tapping a row either fires the in-app runtime prompt (dangerous
  * permissions) or opens the exact system settings page for that access
@@ -191,14 +205,9 @@ fun PermissionsSetupPage(
     fun openRow(row: AccessRowState) {
         val req = row.requirement
         val runtime = runtimeFor(req, Build.VERSION.SDK_INT)
-        val activity = context.unwrapActivity()
-        val askedBefore = AccessRequestHistory.requested(context)
-        val permanentlyDenied = activity != null && runtime.isNotEmpty() &&
-            runtime.all { it in askedBefore } &&
-            runtime.none { ActivityCompat.shouldShowRequestPermissionRationale(activity, it) }
         when {
             row.state == AccessState.On -> openSettingsPage(context, settingsIntentFor(context, req.settingsAction))
-            permanentlyDenied -> openSettingsPage(context, PermissionIntents.appDetails(context))
+            isPermanentlyDenied(context, runtime) -> openSettingsPage(context, PermissionIntents.appDetails(context))
             runtime.isNotEmpty() -> {
                 AccessRequestHistory.record(context, runtime)
                 launcher.launch(runtime.toTypedArray())
@@ -220,30 +229,22 @@ fun PermissionsSetupPage(
             "Everything Shiina needs to work. Tap an item and Android opens the page for it — when you come back, it ticks itself. You can change any of this later in Settings › Permissions.",
             style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(bottom = 4.dp),
         )
+        val essentialsOff = essentialTotal(rows) - essentialGrantedCount(rows)
         Text(
             "${grantedCount(rows)} of ${rows.size} ready" +
-                if (allEssentialGranted(rows)) " · essentials done" else
-                    " · ${essentialTotal(rows) - essentialGrantedCount(rows)} essential ${if (essentialTotal(rows) - essentialGrantedCount(rows) == 1) "item" else "items"} still off",
+                if (essentialsOff == 0) " · essentials done" else
+                    " · $essentialsOff essential ${if (essentialsOff == 1) "item" else "items"} still off",
             style = ShiinaType.BodyStrong, color = c.ink, modifier = Modifier.padding(vertical = 8.dp),
         )
 
-        GroupLabel("Essential")
-        GroupCard {
-            rows.filter { it.requirement.group == AccessGroup.Essential }.forEachIndexed { idx, row ->
-                AccessRowUi(row, first = idx == 0) { openRow(row) }
-            }
-        }
+        AccessGroupSection("Essential", rows, AccessGroup.Essential) { openRow(it) }
         Spacer(Modifier.height(8.dp))
         GroupLabel("Phone & personal data")
         Text(
             "Optional — also asked when a feature first needs it. Granting now means it works first time.",
             style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(bottom = 8.dp),
         )
-        GroupCard {
-            rows.filter { it.requirement.group == AccessGroup.PhoneData }.forEachIndexed { idx, row ->
-                AccessRowUi(row, first = idx == 0) { openRow(row) }
-            }
-        }
+        AccessGroupSection(null, rows, AccessGroup.PhoneData) { openRow(it) }
 
         Spacer(Modifier.height(16.dp))
         ProgressDots(current = 3, total = 4)
@@ -255,6 +256,21 @@ fun PermissionsSetupPage(
             modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onSkip() }.padding(10.dp),
         )
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun AccessGroupSection(
+    label: String?,
+    rows: List<AccessRowState>,
+    group: AccessGroup,
+    onOpenRow: (AccessRowState) -> Unit,
+) {
+    if (label != null) GroupLabel(label)
+    GroupCard {
+        rows.filter { it.requirement.group == group }.forEachIndexed { idx, row ->
+            AccessRowUi(row, first = idx == 0) { onOpenRow(row) }
+        }
     }
 }
 

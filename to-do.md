@@ -284,6 +284,7 @@
   - **Problem:** `ValueTone.Ok` renders gray instead of `c.ok` green; `ShiinaButton(large=false)` sets `fontSize = TextUnit.Unspecified`; `AssistPanelRoot` & `ProjectNameDialog` render outside `ShiinaTheme` in default light Material purple.  
   - **Improvement:** Map `ValueTone.Ok -> c.ok`, use `ShiinaType.Label` for medium buttons, and move `ProjectNameDialog` & `AssistPanelRoot` inside `ShiinaTheme`.  
   - **Test (`IMP-042`):** Enable **Always dark** + Purple accent; check granted Permissions rows and trigger Assistant overlay. **Expected:** Granted rows show green `"On"` and Assistant overlay matches dark theme. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Landed 2026-12-23 (#44, Assist half only):** panel + `BackHandler` moved inside `ShiinaTheme` in `ShiinaApp.kt`; `onBack` hides via `onSessionHidden()` instead of `pop()`; `hideSession()` added beside `showSession()`; stale `holder.show()` comment fixed. `RowValue`/`ShiinaButton`/`ProjectNameDialog` halves remain open. CI-only verification pending (TEST-070).
 
 - [ ] **IMP-043** — **Add directional push/pop nav animations, fix Custom-image black status bar, & unify Onboarding headers**  
   - **Where:** `ShiinaApp.kt:768-774,818-828`, `MainActivity.kt:80-91`, `setup/Onboarding.kt:62-69,141-145`  
@@ -326,6 +327,7 @@
   - **Problem:** `AssistPanelRoot` lacks `verticalScroll`/`imePadding()` (clipping behind keyboard) and shows `"No speech recognition engine is wired in Shiina yet"` at the bottom.  
   - **Improvement:** Restyle as a bottom-anchored glass sheet with `verticalScroll` + `imePadding()`, remove developer stub copy, and auto-refresh context on open.  
   - **Test (`IMP-049`):** Invoke Assist overlay over another app and open the keyboard. **Expected:** Input and Send stay visible above IME with clean UI. **Result:** `[ ] PASS  [ ] FAIL  [ ] NOT TESTED`
+  - **Landed 2026-12-23 (#44):** `imePadding()` + `verticalScroll` on the panel column (scrim tap-outside dismisses), stub `UNSUPPORTED_MESSAGE` block removed from the panel (constant + `error(ERROR_NOT_WIRED)` service behavior unchanged), IME send wired, result collapsed to one line, providers read live. CI-only verification pending.
 
 - [ ] **IMP-050** — **Fix `DeskPill`, `InteractiveOperationScreen`, & `VideoGenRoot` horizontal clipping on 360dp phones**  
   - **Where:** `chat/DeskCards.kt:402-436`, `chat/RunDetailPage.kt:854-915`, `media/VideoGenRoot.kt:122,143`  

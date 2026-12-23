@@ -458,12 +458,12 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: dialing costs money/places real calls — the Review/confirm step must remain mandatory (preserved, form untouched).
   - Priority: High — a headline action is currently a dead end.
 
-- [ ] 44. Assist panel — `AssistPanelRoot` overlay (`assistant/AssistPanelRoot.kt`, rendered over the current route in `ShiinaApp.kt`)
+- [x] 44. Assist panel — `AssistPanelRoot` overlay (`assistant/AssistPanelRoot.kt`, rendered over the current route in `ShiinaApp.kt`)
   - Purpose: quick ask from the default-assistant gesture without opening the app.
-  - Current flow: panel over current screen; input sends to chat (`onSendToChat`), screen text can be attached; hardware back hides it.
-  - Friction: none found; single-input overlay is the right shape.
-  - 1-step candidate: already minimal — leave alone; it exists to be one gesture deep.
-  - Risk/decision needed: screen-text attachment consent must stay visible in the panel.
+  - Current flow: panel over current screen; type, then Send (or IME send) routes to chat (`onSendToChat`), result shows as one line; the panel scrolls above the keyboard, and back/tap-outside hides it without popping the route stack.
+  - Friction: panel rendered outside `ShiinaTheme` (forced light), no IME padding/scroll so keyboard clipped it, recognition-stub line cluttered the panel, back popped the nav stack instead of hiding; providers were snapshotted at composition instead of read live.
+  - 1-step candidate: elected — already one gesture deep (long-press opens, type, Send); 2026-12-23 kept the one-step shape and fixed the surrounding defects only: render inside `ShiinaTheme` (IMP-042), `imePadding` + scroll (IMP-049), drop the stub line, back/tap-outside hides the panel, providers read live at send time.
+  - Risk/decision needed: screen-text attachment consent stays visible in the panel; real screen capture remains blocked on host/platform APIs (panel shows the honest unavailable line).
   - Priority: Low — nothing to collapse.
 
 ## Memory

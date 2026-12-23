@@ -246,9 +246,21 @@ fun notRequiredExplanation(kind: PhoneStepKind): String = when (kind) {
     else -> ""
 }
 
-/** [PHONE_STEPS] filtered to the steps this phone actually requires. Pure. */
+/** Steps this phone requires, in wizard order. Pure. */
 fun requiredPhoneSteps(checks: PhoneChecks): List<PhoneStepSpec> =
     PHONE_STEPS.filter { stepRequired(it.kind, checks) }
+
+/**
+ * “Step n of total” over only the required steps: a USB-only phone (Wireless
+ * debugging setting absent) counts 3 steps, never a misleading “of 6”. [idx]
+ * is an index into [PHONE_STEPS]; a NOT_REQUIRED idx keeps the plain
+ * index+1 numerator so the label never invents a step. Pure.
+ */
+fun stepProgressLabel(checks: PhoneChecks, idx: Int): String {
+    val required = requiredPhoneSteps(checks)
+    val pos = required.indexOfFirst { PHONE_STEPS[idx].kind == it.kind }
+    return "Step ${if (pos >= 0) pos + 1 else idx + 1} of ${required.size}"
+}
 
 /**
  * Switch-backed required steps: the first four steps on a phone WITH
@@ -423,7 +435,7 @@ fun PhoneSetupWizard(
             return@Column
         }
 
-        GroupLabel("Step ${currentIdx + 1} of ${PHONE_STEPS.size}")
+        GroupLabel(stepProgressLabel(checks, currentIdx))
         Surface(color = c.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
             Column {
                 PHONE_STEPS.forEachIndexed { idx, step ->
@@ -463,7 +475,6 @@ fun PhoneSetupWizard(
                             if (skippedStep && !notRequired) Text("Skipped", style = ShiinaType.Caption, color = c.ink3)
                         }
                         if (notRequired) {
-                            Spacer(Modifier.height(6.dp))
                             Text(notRequiredExplanation(step.kind), style = ShiinaType.Caption, color = c.ink2)
                         }
                         if (isCurrent) {

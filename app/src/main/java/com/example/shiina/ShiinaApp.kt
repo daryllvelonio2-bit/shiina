@@ -635,9 +635,9 @@ fun ShiinaRoot() {
                 chat.send()
                 "Sent to chat — Shiina's reply appears in the chat."
             },
-            onBack = { pop() },
+            onBack = { AssistPanelHolder.onSessionHidden() },
         )
-        onDispose { AssistPanelHolder.onBack = null; AssistPanelHolder.onSendToChat = null }
+        onDispose { AssistPanelHolder.onBack = null; AssistPanelHolder.onSendToChat = null; AssistPanelHolder.screenTextProvider = null }
     }
 
     LaunchedEffect(Unit) {
@@ -1541,37 +1541,36 @@ fun ShiinaRoot() {
                 }
             }
         }
-    }
 
-    if (createProjectOpen) {
-        com.example.shiina.chat.ProjectNameDialog(
-            onDismiss = { createProjectOpen = false },
-            onSave = { name ->
-                // Real create: trimmed, non-blank (the dialog disables
-                // blank saves), persisted by ProjectStore. The drawer
-                // refreshes itself from the store's change notification.
-                projectStore.create(name)
-                createProjectOpen = false
-            },
-        )
-    }
-
-    // Host integration (P235 assistant): when the voice-interaction session
-    // shows the panel (long-press power as default assistant), render it
-    // over the current route. AssistPanelRoot reads the holder callbacks
-    // registered above; hardware back hides the panel via onBack.
-    val assistVisible by AssistPanelHolder.visible.collectAsState()
-    if (assistVisible) {
-        Box(Modifier.fillMaxSize()) {
-            AssistPanelRoot(
-                onBack = { pop() },
-                onSendToChat = AssistPanelHolder.onSendToChat,
-                screenTextProvider = AssistPanelHolder.screenTextProvider,
+        if (createProjectOpen) {
+            com.example.shiina.chat.ProjectNameDialog(
+                onDismiss = { createProjectOpen = false },
+                onSave = { name ->
+                    // Real create: trimmed, non-blank (the dialog disables
+                    // blank saves), persisted by ProjectStore. The drawer
+                    // refreshes itself from the store's change notification.
+                    projectStore.create(name)
+                    createProjectOpen = false
+                },
             )
         }
-    }
-    BackHandler(enabled = assistVisible) {
-        AssistPanelHolder.onBack?.invoke() ?: pop()
+
+        // Host integration (P235 assistant): when the voice-interaction session
+        // shows the panel (long-press power as default assistant), render it
+        // over the current route inside ShiinaTheme so it takes the live theme
+        // (IMP-042). AssistPanelRoot reads the holder callbacks registered
+        // above; hardware back hides the panel (never pops the nav stack).
+        val assistVisible by AssistPanelHolder.visible.collectAsState()
+        if (assistVisible) {
+            Box(Modifier.fillMaxSize()) {
+                AssistPanelRoot(
+                    onBack = { AssistPanelHolder.onSessionHidden() },
+                )
+            }
+        }
+        BackHandler(enabled = assistVisible) {
+            AssistPanelHolder.onSessionHidden()
+        }
     }
 }
 

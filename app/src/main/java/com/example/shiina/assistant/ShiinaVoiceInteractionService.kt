@@ -52,6 +52,13 @@ class ShiinaVoiceInteractionService : VoiceInteractionService() {
                 service.showSession(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
             }.isSuccess
         }
+
+        /** Mirrors showSession: hides the currently shown assistant session, if any. */
+        fun hideSession(): Boolean {
+            val service = active ?: return false
+            service.hideSession()
+            return true
+        }
     }
 }
 
@@ -83,7 +90,7 @@ class AssistSession(context: android.content.Context) : VoiceInteractionSession(
         super.onShow(args, showFlags)
         showArgs = args
         // The panel is a Compose screen in the host activity; when the host
-        // registers a live panel it calls AssistPanelHolder.show() itself.
+        // registers a live panel it sets AssistPanelHolder visibility itself.
         // Launching MainActivity with the assist extra is the fallback path
         // for hosts that have not wired a panel host yet.
         AssistPanelHolder.onSessionShown(context, args)

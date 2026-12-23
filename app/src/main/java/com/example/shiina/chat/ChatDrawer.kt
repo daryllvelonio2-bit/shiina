@@ -264,7 +264,6 @@ fun DrawerContent(
     // file on every pass; store changes still refresh it via tick.
     var tick by remember { mutableIntStateOf(0) }
     val pendingUpdate = remember(context, tick) { UpdateReadyStore.ready(context) != null }
-    val settingsAttention = drawerSettingsNeedsDot(setupIncomplete, pendingUpdate)
 
     // Re-read the stores on every change (both post to the main thread), so
     // project membership and search hits stay fresh without the caller
@@ -287,7 +286,6 @@ fun DrawerContent(
             projects.forEach { project -> project.conversationIds.forEach { put(it, project.id) } }
         }
     }
-    val hasProjects = projects.isNotEmpty()
     val groupedIds = remember(projects) { projects.flatMap { it.conversationIds }.toSet() }
 
     var moreExpanded by remember { mutableStateOf(DrawerNavPrefs.loadExpanded(context)) }
@@ -295,15 +293,10 @@ fun DrawerContent(
     var searching by remember { mutableStateOf(false) }
     var archivedView by remember { mutableStateOf(false) }
 
-    // Selection mode (long-press): the picked rows drive the batch bar.
-    var selecting by remember { mutableStateOf(false) }
-    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-
     // Long-press menu anchor + dialogs.
     var menuForId by remember { mutableStateOf<String?>(null) }
     var renameTarget by remember { mutableStateOf<SessionRow?>(null) }
     var deleteTarget by remember { mutableStateOf<SessionRow?>(null) }
-    var deleteSelectedConfirm by remember { mutableStateOf(false) }
 
     // Project dialogs / menus.
     var createProjectOpen by remember { mutableStateOf(false) }
@@ -353,8 +346,6 @@ fun DrawerContent(
             projectsStore.unassign(id)
             onConversationDeleted(id)
         }
-        selecting = false
-        selectedIds = emptySet()
         showUndo(
             if (ids.size == 1) "Deleted 1 chat" else "Deleted ${ids.size} chats",
         ) { restoreDeleted(snapshot) }
@@ -362,8 +353,6 @@ fun DrawerContent(
 
     fun archiveConversations(ids: List<String>, archive: Boolean) {
         for (id in ids) store.setArchived(id, archive)
-        selecting = false
-        selectedIds = emptySet()
         val verb = if (archive) "Archived" else "Unarchived"
         val undoVerb = if (archive) "Unarchived" else "Archived"
         showUndo(
@@ -383,9 +372,6 @@ fun DrawerContent(
     }
 
     fun handleAction(row: SessionRow, action: ConversationAction) {
-        // A menu action finishes any in-flight selection session.
-        selecting = false
-        selectedIds = emptySet()
         when (action) {
             ConversationAction.Pin -> store.setPinned(row.id, true)
             ConversationAction.Unpin -> store.setPinned(row.id, false)
@@ -415,11 +401,7 @@ fun DrawerContent(
     }
 
     fun onRowClick(row: SessionRow) {
-        if (selecting) {
-            selectedIds = if (row.id in selectedIds) selectedIds - row.id else selectedIds + row.id
-        } else {
-            onOpenSession(row)
-        }
+        onOpenSession(row)
     }
 
     @Composable
@@ -428,8 +410,6 @@ fun DrawerContent(
             ConversationEntry(
                 row = row,
                 currentId = currentSessionId,
-                selecting = selecting,
-                selected = row.id in selectedIds,
                 onClick = { onRowClick(row) },
                 onLongClick = { onRowLongPress(row) },
                 onMemoryClick = { onOpenSessionMemory(row.id) },
@@ -442,8 +422,6 @@ fun DrawerContent(
                     onDismiss = { menuForId = null },
                     onAction = { handleAction(row, it) },
                     onAssignProject = { projectId ->
-                        selecting = false
-                        selectedIds = emptySet()
                         projectsStore.assign(row.id, projectId)
                     },
                 )
@@ -507,8 +485,6 @@ fun DrawerContent(
         if (archivedView) {
             ArchivedBody(
                 rows = sessions.filter { it.section == "Archived" },
-                selecting = selecting,
-                selectedIds = selectedIds,
                 onBack = { archivedView = false },
                 onRowClick = { onRowClick(it) },
                 onRowLongPress = { onRowLongPress(it) },
@@ -516,10 +492,9 @@ fun DrawerContent(
                 onMenuDismiss = { menuForId = null },
                 onMenuAction = { row, action -> handleAction(row, action) },
                 onAssignProject = { row, projectId ->
-                    selecting = false
-                    selectedIds = emptySet()
                     projectsStore.assign(row.id, projectId)
                 },
+                onOpenSessionMemory = onOpenSessionMemory,
                 projects = projects,
                 currentSessionId = currentSessionId,
             )
@@ -532,7 +507,6 @@ fun DrawerContent(
                             moreExpanded = it
                             DrawerNavPrefs.saveExpanded(context, it)
                         },
-                        hasProjects = hasProjects,
                         onNav = onNav,
                         onNewProject = { createProjectOpen = true },
                     )
@@ -552,18 +526,15 @@ fun DrawerContent(
                         onRenameProject = { renameProject = it },
                         onEnvProject = { envProject = it },
                         onDeleteProject = { deleteProject = it },
-                        selecting = selecting,
-                        selectedIds = selectedIds,
                         onRowClick = { onRowClick(it) },
                         onRowLongPress = { onRowLongPress(it) },
                         menuForId = menuForId,
                         onMenuDismiss = { menuForId = null },
                         onMenuAction = { row, action -> handleAction(row, action) },
                         onAssignProject = { row, projectId ->
-                            selecting = false
-                            selectedIds = emptySet()
                             projectsStore.assign(row.id, projectId)
                         },
+                        onOpenSessionMemory = onOpenSessionMemory,
                     )
                 }
 

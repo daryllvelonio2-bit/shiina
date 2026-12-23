@@ -186,6 +186,17 @@ class PhoneSetupFlowTest {
     // ------------------------------------------------ finished / current step
 
     @Test
+    fun stepProgressLabelCountsOnlyRequiredSteps() {
+        // USB-only phone (wireless setting absent): 3 required steps, and
+        // Accessibility (index 2) is the last of them — never "of 6".
+        assertEquals("Step 3 of 3", stepProgressLabel(checks(wirelessDebugging = null), 2))
+        assertEquals("Step 1 of 3", stepProgressLabel(checks(wirelessDebugging = null), 0))
+        // Phone with Wireless debugging: all 6 steps count; PairingCode is 5th.
+        assertEquals("Step 5 of 6", stepProgressLabel(checks(), 4))
+        assertEquals("Step 1 of 6", stepProgressLabel(checks(), 0))
+    }
+
+    @Test
     fun finishedOnUnsupportedPhoneWhenSupportedSwitchesOn() {
         val c = checks(wirelessDebugging = null)
         assertTrue(allRequiredSwitchesOn(c))

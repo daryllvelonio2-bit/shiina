@@ -112,7 +112,8 @@ internal fun PhoneSetupContent(
                 }
             }
         } else if (at != null && at in view.order && !oneThing) {
-            GroupLabel(PhoneSetupCopy.progress(view.order.indexOf(at) + 1, view.order.size))
+            PhoneSetupCopy.requiredProgress(view.order, wirelessMissing = progress.computer, at = at)
+                ?.let { GroupLabel(it) }
         }
         when {
             // M28 — one thing per screen: Start / Ready / Running / Computer are centred hero screens
@@ -165,7 +166,7 @@ internal fun PhoneSetupContent(
                 }
             }
         }
-        FooterNote(if (view.phase == SetupPhase.Success) PhoneSetupCopy.successNote(view.restart) else PhoneSetupCopy.INTRO_SHORT)
+        FooterNote(if (view.phase == SetupPhase.Success) PhoneSetupCopy.successNote(view.restart) else PhoneSetupCopy.intro(progress.computer))
         Spacer(Modifier.height(16.dp))
         when (view.phase) {
             SetupPhase.Success -> ShiinaButton(PhoneSetupCopy.SUCCESS_DONE, onClose)

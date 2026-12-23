@@ -8,6 +8,7 @@ import com.example.shiina.core.device.shell.SetupStep
 import com.example.shiina.core.device.shell.SetupSuspect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -69,5 +70,27 @@ class PhoneSetupCopyTest {
         assertEquals(null, ConnectPortInput.parse(""))
         assertEquals(null, ConnectPortInput.parse("99999"))
         assertEquals(null, ConnectPortInput.parse("abc"))
+    }
+
+    @Test
+    fun introByTransportNeverPromisesNoComputerOnUsbPhones() {
+        // USB-only phone (no Wireless debugging setting): a computer IS needed once.
+        assertTrue(PhoneSetupCopy.intro(wirelessMissing = true).contains("computer"))
+        assertFalse(PhoneSetupCopy.intro(wirelessMissing = true).contains("no computer needed"))
+        // Wireless phone: the original one-time-pairing line.
+        assertEquals(PhoneSetupCopy.INTRO_SHORT, PhoneSetupCopy.intro(wirelessMissing = false))
+    }
+
+    @Test
+    fun requiredProgressDropsWirelessOnlyStepsOnUsbPhones() {
+        val order = SetupStep.entries.toList()
+        // USB-only: 3 required steps; PairingCode/Wireless are not required, so no label.
+        assertEquals("Step 3 of 3", PhoneSetupCopy.requiredProgress(order, wirelessMissing = true, at = SetupStep.Accessibility))
+        assertEquals("Step 1 of 3", PhoneSetupCopy.requiredProgress(order, wirelessMissing = true, at = SetupStep.DeveloperOptions))
+        assertNull(PhoneSetupCopy.requiredProgress(order, wirelessMissing = true, at = SetupStep.PairingCode))
+        assertNull(PhoneSetupCopy.requiredProgress(order, wirelessMissing = true, at = SetupStep.Connect))
+        // Wireless phone: all 6 count.
+        assertEquals("Step 5 of 6", PhoneSetupCopy.requiredProgress(order, wirelessMissing = false, at = SetupStep.PairingCode))
+        assertEquals("Step 6 of 6", PhoneSetupCopy.requiredProgress(order, wirelessMissing = false, at = SetupStep.Connect))
     }
 }
