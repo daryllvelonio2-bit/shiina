@@ -1311,6 +1311,7 @@ fun VendorFormPage(
                     Text("Model", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(72.dp))
                     BasicTextField(
                         value = typedModel, onValueChange = { typedModel = it }, modifier = Modifier.weight(1f), singleLine = true,
+                        cursorBrush = SolidColor(c.accent),
                         textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
                         decorationBox = { inner ->
                             Box {

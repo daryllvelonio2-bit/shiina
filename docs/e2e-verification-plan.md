@@ -31,6 +31,105 @@
 
 ---
 
+## Addendum (2026-12-23) — blocked on device unlock
+
+Both devices block every TEST-001..200 device pass:
+`192.168.43.1:5555` (Shiina 0.1.450, PIN-locked) and
+`192.168.43.214:5555` (no Shiina, locked). Nothing below was
+executed when written. Resume in exactly this order once the user
+unlocks both phones; §0/§2/§4 above remain the pass definitions —
+this addendum only unblocks entry. It supersedes §0's install line
+(CI `51438254208` artifact) with the newer run below.
+
+### (a) Check lock state (read-only)
+
+```sh
+cd ~/Documents/GitHub/shiina   # repo root
+adb connect 192.168.43.1:5555
+adb connect 192.168.43.214:5555
+adb devices -l   # device=reachable; unauthorized=accept RSA prompt on phone (needs unlock); offline=adb disconnect <serial> then reconnect
+for S in 192.168.43.1:5555 192.168.43.214:5555; do
+  echo "== $S =="
+  adb -s $S shell dumpsys window windows | grep -E "isStatusBarKeyguardShowing|mShowingLockscreen"  # =true means locked
+  adb -s $S shell dumpsys power | grep -m1 mWakefulness   # AWAKE / ASLEEP
+  adb -s $S shell pm path com.example.shiina || echo "Shiina not installed"
+  adb -s $S shell dumpsys package com.example.shiina | grep -E "versionName|versionCode"
+done
+```
+
+If the keyguard grep prints nothing (OEM variance), cross-check
+`adb -s $S shell dumpsys trust | grep -i locked`, and treat no
+Shiina `ResumedActivity` in step (c)1 as still locked. User action:
+unlock both phones (PIN + accept any adb prompt) — nothing here
+dismisses a secure keyguard for them.
+
+### (b) Install latest release APK on both serials — only once CI 51441330466+ succeeds
+
+```sh
+gh run view 51441330466   # require conclusion: success; version is 0.1.<run_number> (build.yml), NOT derivable from the run id — use latest
+gh release list --limit 3 # newest v0.1.<run_number> must be the 51441330466+ build
+mkdir -p /tmp/shiina-apk
+gh release download --pattern '*.apk' --dir /tmp/shiina-apk --clobber   # no tag arg = latest release
+APK=$(ls -t /tmp/shiina-apk/*.apk | head -1); echo "$APK"
+adb -s 192.168.43.1:5555 install -r "$APK"  # ⚠ MUTATING: upgrade-in-place (TEST-200); data preserved (shared ci-debug key)
+adb -s 192.168.43.214:5555 install "$APK"   # ⚠ MUTATING: fresh install (TEST-001)
+for S in 192.168.43.1:5555 192.168.43.214:5555; do adb -s $S shell dumpsys package com.example.shiina | grep -E "versionName|versionCode"; done
+```
+
+### (c) First pass the moment both phones unlock — P0+P2, in order
+
+Target `192.168.43.1:5555` (provider-configured; `.214` repeats
+steps 1–2 only until P1 configures a provider there — `desk_test.py`
+on `.214` will honestly FAIL stage 04 until then, per PIPELINE.md
+preconditions; do not mark P2 PASS on `.214`):
+
+```sh
+SERIAL=192.168.43.1:5555
+# 1 launch (P0 smoke: TEST-002/014; scripts below also skip onboarding if shown)
+adb -s $SERIAL shell am force-stop com.example.shiina
+adb -s $SERIAL shell am start -W -n com.example.shiina/.MainActivity
+sleep 6
+adb -s $SERIAL shell dumpsys activity activities | grep -m1 ResumedActivity  # must name .MainActivity
+# 2 screencap proof
+SHOTDIR=.verify/shots-unlock-$(date +%Y%m%d-%H%M%S); mkdir -p "$SHOTDIR"
+adb -s $SERIAL exec-out screencap -p > "$SHOTDIR/p0-launch.png"
+file "$SHOTDIR/p0-launch.png"   # expect PNG image data; 0-byte => fallback below, do NOT abort
+# 3 desk_test (P2 core TEST-017: persisted completed turn; exit 0 = PASS, default 600s bound)
+python3 .verify/desk_test.py --device $SERIAL
+# 4 persist_probe (TEST-033/053: marker survives force-stop + relaunch; exit 0 = PASS)
+python3 .verify/persist_probe.py --device $SERIAL
+# 5 read-back regardless of screenshot outcome
+adb -s $SERIAL exec-out run-as com.example.shiina cat files/conversations/shiina-chat.json | tail -c 2000
+```
+
+**If screencap returns 0 bytes** (known EMUI behaviour — Huawei
+EMUI 12 verified 2026-12-16, `.verify/desk_test.py:112`): do not
+abort, do not retry-loop, do not relax asserts. `desk_test.py` is
+built for this — it warns `[shot-WARN]`, saves a `<stage>.txt`
+UI-text dump, and rests its verdict on the persisted record;
+continue and judge by exit code. `persist_probe.py` is **not**:
+its `shot()` raises on empty screencap
+(`.verify/persist_probe.py:113`) and aborts the probe. On 0-byte
+screencap, record TEST-033 by fallback instead —
+`adb -s $SERIAL shell uiautomator dump /sdcard/ui.xml && adb -s $SERIAL shell cat /sdcard/ui.xml`
+before/after relaunch plus step-5 `run-as cat` showing the marker
+turn after force-stop — and mark screenshot evidence NOT TESTED
+(screencap-empty). Never edit a probe mid-pass to force PASS.
+
+Scripts passing is the gate, not the whole pass: then continue P2
+per §1 (019 Stop, 021 scroll, 036 error bubble, 041/042/046 task
+card, 050/051 background + notification). Record per §14 (device,
+Android version, versionCode, CI run id, date, tester,
+PASS/FAIL/NOT TESTED + evidence path).
+
+`.verify/PIPELINE.md` checked 2026-12-23 against code: `--device`/
+env resolution, `desk_test.py`/`persist_probe.py` invocations,
+bounds, and store path all match `pipeline_adb.resolve_device` +
+scripts; only its stage-01 screenshot prose was stale (desk_test
+now best-effort fallback) — corrected there same date.
+
+---
+
 ## 0. Preconditions and safe command kit
 
 Run from the repo root (`~/Documents/GitHub/shiina`). All adb commands

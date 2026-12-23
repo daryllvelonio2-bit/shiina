@@ -73,7 +73,7 @@ internal object RunCommand : SandboxTool {
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
         val runner = ctx.sandboxRunner!!
         val eff = runner.resolveFor(a, ctx, mutating = true) ?: return runner.gateRefusal()
-        return runner.run { runCommand(a, eff, ctx.callId, ctx.sub, ctx.tools) }
+        return runner.run { _, _ -> runCommand(a, eff, ctx.callId, ctx.sub, ctx.tools) }
     }
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext) = o.argStr("command")
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog) =
@@ -127,7 +127,7 @@ internal object ReadFile : SandboxTool {
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
         val runner = ctx.sandboxRunner!!
         val eff = runner.resolveFor(a, ctx, mutating = false) ?: return runner.gateRefusal()
-        return runner.run { withContext(Dispatchers.IO) { readFile(a, eff) } }
+        return runner.run { _, _ -> withContext(Dispatchers.IO) { readFile(a, eff) } }
     }
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog) =
         // Reading back a file the assistant itself wrote with write_file yields its own words, not evidence.
@@ -153,7 +153,7 @@ internal object WriteFile : SandboxTool {
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
         val runner = ctx.sandboxRunner!!
         val eff = runner.resolveFor(a, ctx, mutating = true) ?: return runner.gateRefusal()
-        return runner.run { runner.tree.shared { withContext(Dispatchers.IO) { writeFile(a, eff) } } }
+        return runner.run { _, _ -> runner.tree.shared { withContext(Dispatchers.IO) { writeFile(a, eff) } } }
     }
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext) = o.argStr("path")
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog): List<Observation> {
@@ -183,7 +183,7 @@ internal object EditFile : SandboxTool {
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
         val runner = ctx.sandboxRunner!!
         val eff = runner.resolveFor(a, ctx, mutating = true) ?: return runner.gateRefusal()
-        return runner.run { runner.tree.shared { withContext(Dispatchers.IO) { editFile(a, eff) } } }
+        return runner.run { _, _ -> runner.tree.shared { withContext(Dispatchers.IO) { editFile(a, eff) } } }
     }
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext) = o.argStr("path")
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog): List<Observation> {
@@ -211,7 +211,7 @@ internal object ListFiles : SandboxTool {
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
         val runner = ctx.sandboxRunner!!
         val eff = runner.resolveFor(a, ctx, mutating = false) ?: return runner.gateRefusal()
-        return runner.run { withContext(Dispatchers.IO) { listFiles(a, eff) } }
+        return runner.run { _, _ -> withContext(Dispatchers.IO) { listFiles(a, eff) } }
     }
 }
 
@@ -275,7 +275,7 @@ internal object SearchFiles : SandboxTool {
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
         val runner = ctx.sandboxRunner!!
         val eff = runner.resolveFor(a, ctx, mutating = false) ?: return runner.gateRefusal()
-        return runner.run { withContext(Dispatchers.IO) { searchFiles(a, eff) } }
+        return runner.run { _, _ -> withContext(Dispatchers.IO) { searchFiles(a, eff) } }
     }
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog): List<Observation> {
         if (!ok(r)) return emptyList()
@@ -305,7 +305,7 @@ internal object ShareFile : SandboxTool {
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
         val runner = ctx.sandboxRunner!!
         val eff = runner.resolveFor(a, ctx, mutating = true) ?: return runner.gateRefusal()
-        return runner.run { shareFile(a, eff) }
+        return runner.run { _, _ -> shareFile(a, eff) }
     }
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext) = o.argStr("path")
     override fun observations(o: JsonObject, r: ToolExecution, log: EvidenceLog) =
@@ -338,7 +338,7 @@ internal object ViewImage : SandboxTool {
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
         val runner = ctx.sandboxRunner!!
         val eff = runner.resolveFor(a, ctx, mutating = false) ?: return runner.gateRefusal()
-        val read = runner.run { withContext(Dispatchers.IO) { readImage(a, eff) } }
+        val read = runner.run { _, _ -> withContext(Dispatchers.IO) { readImage(a, eff) } }
         val bytes = read.image ?: return read
         val vision = ctx.config.vision
         if (vision != null) {

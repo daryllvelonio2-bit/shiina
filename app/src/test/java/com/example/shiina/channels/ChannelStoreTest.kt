@@ -17,6 +17,8 @@ import org.junit.Test
  * blank/invalid tokens and WeChat send refusal. IMP-155 adds the pure
  * halves: [ChannelStore.sealedRowsOrNull] (fail-closed seal ordering) and
  * [ChannelBackoff] (jitter envelope, Retry-After, offline pause).
+ * IMP-030 adds the distinct per-channel notification ids on
+ * [ChannelKeepAliveService] (Telegram keeps the legacy shared id).
  *
  * Time-format note: [ChannelConfig.probeLine]/[ChannelConfig.sendLine]
  * format with the JVM default zone, so the clock part is asserted
@@ -316,5 +318,29 @@ class ChannelStoreTest {
         // Online + Retry-After header: the larger wait wins.
         val b2 = ChannelBackoff(initialMs = 1_000L, jitterFraction = 0.0, online = { true })
         assertEquals(20_000L, b2.nextDelayWhileOffline(retryAfterHeader = "20"))
+    }
+
+    // ------------------------------------------------- IMP-030 notification ids
+
+    @Test
+    fun keepAliveNotificationIdsAreDistinctPerChannel() {
+        // IMP-030: the four dataSync keep-alive services must not share one
+        // notification id (one channel starting/stopping cancelled the
+        // others' foreground notifications). Telegram keeps the legacy
+        // shared id 7910; the rest are distinct neighbours.
+        val ids = ChannelKeepAliveService.NOTIF_IDS
+        assertEquals(setOf("telegram", "discord", "slack", "wechat"), ids.keys)
+        assertEquals(4, ids.values.toSet().size)
+        assertEquals(7910, ids["telegram"])
+        assertEquals(ChannelKeepAliveService.NOTIF_ID, ids["telegram"])
+        assertEquals(ChannelKeepAliveService.NOTIF_TELEGRAM, ids["telegram"])
+        assertEquals(ChannelKeepAliveService.NOTIF_DISCORD, ids["discord"])
+        assertEquals(ChannelKeepAliveService.NOTIF_SLACK, ids["slack"])
+        assertEquals(ChannelKeepAliveService.NOTIF_WECHAT, ids["wechat"])
+        // The adapter channel ids the map is keyed by are the real ones.
+        assertEquals(ids["telegram"], ChannelKeepAliveService.NOTIF_IDS[TelegramChannelAdapter.ID])
+        assertEquals(ids["discord"], ChannelKeepAliveService.NOTIF_IDS[DiscordChannelAdapter.ID])
+        assertEquals(ids["slack"], ChannelKeepAliveService.NOTIF_IDS[SlackChannelAdapter.ID])
+        assertEquals(ids["wechat"], ChannelKeepAliveService.NOTIF_IDS[WechatChannelAdapter.ID])
     }
 }
