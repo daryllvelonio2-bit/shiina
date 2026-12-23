@@ -135,7 +135,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
 
 ## Chat
 
-- [ ] 5. Chat screen — `Route.Chat` → `ChatScreen`/`ChatHeader`/`ChatMoreMenu` (`chat/ChatScreen.kt`)
+- [x] 5. Chat screen — `Route.Chat` → `ChatScreen`/`ChatHeader`/`ChatMoreMenu` (`chat/ChatScreen.kt`)
   - Purpose: hold the conversation and surface chat-level actions.
   - Current flow: header icons (drawer, + menu); "More" menu holds New chat, Search in chat, Voice chat history, Tasks in this chat, Terminal, Voice chat settings, Export conversation; empty state shows idea chips (`EmptyIdeas.kt`); task cards from `DeskCards.kt`.
   - Friction: hidden actions — Terminal, Tasks and Export exist only inside the More menu; "Voice chat history" and "Tasks in this chat" are destinations buried two levels deep.
@@ -201,7 +201,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
 
 ## Tasks, workers, terminal
 
-- [ ] 13. Saved tasks — `Route.SavedTasks` → `SavedTasksRoot` (`tasks/SavedTasks.kt`)
+- [x] 13. Saved tasks — `Route.SavedTasks` → `SavedTasksRoot` (`tasks/SavedTasks.kt`)
   - Purpose: reusable task templates with fill-in blanks (`{{name}}`).
   - Current flow: list (Edit/Up/Down/Run/Delete); "Add task" editor dialog (Title + Instructions + blank-name insert with validation msg); "Fill task" dialog per run; "Save as task" from chat.
   - Friction: reorder is two buttons per row (Up/Down) instead of drag; editor mixes title/instructions/blank-insertion mechanics in one dialog; Fill and Edit are near-identical forms.
@@ -261,7 +261,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
 
 ## Browser
 
-- [ ] 20. Browser start page — `BrowserStartPage` in `Route.Browser` (`browser/BrowserStart.kt`)
+- [x] 20. Browser start page — `BrowserStartPage` in `Route.Browser` (`browser/BrowserStart.kt`)
   - Purpose: start browsing from favorites, bookmarks and recent pages.
   - Current flow: "Search or type a URL" field, search-engine picker sheet, Favorites, Bookmarks sheet, Recently opened, "Add favorite" (site address field + Save).
   - Friction: three overlapping collections (Favorites vs Bookmarks vs Recently opened) reached three different ways; adding a favorite is its own tiny form.
@@ -269,7 +269,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: confirm Favorites and Bookmarks store different things today before merging the models.
   - Priority: Med — start-page confusion on every browser open.
 
-- [ ] 21. Browser chrome & tabs — `BrowserRoot`/`BrowserHeader`/`BrowserTabStrip`/`FindBar` (`browser/BrowserScreen.kt`)
+- [x] 21. Browser chrome & tabs — `BrowserRoot`/`BrowserHeader`/`BrowserTabStrip`/`FindBar` (`browser/BrowserScreen.kt`)
   - Purpose: navigate, switch tabs, find in page, answer site prompts.
   - Current flow: address/search field, tab strip + Tabs sheet with Close all confirm, Find bar (Next/Prev), login banner (Sign in/Settings), permission prompt (Allow/Block), "Open in another app?" (Open).
   - Friction: prompt cluster — permission, login and external-app prompts interrupt the same header area with different button pairs; Close-all needs its own confirm dialog.
@@ -277,7 +277,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: site permission defaults are privacy choices — never collapse Allow/Block into a single-country default.
   - Priority: Med — frequent interruptions, moderate confusion.
 
-- [ ] 22. Browser sheets (bookmarks, history, downloads, site settings, reader) — `BookmarksSheet`/`TabsSheet`/`HistorySheet`/`DownloadsSheet`/`SiteSettingsSheet`/`ReaderSheet`/`MoreMenuSheet` (`browser/BrowserStart.kt`)
+- [x] 22. Browser sheets (bookmarks, history, downloads, site settings, reader) — `BookmarksSheet`/`TabsSheet`/`HistorySheet`/`DownloadsSheet`/`SiteSettingsSheet`/`ReaderSheet`/`MoreMenuSheet` (`browser/BrowserStart.kt`)
   - Purpose: manage browser data and per-site behavior without leaving the page.
   - Current flow: bookmarks (Title field, Rename, Delete confirm); history (Clear all confirm); downloads list; site settings (Keep me signed in, per-site pacing, Desktop mode with reload note); reader view with "No readable article text" empty state and Try again.
   - Friction: five near-identical list+clear flows behind one More menu; downloads live in the browser while files live in Files (#18) — same job, two homes; site-settings toggles reload the tab without being labeled as such up front.
@@ -285,7 +285,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: clear-history/bookmark deletes are destructive — keep their confirms (already present).
   - Priority: High — five surfaces, one repeated pattern, one split-brain (downloads).
 
-- [ ] 23. Ask about this page — `AskPagePanel`/`AskBar` (`browser/BrowserAskPage.kt`)
+- [x] 23. Ask about this page — `AskPagePanel`/`AskBar` (`browser/BrowserAskPage.kt`)
   - Purpose: chat about the current page without leaving the browser.
   - Current flow: "Ask about this page…" bar opens a panel; paused state shows Resume banner; page card summarizes context.
   - Friction: a second composer-like input duplicating the chat composer's job (#7); pausing/resuming a side chat is a state users must learn.
@@ -347,7 +347,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
 
 ## Voice & calls
 
-- [ ] 30. Voice hub — `Feature.VOICE_HUB` → `VoiceHubPage` (`settings/FeaturePages.kt`)
+- [x] 30. Voice hub — `Feature.VOICE_HUB` → `VoiceHubPage` (`settings/FeaturePages.kt`)
   - Purpose: one index into all voice settings.
   - Current flow: six rows (Speech input, Read aloud, Voice services, Voice packs, Realtime voice, Voice catalog), each swapping the page body to that section and back.
   - Friction: index-page tax — every voice job is hub-tap → section, while the same sections are also deep-linkable as their own Feature keys; two levels for one settings family.
@@ -395,7 +395,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: pack removal breaks selections pointing at it (Speech input already warns) — keep that warning.
   - Priority: Low — nothing to collapse.
 
-- [ ] 36. Realtime voice — `Feature.REALTIME_VOICE` → `RealtimeVoiceScreen` (`voice/RealtimeVoice.kt`)
+- [x] 36. Realtime voice — `Feature.REALTIME_VOICE` → `RealtimeVoiceScreen` (`voice/RealtimeVoice.kt`)
   - Purpose: configure a realtime voice provider endpoint.
   - Current flow: providers list with Test endpoint, Edit/Delete, `RealtimeForm` for entry.
   - Friction: same provider-form pattern a fourth time (cf. #31–#33); Edit/Delete/Test as three text actions per row.
@@ -403,7 +403,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: endpoint test may incur provider cost — confirm copy stays honest.
   - Priority: Low — niche surface, fix rides along with #31.
 
-- [ ] 37. Voice call (in chat) — `Route.VoiceCall` → `VoiceCallRoot` (`voice/VoiceCall.kt`)
+- [x] 37. Voice call (in chat) — `Route.VoiceCall` → `VoiceCallRoot` (`voice/VoiceCall.kt`)
   - Purpose: talk back-and-forth with the model by voice.
   - Current flow: one big call surface (`VoiceCallBall`/`VoiceCallBar`); "Connect a model" empty state is honest (words still recorded); Records sheet lists past calls with Delete record.
   - Friction: none found on the call surface itself; records management is a simple list + delete.
@@ -435,7 +435,7 @@ pace, #83 Capsule overlay, #87 Diagnostics, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none — no dial/confirmation behaviour here changed; saving still never calls anyone.
   - Priority: Low — addressed.
 
-- [ ] 41. Call audio check — `Route.CallAudioCheck` → `CallAudioCheckRoot` (`calls/CallAudioCheckRoot.kt`)
+- [x] 41. Call audio check — `Route.CallAudioCheck` → `CallAudioCheckRoot` (`calls/CallAudioCheckRoot.kt`)
   - Purpose: verify mic/TTS/recording before trusting calls.
   - Current flow: mic meter, TTS preview, recording playback on one diagnostic screen.
   - Friction: none found; it is a test bench by design.

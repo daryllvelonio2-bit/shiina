@@ -1,8 +1,7 @@
 package com.example.shiina.calls
 
 import android.Manifest
-import android.content.Context
-import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -24,10 +24,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import com.example.shiina.settings.TtsEngine
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
@@ -38,6 +39,9 @@ import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
 import kotlinx.coroutines.delay
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Call audio check (P169): real microphone RMS meter (from
@@ -67,15 +71,16 @@ fun CallAudioCheckRoot(
     val ttsState by tts.state.collectAsState()
     var previewText by remember { mutableStateOf("Hello, this is Shiina calling.") }
 
-    var granted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED
-        )
-    }
+    var granted by remember { mutableStateOf(pipeline.hasRecordPermission()) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var playingFile by remember { mutableStateOf<String?>(null) }
     var statusLine by remember { mutableStateOf<String?>(null) }
+
+    fun releasePlayer() {
+        player?.let { runCatching { it.release() } }
+        player = null
+        playingFile = null
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -87,10 +92,7 @@ fun CallAudioCheckRoot(
     }
 
     DisposableEffect(Unit) {
-        onDispose {
-            player?.let { runCatching { it.release() } }
-            player = null
-        }
+        onDispose { releasePlayer() }
     }
 
     val lastFile = audioState.lastCapturedFile
@@ -121,7 +123,7 @@ fun CallAudioCheckRoot(
             )
             // Real RMS meter: a bar whose width is the measured level.
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Live level", style = ShiinaType.Caption, color = c.ink3)
                     Spacer(Modifier.width(10.dp))
                     Box(
@@ -199,23 +201,16 @@ fun CallAudioCheckRoot(
             )
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text("Preview line", style = ShiinaType.Caption, color = c.ink3)
-                androidx.compose.foundation.text.BasicTextField(
+                BasicTextField(
                     value = previewText,
                     onValueChange = { previewText = it },
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     singleLine = false,
                     textStyle = ShiinaType.Body.copy(color = c.ink),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
+                    cursorBrush = SolidColor(c.accent),
                 )
             }
-            if (ttsState.error != null) {
-                Text(
-                    ttsState.error!!,
-                    style = ShiinaType.Caption,
-                    color = c.bad,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-            }
+            ErrorCaption(ttsState.error)
         }
 
         GroupLabel("Recording player")
@@ -233,30 +228,27 @@ fun CallAudioCheckRoot(
                     ListRow(
                         title = file.name,
                         subtitle = "${"%.1f".format(file.length() / 1024.0)} KB · " +
-                            java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
-                                .format(java.util.Date(file.lastModified())),
+                            SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                                .format(Date(file.lastModified())),
                         first = index == 0,
                         showIcon = false,
                         value = if (isPlaying) "Playing" else "Tap to play",
                         chevron = false,
                         onClick = {
                             if (isPlaying) {
-                                player?.let { runCatching { it.stop() }; runCatching { it.release() } }
-                                player = null
-                                playingFile = null
+                                runCatching { player?.stop() }
+                                releasePlayer()
                             } else {
-                                player?.let { runCatching { it.release() } }
-                                player = null
-                                playingFile = null
+                                releasePlayer()
                                 if (!file.isFile) {
                                     statusLine = "Recording file is gone: ${file.name}"
                                 } else {
                                     runCatching {
                                         MediaPlayer().apply {
                                             setAudioAttributes(
-                                                android.media.AudioAttributes.Builder()
-                                                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                                                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                                                AudioAttributes.Builder()
+                                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                                                     .build()
                                             )
                                             setDataSource(file.absolutePath)
@@ -280,14 +272,7 @@ fun CallAudioCheckRoot(
                     )
                 }
             }
-            if (audioState.error != null) {
-                Text(
-                    audioState.error!!,
-                    style = ShiinaType.Caption,
-                    color = c.bad,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-            }
+            ErrorCaption(audioState.error)
         }
 
         if (statusLine != null) {
@@ -307,9 +292,18 @@ fun CallAudioCheckRoot(
     LaunchedEffect(playingFile) {
         if (playingFile != null) {
             delay(60_000)
-            player?.let { runCatching { it.release() } }
-            player = null
-            playingFile = null
+            releasePlayer()
         }
     }
+}
+
+@Composable
+private fun ErrorCaption(error: String?) {
+    if (error == null) return
+    Text(
+        error,
+        style = ShiinaType.Caption,
+        color = LocalShiinaColors.current.bad,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+    )
 }
