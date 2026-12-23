@@ -398,13 +398,17 @@ private fun MemoryInputBox(
     onValueChange: (String) -> Unit,
     singleLine: Boolean = true,
     minHeight: Dp = 42.dp,
+    autofocus: Boolean = false,
 ) {
     val colors = LocalShiinaColors.current
+    val focusRequester = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(autofocus) { if (autofocus) runCatching { focusRequester.requestFocus() } }
     BasicTextField(
         value = value, onValueChange = onValueChange, singleLine = singleLine,
         textStyle = ShiinaType.Body.copy(color = colors.ink),
         cursorBrush = SolidColor(colors.accent),
         modifier = Modifier.fillMaxWidth().heightIn(min = minHeight)
+            .focusRequester(focusRequester)
             .clip(RoundedCornerShape(12.dp)).background(colors.fill)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         decorationBox = { inner ->
@@ -457,7 +461,7 @@ private fun AddMemoryDialog(
             Column {
                 MemoryCategoryPicker(selected = category, onSelect = { category = it })
                 Spacer(Modifier.height(16.dp))
-                MemoryInputBox("Title", title, { title = it })
+                MemoryInputBox("Title", title, { title = it }, autofocus = true)
                 Spacer(Modifier.height(10.dp))
                 MemoryInputBox(
                     "Description", description, { description = it },
@@ -494,7 +498,7 @@ private fun EditMemoryDialog(
             Column {
                 MemoryCategoryPicker(selected = category, onSelect = { category = it })
                 Spacer(Modifier.height(16.dp))
-                MemoryInputBox("Title", title, { title = it })
+                MemoryInputBox("Title", title, { title = it }, autofocus = true)
                 Spacer(Modifier.height(10.dp))
                 MemoryInputBox(
                     "Description", description, { description = it },
