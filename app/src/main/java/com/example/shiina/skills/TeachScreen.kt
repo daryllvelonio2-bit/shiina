@@ -368,6 +368,11 @@ fun TeachCaptureSection(
     var draft by remember { mutableStateOf<com.example.shiina.core.learn.skills.PersonalSkill?>(null) }
     var draftId by remember { mutableStateOf<String?>(null) }
 
+    // IMP-101: pause/resume — pause cancels the collector (steps kept);
+    // resume restarts it against the same session.
+    var paused by remember { mutableStateOf(false) }
+    var annotations by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+
     fun start() {
         if (!teachGoalAccepted(goal)) {
             notice = "Say what you want Shiina to learn first (at least 2 characters)."
@@ -470,17 +475,74 @@ fun TeachCaptureSection(
         }
         Spacer(Modifier.height(12.dp))
         if (recording) {
-            ShiinaButton("Finish demonstration", { finish() }, enabled = !busy)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ShiinaButton("Finish demonstration", { finish() }, enabled = !busy, modifier = Modifier.weight(1f))
+                if (paused) {
+                    ShiinaButton("Resume", {
+                        paused = false
+                        val current = session
+                        if (current != null) {
+                            captureJob?.cancel()
+                            captureJob = scope.launch(Dispatchers.IO) {
+                                runCatching {
+                                    capture.observe { obs ->
+                                        val s = session ?: return@observe
+                                        session = TeachTrace.reduce(s, obs, ownPackage)
+                                    }
+                                }
+                            }
+                        }
+                    }, enabled = !busy, large = false)
+                } else {
+                    ShiinaButton("Pause", {
+                        paused = true
+                        captureJob?.cancel()
+                        captureJob = null
+                    }, enabled = !busy, large = false)
+                }
+            }
         } else {
             ShiinaButton("Start demonstration", { start() }, enabled = !busy)
         }
         val liveSteps = live?.steps.orEmpty()
         liveSteps.takeLast(8).forEachIndexed { i, step ->
-            Text(
-                "${liveSteps.size - 7 + i}. ${teachStepLine(step)}",
-                style = ShiinaType.Caption, color = colors.ink2,
-                modifier = Modifier.padding(top = 2.dp),
-            )
+            val absIndex = liveSteps.size - 7 + i
+            Column(Modifier.padding(top = 2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "$absIndex. ${teachStepLine(step)}",
+                        style = ShiinaType.Caption, color = colors.ink2,
+                        modifier = Modifier.weight(1f),
+                    )
+                    // IMP-101: per-step Delete (removes from the session the
+                    // draft folds from) and Annotate (note kept for review).
+                    if (!recording) {
+                        Text(
+                            "Delete", style = ShiinaType.Caption, color = colors.bad,
+                            modifier = Modifier.size(48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                val current = session ?: return@clickable
+                                session = current.copy(steps = current.steps.filterIndexed { j, _ -> j != absIndex - 1 })
+                                annotations = annotations.filterKeys { it != absIndex }
+                            },
+                        )
+                    }
+                }
+                if (!recording) {
+                    var note by remember(absIndex) { mutableStateOf(annotations[absIndex] ?: "") }
+                    BasicTextField(
+                        value = note, onValueChange = { note = it; annotations = annotations + (absIndex to it) },
+                        singleLine = true,
+                        textStyle = ShiinaType.Caption.copy(color = colors.ink3),
+                        decorationBox = { inner ->
+                            Box {
+                                if (note.isEmpty()) Text("Annotate step…", style = ShiinaType.Caption, color = colors.ink3)
+                                inner()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, top = 2.dp),
+                    )
+                }
+            }
         }
         notice?.let {
             Text(it, style = ShiinaType.Caption, color = colors.ink3, modifier = Modifier.padding(top = 6.dp))
