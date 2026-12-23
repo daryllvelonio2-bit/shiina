@@ -1256,8 +1256,8 @@ fun VendorFormPage(
             ShiinaButton("Done", onDone)
             return@PlainPage
         }
-        // Base-URL capsules (M15): the vendor's official addresses, straight from
-        // the catalogue, plus a custom address. Same two options as before, named.
+        // Checklist #51: chips set the single Base URL field below; typing
+        // a URL yourself selects Custom implicitly (no separate state).
         val official = catalogue?.chatUrls.orEmpty()
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
             if (official.isEmpty()) {
@@ -1298,7 +1298,10 @@ fun VendorFormPage(
                 }
                 if (apiKey.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
-                    Text("1 key ready to add", style = ShiinaType.Caption, color = c.ok)
+                    // Checklist #51: count pasted keys (comma/newline pool),
+                    // not a hardcoded "1 key".
+                    val keyCount = apiKey.split(',', '\n').map { it.trim() }.count { it.isNotEmpty() }
+                    Text(if (keyCount == 1) "1 key ready to add" else "$keyCount keys ready to add (rotated)", style = ShiinaType.Caption, color = c.ok)
                 }
             }
             Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.hair))
