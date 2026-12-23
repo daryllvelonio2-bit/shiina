@@ -369,14 +369,31 @@ fun ChatScreen(
     }
     val showTimeMarks = visibleState.first
     val visibleSources = visibleState.second
-    // IMP-028 (measured reserve): docked composer + above-composer stack
-    // height, so the list's bottom contentPadding tracks the real chrome
-    // (5-line draft, chips, notes) instead of a fixed guess that can hide
-    // the tail. 150dp stands only until the first measure lands.
+    // IMP-028 (measured reserve): the bottom chrome is TWO stacked layers —
+    // the docked composer at the screen bottom and the above-composer stack
+    // (DeskPill / Pin pill / quote / edit / follow-ups) drawn on top of it —
+    // so the list's bottom contentPadding must cover their SUM, not the
+    // taller one. maxOf under-reserved whenever both were present and hid
+    // the tail behind the stack.
+    //
+    // The Pin pill's own bottom offset is derived from this reserve, which
+    // made the measurement circular: the pill lifts itself by reserve+8dp,
+    // the stack measures taller by exactly that lift, the reserve grows,
+    // and the pill lifts again — to the top of the screen. Measure the
+    // stack MINUS the pill's own offset so the reserve depends only on
+    // real chrome (composer + pill + chips) and settles in one pass.
+    // 150dp stands only until the first measure lands.
     var aboveComposerPx by remember { mutableStateOf(0) }
     var dockedComposerPx by remember { mutableStateOf(0) }
-    val composerReservePx = maxOf(aboveComposerPx, dockedComposerPx)
+    var pinPillVisible by remember { mutableStateOf(false) }
     val density = LocalDensity.current
+    val pinPillLiftPx = if (pinPillVisible) {
+        with(density) { (dockedComposerPx.toDp() + 8.dp).roundToPx() }
+    } else {
+        0
+    }
+    val aboveComposerContentPx = (aboveComposerPx - pinPillLiftPx).coerceAtLeast(0)
+    val composerReservePx = aboveComposerContentPx + dockedComposerPx
     val listBottomPadding = if (composerReservePx > 0) {
         with(density) { (composerReservePx.toDp() + 12.dp) }
     } else {
@@ -481,7 +498,13 @@ fun ChatScreen(
             Surface(
                 color = c.glass, shape = CircleShape, shadowElevation = 8.dp,
                 border = androidx.compose.foundation.BorderStroke(0.5.dp, c.glassEdge),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 140.dp).size(48.dp)
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    // Clear the whole measured bottom chrome (docked composer
+                    // + above-composer stack), not a fixed 140.dp guess: a
+                    // 5-line draft + chips + pill stack taller than that hid
+                    // the button behind the composer. Until the first
+                    // measure lands the reserve is 0 and this is 48dp.
+                    .padding(bottom = with(density) { (composerReservePx.toDp() + 12.dp) }).size(48.dp)
                     .testTag("chat/scroll-bottom")
                     .semantics { role = androidx.compose.ui.semantics.Role.Button }
                     // Offset trick: anchor the tail item's END to the viewport
@@ -569,6 +592,9 @@ fun ChatScreen(
                     pinCard.screenshotIds.isNotEmpty() || pinCard.sources.isNotEmpty() ||
                     pinCard.keptPage != null)
             ) {
+                // Feeds pinPillLiftPx above: the reserve measures the stack
+                // minus this pill's own lift, so record that it is showing.
+                LaunchedEffect(pinCard.id) { pinPillVisible = true }
                 PinScreenPill(
                     pinned = state.pinnedTaskId == pinCard.id,
                     onClick = {
@@ -577,15 +603,26 @@ fun ChatScreen(
                     // Above the docked composer: this column is bottom-aligned
                     // to the screen and the composer box draws after it, so a
                     // pill at the column's bottom edge would sit underneath it.
-                    // Stack-relative: sits one measured composer height above
-                    // the column bottom (was a fixed 112.dp guess).
+                    // Stack-relative: one measured composer height above the
+                    // column bottom (was a fixed 112.dp guess). The lift is
+                    // dockedComposerPx ONLY — never the full reserve the list
+                    // padding uses: the reserve already includes this pill's
+                    // own measured height (see composerReservePx above), so
+                    // lifting by the reserve counted the pill twice and fed
+                    // back into its own measurement (reserve -> lift ->
+                    // taller stack -> bigger reserve -> higher lift).
                     modifier = Modifier.align(Alignment.CenterHorizontally)
-                        .padding(bottom = with(density) { (composerReservePx.toDp() + 8.dp) }),
+                        .padding(bottom = with(density) { (dockedComposerPx.toDp() + 8.dp) }),
                 )
             }
             QuoteChip(state)
             EditMessageBanner(state)
             FollowUpBar(state)
+            // The pill left the stack: the next measure must not subtract a
+            // lift that is no longer applied (would under-reserve by one pill).
+            LaunchedEffect(pinCard) {
+                if (pinCard == null) pinPillVisible = false
+            }
         }
         Box(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
