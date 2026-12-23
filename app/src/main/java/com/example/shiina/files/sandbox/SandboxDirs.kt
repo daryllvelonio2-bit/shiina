@@ -42,12 +42,12 @@ class SandboxDirs internal constructor(
     /** Every write into this tree first takes its permission; wiring passes SandboxPortImpl.tree so commands/cleanup/install are mutually exclusive. */
     val tree: SandboxTree,
     /** Workspace root (the parent of the `files/workspaces/`-style roots on the host side); by default the `workspaces/` sibling of [root] (Shiina layout). */
-    val workRoot: File = File(root.parentFile, SandboxWorkspaceDirs.WORKSPACES_DIR),
+    val workRoot: File = File(requireNotNull(root.parentFile) { "sandbox root has no parent: $root" }, SandboxWorkspaceDirs.WORKSPACES_DIR),
 ) {
     constructor(context: Context, tree: SandboxTree = SandboxTree()) : this(
-        File(context.filesDir, SandboxWorkspaceDirs.SANDBOX_DIR),
-        File(context.cacheDir, "proot-tmp"),
-        File(context.applicationInfo.nativeLibraryDir),
+        File(requireNotNull(context.filesDir) { "filesDir is unavailable" }, SandboxWorkspaceDirs.SANDBOX_DIR),
+        File(requireNotNull(context.cacheDir) { "cacheDir is unavailable" }, "proot-tmp"),
+        File(requireNotNull(context.applicationInfo.nativeLibraryDir) { "nativeLibraryDir is unavailable" }),
         AndroidFdSys.gate, tree, SandboxWorkspaceDirs.workspacesRoot(context),
     )
 

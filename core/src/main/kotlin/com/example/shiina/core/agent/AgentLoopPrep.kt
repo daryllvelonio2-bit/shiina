@@ -50,7 +50,7 @@ internal suspend fun AgentLoop.prepareOpening(raw: String, rawPrior: List<Turn>)
                 id = rec.id, scope = hit.scope, folder = rec.folder, subject = rec.subject,
                 predicate = rec.predicate, obj = rec.obj, category = rec.category,
                 confidence = rec.confidence, pinned = rec.pinned, updatedAt = rec.updatedAt,
-                pending = rec.pending, tags = rec.tags,
+                pending = rec.pending, sourceType = rec.sourceType, tags = rec.tags,
             )
             meta to rec.body.ifBlank { hit.snippet }
         }

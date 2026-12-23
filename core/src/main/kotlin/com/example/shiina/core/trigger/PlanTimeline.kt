@@ -92,8 +92,8 @@ fun catchUpRunCount(
         CatchUpPolicy.CATCH_UP_ONCE -> 1
         CatchUpPolicy.SKIP_MISSED -> 0
         CatchUpPolicy.RUN_EACH -> {
-            val interval = def.intervalMs ?: 1L
-            val slots = if (interval > 0) (nowMs - def.nextAtMs) / interval + 1 else 1
+            val interval = def.intervalMs
+            val slots = if (interval != null && interval > 0) (nowMs - def.nextAtMs) / interval + 1 else 1
             slots.coerceIn(0, maxReplay.toLong()).toInt()
         }
     }

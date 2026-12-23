@@ -18,7 +18,7 @@ import org.robolectric.annotation.GraphicsMode
  * emulator job only adds real-device pixels.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = android.app.Application::class)
 class A11yRobolectricTest {
 
     private fun solid(color: Int, w: Int = 16, h: Int = 16): Bitmap {

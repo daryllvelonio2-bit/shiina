@@ -143,7 +143,8 @@ internal object PromptSurfaceFeedback {
         add("history turn not found", withHistory, "history_read", """{"turn":5}""")
         add("history not recorded", withHistory, "history_read", """{"turn":1}""")
 
-        val notReady = toolDispatcher(FakeScreen(), sandbox = FakeSandbox(SandboxStatus.NotInstalled), workspace = { "w" })
+        val notReadySandbox = FakeSandbox(SandboxStatus.NotInstalled).apply { afterWait = SandboxStatus.NotInstalled }
+        val notReady = toolDispatcher(FakeScreen(), sandbox = notReadySandbox, workspace = { "w" })
         add("sandbox not ready", notReady, "run_command", """{"command":"ls"}""")
 
         out += "read refuses a write" to phone.executeRead(call("phone_tap", """{"x":1,"y":1}""")).content.toString()

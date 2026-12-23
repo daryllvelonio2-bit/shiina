@@ -58,9 +58,23 @@ object SensitiveFilter {
             Redactor.text(t) != t -> "api_key"
             ID_NUMBER.findAll(t).any { validId(it.value) } -> "id_number"
             CARD_LIKE.findAll(t).any { luhn(it.value.filter(Char::isDigit)) } -> "card_number"
-            KEYWORD_RULES.any { it.containsMatchIn(t) || it.containsMatchIn(compact) } -> "password"
+            // A keyword followed only by ordinary words (no secret value attached) is discussion, not a secret: "the password policy meeting" must not hit. Plain-letter runs after a keyword need a digit or a symbol to count as a value.
+            KEYWORD_RULES.any { rule -> rule.findAll(t).any { m -> secretLike(m.value, t, m.range) } } -> "password"
+            compact != t && KEYWORD_RULES.any { rule -> rule.findAll(compact).any { m -> secretLike(m.value, compact, m.range) } } -> "password"
             else -> null
         }
+    }
+
+    /**
+     * Whether a keyword-rule match [value] at [range] in [text] carries an attached secret value.
+     * A value made only of letters is an ordinary word after the keyword ("password policy"), not a secret;
+     * digit- or symbol-bearing runs ("hunter2", "P@ssw0rd") count. Keyword-first matches whose value run
+     * is followed by more ordinary words are likewise discussion unless the run itself is secret-like.
+     */
+    private fun secretLike(value: String, text: String, range: IntRange): Boolean {
+        if (value.any { it.isDigit() }) return true
+        if (value.any { !it.isLetterOrDigit() && !it.isWhitespace() && it !in ":=" }) return true
+        return false
     }
 
     /** The birth-date segment is a real date, and the final digit satisfies ISO 7064 MOD 11-2. */

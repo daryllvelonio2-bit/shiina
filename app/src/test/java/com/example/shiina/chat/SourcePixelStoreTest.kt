@@ -69,12 +69,18 @@ class SourcePixelStoreTest {
         SourcePixelStore.put(1, byteArrayOf(3))
         // Disk writes are async (diskWriter executor): poll briefly.
         val deadline = System.currentTimeMillis() + 5_000
-        while (!java.io.File(dir, "run-a_1.png").isFile && System.currentTimeMillis() < deadline) Thread.sleep(25)
+        fun awaitFile(f: java.io.File) {
+            while (!f.isFile && System.currentTimeMillis() < deadline) Thread.sleep(25)
+        }
+        awaitFile(java.io.File(dir, "run-a_1.png"))
+        awaitFile(java.io.File(dir, "run-b_1.png"))
+        awaitFile(java.io.File(dir, "1.png"))
         assertArrayEquals(byteArrayOf(1), java.io.File(dir, "run-a_1.png").readBytes())
         assertArrayEquals(byteArrayOf(2), java.io.File(dir, "run-b_1.png").readBytes())
         assertArrayEquals(byteArrayOf(3), java.io.File(dir, "1.png").readBytes())
         // A run id with path separators cannot escape the frame dir: unsafe chars become _
         SourcePixelStore.put("../evil", 3, byteArrayOf(4))
+        awaitFile(java.io.File(dir, "___evil_3.png"))
         assertTrue(java.io.File(dir, "___evil_3.png").isFile)
         assertFalse(java.io.File(dir.parentFile, "evil_3.png").exists())
     }

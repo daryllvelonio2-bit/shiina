@@ -98,7 +98,9 @@ object EncryptedBackup {
         val blob = cipher.encrypt(zipBytes, headerAad(header))
         if (blob.size < NONCE_BYTES + TAG_BYTES) return null
         blob.copyInto(header, nonceAt, 0, NONCE_BYTES)
-        blob.copyInto(header, tagAt, NONCE_BYTES, NONCE_BYTES + TAG_BYTES)
+        // Tag is at the END of the blob (IV || ciphertext || tag from doFinal);
+        // copying blob[NONCE..NONCE+TAG] would take ciphertext bytes instead.
+        blob.copyInto(header, tagAt, blob.size - TAG_BYTES, blob.size)
         val body = blob.copyOfRange(NONCE_BYTES, blob.size - TAG_BYTES)
         return header + body
     }
@@ -207,11 +209,14 @@ object EncryptedBackup {
         data.size >= MAGIC_BYTES.size && MAGIC_BYTES.indices.all { data[it] == MAGIC_BYTES[it] }
 
     private fun headerAad(header: ByteArray): ByteArray {
-        // AAD = tag constant + header with the nonce+tag slots zeroed (both are
-        // outputs of the encryption, so they must not feed the tag input —
-        // at seal time they are still zero, at open time they are populated).
+        // AAD = tag constant + header with the nonce slot zeroed (nonce is an
+        // output of the encryption, so it must not feed the tag input: at
+        // seal time it is still zero, at open time it is populated). The tag
+        // slot is also zeroed (see KDoc on the format).
         val aad = header.copyOf()
-        aad.fill(0, 12 + SALT_BYTES, aad.size)
+        aad.fill(0, 12 + SALT_BYTES, 12 + SALT_BYTES + NONCE_BYTES)
+        val tagAt = HEADER_BYTES - TAG_BYTES
+        for (i in tagAt until HEADER_BYTES) aad[i] = 0
         return AAD_TAG + aad
     }
 

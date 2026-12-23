@@ -50,7 +50,7 @@ class PermissionExplainerTest {
     @Test
     fun specsCoverTheWholeP237ListInDisplayOrder() {
         val permissions = PermissionExplainerData.SPECS.map { it.permission }
-        assertEquals(51, permissions.size)
+        assertEquals(52, permissions.size)
         assertEquals("android.permission.READ_SMS", permissions.first())
         assertEquals("android.permission.RECEIVE_BOOT_COMPLETED", permissions.last())
         // No duplicates, every spec has a title and group.
@@ -188,8 +188,9 @@ class PermissionExplainerTest {
             "android.permission.ANSWER_PHONE_CALLS", "android.permission.BLUETOOTH_CONNECT",
             "android.permission.CHANGE_WIFI_STATE", "android.permission.FOREGROUND_SERVICE",
             "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
-            "android.permission.FOREGROUND_SERVICE_SPECIAL_USE", "android.permission.INTERNET",
+            "android.permission.FOREGROUND_SERVICE_SPECIAL_USE", "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK", "android.permission.INTERNET",
             "android.permission.PACKAGE_USAGE_STATS", "android.permission.READ_EXTERNAL_STORAGE",
+            "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
             "android.permission.READ_PHONE_NUMBERS", "android.permission.READ_PHONE_STATE",
             "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
             "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.WAKE_LOCK",

@@ -355,6 +355,10 @@ object ProviderModelFactory {
         reasoningEffort: String?,
         headers: Map<String, String> = emptyMap(),
     ): ChatModel {
+        // IMP-189: the sandbox transport seam refuses honestly before any
+        // kind inference can relabel it (a provider saved with kind="sandbox"
+        // must never fall through to the loopback OpenAI-compat adapter).
+        if (localTransportOf(provider) == LOCAL_TRANSPORT_SANDBOX) throw LocalRuntimeUnavailable(LOCAL_TRANSPORT_SANDBOX)
         val kind = kindOf(provider)
         val baseUrl = baseUrlFor(kind, provider.baseUrl)
         val caps = capabilitiesFor(kind, baseUrl, model)

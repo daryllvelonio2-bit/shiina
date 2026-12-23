@@ -170,7 +170,7 @@ class ToolLabels(tools: () -> ToolIndex = ::knownTools, legacy: () -> LegacyName
             Verb.MiniAppSave to "Save miniapp",
             Verb.OpenLink to "Open link",
             Verb.SpawnAgent to "Dispatch a subtask to research",
-            Verb.SendWorker to "Send a job to a worker",
+            Verb.SendWorker to "Send to a worker",
             Verb.CreateWorker to "Create a worker",
             Verb.ScheduleTask to "Manage scheduled tasks",
             Verb.ProfileEdit to "Edit \"About you\"",

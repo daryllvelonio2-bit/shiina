@@ -216,6 +216,10 @@ object PermissionExplainerData {
             "Read the device's own number(s) for the default-dialer role. Runtime permission (with READ_PHONE_STATE group): without it, own-number reads report permission denied.",
         "android.permission.WRITE_SECURE_SETTINGS" to
             "Write secure settings (wireless-debugging auto-on/restore) via the phone helper. Signature/privileged-level permission: an ordinary install can never hold it — the real grants are the helper or `adb shell pm grant`, never an in-app toggle.",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED" to
+            "See only the photos and videos you explicitly select (partial media access, API 34+). Without it, Shiina falls back to the full media reads or the system photo picker.",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" to
+            "Keep media playback running in the delivered foreground service on Android 14+. Normal permission granted at install when declared.",
     )
 
     /**
@@ -280,6 +284,7 @@ object PermissionExplainerData {
         PermissionSpec("android.permission.FOREGROUND_SERVICE", "Foreground service", "Foreground service", false, PermissionActionKind.APP_DETAILS),
         PermissionSpec("android.permission.FOREGROUND_SERVICE_SPECIAL_USE", "Foreground service (special use)", "Foreground service", false, PermissionActionKind.APP_DETAILS),
         PermissionSpec("android.permission.FOREGROUND_SERVICE_DATA_SYNC", "Foreground service (data sync)", "Foreground service", false, PermissionActionKind.APP_DETAILS),
+        PermissionSpec("android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK", "Foreground service (media playback)", "Foreground service", false, PermissionActionKind.APP_DETAILS),
         PermissionSpec("android.permission.WAKE_LOCK", "Wake lock", "Foreground service", false, PermissionActionKind.APP_DETAILS),
         PermissionSpec("android.permission.RECEIVE_BOOT_COMPLETED", "Run after boot", "Boot", false, PermissionActionKind.APP_DETAILS),
     )

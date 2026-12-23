@@ -367,12 +367,14 @@ object Updater {
     fun apiUrlFor(mirror: String): String? {
         val trimmed = mirror.trim().trimEnd('/')
         if (trimmed.isEmpty()) return null
-        // IMP-127: never hand out a cleartext mirror URL. github.com pages
-        // are upgraded to the https API endpoint below; a raw http:// API
-        // URL is refused instead of fetched.
-        if (trimmed.startsWith("http://", ignoreCase = true) &&
-            !trimmed.removePrefix("http://").substringBefore('/').equals("github.com", ignoreCase = true)
-        ) return null
+        // IMP-127: never hand out a cleartext mirror URL. The two github.com
+        // forms (page and api.github.com) are upgraded to https below; every
+        // other http:// mirror is refused instead of fetched.
+        val isCleartext = trimmed.startsWith("http://", ignoreCase = true)
+        val cleartextHost = if (isCleartext) {
+            trimmed.substring(7).substringBefore('/').lowercase()
+        } else ""
+        if (isCleartext && cleartextHost != "github.com" && cleartextHost != "api.github.com") return null
         if (trimmed.startsWith("https://api.github.com/", ignoreCase = true) ||
             trimmed.startsWith("http://api.github.com/", ignoreCase = true)
         ) return trimmed.replaceFirst("http://", "https://")
@@ -647,9 +649,15 @@ object Updater {
             .sortedByDescending { it.lastModified() }
         val kept = mutableSetOf<String>()
         keepPath?.let { kept += it }
+        // [keepCount] counts extra APKs beyond the ready file: the ready file
+        // is always kept, plus the newest [keepCount] others (so with a ready
+        // file two APKs survive, without one only the newest survives).
+        var extraKept = 0
         for (f in apks) {
-            if (kept.size >= keepCount) break
+            if (f.absolutePath in kept) continue
+            if (extraKept >= keepCount) break
             kept += f.absolutePath
+            extraKept++
         }
         val staleApks = apks.filter { it.absolutePath !in kept }
         val tmps = files.filter { it.isFile && it.name.endsWith(".tmp", ignoreCase = true) }

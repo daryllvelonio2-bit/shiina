@@ -25,7 +25,7 @@ class PlanTimelineTest {
 
     @Test fun timelineSortsEnabledSoonestFirstAndCountsOverdue() {
         val now = 1_000_000L
-        val soon = def("soon", now + 10_000, intervalMs = 60_000)
+        val soon = def("soon", now + 200_000, intervalMs = 60_000)
         val later = def("later", now + 600_000, intervalMs = 60_000)
         val overdue = def("overdue", now - 130_000, intervalMs = 60_000)
         val paused = def("paused", now + 1_000, enabled = false)

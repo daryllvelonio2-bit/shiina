@@ -52,7 +52,7 @@ object IrreversibleDetector {
     val STATUS_SUFFIXES = listOf("\u6210\u529F", "\u8BB0\u5F55", "\u552E\u540E", "\u660E\u7EC6", "\u65B9\u5F0F", "\u5217\u8868", "\u4E2D\u5FC3", "\u5165\u53E3", "\u7801", "success", "records", "after-sales", "aftersales", "details", "method", "list", "center", "entry", "code")
 
     /** These payment words count only as the whole button, optionally prefixed by "immediately", "confirm" or "go" ("top-up center", "phone bill top-up", "discount pay bill" are entries, not actions). */
-    val EXACT_PAY = listOf("\u6536\u94F6\u53F0", "\u4E70\u5355", "\u5145\u503C", "\u50A8\u503C", "\u63D0\u73B0", "\u8F6C\u51FA", "\u6253\u8D4F", "\u7F34\u8D39", "\u6350\u8D60", "\u6350\u6B3E", "paybill", "topup", "storedvalue", "transferout", "reward", "payfee", "donate", "donation", "withdraw", "withdrawmoney", "cashout", "payout")
+    val EXACT_PAY = listOf("\u6536\u94F6\u53F0", "\u4E70\u5355", "\u5145\u503C", "\u50A8\u503C", "\u63D0\u73B0", "\u8F6C\u51FA", "\u6253\u8D4F", "\u7F34\u8D39", "\u6350\u8D60", "\u6350\u6B3E", "paybill", "topup", "storedvalue", "transferout", "reward", "payfee", "donate", "donation", "withdrawmoney", "cashout", "payout")
     private val EXACT_PAY_PREFIXES = listOf("", "\u7ACB\u5373", "\u786E\u8BA4", "\u53BB", "immediately", "confirm", "go")
 
     /** Red packets count only in these button wordings ("WeChat red packet" and the like are chat bubbles). */

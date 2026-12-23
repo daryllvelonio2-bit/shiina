@@ -27,7 +27,7 @@ import java.io.File
  * real store under Robolectric (IMP-132).
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = android.app.Application::class)
 class RunRecordStoreTest {
 
     private fun record(

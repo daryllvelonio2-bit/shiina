@@ -24,13 +24,13 @@ class DrawerNavOrderTest {
         val before = listOf("saved", "plans", "files", "mini", "calls", "teach")
         val raised = orderedDrawerKeys(before)
         assertEquals(
-            listOf("connect", "channels", "browser", "saved", "plans", "files", "mini", "calls", "teach", "companion"),
+            listOf("connect", "channels", "browser", "saved", "workers", "plans", "files", "mini", "calls", "teach"),
             raised,
         )
         // From the first drag on the saved order contains "connect", so no raised rows are prepended: the user's
         // relative order stays, and keys the saved order lacks slot back in at their default spots
         assertEquals(
-            listOf("channels", "browser", "saved", "plans", "files", "mini", "calls", "teach", "connect", "companion"),
+            listOf("channels", "browser", "saved", "workers", "plans", "files", "mini", "calls", "teach", "connect"),
             orderedDrawerKeys(listOf("browser", "saved", "teach", "connect")),
         )
     }
@@ -40,7 +40,7 @@ class DrawerNavOrderTest {
     fun savedOrderDropsUnknownAndSlotsNewKeysAtTheirDefaultSpot() {
         val saved = listOf("connect", "calls", "gone", "saved")
         assertEquals(
-            listOf("connect", "channels", "browser", "plans", "files", "mini", "calls", "saved", "teach", "companion"),
+            listOf("connect", "channels", "browser", "workers", "plans", "files", "mini", "calls", "saved", "teach"),
             orderedDrawerKeys(saved),
         )
     }
