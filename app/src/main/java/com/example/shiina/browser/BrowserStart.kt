@@ -61,6 +61,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
@@ -68,7 +69,9 @@ import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
@@ -451,6 +454,7 @@ fun MoreMenuSheet(
     onShowHistory: () -> Unit,
     onShowDownloads: () -> Unit,
     onShowFind: () -> Unit,
+    onShowReader: (() -> Unit)? = null,
     onAskPage: (() -> Unit)? = null,
     onShowSiteSettings: (() -> Unit)? = null,
 ) {
@@ -503,6 +507,9 @@ fun MoreMenuSheet(
             SheetRow("Find in page", ShiinaIcons.Search) {
                 onShowFind()
                 onDismiss()
+            }
+            if (onShowReader != null && url.isNotBlank()) {
+                SheetRow("Reader mode", ShiinaIcons.SearchPlus) { onShowReader() }
             }
             SheetRow("Downloads", ShiinaIcons.Download) { onShowDownloads() }
             if (onAskPage != null) {
@@ -983,3 +990,135 @@ fun SiteSettingsSheet(store: BrowserStore, onDismiss: () -> Unit) {
         }
     }
 }
+
+/** IMP-170: distraction-free article view from the current page's extracted
+ *  text. Loads through [WebPortImpl.readPage] in pages; the page itself is
+ *  never reloaded or mutated. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReaderSheet(store: BrowserStore, onDismiss: () -> Unit) {
+    val colors = LocalShiinaColors.current
+    val tab = store.currentTab
+    val url = tab?.url?.collectAsState()?.value.orEmpty()
+    val title = tab?.title?.collectAsState()?.value.orEmpty()
+    val sheetState = rememberModalBottomSheetState()
+    var loading by remember(tab?.id, url) { mutableStateOf(true) }
+    var error by remember(tab?.id, url) { mutableStateOf<String?>(null) }
+    var body by remember(tab?.id, url) { mutableStateOf("") }
+    var truncated by remember(tab?.id, url) { mutableStateOf(false) }
+    var nextOffset by remember(tab?.id, url) { mutableStateOf<Int?>(null) }
+    var loadingMore by remember(tab?.id, url) { mutableStateOf(false) }
+    var reloadTick by remember(tab?.id, url) { mutableStateOf(0) }
+
+    LaunchedEffect(tab?.id, url, reloadTick) {
+        if (tab == null || url.isBlank()) {
+            loading = false
+            error = "Open a page first, then choose Reader mode."
+            return@LaunchedEffect
+        }
+        loading = true
+        error = null
+        body = ""
+        truncated = false
+        nextOffset = null
+        runCatching {
+            val page = store.webPort.readPage(READER_PAGE_CHARS, 0, scrollLazy = true)
+            body = page.text
+            truncated = page.truncated
+            nextOffset = page.nextOffset
+            if (page.netError != null) error = page.netError
+        }.onFailure { throwable ->
+            error = throwable.message ?: "Reader could not read this page."
+        }
+        loading = false
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(640.dp)
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+        ) {
+            Text(
+                title.ifBlank { "Reader" },
+                style = ShiinaType.Title,
+                color = colors.ink,
+                maxLines = 2,
+            )
+            if (url.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(url, style = ShiinaType.Caption, color = colors.ink3, maxLines = 1)
+            }
+            Spacer(Modifier.height(12.dp))
+            when {
+                loading -> {
+                    Text("Reading this page…", style = ShiinaType.Body, color = colors.ink2)
+                }
+                error != null && body.isBlank() -> {
+                    Text(error!!, style = ShiinaType.Body, color = colors.bad)
+                    Spacer(Modifier.height(12.dp))
+                    TextButton(onClick = { reloadTick++ }) {
+                        Text("Try again", color = colors.accent)
+                    }
+                }
+                body.isBlank() -> {
+                    Text(
+                        "No readable article text was found on this page.",
+                        style = ShiinaType.Body,
+                        color = colors.ink2,
+                    )
+                }
+                else -> {
+                    Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                        Text(body, style = ShiinaType.Body.copy(fontSize = 17.sp, lineHeight = 26.sp), color = colors.ink)
+                        if (truncated && nextOffset != null) {
+                            Spacer(Modifier.height(16.dp))
+                            TextButton(
+                                enabled = !loadingMore,
+                                onClick = {
+                                    val offset = nextOffset ?: return@TextButton
+                                    loadingMore = true
+                                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                                        runCatching {
+                                            val page = store.webPort.readPage(
+                                                READER_PAGE_CHARS,
+                                                offset,
+                                                scrollLazy = true,
+                                            )
+                                            withContext(Dispatchers.Main) {
+                                                body += "\n\n" + page.text
+                                                truncated = page.truncated
+                                                nextOffset = page.nextOffset
+                                                loadingMore = false
+                                            }
+                                        }.onFailure {
+                                            withContext(Dispatchers.Main) {
+                                                error = it.message ?: "Could not load more of this page."
+                                                loadingMore = false
+                                            }
+                                        }
+                                    }
+                                },
+                            ) {
+                                Text(if (loadingMore) "Loading…" else "Continue reading", color = colors.accent)
+                            }
+                        }
+                        if (error != null) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(error!!, style = ShiinaType.Caption, color = colors.bad)
+                        }
+                        Spacer(Modifier.height(24.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+private const val READER_PAGE_CHARS = 12_000

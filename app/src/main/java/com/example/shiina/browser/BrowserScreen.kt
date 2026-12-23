@@ -283,6 +283,7 @@ fun BrowserSurface(
             onShowHistory = { sheet = BrowserSheet.History },
             onShowDownloads = { sheet = BrowserSheet.Downloads },
             onShowFind = { findVisible = true },
+            onShowReader = { sheet = BrowserSheet.Reader },
             onAskPage = {
                 store.setAskOpen(true)
                 store.setAskPanelOpen(true)
@@ -294,11 +295,12 @@ fun BrowserSurface(
         BrowserSheet.History -> HistorySheet(store = store, onDismiss = { sheet = null })
         BrowserSheet.Downloads -> DownloadsSheet(store = store, onDismiss = { sheet = null })
         BrowserSheet.SiteSettings -> SiteSettingsSheet(store = store, onDismiss = { sheet = null })
+        BrowserSheet.Reader -> ReaderSheet(store = store, onDismiss = { sheet = null })
         null -> Unit
     }
 }
 
-private enum class BrowserSheet { More, Bookmarks, Tabs, History, Downloads, SiteSettings }
+private enum class BrowserSheet { More, Bookmarks, Tabs, History, Downloads, SiteSettings, Reader }
 
 @Composable
 private fun BrowserTabStrip(store: BrowserStore) {
