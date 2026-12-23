@@ -573,136 +573,25 @@ class ChatLoopRunner(
             runVport = vport
             val selfPort = AndroidSelfPort(context).apply { askMainScreen = askMainScreenFn }
             val phoneDataPort = AndroidPhoneDataPort(context).apply { askMainScreen = askMainScreenFn }
-            val tools = toolDispatcher(
-                // P110–P112: wrapped port — inner AnyAppScreenPort implements
-                // list/launch/open-link/share/systems/wheel/diagnose/event;
-                // PhoneScreenPort adds honest single-display take/present and
-                // other-user app copies. deepLinks=true opens phone_open_link.
-                PhoneScreenPort(vport, context, muter = runMuter).also { it.startMuterFeed(); runScreenPort = it },
-                // P4 vision: the service is the persisted vision pick + its
-                // fallback chain, or null when no vision model is configured.
-                vision = visionService,
-                imageOps = com.example.shiina.media.BitmapImageOps,
-                // P108: deepLinks opens phone_open_link; the phone group itself
-                // already opens via capabilities=null + the ScreenPort above.
-                deepLinks = true,
-                runSpec = spec,
+            // IMP-009 (decompose slice): the main dispatcher that used to
+            // be built inline here now lives in [buildMainDispatcher]
+            // below — same ports, same named args, no behavior change.
+            val tools = buildMainDispatcher(
+                spec = spec,
+                effectiveConversationId = effectiveConversationId,
+                vport = vport,
+                runScreenPortRef = { runScreenPort = it },
+                runMuter = runMuter,
+                selfPort = selfPort,
+                phoneDataPort = phoneDataPort,
                 userScreens = userScreens,
-                memory = memory,
-                memoryDb = memoryDb,
-                // P194: no owner profile/task-memory for guest runs (Shiina keys
-                // both off the memory switch); the assembler drops their
-                // tools for guest anyway, but the config must not carry them.
-                profile = if (memory != null) runtime.profile() else null,
-                utterances = utterances,
-                conversationId = effectiveConversationId,
-                taskMemory = if (guest) null else runtime.taskMemory(),
-                // P116: self status + operate (open own pages via MainActivity contract).
-                self = selfPort,
-                selfOperate = selfPort,
-                // P123–P127: direct phone-data reads/writes (honest permission failures).
-                phoneData = phoneDataPort,
-                // copy_media_to_workspace (P111-adjacent): needs this + sandbox;
-                // offered only when both are live (core checks sandboxAvailable).
-                mediaImporter = AndroidMediaImporter(context),
-                // Built-in browser port (tabs live in the process-wide store).
-                web = BrowserStore.of(context).webPort,
-                // P113/P49: web_search runs only in Provider mode with a
-                // configured provider (WebSearchStore builds the real core
-                // client; Off/Built-in stay honestly absent - Shiina has no
-                // built-in search backend). web_fetch always has a client:
-                // Ollama-first when configured, else DirectFetch.
-                webSearch = if (SettingsPrefs.getWebSearch(context) == "Provider") {
-                    WebSearchStore.buildWebSearch(context)
-                } else null,
-                webFetch = WebSearchStore.buildWebFetch(context),
-                skills = skills,
-                // Web-upload path gate: only this conversation's own workspace
-                // dir, symlink-resolved (Shiina uploadCheck semantics).
-                workspacePath = { path -> workspaceUploadCheck(context, effectiveConversationId, path) },
-                // Shared sandbox port (also TerminalRoot's); null = no sandbox tools.
-                sandbox = sandbox,
-                workspace = ownWorkspaceWire,
-                        workspaceGate = appWorkspaceGate,
-                        workspaceSiblings = workspaceSiblings,
-                // P120: channel_send_owner push to the bound owner channel.
-                channelOwner = channelOwner,
-                // P121: plugin_<id>_<name> tools via the in-process sh runner.
-                pluginTools = pluginTools,
-                pluginScriptRunner = pluginRunner,
-                pluginArgsDir = java.io.File(context.cacheDir, "plugin-args"),
-                // P122: mcp_<server>_<tool> (+ resource_read/prompt_get) tools.
-                mcpServers = mcpConnections?.connections ?: emptyList(),
-                // P115 general: personal skills (skill_save/skill_import),
-                // scheduled plans (schedule_task/admin), run history
-                // (history_read) — all over the real app stores above.
-                personalSkills = personalSkills,
-                skillFetch = SkillFetch(mediaHttp()),
-                scheduleTrigger = { definition -> schedulePlanTrigger(context.applicationContext)(definition) },
-                scheduleAdmin = AndroidScheduleAdmin(context.applicationContext),
-                runRecords = runRecords,
-                // P28: spawn_agent (children run through the host above).
+                prep = prep,
+                mediaPorts = mediaPorts,
+                visionService = visionService,
+                appWorkspaceGate = appWorkspaceGate,
+                workspaceSiblings = workspaceSiblings,
+                ownWorkspaceWire = ownWorkspaceWire,
                 childHost = childHost,
-                // Persistent workers (send_to_worker / create_worker): phone-owner main tasks only.
-                workers = if (guest) null else workers,
-                // P116 self-config: settings_list/settings_set over the real
-                // preference stores (reversible settings only).
-                selfConfig = AndroidSelfConfig(context.applicationContext),
-                // P117 media: audio/image/video-gen ports only when the
-                // matching model is configured; video read/save always.
-                audio = mediaPorts?.audio,
-                audioSaveEnabled = mediaPorts?.audio != null,
-                audioAskBeforeSave = false,
-                audioSpeakTool = mediaPorts?.audio != null,
-                image = mediaPorts?.image,
-                imageSaveEnabled = mediaPorts?.image != null,
-                imageAskBeforeSave = false,
-                imageMaxPerTask = 8,
-                video = mediaPorts?.video,
-                videoGeneration = mediaPorts?.videoGeneration,
-                videoMaxPerTask = 1,
-                videoDurationSec = 5,
-                videoAspect = "16:9",
-                videoResolution = "720p",
-                transcribe = mediaPorts?.transcribe,
-                // P118 mini-apps: list/query/run/save/import via the runtime port.
-                miniapps = miniAppPort,
-                // P119 device files + granted folders.
-                deviceFiles = deviceFiles,
-                folderFileImporter = folderImporter,
-                // P104: per-app pace (global + overrides) for page/screen dwell.
-                appPacing = {
-                    AppPaceStore
-                        .plan(context, SettingsPrefs.getOperatingPace(context))
-                        .appPacing()
-                },
-                appTempo = { pkg ->
-                    AppPaceStore
-                        .plan(context, SettingsPrefs.getOperatingPace(context))
-                        .of(pkg).tempo
-                },
-                appCapped = { pkg ->
-                    AppPaceStore
-                        .plan(context, SettingsPrefs.getOperatingPace(context))
-                        .capped(pkg)
-                },
-                // P134: per-site web pacing (stored per host; global default).
-                webPacing = {
-                    when (com.example.shiina.browser.BrowserSitePrefs.getGlobalPace(context)) {
-                        "Fast" -> com.example.shiina.core.cap.web.PagePacing.Off
-                        "Careful" -> com.example.shiina.core.cap.web.PagePacing.human(
-                            limits = com.example.shiina.core.cap.web.PagePacing.Limits.CAREFUL,
-                        )
-                        else -> com.example.shiina.core.cap.web.PagePacing.human()
-                    }
-                },
-                webPlacePace = { host ->
-                    when (com.example.shiina.browser.BrowserSitePrefs.paceFor(context, host)) {
-                        "Fast" -> com.example.shiina.core.screen.uistate.PlacePace.NORMAL
-                        "Careful" -> com.example.shiina.core.screen.uistate.PlacePace.CAREFUL
-                        else -> com.example.shiina.core.screen.uistate.PlacePace.NORMAL
-                    }
-                },
             )
             tools.manualControl = runManualControl
             // P26: process-wide phone seats (companion pool, count from
@@ -1552,6 +1441,183 @@ class ChatLoopRunner(
             store = sharedChildRunStore(context),
             ownerAlive = {
                 handle?.phase?.value?.let { it != RunPhase.Ended && it != RunPhase.Interrupted } == true
+            },
+        )
+    }
+
+    /**
+     * The main run's tool dispatcher: phone (wrapped screen port over this
+     * run's virtual display), vision, brain (memory/profile/task-memory),
+     * self/phone-data, browser + web search/fetch, sandbox + workspace gate,
+     * channel owner, plugins, MCP, skills/schedules/run-records, spawn_agent
+     * child host, persistent workers, self-config, media ports, mini-apps,
+     * device files and the per-app/site pacing lambdas. The wrapped screen
+     * port is published back through [runScreenPortRef] so [start]'s teardown
+     * can stop its muter feed, exactly as the inline build did. Extracted
+     * verbatim from [start]; [start] calls this once on its IO setup
+     * coroutine and keeps the dispatcher it used to build inline.
+     * IMP-009 (decompose slice).
+     */
+    private fun buildMainDispatcher(
+        spec: RunSpec,
+        effectiveConversationId: String,
+        vport: com.example.shiina.cap.phone.vdisplay.VirtualScreenPort,
+        runScreenPortRef: (PhoneScreenPort) -> Unit,
+        runMuter: com.example.shiina.keepalive.AppMuter,
+        selfPort: AndroidSelfPort,
+        phoneDataPort: AndroidPhoneDataPort,
+        userScreens: com.example.shiina.core.screen.user.UserScreenSource?,
+        prep: ToolAssemblyPrep,
+        mediaPorts: MediaPorts?,
+        visionService: com.example.shiina.core.screen.vision.VisionService?,
+        appWorkspaceGate: com.example.shiina.files.AppWorkspaceGate?,
+        workspaceSiblings: () -> List<String>,
+        ownWorkspaceWire: () -> String,
+        childHost: ChildAgentRunner,
+    ): com.example.shiina.core.tool.ToolDispatcher {
+        val memory = prep.memory
+        val memoryDb = prep.memoryDb
+        val runtime = prep.runtime
+        val utterances = prep.utterances
+        val skills = prep.skills
+        val personalSkills = prep.personalSkills
+        val channelOwner = prep.channelOwner
+        val pluginTools = prep.pluginTools
+        val pluginRunner = prep.pluginRunner
+        val mcpConnections = prep.mcpConnections
+        val runRecords = prep.runRecords
+        val miniAppPort = prep.miniAppPort
+        val deviceFiles = prep.deviceFiles
+        val folderImporter = prep.folderImporter
+        return toolDispatcher(
+            // P110–P112: wrapped port — inner AnyAppScreenPort implements
+            // list/launch/open-link/share/systems/wheel/diagnose/event;
+            // PhoneScreenPort adds honest single-display take/present and
+            // other-user app copies. deepLinks=true opens phone_open_link.
+            PhoneScreenPort(vport, context, muter = runMuter).also { it.startMuterFeed(); runScreenPortRef(it) },
+            // P4 vision: the service is the persisted vision pick + its
+            // fallback chain, or null when no vision model is configured.
+            vision = visionService,
+            imageOps = com.example.shiina.media.BitmapImageOps,
+            // P108: deepLinks opens phone_open_link; the phone group itself
+            // already opens via capabilities=null + the ScreenPort above.
+            deepLinks = true,
+            runSpec = spec,
+            userScreens = userScreens,
+            memory = memory,
+            memoryDb = memoryDb,
+            // P194: no owner profile/task-memory for guest runs (Shiina keys
+            // both off the memory switch); the assembler drops their
+            // tools for guest anyway, but the config must not carry them.
+            profile = if (memory != null) runtime.profile() else null,
+            utterances = utterances,
+            conversationId = effectiveConversationId,
+            taskMemory = if (guest) null else runtime.taskMemory(),
+            // P116: self status + operate (open own pages via MainActivity contract).
+            self = selfPort,
+            selfOperate = selfPort,
+            // P123–P127: direct phone-data reads/writes (honest permission failures).
+            phoneData = phoneDataPort,
+            // copy_media_to_workspace (P111-adjacent): needs this + sandbox;
+            // offered only when both are live (core checks sandboxAvailable).
+            mediaImporter = AndroidMediaImporter(context),
+            // Built-in browser port (tabs live in the process-wide store).
+            web = BrowserStore.of(context).webPort,
+            // P113/P49: web_search runs only in Provider mode with a
+            // configured provider (WebSearchStore builds the real core
+            // client; Off/Built-in stay honestly absent - Shiina has no
+            // built-in search backend). web_fetch always has a client:
+            // Ollama-first when configured, else DirectFetch.
+            webSearch = if (SettingsPrefs.getWebSearch(context) == "Provider") {
+                WebSearchStore.buildWebSearch(context)
+            } else null,
+            webFetch = WebSearchStore.buildWebFetch(context),
+            skills = skills,
+            // Web-upload path gate: only this conversation's own workspace
+            // dir, symlink-resolved (Shiina uploadCheck semantics).
+            workspacePath = { path -> workspaceUploadCheck(context, effectiveConversationId, path) },
+            // Shared sandbox port (also TerminalRoot's); null = no sandbox tools.
+            sandbox = sandbox,
+            workspace = ownWorkspaceWire,
+            workspaceGate = appWorkspaceGate,
+            workspaceSiblings = workspaceSiblings,
+            // P120: channel_send_owner push to the bound owner channel.
+            channelOwner = channelOwner,
+            // P121: plugin_<id>_<name> tools via the in-process sh runner.
+            pluginTools = pluginTools,
+            pluginScriptRunner = pluginRunner,
+            pluginArgsDir = java.io.File(context.cacheDir, "plugin-args"),
+            // P122: mcp_<server>_<tool> (+ resource_read/prompt_get) tools.
+            mcpServers = mcpConnections?.connections ?: emptyList(),
+            // P115 general: personal skills (skill_save/skill_import),
+            // scheduled plans (schedule_task/admin), run history
+            // (history_read) — all over the real app stores above.
+            personalSkills = personalSkills,
+            skillFetch = SkillFetch(mediaHttp()),
+            scheduleTrigger = { definition -> schedulePlanTrigger(context.applicationContext)(definition) },
+            scheduleAdmin = AndroidScheduleAdmin(context.applicationContext),
+            runRecords = runRecords,
+            // P28: spawn_agent (children run through the host above).
+            childHost = childHost,
+            // Persistent workers (send_to_worker / create_worker): phone-owner main tasks only.
+            workers = if (guest) null else workers,
+            // P116 self-config: settings_list/settings_set over the real
+            // preference stores (reversible settings only).
+            selfConfig = AndroidSelfConfig(context.applicationContext),
+            // P117 media: audio/image/video-gen ports only when the
+            // matching model is configured; video read/save always.
+            audio = mediaPorts?.audio,
+            audioSaveEnabled = mediaPorts?.audio != null,
+            audioAskBeforeSave = false,
+            audioSpeakTool = mediaPorts?.audio != null,
+            image = mediaPorts?.image,
+            imageSaveEnabled = mediaPorts?.image != null,
+            imageAskBeforeSave = false,
+            imageMaxPerTask = 8,
+            video = mediaPorts?.video,
+            videoGeneration = mediaPorts?.videoGeneration,
+            videoMaxPerTask = 1,
+            videoDurationSec = 5,
+            videoAspect = "16:9",
+            videoResolution = "720p",
+            transcribe = mediaPorts?.transcribe,
+            // P118 mini-apps: list/query/run/save/import via the runtime port.
+            miniapps = miniAppPort,
+            // P119 device files + granted folders.
+            deviceFiles = deviceFiles,
+            folderFileImporter = folderImporter,
+            // P104: per-app pace (global + overrides) for page/screen dwell.
+            appPacing = {
+                AppPaceStore
+                    .plan(context, SettingsPrefs.getOperatingPace(context))
+                    .appPacing()
+            },
+            appTempo = { pkg ->
+                AppPaceStore
+                    .plan(context, SettingsPrefs.getOperatingPace(context))
+                    .of(pkg).tempo
+            },
+            appCapped = { pkg ->
+                AppPaceStore
+                    .plan(context, SettingsPrefs.getOperatingPace(context))
+                    .capped(pkg)
+            },
+            // P134: per-site web pacing (stored per host; global default).
+            webPacing = {
+                when (com.example.shiina.browser.BrowserSitePrefs.getGlobalPace(context)) {
+                    "Fast" -> com.example.shiina.core.cap.web.PagePacing.Off
+                    "Careful" -> com.example.shiina.core.cap.web.PagePacing.human(
+                        limits = com.example.shiina.core.cap.web.PagePacing.Limits.CAREFUL,
+                    )
+                    else -> com.example.shiina.core.cap.web.PagePacing.human()
+                }
+            },
+            webPlacePace = { host ->
+                when (com.example.shiina.browser.BrowserSitePrefs.paceFor(context, host)) {
+                    "Fast" -> com.example.shiina.core.screen.uistate.PlacePace.NORMAL
+                    "Careful" -> com.example.shiina.core.screen.uistate.PlacePace.CAREFUL
+                    else -> com.example.shiina.core.screen.uistate.PlacePace.NORMAL
+                }
             },
         )
     }
