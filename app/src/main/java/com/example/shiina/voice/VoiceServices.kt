@@ -15,7 +15,6 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
-import com.example.shiina.ui.components.RowValue
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
@@ -189,7 +188,6 @@ fun VoiceServicesRoot(onBack: () -> Unit) {
                 },
             )
         }
-        RowValue("")
     }
 }
 

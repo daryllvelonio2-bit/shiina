@@ -43,9 +43,10 @@ import java.io.File
  * Guardrails preserved from the old dialog:
  *  - Secrets are ALWAYS redacted ([ExportRedactor.redactMessages] with the
  *    host-supplied [secretValues] plus credential-shape patterns), whatever
- *    the PII toggle says; the toggle only adds email/phone masking. The
- *    same redacted list feeds both the preview and the shared file, so the
- *    preview is exactly what leaves the app.
+ *    the PII toggle says; the toggle only adds email/phone masking and now
+ *    defaults ON (fail-safe: PII is hidden unless the user opts out). The
+ *    same memoized redacted list feeds both the preview and the shared
+ *    file, so the preview is exactly what leaves the app.
  *  - PDF stays an honestly-disabled chip with its reason (no PDF library in
  *    this build; [ExportFileFormat.Pdf] remains unavailable).
  *  - Share goes through the existing FileProvider path:
@@ -53,16 +54,14 @@ import java.io.File
  *    [ExportShare.shareFileIntent]; when no provider resolves, the sheet says
  *    so instead of sending a `file://` URI.
  *
- * [onExport] is an optional host hook called with the written temp file and
- * format id after Share is launched (null = share only, the same honest
- * shape the old dialog had).
+ * Share is the sheet's own action (temp file + system chooser); there is no
+ * host save hook — the single caller never supplied one.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExportConversationSheet(
     messages: List<ExportMessage>,
     onDismiss: () -> Unit,
-    onExport: ((File, String) -> Unit)? = null,
     secretValues: Collection<String> = emptyList(),
     baseName: String = "conversation",
 ) {
@@ -70,19 +69,20 @@ fun ExportConversationSheet(
     val c = LocalShiinaColors.current
     val sheetState = rememberModalBottomSheetState()
     var format by remember { mutableStateOf(ExportFileFormat.Markdown) }
-    var hidePii by remember { mutableStateOf(false) }
+    var hidePii by remember { mutableStateOf(true) }
     var shareNote by remember { mutableStateOf<String?>(null) }
 
-    fun options() = ExportOptions(hidePii = hidePii)
-
-    fun redactedMessages(): List<ExportMessage> =
-        ExportRedactor.redactMessages(messages, options(), secretValues)
+    val options = ExportOptions(hidePii = hidePii)
+    // One redaction pass per (messages, toggle, secrets) triple: the preview
+    // and shareNow both read this, so what is previewed is what is written.
+    val redacted = remember(messages, hidePii, secretValues) {
+        ExportRedactor.redactMessages(messages, options, secretValues)
+    }
 
     fun shareNow() {
-        val redacted = redactedMessages()
         val file = runCatching {
             ExportPackage.writeSingleFile(
-                File(context.cacheDir, "exports"), baseName, format, redacted, options(),
+                File(context.cacheDir, "exports"), baseName, format, redacted, options,
             )
         }.getOrNull()
         if (file == null) {
@@ -99,7 +99,6 @@ fun ExportConversationSheet(
             shareNote = "No app available to share with."
             return
         }
-        onExport?.invoke(file, format.id)
         onDismiss()
     }
 
@@ -167,7 +166,7 @@ fun ExportConversationSheet(
 
             Text("Preview", style = ShiinaType.Label, color = c.ink2)
             Spacer(Modifier.height(6.dp))
-            val preview = ExportDocumentBuilder.previewText(format, redactedMessages(), options())
+            val preview = ExportDocumentBuilder.previewText(format, redacted, options)
             Column(
                 Modifier.fillMaxWidth().heightIn(max = 260.dp)
                     .background(c.fill)
@@ -180,13 +179,6 @@ fun ExportConversationSheet(
             shareNote?.let { note ->
                 Spacer(Modifier.height(8.dp))
                 Text(note, style = ShiinaType.Hint, color = c.warn)
-            }
-            if (onExport == null) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Share uses the system share sheet — this screen has no save handler from the host yet.",
-                    style = ShiinaType.Hint, color = c.warn,
-                )
             }
             Spacer(Modifier.height(16.dp))
 

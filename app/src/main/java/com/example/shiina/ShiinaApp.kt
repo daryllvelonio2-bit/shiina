@@ -865,19 +865,25 @@ fun ShiinaRoot() {
             // the persisted turns via ChatState.exportMessages(); secretValues
             // are the configured provider keys (primary + pools) so the
             // always-on redactor strips them literally as well as by shape.
-            // onExport is null on purpose: Share is the sheet's own action;
-            // no host save handler exists (said honestly in the sheet).
+            // Share is the sheet's own action; no host save handler exists.
+            // ProviderStore.load decrypts via Keystore, so it runs on IO in a
+            // LaunchedEffect rather than in composition; until it lands the
+            // shape-based credential patterns still redact (fail-closed only
+            // for a key pasted verbatim in the first frame — acceptable).
             if (exportSheetOpen) {
-                val exportSecrets = remember(context) {
-                    runCatching { ProviderStore.load(context) }
-                        .getOrDefault(emptyList())
-                        .flatMap { listOf(it.apiKey) + it.apiKeys }
-                        .filter { it.isNotBlank() }
+                var exportSecrets by remember { mutableStateOf<List<String>>(emptyList()) }
+                LaunchedEffect(context, exportSecrets.isEmpty()) {
+                    if (exportSecrets.isNotEmpty()) return@LaunchedEffect
+                    exportSecrets = withContext(Dispatchers.IO) {
+                        runCatching { ProviderStore.load(context) }
+                            .getOrDefault(emptyList())
+                            .flatMap { listOf(it.apiKey) + it.apiKeys }
+                            .filter { it.isNotBlank() }
+                    }
                 }
                 com.example.shiina.exporting.ExportConversationSheet(
                     messages = chat.exportMessages(),
                     onDismiss = { exportSheetOpen = false },
-                    onExport = null,
                     secretValues = exportSecrets,
                     baseName = "conversation",
                 )

@@ -22,7 +22,6 @@ import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.RadioRow
-import com.example.shiina.ui.components.RowValue
 import com.example.shiina.ui.components.StatusPill
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
@@ -391,7 +390,6 @@ fun SpeechInputRoot(onBack: () -> Unit) {
                 onCancel = { editing = null; showForm = false },
             )
         }
-        RowValue("")
     }
 }
 

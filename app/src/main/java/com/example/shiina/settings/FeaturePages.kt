@@ -64,7 +64,6 @@ import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.RadioRow
-import com.example.shiina.ui.components.RowValue
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
@@ -1019,6 +1018,5 @@ private fun VoiceHubPage(onBack: () -> Unit) {
                 value = ttsEngine, showIcon = false,
             ) { section = Feature.VOICE }
         }
-        RowValue("")
     }
 }
