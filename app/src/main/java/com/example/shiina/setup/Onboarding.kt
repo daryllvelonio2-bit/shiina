@@ -173,6 +173,16 @@ fun ModelSetupPage(
         ProgressDots(current = 1, total = 4)
         Spacer(Modifier.height(12.dp))
         ShiinaButton("Next", onNext, enabled = state.mainModel != null)
+        // Checklist #2: say why Next is disabled, in place.
+        Text(
+            when {
+                state.mainModel != null -> "Main model picked — you can continue."
+                state.providers.isEmpty() -> "Next unlocks after you add a provider and pick its main model."
+                else -> "Next unlocks after you pick a main model above."
+            },
+            style = ShiinaType.Caption, color = c.ink3,
+            modifier = Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 16.dp, vertical = 4.dp),
+        )
         Spacer(Modifier.height(8.dp))
         // IMP-002 (checklist #2): one exit only. "Later" both skips the
         // requirement and walks on like "Next"; chat warns a model is
