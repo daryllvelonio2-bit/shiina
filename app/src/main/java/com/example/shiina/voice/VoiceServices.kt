@@ -25,17 +25,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Custom voice services + fallback (P158): user-declared STT/TTS endpoints,
- * persisted in [VoicePrefs] (keys sealed), plus the STT/TTS fallback
- * toggles. STT services are routed live through the vendor protocols in
- * this package: "Test endpoint" runs a real protocol handshake
+ * Custom voice services + fallback (P158): the one canonical list of
+ * user-declared STT/TTS endpoints, persisted in [VoicePrefs] (keys sealed),
+ * plus the STT/TTS fallback toggles. Speech input (#31) and Read aloud
+ * (#32) only *pick* from this list through the shared
+ * [VoiceServicePickerGroup]; adding/editing happens through the shared
+ * [VoiceServiceEditorForm] on each page, with this page as the canonical
+ * home. STT "Test endpoint" runs a real protocol handshake
  * ([VendorAsrRouting.probe] over a [VoicePrefs.VendorSttConfig] built from
- * the service — no audio sent), and a live session for the same config is
- * [vendorSttSession] (config -> protocol -> transport -> partials/final).
- * TTS services keep the honest HTTP reachability probe only. Blocked-host:
- * no screen here starts a live STT session for a custom service (that
- * surface lives on SpeechModels / a chat hold-to-talk host outside
- * `voice/`), and realtime (P160) remains blocked — see `RealtimeVoice.kt`.
+ * the service — no audio sent); TTS services keep the honest HTTP
+ * reachability probe only.
  */
 @Composable
 fun VoiceServicesRoot(onBack: () -> Unit) {
@@ -43,8 +42,9 @@ fun VoiceServicesRoot(onBack: () -> Unit) {
     val c = LocalShiinaColors.current
     val scope = rememberCoroutineScope()
     var tick by remember { mutableStateOf(0) }
-    var editing by remember { mutableStateOf<VoicePrefs.CustomVoiceService?>(null) }
+    var editing by remember { mutableStateOf<VoiceServiceEntry?>(null) }
     var showForm by remember { mutableStateOf(false) }
+    var editingIsNew by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
 
     PlainPage(title = "Voice services", onBack = onBack) {
@@ -60,77 +60,57 @@ fun VoiceServicesRoot(onBack: () -> Unit) {
                 )
             }
         } else {
-            GroupCard {
-                services.forEachIndexed { index, service ->
-                    ListRow(
-                        title = service.name,
-                        subtitle = listOf(service.kind, service.model).filter { it.isNotBlank() }
-                            .joinToString(" · ").ifBlank { service.endpoint },
-                        first = index == 0,
-                        showIcon = false,
-                        chevron = false,
-                        trailing = {
-                            ShiinaSwitch(service.enabled, onCheckedChange = { enabled ->
-                                VoicePrefs.setCustomServiceEnabled(context, service.id, enabled)
-                                tick++
-                            })
-                        },
-                    )
-                    ListRow(
-                        title = "Test endpoint",
-                        subtitle = service.endpoint.ifBlank { "Not set" },
-                        showIcon = false,
-                        chevron = false,
-                        onClick = {
-                            testResult = "Testing ${service.name}…"
-                            scope.launch {
-                                testResult = if (service.kind == VoicePrefs.CustomVoiceService.SPEECH_TO_TEXT) {
-                                    val config = VoicePrefs.VendorSttConfig(
-                                        name = service.name,
-                                        endpoint = service.endpoint,
-                                        model = service.model,
-                                        apiKey = service.apiKey,
-                                    )
-                                    val outcome = runCatching {
-                                        withContext(Dispatchers.IO) { VendorAsrRouting.probe(config) }
-                                    }
-                                    outcome.fold(
-                                        onSuccess = { "${service.name}: vendor handshake OK (${VendorAsrRouting.kindOf(config)}) — no audio was sent." },
-                                        onFailure = { e -> "${service.name}: vendor probe failed — ${e.message ?: e.javaClass.simpleName}" },
-                                    )
-                                } else {
-                                    val result = withContext(Dispatchers.IO) {
-                                        VoiceEndpointTest.probe(service.endpoint)
-                                    }
-                                    "${service.name}: $result"
+            services.forEachIndexed { index, service ->
+                val entry = service.toEntry()
+                val subtitle = listOf(service.kind, service.model).filter { it.isNotBlank() }
+                    .joinToString(" · ").ifBlank { service.endpoint }
+                VoiceServicePickerGroup(
+                    entry = entry,
+                    groupTitle = service.name,
+                    pickable = false,
+                    radioSubtitle = subtitle,
+                    onEnabledChange = { enabled ->
+                        VoicePrefs.setCustomServiceEnabled(context, service.id, enabled)
+                        tick++
+                    },
+                    showTest = true,
+                    testTitle = "Test endpoint",
+                    testSubtitle = service.endpoint.ifBlank { "Not set" },
+                    onTest = {
+                        testResult = "Testing ${service.name}…"
+                        scope.launch {
+                            testResult = if (service.kind == VoicePrefs.CustomVoiceService.SPEECH_TO_TEXT) {
+                                val config = VoicePrefs.VendorSttConfig(
+                                    name = service.name,
+                                    endpoint = service.endpoint,
+                                    model = service.model,
+                                    apiKey = service.apiKey,
+                                )
+                                val outcome = runCatching {
+                                    withContext(Dispatchers.IO) { VendorAsrRouting.probe(config) }
                                 }
+                                outcome.fold(
+                                    onSuccess = { "${service.name}: vendor handshake OK (${VendorAsrRouting.kindOf(config)}) — no audio was sent." },
+                                    onFailure = { e -> "${service.name}: vendor probe failed — ${e.message ?: e.javaClass.simpleName}" },
+                                )
+                            } else {
+                                val result = withContext(Dispatchers.IO) {
+                                    VoiceEndpointTest.probe(service.endpoint)
+                                }
+                                "${service.name}: $result"
                             }
-                        },
-                    )
-                    ListRow(
-                        title = "Edit",
-                        showIcon = false,
-                        chevron = false,
-                        onClick = {
-                            editing = service
-                            showForm = true
-                        },
-                    )
-                    ListRow(
-                        title = "Delete",
-                        showIcon = false,
-                        danger = true,
-                        chevron = false,
-                        onClick = {
-                            VoicePrefs.deleteCustomService(context, service.id)
-                            tick++
-                            if (editing?.id == service.id) {
-                                editing = null
-                                showForm = false
-                            }
-                        },
-                    )
-                }
+                        }
+                    },
+                    onEdit = { editing = entry; editingIsNew = false; showForm = true },
+                    onDelete = {
+                        VoicePrefs.deleteCustomService(context, service.id)
+                        tick++
+                        if (editing?.id == service.id) {
+                            editing = null
+                            showForm = false
+                        }
+                    },
+                )
             }
         }
 
@@ -146,18 +126,26 @@ fun VoiceServicesRoot(onBack: () -> Unit) {
         ShiinaButton(
             text = "Add custom service",
             onClick = {
-                editing = VoicePrefs.CustomVoiceService()
+                editing = VoicePrefs.CustomVoiceService().toEntry()
+                editingIsNew = true
                 showForm = true
             },
             large = false,
         )
 
         if (showForm) {
-            val draft = editing ?: VoicePrefs.CustomVoiceService()
-            CustomServiceForm(
+            val draft = editing ?: VoicePrefs.CustomVoiceService().toEntry()
+            VoiceServiceEditorForm(
                 initial = draft,
+                showKind = true,
+                showLanguage = false,
+                isNew = editingIsNew,
+                newLabel = "New custom service",
+                editLabel = "Edit custom service",
+                saveTitle = "Save service",
+                saveSubtitle = null,
                 onSave = { saved ->
-                    VoicePrefs.saveCustomService(context, saved)
+                    VoicePrefs.saveCustomService(context, saved.toCustomVoiceService())
                     editing = null
                     showForm = false
                     tick++
@@ -171,6 +159,7 @@ fun VoiceServicesRoot(onBack: () -> Unit) {
 
         var fallbackStt by remember(tick) { mutableStateOf(VoicePrefs.getFallbackStt(context)) }
         var fallbackTts by remember(tick) { mutableStateOf(VoicePrefs.getFallbackTts(context)) }
+        GroupLabel("Fallback")
         GroupCard(
             note = "When on, a failed service falls back to the next configured option (including the phone's built-in recognizer/engine where available).",
         ) {
@@ -202,79 +191,6 @@ fun VoiceServicesRoot(onBack: () -> Unit) {
         }
         RowValue("")
     }
-}
-
-@Composable
-private fun CustomServiceForm(
-    initial: VoicePrefs.CustomVoiceService,
-    onSave: (VoicePrefs.CustomVoiceService) -> Unit,
-    onCancel: () -> Unit,
-) {
-    val c = LocalShiinaColors.current
-    var name by remember(initial.id) { mutableStateOf(initial.name) }
-    var kind by remember(initial.id) { mutableStateOf(initial.kind) }
-    var endpoint by remember(initial.id) { mutableStateOf(initial.endpoint) }
-    var model by remember(initial.id) { mutableStateOf(initial.model) }
-    var apiKey by remember(initial.id) { mutableStateOf(initial.apiKey) }
-    var enabled by remember(initial.id) { mutableStateOf(initial.enabled) }
-    var problem by remember { mutableStateOf<String?>(null) }
-
-    GroupLabel(if (initial.name.isBlank()) "New custom service" else "Edit custom service")
-    GroupCard {
-        VoiceTextField("Name", name, { name = it })
-        ListRow(
-            title = "Kind",
-            subtitle = kind,
-            first = true,
-            showIcon = false,
-            chevron = false,
-            trailing = {
-                ShiinaSwitch(kind == VoicePrefs.CustomVoiceService.TEXT_TO_SPEECH, onCheckedChange = { toTts ->
-                    kind = if (toTts) VoicePrefs.CustomVoiceService.TEXT_TO_SPEECH
-                    else VoicePrefs.CustomVoiceService.SPEECH_TO_TEXT
-                })
-            },
-        )
-        VoiceTextField("Endpoint (https://…)", endpoint, { endpoint = it })
-        VoiceTextField("Model", model, { model = it })
-        VoiceTextField("API key (stored encrypted)", apiKey, { apiKey = it }, secret = true)
-        ListRow(
-            title = "Enabled",
-            showIcon = false,
-            chevron = false,
-            trailing = { ShiinaSwitch(enabled, onCheckedChange = { enabled = it }) },
-        )
-        if (problem != null) {
-            Text(
-                problem!!,
-                style = ShiinaType.Caption,
-                color = c.bad,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-        }
-    }
-    ShiinaButton(
-        text = "Save service",
-        onClick = {
-            val problems = VoiceEndpointTest.validationProblems(name, endpoint, model)
-            if (problems.isNotEmpty()) {
-                problem = problems.joinToString(" ")
-            } else {
-                onSave(
-                    initial.copy(
-                        name = name.trim(),
-                        kind = kind,
-                        endpoint = endpoint.trim(),
-                        model = model.trim(),
-                        apiKey = apiKey,
-                        enabled = enabled,
-                    )
-                )
-            }
-        },
-        large = false,
-    )
-    ShiinaButton(text = "Cancel", onClick = onCancel, large = false)
 }
 
 /** Named screen for P158 (routes to [VoiceServicesRoot]). */

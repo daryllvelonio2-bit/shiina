@@ -68,16 +68,13 @@ fun ReadAloudRoot(onBack: () -> Unit) {
     val readError by controller.error.collectAsState()
 
     var tick by remember { mutableStateOf(0) }
-    var showServices by remember { mutableStateOf(false) }
     var showEngines by remember { mutableStateOf(false) }
     var showVoices by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<VoiceServiceEntry?>(null) }
+    var showForm by remember { mutableStateOf(false) }
+    var editingIsNew by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     var readText by remember { mutableStateOf("This is a read-aloud sample.") }
-
-    if (showServices) {
-        VoiceServicesScreen(onBack = { showServices = false; tick++ })
-        return
-    }
 
     val enabled = remember(tick) { VoicePrefs.getReadAloud(appContext) }
     val target = remember(tick) { VoicePrefs.getReadAloudTarget(appContext) }
@@ -175,54 +172,87 @@ fun ReadAloudRoot(onBack: () -> Unit) {
         }
 
         services.forEach { service ->
+            val entry = service.toEntry()
             val targetForService = VoicePrefs.readAloudServiceTarget(service.id)
             val selected = !off && target == targetForService
             val usable = service.endpoint.isNotBlank() && service.model.isNotBlank() && service.enabled
-            GroupLabel(service.name.ifBlank { "Unnamed service" })
-            GroupCard {
-                RadioRow(
-                    title = service.model.ifBlank { "No model set" },
-                    subtitle = listOf(
-                        service.endpoint.ifBlank { "No endpoint set" },
-                        if (service.enabled) "Paid" else "Paid \u00b7 turned off on the voice-services page",
-                    ).joinToString(" \u00b7 "),
-                    selected = selected,
-                    enabled = usable,
-                    onClick = { controller.stop(); selectService(service.id) },
-                )
-                if (selected) {
-                    // A saved provider carries its own voice names, so the page takes one as text
-                    // rather than inventing a list the service may not accept.
-                    var voiceText by remember(target) { mutableStateOf(voice.orEmpty()) }
-                    VoiceTextField("Voice name (the provider's own voice)", voiceText, {
-                        voiceText = it
-                        VoicePrefs.setVoiceName(appContext, it.ifBlank { null })
-                    })
-                    SpeedRow(rate = rate, onChange = { rate = it; VoicePrefs.setRate(appContext, it) })
-                    ListRow(
-                        title = "Try this voice",
-                        subtitle = "Synthesizes the text in Read this text through this service",
-                        showIcon = false,
-                        chevron = false,
-                        value = if (playback is ReadAloudPlayback.Playing) "Playing..." else "Try",
-                        onClick = {
-                            controller.stop()
-                            readNow { failure ->
-                                status = failure ?: "Read the text through ${service.name.ifBlank { "the provider" }}."
-                            }
-                        },
-                    )
-                }
-            }
+            VoiceServicePickerGroup(
+                entry = entry,
+                groupTitle = service.name.ifBlank { "Unnamed service" },
+                pickable = true,
+                selected = selected,
+                selectable = usable,
+                radioTitle = service.model.ifBlank { "No model set" },
+                radioSubtitle = listOf(
+                    service.endpoint.ifBlank { "No endpoint set" },
+                    if (service.enabled) "Paid" else "Paid \u00b7 turned off on the voice-services page",
+                ).joinToString(" \u00b7 "),
+                radioOnClick = { controller.stop(); selectService(service.id) },
+                showTest = selected,
+                testTitle = "Try this voice",
+                testSubtitle = "Synthesizes the text in Read this text through this service",
+                testValue = if (playback is ReadAloudPlayback.Playing) "Playing..." else "Try",
+                onTest = {
+                    controller.stop()
+                    readNow { failure ->
+                        status = failure ?: "Read the text through ${service.name.ifBlank { "the provider" }}."
+                    }
+                },
+                trailingRows = {
+                    if (selected) {
+                        // A saved provider carries its own voice names, so the page takes one as text
+                        // rather than inventing a list the service may not accept.
+                        var voiceText by remember(target) { mutableStateOf(voice.orEmpty()) }
+                        VoiceTextField("Voice name (the provider's own voice)", voiceText, {
+                            voiceText = it
+                            VoicePrefs.setVoiceName(appContext, it.ifBlank { null })
+                        })
+                        SpeedRow(rate = rate, onChange = { rate = it; VoicePrefs.setRate(appContext, it) })
+                    }
+                },
+                onEdit = { editing = entry; editingIsNew = false; showForm = true },
+                onDelete = {
+                    controller.stop()
+                    if (VoicePrefs.getReadAloudTarget(appContext) == targetForService) {
+                        VoicePrefs.setReadAloudTarget(appContext, VoicePrefs.READ_ALOUD_SYSTEM)
+                        VoicePrefs.setReadAloud(appContext, false)
+                    }
+                    VoicePrefs.deleteCustomService(appContext, service.id)
+                    tick++
+                    if (editing?.id == service.id) { editing = null; showForm = false }
+                },
+            )
         }
 
-        ListRow(
+        VoiceServiceAddRow(
             title = "Add provider",
-            subtitle = "A text-to-speech service: endpoint, model, key (added on the voice-services page)",
-            first = true,
-            showIcon = false,
-            chevron = false,
-        ) { showServices = true }
+            subtitle = "A text-to-speech service: endpoint, model, key",
+        ) { editing = VoicePrefs.CustomVoiceService(kind = VoicePrefs.CustomVoiceService.TEXT_TO_SPEECH).toEntry(); editingIsNew = true; showForm = true }
+
+        if (showForm) {
+            val draft = editing ?: VoicePrefs.CustomVoiceService(kind = VoicePrefs.CustomVoiceService.TEXT_TO_SPEECH).toEntry()
+            VoiceServiceEditorForm(
+                initial = draft,
+                showKind = true,
+                showLanguage = false,
+                isNew = editingIsNew,
+                newLabel = "New provider",
+                editLabel = "Edit provider",
+                saveTitle = "Save provider",
+                saveSubtitle = "Stores the endpoint, model and key on this phone",
+                onSave = { saved ->
+                    val toSave = when (saved.kind) {
+                        VoicePrefs.CustomVoiceService.TEXT_TO_SPEECH -> saved.copy(kind = VoicePrefs.CustomVoiceService.TEXT_TO_SPEECH)
+                        else -> saved.copy(kind = VoicePrefs.CustomVoiceService.SPEECH_TO_TEXT)
+                    }
+                    VoicePrefs.saveCustomService(appContext, toSave.toCustomVoiceService())
+                    editing = null
+                    showForm = false
+                    tick++
+                },
+                onCancel = { editing = null; showForm = false },
+            )
+        }
 
         if (!off) {
             GroupLabel("When to read")

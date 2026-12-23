@@ -61,6 +61,7 @@ fun SpeechInputRoot(onBack: () -> Unit) {
 
     var editing by remember { mutableStateOf<VoicePrefs.VendorSttConfig?>(null) }
     var showForm by remember { mutableStateOf(false) }
+    var editingIsNew by remember { mutableStateOf(false) }
 
     var testingId by remember { mutableStateOf<String?>(null) }
     var vendorSession by remember { mutableStateOf<VendorAsrSession?>(null) }
@@ -282,6 +283,7 @@ fun SpeechInputRoot(onBack: () -> Unit) {
 
         val vendors = remember(tick) { VoicePrefs.loadVendorStt(context) }
         vendors.forEach { config ->
+            val entry = config.toEntry()
             val selected = choice == VoicePrefs.speechInputServiceTarget(config.id)
             val note = listOf(
                 config.model.ifBlank { "no model set" },
@@ -289,83 +291,71 @@ fun SpeechInputRoot(onBack: () -> Unit) {
                 vendorKindLabel(config),
                 "Paid",
             ).joinToString(" \u00b7 ")
-            GroupLabel(config.name)
-            GroupCard {
-                RadioRow(
-                    title = config.name,
-                    subtitle = note,
-                    selected = selected,
-                    enabled = config.endpoint.isNotBlank(),
-                    onClick = {
-                        VoicePrefs.setSpeechInputChoice(context, VoicePrefs.speechInputServiceTarget(config.id))
-                        tick++
-                    },
-                )
-                if (selected) {
-                    ListRow(
-                        title = "Try this service",
-                        subtitle = "Opens the vendor protocol handshake. No audio is sent.",
-                        showIcon = false,
-                        chevron = false,
-                        value = if (testingId == config.id) "Testing..." else null,
-                        onClick = {
-                            testingId = config.id
-                            status = null
-                            scope.launch {
-                                val outcome = runCatching {
-                                    withContext(Dispatchers.IO) { VendorAsrRouting.probe(config) }
-                                }
-                                status = outcome.fold(
-                                    onSuccess = { "${config.name}: vendor handshake OK (${VendorAsrRouting.kindOf(config)}) - no audio was sent." },
-                                    onFailure = { e -> "${config.name}: vendor probe failed - ${e.message ?: e.javaClass.simpleName}" },
-                                )
-                                testingId = null
-                            }
-                        },
-                    )
-                    ListRow(
-                        title = if (listeningId == config.id) "Stop listening (send)" else "Listen (vendor, live)",
-                        subtitle = config.endpoint.ifBlank { "No endpoint set" },
-                        showIcon = false,
-                        chevron = false,
-                        value = if (listeningId == config.id) "Listening..." else null,
-                        onClick = {
-                            when {
-                                listeningId == config.id -> {
-                                    vendorSession?.release()
-                                    status = "Finishing ${config.name}..."
-                                }
-                                controller.needsPermission() -> {
-                                    pendingListen = config
-                                    micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                }
-                                else -> startVendorListen(config)
-                            }
-                        },
-                    )
-                }
-                ListRow(
-                    title = "Edit",
-                    showIcon = false,
-                    chevron = false,
-                    onClick = { editing = config; showForm = true },
-                )
-                ListRow(
-                    title = "Delete",
-                    showIcon = false,
-                    danger = true,
-                    chevron = false,
-                    onClick = {
-                        vendorSession?.cancel(); vendorSession = null; listeningId = null
-                        if (VoicePrefs.getSpeechInputChoice(context) == VoicePrefs.speechInputServiceTarget(config.id)) {
-                            VoicePrefs.setSpeechInputChoice(context, VoicePrefs.SPEECH_INPUT_SYSTEM)
+            VoiceServicePickerGroup(
+                entry = entry,
+                groupTitle = config.name,
+                pickable = true,
+                selected = selected,
+                selectable = config.endpoint.isNotBlank(),
+                radioTitle = config.name,
+                radioSubtitle = note,
+                radioOnClick = {
+                    VoicePrefs.setSpeechInputChoice(context, VoicePrefs.speechInputServiceTarget(config.id))
+                    tick++
+                },
+                showTest = selected,
+                testTitle = "Try this service",
+                testSubtitle = "Opens the vendor protocol handshake. No audio is sent.",
+                testValue = if (testingId == config.id) "Testing..." else null,
+                onTest = {
+                    testingId = config.id
+                    status = null
+                    scope.launch {
+                        val outcome = runCatching {
+                            withContext(Dispatchers.IO) { VendorAsrRouting.probe(config) }
                         }
-                        VoicePrefs.deleteVendorStt(context, config.id)
-                        tick++
-                        if (editing?.id == config.id) { editing = null; showForm = false }
-                    },
-                )
-            }
+                        status = outcome.fold(
+                            onSuccess = { "${config.name}: vendor handshake OK (${VendorAsrRouting.kindOf(config)}) - no audio was sent." },
+                            onFailure = { e -> "${config.name}: vendor probe failed - ${e.message ?: e.javaClass.simpleName}" },
+                        )
+                        testingId = null
+                    }
+                },
+                trailingRows = {
+                    if (selected) {
+                        ListRow(
+                            title = if (listeningId == config.id) "Stop listening (send)" else "Listen (vendor, live)",
+                            subtitle = config.endpoint.ifBlank { "No endpoint set" },
+                            showIcon = false,
+                            chevron = false,
+                            value = if (listeningId == config.id) "Listening..." else null,
+                            onClick = {
+                                when {
+                                    listeningId == config.id -> {
+                                        vendorSession?.release()
+                                        status = "Finishing ${config.name}..."
+                                    }
+                                    controller.needsPermission() -> {
+                                        pendingListen = config
+                                        micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                    else -> startVendorListen(config)
+                                }
+                            },
+                        )
+                    }
+                },
+                onEdit = { editing = config; editingIsNew = false; showForm = true },
+                onDelete = {
+                    vendorSession?.cancel(); vendorSession = null; listeningId = null
+                    if (VoicePrefs.getSpeechInputChoice(context) == VoicePrefs.speechInputServiceTarget(config.id)) {
+                        VoicePrefs.setSpeechInputChoice(context, VoicePrefs.SPEECH_INPUT_SYSTEM)
+                    }
+                    VoicePrefs.deleteVendorStt(context, config.id)
+                    tick++
+                    if (editing?.id == config.id) { editing = null; showForm = false }
+                },
+            )
         }
 
         if (status != null) {
@@ -376,19 +366,24 @@ fun SpeechInputRoot(onBack: () -> Unit) {
             )
         }
 
-        ListRow(
+        VoiceServiceAddRow(
             title = "Add provider",
             subtitle = "A saved speech-to-text service: endpoint, model, language, key",
-            first = true,
-            showIcon = false,
-            chevron = false,
-        ) { editing = VoicePrefs.VendorSttConfig(); showForm = true }
+        ) { editing = VoicePrefs.VendorSttConfig(); editingIsNew = true; showForm = true }
 
         if (showForm) {
-            VendorSttForm(
-                initial = editing ?: VoicePrefs.VendorSttConfig(),
+            val draftConfig = editing ?: VoicePrefs.VendorSttConfig()
+            VoiceServiceEditorForm(
+                initial = draftConfig.toEntry(),
+                showKind = false,
+                showLanguage = true,
+                isNew = editingIsNew,
+                newLabel = "New provider",
+                editLabel = "Edit provider",
+                saveTitle = "Save provider",
+                saveSubtitle = "Stores the endpoint, model, language and key on this phone",
                 onSave = { saved ->
-                    VoicePrefs.saveVendorStt(context, saved)
+                    VoicePrefs.saveVendorStt(context, saved.toVendorSttConfig())
                     editing = null
                     showForm = false
                     tick++
@@ -398,79 +393,6 @@ fun SpeechInputRoot(onBack: () -> Unit) {
         }
         RowValue("")
     }
-}
-
-@Composable
-private fun VendorSttForm(
-    initial: VoicePrefs.VendorSttConfig,
-    onSave: (VoicePrefs.VendorSttConfig) -> Unit,
-    onCancel: () -> Unit,
-) {
-    val c = LocalShiinaColors.current
-    var name by remember(initial.id) { mutableStateOf(initial.name) }
-    var endpoint by remember(initial.id) { mutableStateOf(initial.endpoint) }
-    var model by remember(initial.id) { mutableStateOf(initial.model) }
-    var language by remember(initial.id) { mutableStateOf(initial.language) }
-    var apiKey by remember(initial.id) { mutableStateOf(initial.apiKey) }
-    var problem by remember { mutableStateOf<String?>(null) }
-
-    GroupLabel(if (initial.name.isBlank()) "New provider" else "Edit provider")
-    GroupCard {
-        VoiceTextField("Name", name, { name = it })
-        VoiceTextField("Endpoint (wss://... Doubao/Bailian, ws://... Fun-ASR)", endpoint, { endpoint = it })
-        VoiceTextField("Model", model, { model = it })
-        VoiceTextField("Language (e.g. en-US)", language, { language = it })
-        Text(
-            "Live vendor protocols send Auto, Chinese, English, Japanese, Cantonese or Korean; any other saved tag falls back to Auto at listen time.",
-            style = ShiinaType.Caption, color = c.ink3,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-        vendorLanguageOptions().forEach { (label, tag) ->
-            RadioRow(title = label, subtitle = tag.ifBlank { null }, selected = language == tag, onClick = { language = tag })
-        }
-        Text(
-            "Vendor kind is detected from the endpoint, model and name: a DashScope endpoint or Bailian model is Bailian; a ByteDance endpoint, a Doubao resource id, or a name containing Doubao/volc is Doubao (binary v3); anything else is self-hosted Fun-ASR. Behind a custom Doubao endpoint, include Doubao in the name.",
-            style = ShiinaType.Caption, color = c.ink3,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-        VoiceTextField("API key (stored encrypted)", apiKey, { apiKey = it }, secret = true)
-        if (problem != null) {
-            Text(
-                problem!!,
-                style = ShiinaType.Caption, color = c.bad,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-        }
-    }
-    ListRow(
-        title = "Save provider",
-        subtitle = "Stores the endpoint, model, language and key on this phone",
-        first = true,
-        showIcon = false,
-        chevron = false,
-        onClick = {
-            val problems = VoiceEndpointTest.validationProblems(name, endpoint, model)
-            if (problems.isNotEmpty()) {
-                problem = problems.joinToString(" ")
-            } else {
-                onSave(
-                    initial.copy(
-                        name = name.trim(),
-                        endpoint = endpoint.trim(),
-                        model = model.trim(),
-                        language = language.trim(),
-                        apiKey = apiKey,
-                    )
-                )
-            }
-        },
-    )
-    ListRow(
-        title = "Cancel",
-        showIcon = false,
-        chevron = false,
-        onClick = onCancel,
-    )
 }
 
 /** Named screen for M20 (routes to [SpeechInputRoot]). */
