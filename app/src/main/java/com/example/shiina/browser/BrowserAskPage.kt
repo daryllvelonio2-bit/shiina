@@ -2,6 +2,7 @@ package com.example.shiina.browser
 import com.example.shiina.ui.theme.ShiinaIcons
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,7 +80,10 @@ fun AskBar(
     ) {
         Box(
             modifier = Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
-                .background(colors.fill).padding(horizontal = 12.dp, vertical = 8.dp),
+                .background(colors.fill).padding(horizontal = 12.dp, vertical = 8.dp)
+                // Checklist #23: tapping the field area opens the panel
+                // (page identity + pause) — no separate "Panel" hop needed.
+                .clickable { onOpenPanel() },
         ) {
             BasicTextField(
                 value = draft,
