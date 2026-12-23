@@ -37,6 +37,7 @@ import com.example.shiina.settings.ProviderModelFactory
 import com.example.shiina.settings.ProviderStore
 import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.settings.StoredProvider
+import com.example.shiina.settings.Vendor
 import com.example.shiina.settings.VendorDirectoryRequest
 import com.example.shiina.settings.Vendors
 import com.example.shiina.ui.components.FooterNote
@@ -81,6 +82,13 @@ private class MediaGroup(
     val serviceId: String? = null,
 )
 
+/** Whether a media-only [vendor] serves [ability] (image-only and video-only vendors both qualify). */
+private fun serve(vendor: Vendor, ability: Ability): Boolean = when (ability) {
+    Ability.Image -> vendor.image != null && vendor.video.isEmpty()
+    Ability.Video -> vendor.video.isNotEmpty()
+    else -> false
+}
+
 private sealed interface TryState {
     data object Idle : TryState
     data object Running : TryState
@@ -93,46 +101,45 @@ fun ImageModelPage(
     onBack: () -> Unit,
     onAddProvider: (() -> Unit)? = null,
     onGenerate: (() -> Unit)? = null,
-) {
-    val context = LocalContext.current
-    var picked by remember { mutableStateOf(SettingsPrefs.getImageModel(context)) }
-    var version by remember { mutableStateOf(0) }
-    var keyPageFor by remember { mutableStateOf<String?>(null) }
-    keyPageFor?.let { id ->
-        MediaServiceKeyPage(
-            vendorId = id,
-            onBack = { keyPageFor = null; version++ },
-            onSaved = { keyPageFor = null; version++ },
-        )
-        return
-    }
-    MediaModelPage(
-        title = "Image model",
-        lead = "Pick which model draws for you. The pick here is what tasks and the generate page use.",
-        ability = Ability.Image,
-        groups = remember(context, version, picked) { providerGroups(context, Ability.Image, picked) },
-        services = remember(context, version, picked) { serviceGroups(context, Ability.Image, picked) },
-        picked = picked,
-        onPick = { _, model -> SettingsPrefs.setImageModel(context, model); picked = model },
-        onClear = { SettingsPrefs.setImageModel(context, null); picked = null },
-        tryOne = { group, model -> tryImage(context, group, model) },
-        onVersion = { version++ },
-        onAddProvider = onAddProvider,
-        onAddService = { keyPageFor = it },
-        onDeleteService = { id -> MediaServiceKeys.remove(context, id); version++ },
-        onGenerate = onGenerate,
-        onBack = onBack,
-    )
-}
+) = MediaModelScreen(
+    ability = Ability.Image,
+    title = "Image model",
+    lead = "Pick which model draws for you. The pick here is what tasks and the generate page use.",
+    getPick = { SettingsPrefs.getImageModel(it) },
+    setPick = { c, v -> SettingsPrefs.setImageModel(c, v) },
+    tryLabel = "Try a draw",
+    onBack = onBack, onAddProvider = onAddProvider, onGenerate = onGenerate,
+)
 
 @Composable
 fun VideoModelPage(
     onBack: () -> Unit,
     onAddProvider: (() -> Unit)? = null,
     onGenerate: (() -> Unit)? = null,
+) = MediaModelScreen(
+    ability = Ability.Video,
+    title = "Video model",
+    lead = "Pick which model generates video. Duration, aspect and resolution are chosen per request, not here.",
+    getPick = { SettingsPrefs.getVideoModel(it) },
+    setPick = { c, v -> SettingsPrefs.setVideoModel(c, v) },
+    tryLabel = "Try a clip",
+    onBack = onBack, onAddProvider = onAddProvider, onGenerate = onGenerate,
+)
+
+@Composable
+private fun MediaModelScreen(
+    ability: Ability,
+    title: String,
+    lead: String,
+    getPick: (Context) -> String?,
+    setPick: (Context, String?) -> Unit,
+    tryLabel: String,
+    onBack: () -> Unit,
+    onAddProvider: (() -> Unit)?,
+    onGenerate: (() -> Unit)?,
 ) {
     val context = LocalContext.current
-    var picked by remember { mutableStateOf(SettingsPrefs.getVideoModel(context)) }
+    var picked by remember { mutableStateOf(getPick(context)) }
     var version by remember { mutableStateOf(0) }
     var keyPageFor by remember { mutableStateOf<String?>(null) }
     keyPageFor?.let { id ->
@@ -144,15 +151,16 @@ fun VideoModelPage(
         return
     }
     MediaModelPage(
-        title = "Video model",
-        lead = "Pick which model generates video. Duration, aspect and resolution are chosen per request, not here.",
-        ability = Ability.Video,
-        groups = remember(context, version, picked) { providerGroups(context, Ability.Video, picked) },
-        services = remember(context, version, picked) { serviceGroups(context, Ability.Video, picked) },
+        title = title,
+        lead = lead,
+        ability = ability,
+        tryLabel = tryLabel,
+        groups = remember(context, version, picked) { providerGroups(context, ability, picked) },
+        services = remember(context, version, picked) { serviceGroups(context, ability, picked) },
         picked = picked,
-        onPick = { _, model -> SettingsPrefs.setVideoModel(context, model); picked = model },
-        onClear = { SettingsPrefs.setVideoModel(context, null); picked = null },
-        tryOne = { group, model -> tryVideo(context, group, model) },
+        onPick = { _, model -> setPick(context, model); picked = model },
+        onClear = { setPick(context, null); picked = null },
+        tryOne = { group, model -> tryOne(context, ability, group, model) },
         onVersion = { version++ },
         onAddProvider = onAddProvider,
         onAddService = { keyPageFor = it },
@@ -173,6 +181,7 @@ private fun MediaModelPage(
     onPick: (MediaGroup, String) -> Unit,
     onClear: () -> Unit,
     tryOne: suspend (MediaGroup, String) -> TryState,
+    tryLabel: String,
     onVersion: () -> Unit,
     onAddProvider: (() -> Unit)?,
     onAddService: (String) -> Unit,
@@ -240,7 +249,7 @@ private fun MediaModelPage(
                                         TryState.Running -> "Trying…"
                                         TryState.Ok -> "Answered"
                                         is TryState.Failed -> "Try again"
-                                        TryState.Idle -> if (ability == Ability.Video) "Try a clip" else "Try a draw"
+                                        TryState.Idle -> tryLabel
                                     },
                                     style = ShiinaType.Caption,
                                     color = if (test == TryState.Running) c.ink2 else c.surface,
@@ -291,7 +300,7 @@ private fun MediaModelPage(
                 onAddProvider?.invoke()
             }
             // Only the vendors with no chat endpoint are connected here; Kling is the one.
-            Vendors.all.filter { v -> v.chatUrls.isEmpty() && videoOnly(v, ability) }.forEach { v ->
+            Vendors.all.filter { v -> v.chatUrls.isEmpty() && serve(v, ability) }.forEach { v ->
                 val saved = MediaServiceKeys.keyFor(context, v.id) != null
                 ListRow(
                     v.name,
@@ -345,10 +354,6 @@ private fun ManualModelRow(group: MediaGroup, onUse: (String) -> Unit) {
     }
 }
 
-/** True when this media-only vendor does [ability] (image vendors are not video-only). */
-private fun videoOnly(v: com.example.shiina.settings.Vendor, ability: Ability): Boolean =
-    if (ability == Ability.Image) v.image != null && v.video.isEmpty() else v.video.isNotEmpty()
-
 /** The saved providers that can do [ability], one group each. */
 private fun providerGroups(context: Context, ability: Ability, picked: String?): List<MediaGroup> =
     ProviderStore.load(context).mapNotNull { provider ->
@@ -367,8 +372,7 @@ private fun serviceGroups(context: Context, ability: Ability, picked: String?): 
             else -> v.video.isNotEmpty()
         }
     }.map { v ->
-        val documented = if (ability == Ability.Image) v.imageModels else v.videoModels
-        MediaGroup(v.id, v.name, (documented + listOfNotNull(picked)).distinct(), null, v.id)
+        MediaGroup(v.id, v.name, (Vendors.modelsFor(v, ability) + listOfNotNull(picked)).distinct(), null, v.id)
     }
 
 /**
@@ -377,16 +381,18 @@ private fun serviceGroups(context: Context, ability: Ability, picked: String?): 
  * plus the picked model when it is neither. Never invented.
  */
 private fun modelsFor(provider: StoredProvider, ability: Ability, picked: String?): List<String> {
-    val vendor = Vendors.of(provider)
-    val documented = when {
-        vendor == null -> emptyList()
-        ability == Ability.Image -> vendor.imageModels
-        else -> vendor.videoModels
-    }
+    val documented = Vendors.of(provider)?.let { Vendors.modelsFor(it, ability) }.orEmpty()
     val saved = provider.models
     val base = if (documented.isNotEmpty()) documented else saved
     return (base + saved + listOfNotNull(picked)).filter { it.isNotBlank() }.distinct()
 }
+
+private suspend fun tryOne(context: Context, ability: Ability, group: MediaGroup, model: String): TryState =
+    when (ability) {
+        Ability.Image -> tryImage(context, group, model)
+        Ability.Video -> tryVideo(context, group, model)
+        else -> TryState.Failed("This model has no working client on this phone.")
+    }
 
 private suspend fun tryImage(context: Context, group: MediaGroup, model: String): TryState {
     val port = if (group.serviceId != null) {
@@ -441,6 +447,7 @@ fun MediaServiceKeyPage(vendorId: String, onBack: () -> Unit, onSaved: () -> Uni
     }
     val backend = vendor.video.firstNotNullOfOrNull { VideoBackends.of(it) }
     val official = backend?.defaultBaseUrl ?: vendor.baseUrl.orEmpty()
+    val firstModel = vendor.imageModels.firstOrNull() ?: vendor.videoModels.firstOrNull()
     var key by remember(vendorId) { mutableStateOf(MediaServiceKeys.keyFor(context, vendorId).orEmpty()) }
     var saved by remember(vendorId) { mutableStateOf(false) }
     PlainPage(title = vendor.name, onBack = onBack) {
@@ -480,10 +487,12 @@ fun MediaServiceKeyPage(vendorId: String, onBack: () -> Unit, onSaved: () -> Uni
             "Save",
             onClick = {
                 if (MediaServiceKeys.put(context, vendorId, key.trim())) {
-                    val first = vendor.imageModels.firstOrNull() ?: vendor.videoModels.firstOrNull()
-                    if (first != null) {
-                        if (ability(vendor) == Ability.Image) SettingsPrefs.setImageModel(context, first)
-                        if (ability(vendor) == Ability.Video) SettingsPrefs.setVideoModel(context, first)
+                    firstModel?.let { first ->
+                        when (ability(vendor)) {
+                            Ability.Image -> SettingsPrefs.setImageModel(context, first)
+                            Ability.Video -> SettingsPrefs.setVideoModel(context, first)
+                            else -> Unit
+                        }
                     }
                     saved = true
                     onSaved()
@@ -495,5 +504,5 @@ fun MediaServiceKeyPage(vendorId: String, onBack: () -> Unit, onSaved: () -> Uni
 }
 
 /** The one ability a media-only vendor is connected for here. */
-private fun ability(vendor: com.example.shiina.settings.Vendor): Ability =
+private fun ability(vendor: Vendor): Ability =
     if (vendor.video.isNotEmpty()) Ability.Video else Ability.Image
