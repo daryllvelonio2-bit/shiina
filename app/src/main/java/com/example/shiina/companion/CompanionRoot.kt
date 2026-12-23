@@ -123,6 +123,24 @@ fun CompanionRoot(
             }
         }
 
+        GroupLabel("Transport health")
+        GroupCard {
+            // IMP-163: readiness from live checks only — token present,
+            // host running, bound port, served capabilities. No stored
+            // claims; every row recomputes on (re)entry.
+            @Suppress("UNUSED_EXPRESSION") hostTick
+            val caps = remoteHost?.capabilities()
+            val rows = listOf(
+                "Token" to if (config.token != null) "Ready" else "Not generated",
+                "Host" to if (remoteHost?.running == true) "Running (port ${remoteHost.boundPort})" else "Stopped",
+                "History + console" to if (caps != null) "Served" else "Host not mounted",
+                "LAN bind" to if (config.lanEnabled) "All interfaces (private peers)" else "Loopback only",
+            )
+            rows.forEachIndexed { idx, (label, value) ->
+                ListRow(label, value = value, first = idx == 0, chevron = false)
+            }
+        }
+
         GroupLabel("Status")
         GroupCard {
             Row(
