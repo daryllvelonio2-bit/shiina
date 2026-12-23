@@ -1393,12 +1393,6 @@ fun ShiinaRoot() {
                     Route.Plans -> PlansRoot(
                         onBack = { pop() },
                         threadId = chat.conversationId ?: "local",
-                        onRunNow = { plan: Plan ->
-                            // Real run path: the plan's goal becomes the chat goal.
-                            chat.fillDraft(plan.what)
-                            popToChat()
-                            chat.send()
-                        },
                         onEditFromChat = { plan: Plan ->
                             chat.requestFillDraft(plan.what)
                             popToChat()

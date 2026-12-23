@@ -198,10 +198,10 @@ data class TaskCard(
     val needOptions: List<String> = emptyList(),
     val needPrimary: String? = null,
     val timeMs: Long? = null,
-    /** Answer sources from the live terminal TaskState.Succeeded (core AnswerSources); empty until then. */
+    /** Answer sources from the live terminal TaskState.Succeeded (core AnswerSources); empty until then.
+     *  Read only as the pin-screen pill's "a screen existed" signal (ChatScreen). The visible
+     *  Sources list itself is built from the run's RunEvent.Sources on the run page (#11). */
     val sources: List<AnswerSource> = emptyList(),
-    /** P62: transcript excerpts keyed by observation id (from the run's Observed events); empty on restored cards. */
-    val sourceExcerpts: Map<Int, String> = emptyMap(),
     /** Kept-page host from Turn.keptPage when a restored turn records one; null otherwise. */
     val keptPage: String? = null,
     /** Generated media recorded on the restored turn behind this card; empty live. */
@@ -1128,16 +1128,6 @@ class ChatState(
         return com.example.shiina.core.screen.user.UserScreenMessage.parse(attached.words).words.trim()
     }
 
-    /** P62/P70: this task's answer sources from its RunEvent.Sources (last one wins). */
-    fun sourcesForTask(taskId: String): List<AnswerSource> =
-        tasksById[taskId]?.events?.filterIsInstance<RunEvent.Sources>()?.lastOrNull()?.items.orEmpty()
-
-    /** P70: this task's evidence capsule source (sources event, else last-media fallback). */
-    fun evidenceForTask(taskId: String): EvidenceSource? {
-        val session = tasksById[taskId] ?: return null
-        return evidenceSource(session.events.toList())
-    }
-
     /** P67: user screens attached to this turn's stored text, with stored-note metadata. */
     fun screensForTurn(rawUserText: String): List<MsgScreen> = parseScreenLines(rawUserText)
 
@@ -1159,6 +1149,32 @@ class ChatState(
                 if (t.outcome.isNotBlank()) append("## Shiina\n\n").append(t.outcome).append("\n\n")
             }
         }
+    }
+
+    /**
+     * Checklist #12 adapter: persisted [Turn]s → [com.example.shiina.exporting.ExportMessage]s
+     * for the one-sheet export. Blank user/outcome parts are skipped (same rule as
+     * [exportMarkdown]); `epochMs` is the stored `atMs` when present. Tool steps,
+     * attachment/screenshot names and model stay empty — persisted turns carry none
+     * of those reliably, so the builder simply omits them (never invented).
+     * Redaction is the sheet's job via ExportRedactor, not done here.
+     */
+    fun exportMessages(): List<com.example.shiina.exporting.ExportMessage> {
+        val turns = store.turns(activeId)
+        val out = mutableListOf<com.example.shiina.exporting.ExportMessage>()
+        for (t in turns) {
+            if (t.userText.isNotBlank()) {
+                out += com.example.shiina.exporting.ExportMessage(
+                    role = "user", text = t.userText, epochMs = t.atMs,
+                )
+            }
+            if (t.outcome.isNotBlank()) {
+                out += com.example.shiina.exporting.ExportMessage(
+                    role = "assistant", text = t.outcome, epochMs = t.atMs,
+                )
+            }
+        }
+        return out
     }
 
     fun send() {
@@ -3375,12 +3391,6 @@ class ChatState(
         items[idx] = ChatItem.Task(transform(card).copy(elapsedSeconds = elapsed))
     }
 
-    /** P62: excerpts keyed by observation id, from this run's Observed events (same rule as the run page). */
-    private fun sourceExcerptsOf(session: TaskSession): Map<Int, String> =
-        session.events.filterIsInstance<RunEvent.Observed>()
-            .filter { it.id != 0 }
-            .associateBy({ it.id }, { it.text })
-
     private fun ensureTaskCard(
         session: TaskSession,
         phase: TaskPhase,
@@ -3405,7 +3415,6 @@ class ChatState(
                     needPrimary = needPrimary ?: card.needPrimary,
                     runId = session.runId,
                     sources = session.sources,
-                    sourceExcerpts = sourceExcerptsOf(session),
                     screenshotIds = session.screenshotIds,
                     audios = session.audios,
                     videos = session.videos,
@@ -3427,7 +3436,6 @@ class ChatState(
             timeMs = System.currentTimeMillis(),
             runId = session.runId,
             sources = session.sources,
-            sourceExcerpts = sourceExcerptsOf(session),
             screenshotIds = session.screenshotIds,
             audios = session.audios,
             videos = session.videos,
@@ -3459,7 +3467,6 @@ class ChatState(
                     needPrimary = null,
                     runId = session.runId,
                     sources = session.sources,
-                    sourceExcerpts = sourceExcerptsOf(session),
                     screenshotIds = session.screenshotIds,
                     audios = session.audios,
                     videos = session.videos,
@@ -3586,7 +3593,6 @@ class ChatState(
             needPrimary = need.third.lastOrNull(),
             runId = session.runId,
             sources = session.sources,
-            sourceExcerpts = sourceExcerptsOf(session),
             screenshotIds = session.screenshotIds,
             audios = session.audios,
             videos = session.videos,

@@ -1,6 +1,8 @@
 package com.example.shiina.chat
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -11,13 +13,15 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,21 +35,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,28 +58,42 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.example.shiina.a11y.AnyAppScreenPort
+import com.example.shiina.browser.BrowserStore
+import com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost
+import com.example.shiina.cap.phone.vdisplay.virtualScreenPort
 import com.example.shiina.core.agent.TaskState
 import com.example.shiina.core.run.ManualControl
 import com.example.shiina.core.run.record.RunEvent
+import com.example.shiina.core.screen.uistate.ActionResult
+import com.example.shiina.core.screen.uistate.ScreenPort
+import com.example.shiina.runrecords.RunEventsStore
+import com.example.shiina.ui.ToolLabels
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
-import com.example.shiina.ui.components.ListRow
 import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -94,11 +113,10 @@ fun RunDetailPage(
     state: ChatState,
     taskId: String,
     onBack: () -> Unit,
-    onScreenshot: (ByteArray) -> Unit = {},
 ) {
     val events by state.runEventsFlow(taskId).collectAsState()
     val taskState by state.runStateFlow(taskId).collectAsState()
-    val tools = remember { com.example.shiina.ui.ToolLabels() }
+    val tools = remember { ToolLabels() }
     val (header, steps) = remember(events, taskState) { buildTimeline(events, taskState, toolLabel = tools::label) }
     var zoomPng by remember { mutableStateOf<ByteArray?>(null) }
     // Expanded step details; failed steps start expanded so their output is visible.
@@ -109,7 +127,7 @@ fun RunDetailPage(
     // InteractiveOperationScreen ChatScreen mounts from DeskPill.
     var takeOverVisible by remember { mutableStateOf(false) }
     val mediaCount = events.count { it is RunEvent.Media }
-    val screenshot by androidx.compose.runtime.produceState<ByteArray?>(initialValue = null, taskId, mediaCount) {
+    val screenshot by produceState<ByteArray?>(initialValue = null, taskId, mediaCount) {
         value = if (mediaCount > 0) state.liveScreenshotPng() else null
     }
     PlainPage(title = "Run detail", onBack = onBack) {
@@ -135,7 +153,7 @@ fun RunDetailPage(
         // preview buried in the process record.
         if (screenshot != null) {
             GroupLabel("Screenshot")
-            val bmp = remember(screenshot) { screenshot?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
+            val bmp = remember(screenshot) { screenshot.decodeBitmap() }
             if (bmp != null) {
                 Row(verticalAlignment = Alignment.Top) {
                     Image(
@@ -170,13 +188,11 @@ fun RunDetailPage(
             .associateBy({ it.id }, { it.text })
         // P62: persisted frames back the in-memory pixel store, so frames
         // still resolve after the process (or its pixel cache) is gone.
-        val frameContext = androidx.compose.ui.platform.LocalContext.current
+        val frameContext = LocalContext.current
         val resolveFrame: (Int) -> ByteArray? = { id ->
             val rid = state.runIdFor(taskId)
             SourcePixelStore.get(rid, id)
-                ?: rid?.let {
-                    com.example.shiina.runrecords.RunEventsStore.screenFile(frameContext, it, id)?.readBytes()
-                }
+                ?: rid?.let { RunEventsStore.screenFile(frameContext, it, id)?.readBytes() }
         }
         if (sources.isNotEmpty()) {
             SourceList(
@@ -248,10 +264,14 @@ fun RunDetailPage(
         InteractiveOperationScreen(state = state, onClose = { takeOverVisible = false })
     }
     if (zoomPng != null) {
-        val bmp = remember(zoomPng) { zoomPng?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
+        val bmp = remember(zoomPng) { zoomPng.decodeBitmap() }
         AgentFullscreenDialog(bmp = bmp, awaitingUser = false, onClose = { zoomPng = null })
     }
 }
+
+/** Full decode of recorded PNG bytes (thumbnails use [decodeSampled]). */
+private fun ByteArray?.decodeBitmap(): Bitmap? =
+    this?.let { BitmapFactory.decodeByteArray(it, 0, size) }
 
 @Composable
 private fun DetailStat(label: String, value: String) {
@@ -354,7 +374,7 @@ private fun StepExpandedDetail(
 }
 
 /** Downsampled decode for step thumbnails (full decode only in the viewer). */
-private fun decodeSampled(png: ByteArray, targetPx: Int): android.graphics.Bitmap? {
+private fun decodeSampled(png: ByteArray, targetPx: Int): Bitmap? {
     val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
     android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
     var sample = 1
@@ -442,20 +462,20 @@ fun AgentPip(
     }
     val pipScope = rememberCoroutineScope()
     val tapCount = remember { mutableIntStateOf(0) }
-    val tapJob = remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    val onOpenDetailNow by androidx.compose.runtime.rememberUpdatedState(onOpenDetail)
-    val onCollapsedChangeNow by androidx.compose.runtime.rememberUpdatedState(onCollapsedChange)
-    val collapsedNow by androidx.compose.runtime.rememberUpdatedState(collapsed)
-    val png by androidx.compose.runtime.produceState<ByteArray?>(initialValue = null, awaitingUser) {
+    val tapJob = remember { mutableStateOf<Job?>(null) }
+    val onOpenDetailNow by rememberUpdatedState(onOpenDetail)
+    val onCollapsedChangeNow by rememberUpdatedState(onCollapsedChange)
+    val collapsedNow by rememberUpdatedState(collapsed)
+    val png by produceState<ByteArray?>(initialValue = null, awaitingUser) {
         // Live view: re-capture on an interval while the PiP is composed, not
         // a single frame frozen at first composition.
         while (true) {
             if (!collapsedNow) value = state.liveScreenshotPng()
-            kotlinx.coroutines.delay(2_000L)
+            delay(2_000L)
         }
     }
-    val bmp = remember(png) { png?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
-    androidx.compose.runtime.LaunchedEffect(bmp?.width, bmp?.height, resized) {
+    val bmp = remember(png) { png.decodeBitmap() }
+    LaunchedEffect(bmp?.width, bmp?.height, resized) {
         if (!resized && bmp != null && bmp.width > 0 && bmp.height > 0) {
             // Desktop view: landscape frames (desktop/web) start wide,
             // phone frames tall; height always follows the frame aspect.
@@ -464,7 +484,7 @@ fun AgentPip(
         }
     }
     // Reopening from the collapsed chip always starts windowed.
-    androidx.compose.runtime.LaunchedEffect(collapsed) {
+    LaunchedEffect(collapsed) {
         if (collapsed) fullscreen = false
     }
     val shownWidthDp = (widthDp * pipScale).coerceIn(120f, maxWindowWidthDp)
@@ -499,7 +519,7 @@ fun AgentPip(
                             tapCount.intValue = n
                             tapJob.value?.cancel()
                             tapJob.value = pipScope.launch {
-                                kotlinx.coroutines.delay(350L)
+                                delay(350L)
                                 tapCount.intValue = 0
                                 tapJob.value = null
                                 onOpenDetailNow()
@@ -589,8 +609,8 @@ private fun PipControlButton(
     Surface(
         color = c.surface.copy(alpha = 0.92f), shape = RoundedCornerShape(10.dp),
         shadowElevation = 2.dp,
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge),
-        modifier = Modifier.size(48.dp).clickable(onClick = onClick, role = androidx.compose.ui.semantics.Role.Button),
+        border = BorderStroke(0.5.dp, c.edge),
+        modifier = Modifier.size(48.dp).clickable(onClick = onClick, role = Role.Button),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = description, tint = c.ink, modifier = Modifier.size(18.dp))
@@ -627,98 +647,98 @@ private fun Modifier.rotatedFill(rotationZ: Float): Modifier = layout { measurab
  */
 @Composable
 private fun AgentFullscreenDialog(
-    bmp: android.graphics.Bitmap?,
+    bmp: Bitmap?,
     awaitingUser: Boolean,
     onClose: () -> Unit,
 ) {
     val c = LocalShiinaColors.current
-    val context = androidx.compose.ui.platform.LocalContext.current
-    androidx.compose.runtime.DisposableEffect(Unit) {
+    val context = LocalContext.current
+    DisposableEffect(Unit) {
         val activity = context as? android.app.Activity
         val window = activity?.window
-        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, it.decorView) }
+        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         val wasStatus = controller?.isAppearanceLightStatusBars
         val wasNav = controller?.isAppearanceLightNavigationBars
-        controller?.hide(androidx.core.view.WindowInsetsCompat.Type.statusBars() or
-            androidx.core.view.WindowInsetsCompat.Type.navigationBars())
+        controller?.hide(WindowInsetsCompat.Type.statusBars() or
+            WindowInsetsCompat.Type.navigationBars())
         controller?.systemBarsBehavior =
-            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         onDispose {
-            controller?.show(androidx.core.view.WindowInsetsCompat.Type.statusBars() or
-                androidx.core.view.WindowInsetsCompat.Type.navigationBars())
+            controller?.show(WindowInsetsCompat.Type.statusBars() or
+                WindowInsetsCompat.Type.navigationBars())
             if (wasStatus != null) controller.isAppearanceLightStatusBars = wasStatus
             if (wasNav != null) controller.isAppearanceLightNavigationBars = wasNav
         }
     }
-    androidx.activity.compose.BackHandler { onClose() }
+    BackHandler { onClose() }
     // Same-window overlay (not a Dialog): a Dialog gets its own window, whose
     // sizing and system bars the activity-window handling above cannot reach
     // (that left bars visible and the page behind peeking out at the bottom).
-        // Orientation-aware true full screen: the frame fills the window in
-        // whichever way the phone is held. When the frame's shape and the
-        // phone's orientation disagree the frame turns sideways by itself —
-        // a portrait frame fills a landscape-held phone (and vice versa)
-        // with no tap. The Rotate button stays as a manual toggle back to
-        // the natural fit; physically rotating the phone re-syncs.
-        val config = LocalConfiguration.current
-        val contentLandscape = bmp != null && bmp.width > bmp.height
-        val deviceLandscape =
-            config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val mismatch = bmp != null &&
-            config.orientation != android.content.res.Configuration.ORIENTATION_UNDEFINED &&
-            contentLandscape != deviceLandscape
-        var rotated by remember { mutableStateOf(mismatch) }
-        LaunchedEffect(config.orientation, mismatch) { rotated = mismatch }
-        BoxWithConstraints(
-            Modifier.fillMaxSize().zIndex(10f).background(Color.Black)
-                .border(2.dp, if (awaitingUser) c.warnSolid else Color.Transparent),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (bmp != null) {
-                if (rotated) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(), contentDescription = "Live agent screen, full screen",
-                        contentScale = ContentScale.FillBounds,
-                        modifier = Modifier.fillMaxSize()
-                            .rotatedFill(if (contentLandscape) 90f else -90f),
-                    )
-                } else {
-                    Image(
-                        bitmap = bmp.asImageBitmap(), contentDescription = "Live agent screen, full screen",
-                        contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
-                    )
-                }
+    // Orientation-aware true full screen: the frame fills the window in
+    // whichever way the phone is held. When the frame's shape and the
+    // phone's orientation disagree the frame turns sideways by itself —
+    // a portrait frame fills a landscape-held phone (and vice versa)
+    // with no tap. The Rotate button stays as a manual toggle back to
+    // the natural fit; physically rotating the phone re-syncs.
+    val config = LocalConfiguration.current
+    val contentLandscape = bmp != null && bmp.width > bmp.height
+    val deviceLandscape =
+        config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val mismatch = bmp != null &&
+        config.orientation != android.content.res.Configuration.ORIENTATION_UNDEFINED &&
+        contentLandscape != deviceLandscape
+    var rotated by remember { mutableStateOf(mismatch) }
+    LaunchedEffect(config.orientation, mismatch) { rotated = mismatch }
+    Box(
+        Modifier.fillMaxSize().zIndex(10f).background(Color.Black)
+            .border(2.dp, if (awaitingUser) c.warnSolid else Color.Transparent),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bmp != null) {
+            if (rotated) {
+                Image(
+                    bitmap = bmp.asImageBitmap(), contentDescription = "Live agent screen, full screen",
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier.fillMaxSize()
+                        .rotatedFill(if (contentLandscape) 90f else -90f),
+                )
             } else {
-                Text(
-                    "No agent screen frame yet.",
-                    style = ShiinaType.Body, color = Color.White,
+                Image(
+                    bitmap = bmp.asImageBitmap(), contentDescription = "Live agent screen, full screen",
+                    contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
                 )
             }
-            AnimatedVisibility(
-                visible = mismatch && !rotated,
-                enter = fadeIn() + scaleIn(),
-                exit = fadeOut() + scaleOut(),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp),
-            ) {
-                RotateScreenButton("Rotate", animated = true) { rotated = true }
-            }
-            AnimatedVisibility(
-                visible = rotated,
-                enter = fadeIn() + scaleIn(),
-                exit = fadeOut() + scaleOut(),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp),
-            ) {
-                RotateScreenButton("Rotate back", animated = false) { rotated = false }
-            }
-            // Restore: the only way back (besides system Back). Tapping the
-            // frame itself does nothing — it must never open the run detail.
-            Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
-                PipControlButton(
-                    icon = ShiinaIcons.Minimize,
-                    description = "Exit full screen",
-                ) { onClose() }
-            }
+        } else {
+            Text(
+                "No agent screen frame yet.",
+                style = ShiinaType.Body, color = Color.White,
+            )
         }
+        AnimatedVisibility(
+            visible = mismatch && !rotated,
+            enter = fadeIn() + scaleIn(),
+            exit = fadeOut() + scaleOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp),
+        ) {
+            RotateScreenButton("Rotate", animated = true) { rotated = true }
+        }
+        AnimatedVisibility(
+            visible = rotated,
+            enter = fadeIn() + scaleIn(),
+            exit = fadeOut() + scaleOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp),
+        ) {
+            RotateScreenButton("Rotate back", animated = false) { rotated = false }
+        }
+        // Restore: the only way back (besides system Back). Tapping the
+        // frame itself does nothing — it must never open the run detail.
+        Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+            PipControlButton(
+                icon = ShiinaIcons.Minimize,
+                description = "Exit full screen",
+            ) { onClose() }
+        }
+    }
 }
 
 /** Animated rotate affordance for the full-screen agent view. */
@@ -734,7 +754,7 @@ private fun RotateScreenButton(label: String, animated: Boolean, onClick: () -> 
     Surface(
         color = c.surface.copy(alpha = 0.92f), shape = RoundedCornerShape(50.dp),
         shadowElevation = 4.dp,
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, c.edge),
+        border = BorderStroke(0.5.dp, c.edge),
         modifier = Modifier.clickable(onClick = onClick),
     ) {
         Row(
@@ -757,7 +777,7 @@ fun ClosedPipChip(awaitingUser: Boolean, onReopen: () -> Unit, modifier: Modifie
     val c = LocalShiinaColors.current
     Surface(
         color = c.surface, shape = CircleShape, shadowElevation = 4.dp,
-        border = androidx.compose.foundation.BorderStroke(1.dp, if (awaitingUser) c.warnSolid else c.edge),
+        border = BorderStroke(1.dp, if (awaitingUser) c.warnSolid else c.edge),
         modifier = modifier.size(28.dp).clickable { onReopen() },
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -810,13 +830,13 @@ fun InteractiveOperationScreen(
 ) {
     val running = state.runningTaskCard() ?: return
     val c = LocalShiinaColors.current
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     // P61: live run state, to tell a user-initiated takeover (ManualControl
     // only) apart from an agent-requested one (WaitingTakeover parks the
     // loop on RunInput.HandBack, resolved via ChatState.resolveNeed).
     val runState by state.runStateFlow(running.id).collectAsState()
     val waitingTakeover = runState is TaskState.WaitingTakeover
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = rememberCoroutineScope()
     var typeText by remember { mutableStateOf("") }
     var resultLine by remember { mutableStateOf<String?>(null) }
     var injecting by remember { mutableStateOf(false) }
@@ -824,13 +844,13 @@ fun InteractiveOperationScreen(
     // start coroutine, so poll briefly until it appears instead of freezing
     // a null read at first composition.
     var manual by remember(running.id) { mutableStateOf(state.runningManualControl() ?: state.manualControlFor(running.id)) }
-    androidx.compose.runtime.LaunchedEffect(running.id) {
+    LaunchedEffect(running.id) {
         while (manual == null) {
-            kotlinx.coroutines.delay(1_000L)
+            delay(1_000L)
             manual = state.runningManualControl() ?: state.manualControlFor(running.id)
         }
     }
-    val mcState by androidx.compose.runtime.produceState(
+    val mcState by produceState(
         initialValue = ManualControl.State.Automatic, manual,
     ) {
         val m = manual
@@ -864,18 +884,18 @@ fun InteractiveOperationScreen(
     // which dies with this composition.
     val manualForDispose = manual
     val sessionForDispose = session
-    androidx.compose.runtime.DisposableEffect(manualForDispose, sessionForDispose) {
+    DisposableEffect(manualForDispose, sessionForDispose) {
         onDispose {
             val m = manualForDispose
             val s = sessionForDispose
             if (m != null && s != null) {
                 s.cancel()
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+                CoroutineScope(Dispatchers.Default)
                     .launch { runCatching { m.end(s) { true } } }
             }
         }
     }
-    androidx.activity.compose.BackHandler { handBack { onClose() } }
+    BackHandler { handBack { onClose() } }
 
     Box(modifier.fillMaxSize().background(c.bg)) {
         Column(Modifier.fillMaxSize().padding(20.dp)) {
@@ -888,41 +908,41 @@ fun InteractiveOperationScreen(
             // only while this screen's session owns Manual; in Automatic
             // they are refused with a hint (the Tap centre button below
             // stays as the labelled fallback when no frame is readable).
-            val touchPng by androidx.compose.runtime.produceState<ByteArray?>(initialValue = null, running.id) {
+            val touchPng by produceState<ByteArray?>(initialValue = null, running.id) {
                 while (true) {
                     value = state.liveScreenshotPng()
-                    kotlinx.coroutines.delay(2_000L)
+                    delay(2_000L)
                 }
             }
-            val touchBmp = remember(touchPng) { touchPng?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
-            val manualNow by androidx.compose.runtime.rememberUpdatedState(manual)
-            val sessionNow by androidx.compose.runtime.rememberUpdatedState(session)
-            val isManualNow by androidx.compose.runtime.rememberUpdatedState(isManual)
-            val injectingNow by androidx.compose.runtime.rememberUpdatedState(injecting)
+            val touchBmp = remember(touchPng) { touchPng.decodeBitmap() }
+            val manualNow by rememberUpdatedState(manual)
+            val sessionNow by rememberUpdatedState(session)
+            val isManualNow by rememberUpdatedState(isManual)
+            val injectingNow by rememberUpdatedState(injecting)
             // The port + pixel size matching the preview's source (the same
             // priority as ChatState.liveScreenshotPng): Shiina's virtual
             // display, then the built-in browser page, then the main screen.
             // Fractions map into that source's pixels, so a touch lands where
             // the user tapped on the picture actually shown.
-            fun previewPortAndSize(): Triple<com.example.shiina.core.screen.uistate.ScreenPort, Int, Int> {
-                val host = com.example.shiina.cap.phone.vdisplay.VirtualDisplayHost.of(context)
+            fun previewPortAndSize(): Triple<ScreenPort, Int, Int> {
+                val host = VirtualDisplayHost.of(context)
                 if (host.displayId.value > 0) {
                     return Triple(
-                        com.example.shiina.cap.phone.vdisplay.virtualScreenPort(context),
+                        virtualScreenPort(context),
                         host.width, host.height,
                     )
                 }
                 val bmp = touchBmp
-                val tab = runCatching { com.example.shiina.browser.BrowserStore.of(context).currentTab }.getOrNull()
+                val tab = runCatching { BrowserStore.of(context).currentTab }.getOrNull()
                 if (tab != null && tab.url.value.isNotBlank()) {
                     val wv = tab.webView
                     val w = wv?.width?.takeIf { it > 0 } ?: bmp?.width ?: context.resources.displayMetrics.widthPixels
                     val h = wv?.height?.takeIf { it > 0 } ?: bmp?.height ?: context.resources.displayMetrics.heightPixels
-                    return Triple(com.example.shiina.browser.BrowserStore.of(context).webPort, w, h)
+                    return Triple(BrowserStore.of(context).webPort, w, h)
                 }
                 val metrics = context.resources.displayMetrics
                 return Triple(
-                    com.example.shiina.a11y.AnyAppScreenPort(context),
+                    AnyAppScreenPort(context),
                     bmp?.width?.takeIf { it > 0 } ?: metrics.widthPixels,
                     bmp?.height?.takeIf { it > 0 } ?: metrics.heightPixels,
                 )
@@ -945,13 +965,11 @@ fun InteractiveOperationScreen(
                     val r = m.userInput(s) {
                         if (longPress) port.longPressXY(x, y, 800L) else port.tapXY(x, y)
                     }
-                    resultLine = when (r) {
-                        null -> "Not sent: manual control was lost (the agent has the phone again). Nothing was touched."
-                        is com.example.shiina.core.screen.uistate.ActionResult.Ok ->
-                            if (longPress) "Long-press sent." else "Tap sent."
-                        is com.example.shiina.core.screen.uistate.ActionResult.Failed ->
-                            "${if (longPress) "Long-press" else "Tap"} failed: ${r.reason}"
-                    }
+                    val past = if (longPress) "Long-press" else "Tap"
+                    resultLine = manualResultLine(r,
+                        nullLine = "Not sent: manual control was lost (the agent has the phone again). Nothing was touched.",
+                        okLine = "$past sent.",
+                        failedLine = { result -> "$past failed: ${result.reason}" })
                     injecting = false
                 }
             }
@@ -1067,11 +1085,10 @@ fun InteractiveOperationScreen(
                                 val (port, wPx, hPx) = previewPortAndSize()
                                 port.tapXY(wPx / 2, hPx / 2)
                             } else null
-                            resultLine = when (r) {
-                                null -> "Not sent: manual control was lost (the agent has the phone again). Nothing was tapped."
-                                is com.example.shiina.core.screen.uistate.ActionResult.Ok -> "Tap sent."
-                                is com.example.shiina.core.screen.uistate.ActionResult.Failed -> "Tap failed: ${r.reason}"
-                            }
+                            resultLine = manualResultLine(r,
+                                nullLine = "Not sent: manual control was lost (the agent has the phone again). Nothing was tapped.",
+                                okLine = "Tap sent.",
+                                failedLine = { result -> "Tap failed: ${result.reason}" })
                             injecting = false
                         }
                     }.padding(8.dp),
@@ -1097,13 +1114,11 @@ fun InteractiveOperationScreen(
                             val r = if (m != null && s != null) m.userInput(s) {
                                 previewPortAndSize().first.typeText(null, null, toType)
                             } else null
-                            resultLine = when (r) {
-                                null -> "Not typed: manual control was lost (the agent has the phone again). Nothing was typed."
-                                is com.example.shiina.core.screen.uistate.ActionResult.Ok -> "Typed."
-                                is com.example.shiina.core.screen.uistate.ActionResult.Failed ->
-                                    "Type failed: ${r.reason}${r.hint?.let { " — $it" } ?: ""}"
-                            }
-                            if (r is com.example.shiina.core.screen.uistate.ActionResult.Ok) typeText = ""
+                            resultLine = manualResultLine(r,
+                                nullLine = "Not typed: manual control was lost (the agent has the phone again). Nothing was typed.",
+                                okLine = "Typed.",
+                                failedLine = { result -> "Type failed: ${result.reason}${result.hint?.let { " — $it" } ?: ""}" })
+                            if (r is ActionResult.Ok) typeText = ""
                             injecting = false
                         }
                     }.padding(8.dp),
@@ -1139,4 +1154,16 @@ fun InteractiveOperationScreen(
             }
         }
     }
+}
+
+/** Feedback for a manual `userInput` attempt; each caller keeps its own verb/wording. */
+private fun manualResultLine(
+    result: ActionResult?,
+    nullLine: String,
+    okLine: String,
+    failedLine: (ActionResult.Failed) -> String,
+): String = when (result) {
+    null -> nullLine
+    is ActionResult.Ok -> okLine
+    is ActionResult.Failed -> failedLine(result)
 }

@@ -2,7 +2,10 @@ package com.example.shiina.tasks
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,6 +45,7 @@ import com.example.shiina.core.trigger.newPlanDraft
 import com.example.shiina.core.trigger.toCopyPlanDraft
 import com.example.shiina.core.trigger.toPlanDraft
 import com.example.shiina.core.trigger.upcoming
+import com.example.shiina.keepalive.LocalScheduleAdmin
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
 import com.example.shiina.ui.components.PlainPage
@@ -69,10 +73,12 @@ internal fun askShiinaPlanPrompt(description: String): String =
         "Plan I want: ${description.trim()}"
 
 /**
- * Plan editor (P182/P183): "what" + "when", plus More options.
- * New plans first choose "Set it myself" (the form below) or "Ask Shiina"
- * ([askShiinaPlanPrompt]); editing/copying always uses the form, with any
- * non-default advanced values already expanded under More options.
+ * Plan editor: "what" + "when", plus Show all fields.
+ * New plans open on "Ask Shiina" ([askShiinaPlanPrompt]) as the primary
+ * entry — one line in, Shiina creates the plan in chat with schedule_task;
+ * "Set it myself" reveals the manual form below. Editing/copying always
+ * uses the form, with any non-default advanced values already expanded
+ * under Show all fields.
  *
  * Built directly on core [PlanDraft] / [editedTrigger] so preview and save
  * share one conversion rule (core PlanEditor contract). Only controls backed
@@ -131,8 +137,12 @@ fun PlanEditorDialog(
     var windowEnd by remember(initial) { mutableStateOf(initial.windowEnd) }
     var preauthorizedCall by remember(initial) { mutableStateOf(initial.preauthorizedCallNumber) }
     var error by remember { mutableStateOf<String?>(null) }
-    // New-plan choice only; askText is the plain-language plan for Shiina to create.
-    var askMode by remember { mutableStateOf(false) }
+    // New plans open on Ask Shiina (the 1-line primary entry); the manual
+    // form is the "Set it myself" alternative. Editing/copying has no Ask
+    // mode, so it always opens the form.
+    var askMode by remember(existing?.id, copying?.id, onAskShiina != null) {
+        mutableStateOf(onAskShiina != null && existing == null && copying == null)
+    }
     var askText by remember { mutableStateOf("") }
     // Advanced fields stay collapsed for a plain new plan, but open for an
     // existing/copied plan that already uses any of them.
@@ -194,9 +204,9 @@ fun PlanEditorDialog(
                     Text("How do you want to set this up?", style = ShiinaType.Label, color = c.ink2)
                     Spacer(Modifier.height(6.dp))
                     Row {
-                        SelectChip("Set it myself", selected = !askMode, onClick = { askMode = false })
-                        Spacer(Modifier.width(6.dp))
                         SelectChip("Ask Shiina", selected = askMode, onClick = { askMode = true })
+                        Spacer(Modifier.width(6.dp))
+                        SelectChip("Set it myself", selected = !askMode, onClick = { askMode = false })
                     }
                     Spacer(Modifier.height(14.dp))
                 }
@@ -294,8 +304,8 @@ fun PlanEditorDialog(
                         modifier = Modifier.fillMaxWidth().clickable { showMore = !showMore }.padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("More options", style = ShiinaType.Label, color = c.ink2, modifier = Modifier.weight(1f))
-                        Text(if (showMore) "Hide" else "Show", style = ShiinaType.Caption, color = c.accent)
+                        Text("Show all fields", style = ShiinaType.Label, color = c.ink2, modifier = Modifier.weight(1f))
+                        Text(if (showMore) "Hide fields" else "Show", style = ShiinaType.Caption, color = c.accent)
                     }
                     if (showMore) {
                         Text("Timezone", style = ShiinaType.Caption, color = c.ink3)
@@ -420,15 +430,21 @@ fun PlanEditorDialog(
 }
 
 /**
- * Plans root (P181/P185/P186): grouped Enabled / One-time / Disabled rows with
+ * Plans root: grouped Enabled / One-time / Disabled rows with
  * what/when/last-result/next-run, pause/resume (honest via core canToggle),
  * copy, delete (confirm), edit, run-history (last 10), overdue labels, and
  * readiness rows with Settings intents.
  *
- * Run-now is callback-only: when [onRunNow] is null the button is disabled
- * with a "not connected" note — this screen never executes a plan itself.
+ * Run now goes through the shared trigger runtime
+ * ([LocalScheduleAdmin.runNow]): it claims a window and dispatches via the
+ * registered handler (reminders post their notification, goals start the
+ * task service), so condition/idle/execution-window semantics and the
+ * history ledger behave exactly as a due fire. The outcome is reported
+ * plainly (started / already running / could not start) — never faked.
+ * [onRunNow], when non-null, overrides that path (host seam); the shipped
+ * mount passes null and uses the runtime path.
  * [onEditFromChat] is invoked from the row menu ("Edit from chat") so the
- * host can open the same plan inside the originating conversation (P187).
+ * host can open the same plan inside the originating conversation.
  */
 @Composable
 fun PlansRoot(
@@ -499,7 +515,7 @@ fun PlansRoot(
                 Column(Modifier.padding(16.dp)) {
                     Text("No plans yet.", style = ShiinaType.Body, color = c.ink2)
                     Spacer(Modifier.height(6.dp))
-                    Text("Create one above. Plans run through the chat runner when due; until the host wires it, due plans are only recorded.",
+                    Text("Create one above. Plans run through the chat runner when due and can also be run now from each row.",
                         style = ShiinaType.Caption, color = c.ink3)
                 }
             }
@@ -518,8 +534,22 @@ fun PlansRoot(
                             PlanRow(
                                 plan = plan,
                                 nowMs = nowMs,
-                                onRunNow = onRunNow?.let { cb ->
-                                    { cb(plan); notice = "Run requested — dispatch is the host runner's job." }
+                                onRunNow = {
+                                    val override = onRunNow
+                                    if (override != null) {
+                                        override(plan)
+                                        notice = "Run requested."
+                                    } else {
+                                        val window = runCatching {
+                                            LocalScheduleAdmin.runNow(context, plan.id)
+                                        }.getOrNull()
+                                        notice = when {
+                                            window != null -> "Started — “${plan.title.take(60)}” is running now. Its next scheduled time is unchanged."
+                                            LocalScheduleAdmin.get(context, plan.id) == null -> "This plan no longer exists."
+                                            else -> "Could not start it now — it may already be running, or the runner refused. Its schedule is unchanged; try again in a moment."
+                                        }
+                                        if (window != null) refresh()
+                                    }
                                 },
                                 onToggle = { enabled ->
                                     val ok = PlanStore.setEnabled(context, plan.id, enabled)
@@ -541,7 +571,7 @@ fun PlansRoot(
         Spacer(Modifier.height(12.dp))
         ShiinaButton(text = "New plan", onClick = { creating = true })
         Text(
-            "Alarms may not run on time if exact alarms or unrestricted battery are off (see Readiness above). Overdue plans are marked and catch up once when the runner is wired.",
+            "Alarms may not run on time if exact alarms or unrestricted battery are off (see Readiness above). Overdue plans are marked and catch up once when due.",
             style = ShiinaType.Caption, color = c.ink3,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
@@ -581,7 +611,7 @@ fun PlansRoot(
             text = {
                 Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
                     if (plan.history.isEmpty()) {
-                        Text("No stored runs yet. Results appear here after the host runner reports them.",
+                        Text("No stored runs yet. Results appear here after a run finishes.",
                             style = ShiinaType.Caption, color = c.ink3)
                     } else {
                         plan.history.take(10).forEach { rec ->
@@ -608,6 +638,7 @@ private fun PlanDivider() {
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlanRow(
     plan: Plan,
@@ -645,27 +676,21 @@ private fun PlanRow(
             }
             ShiinaSwitch(checked = plan.isEnabled, onCheckedChange = onToggle)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // Actions wrap (#14c, IMP-069): six TextButtons in one Row clipped
+        // off-screen on narrow phones. FlowRow keeps every action reachable;
+        // none is dropped — the set is identical, only the layout wraps.
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             TextButton(onClick = onEdit) { Text("Edit", color = c.ink2) }
-            TextButton(
-                enabled = onRunNow != null,
-                onClick = { onRunNow?.invoke() },
-            ) {
-                Text(
-                    "Run now",
-                    color = if (onRunNow != null) c.accent else c.ink3,
-                )
-            }
+            TextButton(onClick = { onRunNow?.invoke() }) { Text("Run now", color = c.accent) }
             TextButton(onClick = onHistory) { Text("History", color = c.ink2) }
             TextButton(onClick = onCopy) { Text("Copy", color = c.ink2) }
             if (onEditFromChat != null) {
                 TextButton(onClick = onEditFromChat) { Text("Edit from chat", color = c.ink2) }
             }
-            Spacer(Modifier.weight(1f))
             TextButton(onClick = onDelete) { Text("Delete", color = c.bad) }
-        }
-        if (onRunNow == null) {
-            Text("Run now is not connected yet.", style = ShiinaType.Caption, color = c.ink3)
         }
     }
 }

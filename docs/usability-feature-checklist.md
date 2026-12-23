@@ -181,13 +181,13 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none.
   - Priority: Low — addressed.
 
-- [ ] 11. Sources — `SourceScreen` (`chat/SourceScreen.kt`, shown from chat tool output)
+- [x] 11. Sources — `SourceScreen`/`SourceList` (`chat/SourceScreen.kt`, shown from chat tool output)  <!-- done: merge #11; already-minimal read-only viewer (thumbnail list → full-screen zoom, no inputs) simplified in place by deleting the dead parallel plumbing in ChatModels.kt: `sourcesForTask`/`evidenceForTask` had zero callers (the capsule builds evidence inline in resultReport; the run page reads RunEvent.Sources directly), and `TaskCard.sourceExcerpts` + `sourceExcerptsOf` were written at every card construction but read nowhere — the run page builds its excerpts from RunEvent.Observed itself. `TaskCard.sources` kept: its only reader is ChatScreen.kt:560's pin-screen-pill "a screen existed" check, now documented as such. Flow unchanged: core AnswerSources → RunEvent.Sources on the record → capsule (ChatEvidence) opens RunDetailPage → SourceList/SourceScreen rows (place/title/step, transcript excerpt only when no pixels held, downsampled thumbnails via SourcePixelStore → pinch/drag/double-tap zoom, undecodable shows an honest message); no new persistence keys/formats, no core change -->
   - Purpose: view the screenshot evidence behind a step.
   - Current flow: thumbnail list → full-screen zoom (`SourceZoomDialog`), pinch/drag, Close; undecodable images show an honest message.
-  - Friction: none found; view-only with one gesture model.
-  - 1-step candidate: already minimal — leave alone; evidence viewing needs no choices.
+  - Friction: none remaining; view-only with one gesture model. The only duplication was dead state plumbing on the task card pointing at the same sources the run page already reads — deleted.
+  - 1-step candidate: done — already minimal; leave alone beyond the in-place cleanup.
   - Risk/decision needed: none.
-  - Priority: Low — read-only surface.
+  - Priority: Low — addressed.
 
 - [ ] 12. Export conversation — `ReportExportMenu`/`ExportConversationDialog`/`ExportPreviewDialog` (`exporting/`)
   - Purpose: share a conversation/report as a file.
@@ -207,13 +207,13 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: blank-name validation (1–N chars, no braces) is real — keep it in the merged form.
   - Priority: Med — daily-driver surface with small but constant friction.
 
-- [ ] 14. Plans (scheduled tasks) — `Route.Plans` → `PlansRoot` (`tasks/Plans.kt`)
+- [x] 14. Plans (scheduled tasks) — `Route.Plans` → `PlansRoot` (`tasks/Plans.kt`)  <!-- done: 2026-12-23, local uncommitted diff — CI pending; (a) new-plan dialog opens on Ask Shiina (1-line prompt → schedule_task in chat) as the primary entry, manual form behind "Set it myself"; "More options" renamed "Show all fields"/"Hide fields" and stays auto-expanded when any advanced value is non-default (condition/cooldown/execution window/idle/preauthorized call/non-default zone); every field, the live preview, and the save path (editedTrigger → PlanStore.upsert → PlanScheduler.rearm) are unchanged; (b) Run now wired through LocalScheduleAdmin.runNow (claims a window, dispatches via the registered handler — reminders post notifications, goals start TaskService; condition/idle/execution-window handling matches a due fire) with honest outcome text, replacing the disabled "not connected yet" dead-end and the old chat-draft path that bypassed the ledger (ShiinaApp mount passes onRunNow=null; the param remains as a host override seam); stale "until host wires it" empty/footer/history copy corrected; (c) row actions wrap in FlowRow (IMP-069 clip fix) with all six actions kept; delete-with-explicit-confirm and verbatim core validation errors ("Cannot save: <reason>") preserved; no new persistence keys/formats, no core/store change. Deferred: date/time pickers (IMP-099) and calendar/dry-run views (IMP-183) are separate to-do items, untouched here -->
   - Purpose: run a task on a schedule or condition.
-  - Current flow: "Ask Shiina" (one text box, examples) or manual editor dialog with ~15 fields: first run, every-minutes, weekdays, times, timezone, condition, throttle, preauthorized call number, run-window from/to, window timezone, wait-until-idle; list rows offer Edit/Run now/History/Copy/"Edit from chat".
-  - Friction: two-step→one duplication — the manual form re-asks everything the one-line prompt already captures; the form exposes every advanced knob at once; "Run now is not connected yet" is a dead-end action.
-  - 1-step candidate: make the one-line prompt primary (parse → confirm summary → Save), with the full field set behind one "Advanced" expansion; wire or hide "Run now".
-  - Risk/decision needed: conditions/windows/idle gates are safety features — they must survive as options, just not as the opening screen.
-  - Priority: High — the single most field-heavy editor in the app.
+  - Current flow: "Ask Shiina" (one text box, examples) is the primary new-plan entry; "Set it myself" opens the manual editor (what/when visible, advanced fields behind "Show all fields", auto-expanded when a plan already uses them); list rows offer Edit/Run now/History/Copy/"Edit from chat"/Delete, wrapped so all actions stay reachable on narrow phones.
+  - Friction: none remaining in this pass — the 1-line path is primary, advanced knobs survive as options (not the opening screen), and Run now really runs through the trigger runtime instead of a dead-end note.
+  - 1-step candidate: done — Ask-first entry, advanced behind one expansion, Run now wired or honestly reported.
+  - Risk/decision needed: conditions/windows/idle gates survive as options, just not as the opening screen — preserved; date/time pickers and calendar views remain deferred (IMP-099/IMP-183).
+  - Priority: High — addressed.
 
 - [ ] 15. Workers list — `Route.Workers` → `WorkersRoot` (`chat/WorkersPage.kt`)
   - Purpose: manage named background workers.
