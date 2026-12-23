@@ -433,8 +433,5 @@ class AutoBackupReceiver : android.content.BroadcastReceiver() {
     }
 }
 
-
-[tool argument clipped when replayed: middle omitted]
-
-erred. Zeroing arrays: best-effort (Kotlin Strings are immutable). */
+/** Zeroing arrays: best-effort (Kotlin Strings are immutable). */
 private fun CharArray.wipe() { fill('\u0000') }

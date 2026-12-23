@@ -26,9 +26,9 @@ class CompanionPage186Test {
         },
         serverVersion = "test",
         companion = object : RemoteCompanion {
-            override fun conversations(limit: Int) = emptyList()
+            override fun conversations(limit: Int): List<RemoteConversation> = emptyList()
             override fun conversation(id: String, from: Int, limit: Int): RemoteConversationPage? = null
-            override fun running() = emptyList()
+            override fun running(): List<RemoteRunning> = emptyList()
         },
         protocol = null,
     )

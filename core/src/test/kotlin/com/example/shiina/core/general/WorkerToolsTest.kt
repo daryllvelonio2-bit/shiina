@@ -93,8 +93,8 @@ class WorkerToolsTest {
         )
     }
 
-    private fun JsonObject.s(k: String) = this[k]!!.jsonPrimitive.content
-    private fun JsonObject.b(k: String) = this[k]!!.jsonPrimitive.content.toBoolean()
+    private fun com.example.shiina.core.tool.ToolExecution.s(k: String) = content[k]!!.jsonPrimitive.content
+    private fun com.example.shiina.core.tool.ToolExecution.b(k: String) = content[k]!!.jsonPrimitive.content.toBoolean()
 
     @Test fun asksAndSendsWhenAllowedThisTime() {
         val workers = FakeWorkers(WorkerPort.Info("w1", "coder", "Use when coding", allowAuto = false))
