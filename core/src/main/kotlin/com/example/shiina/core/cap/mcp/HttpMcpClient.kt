@@ -174,7 +174,7 @@ class HttpMcpEndpoint private constructor(
         suspend fun connect(
             serverId: String,
             url: String,
-            http: OkHttpClient = OkHttpClient(),
+            http: OkHttpClient = com.example.shiina.core.net.NetProxy.shared.client(),
             headers: Map<String, String> = emptyMap(),
             timeoutSec: Int = 60,
             clientName: String = "Shiina",
