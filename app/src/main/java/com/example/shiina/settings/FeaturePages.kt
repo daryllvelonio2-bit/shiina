@@ -191,10 +191,7 @@ fun FeaturePage(
         Feature.SKILLS -> SkillsRoot(onBack, onDraftFromChat = onDraftFromChat)
         Feature.PERSONA -> PersonaPage(context, state, onBack)
         Feature.MEMORY -> MemoryRoot(onBack)
-        Feature.PROXY -> TextPrefPage(
-            title = Feature.PROXY, hint = "https://host:port", current = SettingsPrefs.getNetworkProxy(context),
-            onSave = { SettingsPrefs.setNetworkProxy(context, it) }, onBack = onBack,
-        )
+        Feature.PROXY -> NetworkProxyPage(context, onBack)
         // Checklist #79: one pace owner — the pace-only Phone operations
         // page (global radios + per-app section, phoneops/PhoneOpsRoot).
         // PACE stays a resolvable alias key so saved stacks / deep links
@@ -454,18 +451,61 @@ private fun PersonaPage(context: Context, state: SettingsState, onBack: () -> Un
     }
 }
 
+/**
+ * Checklist #78: the one Network proxy editor. Before: the generic
+ * text-pref page accepted any text, so a malformed address was sealed
+ * verbatim and then silently ignored downstream (NetProxy parses to
+ * null = no proxy). Now the field is validated with the same parser
+ * the runtime uses ([com.example.shiina.core.net.ProxyAddress.valid]):
+ * a non-blank value that does not parse cannot be saved, and the
+ * error says why. Blank saves as clear (same as the old Clear button).
+ * Storage is unchanged: [SettingsPrefs.setNetworkProxy] (sealed
+ * snapshot + NetProxy.changed() pool eviction) — no new keys/formats.
+ * The field stays plain text while editing (the user is typing the
+ * whole URL, credentials included); the Advanced hub row shows the
+ * credential-free display form instead (see proxyRowValue).
+ */
 @Composable
-private fun TextPrefPage(title: String, hint: String, current: String?, onSave: (String?) -> Unit, onBack: () -> Unit) {
-    var value by remember { mutableStateOf(current ?: "") }
-    PlainPage(title = title, onBack = onBack) {
-        GroupCard { PrefTextField(hint, value) { value = it } }
-        Spacer(Modifier.height(12.dp))
-        ShiinaButton("Save", { onSave(value) }, large = false)
-        if (current != null) {
-            Spacer(Modifier.height(8.dp))
-            ShiinaButton("Clear", { onSave(null); value = "" }, large = false)
+private fun NetworkProxyPage(context: Context, onBack: () -> Unit) {
+    var value by remember { mutableStateOf(SettingsPrefs.getNetworkProxy(context) ?: "") }
+    var saved by remember { mutableStateOf(SettingsPrefs.getNetworkProxy(context)) }
+    val trimmed = value.trim()
+    val valid = com.example.shiina.core.net.ProxyAddress.valid(trimmed)
+    PlainPage(title = Feature.PROXY, onBack = onBack) {
+        GroupCard {
+            com.example.shiina.ui.components.LabeledField(
+                "Proxy address (e.g. http://host:port)",
+                value,
+                { value = it },
+                monospace = true,
+            )
         }
-        FooterNote("Saved on this device.")
+        if (!valid) {
+            Text(
+                "Not a valid proxy address. Use scheme://host:port — http, https, socks5 or socks5h, " +
+                    "with your username and password before the @ if the proxy needs them.",
+                style = ShiinaType.Caption, color = LocalShiinaColors.current.bad,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        ShiinaButton("Save", {
+            SettingsPrefs.setNetworkProxy(context, trimmed.ifBlank { null })
+            saved = trimmed.ifBlank { null }
+        }, enabled = valid, large = false)
+        if (saved != null) {
+            Spacer(Modifier.height(8.dp))
+            ShiinaButton("Clear", {
+                SettingsPrefs.setNetworkProxy(context, null)
+                value = ""
+                saved = null
+            }, large = false)
+        }
+        FooterNote(
+            "Saved on this device; applies to model and web requests. " +
+                "Addresses on this phone or your local network always connect directly. " +
+                "An https proxy is used only by commands inside the sandbox, not by Shiina's own connections."
+        )
     }
 }
 

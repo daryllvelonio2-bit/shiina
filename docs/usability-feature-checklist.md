@@ -624,13 +624,13 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: deep links (`shiina://settings/<page>`) are a public contract — keep them resolving identically.
   - Priority: Med — correctness of copy plus search dedupe.
 
-- [ ] 64. Advanced hub — `Route.Advanced` → `AdvancedSettings` (`settings/SettingsScreens.kt`)
+- [x] 64. Advanced hub — `Route.Advanced` → `AdvancedSettings` (`settings/SettingsScreens.kt`)  <!-- done: follow-up simplification (local uncommitted diff, CI pending); before: two groups (Extensions/Other) with five rows, Developer options showing SettingsPrefs.developerOptions On/Off — a dead field (setDeveloperOptions has no caller), Environment variables subtitle-only though EnvVarsRoot publishes loadEnvNames. After: one group, one row per existing destination; Plugins keeps its live PluginStore.scan count, Runtime keeps its live SandboxPortImpl presence probe (Present/Not included), Network proxy shows the credential-free proxyRowValue() of the live SettingsPrefs.getNetworkProxy read (editor bypasses SettingsState.update, so state.* would show the pre-edit value), Developer options now shows no value instead of the dead-field On/Off, Environment variables shows the live sealed-names count (0/1/N variables via the existing loadEnvNames, values stay sealed). Targets unchanged (Feature.PLUGINS/RUNTIME/PROXY/DEV/ENV_VARS), so Route.Advanced, settings search Advanced › Developer options path, shiina://settings/advanced|developer deep links and open_* keep resolving; no new persistence keys/formats. Deferred: SettingsPage.Sandbox parent (Advanced) vs Runtime grouped as Extensions in the index — settings2 owner's follow-up, not touched here -->
   - Purpose: index for extensions/developer settings.
-  - Current flow: five rows — Plugins (live count), Runtime (presence value), Network proxy, Developer options (On/Off), Environment variables.
-  - Friction: none found; a five-row index with honest values.
-  - 1-step candidate: already minimal — leave alone; indexes are allowed to be lists.
+  - Current flow: five rows — Plugins (live count), Runtime (presence value), Network proxy (live stored value), Developer options (no value — the former snapshot On/Off was a dead field), Environment variables (live sealed-names count).
+  - Friction: none remaining; a five-row index with honest values.
+  - 1-step candidate: done — one group, one row per existing destination; indexes are allowed to be lists.
   - Risk/decision needed: none.
-  - Priority: Low — nothing to collapse.
+  - Priority: Low — addressed.
 
 - [x] 65. Appearance — `Route.Appearance` → `AppearancePage` (`settings/SettingsScreens.kt`)
   - Purpose: theme mode, accent, custom background image and blur.
@@ -744,13 +744,14 @@ pace, #83 Capsule overlay, #88 Run records, #89 Keep-alive,
   - Risk/decision needed: none. The settings2 plain-Home `Identity & memory` / Memory rows stay inert per the paused wheel — ungating them is a separate checklist item.
   - Priority: Low — done.
 
-- [ ] 78. Network proxy — `Feature.PROXY` → `TextPrefPage` (`settings/FeaturePages.kt`)
+- [x] 78. Network proxy — `Feature.PROXY` → `NetworkProxyPage` (`settings/FeaturePages.kt`)  <!-- done: dedupe #78; before: the generic TextPrefPage (sole caller was PROXY) saved any text verbatim through setNetworkProxy, so a malformed address was sealed at rest then silently ignored (NetProxy parse→null = no proxy) with no feedback; the Advanced hub row also showed the stored text raw, leaking embedded user:password@ on screen, and SettingsState.networkProxy was a dead mirror (zero readers/writers) that forced the #64 hub workaround. After: dedicated NetworkProxyPage validates with the runtime's own ProxyAddress.valid (Save disabled + inline error for non-blank unparseable input; blank saves as clear), uses the shared LabeledField (#81), Clear shown when a value is saved, footer states LAN bypass + https-sandbox-only (ProxyAddress.forApp); Advanced hub row shows proxyRowValue() — credential-free ProxyAddress.display, "Not set" when blank, "Invalid address" for unparseable legacy text, never raw; dead SettingsState.networkProxy deleted. Storage unchanged: same SettingsPrefs.networkProxy sealed snapshot + NetProxy.shared.changed() pool eviction, no new keys/formats; Feature.PROXY stays in Feature.all (49-key parity) and settings2 search/deep-link target (Route.Feature:Network proxy) unchanged. -->
   - Purpose: set the http proxy for model/web requests.
-  - Current flow: one URL field (hint `https://host:port`), Save, Clear when set; note already applied via `NetProxy.changed()`.
-  - Friction: none found.
-  - 1-step candidate: already minimal — leave alone; single-value preference, single field.
-  - Risk/decision needed: none.
-  - Priority: Low — nothing to collapse.
+  - Current flow: one validated URL field (label `Proxy address (e.g. http://host:port)`), Save (disabled while invalid), Clear when set; note already applied via `NetProxy.changed()`.
+  - Friction: none remaining in the editor; the always-accepted-any-text field and the raw-credential hub label are gone.
+  - 1-step candidate: done — field visibility/validity follows the runtime parser (`ProxyAddress.valid`); hub row shows the credential-free display form.
+  - Risk/decision needed: none. Hiding/sanitizing the hub label never alters stored state: `setNetworkProxy` still writes the same sealed value verbatim (validation gates the save button, it does not rewrite the text), and every consumer (`NetProxy.sharedSource`, sandbox env, RootfsInstaller) reads the same key as before.
+  - Priority: Low — done; smaller copy of the #51/#64 plaintext-display problem resolved.
+  - Done (2026-12-23, local uncommitted on main): `settings/FeaturePages.kt` — `Feature.PROXY` now mounts dedicated `NetworkProxyPage` (shared `LabeledField`, `ProxyAddress.valid` gate with inline error, `saved` state for the Clear button, LAN-bypass/https footer); orphaned generic `TextPrefPage` deleted (sole caller was this branch; `PrefTextField` stays for Persona/Voice). `settings/SettingsScreens.kt` — `proxyRowValue(stored)` helper (parse→`display`, blank→"Not set", unparseable→"Invalid address") + Advanced hub row uses it (was raw `getNetworkProxy(...) ?: "Not set"`); dead `SettingsState.networkProxy` mirror deleted. `SettingsPureHelpersTest.proxyRowValueHidesCredentialsAndNeverShowsRaw` covers null/blank/plain/credentialed/socks5/unparseable. No new persistence keys/formats: same `SettingsPrefs.networkProxy` sealed snapshot, same `setNetworkProxy` + `NetProxy.shared.changed()`, `FeaturePages` PROXY door and `Feature.all` / 49-key parity untouched. Deferred: none for this page; the settings2 inert Advanced shell (paused wheel, unmounted) has no proxy editor of its own — its search entry already routes to `Route.Feature:Network proxy` here. No build verified locally (CI-only; compile-checked by inspection). Note: the working tree also carries another agent's uncommitted #64 AdvancedSettings simplification in the same files — preserved verbatim, this change layers on it.
 
 - [x] 79. Operating pace (Feature page) — `Feature.PACE` → `phoneops/PhoneOpsRoot` (`settings/FeaturePages.kt` alias door)
   - Purpose: global operating pace radio choice.

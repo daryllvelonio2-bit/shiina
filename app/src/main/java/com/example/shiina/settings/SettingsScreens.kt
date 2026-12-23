@@ -227,9 +227,11 @@ class SettingsState {
     var operatingPace: String
         get() = _snapshot.operatingPace
         set(value) = update { it.copy(operatingPace = normalizePace(value)) }
-    var networkProxy: String?
-        get() = _snapshot.networkProxy
-        set(value) = update { it.copy(networkProxy = value?.takeIf { it.isNotBlank() }) }
+    // Checklist #78: the dead SettingsState.networkProxy mirror is gone
+    // (zero readers/writers — the editor writes SettingsPrefs directly).
+    // The Advanced row reads the prefs snapshot (refreshed on every save)
+    // and shows proxyRowValue(): the credential-free display form, never
+    // the raw stored text (which may embed user:password@).
     var personaName: String
         get() = _snapshot.personaName
         set(value) = update { it.copy(personaName = value) }
@@ -418,11 +420,60 @@ fun SettingsHome(
     }
 }
 
+/**
+ * Checklist #64 follow-up: Advanced hub simplified to one honest index.
+ * Before: five rows across two groups. Extensions held Plugins (live
+ * PluginStore.scan count) + Runtime (Class.forName(SandboxPortImpl)
+ * presence probe restated from RuntimePage); Other held Network proxy
+ * (live getNetworkProxy), Developer options (SettingsPrefs snapshot
+ * developerOptions — a dead field: setDeveloperOptions has no caller
+ * anywhere, so the row always read Off even though DeveloperOptionsRoot
+ * has live switches in diag/dev-options.json), and Environment
+ * variables (subtitle only, though EnvVarsRoot already exposes
+ * loadEnvNames).
+ * After: one group, one row per existing destination, values only where
+ * a live owner already publishes one —
+ * - Plugins: the same live scan count (0/1/N plugins).
+ * - Runtime: the same live presence probe (Present/Not included).
+ * - Network proxy: the credential-free display via proxyRowValue()
+ *   (blank = Not set, unparseable = Invalid address; never raw stored
+ *   text), from the same SettingsPrefs read (editor writes via
+ *   SettingsPrefs.setNetworkProxy, bypassing SettingsState.update).
+ * - Developer options: no value (the snapshot field stays unwritten;
+ *   no On/Off is claimed before the page's live switches).
+ * - Environment variables: the live sealed-names count via the
+ *   existing loadEnvNames (0/1/N variables), same file EnvVarsRoot edits.
+ * No route/Feature key changed: targets stay Feature.PLUGINS /
+ * RUNTIME / PROXY / DEV / ENV_VARS, so Route.Advanced, Settings search
+ * (Advanced › Developer options path), deep links
+ * (shiina://settings/advanced|developer) and open_* commands keep
+ * resolving exactly as before. No new persistence keys/formats.
+ * Deferred: SettingsPage.Sandbox parent is Advanced in the destination
+ * index while Runtime is grouped under Extensions here; search-path /
+ * parent moves are the settings2 owner's follow-up, not touched here.
+ */
+/**
+ * Checklist #78: credential-free label for the Advanced hub's Network
+ * proxy row. The stored value may embed `user:password@` (sealed at
+ * rest, but previously shown raw on this row). [ProxyAddress.display]
+ * is scheme://host:port with no credentials — its documented purpose.
+ * Blank = "Not set"; a stored value that no longer parses (e.g. from
+ * before validation existed) shows "Invalid address" rather than the
+ * raw text, so a credential can never surface here either way. Pure
+ * so the JVM tests can cover it.
+ */
+fun proxyRowValue(stored: String?): String {
+    val raw = stored?.trim().orEmpty()
+    if (raw.isEmpty()) return "Not set"
+    return com.example.shiina.core.net.ProxyAddress.parse(raw)?.display ?: "Invalid address"
+}
+
 @Composable
 fun AdvancedSettings(state: SettingsState, onBack: () -> Unit, onPlaceholder: (String) -> Unit) {
     val appContext = LocalContext.current
-    // A34: real registry count (pluginsapp/PluginStore scans filesDir/plugins);
-    // enabled plugins run via PluginScriptRunner — see Manage plugins.
+    // A34/checklist #64 follow-up: real registry count (pluginsapp/
+    // PluginStore scans filesDir/plugins); enabled plugins run via
+    // PluginScriptRunner — see Manage plugins. Same live read as before.
     val pluginCount = remember(appContext) { com.example.shiina.pluginsapp.PluginStore.scan(appContext).size }
     val pluginValue = when (pluginCount) {
         0 -> "0 plugins"
@@ -435,24 +486,36 @@ fun AdvancedSettings(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
         runCatching { Class.forName("com.example.shiina.files.SandboxPortImpl") }.isSuccess
     }
     val runtimeValue = if (sandboxPresent) "Present" else "Not included"
+    // Checklist #64 follow-up: sealed env-var count from the same file
+    // EnvVarsRoot edits (filesDir/settings/env.json, names only via the
+    // existing loadEnvNames) — values stay sealed/masked, never read here.
+    val envCount = remember(appContext) { com.example.shiina.settings2.loadEnvNames(appContext).size }
+    val envValue = when (envCount) {
+        0 -> "0 variables"
+        1 -> "1 variable"
+        else -> "$envCount variables"
+    }
     PlainPage(title = "Advanced", onBack = onBack) {
-        GroupLabel("Extensions")
-        GroupCard {
-            ListRow("Plugins", icon = Icons.Filled.Build, value = pluginValue, first = true) { onPlaceholder(Feature.PLUGINS) }
-            ListRow("Runtime", subtitle = "Where Shiina handles files and runs scripts", icon = ShiinaIcons.Data, value = runtimeValue) { onPlaceholder(Feature.RUNTIME) }
-        }
-        GroupLabel("Other")
+        // One group: the former Extensions/Other split carried no
+        // navigation or value difference (indexes are allowed to be lists).
         GroupCard(note = "Proxy applies to model and web requests.") {
             // Checklist #64: reuse the appContext already read above instead
-            // of a second LocalContext.current per row. The values stay
-            // SettingsPrefs reads (cached snapshot, refreshed on every
+            // of a second LocalContext.current per row. The proxy value stays
+            // a SettingsPrefs read (cached snapshot, refreshed on every
             // save) — NOT state.*: the proxy editor (FeaturePages
-            // TextPrefPage) writes via SettingsPrefs.setNetworkProxy, which
+            // NetworkProxyPage) writes via SettingsPrefs.setNetworkProxy, which
             // bypasses SettingsState.update, so the state snapshot would
-            // show the pre-edit value on return.
-            ListRow("Network proxy", icon = ShiinaIcons.Globe, value = SettingsPrefs.getNetworkProxy(appContext) ?: "Not set", first = true) { onPlaceholder(Feature.PROXY) }
-            ListRow("Developer options", icon = ShiinaIcons.Sliders, value = if (SettingsPrefs.getDeveloperOptions(appContext)) "On" else "Off") { onPlaceholder(Feature.DEV) }
-            ListRow("Environment variables", subtitle = "Sealed values for scripts and tools", icon = ShiinaIcons.Sliders) { onPlaceholder(Feature.ENV_VARS) }
+            // show the pre-edit value on return. #78: the row shows
+            // proxyRowValue() — the credential-free display form, never the
+            // raw stored text (it may embed user:password@).
+            ListRow("Plugins", icon = Icons.Filled.Build, value = pluginValue, first = true) { onPlaceholder(Feature.PLUGINS) }
+            ListRow("Runtime", subtitle = "Where Shiina handles files and runs scripts", icon = ShiinaIcons.Data, value = runtimeValue) { onPlaceholder(Feature.RUNTIME) }
+            ListRow("Network proxy", icon = ShiinaIcons.Globe, value = proxyRowValue(SettingsPrefs.getNetworkProxy(appContext))) { onPlaceholder(Feature.PROXY) }
+            // No value: SettingsPrefs.developerOptions has no writer
+            // (setDeveloperOptions is never called), so an On/Off here
+            // would be a dead claim ahead of the page's live switches.
+            ListRow("Developer options", icon = ShiinaIcons.Sliders) { onPlaceholder(Feature.DEV) }
+            ListRow("Environment variables", subtitle = "Sealed values for scripts and tools", icon = ShiinaIcons.Sliders, value = envValue, chevron = true) { onPlaceholder(Feature.ENV_VARS) }
         }
     }
 }

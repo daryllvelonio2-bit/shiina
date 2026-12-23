@@ -109,4 +109,27 @@ class SettingsPureHelpersTest {
         assertTrue(licenseDetail(noted).startsWith(noted.license))
         assertTrue(licenseDetail(noted).contains(noted.note!!))
     }
+
+    // --- #78 proxy row value: credential-free display ---
+
+    @Test
+    fun proxyRowValueHidesCredentialsAndNeverShowsRaw() {
+        assertEquals("Not set", proxyRowValue(null))
+        assertEquals("Not set", proxyRowValue(""))
+        assertEquals("Not set", proxyRowValue("  "))
+        // No credentials: shown as scheme://host:port.
+        assertEquals("http://proxy.local:8080", proxyRowValue("http://proxy.local:8080"))
+        // Embedded credentials are stripped (ProxyAddress.display).
+        assertEquals(
+            "http://proxy.local:8080",
+            proxyRowValue("http://user:s3cret@proxy.local:8080"),
+        )
+        assertEquals(
+            "socks5://proxy.local:1080",
+            proxyRowValue("socks5://user:s3cret@proxy.local:1080"),
+        )
+        // Unparseable stored text (pre-validation legacy) never shows raw.
+        assertEquals("Invalid address", proxyRowValue("not a proxy"))
+        assertEquals("Invalid address", proxyRowValue("http://user:s3cret@host"))
+    }
 }
