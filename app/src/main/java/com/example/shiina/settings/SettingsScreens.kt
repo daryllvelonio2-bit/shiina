@@ -78,6 +78,7 @@ import com.example.shiina.settings2.SettingsFocusKey
 import com.example.shiina.ui.components.settingsFocus
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
+import com.example.shiina.ui.theme.ShiinaSpacing
 import com.example.shiina.ui.theme.ShiinaAccent
 import com.example.shiina.ui.theme.ShiinaType
 import com.example.shiina.ui.theme.ThemeMode
@@ -400,7 +401,7 @@ fun SettingsHome(
         SearchField(query, { q ->
             query = q
             if (q.isNotBlank()) onOpenSettingsSearch(q)
-        }, "Search all settings", Modifier.padding(bottom = 12.dp))
+        }, "Search all settings", Modifier.padding(bottom = ShiinaSpacing.lg))
         if (!state.phoneReady) {
             AlertCard(
                 title = "Phone control unavailable",
@@ -412,7 +413,7 @@ fun SettingsHome(
             GroupCard {
                 card.forEachIndexed { idx, r -> SettingsRowView(r, first = idx == 0) }
             }
-            if (cardIdx < cards.lastIndex) Spacer(Modifier.height(12.dp))
+            if (cardIdx < cards.lastIndex) Spacer(Modifier.height(ShiinaSpacing.lg))
         }
     }
 }
@@ -630,7 +631,7 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
         onBack()
     }
     PlainPage(title = role, onBack = onBack) {
-        Text(intro, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        Text(intro, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.md))
         // Per-role reasoning effort (Shiina parity): stored by role and read
         // by the runner when it builds that role's model. Auto clears to the
         // model's own default (Main falls back to the global effort).
@@ -655,7 +656,7 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(ShiinaSpacing.lg))
         }
         if (isDecision) {
             // Ask/Auto mode first: Ask keeps every confirmation with the
@@ -676,7 +677,7 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
                     onBack()
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(ShiinaSpacing.lg))
         }
         if (isVision || isLight) {
             GroupCard {
@@ -689,7 +690,7 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
                     RadioRow("None", "Reads the screen as text only", selected = current == "None") { state.visionChoice = "None"; onBack() }
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(ShiinaSpacing.lg))
         }
         // Role→group binding (Shiina RoleChoice.Group parity): usable groups
         // for this role bind as a pool at build time (Main/Light/Vision).
@@ -715,7 +716,7 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(ShiinaSpacing.lg))
             }
         }
         // A30/#53: one field does both jobs. It appears when the choice
@@ -724,15 +725,15 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
         // model id (honest label: not from a connected provider).
         val choices = rolePickerChoices(state.providers)
         if (choices.isEmpty() || choices.size > MODEL_SEARCH_THRESHOLD) {
-            Surface(color = c.surface, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(color = c.surface, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = ShiinaSpacing.lg)) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = ShiinaSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Search, contentDescription = null, tint = c.ink3, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(ShiinaSpacing.md))
                     BasicTextField(value = query, onValueChange = { query = it }, modifier = Modifier.weight(1f), singleLine = true, textStyle = ShiinaType.Body.copy(color = c.ink),
                         decorationBox = { inner -> Box { if (query.isEmpty()) Text("Type part of a model name", style = ShiinaType.Body, color = c.ink3); inner() } })
                     if (query.isNotBlank()) {
                         Text("Use typed name", style = ShiinaType.Body, color = c.accent,
-                            modifier = Modifier.clickable { pick(query.trim()) }.padding(8.dp))
+                            modifier = Modifier.clickable { pick(query.trim()) }.padding(ShiinaSpacing.md))
                     }
                 }
             }
@@ -777,8 +778,8 @@ fun VendorDirectoryPage(
     // used. Tapping a vendor opens its detail page (what it can do, which of
     // those need a second account, its official address).
     PlainPage(title = "Add provider", onBack = onBack) {
-        SearchField(query, { query = it }, "Search providers", Modifier.padding(bottom = 10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 12.dp)) {
+        SearchField(query, { query = it }, "Search providers", Modifier.padding(bottom = ShiinaSpacing.base))
+        Row(horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md), modifier = Modifier.padding(bottom = ShiinaSpacing.lg)) {
             VendorFilter.entries.forEach { f ->
                 SelectChip(filterName(f), selected = filter == f) { filter = f }
             }
@@ -794,7 +795,7 @@ fun VendorDirectoryPage(
                     ListRow(w.title, subtitle = w.subtitle, icon = w.icon, first = idx == 0) { onPickWay(w.vendor) }
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(ShiinaSpacing.lg))
         }
         // Checklist #49: the keyless Free vendor first (no key needed),
         // ahead of keyed vendors; search/filter still apply.
@@ -802,7 +803,7 @@ fun VendorDirectoryPage(
             v.abilities.any { it in filter.abilities } && (q.isEmpty() || v.name.contains(q, ignoreCase = true))
         }.sortedBy { if (it.id == "free") 0 else 1 }
         if (visible.isEmpty()) {
-            Text("No matches", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.padding(16.dp))
+            Text("No matches", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.padding(ShiinaSpacing.xl))
         } else {
             GroupCard {
                 visible.forEachIndexed { idx, v ->
@@ -908,8 +909,8 @@ fun VendorDetailPage(vendorName: String, onBack: () -> Unit, onContinue: (String
             GroupLabel("Official address")
             GroupCard {
                 Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg),
+                    horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md),
                 ) {
                     vendor.chatUrls.forEach { url ->
                         SelectChip(url, selected = !custom && baseUrl == url) { custom = false; baseUrl = url }
@@ -919,7 +920,7 @@ fun VendorDetailPage(vendorName: String, onBack: () -> Unit, onContinue: (String
             }
             if (custom) {
                 GroupCard {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Base URL", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(96.dp))
                         BasicTextField(
                             value = baseUrl, onValueChange = { baseUrl = it }, modifier = Modifier.weight(1f), singleLine = true,
@@ -943,7 +944,7 @@ fun VendorDetailPage(vendorName: String, onBack: () -> Unit, onContinue: (String
         vendor.keyUrl?.let { site ->
             Text(
                 "Get an API key ↗", style = ShiinaType.Caption, color = c.accent,
-                modifier = Modifier.padding(vertical = 8.dp).clickable { openBrowserUrl(context, site) },
+                modifier = Modifier.padding(vertical = ShiinaSpacing.md).clickable { openBrowserUrl(context, site) },
             )
         }
         // Checklist #50: validate a custom address here, on the screen
@@ -954,7 +955,7 @@ fun VendorDetailPage(vendorName: String, onBack: () -> Unit, onContinue: (String
                 baseUrl.trim().startsWith("https://", ignoreCase = true))
         ) "That address is not right — it must start with http:// or https://." else null
         if (urlError != null) {
-            Text(urlError, style = ShiinaType.Caption, color = c.bad, modifier = Modifier.padding(vertical = 6.dp))
+            Text(urlError, style = ShiinaType.Caption, color = c.bad, modifier = Modifier.padding(vertical = ShiinaSpacing.sm))
         }
         ShiinaButton(
             "Continue",
@@ -1123,14 +1124,14 @@ fun VendorFormPage(
                 ListRow("${ProviderModelFactory.canDoFor()} · ${savedModels.size}", chevron = false)
             }
             trial?.let { FooterNote(it) }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(ShiinaSpacing.lg))
             ShiinaButton("Done", onDone)
             return@PlainPage
         }
         // Checklist #51: chips set the single Base URL field below; typing
         // a URL yourself selects Custom implicitly (no separate state).
         val official = catalogue?.chatUrls.orEmpty()
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md), modifier = Modifier.padding(bottom = ShiinaSpacing.md)) {
             if (official.isEmpty()) {
                 SelectChip(vendor, selected = preset == vendor) { preset = vendor }
             } else {
@@ -1142,24 +1143,24 @@ fun VendorFormPage(
         }
         Text(
             if (preset == "Custom") "Relay or proxy: enter the address yourself" else "This key can be used for chat, images and voice.",
-            style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(vertical = 6.dp),
+            style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(vertical = ShiinaSpacing.sm),
         )
         GroupCard {
             // Base URL
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Base URL", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(96.dp))
                 BasicTextField(value = baseUrl, onValueChange = { baseUrl = it }, modifier = Modifier.weight(1f), singleLine = true,
                     textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
                     decorationBox = { inner -> Box { if (baseUrl.isEmpty()) Text("https://…", style = ShiinaType.Body, color = c.ink3); inner() } })
             }
-            Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.hair))
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Box(Modifier.fillMaxWidth().padding(start = ShiinaSpacing.xl).height(0.5.dp).background(c.hair))
+            Column(Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("API Key", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.weight(1f))
-                    Text(if (showKey) "Hide" else "Show", style = ShiinaType.Caption, color = c.accent, modifier = Modifier.clickable { showKey = !showKey }.padding(4.dp))
+                    Text(if (showKey) "Hide" else "Show", style = ShiinaType.Caption, color = c.accent, modifier = Modifier.clickable { showKey = !showKey }.padding(ShiinaSpacing.xs))
                 }
-                Spacer(Modifier.height(8.dp))
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.fill).padding(12.dp)) {
+                Spacer(Modifier.height(ShiinaSpacing.md))
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.fill).padding(ShiinaSpacing.lg)) {
                     BasicTextField(
                         value = apiKey, onValueChange = { apiKey = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = if (showKey) FontFamily.Monospace else FontFamily.Default),
@@ -1168,27 +1169,27 @@ fun VendorFormPage(
                     )
                 }
                 if (apiKey.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(ShiinaSpacing.sm))
                     // Checklist #51: count pasted keys (comma/newline pool),
                     // not a hardcoded "1 key".
                     val keyCount = apiKey.split(',', '\n').map { it.trim() }.count { it.isNotEmpty() }
                     Text(if (keyCount == 1) "1 key ready to add" else "$keyCount keys ready to add (rotated)", style = ShiinaType.Caption, color = c.ok)
                 }
             }
-            Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(c.hair))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.fillMaxWidth().padding(start = ShiinaSpacing.xl).height(0.5.dp).background(c.hair))
+            Row(Modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Account nickname", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(140.dp))
                 BasicTextField(value = nickname, onValueChange = { nickname = it }, modifier = Modifier.weight(1f), singleLine = true, textStyle = ShiinaType.Body.copy(color = c.ink),
                     decorationBox = { inner -> Box { if (nickname.isEmpty()) Text("Optional, e.g. Work or Personal", style = ShiinaType.Body, color = c.ink3); inner() } })
             }
         }
-        Text("Get an API key ↗", style = ShiinaType.Caption, color = c.accent, modifier = Modifier.padding(vertical = 8.dp))
+        Text("Get an API key ↗", style = ShiinaType.Caption, color = c.accent, modifier = Modifier.padding(vertical = ShiinaSpacing.md))
         if (saveError != null) {
-            Text(saveError!!, style = ShiinaType.Caption, color = c.bad, modifier = Modifier.padding(vertical = 6.dp))
+            Text(saveError!!, style = ShiinaType.Caption, color = c.bad, modifier = Modifier.padding(vertical = ShiinaSpacing.sm))
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(ShiinaSpacing.md))
         ShiinaButton(if (testing) "Fetching models…" else "Test and save", onClick = { fetchAndSave() }, enabled = !testing && apiKey.isNotBlank())
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(ShiinaSpacing.md))
         Box(
             // Same real fetch: a model list can only come from the provider, so
             // this path saves only what the provider actually returned.
@@ -1199,10 +1200,10 @@ fun VendorFormPage(
         // M15 fallback: a provider that cannot list its models is saved on one
         // typed model name after a real trial call answers.
         if (tried || saveError != null) {
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(ShiinaSpacing.xl))
             GroupLabel("Type a model and try it")
             GroupCard {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Model", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(72.dp))
                     BasicTextField(
                         value = typedModel, onValueChange = { typedModel = it }, modifier = Modifier.weight(1f), singleLine = true,
@@ -1218,7 +1219,7 @@ fun VendorFormPage(
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(ShiinaSpacing.md))
             ShiinaButton(
                 if (testing) "Trying…" else "Try and save",
                 onClick = { trialAndSave() },
@@ -1299,7 +1300,7 @@ fun AppearancePage(
             GroupCard(
                 modifier = Modifier.settingsFocus(SettingsFocusKey.BACKGROUND_SKIN, focusKey) { focusY = it },
             ) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Column(Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg)) {
                     Box(
                         modifier = Modifier.fillMaxWidth().height(132.dp)
                             .clip(RoundedCornerShape(16.dp)).background(c.fill),
@@ -1316,11 +1317,11 @@ fun AppearancePage(
                             Text(
                                 "No image chosen yet",
                                 style = ShiinaType.Body, color = c.ink3,
-                                modifier = Modifier.padding(horizontal = 16.dp),
+                                modifier = Modifier.padding(horizontal = ShiinaSpacing.xl),
                             )
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(ShiinaSpacing.lg))
                     // IMP-161: background blur (live on the root background).
                     var blurDp by remember(context, hasCustomImage) {
                         mutableStateOf(com.example.shiina.ui.theme.ThemeStore.loadBlurDp(context))
@@ -1338,10 +1339,10 @@ fun AppearancePage(
                         valueRange = 0f..24f,
                         steps = 23,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md), verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier.height(40.dp).clip(RoundedCornerShape(12.dp)).background(c.ink)
-                                .clickable { onPickImage() }.padding(horizontal = 16.dp),
+                                .clickable { onPickImage() }.padding(horizontal = ShiinaSpacing.xl),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -1353,11 +1354,11 @@ fun AppearancePage(
                         if (hasCustomImage) {
                             Text(
                                 "Remove", style = ShiinaType.Body, color = c.bad,
-                                modifier = Modifier.clickable { onRemoveImage() }.padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.clickable { onRemoveImage() }.padding(horizontal = ShiinaSpacing.base, vertical = ShiinaSpacing.md),
                             )
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(ShiinaSpacing.md))
                     Text(
                         when {
                             customPreview == null -> "Pick an image to use it on every screen. The overlay is chosen automatically from image brightness."
@@ -1377,13 +1378,13 @@ fun AppearancePage(
                 Column {
                     if (idx > 0) Box(Modifier.fillMaxWidth().padding(start = 60.dp).height(0.5.dp).background(c.hair))
                     Row(
-                        Modifier.fillMaxWidth().clickable { onAccent(a) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        Modifier.fillMaxWidth().clickable { onAccent(a) }.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         // A31: the swatch sits on the card, so it takes whichever accent variant
                         // really contrasts with that card (dark mode used to reuse the light one).
                         Box(Modifier.size(22.dp).clip(CircleShape).background(Color(accentSwatchArgb(c.surface.toArgb(), a.light.toArgb(), a.dark.toArgb()))))
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(ShiinaSpacing.lg))
                         Text(a.label, style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
                         if (accent == a) Text("✓", style = ShiinaType.Body, color = c.ink)
                     }
@@ -1403,7 +1404,7 @@ fun AppearancePage(
             cardModifier = Modifier.settingsFocus(SettingsFocusKey.APP_LANGUAGE, focusKey) { focusY = it },
         )
         GroupCard {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Animations", style = ShiinaType.Body, color = c.ink)
                     Text("Page transitions and motion", style = ShiinaType.Caption, color = c.ink3)
@@ -1462,13 +1463,13 @@ fun AboutPage(version: String, build: String, onBack: () -> Unit, onLicenses: ()
         }
     }
     PlainPage(title = "About Shiina", onBack = onBack) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(vertical = ShiinaSpacing.xl)) {
             com.example.shiina.ui.components.ShiinaLogo(size = 72.dp, radius = 20.dp)
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(ShiinaSpacing.lg))
             Text("Shiina", style = ShiinaType.Body.copy(fontSize = androidx.compose.ui.unit.TextUnit(24f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight.Bold), color = c.ink)
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(ShiinaSpacing.xs))
             Text("Your personal assistant on your phone, getting things done for you", style = ShiinaType.Caption, color = c.ink3)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(ShiinaSpacing.md))
             Text("Version ${AppFacts.versionLabel(versionInfo)} · Build $build", style = ShiinaType.Hint, color = c.ink3)
         }
         GroupCard {
@@ -1499,10 +1500,10 @@ fun AboutPage(version: String, build: String, onBack: () -> Unit, onLicenses: ()
             ListRow("Source code", icon = ShiinaIcons.Link, subtitle = SOURCE_URL) { SettingsLinks.open(context, SettingsLinks.sourceCode()) }
             ListRow("Guide", icon = ShiinaIcons.Book, subtitle = GUIDE_URL) { onPlaceholder(Feature.GUIDE) }
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(vertical = ShiinaSpacing.xl)) {
             Text("Shiina has no servers of its own; what you send goes only to the model provider you set up", style = ShiinaType.Hint, color = c.ink3)
-            Spacer(Modifier.height(8.dp))
-            Text("Released under Apache-2.0 license", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onLicenses() }.padding(6.dp))
+            Spacer(Modifier.height(ShiinaSpacing.md))
+            Text("Released under Apache-2.0 license", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onLicenses() }.padding(ShiinaSpacing.sm))
             Text("Shiina by xyn · © 2026", style = ShiinaType.Hint, color = c.ink3)
         }
     }

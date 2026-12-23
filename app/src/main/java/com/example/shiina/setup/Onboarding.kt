@@ -1,5 +1,6 @@
 package com.example.shiina.setup
 import com.example.shiina.ui.theme.ShiinaIcons
+import com.example.shiina.ui.theme.ShiinaSpacing
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,35 +53,35 @@ fun WelcomePage(onGetStarted: () -> Unit, onSkipSetup: () -> Unit) {
     val c = LocalShiinaColors.current
     Column(
         modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding().navigationBarsPadding()
-            .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            .verticalScroll(rememberScrollState()).padding(horizontal = ShiinaSpacing.xl),
     ) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.weight(1f))
             Text(
                 "Skip setup", style = ShiinaType.Body, color = c.ink2,
-                modifier = Modifier.clickable { onSkipSetup() }.padding(8.dp),
+                modifier = Modifier.clickable { onSkipSetup() }.padding(ShiinaSpacing.md),
             )
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(ShiinaSpacing.xl))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             ShiinaLogo(size = 76.dp, radius = 20.dp)
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(ShiinaSpacing.xxl))
         Text("Hi, I’m Shiina", style = ShiinaType.LargeTitle, color = c.ink, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(ShiinaSpacing.md))
         Text(
             "Your personal assistant on your phone.\nTell me what to do and I’ll get it done in the background.",
             style = ShiinaType.Body, color = c.ink2,
         )
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(ShiinaSpacing.xxl))
         WelcomeFeatures()
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(ShiinaSpacing.xxxl))
         ProgressDots(current = 0, total = 4)
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(ShiinaSpacing.xl))
         Text("Before you start: set up a model, turn on phone control, and grant the app access it needs. About 3 minutes. No Wireless debugging button on this phone? That's fine — Shiina falls back to USB debugging + accessibility, or chat only for now.", style = ShiinaType.Hint, color = c.ink3)
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(ShiinaSpacing.lg))
         ShiinaButton("Get started", onGetStarted)
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(ShiinaSpacing.xxxl))
     }
 }
 
@@ -97,14 +98,14 @@ private fun WelcomeFeatures() {
         Column {
             features.forEachIndexed { idx, (icon, title, body) ->
                 if (idx > 0) Box(Modifier.fillMaxWidth().padding(start = 64.dp).height(0.5.dp).background(c.hair))
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.Top) {
+                Row(Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = 14.dp), verticalAlignment = Alignment.Top) {
                     Box(Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)).background(c.fill), contentAlignment = Alignment.Center) {
                         Icon(icon, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp))
                     }
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(ShiinaSpacing.lg))
                     Column {
                         Text(title, style = ShiinaType.BodyStrong, color = c.ink)
-                        Text(body, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 2.dp))
+                        Text(body, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = ShiinaSpacing.xxs))
                     }
                 }
             }
@@ -130,15 +131,15 @@ fun ModelSetupPage(
     val c = LocalShiinaColors.current
     Column(
         modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding().navigationBarsPadding()
-            .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            .verticalScroll(rememberScrollState()).padding(horizontal = ShiinaSpacing.xl),
     ) {
         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Set up a model", style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
-            Text("Back", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onBack() }.padding(8.dp))
+            Text("Back", style = ShiinaType.Caption, color = c.ink2, modifier = Modifier.clickable { onBack() }.padding(ShiinaSpacing.md))
         }
         Text(
             "Shiina thinks with your own model service. Connect a provider first; once it's connected, the main model is picked for you.",
-            style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(bottom = 12.dp),
+            style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(bottom = ShiinaSpacing.lg),
         )
         // providers first (onboarding order)
         GroupCard {
@@ -162,16 +163,16 @@ fun ModelSetupPage(
                     value = if (state.decisionModel == null) "Off" else null,
                 ) { onOpenRole("Decision model") }
             }
-            Text("Only the main model is required; the vision and decision models can wait.", style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            Text("Only the main model is required; the vision and decision models can wait.", style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.md))
         } else {
             Text(
                 "No provider yet. Add one whenever you like — chat will say a model is still missing until then.",
-                style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.md),
             )
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(ShiinaSpacing.xl))
         ProgressDots(current = 1, total = 4)
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(ShiinaSpacing.lg))
         ShiinaButton("Next", onNext, enabled = state.mainModel != null)
         // Checklist #2: say why Next is disabled, in place.
         Text(
@@ -181,17 +182,17 @@ fun ModelSetupPage(
                 else -> "Next unlocks after you pick a main model above."
             },
             style = ShiinaType.Caption, color = c.ink3,
-            modifier = Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 16.dp, vertical = 4.dp),
+            modifier = Modifier.align(Alignment.CenterHorizontally).padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.xs),
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(ShiinaSpacing.md))
         // IMP-002 (checklist #2): one exit only. "Later" both skips the
         // requirement and walks on like "Next"; chat warns a model is
         // still missing. The duplicate "Skip setup" header action is gone.
         Text(
             "Later", style = ShiinaType.Body, color = c.ink2,
-            modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onSkipSetup() }.padding(10.dp),
+            modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onSkipSetup() }.padding(ShiinaSpacing.base),
         )
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(ShiinaSpacing.xxxl))
     }
 }
 
@@ -223,7 +224,7 @@ fun PhoneSetupPage(
         Text(
             "Phones without Wireless debugging (Android 10/older): those steps are skipped — USB debugging + accessibility is the path, or chat only for now.",
             style = ShiinaType.Hint, color = c.ink3,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.md),
         )
         PhoneSetupWizard(
             state = state,

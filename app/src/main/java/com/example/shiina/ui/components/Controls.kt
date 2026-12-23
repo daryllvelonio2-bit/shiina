@@ -62,6 +62,7 @@ import com.example.shiina.R
 import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
+import com.example.shiina.ui.theme.ShiinaSpacing
 import com.example.shiina.ui.theme.ShiinaType
 import com.example.shiina.ui.theme.reducedAwareMillis
 import com.example.shiina.ui.theme.rememberReducedMotion
@@ -97,11 +98,11 @@ fun PlainPage(
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(scroll)
                 .onGloballyPositioned { containerY = it.positionInRoot().y }
-                .navigationBarsPadding().padding(horizontal = 16.dp),
+                .navigationBarsPadding().padding(horizontal = ShiinaSpacing.xl),
         ) {
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(ShiinaSpacing.xs))
             content()
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(ShiinaSpacing.xxxl))
         }
     }
 }
@@ -138,7 +139,7 @@ fun TopBar(title: String, onBack: (() -> Unit)? = null, right: @Composable () ->
     }
     val c = LocalShiinaColors.current
     Box(
-        modifier = Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 8.dp),
+        modifier = Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = ShiinaSpacing.md),
     ) {
         Box(Modifier.align(Alignment.CenterStart)) {
             if (onBack != null) {
@@ -165,7 +166,7 @@ fun GroupLabel(text: String) {
     val c = LocalShiinaColors.current
     Text(
         text, style = ShiinaType.Label.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
-        color = c.ink3, modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 8.dp),
+        color = c.ink3, modifier = Modifier.padding(start = ShiinaSpacing.xl, top = ShiinaSpacing.sm, bottom = ShiinaSpacing.md),
     )
 }
 
@@ -173,7 +174,7 @@ fun GroupLabel(text: String) {
 fun GroupCard(note: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalShiinaColors.current
     Column(
-        modifier = modifier.fillMaxWidth().padding(bottom = 8.dp)
+        modifier = modifier.fillMaxWidth().padding(bottom = ShiinaSpacing.md)
             .clip(RoundedCornerShape(22.dp)).background(c.surface),
     ) {
         content()
@@ -181,7 +182,7 @@ fun GroupCard(note: String? = null, modifier: Modifier = Modifier, content: @Com
             Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.hair))
             Text(
                 note, style = ShiinaType.Hint, color = c.ink3,
-                modifier = Modifier.fillMaxWidth().background(c.fill).padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth().background(c.fill).padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.base),
             )
         }
     }
@@ -190,7 +191,7 @@ fun GroupCard(note: String? = null, modifier: Modifier = Modifier, content: @Com
 @Composable
 fun FooterNote(text: String) {
     val c = LocalShiinaColors.current
-    Text(text, style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+    Text(text, style = ShiinaType.Hint, color = c.ink3, modifier = Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.md))
 }
 
 enum class ValueTone { Plain, Warn, Bad, Ok }
@@ -241,7 +242,7 @@ fun ListRow(
                 // title/value text into a contentDescription and hide the
                 // inner toggle/radio nodes that automation targets by tag.
                 .semantics { stateDescription = if (onClick == null) "Not clickable" else if (enabled) "Button" else "Button, disabled" }
-                .padding(horizontal = 16.dp, vertical = 11.dp),
+                .padding(horizontal = ShiinaSpacing.xl, vertical = 11.dp),
             icon = {
                 if (icon != null && showIcon) {
                     // Bare outline icon in a 30dp slot (no tile fill in plain lists);
@@ -272,14 +273,14 @@ fun ListRow(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                titleTag, Modifier.padding(start = 8.dp).clip(RoundedCornerShape(5.dp))
-                                    .background(c.fill).padding(horizontal = 6.dp, vertical = 1.dp),
+                                titleTag, Modifier.padding(start = ShiinaSpacing.md).clip(RoundedCornerShape(5.dp))
+                                    .background(c.fill).padding(horizontal = ShiinaSpacing.sm, vertical = 1.dp),
                                 style = ShiinaType.Caption, color = c.ink2, maxLines = 1,
                             )
                         }
                     }
                     if (subtitle != null) {
-                        Text(subtitle, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 2.dp))
+                        Text(subtitle, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = ShiinaSpacing.xxs))
                     }
                 }
             },
@@ -288,13 +289,13 @@ fun ListRow(
                     if (value != null) {
                         if (valueDot) {
                             Box(Modifier.size(8.dp).clip(CircleShape).background(c.bad))
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(ShiinaSpacing.sm))
                         }
                         RowValue(value, valueTone)
                     }
                     trailing()
                     if (chevron) {
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(ShiinaSpacing.xs))
                         // IMP-040: ShiinaIcons.ChevronRight has autoMirror (mirrors in RTL);
                         // Material ShiinaIcons.ChevronRight does not, so it pointed
                         // the wrong way in ar/fa.
@@ -433,14 +434,14 @@ fun RadioRow(title: String, subtitle: String? = null, selected: Boolean, enabled
                 stateDescription = if (selected) "Selected" else "Not selected"
             }
             .then(if (enabled) Modifier.clickable(role = Role.RadioButton) { onClick() } else Modifier)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioDot(selected, plain)
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(ShiinaSpacing.lg))
         Column(Modifier.weight(1f)) {
             Text(title, style = ShiinaType.Body, color = if (enabled) c.ink else c.ink3)
-            if (subtitle != null) Text(subtitle, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = 2.dp))
+            if (subtitle != null) Text(subtitle, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(top = ShiinaSpacing.xxs))
         }
     }
 }
@@ -526,9 +527,9 @@ fun SearchField(
             .semantics {
                 stateDescription = if (value.isEmpty()) "Search" else "Search, query present"
             }
-            .clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 12.dp),
+            .clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = ShiinaSpacing.lg),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md),
     ) {
         Icon(
             com.example.shiina.ui.theme.ShiinaIcons.Search, contentDescription = null,
@@ -573,7 +574,7 @@ fun LabeledField(
     modifier: Modifier = Modifier,
 ) {
     val c = LocalShiinaColors.current
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.md)) {
         Text(label, style = ShiinaType.Caption, color = c.ink3)
         androidx.compose.foundation.text.BasicTextField(
             value = value, onValueChange = onValueChange, singleLine = true,
@@ -581,7 +582,7 @@ fun LabeledField(
             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
                 .testTag("settings/field/${testTagSlug(label)}")
                 .semantics { stateDescription = label }
-                .clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
+                .clip(RoundedCornerShape(10.dp)).padding(horizontal = ShiinaSpacing.base, vertical = ShiinaSpacing.base),
         )
     }
 }
@@ -603,7 +604,7 @@ fun SecretField(
 ) {
     val c = LocalShiinaColors.current
     var showValue by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.md)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.weight(1f))
             Text(
@@ -613,7 +614,7 @@ fun SecretField(
                         role = Role.Button
                         stateDescription = if (showValue) "Shown" else "Hidden"
                     }
-                    .clickable(role = Role.Button) { showValue = !showValue }.padding(4.dp),
+                    .clickable(role = Role.Button) { showValue = !showValue }.padding(ShiinaSpacing.xs),
             )
         }
         androidx.compose.foundation.text.BasicTextField(
@@ -623,7 +624,7 @@ fun SecretField(
             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
                 .testTag("settings/secret-field/${testTagSlug(label)}")
                 .semantics { stateDescription = if (showValue) "$label, shown" else "$label, hidden" }
-                .clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
+                .clip(RoundedCornerShape(10.dp)).padding(horizontal = ShiinaSpacing.base, vertical = ShiinaSpacing.base),
         )
     }
 }
@@ -633,13 +634,13 @@ fun SecretField(
 fun AlertCard(title: String, detail: String, buttonText: String, onButton: () -> Unit) {
     val c = LocalShiinaColors.current
     Column(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+        modifier = Modifier.fillMaxWidth().padding(bottom = ShiinaSpacing.lg)
             .clip(RoundedCornerShape(22.dp)).background(c.surface),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.lg),
         ) {
             Icon(
                 com.example.shiina.ui.theme.ShiinaIcons.Exclaim, contentDescription = null,

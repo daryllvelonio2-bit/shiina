@@ -11,6 +11,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** Shiina token set, recreated for Shiina. Accent is a separate token, never Material primary. */
@@ -101,7 +103,7 @@ fun lightColors(accent: Color = Color(0xFF0A7CFF)): ShiinaColors {
     return ShiinaColors(
         bg = Color(0xFFF7F7F8), surface = Color(0xFFFFFFFF),
         fill = Color(0x0A000000), ink = Color(0xFF1C1C1E),
-        ink2 = Color(0xFF5F6068), ink3 = Color(0xFF9A9BA3), inkSoft = Color(0xFF4A4A50),
+        ink2 = Color(0xFF5F6068), ink3 = Color(0xFF6E6E76), inkSoft = Color(0xFF4A4A50),
         hair = Color(0x12000000), edge = Color(0x0D000000),
         accent = accent, accentSoft = soft, onAccent = Color.White,
         ok = Color(0xFF1F9D55), okSoft = Color(0x1F1F9D55),
@@ -121,7 +123,7 @@ fun darkColors(accent: Color = Color(0xFF3D97FF)): ShiinaColors {
     return ShiinaColors(
         bg = Color(0xFF0E0E10), surface = Color(0xFF1A1A1D),
         fill = Color(0x0FFFFFFF), ink = Color(0xFFF2F2F4),
-        ink2 = Color(0xFFA4A5AD), ink3 = Color(0xFF6C6D75), inkSoft = Color(0xFFC6C6CD),
+        ink2 = Color(0xFFA4A5AD), ink3 = Color(0xFF93949C), inkSoft = Color(0xFFC6C6CD),
         hair = Color(0x14FFFFFF), edge = Color(0x0FFFFFFF),
         accent = accent, accentSoft = soft, onAccent = Color.White,
         ok = Color(0xFF3CCF7A), okSoft = Color(0x1F3CCF7A),
@@ -168,6 +170,26 @@ object ShiinaType {
     val Label = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
     val Hint = TextStyle(fontSize = 12.sp, lineHeight = 17.sp)
     val Micro = TextStyle(fontSize = 11.sp, lineHeight = 14.sp)
+}
+
+/**
+ * IMP-038 spacing scale: named tokens for the dp values already dominant
+ * across Settings/Setup/Controls (16dp page padding, 8dp default gap,
+ * 12dp card gap, 4dp micro gap). Values are exact — adopting a token
+ * must not change layout. Non-scale dp (sizes, radii, hairlines, offsets
+ * like 60dp row indent or 52dp focus offset) stay as literals.
+ */
+@androidx.compose.runtime.Immutable
+object ShiinaSpacing {
+    val xxs: Dp = 2.dp
+    val xs: Dp = 4.dp
+    val sm: Dp = 6.dp
+    val md: Dp = 8.dp
+    val base: Dp = 10.dp
+    val lg: Dp = 12.dp
+    val xl: Dp = 16.dp
+    val xxl: Dp = 20.dp
+    val xxxl: Dp = 24.dp
 }
 
 @Composable

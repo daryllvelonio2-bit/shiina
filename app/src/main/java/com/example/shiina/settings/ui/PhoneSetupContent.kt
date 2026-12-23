@@ -50,6 +50,7 @@ import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.TopBar
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaIcons
+import com.example.shiina.ui.theme.ShiinaSpacing
 import com.example.shiina.ui.theme.ShiinaType
 
 /**
@@ -88,16 +89,16 @@ internal fun PhoneSetupContent(
     fun revisitable(step: SetupStep) = canRevisit && step != view.current && step in PhoneSetupFlow.REVISITABLE &&
         view.marks.getValue(step) in setOf(StepMark.Done, StepMark.Skipped, StepMark.Failed)
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl)) {
         TopBar(PhoneSetupCopy.BAR_TITLE, onBack = onClose)
         if (view.phase == SetupPhase.Unavailable) {
             GroupCard {
-                Column(Modifier.padding(16.dp)) {
+                Column(Modifier.padding(ShiinaSpacing.xl)) {
                     Text(PhoneSetupCopy.UNAVAILABLE, style = ShiinaType.BodyStrong, color = LocalShiinaColors.current.ink)
-                    Text(PhoneSetupCopy.UNAVAILABLE_REASON, Modifier.padding(top = 6.dp), style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2)
+                    Text(PhoneSetupCopy.UNAVAILABLE_REASON, Modifier.padding(top = ShiinaSpacing.sm), style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2)
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(ShiinaSpacing.xl))
             ShiinaButton("Got it", onClose)
             return@Column
         }
@@ -106,9 +107,9 @@ internal fun PhoneSetupContent(
         val at = view.current ?: SetupStep.Connect.takeIf { working }
         if (view.phase == SetupPhase.Success) {
             GroupCard {
-                Column(Modifier.padding(20.dp)) {
+                Column(Modifier.padding(ShiinaSpacing.xxl)) {
                     Text(PhoneSetupCopy.SUCCESS_LINE, style = ShiinaType.BodyStrong, color = LocalShiinaColors.current.ink)
-                    Text(PhoneSetupCopy.SUCCESS_SUB, Modifier.padding(top = 4.dp), style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2)
+                    Text(PhoneSetupCopy.SUCCESS_SUB, Modifier.padding(top = ShiinaSpacing.xs), style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2)
                 }
             }
         } else if (at != null && at in view.order && !oneThing) {
@@ -167,7 +168,7 @@ internal fun PhoneSetupContent(
             }
         }
         FooterNote(if (view.phase == SetupPhase.Success) PhoneSetupCopy.successNote(view.restart) else PhoneSetupCopy.intro(progress.computer))
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(ShiinaSpacing.xl))
         when (view.phase) {
             SetupPhase.Success -> ShiinaButton(PhoneSetupCopy.SUCCESS_DONE, onClose)
             SetupPhase.Unavailable -> ShiinaButton("Got it", onClose)
@@ -178,18 +179,18 @@ internal fun PhoneSetupContent(
                     SetupScreen.Running -> if (onManualStop != null) Text(
                         "Stop, set it up myself",
                         style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2,
-                        modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onManualStop() }.padding(10.dp),
+                        modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onManualStop() }.padding(ShiinaSpacing.base),
                     ) else {}
                     SetupScreen.Computer -> SetupWaitLine(if (working) PhoneSetupCopy.WORKING else "Waiting for the computer to run the command")
                     else -> {}
                 }
                 Text(
                     PhoneSetupCopy.LATER, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2,
-                    modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onClose() }.padding(10.dp),
+                    modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onClose() }.padding(ShiinaSpacing.base),
                 )
             }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(ShiinaSpacing.xxxl))
     }
 }
 
@@ -209,7 +210,7 @@ private fun StepRow(
     Column(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)) {
         if (!first) Box(Modifier.fillMaxWidth().padding(start = 60.dp).height(0.5.dp).background(c.hair))
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = ShiinaSpacing.xl),
             verticalAlignment = if (expanded) Alignment.Top else Alignment.CenterVertically,
         ) {
             StepMarker(number, mark, expanded)
@@ -221,7 +222,7 @@ private fun StepRow(
                         style = if (expanded) ShiinaType.BodyStrong else ShiinaType.Body,
                         color = if (mark == StepMark.Todo || mark == StepMark.Skipped) c.ink3 else c.ink,
                     )
-                    value?.let { Text(it, Modifier.padding(start = 12.dp), style = ShiinaType.Value, color = c.ink3) }
+                    value?.let { Text(it, Modifier.padding(start = ShiinaSpacing.lg), style = ShiinaType.Value, color = c.ink3) }
                     if (onClick != null) Icon(ShiinaIcons.ChevronRight, null, Modifier.size(16.dp), tint = c.ink3)
                 }
                 body()
@@ -283,9 +284,9 @@ private fun CurrentStepBody(
     }
     view.failure?.let { f ->
         val fc = PhoneSetupCopy.failure(f.reason)
-        Column(Modifier.padding(top = 8.dp).fillMaxWidth().background(c.badSoft, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp)) {
+        Column(Modifier.padding(top = ShiinaSpacing.md).fillMaxWidth().background(c.badSoft, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).padding(horizontal = ShiinaSpacing.lg, vertical = 9.dp)) {
             Text(fc.title, style = ShiinaType.BodyStrong, color = c.bad)
-            Text(fc.body, Modifier.padding(top = 2.dp), style = ShiinaType.Caption, color = c.ink2)
+            Text(fc.body, Modifier.padding(top = ShiinaSpacing.xxs), style = ShiinaType.Caption, color = c.ink2)
         }
         if (f.fix != BuiltinShellFix.RunUsbCommand || !view.usbFallback) {
             actions += StepAction(PhoneSetupCopy.fixLabel(f.fix), true) { onFailureFix(f.fix) }
@@ -322,7 +323,7 @@ private fun CurrentStepBody(
         else -> BodyText(copy.body)
     }
     if (step == SetupStep.PairingCode && view.portFound && !view.autoRead) {
-        Text(PhoneSetupCopy.PORT_FOUND, Modifier.padding(top = 4.dp), style = ShiinaType.Caption, color = c.ok)
+        Text(PhoneSetupCopy.PORT_FOUND, Modifier.padding(top = ShiinaSpacing.xs), style = ShiinaType.Caption, color = c.ok)
     }
     val skipFirst = step == SetupStep.Accessibility && !assistPairing
     if (skipFirst) actions += StepAction(PhoneSetupCopy.ACCESSIBILITY_SKIP, true, onSkipAccessibility)
@@ -344,15 +345,15 @@ private fun CurrentStepBody(
 
 @Composable
 private fun BodyText(text: String) {
-    Text(text, Modifier.padding(top = 6.dp), style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2)
+    Text(text, Modifier.padding(top = ShiinaSpacing.sm), style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2)
 }
 
 @Composable
 private fun Notice(text: String) {
     Text(
         text,
-        Modifier.padding(top = 8.dp).fillMaxWidth().background(LocalShiinaColors.current.warnSoft, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+        Modifier.padding(top = ShiinaSpacing.md).fillMaxWidth().background(LocalShiinaColors.current.warnSoft, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .padding(horizontal = ShiinaSpacing.lg, vertical = 9.dp),
         style = ShiinaType.Caption, color = LocalShiinaColors.current.ink,
     )
 }
@@ -365,15 +366,15 @@ private fun StepActions(actions: List<StepAction>) {
     val primary = actions.firstOrNull { it.primary }
     val ordered = listOfNotNull(primary) + actions.filter { it !== primary }
     FlowRow(
-        Modifier.padding(top = 12.dp),
+        Modifier.padding(top = ShiinaSpacing.lg),
         horizontalArrangement = Arrangement.spacedBy(18.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(ShiinaSpacing.xxs),
     ) {
         ordered.forEach { a ->
             if (a === primary) {
                 ShiinaButton(a.text, a.onClick, large = true)
             } else {
-                Box(Modifier.heightIn(min = 42.dp).clickable(onClick = a.onClick).padding(horizontal = 4.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.heightIn(min = 42.dp).clickable(onClick = a.onClick).padding(horizontal = ShiinaSpacing.xs), contentAlignment = Alignment.CenterStart) {
                     Text(a.text, style = ShiinaType.Label, color = c.ink)
                 }
             }
@@ -386,17 +387,17 @@ private fun Trouble(lines: List<String>) {
     if (lines.isEmpty()) return
     var open by rememberSaveable(lines) { mutableStateOf(false) }
     Text(
-        PhoneSetupCopy.TROUBLE, Modifier.padding(top = 6.dp).clickable { open = !open }.padding(vertical = 4.dp),
+        PhoneSetupCopy.TROUBLE, Modifier.padding(top = ShiinaSpacing.sm).clickable { open = !open }.padding(vertical = ShiinaSpacing.xs),
         style = ShiinaType.Hint, color = LocalShiinaColors.current.ink3,
     )
     if (!open) return
-    lines.forEach { Text("· $it", Modifier.padding(top = 2.dp), style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2) }
+    lines.forEach { Text("· $it", Modifier.padding(top = ShiinaSpacing.xxs), style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2) }
 }
 
 @Composable
 private fun NotifyGuide() {
     val c = LocalShiinaColors.current
-    Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(Modifier.padding(top = ShiinaSpacing.sm), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         PhoneSetupCopy.NOTIFY_GUIDE.forEachIndexed { i, line ->
             Row {
                 Text("${i + 1}.", Modifier.width(18.dp), style = ShiinaType.Caption, color = c.ink3)
@@ -411,29 +412,29 @@ private fun ManualCode(askPort: Boolean, onSubmit: (String, Int?) -> Unit) {
     var code by rememberSaveable { mutableStateOf("") }
     var port by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    Text(PhoneSetupCopy.MANUAL_HINT, Modifier.padding(top = 4.dp), style = ShiinaType.Hint, color = LocalShiinaColors.current.ink3)
-    Text(PhoneSetupCopy.CODE_LABEL, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2, modifier = Modifier.padding(top = 6.dp))
+    Text(PhoneSetupCopy.MANUAL_HINT, Modifier.padding(top = ShiinaSpacing.xs), style = ShiinaType.Hint, color = LocalShiinaColors.current.ink3)
+    Text(PhoneSetupCopy.CODE_LABEL, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2, modifier = Modifier.padding(top = ShiinaSpacing.sm))
     androidx.compose.foundation.text.BasicTextField(
         value = code, onValueChange = { code = it; error = null }, singleLine = true,
         textStyle = ShiinaType.Body.copy(color = LocalShiinaColors.current.ink),
         cursorBrush = androidx.compose.ui.graphics.SolidColor(LocalShiinaColors.current.accent),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = ShiinaSpacing.sm),
         decorationBox = { inner -> Box { if (code.isEmpty()) Text("6 digits", style = ShiinaType.Body, color = LocalShiinaColors.current.ink3); inner() } },
     )
     if (askPort) {
-        Text(PhoneSetupCopy.PORT_LABEL, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2, modifier = Modifier.padding(top = 6.dp))
+        Text(PhoneSetupCopy.PORT_LABEL, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2, modifier = Modifier.padding(top = ShiinaSpacing.sm))
         Text(PhoneSetupCopy.PORT_HINT, style = ShiinaType.Hint, color = LocalShiinaColors.current.ink3)
         androidx.compose.foundation.text.BasicTextField(
             value = port, onValueChange = { port = it; error = null }, singleLine = true,
             textStyle = ShiinaType.Body.copy(color = LocalShiinaColors.current.ink),
             cursorBrush = androidx.compose.ui.graphics.SolidColor(LocalShiinaColors.current.accent),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = ShiinaSpacing.sm),
             decorationBox = { inner -> Box { if (port.isEmpty()) Text("e.g. 37123", style = ShiinaType.Body, color = LocalShiinaColors.current.ink3); inner() } },
         )
     }
-    error?.let { Text(it, Modifier.padding(top = 4.dp), style = ShiinaType.Hint, color = LocalShiinaColors.current.bad) }
+    error?.let { Text(it, Modifier.padding(top = ShiinaSpacing.xs), style = ShiinaType.Hint, color = LocalShiinaColors.current.bad) }
     ShiinaButton(PhoneSetupCopy.SUBMIT, {
         val c = PairingCode.normalize(code)
         val p = if (askPort && port.isNotBlank()) PairingCode.port(port) else null
@@ -459,14 +460,14 @@ internal object ConnectPortInput {
 private fun ConnectPort(onConnect: (Int) -> Unit) {
     var port by rememberSaveable { mutableStateOf("") }
     var invalid by remember { mutableStateOf(false) }
-    Text(PhoneSetupCopy.CONNECT_PORT_LABEL, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2, modifier = Modifier.padding(top = 10.dp))
+    Text(PhoneSetupCopy.CONNECT_PORT_LABEL, style = ShiinaType.Caption, color = LocalShiinaColors.current.ink2, modifier = Modifier.padding(top = ShiinaSpacing.base))
     Text(if (invalid) PhoneSetupCopy.PORT_INVALID else PhoneSetupCopy.CONNECT_PORT_HINT, style = ShiinaType.Hint, color = if (invalid) LocalShiinaColors.current.bad else LocalShiinaColors.current.ink3)
     androidx.compose.foundation.text.BasicTextField(
         value = port, onValueChange = { port = it; invalid = false }, singleLine = true,
         textStyle = ShiinaType.Body.copy(color = LocalShiinaColors.current.ink),
         cursorBrush = androidx.compose.ui.graphics.SolidColor(LocalShiinaColors.current.accent),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = ShiinaSpacing.base),
         decorationBox = { inner -> Box { if (port.isEmpty()) Text("e.g. 41235", style = ShiinaType.Body, color = LocalShiinaColors.current.ink3); inner() } },
     )
     ShiinaButton(PhoneSetupCopy.CONNECT_PORT_SUBMIT, {
@@ -478,7 +479,7 @@ private fun ConnectPort(onConnect: (Int) -> Unit) {
 
 @Composable
 private fun WorkingLine(scanning: Boolean) {
-    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.padding(top = ShiinaSpacing.sm), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md)) {
         CircularProgressIndicator(Modifier.size(14.dp), color = LocalShiinaColors.current.accent, strokeWidth = 2.dp)
         Text(
             if (scanning) PhoneSetupCopy.SCANNING_PORTS else PhoneSetupCopy.WORKING,
@@ -496,14 +497,14 @@ private fun WorkingLine(scanning: Boolean) {
 internal fun UsbStartCard(restart: HelperRestart, command: String, onCopy: () -> Unit) {
     val c = LocalShiinaColors.current
     val (title, body) = PhoneSetupCopy.usbCard(restart)
-    Column(Modifier.padding(top = 12.dp).fillMaxWidth().background(c.bg, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).padding(12.dp)) {
+    Column(Modifier.padding(top = ShiinaSpacing.lg).fillMaxWidth().background(c.bg, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).padding(ShiinaSpacing.lg)) {
         Text(title, style = ShiinaType.BodyStrong, color = c.ink)
-        Text(body, Modifier.padding(top = 2.dp), style = ShiinaType.Caption, color = c.ink2)
+        Text(body, Modifier.padding(top = ShiinaSpacing.xxs), style = ShiinaType.Caption, color = c.ink2)
         Text(
-            command, Modifier.padding(top = 8.dp).fillMaxWidth().background(c.surface, androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).padding(10.dp),
+            command, Modifier.padding(top = ShiinaSpacing.md).fillMaxWidth().background(c.surface, androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).padding(ShiinaSpacing.base),
             fontFamily = FontFamily.Monospace, style = ShiinaType.Hint, color = c.ink,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(ShiinaSpacing.md))
         ShiinaButton(PhoneSetupCopy.USB_COPY, onCopy, large = false)
     }
 }
