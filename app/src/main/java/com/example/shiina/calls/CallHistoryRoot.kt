@@ -31,9 +31,10 @@ import java.util.Locale
 /**
  * Host transcript callback for call history (P170). The store holds only
  * real timing/number fields; a transcript appears here only when the host
- * supplies one through this callback (e.g. from its STT pipeline). Null —
- * the default host state — shows the honest "no transcript source" line;
- * this screen never invents words a caller said.
+ * supplies one through this callback (e.g. from its STT pipeline) or a
+ * host already wrote one into the record's stored transcript (which wins
+ * — see [callTranscriptText]). Null — the default host state — shows the
+ * honest no-source line; this screen never invents words a caller said.
  */
 fun interface CallTranscriptProvider {
     fun transcriptFor(record: CallSummaryRecord): String?
@@ -56,28 +57,58 @@ private fun callSubtitle(record: CallSummaryRecord, dateFmt: SimpleDateFormat): 
     buildString {
         append(dateFmt.format(Date(record.startedAtMillis)))
         append(" · ")
-        append(if (record.direction == "incoming") "Incoming" else "Outgoing")
-        if (record.outcome.isNotBlank()) append(" · ").append(record.outcome)
+        append(if (record.direction.equals("incoming", ignoreCase = true)) "Incoming" else "Outgoing")
+        append(" · ").append(callOutcomeText(record))
         append(" · ").append(formatCallDuration(record.durationSeconds))
     }
 
 /**
- * Transcript text for one record: the host provider's result wins over
- * the record's own stored transcript (exactly as before), and a
- * missing/blank result shows the honest no-source line — never a
- * fabrication.
+ * Outcome as recorded for one record, with an honest fallback for a
+ * blank outcome — including never-connected calls, whose stored outcome
+ * is "unknown" (see `CallSummaryRecorder` in ShiinaInCallService).
  */
-private fun callTranscriptText(
+internal fun callOutcomeText(record: CallSummaryRecord): String =
+    when (record.outcome.trim().lowercase()) {
+        "connected" -> "Connected"
+        "missed" -> "Missed (not answered)"
+        "declined" -> "Declined (not answered)"
+        "failed" -> "Failed (did not connect)"
+        "ended" -> "Ended"
+        "unknown", "" -> if (record.durationSeconds > 0) "Unknown outcome" else "Did not connect"
+        else -> record.outcome.trim()
+    }
+
+/**
+ * Transcript text for one record. A stored transcript wins — the host
+ * saved it sealed on the record at call end, so it is the authoritative
+ * source and a later host-provider result cannot silently replace it.
+ * A call that never connected (zero duration and no connected/ended
+ * outcome) then attests plainly that no call was placed/answered, so
+ * no words were spoken to transcribe — a provider result cannot
+ * undercut that. Otherwise the host provider result is shown, and a
+ * connected call with neither source shows the honest no-source line.
+ * Nothing is fabricated.
+ */
+internal fun callTranscriptText(
     record: CallSummaryRecord,
     transcriptProvider: CallTranscriptProvider?,
 ): String {
     val storedTranscript = record.transcript.takeIf { it.isNotBlank() }
+    if (storedTranscript != null) return storedTranscript
+    val outcome = record.outcome.trim().lowercase()
+    val neverConnected = record.durationSeconds <= 0 && outcome != "connected" && outcome != "ended"
+    if (neverConnected) {
+        return when (record.direction.lowercase()) {
+            "incoming" -> "No transcript — this incoming call was never answered, so no call audio was captured to transcribe."
+            "outgoing" -> "No transcript — this outgoing call was never connected, so no call audio was captured to transcribe."
+            else -> "No transcript — this call never connected, so no call audio was captured to transcribe."
+        }
+    }
     val hostTranscript = transcriptProvider?.let {
         runCatching { it.transcriptFor(record) }.getOrNull()
-    }
-    val transcript = hostTranscript ?: storedTranscript
-    return transcript?.takeIf { it.isNotBlank() }
-        ?: "No transcript — no transcript source is connected for this call."
+    }?.takeIf { it.isNotBlank() }
+    if (hostTranscript != null) return hostTranscript
+    return "No transcript — no transcript source is connected for this call."
 }
 
 /**
@@ -85,8 +116,10 @@ private fun callTranscriptText(
  * [CallSummaryRecord] rows (written at call end by the in-call service,
  * real start/end/duration), newest first. Tapping a row opens the one
  * call detail in this file: summary (when the host saved one, sealed at
- * rest), transcript (only from [transcriptProvider] or the record's own
- * stored transcript — otherwise the honest no-source line), recording
+ * rest), transcript (the record's own stored transcript wins, then
+ * [transcriptProvider] — otherwise the honest no-source line for a
+ * connected call, or a plain "never connected" attestation for a
+ * zero-duration call), recording
  * playback when an audio file exists, "Draft a follow-up message", and
  * Delete record. Draft follow-up hands the host a callback with the
  * record + real fields; composing/sending that draft is host work

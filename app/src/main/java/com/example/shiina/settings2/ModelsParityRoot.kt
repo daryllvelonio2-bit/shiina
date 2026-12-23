@@ -46,7 +46,7 @@ import com.example.shiina.settings.ModelGroupStore
 import com.example.shiina.settings.ProviderModelFactory
 import com.example.shiina.settings.ProviderStore
 import com.example.shiina.settings.SettingsPrefs
-import com.example.shiina.settings.ShiinaIcons
+import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.settings.StoredDecisionConfig
 import com.example.shiina.settings.StoredProvider
 import com.example.shiina.ui.components.GroupCard

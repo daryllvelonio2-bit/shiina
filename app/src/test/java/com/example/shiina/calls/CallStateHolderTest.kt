@@ -136,6 +136,82 @@ class CallStateHolderTest {
     }
 
     @Test
+    fun callOutcomeTextLabelsNeverConnectedCallsPlainly() {
+        val unknownZero = CallSummaryRecord(direction = "outgoing", durationSeconds = 0, outcome = "unknown")
+        assertEquals("Did not connect", callOutcomeText(unknownZero))
+        val blankZero = CallSummaryRecord(direction = "incoming", durationSeconds = 0, outcome = "")
+        assertEquals("Did not connect", callOutcomeText(blankZero))
+        val failedZero = CallSummaryRecord(direction = "outgoing", durationSeconds = 0, outcome = "failed")
+        assertEquals("Failed (did not connect)", callOutcomeText(failedZero))
+        val missedZero = CallSummaryRecord(direction = "incoming", durationSeconds = 0, outcome = "missed")
+        assertEquals("Missed (not answered)", callOutcomeText(missedZero))
+        val connected = CallSummaryRecord(direction = "outgoing", durationSeconds = 5, outcome = "connected")
+        assertEquals("Connected", callOutcomeText(connected))
+        val unknownDuration = CallSummaryRecord(direction = "outgoing", durationSeconds = 5, outcome = "unknown")
+        assertEquals("Unknown outcome", callOutcomeText(unknownDuration))
+    }
+
+    @Test
+    fun callTranscriptTextStoredTranscriptWinsOverHostProvider() {
+        val record = CallSummaryRecord(
+            direction = "outgoing",
+            durationSeconds = 12,
+            outcome = "connected",
+            transcript = "Stored sealed transcript",
+        )
+        val host = CallTranscriptProvider { "Host provider transcript" }
+        assertEquals("Stored sealed transcript", callTranscriptText(record, host))
+    }
+
+    @Test
+    fun callTranscriptTextUsesHostProviderWhenNoStoredTranscript() {
+        val record = CallSummaryRecord(
+            direction = "outgoing",
+            durationSeconds = 12,
+            outcome = "connected",
+            transcript = "",
+        )
+        val host = CallTranscriptProvider { "Host provider transcript" }
+        assertEquals("Host provider transcript", callTranscriptText(record, host))
+        val blankHost = CallTranscriptProvider { "   " }
+        assertEquals(
+            "No transcript — no transcript source is connected for this call.",
+            callTranscriptText(record, blankHost),
+        )
+    }
+
+    @Test
+    fun callTranscriptTextNeverConnectedAttestsNoCallPlacedOrAnswered() {
+        val outgoing = CallSummaryRecord(direction = "outgoing", durationSeconds = 0, outcome = "unknown")
+        assertEquals(
+            "No transcript — this outgoing call was never connected, so no call audio was captured to transcribe.",
+            callTranscriptText(outgoing, null),
+        )
+        val incoming = CallSummaryRecord(direction = "incoming", durationSeconds = 0, outcome = "missed")
+        assertEquals(
+            "No transcript — this incoming call was never answered, so no call audio was captured to transcribe.",
+            callTranscriptText(incoming, null),
+        )
+        val connectedNoSource = CallSummaryRecord(direction = "outgoing", durationSeconds = 30, outcome = "connected")
+        assertEquals(
+            "No transcript — no transcript source is connected for this call.",
+            callTranscriptText(connectedNoSource, null),
+        )
+        // A sub-second connected call (0s) still used the no-source line,
+        // and a provider result cannot undercut a never-connected call.
+        val briefConnected = CallSummaryRecord(direction = "outgoing", durationSeconds = 0, outcome = "connected")
+        assertEquals(
+            "No transcript — no transcript source is connected for this call.",
+            callTranscriptText(briefConnected, null),
+        )
+        val host = CallTranscriptProvider { "Host provider transcript" }
+        assertEquals(
+            "No transcript — this outgoing call was never connected, so no call audio was captured to transcribe.",
+            callTranscriptText(outgoing, host),
+        )
+    }
+
+    @Test
     fun audioModeIdsAreStable() {
         assertEquals("standard", CallAudioMode.STANDARD.id)
         assertEquals("realtime", CallAudioMode.REALTIME.id)
