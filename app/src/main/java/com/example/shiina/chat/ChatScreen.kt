@@ -447,6 +447,12 @@ fun ChatScreen(
                                 onSeeProcess = { onOpenRunDetail(item.card.id) },
                                 onSeeHowItWent = { onOpenHowItWent(item.card.id) },
                                 onNeed = { state.resolveNeed(it) },
+                                // IMP-090: failed cards offer Retry — refill
+                                // the composer with the goal title for an
+                                // immediate re-ask (no auto-send).
+                                onRetry = if (item.card.phase == TaskPhase.Failed || item.card.phase == TaskPhase.Cancelled) {
+                                    { state.fillDraft(item.card.title) }
+                                } else null,
                             )
                             DeskTaskExtras(item.card, onOpenKeptPage)
                         }

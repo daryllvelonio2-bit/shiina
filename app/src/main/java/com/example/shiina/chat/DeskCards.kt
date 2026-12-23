@@ -71,9 +71,9 @@ private val DeskNeedTitle = ShiinaType.Value.copy(fontWeight = FontWeight.SemiBo
  * cards collapse to [DeskTaskDoneRow].
  */
 @Composable
-fun DeskTaskCardView(card: TaskCard, elapsedSeconds: () -> Int = { card.elapsedSeconds }, onStop: () -> Unit = {}, onSeeProcess: () -> Unit = {}, onNeed: (String) -> Unit = {}, onSeeHowItWent: () -> Unit = {}) {
+fun DeskTaskCardView(card: TaskCard, elapsedSeconds: () -> Int = { card.elapsedSeconds }, onStop: () -> Unit = {}, onSeeProcess: () -> Unit = {}, onNeed: (String) -> Unit = {}, onSeeHowItWent: () -> Unit = {}, onRetry: (() -> Unit)? = null) {
     if (card.phase == TaskPhase.Done || card.phase == TaskPhase.Failed || card.phase == TaskPhase.Cancelled) {
-        DeskTaskDoneRow(card, onSeeProcess, onSeeHowItWent)
+        DeskTaskDoneRow(card, onSeeProcess, onSeeHowItWent, onRetry)
         return
     }
     val c = LocalShiinaColors.current
@@ -186,7 +186,7 @@ fun DeskTaskCardView(card: TaskCard, elapsedSeconds: () -> Int = { card.elapsedS
 
 /** Finished task collapsed to one grey row: circle check/x, "title · outcome", "How it went ›" / "See process ›". */
 @Composable
-private fun DeskTaskDoneRow(card: TaskCard, onSeeProcess: () -> Unit, onSeeHowItWent: () -> Unit = {}) {
+private fun DeskTaskDoneRow(card: TaskCard, onSeeProcess: () -> Unit, onSeeHowItWent: () -> Unit = {}, onRetry: (() -> Unit)? = null) {
     val c = LocalShiinaColors.current
     val ok = card.phase == TaskPhase.Done
     Row(
@@ -214,6 +214,10 @@ private fun DeskTaskDoneRow(card: TaskCard, onSeeProcess: () -> Unit, onSeeHowIt
         // Restored cards (liveRun=false) have no run behind them in this process:
         // offering process/how-it-went would open an empty timeline, so omit both.
         if (card.liveRun) {
+            if (!ok && onRetry != null) {
+                Text("Retry", style = DeskTrayText, color = c.accent, maxLines = 1,
+                    modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onRetry() }.padding(vertical = 4.dp))
+            }
             Text("How it went ›", style = DeskTrayText, color = c.ink2, maxLines = 1,
                 modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onSeeHowItWent() }.padding(vertical = 4.dp))
             Text("See process ›", style = DeskTrayText, color = c.ink2, maxLines = 1,
