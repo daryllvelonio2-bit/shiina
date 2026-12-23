@@ -84,10 +84,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Refresh
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 
@@ -599,7 +595,7 @@ private fun CancelKey(modifier: Modifier, onClick: () -> Unit) {
             .semantics { contentDescription = RegionCopy.cancel },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Filled.Close, null, Modifier.size(18.dp), tint = Color(0xFF222222))
+        Icon(ShiinaIcons.Close, null, Modifier.size(18.dp), tint = Color(0xFF222222))
     }
 }
 
@@ -615,8 +611,8 @@ private fun RegionBar(
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.Bottom,
     ) {
-        RoundTool(RegionCopy.redraw, "region-redraw", Icons.Filled.Refresh, on = false, primary = false, onClick = onRedraw)
-        RoundTool(RegionCopy.edit, "region-edit", Icons.Filled.Edit, on = false, primary = false, onClick = onEdit)
+        RoundTool(RegionCopy.redraw, "region-redraw", ShiinaIcons.Retry, on = false, primary = false, onClick = onRedraw)
+        RoundTool(RegionCopy.edit, "region-edit", ShiinaIcons.Pencil, on = false, primary = false, onClick = onEdit)
         RoundTool(RegionCopy.done, "region-done", ShiinaIcons.Check, on = false, primary = true, onClick = onDone)
     }
 }

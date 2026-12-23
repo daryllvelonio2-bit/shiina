@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -127,6 +128,11 @@ fun RunDetailPage(
     // Expanded step details; failed steps start expanded so their output is visible.
     var expandedSteps by remember(taskId) {
         mutableStateOf(steps.filter { it.failed }.map { it.step }.toSet())
+    }
+    // IMP-083: auto-expand newly failed steps as the run streams in.
+    LaunchedEffect(steps) {
+        val failed = steps.filter { it.failed }.map { it.step }.toSet()
+        if (failed.isNotEmpty()) expandedSteps = expandedSteps + failed
     }
     // P29/P61: this page's takeover caller (below), mounting the same
     // InteractiveOperationScreen ChatScreen mounts from DeskPill.
@@ -1102,7 +1108,17 @@ fun InteractiveOperationScreen(
                 }
             }
             Box(
-                Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(16.dp)).background(c.fill)
+                // IMP-083: portrait frames keep their aspect (was fixed 300dp
+                // + FillBounds, squashing portrait screenshots).
+                Modifier.fillMaxWidth()
+                    .then(
+                        if (touchBmp != null && touchBmp.height > 0) {
+                            Modifier.aspectRatio(touchBmp.width.toFloat() / touchBmp.height.toFloat())
+                        } else {
+                            Modifier.height(300.dp)
+                        },
+                    )
+                    .clip(RoundedCornerShape(16.dp)).background(c.fill)
                     .pointerInput(running.id) {
                         detectTapGestures(
                             onTap = { off ->
@@ -1118,7 +1134,7 @@ fun InteractiveOperationScreen(
                 if (bmp != null) {
                     Image(
                         bmp, contentDescription = "Live agent screen — tap to touch there",
-                        contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
                     )
                 } else {
                     Text(

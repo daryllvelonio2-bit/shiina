@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -134,6 +132,8 @@ fun TeachRoot(
     var error by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf<String?>(null) }
     var showManual by remember { mutableStateOf(false) }
+    // IMP-073: system Back closes the inline manual editor instead of popping Teach.
+    androidx.activity.compose.BackHandler(enabled = showManual) { showManual = false }
     val teachScope = androidx.compose.runtime.rememberCoroutineScope()
     val store = remember(context) { personalSkillsStore(context) }
     // P148: the default live source is this app's accessibility service
@@ -263,7 +263,7 @@ fun TeachRoot(
                     }
                     if (steps.size > 1) {
                         Icon(
-                            Icons.Filled.Close, contentDescription = "Remove step",
+                            ShiinaIcons.Close, contentDescription = "Remove step",
                             tint = colors.ink3,
                             modifier = Modifier.clickable {
                                 steps = steps.filterIndexed { i, _ -> i != idx }

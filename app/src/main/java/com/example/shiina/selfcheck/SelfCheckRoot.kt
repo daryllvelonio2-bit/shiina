@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -20,6 +21,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.runtime.DisposableEffect
 import com.example.shiina.setup.rememberAccessRows
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.shiina.setup.readinessGroups
 import com.example.shiina.setup.readinessPercent
 import com.example.shiina.ui.components.FooterNote
@@ -58,7 +61,10 @@ fun SelfCheckRoot(
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     var runId by remember { mutableStateOf(0) }
-    val rows = remember(context, runId) { SelfCheckRunner.run(context) }
+    // IMP-028: self-check probes (binder/file reads) run off Main.
+    val rows by produceState(initialValue = emptyList(), context, runId) {
+        value = withContext(Dispatchers.IO) { SelfCheckRunner.run(context) }
+    }
     var copiedNote by remember { mutableStateOf<String?>(null) }
     // IMP-163: the readiness dashboard shares the setup page's live rows;
     // re-reading on resume keeps the score current after returning from a

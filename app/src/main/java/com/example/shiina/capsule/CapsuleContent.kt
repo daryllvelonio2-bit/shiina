@@ -52,8 +52,7 @@ import kotlin.math.sin
  * Anything the holder cannot yet supply renders an honest empty note.
  */
 
-/** Orange token for NeedsYou (c.warnSolid is the theme's orange family). */
-private val NeedsYouOrange = Color(0xFFFF9F0A)
+// IMP-042: NeedsYou reads the theme warnSolid token (see CapsuleContent below), not a hardcoded hex.
 
 /**
  * P171 root capsule body. Renders the holder's visual state:
@@ -81,7 +80,7 @@ fun CapsuleContent(
     val c = LocalShiinaColors.current
     val needsYou = state as? CapsuleVisualState.NeedsYou
     val working = state as? CapsuleVisualState.Working
-    val pillBg = if (needsYou != null) NeedsYouOrange else c.surface
+    val pillBg = if (needsYou != null) c.warnSolid else c.surface
     val pillFg = if (needsYou != null) Color.White else c.ink
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         // Edge-snapped/hidden dot keeps the orange NeedsYou badge: hiding
@@ -121,7 +120,7 @@ fun CapsuleContent(
                 collapsed || state is CapsuleVisualState.Dot -> {
                     Box(
                         Modifier.size(14.dp).clip(CircleShape)
-                            .background(if (dotCount != null) NeedsYouOrange else c.ink),
+                            .background(if (dotCount != null) c.warnSolid else c.ink),
                     ) {
                         if (dotCount != null) {
                             Text(
@@ -159,7 +158,7 @@ fun CapsuleContent(
                 needsYou != null -> {
                     HalfCirclePill(
                         label = chipLabel.ifBlank { null },
-                        bg = NeedsYouOrange, fg = Color.White, border = Color.Transparent,
+                        bg = c.warnSolid, fg = Color.White, border = Color.Transparent,
                         badge = needsYou.count,
                     )
                 }

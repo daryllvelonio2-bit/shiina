@@ -1484,7 +1484,8 @@ class ChatLoopRunner(
                     // state clears that.
                     when (state) {
                         is TaskState.WaitingInput -> {
-                            CapsuleStateHolder.publishNeedsYou(state.prompt.take(200))
+                            // IMP-084: carry the question's choice options to the Capsule pills.
+                            CapsuleStateHolder.publishNeedsYou(state.prompt.take(200), options = state.options.orEmpty())
                             // Paused on the user (a question is open, no write is
                             // in flight): free the phone seat so another
                             // session's task can use the one display meanwhile.
@@ -1493,7 +1494,10 @@ class ChatLoopRunner(
                             // write is already past the gate.)
                             phoneSeats.release(spec.id.value)
                         }
-                        is TaskState.WaitingConfirmation -> CapsuleStateHolder.publishNeedsYou("Confirm an action to continue.")
+                        is TaskState.WaitingConfirmation -> CapsuleStateHolder.publishNeedsYou(
+                            "Confirm an action to continue.",
+                            options = if (state.taskWide) listOf("Allow once", "Allow this task") else listOf("Allow", "Deny"),
+                        )
                         is TaskState.WaitingTakeover -> {
                             CapsuleStateHolder.publishNeedsYou(state.message.take(200))
                             // Handed back to the user: same as WaitingInput —

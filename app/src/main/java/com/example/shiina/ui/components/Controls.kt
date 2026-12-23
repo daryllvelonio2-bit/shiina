@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,7 +22,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -48,6 +53,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
@@ -95,14 +101,17 @@ fun PlainPage(
     }
     Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
         TopBar(title = title, onBack = onBack, right = right)
+        // IMP-074: cap plain-list width on tablets/foldables (centered column).
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(scroll)
+            modifier = Modifier.fillMaxHeight().widthIn(max = 680.dp).verticalScroll(scroll)
                 .onGloballyPositioned { containerY = it.positionInRoot().y }
                 .navigationBarsPadding().padding(horizontal = ShiinaSpacing.xl),
         ) {
             Spacer(Modifier.height(ShiinaSpacing.xs))
             content()
             Spacer(Modifier.height(ShiinaSpacing.xxxl))
+        }
         }
     }
 }
@@ -143,13 +152,14 @@ fun TopBar(title: String, onBack: (() -> Unit)? = null, right: @Composable () ->
     ) {
         Box(Modifier.align(Alignment.CenterStart)) {
             if (onBack != null) {
-                IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+                // IMP-072: 48x48dp minimum touch target (was 40dp).
+                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                     Icon(
                         com.example.shiina.ui.theme.ShiinaIcons.ChevronLeft,
                         contentDescription = stringResource(R.string.ui_back), tint = c.ink, modifier = Modifier.size(22.dp),
                     )
                 }
-            } else Spacer(Modifier.size(40.dp))
+            } else Spacer(Modifier.size(48.dp))
         }
         Text(
             title, style = ShiinaType.Title, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -200,7 +210,11 @@ enum class ValueTone { Plain, Warn, Bad, Ok }
 fun RowValue(text: String, tone: ValueTone = ValueTone.Plain) {
     val c = LocalShiinaColors.current
     val color = when (tone) {
-        ValueTone.Warn -> c.warn; ValueTone.Bad -> c.bad; else -> c.ink3
+        ValueTone.Warn -> c.warn
+        ValueTone.Bad -> c.bad
+        // IMP-043: Ok must render green; the old fallthrough painted it ink3 grey.
+        ValueTone.Ok -> c.ok
+        else -> c.ink3
     }
     Text(text, style = ShiinaType.Value, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
@@ -326,36 +340,38 @@ fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: 
         tween(reducedAwareMillis(180, reducedMotion)),
         label = "switch",
     )
+    // IMP-071/072: toggleable(Role.Switch) on a 48dp-minimum hit area whose
+    // visible pill stays 44x26dp — TalkBack announces on/off + toggle action,
+    // and the touch target meets the 48x48dp minimum.
     Box(
-        modifier = Modifier.size(width = 44.dp, height = 26.dp)
+        modifier = Modifier.size(width = 48.dp, height = 48.dp)
             .testTag("settings/switch")
-            // mergeDescendants=false: the thumb Box has no text, but a
-            // merged node here would re-parent any future descendant label
-            // into this switch's description. State stays explicit.
-            .semantics {
-                role = Role.Switch
-                stateDescription = if (checked) "On" else "Off"
-                this.selected = checked
-            }
-            .clip(RoundedCornerShape(13.dp))
-            // IMP-036: checked track is c.ink in both modes (light #1C1C1E,
-            // dark #F2F2F4). Thumb token c.thumb is unified as
-            // computed-from-surface in Theme.kt (light white #FFFFFF, dark
-            // #1A1A1D / plain-list #1C1C1E), so on/off contrast holds.
-            // Unchecked track is fill (near page bg); thumb stays c.thumb and
-            // reads via the hair border + 3dp inset.
-            .background(if (checked) c.ink else c.fill.copy(alpha = 0.9f))
-            .border(0.5.dp, c.hair, RoundedCornerShape(13.dp))
-            .clickable(enabled = enabled, role = Role.Switch) {
-                // IMP-065: toggle tick via the Compose haptic instead of
-                // a raw vibrator call (respects the platform haptic setting).
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { value ->
                 haptic.performHapticFeedback(
                     androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress,
                 )
-                onCheckedChange(!checked)
+                onCheckedChange(value)
             }
-            .padding(3.dp),
+            .semantics {
+                stateDescription = if (checked) "On" else "Off"
+                this.selected = checked
+            },
+        contentAlignment = Alignment.Center,
     ) {
+        Box(
+            modifier = Modifier.size(width = 44.dp, height = 26.dp)
+                .semantics { invisibleToUser() }
+                .clip(RoundedCornerShape(13.dp))
+                .background(if (checked) c.ink else c.fill.copy(alpha = 0.9f))
+                .border(0.5.dp, c.hair, RoundedCornerShape(13.dp))
+                .padding(3.dp),
+        ) {
         // IMP-008/IMP-047/RTL: the thumb slides continuously with the
         // animated fraction in the graphics layer — read in draw, so animating
         // does not recompose the switch or its parent, and the thumb never
@@ -373,6 +389,7 @@ fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: 
                 }
                 .clip(CircleShape).background(c.thumb),
         )
+        }
     }
 }
 
@@ -425,15 +442,20 @@ fun RadioRow(title: String, subtitle: String? = null, selected: Boolean, enabled
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
             .testTag("settings/radio/${testTagSlug(title)}")
-            // Non-merged for the same reason as ListRow: a merged node would
-            // swallow the title/subtitle text and the RadioDot into one
-            // description, hiding searchable text from automation.
+            // IMP-071: selectable(Role.RadioButton) carries checked state for
+            // TalkBack; non-merged keeps title/subtitle searchable.
+            .then(
+                if (enabled) Modifier.selectable(
+                    selected = selected,
+                    role = Role.RadioButton,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { onClick() } else Modifier,
+            )
             .semantics {
-                role = Role.RadioButton
                 this.selected = selected
                 stateDescription = if (selected) "Selected" else "Not selected"
             }
-            .then(if (enabled) Modifier.clickable(role = Role.RadioButton) { onClick() } else Modifier)
             .padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -452,14 +474,19 @@ fun SelectChip(text: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(17.dp))
             .testTag("settings/chip/${testTagSlug(text)}")
-            // Non-merged: keep the label as searchable text (see RadioRow).
+            // IMP-071: selectable(Role.RadioButton); non-merged keeps label text.
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onClick() }
             .semantics {
-                role = Role.RadioButton
                 this.selected = selected
                 stateDescription = if (selected) "Selected" else "Not selected"
             }
             .background(if (selected) c.ink else c.fill)
-            .clickable(role = Role.RadioButton) { onClick() }.padding(horizontal = 14.dp),
+            .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, style = ShiinaType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = if (selected) c.surface else c.ink)
@@ -512,7 +539,7 @@ fun StatusPill(text: String, tone: ValueTone = ValueTone.Plain) {
     }
 }
 
-/** 40dp search field: surface fill on plain-list grey, radius 14, clear button when non-empty. */
+/** 48dp search field: surface fill on plain-list grey, radius 14, 48dp clear hit area when non-empty. */
 @Composable
 fun SearchField(
     value: String,
@@ -522,7 +549,7 @@ fun SearchField(
 ) {
     val c = LocalShiinaColors.current
     Row(
-        modifier = modifier.fillMaxWidth().height(40.dp)
+        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp)
             .testTag("settings/search")
             .semantics {
                 stateDescription = if (value.isEmpty()) "Search" else "Search, query present"
@@ -544,16 +571,25 @@ fun SearchField(
                 modifier = Modifier.fillMaxWidth().testTag("settings/search-field")
                 .semantics { stateDescription = "Search field: $placeholder" },
                 singleLine = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Search,
+                ),
                 textStyle = ShiinaType.Body.copy(color = c.ink),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
             )
         }
         if (value.isNotEmpty()) {
-            Icon(
-                com.example.shiina.ui.theme.ShiinaIcons.Close, contentDescription = stringResource(R.string.ui_clear),
-                tint = c.ink3, modifier = Modifier.size(18.dp).testTag("settings/search-clear")
+            // IMP-072: 48x48dp hit area (visible icon stays 18dp).
+            Box(
+                modifier = Modifier.size(48.dp).testTag("settings/search-clear")
                     .clickable(role = Role.Button) { onValueChange("") },
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    com.example.shiina.ui.theme.ShiinaIcons.Close, contentDescription = stringResource(R.string.ui_clear),
+                    tint = c.ink3, modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }
@@ -578,6 +614,7 @@ fun LabeledField(
         Text(label, style = ShiinaType.Caption, color = c.ink3)
         androidx.compose.foundation.text.BasicTextField(
             value = value, onValueChange = onValueChange, singleLine = true,
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
             textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default),
             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
                 .testTag("settings/field/${testTagSlug(label)}")
@@ -619,6 +656,7 @@ fun SecretField(
         }
         androidx.compose.foundation.text.BasicTextField(
             value = value, onValueChange = onValueChange, singleLine = true,
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
             textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = if (showValue) FontFamily.Monospace else FontFamily.Default),
             visualTransformation = if (showValue) VisualTransformation.None else PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)

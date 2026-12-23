@@ -29,13 +29,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -213,7 +206,7 @@ fun BrowserStartPage(
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Remove favorite", tint = colors.surface, modifier = Modifier.size(12.dp))
+                                    Icon(ShiinaIcons.Close, contentDescription = "Remove favorite", tint = colors.surface, modifier = Modifier.size(12.dp))
                                 }
                             }
                         }
@@ -413,7 +406,22 @@ private fun fetchSiteFavicon(host: String): Bitmap? = runCatching {
         setRequestProperty("User-Agent", "Mozilla/5.0")
     }
     try {
-        conn.inputStream.use { BitmapFactory.decodeStream(it) }
+        // IMP-020: cap the download before decoding (a hostile icon must not
+        // force a full-size decode); downscale below still applies.
+        val bytes = conn.inputStream.use { input ->
+            val buf = ByteArray(256 * 1024)
+            var off = 0
+            val tmp = ByteArray(8 * 1024)
+            while (off < buf.size) {
+                val n = input.read(tmp)
+                if (n <= 0) break
+                val take = minOf(n, buf.size - off)
+                System.arraycopy(tmp, 0, buf, off, take)
+                off += take
+            }
+            if (off == buf.size) buf else buf.copyOf(off)
+        }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     } finally {
         conn.disconnect()
     }
@@ -440,7 +448,7 @@ private fun EnginePickerSheet(currentId: String, onPick: (String) -> Unit, onDis
                 ) {
                     Text(engine.label, style = ShiinaType.Body, color = colors.ink, modifier = Modifier.weight(1f))
                     if (engine.id == currentId) {
-                        Icon(Icons.Filled.Check, contentDescription = "Selected", tint = colors.accent)
+                        Icon(ShiinaIcons.Check, contentDescription = "Selected", tint = colors.accent)
                     }
                 }
             }
@@ -483,11 +491,11 @@ fun MoreMenuSheet(
             }
             Spacer(Modifier.height(8.dp))
 
-            SheetRow("Reload", Icons.Filled.Refresh) {
+            SheetRow("Reload", ShiinaIcons.Retry) {
                 tab?.webView?.reload()
                 onDismiss()
             }
-            SheetRow("Share page link", Icons.Filled.Share) {
+            SheetRow("Share page link", ShiinaIcons.Share) {
                 if (url.isNotBlank()) {
                     val intent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
@@ -525,7 +533,7 @@ fun MoreMenuSheet(
             if (onShowSiteSettings != null) {
                 SheetRow("Site settings", ShiinaIcons.Shield) { onShowSiteSettings() }
             }
-            SheetRow("Clear browsing data", Icons.Filled.Delete, danger = true) {
+            SheetRow("Clear browsing data", ShiinaIcons.Trash, danger = true) {
                 confirmClear = true
             }
             Spacer(Modifier.height(16.dp))
@@ -682,10 +690,10 @@ private fun BookmarksContent(store: BrowserStore, onDismiss: () -> Unit) {
                         Text(b.url, style = ShiinaType.Caption, color = colors.ink3, maxLines = 1)
                     }
                     IconButton(onClick = { renameTarget = b; renameText = b.title }) {
-                        Icon(Icons.Filled.Edit, contentDescription = "Rename", tint = colors.ink3)
+                        Icon(ShiinaIcons.Pencil, contentDescription = "Rename", tint = colors.ink3)
                     }
                     IconButton(onClick = { deleteTarget = b }) {
-                        Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = colors.bad)
+                        Icon(ShiinaIcons.Trash, contentDescription = "Delete", tint = colors.bad)
                     }
                 }
             }
@@ -807,12 +815,12 @@ private fun TabsContent(store: BrowserStore, onDismiss: () -> Unit) {
                     }
                 }
                 if (tab.id == currentId) {
-                    Icon(Icons.Filled.Check, contentDescription = "Current tab", tint = colors.accent)
+                    Icon(ShiinaIcons.Check, contentDescription = "Current tab", tint = colors.accent)
                     Spacer(Modifier.width(4.dp))
                 }
                 if (tabs.size > 1) {
                     IconButton(onClick = { store.closeTab(tab.id) }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close tab", tint = colors.ink3)
+                        Icon(ShiinaIcons.Close, contentDescription = "Close tab", tint = colors.ink3)
                     }
                 }
             }
@@ -947,12 +955,12 @@ private fun DownloadsContent(store: BrowserStore) {
                                     context.startActivity(Intent.createChooser(intent, "Share download"))
                                 }
                             }) {
-                                Icon(Icons.Filled.Share, contentDescription = "Share download", tint = colors.ink2)
+                                Icon(ShiinaIcons.Share, contentDescription = "Share download", tint = colors.ink2)
                             }
                             IconButton(onClick = {
                                 DownloadLocations.copyToPublicDownloads(context, file)
                             }) {
-                                Icon(Icons.Filled.Share, contentDescription = "Copy to Download/Shiina", tint = colors.ink3)
+                                Icon(ShiinaIcons.Copy, contentDescription = "Copy to Download/Shiina", tint = colors.ink3)
                             }
                         }
                     }

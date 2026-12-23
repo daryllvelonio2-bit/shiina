@@ -12,6 +12,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -26,6 +27,8 @@ import com.example.shiina.ui.components.PlainPage
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * P234 diagnostics sheet — mounted by the host via
@@ -53,16 +56,23 @@ fun DiagnosticsSheetRoot(onBack: () -> Unit) {
     // below still complete that load inline if it has not landed yet, so
     // the sheet keeps showing the full stored rings, just off the
     // process-start path. `isLoaded` reads stay explicit for future gating.
-    val entries = remember(context, tick) {
-        DiagLog.bind(context)
-        DiagLog.recent(RECENT_LIMIT)
+    // IMP-028: log merges/facts read off Main.
+    val entries by produceState(initialValue = emptyList(), context, tick) {
+        value = withContext(Dispatchers.IO) {
+            DiagLog.bind(context)
+            DiagLog.recent(RECENT_LIMIT)
+        }
     }
-    val screenLines = remember(context, tick) {
-        AgentScreenLog.bind(context)
-        AgentScreenLog.recent(SCREEN_RECENT_LIMIT)
+    val screenLines by produceState(initialValue = emptyList(), context, tick) {
+        value = withContext(Dispatchers.IO) {
+            AgentScreenLog.bind(context)
+            AgentScreenLog.recent(SCREEN_RECENT_LIMIT)
+        }
     }
     val (diagStored, screenStored) = DiagnosticsFacts.counts()
-    val facts = remember(context, tick) { DiagnosticsFacts.lines(context) }
+    val facts by produceState(initialValue = emptyList(), context, tick) {
+        value = withContext(Dispatchers.IO) { DiagnosticsFacts.lines(context) }
+    }
     var confirmClear by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
 

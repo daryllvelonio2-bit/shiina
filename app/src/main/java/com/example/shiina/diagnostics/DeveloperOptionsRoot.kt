@@ -112,6 +112,27 @@ fun DeveloperOptionsRoot(onBack: () -> Unit) {
             )
         }
 
+        GroupLabel("Composer")
+        GroupCard(note = "Enter sends the draft instead of inserting a newline. Ctrl+Enter always sends.") {
+            var enterToSend by remember(context) {
+                mutableStateOf(com.example.shiina.settings.SettingsPrefs.getEnterToSend(context))
+            }
+            ListRow(
+                title = "Enter sends",
+                subtitle = "Press Enter in the message box to send (off by default).",
+                first = true, chevron = false,
+                trailing = {
+                    ShiinaSwitch(
+                        checked = enterToSend,
+                        onCheckedChange = { on ->
+                            enterToSend = on
+                            com.example.shiina.settings.SettingsPrefs.setEnterToSend(context, on)
+                        },
+                    )
+                },
+            )
+        }
+
         GroupLabel("Device")
         GroupCard(note = "Preference only — no code reads this today; Android mock-location providers are untouched.") {
             ListRow(

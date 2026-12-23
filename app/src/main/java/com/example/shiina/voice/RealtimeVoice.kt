@@ -56,6 +56,8 @@ fun RealtimeVoiceRoot(onBack: () -> Unit) {
     var tick by remember { mutableStateOf(0) }
     var editing by remember { mutableStateOf<VoicePrefs.RealtimeConfig?>(null) }
     var showForm by remember { mutableStateOf(false) }
+    // IMP-073: system Back closes the inline form instead of popping this page.
+    androidx.activity.compose.BackHandler(enabled = showForm) { showForm = false }
     var testResult by remember { mutableStateOf<String?>(null) }
 
     PlainPage(title = "Realtime voice", onBack = onBack) {

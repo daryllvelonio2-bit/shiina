@@ -21,14 +21,18 @@ object ChatLogic {
      * ("12:33 am"), yesterday is prefixed, older adds the month/day.
      * [nowMs] is injectable so the rule is JVM-testable.
      */
-    fun formatTimeMark(epochMs: Long, nowMs: Long = epochMs): String {
+    fun formatTimeMark(epochMs: Long, nowMs: Long = epochMs, use24Hour: Boolean = false): String {
         val at = java.util.Calendar.getInstance().apply { timeInMillis = epochMs }
         val now = java.util.Calendar.getInstance().apply { timeInMillis = nowMs }
         fun timeOf(c: java.util.Calendar): String {
             val h24 = c.get(java.util.Calendar.HOUR_OF_DAY)
+            val minute = c.get(java.util.Calendar.MINUTE)
+            // IMP-040: honour the chosen clock format (default keeps the
+            // long-standing 12-hour am/pm marks the tests pin).
+            if (use24Hour) return "%02d:%02d".format(h24, minute)
             val h12 = when (val h = h24 % 12) { 0 -> 12; else -> h }
             val suffix = if (h24 < 12) "am" else "pm"
-            return "%d:%02d %s".format(h12, c.get(java.util.Calendar.MINUTE), suffix)
+            return "%d:%02d %s".format(h12, minute, suffix)
         }
         fun midnight(c: java.util.Calendar): Long = (c.clone() as java.util.Calendar).apply {
             set(java.util.Calendar.HOUR_OF_DAY, 0)

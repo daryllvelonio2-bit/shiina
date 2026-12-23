@@ -43,8 +43,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -143,13 +141,17 @@ fun DockedComposer(
     }
     // RECORD_AUDIO (P151/A20): ask in-app; a denial surfaces as the honest
     // denied state in the listening card instead of silence.
+    // IMP-081: on grant do NOT auto-start (the finger is already up, so a
+    // hold-started recognizer would listen forever) — tell the user to
+    // hold the mic again.
+    var micGrantedNote by remember { mutableStateOf(false) }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) {
             state.holding = false
             voice.cancel()
         } else {
-            state.holding = true
-            voice.start()
+            state.holding = false
+            micGrantedNote = true
         }
     }
     Column(
@@ -222,15 +224,18 @@ fun DockedComposer(
                                 .clickable(role = androidx.compose.ui.semantics.Role.Button) { state.cancelSteer(steer.id) },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Filled.Close, contentDescription = "Cancel queued steer", tint = c.ink2, modifier = Modifier.size(16.dp))
+                            Icon(ShiinaIcons.Close, contentDescription = "Cancel queued steer", tint = c.ink2, modifier = Modifier.size(16.dp))
                         }
                     }
                     Spacer(Modifier.height(4.dp))
                 }
             }
         }
+        if (micGrantedNote) {
+            ComposerNote("Microphone enabled — hold the mic to talk") { micGrantedNote = false }
+        }
         AnimatedVisibility(state.holding) {
-            ListeningCard(state, voiceState)
+            ListeningCard(state, voiceState, voice)
         }
         // IMP-167: slash-command quick-insert palette. Typing `/` (or
         // `/filter`) at the start of the draft pops saved tasks + skills;
@@ -383,7 +388,7 @@ private fun AttachmentChip(state: ChatState, att: Attachment) {
             }
             Spacer(Modifier.width(6.dp))
             Icon(
-                Icons.Filled.Close, contentDescription = "Remove", tint = c.ink3,
+                ShiinaIcons.Close, contentDescription = "Remove", tint = c.ink3,
                 modifier = Modifier.size(16.dp).clickable { AttachmentPicker.forget(att); state.removeAttachment(att) },
             )
         }
@@ -446,7 +451,7 @@ private fun ComposerNote(note: String, onDismiss: () -> Unit) {
             Box(
                 modifier = Modifier.size(48.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button) { onDismiss() },
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.Close, contentDescription = "Dismiss", tint = c.ink2, modifier = Modifier.size(14.dp)) }
+            ) { Icon(ShiinaIcons.Close, contentDescription = "Dismiss", tint = c.ink2, modifier = Modifier.size(14.dp)) }
         }
     }
 }
@@ -465,7 +470,11 @@ private fun ComposerNote(note: String, onDismiss: () -> Unit) {
  * on-device recognition; errors are shown verbatim, never fake text.
  */
 @Composable
-private fun ListeningCard(state: ChatState, voice: com.example.shiina.setup.VoiceUiState) {
+private fun ListeningCard(
+    state: ChatState,
+    voice: com.example.shiina.setup.VoiceUiState,
+    controller: VoiceInputController? = null,
+) {
     val c = LocalShiinaColors.current
     val heard = when {
         voice.finalText.isNotBlank() -> voice.finalText
@@ -507,6 +516,31 @@ private fun ListeningCard(state: ChatState, voice: com.example.shiina.setup.Voic
                 )
                 Spacer(Modifier.height(6.dp))
                 Text("Let go · the words go into the box", style = ShiinaType.Hint, color = c.ink3)
+                // IMP-081: explicit Cancel/Send so a stuck hold (e.g. after a
+                // permission grant) can always be ended from the card.
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Cancel", style = ShiinaType.Caption, color = c.bad,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.fill)
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                controller?.cancel()
+                                state.holding = false
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                    Text(
+                        "Send", style = ShiinaType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = c.surface,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.ink)
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button, enabled = heard.isNotBlank()) {
+                                controller?.stop()
+                                state.draft = if (state.draft.isBlank()) heard else state.draft + " " + heard
+                                state.holding = false
+                                state.send()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
                 if (voice.error != null) {
                     Spacer(Modifier.height(6.dp))
                     Text(voice.error, style = ShiinaType.Hint, color = c.bad)
@@ -579,6 +613,11 @@ private fun ComposerBar(
 @Composable
 private fun ComposerField(state: ChatState, placeholder: String, modifier: Modifier = Modifier.fillMaxWidth()) {
     val c = LocalShiinaColors.current
+    val context = LocalContext.current
+    // IMP-081: Enter-to-send opt-in (default off = newline).
+    val enterToSend = remember(context) {
+        com.example.shiina.settings.SettingsPrefs.getEnterToSend(context)
+    }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(state.focused) { if (state.focused) keyboard?.show() }
@@ -601,6 +640,11 @@ private fun ComposerField(state: ChatState, placeholder: String, modifier: Modif
                         false
                     }
                     event.isCtrlPressed && event.key == Key.Enter -> {
+                        if (state.draft.isNotBlank()) state.send()
+                        true
+                    }
+                    // IMP-081: plain Enter sends only when the pref is on.
+                    event.key == Key.Enter && enterToSend -> {
                         if (state.draft.isNotBlank()) state.send()
                         true
                     }
@@ -825,7 +869,7 @@ private fun NextTurnChip(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Filled.Close, contentDescription = "Reset next-turn settings", tint = c.ink2, modifier = Modifier.size(14.dp))
+                    Icon(ShiinaIcons.Close, contentDescription = "Reset next-turn settings", tint = c.ink2, modifier = Modifier.size(14.dp))
                 }
             }
         }

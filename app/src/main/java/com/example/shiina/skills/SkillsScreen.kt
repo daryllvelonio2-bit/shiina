@@ -276,6 +276,14 @@ fun SkillsRoot(
     var updateFor by remember { mutableStateOf<PersonalSkill?>(null) }
     var showImport by remember { mutableStateOf(false) }
     var showTeach by remember { mutableStateOf(false) }
+    // IMP-073: system Back closes the inline sub-pages instead of popping Skills.
+    androidx.activity.compose.BackHandler(enabled = showImport || showTeach || showAddSheet) {
+        when {
+            showAddSheet -> showAddSheet = false
+            showImport -> showImport = false
+            else -> showTeach = false
+        }
+    }
     // One Add entry (#27): the sheet below replaces the three stacked
     // Import / Write / Add buttons; each mode keeps its own honest save
     // (import trial-add, Teach trial save, registry pending-review add).

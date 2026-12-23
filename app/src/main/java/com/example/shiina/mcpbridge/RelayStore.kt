@@ -108,7 +108,7 @@ object RelayProbe {
             }
             val code = conn.responseCode
             conn.disconnect()
-            "GET $raw -> HTTP $code (${System.currentTimeMillis()})"
+            "GET $raw -> HTTP $code (${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date())})"
         } catch (e: Exception) {
             "GET $raw failed: ${e.message ?: e.toString()}"
         }

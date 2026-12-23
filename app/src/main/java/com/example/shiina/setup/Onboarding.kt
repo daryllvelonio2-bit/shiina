@@ -185,12 +185,11 @@ fun ModelSetupPage(
             modifier = Modifier.align(Alignment.CenterHorizontally).padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.xs),
         )
         Spacer(Modifier.height(ShiinaSpacing.md))
-        // IMP-002 (checklist #2): one exit only. "Later" both skips the
-        // requirement and walks on like "Next"; chat warns a model is
-        // still missing. The duplicate "Skip setup" header action is gone.
+        // IMP-076: "Later" advances to the next step instead of skipping
+        // Phone & App access entirely (onNext, not onSkipSetup).
         Text(
             "Later", style = ShiinaType.Body, color = c.ink2,
-            modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onSkipSetup() }.padding(ShiinaSpacing.base),
+            modifier = Modifier.align(Alignment.CenterHorizontally).clickable { onNext() }.padding(ShiinaSpacing.base),
         )
         Spacer(Modifier.height(ShiinaSpacing.xxxl))
     }
@@ -215,6 +214,8 @@ fun PhoneSetupPage(
     onDone: () -> Unit,
     onPair: ((port: Int, code: String) -> Result<Unit>)? = null,
     onConnect: ((port: Int) -> Result<Unit>)? = null,
+    /** IMP-076: Step-3 button label ("Next" in onboarding, "Done" in Settings). */
+    onboarding: Boolean = false,
 ) {
     val c = LocalShiinaColors.current
     Column(
@@ -233,6 +234,7 @@ fun PhoneSetupPage(
             onDone = onDone,
             onPair = onPair,
             onConnect = onConnect,
+            onboarding = onboarding,
         )
     }
 }

@@ -14,9 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -24,12 +21,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 
 /** P77: the settings gear shows its red dot for any real attention state. */
@@ -81,11 +80,12 @@ fun DrawerGlass(
             modifier = Modifier.weight(1f).height(48.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 14.dp)) {
-                Icon(Icons.Filled.Search, contentDescription = null, tint = c.ink2, modifier = Modifier.size(18.dp))
+                Icon(ShiinaIcons.Search, contentDescription = null, tint = c.ink2, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 BasicTextField(
                     value = query,
                     onValueChange = onQueryChange,
+                    cursorBrush = SolidColor(c.accent),
                     modifier = Modifier.weight(1f)
                         .testTag("drawer-search-field")
                         .onFocusChanged { if (it.isFocused) onSearchFocused() },
@@ -100,7 +100,7 @@ fun DrawerGlass(
                 )
                 if (query.isNotEmpty()) {
                     Icon(
-                        Icons.Filled.Close, contentDescription = "Clear search", tint = c.ink3,
+                        ShiinaIcons.Close, contentDescription = "Clear search", tint = c.ink3,
                         modifier = Modifier.size(18.dp).testTag("drawer-search-clear")
                             .semantics { role = Role.Button }
                             .clickable(role = Role.Button) { onCancelSearch() },

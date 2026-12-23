@@ -29,10 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -303,6 +299,22 @@ fun DrawerContent(
     // projects, search, archived). Long-press opens it; item taps dismiss
     // before acting via ConversationMenu's onDismiss (DrawerActions).
     val menuActions = rememberMenuGestureActions()
+    // IMP-073/082: system Back exits drawer search (hiding the IME) and
+    // system Back closes multi-select — checked before the host's pop.
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    var selectMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    androidx.activity.compose.BackHandler(enabled = selectMode) {
+        selectMode = false
+        selectedIds = emptySet()
+    }
+    androidx.activity.compose.BackHandler(enabled = searching) {
+        query = ""
+        searching = false
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
     // Back-compat projections for the secondary surfaces (search/archived/
     // projects) that still receive the anchor as a plain String? param.
     val menuForId = menuActions.openId
@@ -391,6 +403,11 @@ fun DrawerContent(
             ConversationAction.Archive -> archiveConversations(listOf(row.id), archive = true)
             ConversationAction.Unarchive -> archiveConversations(listOf(row.id), archive = false)
             ConversationAction.Delete -> deleteTarget = row
+            // IMP-082: enter multi-select with this row pre-checked.
+            ConversationAction.Select -> {
+                selectMode = true
+                selectedIds = setOf(row.id)
+            }
             ConversationAction.Branch -> branchConversation(row)
             ConversationAction.Terminal -> onOpenTerminal(row.id)
             ConversationAction.ResendLast -> {
@@ -413,7 +430,12 @@ fun DrawerContent(
     }
 
     fun onRowClick(row: SessionRow) {
-        onOpenSession(row)
+        // IMP-082: in multi-select, a tap toggles the row instead of opening it.
+        if (selectMode) {
+            selectedIds = if (row.id in selectedIds) selectedIds - row.id else selectedIds + row.id
+        } else {
+            onOpenSession(row)
+        }
     }
 
     @Composable
@@ -586,7 +608,7 @@ fun DrawerContent(
                             ) {
                                 Text("Archived", style = ShiinaType.Body, color = c.ink, modifier = Modifier.weight(1f))
                                 Text("${archived.size}", style = ShiinaType.Hint, color = c.ink3)
-                                Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = c.ink3, modifier = Modifier.size(16.dp))
+                                Icon(ShiinaIcons.ChevronRight, contentDescription = null, tint = c.ink3, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -611,11 +633,48 @@ fun DrawerContent(
                         onDismiss = { undoBar = null },
                     )
                 }
+                // IMP-082: multi-select bulk bar (reached via "Select chats").
+                if (selectMode) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            if (selectedIds.isEmpty()) "Select chats" else "${selectedIds.size} selected",
+                            style = ShiinaType.Body.copy(fontWeight = FontWeight.Medium), color = c.ink,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            enabled = selectedIds.isNotEmpty(),
+                            onClick = {
+                                archiveConversations(selectedIds.toList(), archive = true)
+                                selectMode = false; selectedIds = emptySet()
+                            },
+                        ) { Text("Archive", color = c.ink) }
+                        TextButton(
+                            enabled = selectedIds.isNotEmpty(),
+                            onClick = {
+                                deleteConversations(selectedIds.toList())
+                                selectMode = false; selectedIds = emptySet()
+                            },
+                        ) { Text("Delete", color = c.bad) }
+                        TextButton(onClick = { selectMode = false; selectedIds = emptySet() }) {
+                            Text("Done", color = c.ink)
+                        }
+                    }
+                }
                 DrawerGlass(
                     query = query,
                     onQueryChange = { query = it; searching = it.isNotEmpty() || searching },
                     searching = searching,
-                    onCancelSearch = { query = ""; searching = false },
+                    onCancelSearch = {
+                        // IMP-082: Cancel also dismisses the keyboard.
+                        query = ""; searching = false
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    },
                     setupIncomplete = setupIncomplete,
                     onOpenSettings = onOpenSettings,
                     pendingUpdate = pendingUpdate,
@@ -846,6 +905,25 @@ fun DrawerNavList(
     }
 
     Column(Modifier.padding(top = 4.dp)) {
+        // IMP-082: "Done" chip exits reorder mode (there was no exit before).
+        if (reorderKey != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Reordering…", style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.weight(1f))
+                Box(
+                    Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(c.fill)
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button) { reorderKey = null }
+                        .padding(horizontal = 16.dp),
+
+[tool argument clipped when replayed: middle omitted]
+
+er = c.ink, maxLines = 1),
+                    )
+                }
+            }
+        }
         mainKeys.forEach { key -> DRAWER_NAV_BY_KEY[key]?.let { navRowWithReorder(it, mainKeys) } }
         Column(
             Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -860,7 +938,7 @@ fun DrawerNavList(
                 Spacer(Modifier.width(12.dp))
                 Text("More", style = ShiinaType.Body, color = c.ink)
                 Icon(
-                    if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight,
+                    if (expanded) ShiinaIcons.ChevronDown else ShiinaIcons.ChevronRight,
                     contentDescription = if (expanded) "Hide more" else "Show more",
                     tint = c.ink3, modifier = Modifier.padding(start = 4.dp).size(16.dp),
                 )
@@ -950,8 +1028,10 @@ private fun ProjectsSection(
                 Column(Modifier.weight(1f)) {
                     Text(project.name, style = ShiinaType.Body, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (project.env.isNotEmpty()) {
+                        // IMP-082: never print sealed env values in the drawer —
+                        // keys + count only (same rule as EnvVarsRoot).
                         Text(
-                            project.env.entries.joinToString(" · ") { "${it.key}=${it.value}" },
+                            "${project.env.size} env var(s): ${project.env.keys.joinToString(", ")}",
                             style = ShiinaType.Hint, color = c.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -971,7 +1051,7 @@ private fun ProjectsSection(
                     }
                 }
                 Icon(
-                    if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight,
+                    if (expanded) ShiinaIcons.ChevronDown else ShiinaIcons.ChevronRight,
                     contentDescription = null, tint = c.ink3, modifier = Modifier.size(18.dp),
                 )
             }
@@ -1175,7 +1255,7 @@ fun ArchiveHeader(count: Int, onBack: () -> Unit) {
             Modifier.size(40.dp).clip(CircleShape).clickable { onBack() },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Filled.ArrowBack, contentDescription = "Back", tint = c.ink, modifier = Modifier.size(20.dp))
+            Icon(ShiinaIcons.ArrowBack, contentDescription = "Back", tint = c.ink, modifier = Modifier.size(20.dp))
         }
         Text("Archived", style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
         Text(

@@ -7,6 +7,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -25,7 +26,9 @@ import com.example.shiina.ui.components.ValueTone
 import java.text.SimpleDateFormat
 import java.util.Date
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
@@ -70,7 +73,10 @@ fun RunRecordsRoot(onBack: () -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    val records = remember(context, tick) { RunRecordStore.load(context) }
+    // IMP-015: records load off Main (file read); empty until the IO read lands.
+    val records by produceState(initialValue = emptyList(), context, tick) {
+        value = withContext(Dispatchers.IO) { RunRecordStore.load(context) }
+    }
     val stats = remember(records) { computeRunStats(records) }
     var selected by remember { mutableStateOf<RunRecord?>(null) }
     var showPlayback by remember { mutableStateOf(false) }
@@ -196,8 +202,10 @@ fun RunRecordDetail(record: RunRecord, onBack: () -> Unit, onOpenPlayback: () ->
             val context = LocalContext.current
             val tracePresent = remember(record.id) { OtlpExport.traceArchiveExists(context, record.id) }
             if (OtlpExport.BLOCKED_REASONS.isEmpty()) {
-                val endpointConfigured = remember(record.id) {
-                    DevOptionsStore.load(context).tracesEndpoint.isNotBlank()
+                val endpointConfigured by produceState(initialValue = false, record.id) {
+                    value = withContext(Dispatchers.IO) {
+                        DevOptionsStore.load(context).tracesEndpoint.isNotBlank()
+                    }
                 }
                 var sending by remember(record.id) { mutableStateOf(false) }
                 var receipt by remember(record.id) { mutableStateOf<OtlpReceipt?>(null) }

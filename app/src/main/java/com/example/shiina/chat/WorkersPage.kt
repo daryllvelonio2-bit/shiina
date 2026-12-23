@@ -20,8 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -129,7 +127,7 @@ fun WorkersRoot(
                                 )
                             }
                             Icon(
-                                Icons.Filled.KeyboardArrowRight, contentDescription = null,
+                                ShiinaIcons.ChevronRight, contentDescription = null,
                                 tint = c.ink3.copy(alpha = 0.6f), modifier = Modifier.size(18.dp),
                             )
                         }

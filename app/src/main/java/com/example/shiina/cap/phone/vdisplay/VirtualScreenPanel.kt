@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -54,6 +52,7 @@ import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import com.example.shiina.ui.theme.ShiinaIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -223,7 +222,7 @@ fun VirtualScreenPanel(onSurfaceFrame: ((ByteArray?) -> Unit)? = null) {
                             ),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.MoreVert,
+                                imageVector = ShiinaIcons.MoreDots,
                                 contentDescription = "Agent screen options",
                                 tint = c.ink,
                                 modifier = Modifier.size(22.dp),

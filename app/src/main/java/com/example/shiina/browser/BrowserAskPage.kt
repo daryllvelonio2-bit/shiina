@@ -15,10 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -103,7 +99,7 @@ fun AskBar(
         Spacer(Modifier.width(4.dp))
         IconButton(onClick = onSubmit, enabled = draft.isNotBlank()) {
             Icon(
-                Icons.AutoMirrored.Filled.Send, contentDescription = "Ask",
+                ShiinaIcons.Send, contentDescription = "Ask",
                 tint = if (draft.isNotBlank()) colors.accent else colors.ink3,
             )
         }
@@ -132,7 +128,7 @@ fun AskPausedBanner(title: String, onResume: () -> Unit, onClose: () -> Unit) {
         )
         TextButton(onClick = onResume) { Text("Resume", color = colors.surface) }
         IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
-            Icon(Icons.Filled.Close, contentDescription = "Close paused page", tint = colors.surface, modifier = Modifier.size(16.dp))
+            Icon(ShiinaIcons.Close, contentDescription = "Close paused page", tint = colors.surface, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -164,13 +160,13 @@ fun PageTaskCard(
             }
             IconButton(onClick = onTogglePause) {
                 Icon(
-                    if (paused) Icons.Filled.PlayArrow else ShiinaIcons.Pause,
+                    if (paused) ShiinaIcons.Play else ShiinaIcons.Pause,
                     contentDescription = if (paused) "Resume page task" else "Pause page task",
                     tint = colors.accent,
                 )
             }
             IconButton(onClick = onClose) {
-                Icon(Icons.Filled.Close, contentDescription = "Close", tint = colors.ink3)
+                Icon(ShiinaIcons.Close, contentDescription = "Close", tint = colors.ink3)
             }
         }
         Text(
@@ -215,7 +211,7 @@ fun AskPagePanel(
                 Text(if (paused) "Resume" else "Pause", color = colors.accent)
             }
             IconButton(onClick = onDismiss) {
-                Icon(Icons.Filled.Close, contentDescription = "Close ask panel", tint = colors.ink3)
+                Icon(ShiinaIcons.Close, contentDescription = "Close ask panel", tint = colors.ink3)
             }
         }
         AskBar(draft = draft, onDraftChange = onDraftChange, onSubmit = onSubmit, onOpenPanel = {})

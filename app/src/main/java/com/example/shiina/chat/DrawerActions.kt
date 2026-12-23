@@ -18,13 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -139,7 +132,7 @@ val RAISED_DRAWER_NAV_KEYS: List<String> = listOf("connect", "channels", "browse
 // ------------------------------------------------------- conversation menu
 
 /** What can be done to one conversation row (long-press menu / batch bar). */
-enum class ConversationAction { Pin, Unpin, Rename, Archive, Unarchive, Delete, Branch, ResendLast, Terminal, MemoryOpen, MemoryNew }
+enum class ConversationAction { Pin, Unpin, Rename, Archive, Unarchive, Delete, Branch, ResendLast, Terminal, MemoryOpen, MemoryNew, Select }
 
 /**
  * The long-press menu for one conversation: pin/unpin, rename, archive/
@@ -170,13 +163,15 @@ fun ConversationMenu(
         } else {
             MenuItem(ShiinaIcons.BookmarkOutline, "Pin") { onDismiss(); onAction(ConversationAction.Pin) }
         }
-        MenuItem(Icons.Filled.Edit, "Rename") { onDismiss(); onAction(ConversationAction.Rename) }
+        MenuItem(ShiinaIcons.Pencil, "Rename") { onDismiss(); onAction(ConversationAction.Rename) }
         if (row.archived) {
             MenuItem(ShiinaIcons.Archive, "Unarchive") { onDismiss(); onAction(ConversationAction.Unarchive) }
         } else {
             MenuItem(ShiinaIcons.Archive, "Archive") { onDismiss(); onAction(ConversationAction.Archive) }
         }
-        MenuItem(Icons.Filled.Delete, "Delete") { onDismiss(); onAction(ConversationAction.Delete) }
+        MenuItem(ShiinaIcons.Trash, "Delete") { onDismiss(); onAction(ConversationAction.Delete) }
+        // IMP-082: multi-select bulk actions ("Select chats" entry point).
+        MenuItem(ShiinaIcons.Check, "Select chats") { onDismiss(); onAction(ConversationAction.Select) }
         // P5 memory section: this session's folder follows the chat.
         DrawerMenuDivider()
         MenuItem(ShiinaIcons.Doc, "Memories") { onDismiss(); onAction(ConversationAction.MemoryOpen) }
@@ -209,7 +204,7 @@ fun ConversationMenu(
         )
         if (moreExpanded) {
             MenuItem(ShiinaIcons.Copy, "Branch") { onDismiss(); onAction(ConversationAction.Branch) }
-            MenuItem(Icons.Filled.Refresh, "Resend last message") { onDismiss(); onAction(ConversationAction.ResendLast) }
+            MenuItem(ShiinaIcons.Retry, "Resend last message") { onDismiss(); onAction(ConversationAction.ResendLast) }
             MenuItem(ShiinaIcons.Terminal, "Terminal") { onDismiss(); onAction(ConversationAction.Terminal) }
         }
     }
@@ -492,7 +487,7 @@ fun ProjectMenu(
     ) {
         DropdownMenuItem(
             text = { Text("Rename project", style = ShiinaType.Body) },
-            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
+            leadingIcon = { Icon(ShiinaIcons.Pencil, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
             onClick = { onDismiss(); onRename() },
         )
         DropdownMenuItem(
@@ -502,7 +497,7 @@ fun ProjectMenu(
         )
         DropdownMenuItem(
             text = { Text("Delete project", style = ShiinaType.Body) },
-            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
+            leadingIcon = { Icon(ShiinaIcons.Trash, contentDescription = null, tint = c.ink2, modifier = Modifier.size(20.dp)) },
             onClick = { onDismiss(); onDelete() },
         )
     }
@@ -516,7 +511,7 @@ fun ProjectMenuButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
         modifier.size(36.dp).clip(CircleShape).clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Filled.MoreVert, contentDescription = "Project options", tint = c.ink3, modifier = Modifier.size(18.dp))
+        Icon(ShiinaIcons.MoreDots, contentDescription = "Project options", tint = c.ink3, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -525,12 +520,12 @@ fun ProjectMenuButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 fun ReorderButtons(canUp: Boolean, canDown: Boolean, onUp: () -> Unit, onDown: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
-            Icons.Filled.KeyboardArrowUp, contentDescription = "Move up",
+            ShiinaIcons.ChevronUp, contentDescription = "Move up",
             tint = if (canUp) LocalShiinaColors.current.ink2 else LocalShiinaColors.current.fill,
             modifier = Modifier.size(48.dp).clickable(enabled = canUp, role = androidx.compose.ui.semantics.Role.Button) { onUp() },
         )
         Icon(
-            Icons.Filled.KeyboardArrowDown, contentDescription = "Move down",
+            ShiinaIcons.ChevronDown, contentDescription = "Move down",
             tint = if (canDown) LocalShiinaColors.current.ink2 else LocalShiinaColors.current.fill,
             modifier = Modifier.size(48.dp).clickable(enabled = canDown, role = androidx.compose.ui.semantics.Role.Button) { onDown() },
         )

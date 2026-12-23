@@ -127,6 +127,8 @@ fun KnowledgeRoot(
     // is in-page (no host navigation change) — Memory opens on its Inbox
     // tab via [MemoryRoot]'s initialTab, and back returns here.
     var showMemoryInbox by remember { mutableStateOf(false) }
+    // IMP-073: system Back closes the inline Memory inbox instead of popping this page.
+    androidx.activity.compose.BackHandler(enabled = showMemoryInbox) { showMemoryInbox = false }
     // IMP-023: task-memory count must not decrypt on Main during composition.
     // Load on IO instead; count stays 0 until the load lands (same degrade
     // as the old blocking first read returning emptyList on failure).

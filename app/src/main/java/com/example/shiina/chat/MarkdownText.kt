@@ -19,9 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.ClickableText
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import com.example.shiina.ui.theme.ShiinaIcons
 import android.content.Context
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -64,9 +62,9 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = nu
     val base = color ?: c.body
     val context = LocalContext.current
     val blocks = remember(text) { parseBlocks(text) }
-    // P72 selectable text: the whole rendered answer is selectable (long-press
-    // drag handles), not only plain Text bubbles.
-    SelectionContainer {
+    // IMP-080: no unconditional SelectionContainer here — it consumed the
+    // long-press that MessageLongPress needs for Copy/Quote/Branch.
+    // "Select text" in that menu wraps the bubble in SelectionContainer.
     Column(modifier) {
         blocks.forEach { block ->
             when (block) {
@@ -80,14 +78,20 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = nu
                     color = base,
                     modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
                 )
-                is MdBlock.Paragraph -> ClickableText(
-                    text = inlineAnnotated(block.text, base, c.accent),
-                    style = ShiinaType.Body.copy(color = base),
-                    modifier = Modifier.padding(vertical = 3.dp),
-                    onClick = { offset ->
-                        linkAt(block.text, offset)?.let { url -> openLink(context, url) }
-                    },
-                )
+                is MdBlock.Paragraph -> {
+                    val annotated = inlineAnnotated(block.text, base, c.accent)
+                    ClickableText(
+                        text = annotated,
+                        style = ShiinaType.Body.copy(color = base),
+                        modifier = Modifier.padding(vertical = 3.dp),
+                        onClick = { offset ->
+                            // IMP-080: resolve via the rendered-string annotation
+                            // (offsets are into the rendered text, not raw md).
+                            annotated.getStringAnnotations("URL", offset, offset)
+                                .firstOrNull()?.item?.let { openLink(context, it) }
+                        },
+                    )
+                }
                 is MdBlock.Code -> {
                     var previewOpen by remember { mutableStateOf(false) }
                     var copied by remember { mutableStateOf(false) }
@@ -130,10 +134,14 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = nu
                 }
                 is MdBlock.ListItem -> Row(Modifier.padding(start = 6.dp, top = 2.dp, bottom = 2.dp)) {
                     Text(if (block.ordered) "${block.index}." else "•", style = ShiinaType.Body.copy(color = c.ink3), modifier = Modifier.width(20.dp))
+                    val annotated = inlineAnnotated(block.text, base, c.accent)
                     ClickableText(
-                        text = inlineAnnotated(block.text, base, c.accent),
+                        text = annotated,
                         style = ShiinaType.Body.copy(color = base),
-                        onClick = { offset -> linkAt(block.text, offset)?.let { openLink(context, it) } },
+                        onClick = { offset ->
+                            annotated.getStringAnnotations("URL", offset, offset)
+                                .firstOrNull()?.item?.let { openLink(context, it) }
+                        },
                     )
                 }
                 is MdBlock.Table -> Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).horizontalScroll(rememberScrollState())) {
@@ -149,7 +157,6 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color? = nu
             }
             Spacer(Modifier.height(2.dp))
         }
-    }
     }
 }
 
@@ -236,12 +243,6 @@ private fun openLink(context: Context, url: String) {
     runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
-}
-
-private fun linkAt(text: String, offset: Int): String? {
-    val m = Regex("""\[([^\]]+)\]\((https?://[^)\s]+)\)""").findAll(text).firstOrNull { offset in it.range }
-        ?: Regex("""(https?://[^\s)]+)""").findAll(text).firstOrNull { offset in it.range }
-    return m?.groupValues?.getOrNull(2) ?: m?.value
 }
 
 @Composable
@@ -368,7 +369,7 @@ private fun ArtifactPreviewSheet(kind: String, body: String, onDismiss: () -> Un
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(kind.uppercase(), style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
                 Icon(
-                    Icons.Filled.Close, contentDescription = "Close preview", tint = c.ink3,
+                    ShiinaIcons.Close, contentDescription = "Close preview", tint = c.ink3,
                     modifier = Modifier.size(48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) { onDismiss() },
                 )
             }

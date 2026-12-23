@@ -67,6 +67,8 @@ val SHIINA_LICENSES: List<LicenseEntry> = listOf(
     LicenseEntry("SnakeYAML Engine", "Apache-2.0", LicenseScope.Runtime, "SKILL.md headers"),
     LicenseEntry("jsoup", "MIT", LicenseScope.Runtime, "web_fetch reads pages"),
     LicenseEntry("Shizuku API + Provider", "Apache-2.0", LicenseScope.Runtime, "optional privileged user service when Shizuku is installed and authorized"),
+    LicenseEntry("sherpa-onnx", "Apache-2.0", LicenseScope.Runtime, "offline speech recognition (app/libs/sherpa-onnx-2.0.3-static.aar)"),
+    LicenseEntry("XZ for Java (org.tukaani:xz)", "Public domain", LicenseScope.Runtime, "unpacks assets/runtime/rootfs.tar.xz"),
     // --- debug builds -------------------------------------------------------
     LicenseEntry("Compose UI Tooling Preview", "Apache-2.0", LicenseScope.Debug),
     // --- build time ---------------------------------------------------------

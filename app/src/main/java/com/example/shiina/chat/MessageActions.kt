@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -44,6 +42,7 @@ import com.example.shiina.ui.components.rememberMenuGestureActions
 import com.example.shiina.tasks.SaveAsTaskDialog
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import com.example.shiina.ui.theme.ShiinaIcons
 
 /** Copy [text] with the real ClipboardManager (P55 Copy). */
 fun copyToClipboard(context: Context, text: String) {
@@ -247,7 +246,7 @@ fun QuoteChip(state: ChatState) {
                 Text(quote.lineSequence().firstOrNull().orEmpty(), style = ShiinaType.Hint, color = c.ink2, maxLines = 2)
             }
             Icon(
-                Icons.Filled.Close, contentDescription = "Remove quote", tint = c.ink3,
+                ShiinaIcons.Close, contentDescription = "Remove quote", tint = c.ink3,
                 modifier = Modifier.size(48.dp).clickOnlyGesture { state.cancelQuote() },
             )
         }

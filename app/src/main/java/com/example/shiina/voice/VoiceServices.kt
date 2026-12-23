@@ -43,6 +43,8 @@ fun VoiceServicesRoot(onBack: () -> Unit) {
     var tick by remember { mutableStateOf(0) }
     var editing by remember { mutableStateOf<VoiceServiceEntry?>(null) }
     var showForm by remember { mutableStateOf(false) }
+    // IMP-073: system Back closes the inline form instead of popping this page.
+    androidx.activity.compose.BackHandler(enabled = showForm) { showForm = false }
     var editingIsNew by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
 

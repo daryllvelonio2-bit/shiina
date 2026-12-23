@@ -60,6 +60,10 @@ fun SpeechInputRoot(onBack: () -> Unit) {
 
     var editing by remember { mutableStateOf<VoicePrefs.VendorSttConfig?>(null) }
     var showForm by remember { mutableStateOf(false) }
+    // IMP-073: system Back closes the inline sub-pages instead of popping this page.
+    androidx.activity.compose.BackHandler(enabled = showForm || showPacks) {
+        if (showForm) showForm = false else showPacks = false
+    }
     var editingIsNew by remember { mutableStateOf(false) }
 
     var testingId by remember { mutableStateOf<String?>(null) }

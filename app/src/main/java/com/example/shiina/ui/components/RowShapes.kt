@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.minimumInteractiveComponentSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,7 +51,9 @@ fun RowPill(
 ) {
     val c = LocalShiinaColors.current
     Box(
-        modifier = modifier.heightIn(min = 30.dp).clip(RoundedCornerShape(15.dp))
+        modifier = modifier.heightIn(min = 48.dp)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(15.dp))
             .background(c.fill)
             .testTag("settings/pill/${text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "item" }}")
             .semantics { role = Role.Button; stateDescription = if (enabled) "Button" else "Button, disabled" }

@@ -71,6 +71,14 @@ fun ReadAloudRoot(onBack: () -> Unit) {
     var showVoices by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<VoiceServiceEntry?>(null) }
     var showForm by remember { mutableStateOf(false) }
+    // IMP-073: system Back closes the inline sub-pages instead of popping this page.
+    androidx.activity.compose.BackHandler(enabled = showForm || showEngines || showVoices) {
+        when {
+            showForm -> showForm = false
+            showEngines -> showEngines = false
+            else -> showVoices = false
+        }
+    }
     var editingIsNew by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     var readText by remember { mutableStateOf("This is a read-aloud sample.") }

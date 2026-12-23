@@ -139,8 +139,7 @@ fun ConnectHubRoot(
                     Text(
                         "Preference only \u2014 gates nothing by itself: this switch records your choice " +
                             "and restarts the local server if it is running, but starts nothing. Nothing " +
-                            "connects until a path below is turned on. Written to " +
-                            "filesDir/mcp/computer.json and the connect-computer setting.",
+                            "connects until a path below is turned on.",
                         style = ShiinaType.Caption, color = c.ink3,
                     )
                 }

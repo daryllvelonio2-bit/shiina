@@ -15,6 +15,8 @@ import com.example.shiina.core.workspace.AtomicFiles
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Shiina's conversation store: every conversation the drawer lists — id, title,
@@ -52,6 +54,11 @@ class ConversationStore private constructor(context: Context) {
     // this same list instance until the store changes.
     private var cachedList: List<ConversationRecord>? = null
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
+
+    // IMP-013: single-threaded IO writer; rapid mutations coalesce into one
+    // trailing write instead of serializing fsync on the caller thread.
+    private val ioWriter = Executors.newSingleThreadExecutor { r -> Thread(r, "conversation-store-writer").apply { isDaemon = true } }
+    private val persistScheduled = AtomicBoolean(false)
 
     /** Called on the main thread after every change that alters what the drawer lists. */
     fun observe(listener: () -> Unit) { listeners += listener }
@@ -277,7 +284,13 @@ class ConversationStore private constructor(context: Context) {
         }
     }
 
-    private fun persistAsync() = persistNow()
+    private fun persistAsync() {
+        if (!persistScheduled.compareAndSet(false, true)) return
+        ioWriter.execute {
+            persistScheduled.set(false)
+            persistNow()
+        }
+    }
 
     private fun ensureLoaded() {
         if (loaded) return

@@ -175,6 +175,26 @@ class MemoryStoreDb(
         }
     }
 
+    /** IMP-035: one-row meta for [id] (metadata columns only), or null when gone. */
+    private fun metaRow(id: String): Meta? = db.queryOne(
+        """SELECT id, scope, folder, subject, predicate, object, category, confidence,
+           pinned, updated_at, is_active, pending, tags FROM records WHERE id = ?""",
+        listOf(id),
+    )?.toMeta()
+
+    /**
+     * IMP-035: refresh [index] for [ids] in place (IMF-035 incremental path):
+     * re-reads only those rows, preserving the updated_at DESC order without a
+     * full-table reload. Callers holding [lock] use this; others use [reloadIndex].
+     */
+    private fun refreshIndexFor(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val fresh = ids.mapNotNull { metaRow(it) }.associateBy { it.id }
+        val kept = index.filter { it.id in fresh }
+        index = (index.map { fresh[it.id] ?: it } + fresh.values.filter { f -> kept.none { it.id == f.id } })
+            .sortedByDescending { it.updatedAt }
+    }
+
     /** Re-read the metadata index from disk (bodies stay on disk). */
     fun reloadIndex() {
         synchronized(lock) {
@@ -225,7 +245,7 @@ class MemoryStoreDb(
                     db.update(UPDATE_RECORD, bind(clean).drop(1) + listOf(scope.wire, clean.id))
                 }
             }
-            reloadIndex()
+            refreshIndexFor(listOf(clean.id))
             clean
         }
     }
@@ -246,8 +266,8 @@ class MemoryStoreDb(
                 "UPDATE records SET tags = ?, updated_at = ? WHERE scope = ? AND id = ?",
                 listOf(tags.joinToString(","), clock(), scope.wire, id),
             )
+            refreshIndexFor(listOf(id))
         }
-        reloadIndex()
     }
 
     /** Active rows carrying [tag] across [scopes] (e.g. `auto-parked`). */
@@ -265,7 +285,7 @@ class MemoryStoreDb(
             "UPDATE records SET is_active = 0, updated_at = ? WHERE scope = ? AND id = ?",
             listOf(clock(), scope.wire, id),
         )
-        reloadIndex()
+        refreshIndexFor(listOf(id))
         n > 0
     }
 
@@ -276,8 +296,8 @@ class MemoryStoreDb(
                 "UPDATE records SET pinned = ?, updated_at = ? WHERE scope = ? AND id = ?",
                 listOf(if (pinned) 1 else 0, clock(), scope.wire, id),
             )
+            refreshIndexFor(listOf(id))
         }
-        reloadIndex()
     }
 
     /**

@@ -16,11 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -489,7 +484,7 @@ fun SavedTasksRoot(
                             }
                             if (!editMode) {
                                 Icon(
-                                    Icons.Filled.KeyboardArrowRight, contentDescription = null,
+                                    ShiinaIcons.ChevronRight, contentDescription = null,
                                     tint = c.ink3.copy(alpha = 0.6f), modifier = Modifier.size(18.dp),
                                 )
                             } else {
@@ -512,14 +507,14 @@ fun SavedTasksRoot(
                                     enabled = index > 0,
                                     onClick = { SavedTaskStore.move(context, task.id, up = true); refresh() },
                                 ) {
-                                    Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move up", tint = if (index > 0) c.ink2 else c.ink3)
+                                    Icon(ShiinaIcons.ChevronUp, contentDescription = "Move up", tint = if (index > 0) c.ink2 else c.ink3)
                                     Text("Up", color = if (index > 0) c.ink2 else c.ink3)
                                 }
                                 TextButton(
                                     enabled = index < tasks.lastIndex,
                                     onClick = { SavedTaskStore.move(context, task.id, up = false); refresh() },
                                 ) {
-                                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move down", tint = if (index < tasks.lastIndex) c.ink2 else c.ink3)
+                                    Icon(ShiinaIcons.ChevronDown, contentDescription = "Move down", tint = if (index < tasks.lastIndex) c.ink2 else c.ink3)
                                     Text("Down", color = if (index < tasks.lastIndex) c.ink2 else c.ink3)
                                 }
                                 if (onRunTask != null) {
@@ -547,7 +542,7 @@ fun SavedTasksRoot(
                         Modifier.size(30.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, tint = c.ink2, modifier = Modifier.size(24.dp))
+                        Icon(ShiinaIcons.Plus, contentDescription = null, tint = c.ink2, modifier = Modifier.size(24.dp))
                     }
                     Spacer(Modifier.width(12.dp))
                     Text("Add task", style = ShiinaType.Body, color = c.ink)

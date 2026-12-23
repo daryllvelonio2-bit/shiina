@@ -40,8 +40,6 @@ import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -130,7 +128,21 @@ fun ChatScreen(
     var takeoverVisible by rememberSaveable { mutableStateOf(false) }
     var composerNote by rememberSaveable { mutableStateOf<String?>(null) }
     // P91/P92 replace guard: filling a saved task over a non-empty draft asks first.
-    var pendingCapture by remember { mutableStateOf<CaptureTarget?>(null) }
+    // IMP-081: saveable so an Activity recreation ("Don't keep activities")
+    // cannot lose the camera capture target mid-flight.
+    var pendingCaptureUri by rememberSaveable { mutableStateOf<String?>(null) }
+    val pendingCapture: CaptureTarget?
+        get() = pendingCaptureUri?.let { saved ->
+            runCatching { Uri.parse(saved) }.getOrNull()?.let { uri ->
+                val file = runCatching {
+                    val paths = uri.pathSegments
+                    // CachedFile URIs carry the cache-relative path; rebuild the File.
+                    if (paths.size >= 2) File(context.cacheDir, paths.drop(1).joinToString("/")) else null
+                }.getOrNull()
+                if (file != null && file.exists()) CaptureTarget.CachedFile(file, uri)
+                else CaptureTarget.PendingImage(uri)
+            }
+        }
     val listState = rememberLazyStaggeredGridState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val canScrollForward by remember { derivedStateOf { listState.canScrollForward } }
@@ -202,7 +214,7 @@ fun ChatScreen(
     // pending result) across rotation.
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
         val target = pendingCapture
-        pendingCapture = null
+        pendingCaptureUri = null
         when {
             target == null -> composerNote = "The photo was not attached: the capture was lost."
             !saved -> { target.discard(context); composerNote = "No photo taken." }
@@ -235,9 +247,9 @@ fun ChatScreen(
         if (!CameraCapture.available(context)) { composerNote = "No camera app on this phone."; return }
         val target = CameraCapture.target(context)
         if (target == null) { composerNote = "Shiina could not create a file for the photo."; return }
-        pendingCapture = target
+        pendingCaptureUri = target.uri.toString()
         runCatching { cameraLauncher.launch(target.uri) }.onFailure {
-            pendingCapture = null
+            pendingCaptureUri = null
             target.discard(context)
             composerNote = "No camera app answered."
         }
@@ -304,13 +316,16 @@ fun ChatScreen(
     // produces a new instance — otherwise content lands below the fold and
     // the user has to scroll down by hand to read it.
     val tail = state.items.lastOrNull()
-    // Follow the tail only while the user is already reading at/near the end;
-    // a scroll-up to read earlier messages pauses following until they return.
+    // IMP-079: pin only when nothing is further to scroll (within the last
+    // item's slack) rather than the last two items — a tall streamed reply
+    // no longer drags a reader who scrolled up back down.
     val atEnd by remember {
         androidx.compose.runtime.derivedStateOf {
             val info = listState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisible >= info.totalItemsCount - 2
+            if (info.totalItemsCount == 0) true else {
+                val last = info.visibleItemsInfo.lastOrNull()
+                last != null && last.index >= info.totalItemsCount - 1 && !listState.canScrollForward
+            }
         }
     }
     LaunchedEffect(state.items.size, state.thinking, tail) {
@@ -318,8 +333,11 @@ fun ChatScreen(
             // Offset trick: the huge offset is clamped, anchoring the item's
             // END to the viewport bottom — a plain scrollToItem shows the
             // item's head and leaves the tail below the fold.
+            // IMP-079: instant scrollToItem while streaming (animateScrollToItem
+            // restarts its animation on every token and stutters); the FAB
+            // keeps the animated jump.
             runCatching {
-                listState.animateScrollToItem(
+                listState.scrollToItem(
                     state.items.lastIndex + if (state.thinking) 1 else 0,
                     10_000_000,
                 )
@@ -724,7 +742,7 @@ fun ChatScreen(
                         ) { jumpToNextMatch() }.padding(horizontal = 8.dp, vertical = 6.dp),
                     )
                     Icon(
-                        Icons.Filled.Close, contentDescription = "Close search", tint = c.ink3,
+                        ShiinaIcons.Close, contentDescription = "Close search", tint = c.ink3,
                         modifier = Modifier.size(48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) {
                             chatSearchOpen = false
                             chatSearchQuery = ""

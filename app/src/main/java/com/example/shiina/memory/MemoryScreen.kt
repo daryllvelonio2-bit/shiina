@@ -16,9 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -205,6 +202,14 @@ fun MemoryScreen(
     var showSearch by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showAdd by remember { mutableStateOf(false) }
+    // IMP-073: system Back closes inline search/add/new-folder instead of popping Memory.
+    androidx.activity.compose.BackHandler(enabled = showAdd || showSearch || showNewFolder) {
+        when {
+            showAdd -> showAdd = false
+            showSearch -> { showSearch = false; query = "" }
+            else -> showNewFolder = false
+        }
+    }
     var tab by remember { mutableStateOf(initialTab) }
     var scopeFilter by remember { mutableStateOf<RecordScope?>(initialScope) }
     var folderFilter by remember { mutableStateOf("") }
@@ -684,10 +689,10 @@ private fun MemorySection(
                     }
                 }
                 IconButton(onClick = { onEdit(item) }) {
-                    Icon(Icons.Filled.Edit, contentDescription = "Edit memory", tint = colors.ink3)
+                    Icon(ShiinaIcons.Pencil, contentDescription = "Edit memory", tint = colors.ink3)
                 }
                 IconButton(onClick = { onDelete(item) }) {
-                    Icon(Icons.Filled.Close, contentDescription = "Delete memory", tint = colors.bad)
+                    Icon(ShiinaIcons.Trash, contentDescription = "Delete memory", tint = colors.bad)
                 }
             }
             if (idx < items.lastIndex) {

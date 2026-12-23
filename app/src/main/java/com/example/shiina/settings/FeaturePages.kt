@@ -410,6 +410,8 @@ private fun ReleasesPage(onBack: () -> Unit) {
     // is tapped - same swap the former section did, now over the
     // canonical page. Deep links / saved stacks land here unchanged.
     var showMirrors by remember { mutableStateOf(false) }
+    // IMP-073: system Back closes the inline mirrors editor instead of popping Releases.
+    androidx.activity.compose.BackHandler(enabled = showMirrors) { showMirrors = false }
     if (showMirrors) {
         UpdateMirrorsRoot(onBack = { showMirrors = false })
         return

@@ -19,6 +19,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -580,6 +581,7 @@ private fun ChannelTextField(
             value = value,
             onValueChange = onChange,
             singleLine = true,
+            cursorBrush = SolidColor(c.accent),
             textStyle = ShiinaType.Body.copy(color = c.ink),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),

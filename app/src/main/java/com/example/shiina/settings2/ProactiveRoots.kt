@@ -134,6 +134,8 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null) {
     var quietStart by remember { mutableStateOf(rules.quietStart.orEmpty()) }
     var quietEnd by remember { mutableStateOf(rules.quietEnd.orEmpty()) }
     var showReadApps by remember { mutableStateOf(false) }
+    // IMP-073: system Back closes the inline Read-apps picker instead of popping Proactive.
+    androidx.activity.compose.BackHandler(enabled = showReadApps) { showReadApps = false }
 
     // Re-read live grant state on resume (user may have flipped system settings).
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -610,7 +612,7 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null) {
         GroupCard(
             note = if (watermarks.known)
                 "Grouped with core CatchUp over recorded notifications posted after both watermarks. Counts are real recorded items."
-            else "Grouping uses core CatchUp over recorded items only. It needs two watermarks (proactive enabled-at, last-locked-at in filesDir/notifications/watermarks.json); the runtime writes them when it watches, so this stays empty until both exist — counts are never guessed.",
+            else "Grouping uses core CatchUp over recorded items only. It needs two watermarks (when watching started and when the phone was last locked); the runtime writes them when it watches, so this stays empty until both exist — counts are never guessed.",
         ) {
             if (!watermarks.known || catchUp.isEmpty()) {
                 ListRow(
@@ -643,7 +645,7 @@ fun ProactiveRoot(onBack: () -> Unit, onOpenHints: (() -> Unit)? = null) {
 
         // --------------------------------------------------------------- rules
         GroupLabel("Rules")
-        GroupCard(note = "Saved to filesDir/notifications/rules.json. Enforced while notifications arrive (ProactiveRuntime ingest drops muted apps/keywords and quiet-hours arrivals) and as the read-time filter over the recorded list below.") {
+        GroupCard(note = "Saved on this device. Enforced while notifications arrive (the watcher drops muted apps/keywords and quiet-hours arrivals) and as the read-time filter over the recorded list below.") {
             RulesTextField("Muted apps (package names, comma separated)", mutedInput) { mutedInput = it }
             RulesTextField("Muted keywords (comma separated)", keywordInput) { keywordInput = it }
             RulesTextField("Quiet hours start (HH:mm, blank = off)", quietStart) { quietStart = it }

@@ -164,12 +164,13 @@ internal object OtlpSender {
      *   is configured — checked before any archive lookup.
      * @throws IllegalStateException when no trace archive exists for [runId].
      */
-    suspend fun send(context: Context, runId: String): OtlpReceipt {
+    suspend fun send(context: Context, runId: String): OtlpReceipt = withContext(Dispatchers.IO) {
+        // IMP-015: DevOptionsStore load (file read) + archive lookup run off Main.
         val options = DevOptionsStore.load(context)
-        if (options.tracesEndpoint.isBlank()) return OtlpReceipt.NotConfigured
+        if (options.tracesEndpoint.isBlank()) return@withContext OtlpReceipt.NotConfigured
         val archive = TraceStore(OtlpExport.traceDirectory(context)).archive(runId)
             ?: throw IllegalStateException("No trace archive for run $runId (traces/$runId/root.pb missing)")
-        return send(archive, options.tracesEndpoint, options.tracesHeaderName, options.tracesHeaderValue)
+        send(archive, options.tracesEndpoint, options.tracesHeaderName, options.tracesHeaderValue)
     }
 
     private fun receipt(response: Response): OtlpReceipt {

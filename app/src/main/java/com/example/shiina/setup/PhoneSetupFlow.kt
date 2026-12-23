@@ -8,6 +8,7 @@ import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,9 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,6 +51,7 @@ import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ValueTone
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import com.example.shiina.ui.theme.ShiinaIcons
 
 // ---------------------------------------------------------------------------
 // Live device checks (A21/P93, A22). Every value here is read from the device
@@ -329,7 +329,7 @@ private fun StepBadge(state: StepMarkUi, index: Int) {
     val c = LocalShiinaColors.current
     when (state) {
         StepMarkUi.Done -> Box(Modifier.size(24.dp).clip(CircleShape).background(c.okSoft), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Check, contentDescription = null, tint = c.ok, modifier = Modifier.size(14.dp))
+            Icon(ShiinaIcons.Check, contentDescription = null, tint = c.ok, modifier = Modifier.size(14.dp))
         }
         StepMarkUi.Skipped -> Box(Modifier.size(24.dp).clip(CircleShape).background(c.fill), contentAlignment = Alignment.Center) {
             Text("–", style = ShiinaType.Caption, color = c.ink3)
@@ -366,9 +366,15 @@ fun PhoneSetupWizard(
     onDone: () -> Unit,
     onPair: ((port: Int, code: String) -> Result<Unit>)? = null,
     onConnect: ((port: Int) -> Result<Unit>)? = null,
+    /** IMP-076: true when mounted as onboarding Step 3 (button reads "Next"). */
+    onboarding: Boolean = false,
 ) {
     val c = LocalShiinaColors.current
     val context = LocalContext.current
+    // IMP-076: Step 3 advances to Step 4 in onboarding (label "Next") but
+    // is the terminal action from Settings (label "Done"). Callers that
+    // navigate onward pass onboarding=true; the default keeps old mounts
+    // (Settings entry) honest.
     val checks = rememberPhoneChecks()
     val ready = phoneReadyNow(context)
 
@@ -426,7 +432,7 @@ fun PhoneSetupWizard(
             Spacer(Modifier.height(20.dp))
             ProgressDots(current = 2, total = 4)
             Spacer(Modifier.height(12.dp))
-            ShiinaButton("Start using Shiina", onDone)
+            ShiinaButton(if (onboarding) "Next" else "Done", onDone)
             Spacer(Modifier.height(24.dp))
             return@Column
         }
@@ -614,6 +620,10 @@ private fun PairingStep(
             value = portText,
             onValueChange = { portText = it.filter { ch -> ch.isDigit() }.take(5) },
             singleLine = true,
+            // IMP-076: numeric keypad for port/code entry.
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+            ),
             textStyle = ShiinaType.Body.copy(color = c.ink),
             cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
             decorationBox = { inner ->
@@ -630,6 +640,9 @@ private fun PairingStep(
             value = code,
             onValueChange = { code = normalizePairingCode(it) },
             singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+            ),
             textStyle = ShiinaType.Body.copy(color = c.ink),
             cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
             decorationBox = { inner ->
@@ -689,6 +702,10 @@ private fun ConnectStep(
             value = portText,
             onValueChange = { portText = it.filter { ch -> ch.isDigit() }.take(5) },
             singleLine = true,
+            // IMP-076: numeric keypad for port/code entry.
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+            ),
             textStyle = ShiinaType.Body.copy(color = c.ink),
             cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
             decorationBox = { inner ->
@@ -807,11 +824,21 @@ fun TroubleshootingSheet(state: SettingsState, checks: PhoneChecks, lastError: S
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
+        // IMP-078: scrollable body so Copy diagnostics stays reachable on
+        // compact/landscape/large-font screens instead of clipping off.
         Surface(color = c.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
+            Column(
+                Modifier.padding(16.dp).heightIn(max = 560.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Having trouble?", style = ShiinaType.Title, color = c.ink, modifier = Modifier.weight(1f))
-                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = c.ink2, modifier = Modifier.size(22.dp).clickable { onClose() })
+                    // IMP-072: 48dp close hit area (visible icon stays 22dp).
+                    Box(
+                        Modifier.size(48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) { onClose() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(ShiinaIcons.Close, contentDescription = "Close", tint = c.ink2, modifier = Modifier.size(22.dp))
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 troubleSymptoms(checks).forEach { s ->

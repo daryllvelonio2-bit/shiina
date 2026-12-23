@@ -180,6 +180,8 @@ fun LanguagePickerPage(state: SettingsState, onBack: () -> Unit) {
     var selected by remember { mutableStateOf(SettingsPrefs.getLanguageTag(context)) }
     var hint by remember { mutableStateOf<String?>(null) }
     var showAll by remember { mutableStateOf(false) }
+    // IMP-073: system Back closes the inline locale picker instead of popping this page.
+    androidx.activity.compose.BackHandler(enabled = showAll) { showAll = false }
     if (showAll) {
         com.example.shiina.i18n.LocalePickerRoot(onBack = { showAll = false })
         return

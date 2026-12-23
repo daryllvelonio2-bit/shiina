@@ -180,6 +180,10 @@ object CapsuleStateHolder {
     private val _needsYouReason = MutableStateFlow<String?>(null)
     val needsYouReason: StateFlow<String?> = _needsYouReason.asStateFlow()
 
+    /** IMP-084: NeedsYou choice pills (the desk card's needOptions), shown in the Capsule. */
+    private val _needsYouOptions = MutableStateFlow<List<String>>(emptyList())
+    val needsYouOptions: StateFlow<List<String>> = _needsYouOptions.asStateFlow()
+
     /** Card title supplied by the host; empty = the card shows its own note. */
     private val _title = MutableStateFlow("")
     val title: StateFlow<String> = _title.asStateFlow()
@@ -243,13 +247,15 @@ object CapsuleStateHolder {
     }
 
     /** Atomically publish the NeedsYou reason + visual state (P175). */
-    fun publishNeedsYou(reason: String?, count: Int = 1) {
+    fun publishNeedsYou(reason: String?, count: Int = 1, options: List<String> = emptyList()) {
         _needsYouReason.value = reason?.trim()?.takeIf { it.isNotEmpty() }
+        _needsYouOptions.value = options.mapNotNull { it.trim().takeIf { t -> t.isNotEmpty() } }
         _visualState.value = CapsuleVisualState.NeedsYou(count.coerceAtLeast(1))
     }
 
     fun clearNeedsYou() {
         _needsYouReason.value = null
+        _needsYouOptions.value = emptyList()
         if (_visualState.value is CapsuleVisualState.NeedsYou) {
             _visualState.value = CapsuleVisualState.Idle
         }

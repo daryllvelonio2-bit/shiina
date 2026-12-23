@@ -237,7 +237,16 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
 
             override suspend fun head(path: String): ByteArray = withContext(Dispatchers.IO) {
                 val f = dataFile(runtime, appId, path)
-                if (!f.isFile) ByteArray(0) else f.inputStream().use { it.readBytes().copyOf(MiniAppBridge.ACTIVE_SNIFF) }
+                if (!f.isFile) ByteArray(0) else f.inputStream().use { input ->
+                    val buf = ByteArray(MiniAppBridge.ACTIVE_SNIFF)
+                    var off = 0
+                    while (off < buf.size) {
+                        val n = input.read(buf, off, buf.size - off)
+                        if (n <= 0) break
+                        off += n
+                    }
+                    if (off == buf.size) buf else buf.copyOf(off)
+                }
             }
 
             override suspend fun pickFile(accept: String?): String? {
@@ -261,7 +270,17 @@ private fun MiniAppPageView(appId: String, entry: MiniAppEntry, runtime: MiniApp
 
             override suspend fun read(path: String, maxBytes: Int): ByteArray = withContext(Dispatchers.IO) {
                 val f = dataFile(runtime, appId, path)
-                if (!f.isFile) ByteArray(0) else f.inputStream().use { it.readBytes().copyOf(maxBytes.coerceIn(1, 16 * 1024 * 1024)) }
+                if (!f.isFile) ByteArray(0) else f.inputStream().use { input ->
+                    val cap = maxBytes.coerceIn(1, 16 * 1024 * 1024)
+                    val buf = ByteArray(cap)
+                    var off = 0
+                    while (off < cap) {
+                        val n = input.read(buf, off, cap - off)
+                        if (n <= 0) break
+                        off += n
+                    }
+                    if (off == cap) buf else buf.copyOf(off)
+                }
             }
 
             override suspend fun write(path: String, bytes: ByteArray) = withContext(Dispatchers.IO) {

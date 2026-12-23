@@ -21,13 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -331,7 +324,7 @@ private fun BrowserTabStrip(store: BrowserStore) {
                         modifier = Modifier.size(28.dp),
                     ) {
                         Icon(
-                            Icons.Filled.Close, contentDescription = "Close tab",
+                            ShiinaIcons.Close, contentDescription = "Close tab",
                             tint = colors.ink3, modifier = Modifier.size(16.dp),
                         )
                     }
@@ -386,7 +379,7 @@ private fun BrowserHeader(
                 modifier = Modifier.size(36.dp),
             ) {
                 Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back",
+                    ShiinaIcons.ArrowBack, contentDescription = "Back",
                     tint = if (canBack) colors.ink else colors.ink3.copy(alpha = 0.4f),
                     modifier = Modifier.size(21.dp),
                 )
@@ -397,7 +390,7 @@ private fun BrowserHeader(
                 modifier = Modifier.size(36.dp),
             ) {
                 Icon(
-                    Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward",
+                    ShiinaIcons.ArrowForward, contentDescription = "Forward",
                     tint = if (canForward) colors.ink else colors.ink3.copy(alpha = 0.4f),
                     modifier = Modifier.size(21.dp),
                 )
@@ -439,7 +432,7 @@ private fun BrowserHeader(
             }
             IconButton(onClick = { tab?.webView?.reload() }, modifier = Modifier.size(36.dp)) {
                 Icon(
-                    Icons.Filled.Refresh, contentDescription = "Reload",
+                    ShiinaIcons.Retry, contentDescription = "Reload",
                     tint = colors.ink, modifier = Modifier.size(20.dp),
                 )
             }
@@ -544,7 +537,7 @@ private fun FindBar(tab: BrowserTab, onClose: () -> Unit) {
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Filled.Search, contentDescription = null, tint = colors.ink3)
+        Icon(ShiinaIcons.Search, contentDescription = null, tint = colors.ink3)
         Spacer(Modifier.width(8.dp))
         BasicTextField(
             value = query,
@@ -571,7 +564,7 @@ private fun FindBar(tab: BrowserTab, onClose: () -> Unit) {
             Text("Prev", color = colors.accent)
         }
         IconButton(onClick = onClose) {
-            Icon(Icons.Filled.Close, contentDescription = "Close find", tint = colors.ink2)
+            Icon(ShiinaIcons.Close, contentDescription = "Close find", tint = colors.ink2)
         }
     }
 }
@@ -650,7 +643,7 @@ private fun LoginBanner(
             modifier = Modifier.clickable { onOpenSiteSettings() }.padding(horizontal = 8.dp, vertical = 6.dp),
         )
         IconButton(onClick = { dismissed = true }, modifier = Modifier.size(28.dp)) {
-            Icon(Icons.Filled.Close, contentDescription = "Dismiss sign-in banner", tint = colors.ink3,
+            Icon(ShiinaIcons.Close, contentDescription = "Dismiss sign-in banner", tint = colors.ink3,
                 modifier = Modifier.size(16.dp))
         }
     }

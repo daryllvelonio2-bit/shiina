@@ -679,6 +679,13 @@ fun ShiinaRoot() {
 
     LaunchedEffect(Unit) {
         for (intent in PendingIntents.intents) {
+            // IMP-084: task-notification taps deep-link into their conversation.
+            intent.getStringExtra(com.example.shiina.task.TaskService.EXTRA_CONVERSATION)
+                ?.takeIf { it.isNotBlank() }?.let { conversationId ->
+                    chat.openConversation(conversationId)
+                    popToChat()
+                    continue
+                }
             val action = intent.action
             // Luna bridge: adb prompt intent / shiina://prompt deep link goes
             // straight into chat (auto-sent unless send=false). The run lands
@@ -864,7 +871,7 @@ fun ShiinaRoot() {
             )
             if (quitPrompt) {
                 QuitPrompt(
-                    stopsWork = chat.working,
+                    stopsWork = chat.working || chat.workingConversationIds.isNotEmpty(),
                     onDismiss = { quitPrompt = false },
                     onMoveToBackground = {
                         quitPrompt = false

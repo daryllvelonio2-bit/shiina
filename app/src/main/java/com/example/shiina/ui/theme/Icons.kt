@@ -307,4 +307,37 @@ object ShiinaIcons {
         "M20 12a8 8 0 1 1-2.34-5.66 M20 3v5h-5",
         autoMirror = true,
     )
+    // IMP-038: ShiinaIcons replacements for the last Material Filled glyphs.
+    val Trash = stroke(
+        "trash",
+        "M4 6h16 M9 6V4h6v2 M6.5 6l.7 13h9.6l.7-13",
+        "M10 10.5v6 M14 10.5v6",
+    )
+    val Play = stroke(
+        "play",
+        "M7 4.5L19 12L7 19.5z",
+        width = 1.9f,
+    )
+    val Send = stroke(
+        "send",
+        "M3.5 11.5L20 3.5L11.5 20l-2.6-6.3z",
+        "M8.9 13.7L20 3.5",
+        autoMirror = true,
+    )
+    val ArrowBack = stroke(
+        "arrow-back",
+        "M20 12H4 M10 6l-6 6 6 6",
+        width = 1.9f,
+        autoMirror = true,
+    )
+    val ArrowForward = stroke(
+        "arrow-forward",
+        "M4 12h16 M14 6l6 6-6 6",
+        width = 1.9f,
+        autoMirror = true,
+    )
+    val ChevronUp = stroke(
+        "chevron-up",
+        "M5 15l7-7 7 7",
+    )
 }

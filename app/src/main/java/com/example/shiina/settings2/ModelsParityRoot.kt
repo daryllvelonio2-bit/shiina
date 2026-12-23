@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -969,6 +970,7 @@ private fun LabeledField(
         Text(label, style = ShiinaType.Caption, color = c.ink3)
         BasicTextField(
             value = value, onValueChange = onChange, singleLine = true,
+            cursorBrush = SolidColor(c.accent),
             textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
                 .clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),

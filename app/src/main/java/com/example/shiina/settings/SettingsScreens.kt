@@ -16,6 +16,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,11 +32,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -508,7 +505,7 @@ fun AdvancedSettings(state: SettingsState, onBack: () -> Unit, onPlaceholder: (S
             // show the pre-edit value on return. #78: the row shows
             // proxyRowValue() — the credential-free display form, never the
             // raw stored text (it may embed user:password@).
-            ListRow("Plugins", icon = Icons.Filled.Build, value = pluginValue, first = true) { onPlaceholder(Feature.PLUGINS) }
+            ListRow("Plugins", icon = ShiinaIcons.Wrench, value = pluginValue, first = true) { onPlaceholder(Feature.PLUGINS) }
             ListRow("Runtime", subtitle = "Where Shiina handles files and runs scripts", icon = ShiinaIcons.Data, value = runtimeValue) { onPlaceholder(Feature.RUNTIME) }
             ListRow("Network proxy", icon = ShiinaIcons.Globe, value = proxyRowValue(SettingsPrefs.getNetworkProxy(appContext))) { onPlaceholder(Feature.PROXY) }
             // No value: SettingsPrefs.developerOptions has no writer
@@ -570,7 +567,7 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
         GroupCard {
             ListRow("Providers", icon = ShiinaIcons.Link, value = "$connectedKeys providers", first = true, subtitle = "Groups, keys, decision model, accounts") { onProviders() }
             ListRow("Token usage", icon = ShiinaIcons.Chart, subtitle = usageLabel(prefs.tokenCalls, prefs.tokenTotal)) { onPlaceholder(Feature.TOKEN) }
-            ListRow("Recommendations", subtitle = "What your saved providers support", icon = Icons.Filled.Star) { onOpenRecommendations() }
+            ListRow("Recommendations", subtitle = "What your saved providers support", icon = ShiinaIcons.Star) { onOpenRecommendations() }
         }
         GroupCard {
             if (state.mainModel != null) {
@@ -794,9 +791,11 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
         if (choices.isEmpty() || choices.size > MODEL_SEARCH_THRESHOLD) {
             Surface(color = c.surface, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = ShiinaSpacing.lg)) {
                 Row(Modifier.padding(horizontal = 14.dp, vertical = ShiinaSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Search, contentDescription = null, tint = c.ink3, modifier = Modifier.size(18.dp))
+                    Icon(ShiinaIcons.Search, contentDescription = null, tint = c.ink3, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(ShiinaSpacing.md))
-                    BasicTextField(value = query, onValueChange = { query = it }, modifier = Modifier.weight(1f), singleLine = true, textStyle = ShiinaType.Body.copy(color = c.ink),
+                    BasicTextField(value = query, onValueChange = { query = it }, modifier = Modifier.weight(1f), singleLine = true,
+                        cursorBrush = SolidColor(c.accent),
+                        textStyle = ShiinaType.Body.copy(color = c.ink),
                         decorationBox = { inner -> Box { if (query.isEmpty()) Text("Type part of a model name", style = ShiinaType.Body, color = c.ink3); inner() } })
                     if (query.isNotBlank()) {
                         Text("Use typed name", style = ShiinaType.Body, color = c.accent,
@@ -846,7 +845,8 @@ fun VendorDirectoryPage(
     // those need a second account, its official address).
     PlainPage(title = "Add provider", onBack = onBack) {
         SearchField(query, { query = it }, "Search providers", Modifier.padding(bottom = ShiinaSpacing.base))
-        Row(horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md), modifier = Modifier.padding(bottom = ShiinaSpacing.lg)) {
+        // IMP-074: horizontal scroll so long chip rows never clip off-screen.
+        Row(horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md), modifier = Modifier.padding(bottom = ShiinaSpacing.lg).horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
             VendorFilter.entries.forEach { f ->
                 SelectChip(filterName(f), selected = filter == f) { filter = f }
             }
@@ -976,7 +976,7 @@ fun VendorDetailPage(vendorName: String, onBack: () -> Unit, onContinue: (String
             GroupLabel("Official address")
             GroupCard {
                 Row(
-                    Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg),
+                    Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg).horizontalScroll(androidx.compose.foundation.rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md),
                 ) {
                     vendor.chatUrls.forEach { url ->
@@ -991,6 +991,7 @@ fun VendorDetailPage(vendorName: String, onBack: () -> Unit, onContinue: (String
                         Text("Base URL", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(96.dp))
                         BasicTextField(
                             value = baseUrl, onValueChange = { baseUrl = it }, modifier = Modifier.weight(1f), singleLine = true,
+                            cursorBrush = SolidColor(c.accent),
                             textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
                             decorationBox = { inner -> Box { if (baseUrl.isEmpty()) Text("https://…", style = ShiinaType.Body, color = c.ink3); inner() } },
                         )
@@ -1072,6 +1073,7 @@ fun VendorFormPage(
     presetBaseUrl: String? = null,
 ) {
     val c = LocalShiinaColors.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val catalogue = Vendors.byName(vendor)
     var preset by remember { mutableStateOf(vendor) }
@@ -1139,6 +1141,31 @@ fun VendorFormPage(
     }
 
     /**
+     * IMP-077: save without the blocking model-list fetch. Saves with the
+     * user-typed model when given, else the provider's default chat model
+     * for its kind; never invents a fetched list. Offline-safe.
+     */
+    fun saveWithoutTesting() {
+        if (testing || apiKey.isBlank()) return
+        saveError = null
+        val kind = vendorKind(vendor, preset)
+        val model = typedModel.trim().takeIf { it.isNotBlank() }
+            ?: ProviderModelFactory.defaultModelsForKind(kind).firstOrNull()
+            ?: vendor
+        savedModels = listOf(model)
+        saved = true
+        onSaved(
+            ProviderInfo(
+                name = nickname.ifBlank { vendor },
+                models = listOf(model),
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                kind = kind,
+            )
+        )
+    }
+
+    /**
      * M15 fallback: the provider listed nothing, so one typed model is checked
      * with a real trial call and — only if the provider answers — saved as the
      * provider's model list (one model, honest size).
@@ -1198,7 +1225,7 @@ fun VendorFormPage(
         // Checklist #51: chips set the single Base URL field below; typing
         // a URL yourself selects Custom implicitly (no separate state).
         val official = catalogue?.chatUrls.orEmpty()
-        Row(horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md), modifier = Modifier.padding(bottom = ShiinaSpacing.md)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(ShiinaSpacing.md), modifier = Modifier.padding(bottom = ShiinaSpacing.md).horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
             if (official.isEmpty()) {
                 SelectChip(vendor, selected = preset == vendor) { preset = vendor }
             } else {
@@ -1217,6 +1244,7 @@ fun VendorFormPage(
             Row(Modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Base URL", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(96.dp))
                 BasicTextField(value = baseUrl, onValueChange = { baseUrl = it }, modifier = Modifier.weight(1f), singleLine = true,
+                    cursorBrush = SolidColor(c.accent),
                     textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
                     decorationBox = { inner -> Box { if (baseUrl.isEmpty()) Text("https://…", style = ShiinaType.Body, color = c.ink3); inner() } })
             }
@@ -1230,6 +1258,7 @@ fun VendorFormPage(
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.fill).padding(ShiinaSpacing.lg)) {
                     BasicTextField(
                         value = apiKey, onValueChange = { apiKey = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        cursorBrush = SolidColor(c.accent),
                         textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = if (showKey) FontFamily.Monospace else FontFamily.Default),
                         visualTransformation = if (showKey) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         decorationBox = { inner -> Box { if (apiKey.isEmpty()) Text("Paste your API key here (Separate multiple keys with commas or new lines to rotate them automatically)", style = ShiinaType.Caption, color = c.ink3); inner() } },
@@ -1246,11 +1275,20 @@ fun VendorFormPage(
             Box(Modifier.fillMaxWidth().padding(start = ShiinaSpacing.xl).height(0.5.dp).background(c.hair))
             Row(Modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Account nickname", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.width(140.dp))
-                BasicTextField(value = nickname, onValueChange = { nickname = it }, modifier = Modifier.weight(1f), singleLine = true, textStyle = ShiinaType.Body.copy(color = c.ink),
+                BasicTextField(value = nickname, onValueChange = { nickname = it }, modifier = Modifier.weight(1f), singleLine = true,
+                    cursorBrush = SolidColor(c.accent),
+                    textStyle = ShiinaType.Body.copy(color = c.ink),
                     decorationBox = { inner -> Box { if (nickname.isEmpty()) Text("Optional, e.g. Work or Personal", style = ShiinaType.Body, color = c.ink3); inner() } })
             }
         }
-        Text("Get an API key ↗", style = ShiinaType.Caption, color = c.accent, modifier = Modifier.padding(vertical = ShiinaSpacing.md))
+        // IMP-077: link to the vendor's key page when the catalogue has one.
+        catalogue?.keyUrl?.let { site ->
+            Text(
+                "Get an API key ↗", style = ShiinaType.Caption, color = c.accent,
+                modifier = Modifier.padding(vertical = ShiinaSpacing.md)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) { openBrowserUrl(context, site) },
+            )
+        } ?: Text("Get an API key ↗", style = ShiinaType.Caption, color = c.accent, modifier = Modifier.padding(vertical = ShiinaSpacing.md))
         if (saveError != null) {
             Text(saveError!!, style = ShiinaType.Caption, color = c.bad, modifier = Modifier.padding(vertical = ShiinaSpacing.sm))
         }
@@ -1258,10 +1296,9 @@ fun VendorFormPage(
         ShiinaButton(if (testing) "Fetching models…" else "Test and save", onClick = { fetchAndSave() }, enabled = !testing && apiKey.isNotBlank())
         Spacer(Modifier.height(ShiinaSpacing.md))
         Box(
-            // Same real fetch: a model list can only come from the provider, so
-            // this path saves only what the provider actually returned.
+            // IMP-077: truly offline save — no GET /models round-trip.
             modifier = Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(12.dp)).background(c.fill)
-                .clickable(enabled = !testing && apiKey.isNotBlank()) { fetchAndSave() },
+                .clickable(enabled = !testing && apiKey.isNotBlank()) { saveWithoutTesting() },
             contentAlignment = Alignment.Center,
         ) { Text(if (testing) "Fetching models…" else "Don't test, save anyway", style = ShiinaType.BodyStrong, color = c.ink) }
         // M15 fallback: a provider that cannot list its models is saved on one
@@ -1331,6 +1368,8 @@ fun AppearancePage(
     var languageSelected by remember { mutableStateOf(SettingsPrefs.getLanguageTag(context)) }
     var languageHint by remember { mutableStateOf<String?>(null) }
     var showAllLanguages by remember { mutableStateOf(false) }
+    // IMP-073: system Back closes the inline locale picker instead of popping Appearance.
+    BackHandler(enabled = showAllLanguages) { showAllLanguages = false }
     if (showAllLanguages && onOpenAllLanguages != null) {
         com.example.shiina.i18n.LocalePickerRoot(onBack = { showAllLanguages = false })
         return
@@ -1631,7 +1670,7 @@ fun AboutPage(version: String, build: String, onBack: () -> Unit, onLicenses: ()
         }
         GroupCard {
             ListRow(
-                "Check for updates", icon = Icons.Filled.Info, first = true,
+                "Check for updates", icon = ShiinaIcons.Info, first = true,
                 subtitle = "Checks this project's releases and can install the APK here", chevron = true,
             ) { onPlaceholder(Feature.UPDATE) }
             ListRow("Device", subtitle = AppFacts.deviceLabel(AppFacts.deviceFacts()), chevron = false)

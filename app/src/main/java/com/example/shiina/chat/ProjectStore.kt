@@ -14,6 +14,8 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Shiina's project store: the drawer projects — id, name, env vars,
@@ -44,6 +46,10 @@ class ProjectStore private constructor(context: Context) {
     private var loaded = false
     private val projects = LinkedHashMap<String, ProjectRecord>()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
+
+    // IMP-013: single-threaded IO writer for sealed writes (see ConversationStore).
+    private val ioWriter = Executors.newSingleThreadExecutor { r -> Thread(r, "project-store-writer").apply { isDaemon = true } }
+    private val persistScheduled = AtomicBoolean(false)
 
     /** Called on the main thread after every change that alters what the drawer lists. */
     fun observe(listener: () -> Unit) { listeners += listener }
@@ -146,7 +152,7 @@ class ProjectStore private constructor(context: Context) {
             change(projects)
         }
         if (changed) {
-            persistNow()
+            persistAsync()
             notifyChanged()
         }
         return changed
@@ -154,6 +160,14 @@ class ProjectStore private constructor(context: Context) {
 
     private fun notifyChanged() {
         main.post { for (listener in listeners) runCatching { listener() } }
+    }
+
+    private fun persistAsync() {
+        if (!persistScheduled.compareAndSet(false, true)) return
+        ioWriter.execute {
+            persistScheduled.set(false)
+            persistNow()
+        }
     }
 
     /** Writes the whole file now. Failures are swallowed: the in-memory copy stays authoritative for this process. */

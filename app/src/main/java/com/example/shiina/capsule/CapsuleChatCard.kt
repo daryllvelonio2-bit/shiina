@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalView
 import com.example.shiina.capsule.region.pressOrHold
 import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.userBubble
 import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
 import com.example.shiina.voice.CapsuleVoiceCallbacks
@@ -103,6 +104,8 @@ fun CapsuleChatCard(
     val thread by CapsuleStateHolder.thread.collectAsState()
     val chipLabel by CapsuleStateHolder.chipLabel.collectAsState()
     val needsYouReason by CapsuleStateHolder.needsYouReason.collectAsState()
+    // IMP-084: NeedsYou choice pills from the waiting state's options.
+    val needsYouOptions by CapsuleStateHolder.needsYouOptions.collectAsState()
     val lastNote by CapsuleStateHolder.lastNote.collectAsState()
     val pendingImage by CapsuleStateHolder.pendingImage.collectAsState()
     val view = LocalView.current
@@ -155,6 +158,7 @@ fun CapsuleChatCard(
         if (visualState is CapsuleVisualState.NeedsYou) {
             CapsuleEdgeContent(
                 reason = needsYouReason,
+                options = needsYouOptions,
                 answerDraft = answerDraft,
                 onAnswerDraftChange = { answerDraft = it },
                 onAnswer = {
@@ -321,6 +325,7 @@ fun CapsuleChatCard(
 @Composable
 private fun CapsuleEdgeContent(
     reason: String?,
+    options: List<String> = emptyList(),
     answerDraft: String,
     onAnswerDraftChange: (String) -> Unit,
     onAnswer: () -> Unit,
@@ -365,6 +370,17 @@ private fun CapsuleEdgeContent(
             }
         }
         Spacer(Modifier.height(8.dp))
+        // IMP-084: choice pills — tap sends the option as the answer.
+        if (options.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                options.forEach { opt ->
+                    CapsuleActionChip(label = opt, onClick = {
+                        CapsuleStateHolder.fireAnswer(opt)
+                    })
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CapsuleActionChip(label = "Dismiss", onClick = onDismiss)
             CapsuleActionChip(label = "Open Shiina", onClick = onOpenApp)
@@ -384,7 +400,7 @@ private fun CapsuleThreadLine(line: CapsuleLine) {
     ) {
         Box(
             Modifier.clip(RoundedCornerShape(14.dp))
-                .background(if (isUser) c.accentSoft else c.fill)
+                .background(if (isUser) c.userBubble else c.fill)
                 .padding(horizontal = 10.dp, vertical = 7.dp),
         ) {
             Text(

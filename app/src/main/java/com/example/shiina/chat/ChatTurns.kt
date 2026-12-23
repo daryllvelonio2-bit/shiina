@@ -1,5 +1,7 @@
 package com.example.shiina.chat
 
+import com.example.shiina.i18n.I18nPrefs
+import com.example.shiina.i18n.ClockFormat
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -21,10 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -87,8 +85,19 @@ fun PulsingDot(color: Color, size: androidx.compose.ui.unit.Dp = 9.dp) {
 @Composable
 fun TimeMarkLine(ms: Long) {
     val c = LocalShiinaColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // IMP-040: consume the persisted ClockFormat choice (24h when picked,
+    // system default otherwise).
+    val use24 = remember(ms) {
+        val fmt = I18nPrefs.loadClockFormat(context.filesDir)
+        when (fmt) {
+            ClockFormat.H24 -> true
+            ClockFormat.H12 -> false
+            ClockFormat.SYSTEM -> DateFormat.is24HourFormat(context)
+        }
+    }
     Text(
-        ChatLogic.formatTimeMark(ms, System.currentTimeMillis()),
+        ChatLogic.formatTimeMark(ms, System.currentTimeMillis(), use24Hour = use24),
         modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp),
         style = ShiinaType.Hint, color = c.ink3,
         textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
@@ -355,7 +364,7 @@ fun GeneratedMediaCards(msg: ChatMsg) {
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = "Play audio", tint = c.ink2, modifier = Modifier.size(18.dp))
+                    Icon(ShiinaIcons.Play, contentDescription = "Play audio", tint = c.ink2, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(audio.path.substringAfterLast('/'), style = ShiinaType.Caption, color = c.ink, maxLines = 1)
@@ -371,7 +380,7 @@ fun GeneratedMediaCards(msg: ChatMsg) {
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = "Play video", tint = c.ink2, modifier = Modifier.size(18.dp))
+                    Icon(ShiinaIcons.Play, contentDescription = "Play video", tint = c.ink2, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(video.path.substringAfterLast('/'), style = ShiinaType.Caption, color = c.ink, maxLines = 1)
@@ -387,9 +396,14 @@ fun GeneratedMediaCards(msg: ChatMsg) {
 private fun openMediaFile(context: android.content.Context, workspacePath: String, mime: String) {
     val rel = workspacePath.removePrefix("/workspace/").trimStart('/')
     if (rel.startsWith("/") || rel.contains("..")) return
-    val file = java.io.File(
-        com.example.shiina.files.SandboxWorkspaceDirs.dirFor(context, "shiina-chat"), rel,
-    )
+    // IMP-085: resolve against the workspace root (workspacesRoot), not a
+    // per-conversation subdir — media written to the workspace root must open.
+    val file = com.example.shiina.files.SandboxWorkspaceDirs.dirIn(
+        com.example.shiina.files.SandboxWorkspaceDirs.workspacesRoot(context.applicationContext),
+        "shiina-chat",
+    ).let { dir -> java.io.File(dir, rel) }
+        .takeIf { it.exists() && it.isFile }
+        ?: return
     val uri = runCatching {
         androidx.core.content.FileProvider.getUriForFile(
             context.applicationContext, "${context.packageName}.fileprovider", file,

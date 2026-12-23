@@ -18,6 +18,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -334,6 +335,7 @@ fun WebSearchRoot(onBack: () -> Unit) {
                         Text("Endpoint URL", style = ShiinaType.Caption, color = c.ink3)
                         BasicTextField(
                             value = endpoint, onValueChange = { endpoint = it; result = null }, singleLine = true,
+                            cursorBrush = SolidColor(c.accent),
                             textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
                                 .clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
@@ -388,6 +390,7 @@ fun WebSearchRoot(onBack: () -> Unit) {
                         }
                         BasicTextField(
                             value = searchKey, onValueChange = { searchKey = it; savedNote = null }, singleLine = true,
+                            cursorBrush = SolidColor(c.accent),
                             textStyle = ShiinaType.Body.copy(color = c.ink, fontFamily = FontFamily.Monospace),
                             visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)

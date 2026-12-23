@@ -157,6 +157,8 @@ data class SettingsSnapshot(
     val runTokenBudget: Long? = null,
     /** IMP-187: monthly token cap across all purposes (null/0 = unlimited). */
     val monthlyTokenBudget: Long? = null,
+    /** IMP-081: Enter key sends the draft (soft keyboard Enter; Ctrl+Enter always sends). */
+    val enterToSend: Boolean = false,
 )
 
 /**
@@ -459,6 +461,11 @@ object SettingsPrefs {
     fun setDiagnosticsLog(context: Context, value: Boolean) =
         update(context) { it.copy(diagnosticsLog = value) }
 
+    /** IMP-081: Enter-to-send pref (default off; Ctrl+Enter always sends). */
+    fun getEnterToSend(context: Context): Boolean = snapshot(context).enterToSend
+    fun setEnterToSend(context: Context, value: Boolean) =
+        update(context) { it.copy(enterToSend = value) }
+
     fun getPersonaName(context: Context): String = snapshot(context).personaName
     fun setPersonaName(context: Context, value: String) =
         update(context) { it.copy(personaName = value) }
@@ -647,6 +654,7 @@ fun toJson(s: SettingsSnapshot, cipher: KeyCipher?): String {
     o.put("diagnosticsLog", s.diagnosticsLog)
     o.put("tokenCalls", s.tokenCalls)
     o.put("tokenTotal", s.tokenTotal)
+    if (s.enterToSend) o.put("enterToSend", true)
     // IMP-187: blank/0 simply absent, like the nullable fields above.
     s.runTokenBudget?.takeIf { it > 0 }?.let { o.put("runTokenBudget", it) }
     s.monthlyTokenBudget?.takeIf { it > 0 }?.let { o.put("monthlyTokenBudget", it) }
@@ -761,6 +769,7 @@ fun fromJson(raw: String?, cipher: KeyCipher?): SettingsSnapshot {
             tokenTotal = maxOf(0, o.optInt("tokenTotal", 0)),
             runTokenBudget = o.optLong("runTokenBudget", 0).takeIf { it > 0 },
             monthlyTokenBudget = o.optLong("monthlyTokenBudget", 0).takeIf { it > 0 },
+            enterToSend = o.optBoolean("enterToSend", false),
         )
     }.getOrDefault(SettingsSnapshot())
 }

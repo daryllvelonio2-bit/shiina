@@ -81,6 +81,8 @@ fun DeskTaskCardView(card: TaskCard, elapsedSeconds: () -> Int = { card.elapsedS
         (card.needTitle != null || card.needBody != null || card.needOptions.isNotEmpty())
     var expanded by rememberSaveable(card.id) { mutableStateOf(card.expanded) }
     val steps = card.steps
+    // IMP-083: tapping "N earlier steps" expands the full history on the card.
+    var showAllSteps by rememberSaveable(card.id) { mutableStateOf(false) }
     // Second line: what is happening right now. NeedsYou shows what is being
     // waited on (first line of the need body, then its title); otherwise the
     // last step, or the phase label while queued, or "Getting ready".
@@ -144,13 +146,17 @@ fun DeskTaskCardView(card: TaskCard, elapsedSeconds: () -> Int = { card.elapsedS
             if (expanded && steps.isNotEmpty()) {
                 val earlier = (steps.size - DeskCardStepsShown).coerceAtLeast(0)
                 Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 6.dp)) {
-                    if (earlier > 0) {
+                    if (earlier > 0 && !showAllSteps) {
+                        // IMP-083: clickable — expands the full step history.
                         Text(
-                            "$earlier earlier steps", Modifier.padding(start = 18.dp, bottom = 2.dp),
-                            style = ShiinaType.Hint, color = c.ink3,
+                            "$earlier earlier steps",
+                            Modifier.clip(CircleShape)
+                                .clickable(role = Role.Button) { showAllSteps = true }
+                                .padding(start = 18.dp, bottom = 2.dp, top = 2.dp, end = 8.dp),
+                            style = ShiinaType.Hint, color = c.accent,
                         )
                     }
-                    val shown = steps.takeLast(DeskCardStepsShown)
+                    val shown = if (showAllSteps) steps else steps.takeLast(DeskCardStepsShown)
                     shown.forEachIndexed { i, step ->
                         val last = i == shown.lastIndex
                         val kind = when {
@@ -211,9 +217,11 @@ private fun DeskTaskDoneRow(card: TaskCard, onSeeProcess: () -> Unit, onSeeHowIt
                 " · ${deskOutcomeLabel(card.phase)}", style = DeskTrayText, color = c.ink2, maxLines = 1,
             )
         }
-        // Restored cards (liveRun=false) have no run behind them in this process:
-        // offering process/how-it-went would open an empty timeline, so omit both.
-        if (card.liveRun) {
+        // IMP-084: "See process" stays available after a restart: the run
+        // record persists on disk, so restored cards open RunDetail too
+        // (RunDetailPage replays the stored events; live-only actions
+        // inside it stay live-gated).
+        if (true) {
             if (!ok && onRetry != null) {
                 Text("Retry", style = DeskTrayText, color = c.accent, maxLines = 1,
                     modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onRetry() }.padding(vertical = 4.dp))

@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -60,6 +58,7 @@ import com.example.shiina.ui.components.ShiinaButton
 import com.example.shiina.ui.components.ShiinaSwitch
 import com.example.shiina.ui.theme.LocalShiinaColors
 import com.example.shiina.ui.theme.ShiinaType
+import com.example.shiina.ui.theme.ShiinaIcons
 import kotlinx.coroutines.launch
 import java.time.ZoneId
 import java.util.UUID
@@ -479,7 +478,7 @@ fun PlansRoot(
         onBack = onBack,
         right = {
             Icon(
-                Icons.Filled.Add, contentDescription = "New plan", tint = c.ink,
+                ShiinaIcons.Plus, contentDescription = "New plan", tint = c.ink,
                 modifier = Modifier.padding(end = 8.dp).clickable { creating = true },
             )
         },

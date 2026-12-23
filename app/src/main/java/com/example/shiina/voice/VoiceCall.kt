@@ -221,6 +221,8 @@ fun VoiceCallRoot(onBack: () -> Unit, host: VoiceCallHost? = null) {
 
     var records by remember { mutableStateOf(VoiceCallStore.load(appContext)) }
     var showRecords by remember { mutableStateOf(false) }
+    // IMP-073: system Back closes the inline records list instead of popping this page.
+    androidx.activity.compose.BackHandler(enabled = showRecords) { showRecords = false }
     var pressing by remember { mutableStateOf(false) }
     var lastFinal by remember { mutableStateOf("") }
     var assistantLine by remember { mutableStateOf<String?>(null) }
