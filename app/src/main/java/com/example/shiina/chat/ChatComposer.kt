@@ -645,11 +645,12 @@ private fun SendOrStop(state: ChatState) {
 }
 
 /**
- * Checklist #7: the one next-turn chip. Shown whenever this chat departs from
- * the persisted defaults (model override, thinking effort, or manual context
- * window); tapping the label opens [NextTurnSheet], where all three are
- * picked. The × resets this chat to the defaults — the same writes the old
- * per-chip resets made ([ChatModelChoice.save] null for the model).
+ * Checklist #7 (+ entry-point fix): the one next-turn chip. Always visible
+ * so a default chat can still set its first model/effort/context; with no
+ * overrides it reads "Next turn · defaults" and only opens the sheet.
+ * With overrides it shows them and its × resets this chat to defaults —
+ * the same writes the old per-chip resets made ([ChatModelChoice.save] null
+ * for the model).
  */
 @Composable
 private fun NextTurnChip(
@@ -660,12 +661,11 @@ private fun NextTurnChip(
     val c = LocalShiinaColors.current
     val context = LocalContext.current
     val hasOverride = state.chatModel != null || state.thinkingEffort != null || state.contextWindowOverride != null
-    if (!hasOverride) return
     val label = listOfNotNull(
         state.chatModel,
         state.thinkingEffort?.let { thinkingEffortLabel(it).lowercase() },
         state.contextWindowOverride?.let { contextWindowLabel(it, 0) },
-    ).joinToString(" · ")
+    ).joinToString(" · ").ifBlank { "Next turn · defaults" }
     Surface(color = c.neutralSoft, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(start = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp, end = 2.dp).height(28.dp)) {
             Text("✦", style = ShiinaType.Hint, color = c.ink2)
@@ -675,18 +675,20 @@ private fun NextTurnChip(
                 modifier = Modifier.widthIn(max = 180.dp)
                     .clickable(role = androidx.compose.ui.semantics.Role.Button) { onShowNextTurn() },
             )
-            Box(
-                Modifier.size(48.dp).clip(CircleShape)
-                    .clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                        state.chatModel = null
-                        ChatModelChoice.save(context, conversationId, null)
-                        state.thinkingEffort = null
-                        state.contextWindowOverride = null
-                        ChatContextChoice.save(context, conversationId, null)
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.Close, contentDescription = "Reset next-turn settings", tint = c.ink2, modifier = Modifier.size(14.dp))
+            if (hasOverride) {
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape)
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                            state.chatModel = null
+                            ChatModelChoice.save(context, conversationId, null)
+                            state.thinkingEffort = null
+                            state.contextWindowOverride = null
+                            ChatContextChoice.save(context, conversationId, null)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = "Reset next-turn settings", tint = c.ink2, modifier = Modifier.size(14.dp))
+                }
             }
         }
     }
