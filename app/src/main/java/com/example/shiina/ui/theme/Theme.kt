@@ -61,18 +61,25 @@ data class ShiinaColors(
         bg = Color(0xFF0E0E10), surface = Color(0xFF1A1A1D),
         answer = Color(0xFF1C1C1F), glass = Color(0xB81A1A1D),
         body = Color(0xFFE2E2E6),
+        // IMP-036: chat surface is #1A1A1D here (same as dark thumb), keep it explicit.
+        thumb = Color(0xFF1A1A1D),
     ) else copy(
         bg = Color(0xFFFFFFFF), surface = Color(0xFFFFFFFF),
         answer = Color(0xFFF4F5F7), glass = Color(0xF5FFFFFF),
         body = Color(0xFF2B2E34),
+        thumb = Color(0xFFFFFFFF),
     )
 
     fun forPlainList(): ShiinaColors = if (isDarkBg) copy(
         bg = Color(0xFF000000), surface = Color(0xFF1C1C1E),
         edge = Color.Transparent,
+        // IMP-036: plain-list dark surface is #1C1C1E; checked track stays
+        // ink #F2F2F4, so thumb must follow the surface for >7:1 contrast.
+        thumb = Color(0xFF1C1C1E),
     ) else copy(
         bg = Color(0xFFF2F2F4), surface = Color(0xFFFFFFFF),
         edge = Color.Transparent,
+        thumb = Color(0xFFFFFFFF),
     )
 
     /**

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -24,8 +25,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -58,7 +57,10 @@ import androidx.compose.ui.unit.dp
 import com.example.shiina.R
 import com.example.shiina.settings.SettingsPrefs
 import com.example.shiina.ui.theme.LocalShiinaColors
+import com.example.shiina.ui.theme.ShiinaIcons
 import com.example.shiina.ui.theme.ShiinaType
+import com.example.shiina.ui.theme.reducedAwareMillis
+import com.example.shiina.ui.theme.rememberReducedMotion
 
 /** PlainList page: 56dp TopBar + scrolling column, 16dp page padding, cards radius 22. */
 @Composable
@@ -74,10 +76,12 @@ fun PlainPage(
     val scroll = rememberScrollState()
     var containerY by remember { mutableStateOf(0f) }
     val density = LocalDensity.current
-    LaunchedEffect(focusKey, focusTargetY, containerY) {
+    // IMP-047: jump instantly under reduced motion instead of animating.
+    val reducedMotion = rememberReducedMotion()
+    LaunchedEffect(focusKey, focusTargetY, containerY, reducedMotion) {
         val y = focusTargetY ?: return@LaunchedEffect
         val offset = with(density) { ((y - containerY) - 72.dp.toPx()).toInt().coerceAtLeast(0) }
-        scroll.animateScrollTo(offset)
+        if (reducedMotion) scroll.scrollTo(offset) else scroll.animateScrollTo(offset)
     }
     Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
         TopBar(title = title, onBack = onBack, right = right)
@@ -268,7 +272,10 @@ fun ListRow(
                     trailing()
                     if (chevron) {
                         Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = c.ink3.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
+                        // IMP-040: ShiinaIcons.ChevronRight has autoMirror (mirrors in RTL);
+                        // Material Icons.Filled.ChevronRight does not, so it pointed
+                        // the wrong way in ar/fa.
+                        Icon(ShiinaIcons.ChevronRight, contentDescription = null, tint = c.ink3.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
                     }
                 }
             },
@@ -280,7 +287,13 @@ fun ListRow(
 @Composable
 fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: Boolean = true) {
     val c = LocalShiinaColors.current
-    val anim by animateFloatAsState(if (checked) 1f else 0f, tween(180), label = "switch")
+    // IMP-047: snap (0ms) under reduced motion; otherwise 180ms tween.
+    val reducedMotion = rememberReducedMotion()
+    val anim by animateFloatAsState(
+        if (checked) 1f else 0f,
+        tween(reducedAwareMillis(180, reducedMotion)),
+        label = "switch",
+    )
     Box(
         modifier = Modifier.size(width = 44.dp, height = 26.dp)
             .testTag("settings/switch")
@@ -289,13 +302,24 @@ fun ShiinaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: 
                 stateDescription = if (checked) "On" else "Off"
             }
             .clip(RoundedCornerShape(13.dp))
+            // IMP-036: checked track is c.ink in both modes (light #1C1C1E,
+            // dark #F2F2F4). Thumb token c.thumb is surface-derived per mode
+            // (light white #FFFFFF, dark #1A1A1D), so on/off contrast holds.
+            // Unchecked track is fill (near page bg); thumb stays c.thumb and
+            // reads via the hair border + 3dp inset.
             .background(if (checked) c.ink else c.fill.copy(alpha = 0.9f))
             .border(0.5.dp, c.hair, RoundedCornerShape(13.dp))
             .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }
             .padding(3.dp),
     ) {
+        // IMP-047/RTL: translate by the animated fraction, not a 0.5 threshold —
+        // the knob now slides instead of flipping. 44dp box - 3dp padding each
+        // side - 20dp knob = 18dp travel. Alignment.CenterStart + positive
+        // offset(x) follow LayoutDirection (mirrored in RTL automatically).
         Box(
-            Modifier.size(20.dp).align(if (anim > 0.5f) Alignment.CenterEnd else Alignment.CenterStart)
+            Modifier.size(20.dp)
+                .align(Alignment.CenterStart)
+                .offset(x = anim * 18.dp)
                 .clip(CircleShape).background(c.thumb),
         )
     }
