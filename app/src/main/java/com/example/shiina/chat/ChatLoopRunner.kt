@@ -597,245 +597,47 @@ class ChatLoopRunner(
             // P26: process-wide phone seats (companion pool, count from
             // ParallelCapability); the gate below takes this run's seat at
             // its first gated write and the teardown paths release it.
-            val phoneSeats = sharedPhoneSeats(context)
-            // P14: task stages for the capsule chip (Shiina chipStages); the
-            // planner model below is the light pick, else the main model.
-            var taskStages: TaskStages? = null
-            taskStages = TaskStages {
-                taskStages?.current?.let { stage ->
-                    // Core TaskChip owns the collapsed-chip copy (waiting /
-                    // held states outrank the stage); no chip applies (non-Ui
-                    // origin, idle/terminal state) keeps the stage text.
-                    val chip = loop?.state?.value?.let { TaskChip.chip(spec.provenance.origin, it, stage) }
-                    CapsuleStateHolder.publishChipLabel(chip ?: stage.compact)
-                    // IMP-168: keep the progress ring's fraction live as
-                    // stages advance (republish Working, preserving label).
-                    val working = CapsuleStateHolder.visualState.value as? CapsuleVisualState.Working
-                    if (working != null && stage.total > 0) {
-                        CapsuleStateHolder.publishVisualState(
-                            working.copy(progress = (stage.number - 1).toFloat() / stage.total.toFloat()),
-                        )
-                    }
-                }
-            }
-            // P238 trace producer: archives this run's spans to
-            // traces/<runId>/root.pb via core TraceStore, gated on the same
-            // recordRunHistory switch as the run-record write below (default
-            // on). Core TraceDisk accepts the shiina-<uuid> run id, and
-            // RunHandle.id == spec.id, so the archive is findable by the
-            // record id the records screen already uses. Any failure to
-            // start a trace leaves the run untraced, never broken.
-            val traceStore = if (devOptions.recordRunHistory) {
-                runCatching { TraceStore(OtlpExport.traceDirectory(context)) }.getOrNull()
-            } else null
-            val runTrace = traceStore?.let { store ->
-                runCatching { store.start(spec.id.value) }.getOrNull()
-            }
-            // P10/P16/P17: persisted speed flags, read once here so the
-            // replay gate below and terminal route recording share them.
-            val speedFlags = com.example.shiina.settings.FeatureFlags.speedFlags(context)
-                .copy(lightSteps = routedLight != null)
-            // Opening facts on this IO setup (Shiina RunPrepStages parity):
-            // - installedApps: launchable apps (package, display name) for
-            //   AppCandidates — the same PackageManager read the phone
-            //   port's listApps does; failure reads as no candidates.
-            // - personaLabel: the SettingsPrefs persona name only (core
-            //   records "name · revision"; Shiina prefs carry no revision and
-            //   the persona text never enters the label). Guest turns carry
-            //   no owner persona.
-            // - one-shot chains (Shiina LearnKit): the outcome judge and the
-            //   stop-summary writer share RetryingChatModel over this run's
-            //   own main/light chains, light first.
-            val installedAppsList = runCatching {
-                val pm = appCtx.packageManager
-                pm.getInstalledApplications(android.content.pm.PackageManager.GET_META_DATA)
-                    .filter { pm.getLaunchIntentForPackage(it.packageName) != null }
-                    .map { it.packageName to it.loadLabel(pm).toString() }
-                    .sortedBy { it.second.lowercase() }
-            }.getOrDefault(emptyList())
-            val personaName = SettingsPrefs.load(appCtx).personaName.trim()
-            val personaLabel = if (!guest && personaName.isNotBlank() && personaName != "Default") {
-                Redactor.text(personaName)
-            } else {
-                null
-            }
-            // Attached images, on IO (never the caller's thread): a copy that
-            // is already model-ready (JPEG, long edge <=1280 — what background
-            // inbox prep produces) goes as-is; everything else takes the one
-            // model-image path (JPEG, long edge 1280, quality 80). Unreadable
-            // files become no image part and keep only their Attachment: line.
-            val goalImages = goalImageFiles.filter { it.isFile }.mapNotNull { file ->
-                runCatching {
-                    val bytes = file.readBytes()
-                    val isJpeg = bytes.size >= 3 &&
-                        bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
-                    val size = if (isJpeg) runCatching { com.example.shiina.media.BitmapImageOps.size(bytes) }.getOrNull() else null
-                    if (size != null && maxOf(size.first, size.second) <= com.example.shiina.core.screen.vision.ModelImage.MAX_SIDE) {
-                        com.example.shiina.core.model.Part.Image(
-                            java.util.Base64.getEncoder().encodeToString(bytes),
-                            "image/jpeg", size.first, size.second, null,
-                        )
-                    } else {
-                        com.example.shiina.core.screen.vision.ModelImage.part(
-                            bytes, com.example.shiina.media.BitmapImageOps,
-                        ) as? com.example.shiina.core.model.Part.Image
-                    }
-                }.getOrNull()
-            }
-            // Attachment runs go to the Vision model first (when one is
-            // explicitly picked and differs from Main), then Main, then the
-            // usual fallbacks: the opening images ride EVERY model call of
-            // the loop, so a text-only Main first would be refused the
-            // images before ever seeing them. No attachments (or no explicit
-            // Vision pick) keeps the plain Main-first chain untouched.
-            val visionPrimary = visionService?.chain?.firstOrNull()
-            val useVisionForAttachments = goalImages.isNotEmpty() && visionExplicit &&
-                visionPrimary != null && visionPrimary.name != effectiveMainModelId
-            val agentModel = if (useVisionForAttachments) visionPrimary!! else effectiveModel
-            val agentFallbacks: List<com.example.shiina.core.model.ChatModel> =
-                if (useVisionForAttachments) {
-                    val visionEvent = RunEvent.State(System.currentTimeMillis(), "attachment_vision_first", visionPrimary!!.name)
-                    onEvent(visionEvent)
-                    if (devOptions.recordChatDebug) ChatDebugRecorder.appendRunEvent(context, effectiveConversationId, visionEvent) // CHAT-DEBUG
-                    (listOf(effectiveModel) + visionService!!.chain.drop(1) +
-                        fallbackModels.filter { ProviderModelFactory.visionProven(it) })
-                        .distinctBy { it.name }
-                        .filter { it !== visionPrimary }
-                } else {
-                    fallbackModels
-                }
-            val oneShotMain = RetryingChatModel(listOf(agentModel) + agentFallbacks)
-            val oneShotLight = lightModel?.let { RetryingChatModel(listOf(it) + lightFallbacks) }
-            val agent = AgentLoop(
-                agentModel,
-                tools,
-                basePrompt,
-                maxSteps = AgentLoop.UNLIMITED_STEPS,
-                // IMP-190: per-app/per-action safety rules from Settings.
-                safetyPolicies = SafetyPolicyStore.load(context.applicationContext),
-                // IMP-188: step checkpoints under filesDir/run-checkpoints so an
-                // interrupted run offers "Resume from step N" on relaunch.
-                checkpointDir = java.io.File(context.applicationContext.filesDir, "run-checkpoints"),
-                knowledge = knowledgeStore,
-                screenMaps = null,
-                verifier = null,
-                confirmations = ConfirmationGate(),
-                // Auto mode (Models › Decision model › Auto); null = Ask.
+            // IMP-009 (decompose slice): the run-local prep (phone seats,
+            // task stages, trace, speed flags, opening facts, goal images,
+            // vision-primary chain, one-shot chains) and the AgentLoop
+            // construction that used to be inlined here now live in
+            // [buildAgentLoop] below - same values, same gate, no behavior
+            // change. Publication (loop, loop flow, child host, run id)
+            // stays here, verbatim.
+            val loopWiring = buildAgentLoop(
+                tools = tools,
+                basePrompt = basePrompt,
                 autoConfirm = autoConfirm,
-                confirmTimeoutMs = INPUT_TIMEOUT_MS,
-                inputTimeoutMs = INPUT_TIMEOUT_MS,
-                selfPackage = context.packageName,
-                streamReplies = true,
-                reviewFinalAnswer = false,
+                knowledgeStore = knowledgeStore,
                 memory = memory,
-                storeDb = memoryDb,
+                memoryDb = memoryDb,
                 userScreens = userScreens,
-                // Picked image attachments ride the opening words as real images.
-                goalImages = goalImages,
                 profileSnapshot = profileSnapshot,
-                // P121: plugin prompt hooks rewrite the assembled system
-                // prompt (stdin→stdout per enabled plugin; failures keep
-                // the original). Null when no plugin declares a hook.
-                promptTransform = promptHook?.let { hook ->
-                    val transform: suspend (String) -> String = { prompt -> hook.transform(prompt) }
-                    transform
-                },
-                // P104: per-app pace (global + stored overrides) gap between
-                // consecutive outward actions on the same site/app.
-                outwardPacing = AppPaceStore
-                    .plan(context, SettingsPrefs.getOperatingPace(context))
-                    .outwardPacing(),
-                // P26: take this run's phone seat before its first gated
-                // write; while waiting, publish the Held seat state (the
-                // holder id/title is not resolved here, so the copy stays
-                // generic and carries no jump ref). Released at teardown.
-                // P32 unlock-drive gate (Shiina TaskGate LOCKED): while the
-                // device is locked, park at Held(GateReason.locked()); an
-                // unattended/authorized run first attempts the credential
-                // unlock through core DeviceAccess gated by
-                // TaskUnlockPolicy.authorization(origin), then waits for the
-                // real keyguard state to clear. A performed unlock arms the
-                // relock obligation via onTaskUnlocked.
-                gate = { setWaiting ->
-                    val owner = spec.id.value
-                    if (!phoneSeats.holds(owner)) {
-                        phoneSeats.take(owner) {
-                            setWaiting(TaskState.Held(GateReason.waitingSeat(seatWaitCopy(null), null)))
-                        }
-                    }
-                    val keyguard = context.getSystemService(android.content.Context.KEYGUARD_SERVICE)
-                        as? android.app.KeyguardManager
-                    fun deviceLocked(): Boolean =
-                        keyguard?.isKeyguardLocked == true && keyguard.isDeviceLocked
-                    if (deviceLocked()) {
-                        setWaiting(TaskState.Held(GateReason.locked()))
-                        val origin = spec.provenance.origin
-                        val authorized = com.example.shiina.keepalive.TaskUnlockPolicy
-                            .authorization(context, origin, peer = channelPeer, channelUnlock = channelUnlock)
-                        if (authorized != null && attendance == com.example.shiina.core.run.Attendance.Unattended) {
-                            val local = origin == com.example.shiina.core.run.RunOrigin.Ui ||
-                                origin == com.example.shiina.core.run.RunOrigin.Trigger
-                            val access = com.example.shiina.remoteapp.RemoteDeviceAccessFactory.create(context)
-                            val result = if (local) access.unlockLocal(authorized) else access.unlock(authorized)
-                            if (result.performedUnlock) onTaskUnlocked()
-                        }
-                        if (deviceLocked()) {
-                            // Still locked (no credential, refused, or nobody
-                            // present): wait for the real state to clear.
-                            while (deviceLocked()) {
-                                kotlinx.coroutines.delay(500L)
-                                if (!kotlinx.coroutines.currentCoroutineContext().isActive) break
-                            }
-                        }
-                    }
-                    setWaiting(null)
-                },
-                // P10/P16: persisted speed flags (FeatureFlags, Shiina defaults
-                // v2-v6 applied once). lightSteps additionally requires a real
-                // distinct light pick above — without one it would idle.
-                flags = speedFlags,
-                // P17/P38 replay matching: only when the replay speed flag is
-                // on and a route store exists; matcher model is the light
-                // pick else the running model (Shiina RunAgentStage).
-                // P194: no owner recorded routes replay into a guest run.
-                routes = if (!guest && speedFlags.replay && routeStore != null) {
-                    RouteMatcher(lightModel ?: effectiveModel, routeStore, knowledgeStore, decisionBuilt) { detail ->
-                        if (devOptions.verboseLoopLog) DiagLog.record("route_decision", detail)
-                    }
-                } else null,
-                // Light routing off for attachment runs: the light model may
-                // not accept the opening images every call carries.
-                router = if (useVisionForAttachments) null else routedLight?.let { ModelRouter(effectiveModel, it, fallbacks = lightFallbacks) },
-                stagePlanner = if (useVisionForAttachments) agentModel else lightModel ?: effectiveModel,
-                stages = taskStages,
-                trace = runTrace,
-                modelFallbacks = agentFallbacks,
-                // Opening-fact seams (see the setup block above): installed
-                // apps for candidate matching, the persona label, and the
-                // post-run judge/stop writer over the one-shot chains.
-                // P13: stop summaries label tools via Shiina's ToolLabels table
-                // (app/ui/ToolLabels.kt), as core's default identity would
-                // otherwise leak raw tool names into the wrap-up text.
-                stopLabel = com.example.shiina.ui.ToolLabels()::label,
-                installedApps = { installedAppsList },
-                outcomeJudge = OutcomeJudge(oneShotLight ?: oneShotMain, oneShotMain),
-                stopSummaryWriter = StopSummary(
-                    oneShotLight ?: oneShotMain, oneShotMain,
-                    language = SettingsPrefs.getLanguageTag(appCtx),
-                ),
-                // Shiina ConfirmationNotifier.appLabel: display name, else the
-                // package name itself (root commands are worded by core).
-                stopAppLabel = { pkg ->
-                    runCatching {
-                        val pm = appCtx.packageManager
-                        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-                            .ifBlank { pkg }
-                    }.getOrDefault(pkg)
-                },
-                personaLabel = personaLabel,
-                // Per-session manual context window (Auto when null).
-                contextWindowOverride = sessionContextWindow,
+                promptHook = promptHook,
+                routedLight = routedLight,
+                lightModel = lightModel,
+                lightFallbacks = lightFallbacks,
+                effectiveModel = effectiveModel,
+                effectiveMainModelId = effectiveMainModelId,
+                fallbackModels = fallbackModels,
+                decisionBuilt = decisionBuilt,
+                routeStore = routeStore,
+                sessionContextWindow = sessionContextWindow,
+                visionService = visionService,
+                visionExplicit = visionExplicit,
+                devOptions = devOptions,
+                spec = spec,
+                onTaskUnlocked = onTaskUnlocked,
+                onEvent = onEvent,
+                appCtx = appCtx,
+                effectiveConversationId = effectiveConversationId,
             )
+            val agent = loopWiring.agent
+            val phoneSeats = loopWiring.phoneSeats
+            val taskStages = loopWiring.taskStages
+            val traceStore = loopWiring.traceStore
+            val runTrace = loopWiring.runTrace
+            val speedFlags = loopWiring.speedFlags
             loop = agent
             _loopFlow.value = agent
             // IMP-158: publish child host + run id so stop() cancels live children.
@@ -1663,6 +1465,294 @@ class ChatLoopRunner(
                 }
             },
         )
+    }
+
+    /**
+     * The run's [AgentLoop] plus the run-locals that stay live in [start] after
+     * publication (phone seats released on every terminal path, task stages
+     * read by the state collector and capsule publish, the trace archive
+     * closed by [teardownRun], and the persisted speed flags consulted by
+     * terminal route recording). Extracted verbatim from [start]; [start]
+     * keeps publishing loop, loop flow, child host and run id itself.
+     * IMP-009 (decompose slice).
+     */
+    private class AgentLoopWiring(
+        val agent: AgentLoop,
+        val phoneSeats: PhoneSeats,
+        val taskStages: TaskStages?,
+        val traceStore: TraceStore?,
+        val runTrace: com.example.shiina.core.run.trace.RunTrace?,
+        val speedFlags: SpeedFlags,
+    )
+
+    private fun buildAgentLoop(
+        tools: com.example.shiina.core.tool.ToolDispatcher,
+        basePrompt: String,
+        autoConfirm: (suspend (ConfirmationRequest) -> ConfirmChoice?)?,
+        knowledgeStore: KnowledgeStore?,
+        memory: com.example.shiina.core.learn.memory.MemoryStore?,
+        memoryDb: com.example.shiina.core.learn.memory.MemoryStoreDb?,
+        userScreens: com.example.shiina.core.screen.user.UserScreenSource?,
+        profileSnapshot: List<com.example.shiina.core.learn.memory.ProfileEntry>,
+        promptHook: com.example.shiina.pluginsapp.PluginPromptHook?,
+        routedLight: ChatModel?,
+        lightModel: ChatModel?,
+        lightFallbacks: List<ChatModel>,
+        effectiveModel: ChatModel,
+        effectiveMainModelId: String,
+        fallbackModels: List<ChatModel>,
+        decisionBuilt: com.example.shiina.core.model.decision.DecisionModel?,
+        routeStore: com.example.shiina.core.learn.replay.RouteStore?,
+        sessionContextWindow: Int?,
+        visionService: com.example.shiina.core.screen.vision.VisionService?,
+        visionExplicit: Boolean,
+        devOptions: com.example.shiina.diagnostics.DevOptions,
+        spec: RunSpec,
+        onTaskUnlocked: () -> Unit,
+        onEvent: (RunEvent) -> Unit,
+        appCtx: Context,
+        effectiveConversationId: String,
+    ): AgentLoopWiring {
+        val phoneSeats = sharedPhoneSeats(context)
+        // P14: task stages for the capsule chip (Shiina chipStages); the
+        // planner model below is the light pick, else the main model.
+        var taskStages: TaskStages? = null
+        taskStages = TaskStages {
+            taskStages?.current?.let { stage ->
+                // Core TaskChip owns the collapsed-chip copy (waiting /
+                // held states outrank the stage); no chip applies (non-Ui
+                // origin, idle/terminal state) keeps the stage text.
+                val chip = loop?.state?.value?.let { TaskChip.chip(spec.provenance.origin, it, stage) }
+                CapsuleStateHolder.publishChipLabel(chip ?: stage.compact)
+                // IMP-168: keep the progress ring's fraction live as
+                // stages advance (republish Working, preserving label).
+                val working = CapsuleStateHolder.visualState.value as? CapsuleVisualState.Working
+                if (working != null && stage.total > 0) {
+                    CapsuleStateHolder.publishVisualState(
+                        working.copy(progress = (stage.number - 1).toFloat() / stage.total.toFloat()),
+                    )
+                }
+            }
+        }
+        // P238 trace producer: archives this run's spans to
+        // traces/<runId>/root.pb via core TraceStore, gated on the same
+        // recordRunHistory switch as the run-record write below (default
+        // on). Core TraceDisk accepts the shiina-<uuid> run id, and
+        // RunHandle.id == spec.id, so the archive is findable by the
+        // record id the records screen already uses. Any failure to
+        // start a trace leaves the run untraced, never broken.
+        val traceStore = if (devOptions.recordRunHistory) {
+            runCatching { TraceStore(OtlpExport.traceDirectory(context)) }.getOrNull()
+        } else null
+        val runTrace = traceStore?.let { store ->
+            runCatching { store.start(spec.id.value) }.getOrNull()
+        }
+        // P10/P16/P17: persisted speed flags, read once here so the
+        // replay gate below and terminal route recording share them.
+        val speedFlags = com.example.shiina.settings.FeatureFlags.speedFlags(context)
+            .copy(lightSteps = routedLight != null)
+        // Opening facts on this IO setup (Shiina RunPrepStages parity):
+        // - installedApps: launchable apps (package, display name) for
+        //   AppCandidates — the same PackageManager read the phone
+        //   port's listApps does; failure reads as no candidates.
+        // - personaLabel: the SettingsPrefs persona name only (core
+        //   records "name · revision"; Shiina prefs carry no revision and
+        //   the persona text never enters the label). Guest turns carry
+        //   no owner persona.
+        // - one-shot chains (Shiina LearnKit): the outcome judge and the
+        //   stop-summary writer share RetryingChatModel over this run's
+        //   own main/light chains, light first.
+        val installedAppsList = runCatching {
+            val pm = appCtx.packageManager
+            pm.getInstalledApplications(android.content.pm.PackageManager.GET_META_DATA)
+                .filter { pm.getLaunchIntentForPackage(it.packageName) != null }
+                .map { it.packageName to it.loadLabel(pm).toString() }
+                .sortedBy { it.second.lowercase() }
+        }.getOrDefault(emptyList())
+        val personaName = SettingsPrefs.load(appCtx).personaName.trim()
+        val personaLabel = if (!guest && personaName.isNotBlank() && personaName != "Default") {
+            Redactor.text(personaName)
+        } else {
+            null
+        }
+        // Attached images, on IO (never the caller's thread): a copy that
+        // is already model-ready (JPEG, long edge <=1280 — what background
+        // inbox prep produces) goes as-is; everything else takes the one
+        // model-image path (JPEG, long edge 1280, quality 80). Unreadable
+        // files become no image part and keep only their Attachment: line.
+        val goalImages = goalImageFiles.filter { it.isFile }.mapNotNull { file ->
+            runCatching {
+                val bytes = file.readBytes()
+                val isJpeg = bytes.size >= 3 &&
+                    bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+                val size = if (isJpeg) runCatching { com.example.shiina.media.BitmapImageOps.size(bytes) }.getOrNull() else null
+                if (size != null && maxOf(size.first, size.second) <= com.example.shiina.core.screen.vision.ModelImage.MAX_SIDE) {
+                    com.example.shiina.core.model.Part.Image(
+                        java.util.Base64.getEncoder().encodeToString(bytes),
+                        "image/jpeg", size.first, size.second, null,
+                    )
+                } else {
+                    com.example.shiina.core.screen.vision.ModelImage.part(
+                        bytes, com.example.shiina.media.BitmapImageOps,
+                    ) as? com.example.shiina.core.model.Part.Image
+                }
+            }.getOrNull()
+        }
+        // Attachment runs go to the Vision model first (when one is
+        // explicitly picked and differs from Main), then Main, then the
+        // usual fallbacks: the opening images ride EVERY model call of
+        // the loop, so a text-only Main first would be refused the
+        // images before ever seeing them. No attachments (or no explicit
+        // Vision pick) keeps the plain Main-first chain untouched.
+        val visionPrimary = visionService?.chain?.firstOrNull()
+        val useVisionForAttachments = goalImages.isNotEmpty() && visionExplicit &&
+            visionPrimary != null && visionPrimary.name != effectiveMainModelId
+        val agentModel = if (useVisionForAttachments) visionPrimary!! else effectiveModel
+        val agentFallbacks: List<com.example.shiina.core.model.ChatModel> =
+            if (useVisionForAttachments) {
+                val visionEvent = RunEvent.State(System.currentTimeMillis(), "attachment_vision_first", visionPrimary!!.name)
+                onEvent(visionEvent)
+                if (devOptions.recordChatDebug) ChatDebugRecorder.appendRunEvent(context, effectiveConversationId, visionEvent) // CHAT-DEBUG
+                (listOf(effectiveModel) + visionService!!.chain.drop(1) +
+                    fallbackModels.filter { ProviderModelFactory.visionProven(it) })
+                    .distinctBy { it.name }
+                    .filter { it !== visionPrimary }
+            } else {
+                fallbackModels
+            }
+        val oneShotMain = RetryingChatModel(listOf(agentModel) + agentFallbacks)
+        val oneShotLight = lightModel?.let { RetryingChatModel(listOf(it) + lightFallbacks) }
+        val agent = AgentLoop(
+            agentModel,
+            tools,
+            basePrompt,
+            maxSteps = AgentLoop.UNLIMITED_STEPS,
+            // IMP-190: per-app/per-action safety rules from Settings.
+            safetyPolicies = SafetyPolicyStore.load(context.applicationContext),
+            // IMP-188: step checkpoints under filesDir/run-checkpoints so an
+            // interrupted run offers "Resume from step N" on relaunch.
+            checkpointDir = java.io.File(context.applicationContext.filesDir, "run-checkpoints"),
+            knowledge = knowledgeStore,
+            screenMaps = null,
+            verifier = null,
+            confirmations = ConfirmationGate(),
+            // Auto mode (Models › Decision model › Auto); null = Ask.
+            autoConfirm = autoConfirm,
+            confirmTimeoutMs = INPUT_TIMEOUT_MS,
+            inputTimeoutMs = INPUT_TIMEOUT_MS,
+            selfPackage = context.packageName,
+            streamReplies = true,
+            reviewFinalAnswer = false,
+            memory = memory,
+            storeDb = memoryDb,
+            userScreens = userScreens,
+            // Picked image attachments ride the opening words as real images.
+            goalImages = goalImages,
+            profileSnapshot = profileSnapshot,
+            // P121: plugin prompt hooks rewrite the assembled system
+            // prompt (stdin→stdout per enabled plugin; failures keep
+            // the original). Null when no plugin declares a hook.
+            promptTransform = promptHook?.let { hook ->
+                val transform: suspend (String) -> String = { prompt -> hook.transform(prompt) }
+                transform
+            },
+            // P104: per-app pace (global + stored overrides) gap between
+            // consecutive outward actions on the same site/app.
+            outwardPacing = AppPaceStore
+                .plan(context, SettingsPrefs.getOperatingPace(context))
+                .outwardPacing(),
+            // P26: take this run's phone seat before its first gated
+            // write; while waiting, publish the Held seat state (the
+            // holder id/title is not resolved here, so the copy stays
+            // generic and carries no jump ref). Released at teardown.
+            // P32 unlock-drive gate (Shiina TaskGate LOCKED): while the
+            // device is locked, park at Held(GateReason.locked()); an
+            // unattended/authorized run first attempts the credential
+            // unlock through core DeviceAccess gated by
+            // TaskUnlockPolicy.authorization(origin), then waits for the
+            // real keyguard state to clear. A performed unlock arms the
+            // relock obligation via onTaskUnlocked.
+            gate = { setWaiting ->
+                val owner = spec.id.value
+                if (!phoneSeats.holds(owner)) {
+                    phoneSeats.take(owner) {
+                        setWaiting(TaskState.Held(GateReason.waitingSeat(seatWaitCopy(null), null)))
+                    }
+                }
+                val keyguard = context.getSystemService(android.content.Context.KEYGUARD_SERVICE)
+                    as? android.app.KeyguardManager
+                fun deviceLocked(): Boolean =
+                    keyguard?.isKeyguardLocked == true && keyguard.isDeviceLocked
+                if (deviceLocked()) {
+                    setWaiting(TaskState.Held(GateReason.locked()))
+                    val origin = spec.provenance.origin
+                    val authorized = com.example.shiina.keepalive.TaskUnlockPolicy
+                        .authorization(context, origin, peer = channelPeer, channelUnlock = channelUnlock)
+                    if (authorized != null && attendance == com.example.shiina.core.run.Attendance.Unattended) {
+                        val local = origin == com.example.shiina.core.run.RunOrigin.Ui ||
+                            origin == com.example.shiina.core.run.RunOrigin.Trigger
+                        val access = com.example.shiina.remoteapp.RemoteDeviceAccessFactory.create(context)
+                        val result = if (local) access.unlockLocal(authorized) else access.unlock(authorized)
+                        if (result.performedUnlock) onTaskUnlocked()
+                    }
+                    if (deviceLocked()) {
+                        // Still locked (no credential, refused, or nobody
+                        // present): wait for the real state to clear.
+                        while (deviceLocked()) {
+                            kotlinx.coroutines.delay(500L)
+                            if (!kotlinx.coroutines.currentCoroutineContext().isActive) break
+                        }
+                    }
+                }
+                setWaiting(null)
+            },
+            // P10/P16: persisted speed flags (FeatureFlags, Shiina defaults
+            // v2-v6 applied once). lightSteps additionally requires a real
+            // distinct light pick above — without one it would idle.
+            flags = speedFlags,
+            // P17/P38 replay matching: only when the replay speed flag is
+            // on and a route store exists; matcher model is the light
+            // pick else the running model (Shiina RunAgentStage).
+            // P194: no owner recorded routes replay into a guest run.
+            routes = if (!guest && speedFlags.replay && routeStore != null) {
+                RouteMatcher(lightModel ?: effectiveModel, routeStore, knowledgeStore, decisionBuilt) { detail ->
+                    if (devOptions.verboseLoopLog) DiagLog.record("route_decision", detail)
+                }
+            } else null,
+            // Light routing off for attachment runs: the light model may
+            // not accept the opening images every call carries.
+            router = if (useVisionForAttachments) null else routedLight?.let { ModelRouter(effectiveModel, it, fallbacks = lightFallbacks) },
+            stagePlanner = if (useVisionForAttachments) agentModel else lightModel ?: effectiveModel,
+            stages = taskStages,
+            trace = runTrace,
+            modelFallbacks = agentFallbacks,
+            // Opening-fact seams (see the setup block above): installed
+            // apps for candidate matching, the persona label, and the
+            // post-run judge/stop writer over the one-shot chains.
+            // P13: stop summaries label tools via Shiina's ToolLabels table
+            // (app/ui/ToolLabels.kt), as core's default identity would
+            // otherwise leak raw tool names into the wrap-up text.
+            stopLabel = com.example.shiina.ui.ToolLabels()::label,
+            installedApps = { installedAppsList },
+            outcomeJudge = OutcomeJudge(oneShotLight ?: oneShotMain, oneShotMain),
+            stopSummaryWriter = StopSummary(
+                oneShotLight ?: oneShotMain, oneShotMain,
+                language = SettingsPrefs.getLanguageTag(appCtx),
+            ),
+            // Shiina ConfirmationNotifier.appLabel: display name, else the
+            // package name itself (root commands are worded by core).
+            stopAppLabel = { pkg ->
+                runCatching {
+                    val pm = appCtx.packageManager
+                    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                        .ifBlank { pkg }
+                }.getOrDefault(pkg)
+            },
+            personaLabel = personaLabel,
+            // Per-session manual context window (Auto when null).
+            contextWindowOverride = sessionContextWindow,
+        )
+        return AgentLoopWiring(agent, phoneSeats, taskStages, traceStore, runTrace, speedFlags)
     }
 
     /**
