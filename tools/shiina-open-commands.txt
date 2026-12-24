@@ -154,6 +154,7 @@ open_rundetail
 open_runs-statistics-task-stats-history-records
 open_runstats
 open_runtime
+open_safetypolicies
 open_sandbox
 open_sandbox-runtime-scripts-workspace-files
 open_savedtasks
