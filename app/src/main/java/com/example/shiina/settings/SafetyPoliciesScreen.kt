@@ -121,8 +121,7 @@ fun SafetyPoliciesScreen(onBack: () -> Unit) {
     PlainLazyPage(title = "Safety policies", onBack = onBack) {
         item(key = "intro", contentType = { "intro" }) {
             FooterNote(
-                "Rules override the global Ask/Auto mode for one app or one kind of action. " +
-                    "Payments and irreversible steps can never be auto-allowed.",
+                "Per-app rules override Ask/Auto. Payments and irreversible steps are never auto-allowed.",
             )
         }
         // ---- current rules ----
