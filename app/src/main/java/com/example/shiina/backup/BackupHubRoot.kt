@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.example.shiina.files.formatBytes
 import com.example.shiina.ui.components.FooterNote
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -194,11 +195,15 @@ fun PortableBackupSection(onRestored: () -> Unit = {}) {
     var pendingImportZip by remember { mutableStateOf<File?>(null) }
     var lastExportCacheFile by remember { mutableStateOf<File?>(null) }
 
-    fun reportExport(outcome: BackupZipEngine.ExportOutcome) {
+    fun reportExport(
+        outcome: BackupZipEngine.ExportOutcome,
+        exportedName: String? = outcome.zipFile?.name,
+        exportedBytes: Long = outcome.zipFile?.length() ?: 0L,
+    ) {
         val zip = outcome.zipFile
         message = when {
             zip != null -> buildString {
-                append("Backup written: ${zip.name} (${humanBackupBytes(zip.length())}).\n")
+                append("Backup written: ${exportedName ?: zip.name} (${humanBackupBytes(exportedBytes)}).\n")
                 append("Included: ${outcome.included.size} file(s).")
                 if (outcome.sealedIncluded.isNotEmpty()) {
                     append("\nSealed memory included (encrypted, opens only with this phone's key): ")
@@ -231,20 +236,29 @@ fun PortableBackupSection(onRestored: () -> Unit = {}) {
                 BackupZipEngine.exportBackup(context, context.cacheDir)
             }
             val zip = outcome.zipFile
-            val copyError = if (zip != null) {
-                runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        zip.inputStream().use { it.copyTo(out) }
-                    } ?: error("no output stream for picked destination")
-                }.exceptionOrNull()?.message
-            } else null
+            // IMP-057: the cacheDir zip is only a staging temp for the SAF copy.
+            // Delete it in finally on both success and failure so no export ZIP
+            // leaks in cacheDir; on failure the user retries, and the engine
+            // already deletes half-written zips on its own failures.
+            val exportedName = zip?.name
+            val exportedBytes = zip?.length() ?: 0L
+            val copyError = try {
+                if (zip != null) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            zip.inputStream().use { it.copyTo(out) }
+                        } ?: error("no output stream for picked destination")
+                    }.exceptionOrNull()?.message
+                } else null
+            } finally {
+                zip?.delete()
+            }
             withContext(Dispatchers.Main) {
                 busy = false
                 if (copyError != null) {
                     message = "Export reached the picker but writing failed: $copyError"
                 } else if (zip != null) {
-                    lastExportCacheFile = zip
-                    reportExport(outcome)
+                    reportExport(outcome, exportedName, exportedBytes)
                 } else {
                     reportExport(outcome)
                 }
@@ -302,6 +316,11 @@ fun PortableBackupSection(onRestored: () -> Unit = {}) {
                     scope.launch(Dispatchers.IO) {
                         val outcome = BackupZipEngine.exportBackup(context, context.cacheDir)
                         val zip = outcome.zipFile
+                        // IMP-057: NOT deleted here, unlike the SAF paths — shareBackupFile
+                        // hands a FileProvider URI to another app via the system chooser,
+                        // which reads the cache file asynchronously after this returns.
+                        // Deleting now would break the share; it stays tracked below as
+                        // lastExportCacheFile and is overwritten on the next export.
                         val shared = zip != null && shareBackupFile(context, zip)
                         withContext(Dispatchers.Main) {
                             busy = false
@@ -419,11 +438,16 @@ fun EncryptedBackupSection(onRestored: () -> Unit = {}) {
     var schedule by remember(context) { mutableStateOf(EncryptedBackupScheduler.load(context)) }
     var schedulePass by remember { mutableStateOf("") }
 
-    fun reportOutcome(outcome: BackupZipEngine.ExportOutcome, what: String) {
+    fun reportOutcome(
+        outcome: BackupZipEngine.ExportOutcome,
+        what: String,
+        exportedName: String? = outcome.zipFile?.name,
+        exportedBytes: Long = outcome.zipFile?.length() ?: 0L,
+    ) {
         val f = outcome.zipFile
         message = when {
             f != null -> buildString {
-                append("$what written: ${f.name} (${humanBackupBytes(f.length())}).")
+                append("$what written: ${exportedName ?: f.name} (${humanBackupBytes(exportedBytes)}).")
                 append("\nIncluded: ${outcome.included.size} file(s).")
                 if (outcome.sealedIncluded.isNotEmpty()) {
                     append("\nSealed memory included (encrypted, opens only with this phone's key): ")
@@ -460,20 +484,27 @@ fun EncryptedBackupSection(onRestored: () -> Unit = {}) {
             val outcome = EncryptedBackup.exportEncrypted(context, context.cacheDir, pass)
             pass.fill('\u0000')
             val f = outcome.zipFile
-            val copyError = if (f != null) {
-                runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        f.inputStream().use { it.copyTo(out) }
-                    } ?: error("no output stream for picked destination")
-                }.exceptionOrNull()?.message
-            } else null
+            // IMP-057: same staging-temp cleanup as the plain SAF export.
+            val exportedName = f?.name
+            val exportedBytes = f?.length() ?: 0L
+            val copyError = try {
+                if (f != null) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            f.inputStream().use { it.copyTo(out) }
+                        } ?: error("no output stream for picked destination")
+                    }.exceptionOrNull()?.message
+                } else null
+            } finally {
+                f?.delete()
+            }
             withContext(Dispatchers.Main) {
                 busy = false
                 exportPass = ""; exportPass2 = ""; askExportPass = false
                 if (copyError != null) {
                     message = "Export reached the picker but writing failed: $copyError"
                 } else {
-                    reportOutcome(outcome, "Encrypted backup")
+                    reportOutcome(outcome, "Encrypted backup", exportedName, exportedBytes)
                 }
             }
         }
@@ -1011,12 +1042,9 @@ fun BackupScreen(onBack: () -> Unit) {
     BackupHubRoot(onBack)
 }
 
-private fun humanBackupBytes(bytes: Long): String = when {
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
-    bytes < 1024 * 1024 * 1024 -> "${bytes / (1024 * 1024)} MB"
-    else -> "${bytes / (1024 * 1024 * 1024)} GB"
-}
+// IMP-057: delegate to the shared FileViewerScreen formatter so MB/GB keep
+// decimals ("%.1f MB" / "%.2f GB") instead of truncating via integer division.
+private fun humanBackupBytes(bytes: Long): String = formatBytes(bytes)
 
 /**
  * Shares [file] (must live under a FileProvider root — cacheDir qualifies via

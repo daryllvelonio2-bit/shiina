@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.shiina.BuildConfig
+import com.example.shiina.settings.AppFacts
 import com.example.shiina.settings.SettingsLinks
 import com.example.shiina.ui.components.GroupCard
 import com.example.shiina.ui.components.GroupLabel
@@ -1456,7 +1457,7 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Downloading ${download.tagName ?: ""} — ${sizeLabel(done)} of ${sizeLabel(total)} (${(done * 100L / total).coerceIn(0L, 100L)}%)",
+                    "Downloading ${download.tagName ?: ""} — ${AppFacts.formatBytes(done)} of ${AppFacts.formatBytes(total)} (${(done * 100L / total).coerceIn(0L, 100L)}%)",
                     style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
                 )
             } else {
@@ -1467,6 +1468,15 @@ fun UpdateAppPage(onBack: () -> Unit, onOpenMirrors: (() -> Unit)? = null) {
                     style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
                 )
             }
+        }
+        // IMP-056: the same pre-download digest assurance the dialog shows,
+        // so neither surface reads as an alarming pre-check mismatch.
+        if (available != null && asset != null && !busy) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                Updater.verificationLabel(false, asset.digest != null),
+                style = ShiinaType.Caption, color = LocalShiinaColors.current.ink3,
+            )
         }
         if (error != null && error != INSTALL_NOT_ALLOWED_HELP) {
             Spacer(Modifier.height(12.dp))
