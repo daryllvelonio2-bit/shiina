@@ -121,6 +121,8 @@ class ChatRunSpec(
     val onGeneratedAudio: (GeneratedAudio) -> Unit = {},
     val onGeneratedPhoto: (GeneratedPhoto) -> Unit = {},
     val onGeneratedVideo: (GeneratedVideo) -> Unit = {},
+    /** IMP-188: checkpoint this chat run resumes from (null = fresh run). */
+    val resumeFrom: com.example.shiina.core.agent.AgentCheckpoint? = null,
     /**
      * Fired once, synchronously inside the host's createRunner, with the
      * service-created runner — ChatState attaches its session there (the

@@ -346,7 +346,7 @@ object TeachReplay {
         session.steps.mapNotNull { it.varName }.distinct()
 
     /** Placeholder names in [text] (e.g. a saved skill body), first-use order. */
-    fun variablesIn(text: String): List<String> = teachExtractVars(text)
+    fun variablesIn(text: String): List<String> = TEACH_VAR_REGEX.findAll(text).map { it.groupValues[1] }.distinct().toList()
 
     /**
      * Dry-run a saved skill text: extract its {{name}} placeholders, prompt

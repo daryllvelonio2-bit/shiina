@@ -175,6 +175,7 @@ class ActionExecutor(
             is Decision.Required -> return blocked(call, args, origin, before, d.hit, null, followUp)
             is Decision.Mismatch -> return blocked(call, args, origin, before, d.hit, d.reason, followUp)
             is Decision.Denied -> return approvalUnavailable(call, args, origin, before, d.hit, followUp)
+            is Decision.DeniedByPolicy -> return policyDenied(call, args, origin, before, d.hit, followUp)
             Decision.Unresolved -> return refuse("target_unresolved", origin, before)
             Decision.OwnApp -> return ownApp(call, args, origin, before, followUp)
             else -> Unit
@@ -400,6 +401,20 @@ class ActionExecutor(
         recorder.confirmation(hit, if (reason != null) "mismatch" else "required")
         val code = if (reason != null) "confirmation_mismatch" else "confirmation_required"
         val content = Refusals.content(code, origin.policy.refusals, before, hit, reason)
+        if (origin.policy.recordsRefusal) {
+            followUp.refused(content)
+            recorder.result(origin.step, call.name, tools.verb(call.name), content, tools.portRecord(call.name, args), null, null, 0, origin.policy.source, call.id)
+        }
+        return ActionOutcome.Refused(code, content, before, hit)
+    }
+
+    /** IMP-190: a user per-app/per-action DENY rule forbids this step in every mode; never asks, never retries via consent. */
+    private fun policyDenied(
+        call: Part.ToolCall, args: JsonObject, origin: Origin, before: List<GuardVerdict>, hit: Irreversible, followUp: FollowUp,
+    ): ActionOutcome {
+        val code = "policy_denied"
+        val content = Refusals.policyDenied(origin.policy.refusals, before, hit)
+        recorder.confirmation(hit, "denied")
         if (origin.policy.recordsRefusal) {
             followUp.refused(content)
             recorder.result(origin.step, call.name, tools.verb(call.name), content, tools.portRecord(call.name, args), null, null, 0, origin.policy.source, call.id)

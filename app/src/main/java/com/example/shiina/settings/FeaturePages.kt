@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -825,12 +828,61 @@ private fun TokenUsagePage(context: Context, onBack: () -> Unit) {
     val s = SettingsPrefs.load(context)
     val callsFmt = String.format(java.util.Locale.US, "%,d", s.tokenCalls)
     val tokensFmt = String.format(java.util.Locale.US, "%,d", s.tokenTotal)
+    // IMP-187: budgets. Blank = unlimited. At 80% of the per-run token
+    // budget the model is told to wrap up with a summary; at the monthly
+    // cap new sends are refused.
+    var runBudget by remember { mutableStateOf(SettingsPrefs.getRunTokenBudget(context)?.toString() ?: "") }
+    var monthlyBudget by remember { mutableStateOf(SettingsPrefs.getMonthlyTokenBudget(context)?.toString() ?: "") }
+    var costBudget by remember { mutableStateOf(SettingsPrefs.getRunCostBudget(context) ?: "") }
     PlainPage(title = Feature.TOKEN, onBack = onBack) {
         GroupCard {
             ListRow("Calls", value = callsFmt, chevron = false, first = true)
             ListRow("Tokens", value = tokensFmt, chevron = false)
         }
-        FooterNote("A local tally only. Shiina has no billing or usage server.")
+        GroupLabel("Budgets")
+        GroupCard {
+            val c = com.example.shiina.ui.theme.LocalShiinaColors.current
+            ListRow("Per-run token budget (blank = none)", value = runBudget.ifBlank { "—" }, chevron = false, first = true)
+            ListRow("Monthly token budget (blank = none)", value = monthlyBudget.ifBlank { "—" }, chevron = false)
+            ListRow("Per-run cost budget, CNY (blank = none)", value = costBudget.ifBlank { "—" }, chevron = false)
+            BasicTextField(
+                value = runBudget,
+                onValueChange = { v ->
+                    runBudget = v.filter(Char::isDigit)
+                    SettingsPrefs.setRunTokenBudget(context, runBudget.toLongOrNull())
+                },
+                textStyle = com.example.shiina.ui.theme.ShiinaType.Body.copy(color = c.ink),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                cursorBrush = SolidColor(c.accent),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            Text("Per-run token budget", style = com.example.shiina.ui.theme.ShiinaType.Caption, color = c.ink2)
+            BasicTextField(
+                value = monthlyBudget,
+                onValueChange = { v ->
+                    monthlyBudget = v.filter(Char::isDigit)
+                    SettingsPrefs.setMonthlyTokenBudget(context, monthlyBudget.toLongOrNull())
+                },
+                textStyle = com.example.shiina.ui.theme.ShiinaType.Body.copy(color = c.ink),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                cursorBrush = SolidColor(c.accent),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            Text("Monthly token budget", style = com.example.shiina.ui.theme.ShiinaType.Caption, color = c.ink2)
+            BasicTextField(
+                value = costBudget,
+                onValueChange = { v ->
+                    costBudget = v.filter { it.isDigit() || it == '.' }
+                    SettingsPrefs.setRunCostBudget(context, costBudget.ifBlank { null })
+                },
+                textStyle = com.example.shiina.ui.theme.ShiinaType.Body.copy(color = c.ink),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                cursorBrush = SolidColor(c.accent),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            Text("Per-run cost budget in CNY (DeepSeek tariffs only)", style = com.example.shiina.ui.theme.ShiinaType.Caption, color = c.ink2)
+        }
+        FooterNote("At 80% of a per-run token budget the model is told to wrap up with a summary. Budgets count reported tokens; the cost cap uses the DeepSeek price range (high end) and is skipped for unpriced models. Monthly sends stop at the cap. A local tally only; Shiina has no billing or usage server.")
     }
 }
 

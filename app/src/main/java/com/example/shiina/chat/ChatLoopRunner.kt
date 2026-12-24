@@ -288,6 +288,11 @@ class ChatLoopRunner(
      * tools are offered only there — workers are a phone-owner concept.
      */
     private val workers: com.example.shiina.core.run.WorkerPort? = null,
+    /**
+     * IMP-188: checkpoint this run resumes from; forwarded to the loop as
+     * resumeFrom so steps 1..N-1 are not repeated. Null = fresh run.
+     */
+    private val resumeFrom: com.example.shiina.core.agent.AgentCheckpoint? = null,
 ) {
     var loop: AgentLoop? = null
         private set
@@ -414,8 +419,13 @@ class ChatLoopRunner(
             guest = guest,
             // Persistent worker session: whole transcript, untrimmed (see ctor).
             fullHistory = fullHistory,
-            // M14: no per-run token budget is passed (null = unlimited).
-            tokenBudget = null,
+            // IMP-187: per-run + monthly budgets from Settings (blank = none).
+            tokenBudget = SettingsPrefs.getRunTokenBudget(appCtx),
+            costBudget = SettingsPrefs.getRunCostBudget(appCtx),
+            monthlyTokensBefore = runCatching {
+                com.example.shiina.notifications.ProactiveTriageHooks.sharedLedger(appCtx).tokensThisMonth()
+            }.getOrDefault(0L),
+        monthlyTokenBudget = SettingsPrefs.getMonthlyTokenBudget(appCtx),
         )
         // Memory wiring mirrors Shiina's RunPrepStages: the stores are read off
         // the main thread (first access decrypts the memory file), then the
@@ -968,6 +978,8 @@ class ChatLoopRunner(
                 AgentLoop(
                     effectiveModel, childTools, basePrompt,
                     maxSteps = childSpec.stepBudget ?: AgentLoop.UNLIMITED_STEPS,
+                    // IMP-190: child tasks enforce the same per-app rules.
+                    safetyPolicies = SafetyPolicyStore.load(context.applicationContext),
                     confirmations = ConfirmationGate(),
                     // Auto mode: children of an owner's task share the
                     // run's decider (core only consults it on owner tasks).
@@ -1021,6 +1033,12 @@ class ChatLoopRunner(
                     // IMP-135: child spans go to the child's own trace
                     // archive (started above under childSpec.id).
                     trace = childTrace,
+                    // IMP-188: children checkpoint beside the parent's, keyed
+                    // by their own run id, so a killed long child run can be
+                    // resumed as its own task instead of repeating steps.
+                    checkpointDir = java.io.File(context.applicationContext.filesDir, "run-checkpoints"),
+                    // IMP-187: children share the parent cost cap + prices.
+                    priceBook = { emptyMap() },
                     sink = childMediaSink,
                     contextWindowOverride = sessionContextWindow,
                 )
@@ -1374,6 +1392,22 @@ class ChatLoopRunner(
             // IMP-188: step checkpoints under filesDir/run-checkpoints so an
             // interrupted run offers "Resume from step N" on relaunch.
             checkpointDir = java.io.File(context.applicationContext.filesDir, "run-checkpoints"),
+            // IMP-187: when a per-run cost cap is set, lazy price tables for
+            // the tariffs that match official endpoints; no cap = no fetch.
+            priceBook = {
+                if (SettingsPrefs.getRunCostBudget(appCtx) == null) emptyMap()
+                else {
+                    val http = ProviderModelFactory.httpClient()
+                    ProviderStore.load(appCtx)
+                        .mapNotNull { p -> ProviderModelFactory.costTariffFor(p)?.let { it.id to it } }
+                        .distinctBy { it.first }
+                        .associate { (id, tariff) ->
+                            id to (runCatching { tariff.source(http).prices() }.getOrNull())
+                        }
+                }
+            },
+            // consumes resumeFrom once and continues after the stored step).
+            resumeFrom = resumeFrom,
             knowledge = knowledgeStore,
             screenMaps = null,
             verifier = null,
@@ -1781,11 +1815,22 @@ class ChatLoopRunner(
         // reach the conversation meter. Wrap just those with a no-op
         // sink (cumulative counters unchanged); the meter itself records
         // main-loop input only. Declared here (before every build below).
-        fun meterRaw(m: ChatModel, providerName: String, modelId: String): ChatModel =
-            if (conversationMeter == null) m else m.metered(
-                UsageSource(providerName, providerName, modelId, UsagePurpose.Main),
-                UsageSink { _, _ -> },
-            )
+        fun meterRaw(m: ChatModel, providerName: String, modelId: String): ChatModel {
+            val tariff = if (SettingsPrefs.getRunCostBudget(appCtx) != null) {
+                ProviderStore.load(appCtx).firstOrNull { it.name == providerName }?.let {
+                    ProviderModelFactory.costTariffFor(it)
+                }
+            } else null
+            val source = UsageSource(providerName, providerName, modelId, UsagePurpose.Main, tariff)
+            // IMP-187: pool/fallback/light/vision usage also lands in the
+            // monthly ledger (cumulative counters unchanged).
+            val sink = UsageSink { _, usage ->
+                runCatching {
+                    com.example.shiina.notifications.ProactiveTriageHooks.sharedLedger(appCtx).record(source, usage)
+                }
+            }
+            return if (conversationMeter == null && tariff == null) m else m.metered(source, sink)
+        }
         // P4 light role: the persisted light pick (SettingsPrefs.lightModel,
         // RolePicker) resolved through the same provider store the main
         // model came from. Null = no separate light pick saved.

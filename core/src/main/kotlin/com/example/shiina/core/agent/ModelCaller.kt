@@ -22,6 +22,7 @@ import com.example.shiina.core.tool.ToolDispatcher
 import com.example.shiina.core.tool.parseArgs
 import kotlinx.coroutines.CancellationException
 import com.example.shiina.core.model.usage.ConversationMeter
+import com.example.shiina.core.model.usage.RunUsageTally
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
@@ -51,6 +52,8 @@ internal class ModelCaller(
     private val fallbacks: List<ChatModel> = emptyList(),
     /** Per-session manual context window (tokens, clamped to [SessionContextWindow.MAX_TOKENS]); null = each model's own window. */
     private val contextWindowOverride: Int? = null,
+    /** IMP-187: live price tables for per-run cost caps (tariff id -> table); empty map = no fetch. */
+    private val priceBook: suspend () -> Map<String, com.example.shiina.core.model.usage.PriceTable?> = { emptyMap() },
 ) {
     /** One compaction state per model: its own context and its own sent history, so lightweight-model compaction never drags in the main model's request prefix. */
     private val compressors = java.util.IdentityHashMap<ChatModel, ContextCompressor>()
@@ -163,6 +166,11 @@ internal class ModelCaller(
         } catch (e: ModelError.TaskBudgetExceeded) {
             // The whole run shares one budget; after a lightweight failure the main model cannot be re-asked.
             throw e
+        } catch (e: ModelError.MonthlyBudgetExceeded) {
+            // IMP-187: the monthly cap is run-wide too; the main model cannot help.
+            throw e
+        } catch (e: ModelError.TaskCostBudgetExceeded) {
+            throw e
         } catch (e: Exception) {
             // Key, quota, model name, or the request itself is wrong - retries will not help: all remaining steps of this task use the main model
             if (e is ModelError.Auth || e is ModelError.IllegalHeader || e is ModelError.QuotaExceeded || e is ModelError.ModelNotFound ||
@@ -271,7 +279,11 @@ internal class ModelCaller(
     private fun terminalError(e: ModelError): ModelError {
         // When the current error is itself a task-budget error it wins; otherwise an earlier budget error in the chain beats wrapping (review T-1112-74a8f2 D1): budget errors are never wrapped in ChainFailed, delivered as-is
         if (e is ModelError.TaskBudgetExceeded) return e
+        if (e is ModelError.MonthlyBudgetExceeded) return e
+        if (e is ModelError.TaskCostBudgetExceeded) return e
         trialLog.map { it.second }.firstOrNull { it is ModelError.TaskBudgetExceeded }?.let { return it }
+        trialLog.map { it.second }.firstOrNull { it is ModelError.MonthlyBudgetExceeded }?.let { return it }
+        trialLog.map { it.second }.firstOrNull { it is ModelError.TaskCostBudgetExceeded }?.let { return it }
         return if (trialLog.size < 2) e
         else ModelError.ChainFailed(headError ?: e, trialLog.map { (index, err) -> chain[index].name to err })
     }
@@ -313,6 +325,15 @@ internal class ModelCaller(
         onText: ((String) -> Unit)? = null, hasFallback: Boolean = false,
     ): Pair<ModelReply, ChatModel> {
         lastRetryWaitMs = 0
+        // IMP-187: hard per-run cost cap (high estimate end, tariffed models
+        // only). Refuse before any member is tried; a missing price table
+        // leaves the run uncapped for cost. Token/monthly caps are enforced
+        // read-only in the tally before every request (see MeteredModel).
+        val tally = currentCoroutineContext()[RunUsageTally]
+        if (tally != null && tally.costBudget != null && tally.cost != null && !tally.cost.isPartial()) {
+            val tables = runCatching { priceBook() }.getOrDefault(emptyMap())
+            tally.checkCost(tables)
+        }
         // A single-model pool ignores selection criteria: no need to estimate the whole history for it (expensive in long conversations)
         val candidates = if (pool is SingleMemberPool) pool.members else pool.ordered(needOf(history, specs))
         if (candidates.isEmpty()) throw ModelError.GroupUnavailable(pool.groupName ?: "", "no available member")

@@ -116,7 +116,7 @@ class PlanTimelineTest {
         })
         assertTrue(!err.wouldFireNow)
         // Broken schedule fails validation and computes no fires.
-        val broken = def("b", now + 1_000).copy(intervalMs = -5L)
+        val broken = def("b", now + 1_000).copy(calendarTime = "09:00", calendarZone = "Mars/Nowhere", calendarDays = listOf(1, 2, 3, 4, 5, 6, 7))
         val bad = dryRunPlan(broken, now, zone, check = null)
         assertTrue(!bad.scheduleOk)
         assertTrue(bad.upcomingMs.isEmpty())

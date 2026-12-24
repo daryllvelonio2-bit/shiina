@@ -16,7 +16,8 @@ internal object Failover {
      * [e] is the failure error of chain model [fromIndex]. Returns the next index to try, null for no switch.
      */
     fun nextIndex(e: ModelError, fromIndex: Int, chainSize: Int): Int? = when (e) {
-        is ModelError.TaskBudgetExceeded -> null
+        is ModelError.TaskBudgetExceeded, is ModelError.MonthlyBudgetExceeded,
+        is ModelError.TaskCostBudgetExceeded -> null
         is ModelError.QuotaExceeded, is ModelError.Auth, is ModelError.IllegalHeader, is ModelError.ModelNotFound, is ModelError.ModelNotAvailable,
         is ModelError.ToolsUnsupported, is ModelError.ImageUnsupported, is ModelError.SignInExpired, is ModelError.AccountPlanNotAllowed,
         is ModelError.ChatGptLimitReached, is ModelError.ChatGptNotEligible,

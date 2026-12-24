@@ -278,7 +278,7 @@ private const val MODEL_SEARCH_THRESHOLD = 8
 private const val MEMORY_READING = "Reading…"
 private const val MEMORY_UNKNOWN = "Unknown"
 
-enum class SettingsRoute { Advanced, Models, Permissions, PhoneControl, Appearance, About, Proactive, Skills, Backup, SavedTasks }
+enum class SettingsRoute { Advanced, Models, Permissions, PhoneControl, Appearance, About, Proactive, Skills, Backup, SavedTasks, SafetyPolicies }
 
 private data class SettingsHomeRow(
     val title: String,
@@ -303,6 +303,13 @@ private data class SettingsHomeRow(
  */
 internal fun webSearchRowValue(mode: String, problem: String?): String =
     if (mode == "Provider" && problem != null) "Provider · $problem" else mode
+
+/** IMP-190: hub-row value for the safety-policy count (pure, JVM-testable). */
+internal fun safetyPolicySummary(count: Int): String = when (count) {
+    0 -> "Global mode"
+    1 -> "1 rule"
+    else -> "$count rules"
+}
 
 @Composable
 private fun SettingsRowView(r: SettingsHomeRow, first: Boolean) {
@@ -330,6 +337,8 @@ fun SettingsHome(
     onOpenSavedTasks: () -> Unit = {},
     /** Checklist #62/#63: home search opens the shell search pre-filled. */
     onOpenSettingsSearch: (String) -> Unit = {},
+    /** IMP-190: open the per-app/per-action safety policy editor. */
+    onOpenSafetyPolicies: () -> Unit = {},
 ) {
     val c = LocalShiinaColors.current
     val appContext = LocalContext.current
@@ -379,6 +388,13 @@ fun SettingsHome(
             ) { onOpen(SettingsRoute.PhoneControl) },
             SettingsHomeRow("Phone operations", icon = ShiinaIcons.Shield) { onPlaceholder("PhoneOps") },
             SettingsHomeRow("Permissions", icon = ShiinaIcons.Grid) { onOpen(SettingsRoute.Permissions) },
+            // IMP-190: per-app / per-action safety rules, shown with a live
+            // count read fresh on each entry (never a remember-cached copy).
+            SettingsHomeRow(
+                "Safety policies",
+                safetyPolicySummary(SafetyPolicyStore.load(appContext)?.rules?.size ?: 0),
+                icon = ShiinaIcons.Shield,
+            ) { onOpenSafetyPolicies() },
             SettingsHomeRow("Self-check", icon = ShiinaIcons.Check) { onPlaceholder("SelfCheck") },
             // IMP-163: the guided readiness wizard/score screen.
             SettingsHomeRow("Readiness", icon = ShiinaIcons.Shield) { onPlaceholder("Readiness") },
@@ -651,7 +667,11 @@ fun ModelsHub(state: SettingsState, onBack: () -> Unit, onOpenRole: (String) -> 
 }
 
 @Composable
-fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAddProvider: () -> Unit) {
+fun RolePickerPage(
+    state: SettingsState, role: String, onBack: () -> Unit, onAddProvider: () -> Unit,
+    /** IMP-190: open the per-app / per-action safety editor. */
+    onOpenSafetyPolicies: () -> Unit = {},
+) {
     val c = LocalShiinaColors.current
     var query by remember { mutableStateOf("") }
     val intro = when (role) {
@@ -738,28 +758,16 @@ fun RolePickerPage(state: SettingsState, role: String, onBack: () -> Unit, onAdd
                 }
             }
             Spacer(Modifier.height(ShiinaSpacing.lg))
-            // IMP-190: per-app / per-action safety rules below the global mode.
+            // IMP-190: per-app / per-action safety rules are edited on
+            // their own page; this row just opens it and shows the live
+            // rule count (read fresh, never a stale remember copy).
             GroupLabel("Per-app safety")
             GroupCard {
-                val policies = remember(context) { SafetyPolicyStore.load(context) }
-                val emailAsk = policies?.alwaysAsk("com.google.android.gm") == true
-                val notesAuto = policies?.autoAllows("com.google.android.keep", null, payment = false, irreversible = false) == true
-                RadioRow("Email: always ask", if (emailAsk) "On" else "Off", selected = emailAsk) {
-                    val next = (policies ?: com.example.shiina.core.safety.gate.SafetyPolicies.EMPTY)
-                    val kept = next.rules.filterNot { it.app == "com.google.android.gm" }
-                    val updated = if (!emailAsk) kept + com.example.shiina.core.safety.gate.SafetyRule(
-                        "com.google.android.gm", null, com.example.shiina.core.safety.gate.SafetyRuleAction.ALWAYS_ASK,
-                    ) else kept
-                    SafetyPolicyStore.save(context, com.example.shiina.core.safety.gate.SafetyPolicies(updated))
-                }
-                RadioRow("Notes: auto-allow", if (notesAuto) "On" else "Off", selected = notesAuto) {
-                    val next = (policies ?: com.example.shiina.core.safety.gate.SafetyPolicies.EMPTY)
-                    val kept = next.rules.filterNot { it.app == "com.google.android.keep" }
-                    val updated = if (!notesAuto) kept + com.example.shiina.core.safety.gate.SafetyRule(
-                        "com.google.android.keep", null, com.example.shiina.core.safety.gate.SafetyRuleAction.AUTO_ALLOW,
-                    ) else kept
-                    SafetyPolicyStore.save(context, com.example.shiina.core.safety.gate.SafetyPolicies(updated))
-                }
+                ListRow(
+                    "Safety policies",
+                    subtitle = safetyPolicySummary(SafetyPolicyStore.load(context)?.rules?.size ?: 0),
+                    icon = ShiinaIcons.Shield, first = true, chevron = true,
+                ) { onOpenSafetyPolicies() }
             }
             Spacer(Modifier.height(ShiinaSpacing.lg))
         }
@@ -884,11 +892,11 @@ fun VendorDirectoryPage(
             }
             Spacer(Modifier.height(ShiinaSpacing.lg))
         }
-        // Checklist #49: the keyless Free vendor first (no key needed),
-        // ahead of keyed vendors; search/filter still apply.
+        // IMP-189: the keyless Local vendor (loopback Ollama/llama.cpp,
+        // no key) sits with Free at the front; search/filter still apply.
         val visible = Vendors.all.filter { v ->
             v.abilities.any { it in filter.abilities } && (q.isEmpty() || v.name.contains(q, ignoreCase = true))
-        }.sortedBy { if (it.id == "free") 0 else 1 }
+        }.sortedBy { if (it.id == "free" || it.id == "local") 0 else 1 }
         if (visible.isEmpty()) {
             Text("No matches", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.padding(ShiinaSpacing.xl))
         } else {
@@ -901,7 +909,7 @@ fun VendorDirectoryPage(
                         first = idx == 0,
                         value = when {
                             added -> "Added"
-                            v.id == "free" -> "No key needed"
+                            v.id == "free" || v.id == "local" -> "No key needed"
                             else -> null
                         },
                     ) {
@@ -910,13 +918,19 @@ fun VendorDirectoryPage(
                 }
             }
         }
-        FooterNote("Every entry here connects through the same key form: a chat key, an images/images key or a video-only key.")
+        FooterNote("Entries with a key use the key form below; keyless entries (Free, Local) need no key. A chat key, an images/images key or a video-only key each connect their own ability.")
     }
 }
 
-/** The ways that are not a vendor row; each names the ability it is for. */
+/**
+ * The ways that are not a vendor row; each names the ability it is for.
+ * IMP-189: "Local models" opens the keyless localhost form directly
+ * (its vendor string is [ProviderModelFactory.LOCAL_PROVIDER_NAME],
+ * which the form presents without a key field); it never goes through
+ * the keyed-vendor detail page.
+ */
 private enum class OtherWay(val vendor: String, val title: String, val subtitle: String, val ability: Ability, val icon: ImageVector) {
-    Local("Local models", "Local models", "Ollama · LM Studio", Ability.Chat, ShiinaIcons.Monitor),
+    Local(ProviderModelFactory.LOCAL_PROVIDER_NAME, "Local models", "Ollama · llama.cpp · LM Studio — no key, works offline", Ability.Chat, ShiinaIcons.Monitor),
     Custom("Custom endpoint", "Custom endpoint", "Relay or self-hosted: enter the URL and key", Ability.Chat, ShiinaIcons.Link),
 }
 
@@ -1065,7 +1079,10 @@ private fun listFailureText(reason: ListFailure): String = when (reason) {
     ListFailure.IllegalKey -> "API key contains characters that cannot be sent. Paste only the key itself."
     ListFailure.Quota -> "This account is out of quota."
     ListFailure.RateLimited -> "Too many requests — try again in a moment."
-    ListFailure.Network -> "Could not reach this address. Check your network and the base URL."
+    // IMP-189: for the keyless local preset a Network failure means no
+    // local server answered — say that plainly instead of blaming the
+    // network or a key that was never asked for.
+    ListFailure.Network -> "Could not reach this address. Check your network and the base URL (for a local server: start Ollama, llama.cpp or LM Studio on this device)."
     ListFailure.ProxyUnreachable -> "Could not reach via the network proxy. Check Settings › Network proxy."
     ListFailure.ProxyAuth -> "The network proxy rejected the account or password."
     ListFailure.NotSupported -> "This provider does not offer a model list, so there is nothing to save. Check the base URL, or add the provider as a Custom URL endpoint."
@@ -1096,6 +1113,14 @@ fun VendorFormPage(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val catalogue = Vendors.byName(vendor)
+    // IMP-189: the local / on-device preset is keyless — no API key is
+    // asked for, fetched, or required to save. Detected by kind, so the
+    // form works whether it was opened from the directory's "Other
+    // ways" row or any other caller that passes the local name/URL.
+    val isLocal = remember(vendor, presetBaseUrl) {
+        vendorKind(vendor, vendor) == ProviderModelFactory.KIND_LOCAL ||
+            ProviderModelFactory.inferKind(vendor, presetBaseUrl.orEmpty()) == ProviderModelFactory.KIND_LOCAL
+    }
     var preset by remember { mutableStateOf(vendor) }
     var baseUrl by remember(vendor, presetBaseUrl) {
         mutableStateOf(
@@ -1124,7 +1149,7 @@ fun VendorFormPage(
      * invent a model list. A failure shows the reason and saves nothing.
      */
     fun fetchAndSave() {
-        if (testing || apiKey.isBlank()) return
+        if (testing || (!isLocal && apiKey.isBlank())) return
         testing = true
         saveError = null
         scope.launch {
@@ -1137,7 +1162,15 @@ fun VendorFormPage(
                 is ModelListResult.Ok -> {
                     val fetched = ProviderModelFactory.usableChatModels(result.models)
                     if (fetched.isEmpty()) {
-                        saveError = "No chat models returned by this provider. Try the model name below."
+                        // IMP-189: an up local server that listed nothing is
+                        // honest here — the typed-model path below is the
+                        // way in, not invented starter ids.
+                        saveError = if (isLocal) {
+                            "The local server answered but listed no models. Type a model name below and try it, or pull one there first (for example `ollama pull llama3.1`)."
+                        } else {
+                            "No chat models returned by this provider. Try the model name below."
+                        }
+                        tried = true
                     } else {
                         savedModels = fetched
                         saved = true
@@ -1146,7 +1179,7 @@ fun VendorFormPage(
                                 name = nickname.ifBlank { vendor },
                                 models = fetched,
                                 baseUrl = baseUrl,
-                                apiKey = apiKey,
+                                apiKey = if (isLocal) "" else apiKey,
                                 kind = kind,
                             )
                         )
@@ -1166,7 +1199,7 @@ fun VendorFormPage(
      * for its kind; never invents a fetched list. Offline-safe.
      */
     fun saveWithoutTesting() {
-        if (testing || apiKey.isBlank()) return
+        if (testing || (!isLocal && apiKey.isBlank())) return
         saveError = null
         val kind = vendorKind(vendor, preset)
         val model = typedModel.trim().takeIf { it.isNotBlank() }
@@ -1179,7 +1212,7 @@ fun VendorFormPage(
                 name = nickname.ifBlank { vendor },
                 models = listOf(model),
                 baseUrl = baseUrl,
-                apiKey = apiKey,
+                apiKey = if (isLocal) "" else apiKey,
                 kind = kind,
             )
         )
@@ -1191,7 +1224,7 @@ fun VendorFormPage(
      * provider's model list (one model, honest size).
      */
     fun trialAndSave() {
-        if (testing || apiKey.isBlank() || typedModel.isBlank()) return
+        if (testing || (!isLocal && apiKey.isBlank()) || typedModel.isBlank()) return
         testing = true
         saveError = null
         trial = null
@@ -1212,7 +1245,7 @@ fun VendorFormPage(
                             name = nickname.ifBlank { vendor },
                             models = listOf(model),
                             baseUrl = baseUrl,
-                            apiKey = apiKey,
+                            apiKey = if (isLocal) "" else apiKey,
                             kind = kind,
                         )
                     )
@@ -1256,7 +1289,11 @@ fun VendorFormPage(
             SelectChip("Custom URL", selected = baseUrl !in official) { preset = "Custom" }
         }
         Text(
-            if (preset == "Custom") "Relay or proxy: enter the address yourself" else "This key can be used for chat, images and voice.",
+            when {
+                isLocal -> "A server on this device (Ollama, llama.cpp, LM Studio). No key, no account — it works offline once that server is running."
+                preset == "Custom" -> "Relay or proxy: enter the address yourself"
+                else -> "This key can be used for chat, images and voice."
+            },
             style = ShiinaType.Caption, color = c.ink3, modifier = Modifier.padding(vertical = ShiinaSpacing.sm),
         )
         GroupCard {
@@ -1269,7 +1306,20 @@ fun VendorFormPage(
                     decorationBox = { inner -> Box { if (baseUrl.isEmpty()) Text("https://…", style = ShiinaType.Body, color = c.ink3); inner() } })
             }
             Box(Modifier.fillMaxWidth().padding(start = ShiinaSpacing.xl).height(0.5.dp).background(c.hair))
-            Column(Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg)) {
+            if (isLocal) {
+                // IMP-189: no key field for the local preset. The form is
+                // usable with the key blank, the stored provider carries
+                // an empty key, and nothing here asks for an account.
+                Column(Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg)) {
+                    Text("API Key", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.height(ShiinaSpacing.md))
+                    Text(
+                        "Not needed. A local server on this device talks without a key; if yours asks for one, use Custom endpoint instead.",
+                        style = ShiinaType.Caption, color = c.ink3,
+                    )
+                }
+            } else {
+                Column(Modifier.padding(horizontal = ShiinaSpacing.xl, vertical = ShiinaSpacing.lg)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("API Key", style = ShiinaType.Body, color = c.ink3, modifier = Modifier.weight(1f))
                     Text(if (showKey) "Hide" else "Show", style = ShiinaType.Caption, color = c.accent, modifier = Modifier.clickable { showKey = !showKey }.padding(ShiinaSpacing.xs))
@@ -1291,6 +1341,7 @@ fun VendorFormPage(
                     val keyCount = apiKey.split(',', '\n').map { it.trim() }.count { it.isNotEmpty() }
                     Text(if (keyCount == 1) "1 key ready to add" else "$keyCount keys ready to add (rotated)", style = ShiinaType.Caption, color = c.ok)
                 }
+                }
             }
             Box(Modifier.fillMaxWidth().padding(start = ShiinaSpacing.xl).height(0.5.dp).background(c.hair))
             Row(Modifier.fillMaxWidth().padding(horizontal = ShiinaSpacing.xl, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1302,23 +1353,26 @@ fun VendorFormPage(
             }
         }
         // IMP-077: link to the vendor's key page when the catalogue has one.
-        catalogue?.keyUrl?.let { site ->
-            Text(
-                "Get an API key ↗", style = ShiinaType.Caption, color = c.accent,
-                modifier = Modifier.padding(vertical = ShiinaSpacing.md)
-                    .clickable(role = androidx.compose.ui.semantics.Role.Button) { openBrowserUrl(context, site) },
-            )
-        } ?: Text("Get an API key ↗", style = ShiinaType.Caption, color = c.accent, modifier = Modifier.padding(vertical = ShiinaSpacing.md))
+        // IMP-189: the local preset has no key to issue — no link, no dead row.
+        if (!isLocal) {
+            catalogue?.keyUrl?.let { site ->
+                Text(
+                    "Get an API key ↗", style = ShiinaType.Caption, color = c.accent,
+                    modifier = Modifier.padding(vertical = ShiinaSpacing.md)
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button) { openBrowserUrl(context, site) },
+                )
+            } ?: Text("Get an API key ↗", style = ShiinaType.Caption, color = c.accent, modifier = Modifier.padding(vertical = ShiinaSpacing.md))
+        }
         if (saveError != null) {
             Text(saveError!!, style = ShiinaType.Caption, color = c.bad, modifier = Modifier.padding(vertical = ShiinaSpacing.sm))
         }
         Spacer(Modifier.height(ShiinaSpacing.md))
-        ShiinaButton(if (testing) "Fetching models…" else "Test and save", onClick = { fetchAndSave() }, enabled = !testing && apiKey.isNotBlank())
+        ShiinaButton(if (testing) "Fetching models…" else "Test and save", onClick = { fetchAndSave() }, enabled = !testing && (isLocal || apiKey.isNotBlank()))
         Spacer(Modifier.height(ShiinaSpacing.md))
         Box(
             // IMP-077: truly offline save — no GET /models round-trip.
             modifier = Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(12.dp)).background(c.fill)
-                .clickable(enabled = !testing && apiKey.isNotBlank()) { saveWithoutTesting() },
+                .clickable(enabled = !testing && (isLocal || apiKey.isNotBlank())) { saveWithoutTesting() },
             contentAlignment = Alignment.Center,
         ) { Text(if (testing) "Fetching models…" else "Don't test, save anyway", style = ShiinaType.BodyStrong, color = c.ink) }
         // M15 fallback: a provider that cannot list its models is saved on one
@@ -1348,7 +1402,7 @@ fun VendorFormPage(
             ShiinaButton(
                 if (testing) "Trying…" else "Try and save",
                 onClick = { trialAndSave() },
-                enabled = !testing && apiKey.isNotBlank() && typedModel.isNotBlank(),
+                enabled = !testing && (isLocal || apiKey.isNotBlank()) && typedModel.isNotBlank(),
             )
             FooterNote("One real request is sent with this model name; nothing else is sent and the reply is discarded.")
         }

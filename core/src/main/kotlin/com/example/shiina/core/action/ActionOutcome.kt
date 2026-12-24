@@ -19,7 +19,7 @@ sealed interface ActionOutcome {
 
     /**
      * Not executed.[code]:guard_stopped / confirmation_required / confirmation_mismatch / confirmation_declined /
-     * approval_unavailable / target_unresolved / own_app.
+     * approval_unavailable / target_unresolved / own_app / policy_denied.
      * [content] is the result handed to this caller (script sub-steps and model single steps reply with it; batches and replays explain by [code] themselves).
      */
     data class Refused(
@@ -71,6 +71,7 @@ internal object Refusals {
         RefusalStyle.Script -> {
             val message = when (code) {
                 "guard_stopped" -> "Shiina's operation guard stopped the task."
+                "policy_denied" -> "a safety policy the user set forbids this step (${hit?.matched}); the action was not run"
                 "confirmation_required" -> "this step spends money (${hit?.matched})"
                 "confirmation_mismatch" -> "this payment step (${hit?.matched}) does not match what the user approved ($reason)"
                 "approval_unavailable" -> "this step spends money (or cannot be done for a task started from here) and this run cannot get the user's approval; the action was not run"
@@ -87,6 +88,23 @@ internal object Refusals {
     fun unavailable(): JsonObject = buildJsonObject {
         put("ok", false); put("error", "approval_unavailable"); put("message", Feedback["approval.unavailable"])
         put("executed", false); put("recoverable", false); put("counts_as_failure", false)
+    }
+
+    /** IMP-190: a user DENY rule forbids the step; not recoverable by asking. */
+    fun policyDenied(style: RefusalStyle, before: List<GuardVerdict>, hit: Irreversible): JsonObject = when (style) {
+        RefusalStyle.Model -> notRun("policy_denied",
+            "Your safety policy forbids this step in this app (action ${hit.action.name}, ${hit.matched}), so it was not run. " +
+                "Do not retry it; tell the user it is blocked by the safety policy they set in Settings, or change the policy there.") {
+            put("action", hit.action.name); put("matched", hit.matched)
+            put("recoverable", false); put("counts_as_failure", false)
+        }
+        RefusalStyle.Script -> notRun("policy_denied",
+            "a safety policy the user set forbids this step (${hit.matched}); the action was not run") {
+            put("action", hit.action.name); put("matched", hit.matched)
+        }
+        RefusalStyle.Code -> notRun("policy_denied", "policy_denied") {
+            put("action", hit.action.name); put("matched", hit.matched)
+        }
     }
 
     private fun required(hit: Irreversible) = buildJsonObject {

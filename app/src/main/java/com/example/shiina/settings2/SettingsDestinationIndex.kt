@@ -229,6 +229,7 @@ private fun routeTarget(route: SettingsRoute): String? = when (route) {
     SettingsRoute.Skills -> "Route.Feature:Skills"
     SettingsRoute.Backup -> "Route.Feature:Backup & data"
     SettingsRoute.SavedTasks -> "Route.SavedTasks"
+    SettingsRoute.SafetyPolicies -> "Route.SafetyPolicies"
 }
 
 internal val LABELS = mapOf(

@@ -14,6 +14,21 @@ sealed class ModelError(message: String, cause: Throwable? = null) : Exception(m
     /** This task's reported usage reached its budget; no wrapping-up or retry requests are sent any more. */
     class TaskBudgetExceeded(val limit: Long, val used: Long) : ModelError("This task's token budget is used up")
     /**
+     * IMP-187: this month's ledger tokens (all purposes) reached the monthly
+     * token cap from Settings; checked before a run starts and before every
+     * metered call, so a long run stops instead of overshooting the month.
+     * [limit]/[used] are monthly tokens. Never retried or failed over.
+     */
+    class MonthlyBudgetExceeded(val limit: Long, val used: Long) : ModelError("This month's token budget is used up")
+    /**
+     * IMP-187: this run's estimated cost reached the per-run cost cap. Cost is
+     * only estimable where a tariff exists (currently DeepSeek official,
+     * CNY), so [used]/[limit] are that tariff currency's amounts at
+     * original precision; the estimate may be [partial]. Never retried.
+     */
+    class TaskCostBudgetExceeded(val limit: String, val used: String, val currency: String) :
+        ModelError("This task's cost budget is used up")
+    /**
      * Proactive features' reported usage for today (local calendar day, all providers combined) reached its own budget; no request is sent.
      * When [byCalls] is true the limit hit is on request count and [limit]/[used] are counts; otherwise they are tokens.
      * Only appears in proactive background calls; the caller should stop quietly and not surface it as a failed user task. See [com.example.shiina.core.model.usage.ProactiveBudget].

@@ -7,7 +7,7 @@ import kotlinx.serialization.Serializable
  * IMP-190: granular per-app / per-action safety overrides, on top of the
  * global Ask/Auto approval mode. A user rule says: for this app (or this
  * action kind everywhere) always ask (ALWAYS_ASK), auto-allow (AUTO_ALLOW),
- * or fall back to the global policy (DEFAULT).
+ * deny outright (DENY), or fall back to the global policy (DEFAULT).
  *
  * Resolution order (most specific first): exact app+action, then app,
  * then action, then the global default. Payments and irreversible hits
@@ -15,7 +15,7 @@ import kotlinx.serialization.Serializable
  * an AUTO_ALLOW rule for a payment/irreversible step is ignored, so a
  * stray rule can never silently spend the user's money.
  */
-enum class SafetyRuleAction { DEFAULT, ALWAYS_ASK, AUTO_ALLOW }
+enum class SafetyRuleAction { DEFAULT, ALWAYS_ASK, AUTO_ALLOW, DENY }
 
 @Serializable
 data class SafetyRule(
@@ -66,6 +66,10 @@ data class SafetyPolicies(val rules: List<SafetyRule> = emptyList()) {
     /** Whether [mode] should force asking for a step in ([pkg], [actionName]). */
     fun alwaysAsk(pkg: String?, actionName: String? = null): Boolean =
         resolve(pkg, actionName) == SafetyRuleAction.ALWAYS_ASK
+
+    /** Whether a user rule denies this step outright (see class KDoc). */
+    fun deny(pkg: String?, actionName: String? = null): Boolean =
+        resolve(pkg, actionName) == SafetyRuleAction.DENY
 
     /**
      * Whether [mode] auto-allows this step. Payments and irreversible

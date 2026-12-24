@@ -168,7 +168,7 @@ import kotlinx.coroutines.launch
 // (language picker inline as its Language group), so saved stacks and any
 // external Route.Language target keep resolving — to the same page, with
 // the APP_LANGUAGE focus param carried through. Canonical: Route.Appearance.
-enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Readiness, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, ActiveCall, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder, OutgoingCall, ModelsParity, Recommendations, Sandbox }
+enum class Route { Chat, Settings, Advanced, Models, Providers, AddProvider, VendorDetail, VendorForm, FreeDownload, RolePicker, Permissions, PhoneControl, PhoneOps, AppAccess, AppPace, SelfCheck, Readiness, Appearance, Language, About, Licenses, Welcome, ModelSetup, PhoneSetup, PermissionsSetup, Feature, SavedTasks, Plans, Files, Browser, MiniApps, Calls, Teach, Terminal, RunDetail, HowItWent, MiniAppRun, FileViewer, CallHistory, ActiveCall, CallSettings, CallPersona, CallTemplates, CallAudioCheck, VoiceCall, PermissionExplainer, SettingsShell, DeviceDirectories, Companion, Relay, Computer, ConnectAi, McpTaskLog, Workers, WorkerDetail, MemoryFolder, OutgoingCall, ModelsParity, Recommendations, Sandbox, SafetyPolicies }
 
 /** Intents MainActivity hands to the root (share-in, self-screen): offered in onCreate/onNewIntent, consumed once each by the root's collector. A channel (not a polled slot) so the root never busy-polls and no intent arriving mid-handling is overwritten. */
 object PendingIntents {
@@ -185,7 +185,7 @@ private val PLAIN_ROUTES = setOf(
     Route.SavedTasks, Route.Plans, Route.Files, Route.Browser, Route.MiniApps, Route.Calls, Route.Teach,
     Route.Terminal, Route.RunDetail, Route.HowItWent,
     Route.MiniAppRun, Route.FileViewer, Route.CallHistory, Route.ActiveCall, Route.CallSettings, Route.CallPersona,
-    Route.CallTemplates, Route.CallAudioCheck, Route.VoiceCall, Route.PermissionExplainer, Route.SettingsShell, Route.DeviceDirectories, Route.Companion, Route.Relay, Route.Computer, Route.McpTaskLog, Route.Workers, Route.WorkerDetail, Route.MemoryFolder, Route.OutgoingCall, Route.ModelsParity, Route.Recommendations, Route.Sandbox,
+    Route.CallTemplates, Route.CallAudioCheck, Route.VoiceCall, Route.PermissionExplainer, Route.SettingsShell, Route.DeviceDirectories, Route.Companion, Route.Relay, Route.Computer, Route.McpTaskLog, Route.Workers, Route.WorkerDetail, Route.MemoryFolder, Route.OutgoingCall, Route.ModelsParity, Route.Recommendations, Route.Sandbox, Route.SafetyPolicies,
 )
 
 @Composable
@@ -1310,6 +1310,7 @@ fun ShiinaRoot() {
                                 SettingsRoute.Proactive -> push(Route.Feature, Feature.NOTIFICATIONS)
                                 SettingsRoute.Skills -> push(Route.Feature, Feature.SKILLS)
                                 SettingsRoute.SavedTasks -> push(Route.SavedTasks, "")
+                                SettingsRoute.SafetyPolicies -> push(Route.SafetyPolicies)
                             }
                         },
                         onPlaceholder = { key ->
@@ -1324,6 +1325,7 @@ fun ShiinaRoot() {
                         },
                         onOpenSavedTasks = { push(Route.SavedTasks, "") },
                         onOpenSettingsSearch = { q -> push(Route.SettingsShell, q) },
+                        onOpenSafetyPolicies = { push(Route.SafetyPolicies) },
                     )
                     Route.SettingsShell -> com.example.shiina.settings2.SettingsShellRoot(
                         onBack = { pop() },
@@ -1343,6 +1345,8 @@ fun ShiinaRoot() {
                     // the generic Runtime page. RuntimePage stays reachable
                     // via its Feature key; this door opens the sandbox facts.
                     Route.Sandbox -> com.example.shiina.settings2.SandboxRoot(onBack = { pop() })
+                    // IMP-190: per-app / per-action safety rules editor.
+                    Route.SafetyPolicies -> com.example.shiina.settings.SafetyPoliciesScreen(onBack = { pop() })
                     // Connect hub (checklist #84/#103/#104/#105): all four former
                     // pages mount the one hub; the route enums stay as aliases
                     // so deep links / open_* commands keep resolving.
@@ -1386,9 +1390,14 @@ fun ShiinaRoot() {
                         settings,
                         onBack = { pop() },
                         // Free needs no form: tapping it goes straight to the download page.
+                        // IMP-189: Local is likewise keyless — its directory
+                        // row opens the keyless localhost form directly,
+                        // bypassing the keyed-vendor detail page.
                         onPickVendor = { name ->
                             if (name == com.example.shiina.settings.ProviderModelFactory.FREE_PROVIDER_NAME) {
                                 push(Route.FreeDownload)
+                            } else if (name == com.example.shiina.settings.ProviderModelFactory.LOCAL_PROVIDER_NAME) {
+                                push(Route.VendorForm, name)
                             } else {
                                 push(Route.VendorDetail, name)
                             }
@@ -1461,6 +1470,7 @@ fun ShiinaRoot() {
                     Route.RolePicker -> RolePickerPage(
                         state = settings, role = entry.param.ifBlank { "Main model" },
                         onBack = { pop() }, onAddProvider = { push(Route.AddProvider) },
+                        onOpenSafetyPolicies = { push(Route.SafetyPolicies) },
                     )
                     // Checklist #67/#74: the Permissions page is real controls
                     // only (permissions2/PermissionsRoot: rememberAccessRows

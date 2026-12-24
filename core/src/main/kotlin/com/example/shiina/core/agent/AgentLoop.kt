@@ -163,6 +163,15 @@ class AgentLoop(
     router: ModelRouter? = null,
     /** IMP-188: where step checkpoints are written (null = no checkpointing). */
     internal val checkpointDir: java.io.File? = null,
+    /**
+     * IMP-187: live price tables for per-run cost caps (tariff id -> table).
+     * Null when no cost cap is set; the loop then never fetches prices.
+     */
+    internal val priceBook: suspend () -> Map<String, com.example.shiina.core.model.usage.PriceTable?> = { emptyMap() },
+    /** IMP-1
+
+[tool argument clipped when replayed: middle omitted]
+
     /** IMP-188: history + starting step for a resumed run; consumed once by [loop]. */
     internal var resumeFrom: AgentCheckpoint? = null,
     /** Model for planning task stages ([stages]) (lightweight model); null uses the main model. */
@@ -253,7 +262,7 @@ class AgentLoop(
     @Volatile var stopSummaryText: String? = null
         private set
 
-    internal val caller = ModelCaller(model, tools, router, flags, retry, ::emit, ::now, autonomous, trace, modelFallbacks, contextWindowOverride)
+    internal val caller = ModelCaller(model, tools, router, flags, retry, ::emit, ::now, autonomous, trace, modelFallbacks, contextWindowOverride, priceBook)
     /** This task's context builder (envelopes, budget, reference material already given). */
     internal var ctx = ContextBuilder()
     /** Screens the user sent in this task (built at the start). */
@@ -328,8 +337,9 @@ class AgentLoop(
         try {
             suspend fun start() = runInternal(spec.goal, spec.priorTurns, inbox, spec.provenance, spec.threadId, spec.tokenBudget)
             // The app installs a shared tally outside the whole run so subtasks share it; entering via the core entry directly, this ensures the RunSpec budget applies.
-            if (spec.tokenBudget == null || currentCoroutineContext()[RunUsageTally] != null) return start()
-            return withContext(RunUsageTally(spec.tokenBudget)) { start() }
+            if (spec.tokenBudget == null && spec.costBudget == null && spec.monthlyTokenBudget == null ||
+                currentCoroutineContext()[RunUsageTally] != null) return start()
+            return withContext(RunUsageTally(spec.tokenBudget, com.example.shiina.core.model.usage.RunCost().takeIf { spec.costBudget != null }, spec.costBudget, spec.monthlyTokensBefore, spec.monthlyTokenBudget)) { start() }
         } finally {
             fullHistory = false
             activeRunId = null
@@ -406,8 +416,10 @@ class AgentLoop(
         } finally {
             tools.taskEnded()
             if (!endRecorded) emit(ended(end))
-            // IMP-188: a terminal end retires the checkpoint; anything else
-            // (cancellation/process death) leaves it for the resume offer.
+            // IMP-188: any terminal end retires this run's checkpoint —
+            // succeeded, failed, or user-cancelled — so a finished run is
+            // never offered as a stale resume. Only a process kill (no
+            // finally ever runs) leaves one behind for the resume offer.
             if (end is TaskState.Terminal) {
                 val dir = checkpointDir
                 val runId = activeRunId
@@ -579,10 +591,15 @@ class AgentLoop(
         // All context besides the user's own words is generated through it: uniform envelope, uniform budget
         ctx = ContextBuilder(ContextBudget.forWindow(effectiveContextTokens), zone = zone)
         val (history, labels) = prepareHistory(opening)
-        // IMP-188: a resumed run starts from the stored history instead of
-        // re-preparing the opening; the loop then continues at the next step.
-        val resumed = resumeFrom
+        // IMP-188: consumed once, here. A checkpoint stamped past this
+        // loop's budget never seeds it (fresh run instead); a step-0
+        // checkpoint carries no history seed and only skips replay.
+        val pending = resumeFrom
         resumeFrom = null
+        val resumed = pending?.takeIf { it.step in 1 until maxSteps }
+        if (pending != null && resumed == null) {
+            emit(RunEvent.State(now(), "checkpoint_ignored", pending.step.toString()))
+        }
         if (resumed != null) {
             history.clear()
             history += resumedHistory(resumed)
@@ -660,7 +677,9 @@ class AgentLoop(
         private fun acceptProgress(parsed: CompletionPlanBlock.Extracted, step: Int) = progress.acceptParsed(parsed, step)
 
         suspend fun run(): TaskState {
-            replayOpening()
+            // IMP-188: a resumed run already carries its completed steps in
+            // history; route replay from the start would repeat them.
+            if (resumedStep == 0) replayOpening()
             openingMark("replay")
             // IMP-188: resumed runs continue after the checkpointed step.
             for (step in (resumedStep + 1)..maxSteps) {
@@ -700,13 +719,34 @@ class AgentLoop(
 
         private suspend fun runStep(step: Int): TaskState? {
             appendSteers(history, inbox)
-            // IMP-187: at 80% of the per-run token budget, tell the model to
-            // wrap up with a closing summary instead of spending to the hard
-            // cap and being cut off mid-tool. Once per run; the hard cap in
-            // RunUsageTally.checkBudget still aborts past 100%.
+            // IMP-187: per-run cost hard cap (high estimate end, tariffed
+            // models only). Checked at step boundaries here and read-only in
+            // the tally before each call; failures surface as TokenLimit.
+            val costTally = currentCoroutineContext()[RunUsageTally]
+            if (costTally != null && costTally.costBudget != null) {
+                val cost = costTally.cost
+                if (cost != null && !cost.isPartial()) {
+                    val estimate = cost.estimate(runCatching { priceBook() }.getOrDefault(emptyMap()))
+                    if (estimate != null) {
+                        val high = estimate.max?.toBigDecimalOrNull()
+                        val cap = costTally.costBudget.toBigDecimalOrNull()
+                        if (high != null && cap != null && high >= cap) {
+                            return StopRules.modelFailed(
+                                com.example.shiina.core.model.ModelError.TaskCostBudgetExceeded(
+                                    costTally.costBudget, estimate.max.orEmpty(), estimate.currency,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            // IMP-187: at 80% of the per-run token budget (or the monthly
+            // cap), tell the model to wrap up with a closing summary instead
+            // of spending to the hard cap and being cut off mid-tool. Once
+            // per run; the hard caps in RunUsageTally still abort past 100%.
             if (!budgetWrapUpNudged) {
                 val tally = currentCoroutineContext()[RunUsageTally]
-                if (tally != null && tally.softBudgetReached()) {
+                if (tally != null && (tally.softBudgetReached() || tally.softMonthlyReached())) {
                     budgetWrapUpNudged = true
                     emit(RunEvent.State(now(), "budget_wrap_up", RunUsageTally.SOFT_PERCENT.toString()))
                     history += ctx.notice(

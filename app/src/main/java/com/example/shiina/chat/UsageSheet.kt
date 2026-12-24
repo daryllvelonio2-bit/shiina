@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -18,7 +20,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.shiina.core.model.usage.ProviderAllowance
 import com.example.shiina.core.model.usage.ProviderAllowanceClient
@@ -56,7 +60,10 @@ fun ConversationUsageSheet(state: ChatState, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState()
     val savedCalls = remember { SettingsPrefs.getTokenCalls(context) }
     val savedTokens = remember { SettingsPrefs.getTokenTotal(context) }
-    // M14: no daily/per-run/monthly token budget card. These are tallies only.
+    // IMP-187: per-run + monthly budget caps (blank = unlimited), editable here.
+    var runBudget by remember { mutableStateOf(SettingsPrefs.getRunTokenBudget(context)?.toString() ?: "") }
+    var monthlyBudget by remember { mutableStateOf(SettingsPrefs.getMonthlyTokenBudget(context)?.toString() ?: "") }
+    var costBudget by remember { mutableStateOf(SettingsPrefs.getRunCostBudget(context) ?: "") }
     val usedTokens = state.realContextTokens()
     val window = state.effectiveContextWindowTokens()
     val pct = usedTokens?.let { contextPercent(it, window) }
@@ -99,6 +106,49 @@ fun ConversationUsageSheet(state: ChatState, onDismiss: () -> Unit) {
             UsageRow("Tokens (this chat, real)", state.usageTokens.toString())
             UsageRow("Total calls (saved)", savedCalls.toString())
             UsageRow("Total tokens (saved)", savedTokens.toString())
+            // IMP-187: budgets. Blank = unlimited. At 80% of the per-run
+            // budget the model is told to wrap up with a summary; at the
+            // monthly cap new sends are refused.
+            UsageRow("Per-run token budget (blank = none)", runBudget.ifBlank { "—" })
+            UsageRow("Monthly token budget (blank = none)", monthlyBudget.ifBlank { "—" })
+            UsageRow("Per-run cost budget CNY (blank = none)", costBudget.ifBlank { "—" })
+            Spacer(Modifier.height(8.dp))
+            Text("Run budget:", style = ShiinaType.Caption, color = c.ink2)
+            BasicTextField(
+                value = runBudget,
+                onValueChange = { v ->
+                    runBudget = v.filter(Char::isDigit)
+                    SettingsPrefs.setRunTokenBudget(context, runBudget.toLongOrNull())
+                },
+                textStyle = ShiinaType.Body.copy(color = c.ink),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                cursorBrush = SolidColor(c.accent),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            )
+            Text("Monthly budget:", style = ShiinaType.Caption, color = c.ink2)
+            BasicTextField(
+                value = monthlyBudget,
+                onValueChange = { v ->
+                    monthlyBudget = v.filter(Char::isDigit)
+                    SettingsPrefs.setMonthlyTokenBudget(context, monthlyBudget.toLongOrNull())
+                },
+                textStyle = ShiinaType.Body.copy(color = c.ink),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                cursorBrush = SolidColor(c.accent),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            )
+            Text("Run cost budget (CNY):", style = ShiinaType.Caption, color = c.ink2)
+            BasicTextField(
+                value = costBudget,
+                onValueChange = { v ->
+                    costBudget = v.filter { it.isDigit() || it == '.' }
+                    SettingsPrefs.setRunCostBudget(context, costBudget.ifBlank { null })
+                },
+                textStyle = ShiinaType.Body.copy(color = c.ink),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                cursorBrush = SolidColor(c.accent),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            )
             UsageRow(
                 "Conversation context",
                 when {

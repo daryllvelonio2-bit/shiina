@@ -18,6 +18,10 @@ sealed interface FailureCode {
     data object ToolCallAsText : FailureCode
     /** A model-call exception that is not a [ModelError]; [detail] is the exception's own wording. */
     data class ModelException(val detail: String) : FailureCode
+    /** IMP-187: monthly token cap reached before a run's call. */
+    data class MonthlyBudget(val limit: Long, val used: Long) : FailureCode
+    /** IMP-187: per-run cost cap reached (tariff currency, high estimate end). */
+    data class TaskCostBudget(val limit: String, val used: String, val currency: String) : FailureCode
     /** Guard stop; [code] is the guard's code (shown by its wire name), [why] is the explanation. */
     data class GuardStop(val code: GuardCode, val why: GuardWhy) : FailureCode
 
@@ -65,6 +69,8 @@ sealed interface FailureCode {
             is ModelError.IllegalHeader -> IllegalHeader
             is ModelError.QuotaExceeded -> QuotaExceeded
             is ModelError.TaskBudgetExceeded -> TaskBudget(e.limit)
+            is ModelError.MonthlyBudgetExceeded -> MonthlyBudget(e.limit, e.used)
+            is ModelError.TaskCostBudgetExceeded -> TaskCostBudget(e.limit, e.used, e.currency)
             is ModelError.ProactiveBudgetExceeded -> ProactiveBudget
             is ModelError.ModelNotFound -> ModelNotFound(e.model, if (e.detail.isEmpty()) "" else quoted(e.detail))
             is ModelError.ModelNotAvailable -> ModelNotAvailable(e.model)
@@ -124,6 +130,8 @@ object FailureTexts {
         FailureCode.IllegalHeader -> "The API Key contains unusable characters. In Settings > Models, paste only the key itself, without explanatory text, line breaks, or emoji."
         FailureCode.QuotaExceeded -> "The model account quota is used up; check the provider account balance or plan."
         is FailureCode.TaskBudget -> "Reached this task's budget of ${code.limit} tokens; the task was not completed."
+        is FailureCode.MonthlyBudget -> "Reached this month's token budget of ${code.limit} tokens; the task was not completed. Raise or clear the monthly budget in Settings > Models > Token usage."
+        is FailureCode.TaskCostBudget -> "Reached this task's cost budget of ${code.limit} ${code.currency}; the task was not completed. Raise or clear the per-run cost budget in Settings > Models > Token usage."
         FailureCode.ProactiveBudget -> "Proactive features reached today's budget. It resets automatically when the local date changes."
         is FailureCode.ModelNotFound -> {
             // A 404 does not necessarily mean a wrong model name (wrong address, or a gateway/relay saying something else): when there is server wording, quote it and do not assert the model does not exist

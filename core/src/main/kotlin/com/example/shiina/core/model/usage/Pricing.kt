@@ -103,6 +103,9 @@ class RunCost {
     @Synchronized
     fun tariffsWithUsage(): Set<String> = calls.keys.mapTo(linkedSetOf()) { it.tariff }
 
+    /** IMP-187: whether any call was left uncounted (no tariff, no usage, mixed currency...). */
+    fun isPartial(): Boolean = partial
+
     /** [tables]: tariff -> price table (null when unavailable). Null when no tariffed provider was used. */
     @Synchronized
     fun estimate(tables: Map<String, PriceTable?>): TaskCost? {

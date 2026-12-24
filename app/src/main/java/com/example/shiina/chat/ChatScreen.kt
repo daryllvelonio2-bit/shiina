@@ -818,6 +818,54 @@ fun ChatScreen(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp)
                 .onGloballyPositioned { aboveComposerPx = it.size.height },
         ) {
+            // IMP-188: offer the newest checkpoint of an interrupted run
+            // ("Resume from step N" + a dismiss that clears the file).
+            // Hidden while this conversation is working — the live task
+            // owns the screen (and its own checkpoint is the live one).
+            val resumable = remember(state.checkpointRevision, state.conversationId, state.working) {
+                if (state.working) emptyList() else state.availableCheckpoints()
+            }
+            resumable.firstOrNull()?.let { cp ->
+                Surface(
+                    color = c.surface,
+                    shape = RoundedCornerShape(14.dp),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                cp.goal.take(80),
+                                style = ShiinaType.Body, color = c.ink, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val age = state.checkpointAgeLabel()
+                            Text(
+                                listOfNotNull(
+                                    if (cp.note.isNotBlank()) "${cp.resumeLabel()} · ${cp.note.take(60)}" else cp.resumeLabel(),
+                                    age,
+                                ).joinToString(" · "),
+                                style = ShiinaType.Hint, color = c.ink3, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        TextButton(onClick = { state.resumeCheckpoint(cp) }) {
+                            Text(cp.resumeLabel(), color = c.accent)
+                        }
+                        IconButton(onClick = { state.dismissCheckpoint(cp) }) {
+                            Icon(
+                                ShiinaIcons.Close,
+                                contentDescription = "Dismiss interrupted task resume",
+                                tint = c.ink3,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
             state.runningTaskCard()?.let { card ->
                 val cardIndex = state.items.indexOfFirst { it is ChatItem.Task && it.card.id == card.id }
                 val cardVisible by remember(cardIndex) {

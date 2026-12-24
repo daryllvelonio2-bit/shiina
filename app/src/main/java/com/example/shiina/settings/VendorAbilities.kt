@@ -186,6 +186,15 @@ object Vendors {
             "free", "Free",
             listOf(ProviderModelFactory.ZEN_FREE_BASE_URL), ProviderModelFactory.KIND_ZEN_FREE,
         ),
+        // IMP-189: offline local LLM — a server on this device (Ollama,
+        // llama.cpp, LM Studio). No key, no account; the chat URL is the
+        // loopback preset and kind-inference signal (see
+        // ProviderModelFactory.localProvider). Chat only: local servers
+        // here are not claimed for images/video/voice.
+        Vendor(
+            "local", ProviderModelFactory.LOCAL_PROVIDER_NAME,
+            listOf(ProviderModelFactory.LOCAL_BASE_URL), ProviderModelFactory.KIND_LOCAL,
+        ),
         Vendor(
             "deepseek", "DeepSeek", listOf("https://api.deepseek.com/v1"), search = WebSearchProvider.DeepSeek,
             keyUrl = "https://platform.deepseek.com/api_keys",

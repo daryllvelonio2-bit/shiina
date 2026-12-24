@@ -24,6 +24,15 @@ data class RunSpec(
     val stepBudget: Int? = null,
     /** Reported-token budget shared by the main loop, side calls, and child tasks; null means unlimited. */
     val tokenBudget: Long? = null,
+    /**
+     * IMP-187: per-run cost cap in the run tariff's currency (currently only
+     * DeepSeek official, CNY), compared against the high end of the run cost
+     * estimate. Null = no cost cap. Meaningless without a tariffed model:
+     * uncounted (unpriced) usage never trips it.
+     */
+    val costBudget: String? = null,
+    /** IMP-187: monthly token cap (all purposes) enforced before calls; null = no monthly cap. */
+    val monthlyTokenBudget: Long? = null,
     /** Child tasks dispatched in parallel by the same batch; the host allocates separate stateful resources for them. */
     val parallelChild: Boolean = false,
     val preauthorizedCallNumber: String? = null,
@@ -58,6 +67,8 @@ data class RunSpec(
     init {
         require(goal.isNotBlank() && threadId.isNotBlank())
         require(tokenBudget == null || tokenBudget > 0)
+        require(monthlyTokenBudget == null || monthlyTokenBudget > 0)
+        require(costBudget == null || costBudget.toBigDecimalOrNull()?.signum()?.let { it > 0 } == true)
     }
 }
 

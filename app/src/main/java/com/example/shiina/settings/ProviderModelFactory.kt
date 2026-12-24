@@ -15,6 +15,8 @@ import com.example.shiina.core.model.ClientHeaders
 import com.example.shiina.core.model.GeminiModel
 import com.example.shiina.core.model.KeyPoolManager
 import com.example.shiina.core.model.ListedModel
+import com.example.shiina.core.model.LocalChatModel
+import com.example.shiina.core.model.LocalLlmTransport
 import com.example.shiina.core.model.MemberKey
 import com.example.shiina.core.model.ModelCatalog
 import com.example.shiina.core.model.ModelFacts
@@ -78,16 +80,20 @@ object ProviderModelFactory {
     /**
      * IMP-189: offline local LLM. No native GGUF/MediaPipe runtime ships
      * in this build, so "Local / On-device" is honestly two transport
-     * seams over the existing OpenAI-compatible adapter:
+     * seams:
      * - [LOCAL_TRANSPORT_LOOPBACK]: an Ollama/llama.cpp server already
      *   running on this device at 127.0.0.1:11434 (or a user URL) —
-     *   real calls, no key, works offline once that server is up.
+     *   real calls, no key, works offline once that server is up. Chat
+     *   rides the core [LocalChatModel] over [LocalLlmTransport]
+     *   (Ollama native streaming on the default address, OpenAI-compatible
+     *   streaming elsewhere); calls that need tools use
+     *   [OpenAiCompatModel] over the same base URL, below.
      * - [LOCAL_TRANSPORT_SANDBOX]: a GGUF runner inside the sandbox —
      *   the seam exists (settings + factory branch) but the runtime is
      *   not bundled, so building it fails honestly with
      *   [LocalRuntimeUnavailable] instead of pretending to chat.
      * Either way nothing is faked: a missing loopback server surfaces
-     * as the adapter's normal network error.
+     * as the transport's own plain network error.
      */
     const val KIND_LOCAL = "Local"
 
@@ -365,18 +371,15 @@ object ProviderModelFactory {
         val key = provider.apiKey.trim()
         val poolKeys = keyPoolKeys(provider)
         return when (kind) {
-            // IMP-189: local / on-device. The loopback seam speaks the
-            // OpenAI-compatible wire protocol with no key; the sandbox
-            // seam has no bundled runtime and refuses honestly.
+            // IMP-189: local / on-device. The loopback seam speaks to a
+            // server on this device with no key: plain chat rides the
+            // core LocalChatModel (Ollama native / OpenAI-compatible
+            // streaming, honest errors when nothing answers); the
+            // sandbox seam has no bundled runtime and refuses honestly.
             KIND_LOCAL -> {
                 val transport = localTransportOf(provider)
                 if (!localTransportAvailable(transport)) throw LocalRuntimeUnavailable(transport)
-                OpenAiCompatModel(
-                    baseUrl, null, model, caps, http,
-                    headers = headers,
-                    reasoningEffort = reasoningEffort,
-                    providerNameValue = provider.name,
-                )
+                localChatModel(provider, model, caps, reasoningEffort, headers)
             }
             // Zen free tier: the in-sandbox Bun forwarder ([ZenFreeModel]) — the stored
             // key and base URL are ignored; the route always sends `public` to Zen's
@@ -428,6 +431,81 @@ object ProviderModelFactory {
         }
     }
 
+    /**
+     * IMP-189: the chat model for a loopback local provider.
+     *
+     * Plain chat rides [LocalChatModel] (no key, honest errors when no
+     * server answers). A caller that supplies tools or a reasoning
+     * effort cannot be served by the plain-text local transport — the
+     * OpenAI-compatible adapter over the same base URL is the real tool/
+     * reasoning path there (llama.cpp and LM Studio both speak it), so
+     * the build falls back to it rather than dropping the tools silently.
+     * The sandbox seam never reaches this (see [build]).
+     */
+    private fun localChatModel(
+        provider: StoredProvider,
+        model: String,
+        caps: Capabilities,
+        reasoningEffort: String?,
+        headers: Map<String, String>,
+    ): ChatModel {
+        if (reasoningEffort != null) {
+            return OpenAiCompatModel(
+                baseUrlFor(KIND_LOCAL, provider.baseUrl), null, model, caps, http,
+                headers = headers,
+                reasoningEffort = reasoningEffort,
+                providerNameValue = provider.name,
+            )
+        }
+        val transport = LocalLlmTransport(
+            http = LocalLlmTransport.probeClient(http),
+            baseUrl = baseUrlFor(KIND_LOCAL, provider.baseUrl),
+            providerName = provider.name,
+        )
+        return LocalChatModel(transport, model, localCapabilities(caps), provider.name)
+    }
+
+    /**
+     * Capabilities for the plain-text local model: tools and vision are
+     * not claimed (local servers disagree about both; claiming them
+     * would break callers that gate on proof). Context stays the
+     * factory default the caller computed.
+     */
+    private fun localCapabilities(caps: Capabilities): Capabilities = caps.copy(
+        toolCalls = false,
+        maxImages = 0,
+    )
+
+    /**
+     * IMP-189: health probe for a loopback local server: Ollama
+     * `GET /api/version`, else the OpenAI-compatible `GET /v1/models`.
+     * Returns [LocalLlmTransport.Health.Up] with the answering flavour,
+     * or [LocalLlmTransport.Health.Down] with the plain reason — never
+     * a guess, never an exception for "nothing is listening there".
+     */
+    suspend fun probeLocal(baseUrl: String): LocalLlmTransport.Health {
+        val transport = LocalLlmTransport(
+            http = LocalLlmTransport.probeClient(http),
+            baseUrl = baseUrlFor(KIND_LOCAL, baseUrl),
+        )
+        return transport.health()
+    }
+
+    /**
+     * IMP-189: models a loopback local server itself lists (Ollama
+     * `/api/tags` natively, else the OpenAI-compatible `/models`), in
+     * server order. Empty when nothing answers or the server lists
+     * nothing; the settings form then offers the typed-model path
+     * instead of inventing ids.
+     */
+    suspend fun listLocalModels(baseUrl: String): List<String> {
+        val transport = LocalLlmTransport(
+            http = LocalLlmTransport.probeClient(http),
+            baseUrl = baseUrlFor(KIND_LOCAL, baseUrl),
+        )
+        return transport.listModels().map { it.id }
+    }
+
     /** Same resolution as [kindOf] for callers that hold the fields instead of a [StoredProvider]. */
     fun kindOf(kind: String, name: String, baseUrl: String): String =
         kind.takeIf { it.isNotBlank() } ?: inferKind(name, baseUrl)
@@ -456,6 +534,18 @@ object ProviderModelFactory {
         KIND_OPENAI_RESPONSES -> "gpt-5-mini"
         KIND_LOCAL -> "llama3.1"
         else -> "gpt-5-mini"
+    }
+
+    /**
+     * Effective base URL (kind defaults applied) for one provider and its
+     * tariff ([Tariff] in `costTariffFor`); lets a run price-book map the
+     * provider to the DeepSeek tariff only on its official endpoint, and
+     * `null` otherwise. No request is made.
+     */
+    fun costTariffFor(provider: StoredProvider): com.example.shiina.core.model.usage.Tariff? {
+        val kind = kindOf(provider)
+        val baseUrl = baseUrlFor(kind, provider.baseUrl)
+        return com.example.shiina.core.model.usage.Tariffs.all.firstOrNull { it.matches(baseUrl) }
     }
 
     /** Official base URL per kind, used to preset the form and as the blank-URL fallback. */
@@ -500,17 +590,23 @@ object ProviderModelFactory {
      */
     suspend fun fetchModels(baseUrl: String, apiKey: String, kind: String): ModelListResult {
         // IMP-189: the local loopback server lists its own models the same
-        // way as any OpenAI-compatible endpoint (GET /models, no key).
+        // way as any OpenAI-compatible endpoint (GET /models, no key) —
+        // and, on the default Ollama address, through its native tags
+        // listing too. An unreachable or empty server stays an honest
+        // failure/empty here; the starter ids are never presented as a
+        // fetched list (the settings form decides what to save instead).
         if (kind == KIND_LOCAL) {
-            val catalog = ModelCatalog(http)
-            val result = catalog.openAiCompat(baseUrlFor(kind, baseUrl), null)
-            return when (result) {
-                is ModelListResult.Ok -> result.copy(
-                    models = result.models.ifEmpty {
-                        defaultModelsForKind(kind).map { ListedModel(id = it, toolCalls = true, chat = true) }
-                    },
+            val listed = listLocalModels(baseUrl)
+            if (listed.isNotEmpty()) {
+                return ModelListResult.Ok(
+                    listed.map { id -> ListedModel(id = id, toolCalls = true, chat = true) },
                 )
-                is ModelListResult.Failed -> result
+            }
+            val health = probeLocal(baseUrl)
+            return when (health) {
+                is LocalLlmTransport.Health.Up -> ModelListResult.Ok(emptyList())
+                is LocalLlmTransport.Health.Down ->
+                    ModelListResult.Failed(ListFailure.Network, health.detail)
             }
         }
         // Zen free tier: the model set is fixed by the gateway and declared in
@@ -578,6 +674,7 @@ object ProviderModelFactory {
 
     /** The provider's own wording for a failed trial call, mapped to one plain sentence. */
     fun probeReason(e: Throwable): String = when (e) {
+        is LocalLlmTransport.LocalTransportException -> e.message ?: "The local server did not answer."
         is com.example.shiina.core.model.ModelError.Auth -> "This key was rejected by the provider."
         is com.example.shiina.core.model.ModelError.IllegalHeader -> "This key contains characters that cannot be sent. Paste only the key itself."
         is com.example.shiina.core.model.ModelError.QuotaExceeded -> "This account is out of quota."

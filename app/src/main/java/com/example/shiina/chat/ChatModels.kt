@@ -219,7 +219,7 @@ class ChatState(
     var handsFree by mutableStateOf(VoicePrefs.getHandsFree(appContext))
 
     /** Toggle and persist hands-free dictation (IMP-177). */
-    fun setHandsFree(enabled: Boolean) {
+    fun updateHandsFree(enabled: Boolean) {
         handsFree = enabled
         VoicePrefs.setHandsFree(appContext, enabled)
     }
@@ -410,12 +410,20 @@ class ChatState(
 
     /** Wrap a resolved model so every reply's real Usage lands in [noteModelUsage]. */
     private fun meteredModel(resolved: ProviderModelFactory.Resolved): CoreChatModel {
-        val sink = UsageSink { _, usage -> noteModelUsage(usage) }
-        return resolved.chatModel.metered(
-            UsageSource(providerId = resolved.provider.name, providerName = resolved.provider.name,
-                model = resolved.model, purpose = com.example.shiina.core.model.usage.UsagePurpose.Main),
-            sink,
-        )
+        val tariff = if (SettingsPrefs.getRunCostBudget(appContext) != null) {
+            ProviderModelFactory.costTariffFor(resolved.provider)
+        } else null
+        val source = UsageSource(providerId = resolved.provider.name, providerName = resolved.provider.name,
+            model = resolved.model, purpose = com.example.shiina.core.model.usage.UsagePurpose.Main, tariff = tariff)
+        // IMP-187: also book main-chat usage into the monthly ledger, so the
+        // monthly cap counts every purpose, not just proactive triage.
+        val sink = UsageSink { _, usage ->
+            noteModelUsage(usage)
+            runCatching {
+                com.example.shiina.notifications.ProactiveTriageHooks.sharedLedger(appContext).record(source, usage)
+            }
+        }
+        return resolved.chatModel.metered(source, sink)
     }
 
     // --- P58 ThinkingLevel: per-conversation effort, next task only ---
@@ -1040,7 +1048,7 @@ class ChatState(
      * file listing — the resume itself goes through the normal send path.
      */
     fun availableCheckpoints(): List<com.example.shiina.core.agent.AgentCheckpoint> {
-        val base = java.io.File(appContext.filesDir, "run-checkpoints")
+        val base = checkpointBaseDir()
         if (!base.isDirectory) return emptyList()
         return base.listFiles().orEmpty()
             .mapNotNull { dir -> com.example.shiina.core.agent.AgentCheckpointCodec.load(dir) }
@@ -1048,13 +1056,46 @@ class ChatState(
             .sortedByDescending { it.atMs }
     }
 
+    /** IMP-188: where step checkpoints for this app live (filesDir/run-checkpoints). */
+    private fun checkpointBaseDir() = java.io.File(appContext.filesDir, "run-checkpoints")
+
+    /** IMP-188: the checkpoint the next send resumes from; consumed by startTaskRunner. */
+    @Volatile private var pendingResumeCheckpoint: com.example.shiina.core.agent.AgentCheckpoint? = null
+
+    /** IMP-188: bumped when checkpoints are dismissed/consumed so the resume card recomposes. */
+    var checkpointRevision by mutableIntStateOf(0)
+        private set
+
+    /** IMP-188: how old the newest checkpoint in this conversation is (null when none). */
+    fun checkpointAgeLabel(): String? =
+        availableCheckpoints().firstOrNull()?.let {
+            com.example.shiina.core.ChatLogic.formatClock(((System.currentTimeMillis() - it.atMs) / 1000L).toInt().coerceAtLeast(0)) + " ago"
+        }
+
     /** IMP-188: resume [cp] by re-sending its goal; the loop seed is the stored history. */
     fun resumeCheckpoint(cp: com.example.shiina.core.agent.AgentCheckpoint): Boolean {
         if (working) return false
         if (cp.conversationId != activeId) return false
+        // IMP-188: the checkpoint travels to the loop as resumeFrom, so the
+        // resumed run continues after step N instead of replaying the goal
+        // from scratch. Consumed exactly once: the runner/spec pair keeps it
+        // only until the loop takes it, and a claimed-then-withdrawn spec
+        // falls back to the direct runner with the same value.
+        pendingResumeCheckpoint = cp
         fillDraft(cp.goal)
         send()
         return true
+    }
+
+    /** IMP-188: drop a checkpoint the user no longer wants (stale offer). */
+    fun dismissCheckpoint(cp: com.example.shiina.core.agent.AgentCheckpoint) {
+        if (pendingResumeCheckpoint?.runId == cp.runId) pendingResumeCheckpoint = null
+        runCatching {
+            com.example.shiina.core.agent.AgentCheckpointCodec.clear(
+                com.example.shiina.core.agent.checkpointDir(checkpointBaseDir(), cp.runId),
+            )
+        }
+        checkpointRevision++
     }
 
     /**
@@ -1217,7 +1258,21 @@ class ChatState(
 
     fun send() {
         if (!canSend) return
-        // M14: no monthly token cap refuses sends.
+        // IMP-187: monthly token cap — refuse new sends once this month's
+        // ledger tokens reach the cap; the draft stays untouched.
+        if (SettingsPrefs.getMonthlyTokenBudget(appContext) != null && runCatching {
+                com.example.shiina.notifications.ProactiveTriageHooks.sharedLedger(appContext)
+                    .monthlyExhausted(SettingsPrefs.getMonthlyTokenBudget(appContext))
+            }.getOrDefault(false)) {
+            runCatching {
+                android.widget.Toast.makeText(
+                    appContext,
+                    "Monthly token budget reached. Raise or clear it in Settings > Models > Token usage.",
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+            }
+            return
+        }
         // IMP-065: light confirmation tick. ChatState is not Compose-aware;
         // the vibrator service is enough and never throws on main-safe path.
         runCatching {
@@ -1634,7 +1689,13 @@ class ChatState(
             )
             tasksById[session.taskId] = session
             val goal = if (note.isBlank()) words else "$words\n\n${note.trim()}"
-            startTaskRunner(session, resolved.chatModel, goal, buildPriorTurns(session.conversationId))
+            // IMP-188: a pending resume joins only when this desk dispatch is
+            // the resume send (same conversation, same goal); any other desk
+            // dispatch is a fresh task and leaves the pending checkpoint.
+            val resume = pendingResumeCheckpoint?.takeIf {
+                it.conversationId == session.conversationId && it.goal == goal
+            }
+            startTaskRunner(session, resolved.chatModel, goal, buildPriorTurns(session.conversationId), resumeFrom = resume)
             // P58: the chat's thinking choice applied to this task only.
             consumeNextTaskEffort()
             return DispatchOutcome.Started(session.taskId)
@@ -3169,7 +3230,16 @@ class ChatState(
         )
         tasksById[session.taskId] = session
         ensureFrontDesk().track(session.taskId, session.title)
-        startTaskRunner(session, resolved.chatModel, goal, buildPriorTurns(session.conversationId), goalImageFiles)
+        // IMP-188: a pending resume checkpoint joins this task when it is
+        // the resume send's own conversation; every other send clears it.
+        val resume = pendingResumeCheckpoint?.takeIf { it.conversationId == convId }
+        if (pendingResumeCheckpoint != null && pendingResumeCheckpoint?.conversationId != convId) {
+            pendingResumeCheckpoint = null
+        }
+        startTaskRunner(
+            session, resolved.chatModel, goal, buildPriorTurns(session.conversationId),
+            goalImageFiles, resumeFrom = resume,
+        )
         // P58: this task consumed the chat's thinking choice.
         consumeNextTaskEffort()
     }
@@ -3224,6 +3294,10 @@ class ChatState(
             altOriginTurnIndex = altOriginTurnIndex,
         )
         tasksById[session.taskId] = session
+        // IMP-188: guest turns never resume a checkpoint (they carry no
+        // phone/sandbox tools and no checkpoint store); drop any stale one
+        // so it cannot leak into a later owner task in this conversation.
+        if (conversationId == activeId) pendingResumeCheckpoint = null
         startTaskRunner(session, resolved.chatModel, text, buildPriorTurns(session.conversationId))
         // P58: this turn consumed the chat's thinking choice.
         consumeNextTaskEffort()
@@ -3245,6 +3319,9 @@ class ChatState(
     private fun startTaskRunner(
         session: TaskSession, model: ChatModel, goal: String, priorTurns: List<Turn>,
         goalImageFiles: List<java.io.File> = emptyList(),
+        // IMP-188: resume seed for this send, carried identically to the
+        // service-claimed runner and the direct fallback.
+        resumeFrom: com.example.shiina.core.agent.AgentCheckpoint? = null,
     ) {
         val resolvedNow = resolveForSend(session.conversationId)
         val metered = if (resolvedNow != null) meteredModel(resolvedNow.copy(chatModel = model)) else model
@@ -3253,7 +3330,7 @@ class ChatState(
         // the same effective id for the service intent and the spec key.
         val conversationId = session.conversationId ?: "shiina-chat"
         if (host == null) {
-            startDirectRunner(session, metered, goal, priorTurns, goalImageFiles)
+            startDirectRunner(session, metered, goal, priorTurns, goalImageFiles, resumeFrom)
             return
         }
         val spec = ChatRunSpec(
@@ -3275,6 +3352,8 @@ class ChatState(
             channelPeer = channelPeerFor(session.conversationId),
             channelUnlock = channelUnlockProducer,
             onTaskUnlocked = { com.example.shiina.task.TaskService.onTaskUnlocked?.invoke() },
+            // IMP-188: resume seed, claimed by the service-created runner.
+            resumeFrom = resumeFrom,
             // P117: generated media lands on this session (stamped at finish).
             onGeneratedAudio = { a -> session.audios = session.audios + a },
             onGeneratedPhoto = { p -> session.photos = session.photos + p },
@@ -3285,7 +3364,7 @@ class ChatState(
         val started = runCatching { TaskService.start(appContext, goal, conversationId) }.getOrDefault(false)
         if (!started) {
             host.withdrawChatRun(spec)
-            startDirectRunner(session, metered, goal, priorTurns, goalImageFiles)
+            startDirectRunner(session, metered, goal, priorTurns, goalImageFiles, resumeFrom)
             return
         }
         refreshBusy()
@@ -3298,10 +3377,13 @@ class ChatState(
     private fun startDirectRunner(
         session: TaskSession, metered: ChatModel, goal: String, priorTurns: List<Turn>,
         goalImageFiles: List<java.io.File> = emptyList(),
+        // IMP-188: resume seed on the direct-fallback path.
+        resumeFrom: com.example.shiina.core.agent.AgentCheckpoint? = null,
     ) {
         val r = ChatLoopRunner(
             scope, appContext, sandbox = sandbox, conversationId = session.conversationId,
             goalImageFiles = goalImageFiles,
+            resumeFrom = resumeFrom,
             // P117: generated media lands on this session (stamped at finish).
             onGeneratedAudio = { a -> session.audios = session.audios + a },
             onGeneratedPhoto = { p -> session.photos = session.photos + p },
@@ -3386,7 +3468,7 @@ class ChatState(
         // for a begin that arrives after this re-check.
         if (spec.claimed.isCompleted) return
         if (session.stopRequested || tasksById[session.taskId] !== session || session.finished) return
-        startDirectRunner(session, metered, goal, priorTurns, spec.goalImageFiles)
+        startDirectRunner(session, metered, goal, priorTurns, spec.goalImageFiles, spec.resumeFrom)
     }
 
     /**

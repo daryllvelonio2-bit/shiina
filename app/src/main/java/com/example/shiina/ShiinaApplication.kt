@@ -178,6 +178,8 @@ class ShiinaApplication : Application(), PhoneServices.Owner {
                             goalImageFiles = spec.goalImageFiles,
                             conversationMeter = spec.conversationMeter,
                             workers = spec.workers,
+                            // IMP-188: the claimed spec's resume seed.
+                            resumeFrom = spec.resumeFrom,
                         )
                     } else {
                         com.example.shiina.chat.ChatLoopRunner(

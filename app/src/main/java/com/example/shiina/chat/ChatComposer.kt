@@ -420,7 +420,7 @@ fun DockedComposer(
                         "Stop", style = ShiinaType.Caption, color = c.bad,
                         modifier = Modifier.clip(RoundedCornerShape(10.dp))
                             .clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                                state.setHandsFree(false)
+                                state.updateHandsFree(false)
                             }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                     )
@@ -1657,7 +1657,7 @@ fun PlusSheet(
                                 com.example.shiina.voice.VadAvailability.Silero -> "On (Silero)"
                             else -> "On (energy detection)"
                         },
-                    ) { state.setHandsFree(!state.handsFree) }
+                    ) { state.updateHandsFree(!state.handsFree) }
                 }
             }
             Spacer(Modifier.height(24.dp))

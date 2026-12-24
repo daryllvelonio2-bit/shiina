@@ -42,8 +42,8 @@ enum class MemoryConflictResolution {
 /** IMP-184: one row of the export document (JSON/Markdown round-trip shape). */
 @Serializable
 data class MemoryExportRow(
-    val id: String,
-    val scope: String,
+    val id: String = "",
+    val scope: String = "",
     val subject: String,
     val predicate: String,
     val obj: String,

@@ -155,6 +155,8 @@ data class SettingsSnapshot(
     val tokenTotal: Int = 0,
     /** IMP-187: per-run token budget applied to new runs (null/0 = unlimited). */
     val runTokenBudget: Long? = null,
+    /** IMP-187: per-run cost cap (decimal string, tariff currency); blank/null = none. */
+    val runCostBudget: String? = null,
     /** IMP-187: monthly token cap across all purposes (null/0 = unlimited). */
     val monthlyTokenBudget: Long? = null,
     /** IMP-081: Enter key sends the draft (soft keyboard Enter; Ctrl+Enter always sends). */
@@ -568,6 +570,11 @@ object SettingsPrefs {
     fun setMonthlyTokenBudget(context: Context, value: Long?) =
         update(context) { it.copy(monthlyTokenBudget = value?.takeIf { v -> v > 0 }) }
 
+    /** IMP-187: per-run cost cap (decimal string, tariff currency); null/blank = none. */
+    fun getRunCostBudget(context: Context): String? = snapshot(context).runCostBudget?.takeIf { it.isNotBlank() }
+    fun setRunCostBudget(context: Context, value: String?) =
+        update(context) { it.copy(runCostBudget = value?.trim()?.takeIf { it.isNotBlank() && it.toBigDecimalOrNull()?.signum()?.let { s -> s > 0 } == true }) }
+
     /** Every known channel with the stored state merged in; disconnected when nothing is stored. */
     fun channels(context: Context): List<ChannelConnection> = withStoredChannels(snapshot(context).channels)
 
@@ -657,6 +664,7 @@ fun toJson(s: SettingsSnapshot, cipher: KeyCipher?): String {
     if (s.enterToSend) o.put("enterToSend", true)
     // IMP-187: blank/0 simply absent, like the nullable fields above.
     s.runTokenBudget?.takeIf { it > 0 }?.let { o.put("runTokenBudget", it) }
+    s.runCostBudget?.takeIf { it.isNotBlank() }?.let { o.put("runCostBudget", it) }
     s.monthlyTokenBudget?.takeIf { it > 0 }?.let { o.put("monthlyTokenBudget", it) }
     return o.toString()
 }
@@ -768,6 +776,9 @@ fun fromJson(raw: String?, cipher: KeyCipher?): SettingsSnapshot {
             tokenCalls = maxOf(0, o.optInt("tokenCalls", 0)),
             tokenTotal = maxOf(0, o.optInt("tokenTotal", 0)),
             runTokenBudget = o.optLong("runTokenBudget", 0).takeIf { it > 0 },
+            runCostBudget = o.optString("runCostBudget").trim().takeIf {
+                it.isNotBlank() && it.toBigDecimalOrNull()?.signum()?.let { s -> s > 0 } == true
+            },
             monthlyTokenBudget = o.optLong("monthlyTokenBudget", 0).takeIf { it > 0 },
             enterToSend = o.optBoolean("enterToSend", false),
         )

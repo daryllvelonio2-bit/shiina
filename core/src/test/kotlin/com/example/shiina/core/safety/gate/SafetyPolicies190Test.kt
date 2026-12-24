@@ -44,4 +44,20 @@ class SafetyPolicies190Test {
         val decoded = SafetyPolicies.codecDecode(SafetyPolicies.codecEncode(policies))
         assertEquals(policies, decoded)
     }
+
+    @Test fun denyResolvesBySpecificityAndRoundTrips() {
+        val withDeny = SafetyPolicies(
+            listOf(
+                SafetyRule("com.bank", null, SafetyRuleAction.DENY),
+                SafetyRule("com.bank", "send", SafetyRuleAction.ALWAYS_ASK),
+                SafetyRule("com.notes", null, SafetyRuleAction.AUTO_ALLOW),
+            ),
+        )
+        assertTrue(withDeny.deny("com.bank", "delete"))
+        assertFalse(withDeny.deny("com.bank", "send"))
+        assertEquals(SafetyRuleAction.ALWAYS_ASK, withDeny.resolve("com.bank", "send"))
+        assertFalse(withDeny.deny("com.notes", "send"))
+        assertEquals(withDeny, SafetyPolicies.parse(withDeny.encode()))
+        assertTrue(SafetyPolicies.codecDecode(SafetyPolicies.codecEncode(withDeny)).deny("com.bank", "pay"))
+    }
 }

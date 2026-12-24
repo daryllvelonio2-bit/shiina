@@ -81,7 +81,10 @@ private open class MeteredModel(
         val tally = context[RunUsageTally]
         val conversation = context[ConversationMeter]
         // On rejection, build no request counter, call no adapter, and record no nonexistent logical call.
+        // IMP-187: the monthly cap is checked too, so a run started below the
+        // cap still stops mid-run instead of overshooting the month.
         tally?.checkBudget()
+        tally?.checkMonthly()
         beforeCall(source)
         val step = context[ConversationMeter.MainRequest]?.step
         if (step != null && conversation != null) {
